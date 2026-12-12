@@ -1,18 +1,29 @@
-// 1:1 Omega port of `storage/storage_regions.rs` and `storage/calling_storage.rs`:
-// - `crosses_unaliased_reference`
-// - `projected_static_prefix_len`
-// - `canonical_storage_region_valid`
-// - `foreign_storage_extent_dependencies` (explicit-stack 3-color DFS)
-// - `callback_storage_has_slots` (explicit-stack DFS with cycle & clear-node tracking)
-
+// Storage path analysis mirrors storage_regions.rs. Foreign extents and
+// callback slots follow calling_storage.rs.
 public const MAX_TYPES: u64 = 64u64;
 
-public const SEG_FIELD: u32 = 0u32;
-public const SEG_FIXED_INDEX: u32 = 1u32;
-public const SEG_CASE: u32 = 2u32;
-public const SEG_REFERENT: u32 = 3u32;
-public const SEG_RUNTIME_INDEX: u32 = 4u32;
-public const SEG_REPR_VIEW: u32 = 5u32;
+public data StorageStep [copy] {
+    case Invalid;
+    case Field;
+    case FixedIndex;
+    case Case;
+    case Referent;
+    case RuntimeIndex;
+    case RepresentationView;
+    case FixedRange;
+    case AllElements;
+}
+
+public data StoragePath [copy] {
+    static_length: u64;
+    indirect: bool;
+    write_supported: bool;
+}
+
+public data WriteRegion [copy] {
+    case Unavailable;
+    case Ready(actual_count: u64, relative_count: u64);
+}
 
 public const FSHAPE_LEAF: u32 = 0u32;
 public const FSHAPE_TYPE_PARAM: u32 = 1u32;
@@ -59,102 +70,88 @@ public machine bit_u64(
     }
 }
 
-/// 1:1 port of `storage_regions::crosses_unaliased_reference`.
-public machine crosses_unaliased_reference(
-    seg_kinds: @[u32]
-) -> bool {
-    match seg_kinds.length <= 1u64 {
-        true -> false,
-        _ -> scan(seg_kinds, 1u64)
-    }
+// The first runtime selector ends the static prefix. Later crossings
+// still invalidate a write frame. A leading referent alone does not
+// make the path indirect, but it still prevents a precise write.
+public machine storage_path(
+    path: @[StorageStep]
+) -> StoragePath {
+    scan(path, 0u64, 0u64, false, true)
 
     machine scan(
-        seg_kinds: @[u32],
-        i: u64
-    ) -> bool
-        requires i >= 1u64 && i <= seg_kinds.length
-        terminates by seg_kinds.length - i
+        path: @[StorageStep],
+        position: u64,
+        length: u64,
+        indirect: bool,
+        supported: bool
+    ) -> StoragePath
+        requires length <= position && position <= path.length
+        terminates by path.length - position
     {
-        transition i < seg_kinds.length {
-            true ->
-                match seg_kinds[i] == SEG_REFERENT {
-                    true -> true,
-                    _ -> scan(seg_kinds, i + 1u64)
+        transition position == path.length {
+            true -> StoragePath {
+                    static_length: length,
+                    indirect: indirect,
+                    write_supported: supported
                 },
-            _ -> false
-        }
-    }
-}
-
-/// 1:1 port of the static prefix cutoff in `storage_regions::projected_storage_region`.
-public machine projected_static_prefix_len(
-    seg_kinds: @[u32]
-) -> u64
-    ensures result <= seg_kinds.length
-{
-    scan(seg_kinds, 0u64)
-
-    machine scan(
-        seg_kinds: @[u32],
-        i: u64
-    ) -> u64
-        requires i <= seg_kinds.length
-        ensures result <= seg_kinds.length
-        terminates by seg_kinds.length - i
-    {
-        transition i < seg_kinds.length {
-            true -> {
-                let k: u32 = seg_kinds[i];
-                match k == SEG_RUNTIME_INDEX || k == SEG_REPR_VIEW || k == SEG_REFERENT {
-                    true -> i,
-                    _ -> scan(seg_kinds, i + 1u64)
+            false -> {
+                let step: StorageStep = path[position];
+                let next: u64 = position + 1u64;
+                transition {
+                    step == StorageStep::Invalid || step == StorageStep::RepresentationView -> scan(path, next, length, indirect, false),
+                    step == StorageStep::Referent -> scan(path, next, length, indirect || position > 0u64, false),
+                    step == StorageStep::RuntimeIndex || length < position -> scan(path, next, length, indirect, supported),
+                    _ -> scan(path, next, next, indirect, supported)
                 }
-            },
-            _ -> seg_kinds.length
+            }
         }
     }
 }
 
-/// 1:1 port of the active-case / referent structural grammar enforced by
-/// `storage_regions::canonical_storage_region`.
+// The two counts select prefixes of the two borrowed inputs. No joined
+// path is needed while deciding whether the write can be represented.
+public machine projected_storage_region(
+    actual: @[StorageStep],
+    relative: @[StorageStep]
+) -> WriteRegion {
+    let caller: StoragePath = storage_path(actual);
+    let callee: StoragePath = storage_path(relative);
+    transition {
+        !caller.write_supported || !callee.write_supported -> WriteRegion::Unavailable,
+        caller.static_length < actual.length -> WriteRegion::Ready { actual_count: caller.static_length, relative_count: 0u64 },
+        _ -> WriteRegion::Ready {
+                actual_count: caller.static_length,
+                relative_count: callee.static_length
+            }
+    }
+}
+
+// A case must be followed immediately by its payload field.
 public machine canonical_storage_region_shape_valid(
-    seg_kinds: @[u32]
+    path: @[StorageStep]
 ) -> bool {
-    walk(seg_kinds, 0u64, false)
+    walk(path, 0u64, false)
 
     machine walk(
-        seg_kinds: @[u32],
-        i: u64,
+        path: @[StorageStep],
+        position: u64,
         active_case: bool
     ) -> bool
-        requires i <= seg_kinds.length
-        terminates by seg_kinds.length - i
+        requires position <= path.length
+        terminates by path.length - position
     {
-        transition i < seg_kinds.length {
-            true -> {
-                let k: u32 = seg_kinds[i];
-                match k == SEG_REFERENT {
-                    true -> false,
-                    _ ->
-                        match k == SEG_CASE {
-                            true ->
-                                match active_case {
-                                    true -> false,
-                                    _ -> walk(seg_kinds, i + 1u64, true)
-                                },
-                            _ ->
-                                match k == SEG_FIELD {
-                                    true -> walk(seg_kinds, i + 1u64, false),
-                                    _ ->
-                                        match k == SEG_FIXED_INDEX && !active_case {
-                                            true -> walk(seg_kinds, i + 1u64, false),
-                                            _ -> false
-                                        }
-                                }
-                        }
+        transition position == path.length {
+            true -> !active_case,
+            false -> {
+                let step: StorageStep = path[position];
+                transition {
+                    step == StorageStep::Field -> walk(path, position + 1u64, false),
+                    active_case -> false,
+                    step == StorageStep::Case -> walk(path, position + 1u64, true),
+                    step == StorageStep::FixedIndex -> walk(path, position + 1u64, false),
+                    _ -> false
                 }
-            },
-            _ -> !active_case
+            }
         }
     }
 }
@@ -557,8 +554,7 @@ public machine foreign_storage_extent_dependencies(
                             true -> {
                                 visits[id] = 2u32;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         dfs(types, num_types, children, visits, stack_id, stack_fin, top, apps, rem_unvisited)
                     },
@@ -1167,8 +1163,7 @@ public machine callback_storage_has_slots(
                             true -> {
                                 visits[id] = 2u32;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         dfs(types, num_types, children, visits, stack_id, stack_fin, top, rem_unvisited)
                     },

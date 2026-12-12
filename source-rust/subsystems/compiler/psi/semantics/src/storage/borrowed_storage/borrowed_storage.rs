@@ -313,9 +313,7 @@ pub fn call_write_regions_indexed(
             .copied()
             .map(CanonicalStructuralPathSegment::Field)
             .collect();
-        let mut path = Vec::with_capacity(actual.path.len() + fields.len());
-        path.extend_from_slice(&actual.path);
-        if let Some((&last, _)) = fields.split_last() {
+        let relative = if let Some((&last, _)) = fields.split_last() {
             let relative = crate::canonical_field_storage_region(
                 types,
                 formal.structural_type,
@@ -325,8 +323,10 @@ pub fn call_write_regions_indexed(
             if relative.len() != fields.len() {
                 return Err("write frame does not follow its formal's declared fields".to_owned());
             }
-            path.extend(relative);
-        }
+            relative
+        } else {
+            Vec::new()
+        };
         let mutation = crate::shared_mutation_indexed(types, formal.structural_type, &field_path);
         if mutation == crate::SharedMutation::Unbounded
             || crate::canonical_structural_path_tip(types, formal.structural_type, &field_path)
@@ -341,22 +341,13 @@ pub fn call_write_regions_indexed(
         {
             return Ok(None);
         }
-        if path.iter().any(|step| {
-            matches!(
-                step,
-                StructuralPathSegment::Referent | StructuralPathSegment::RepresentationView { .. }
-            )
-        }) {
+        let Some(region) = crate::projected_storage_region(&actual.path, relative) else {
             return Ok(None);
-        }
-        let region = crate::projected_storage_region(types, root, &path, None);
-        if region.indirect {
-            return Ok(None);
-        }
+        };
         regions.push(CallWriteRegion {
             region: Region {
                 root: Some(actual.place),
-                projection: Projection::new(&region.path),
+                projection: Projection::from_storage_path(region),
             },
             shared_atomic: formal.access == terminal_psi::StructuralAccess::SharedBorrow
                 && actual.access == formal.access
@@ -677,26 +668,13 @@ pub fn precise_call_write_regions(
                 {
                     return Ok(None);
                 }
-                let mut path = Vec::with_capacity(actual.path.len() + relative.len());
-                path.extend_from_slice(&actual.path);
-                path.extend(relative);
-                if path.iter().any(|step| {
-                    matches!(
-                        step,
-                        StructuralPathSegment::Referent
-                            | StructuralPathSegment::RepresentationView { .. }
-                    )
-                }) {
+                let Some(region) = crate::projected_storage_region(&actual.path, relative) else {
                     return Ok(None);
-                }
-                let region = crate::projected_storage_region(types, root, &path, None);
-                if region.indirect {
-                    return Ok(None);
-                }
+                };
                 regions.push(CallWriteRegion {
                     region: Region {
                         root: Some(actual.place),
-                        projection: Projection::new(&region.path),
+                        projection: Projection::from_storage_path(region),
                     },
                     shared_atomic: shared && actual.access == formal.access,
                 });
@@ -900,6 +878,10 @@ impl Projection {
     }
 
     pub fn new(path: &[StructuralPathSegment]) -> Self {
+        Self::from_storage_path(path.to_vec())
+    }
+
+    fn from_storage_path(path: Vec<StructuralPathSegment>) -> Self {
         let length = path
             .iter()
             .position(|segment| {
@@ -926,18 +908,18 @@ impl Projection {
             within_region_enclosing_storage: false,
             resident_extent_view: false,
             descriptor: if length == path.len() {
-                DescriptorPrefix::Open(path.to_vec())
+                DescriptorPrefix::Open(path.clone())
             } else {
                 DescriptorPrefix::Unknown
             },
+            path: path[..bounded_length].to_vec(),
+            exact: length == path.len(),
+            indirect: crate::crosses_unaliased_reference(&path),
             address: Some(if path.is_empty() {
                 Vec::new()
             } else {
-                vec![AddressStep::Path(path.to_vec(), None)]
+                vec![AddressStep::Path(path, None)]
             }),
-            path: path[..bounded_length].to_vec(),
-            exact: length == path.len(),
-            indirect: crate::crosses_unaliased_reference(path),
             window: None,
             captured_at: None,
         }

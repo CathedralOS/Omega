@@ -29,33 +29,83 @@ public machine test_storage_region_paths()
     satisfies StorageRegionsTests::run
     crashes? Trap
 {
-    // crosses_unaliased_reference ignores index 0 referent, flags index >= 1 referent.
-    let leading_ref: [u32; 2] = [|sr|::SEG_REFERENT, |sr|::SEG_FIELD];
-    let nested_ref: [u32; 3] = [|sr|::SEG_FIELD, |sr|::SEG_REFERENT, |sr|::SEG_FIELD];
-    require_true(!|sr|::crosses_unaliased_reference(@leading_ref[..]));
-    require_true(|sr|::crosses_unaliased_reference(@nested_ref[..]));
+    let field: |sr|::StorageStep = |sr|::StorageStep::Field;
+    let variant: |sr|::StorageStep = |sr|::StorageStep::Case;
+    let referent: |sr|::StorageStep = |sr|::StorageStep::Referent;
+    let index: |sr|::StorageStep = |sr|::StorageStep::FixedIndex;
+    let leading: [|sr|::StorageStep; 2] = [referent, field];
+    let nested: [|sr|::StorageStep; 3] = [field, referent, field];
+    let root: |sr|::StoragePath = |sr|::storage_path(@leading[..]);
+    let crossing: |sr|::StoragePath = |sr|::storage_path(@nested[..]);
+    require_true(!root.indirect && root.static_length == 0u64 && !root.write_supported);
+    require_true(crossing.indirect && crossing.static_length == 1u64 && !crossing.write_supported);
 
-    // projected_static_prefix_len stops at RuntimeIndex / ReprView / Referent.
-    let p_static: [u32; 3] = [|sr|::SEG_FIELD, |sr|::SEG_FIXED_INDEX, |sr|::SEG_FIELD];
-    let p_dyn: [u32; 3] = [|sr|::SEG_FIELD, |sr|::SEG_RUNTIME_INDEX, |sr|::SEG_FIELD];
-    require_true(|sr|::projected_static_prefix_len(@p_static[..]) == 3u64);
-    require_true(|sr|::projected_static_prefix_len(@p_dyn[..]) == 1u64);
-    require_true(|sr|::projected_static_prefix_len(@leading_ref[..]) == 0u64);
+    let direct: [|sr|::StorageStep; 3] = [field, index, field];
+    let selected: [|sr|::StorageStep; 3] = [field, |sr|::StorageStep::RuntimeIndex, field];
+    let direct_path: |sr|::StoragePath = |sr|::storage_path(@direct[..]);
+    let selected_path: |sr|::StoragePath = |sr|::storage_path(@selected[..]);
+    require_true(direct_path.static_length == 3u64 && direct_path.write_supported);
+    require_true(selected_path.static_length == 1u64 && selected_path.write_supported);
 
-    // canonical_storage_region_shape_valid: Case must be followed by Field, no Referent, no dangling Case.
-    let c_ok: [u32; 4] = [
-        |sr|::SEG_FIELD,
-        |sr|::SEG_CASE,
-        |sr|::SEG_FIELD,
-        |sr|::SEG_FIXED_INDEX
+    let valid: [|sr|::StorageStep; 4] = [field, variant, field, index];
+    let dangling: [|sr|::StorageStep; 2] = [field, variant];
+    let doubled: [|sr|::StorageStep; 3] = [variant, variant, field];
+    let indexed: [|sr|::StorageStep; 2] = [variant, index];
+    require_true(|sr|::canonical_storage_region_shape_valid(@valid[..]));
+    require_true(!|sr|::canonical_storage_region_shape_valid(@dangling[..]));
+    require_true(!|sr|::canonical_storage_region_shape_valid(@doubled[..]));
+    require_true(!|sr|::canonical_storage_region_shape_valid(@indexed[..]));
+    require_true(!|sr|::canonical_storage_region_shape_valid(@nested[..2u64]));
+    require_true(!|sr|::canonical_storage_region_shape_valid(@selected[..]));
+}
+
+public machine test_write_region_prefixes()
+    satisfies StorageRegionsTests::run
+    crashes? Trap
+{
+    let direct: [|sr|::StorageStep; 3] = [
+        |sr|::StorageStep::Field,
+        |sr|::StorageStep::FixedRange,
+        |sr|::StorageStep::AllElements
     ];
-    let c_dangle: [u32; 2] = [|sr|::SEG_FIELD, |sr|::SEG_CASE];
-    let c_double_case: [u32; 3] = [|sr|::SEG_CASE, |sr|::SEG_CASE, |sr|::SEG_FIELD];
-    let c_ref: [u32; 2] = [|sr|::SEG_FIELD, |sr|::SEG_REFERENT];
-    require_true(|sr|::canonical_storage_region_shape_valid(@c_ok[..]));
-    require_true(!|sr|::canonical_storage_region_shape_valid(@c_dangle[..]));
-    require_true(!|sr|::canonical_storage_region_shape_valid(@c_double_case[..]));
-    require_true(!|sr|::canonical_storage_region_shape_valid(@c_ref[..]));
+    let selected: [|sr|::StorageStep; 3] = [
+        |sr|::StorageStep::FixedIndex,
+        |sr|::StorageStep::RuntimeIndex,
+        |sr|::StorageStep::Field
+    ];
+    let crossing: [|sr|::StorageStep; 2] = [|sr|::StorageStep::RuntimeIndex, |sr|::StorageStep::Referent];
+    let view: [|sr|::StorageStep; 1] = [|sr|::StorageStep::RepresentationView];
+    let invalid: [|sr|::StorageStep; 1] = [|sr|::StorageStep::Invalid];
+    require_true(matches_region(|sr|::projected_storage_region(@direct[..], @direct[..]), 3u64, 3u64));
+    require_true(matches_region(|sr|::projected_storage_region(@selected[..], @direct[..]), 1u64, 0u64));
+    require_true(matches_region(|sr|::projected_storage_region(@direct[..], @selected[..]), 3u64, 1u64));
+    require_true(matches_region(|sr|::projected_storage_region(@direct[..0u64], @selected[..]), 0u64, 1u64));
+    require_true(matches_region(|sr|::projected_storage_region(@direct[..0u64], @direct[..0u64]), 0u64, 0u64));
+    require_true(unavailable(|sr|::projected_storage_region(@selected[..], @view[..])));
+    require_true(unavailable(|sr|::projected_storage_region(@selected[..], @crossing[..])));
+    require_true(unavailable(|sr|::projected_storage_region(@crossing[..], @direct[..])));
+    require_true(unavailable(|sr|::projected_storage_region(@crossing[1u64..], @direct[..])));
+    require_true(unavailable(|sr|::projected_storage_region(@invalid[..], @direct[..])));
+
+    machine matches_region(
+        region: |sr|::WriteRegion,
+        actual: u64,
+        relative: u64
+    ) -> bool {
+        match region {
+            |sr|::WriteRegion::Ready { actual_count, relative_count } -> actual_count == actual && relative_count == relative,
+            _ -> false
+        }
+    }
+
+    machine unavailable(
+        region: |sr|::WriteRegion
+    ) -> bool {
+        match region {
+            |sr|::WriteRegion::Unavailable -> true,
+            _ -> false
+        }
+    }
 }
 
 public machine test_foreign_extents_and_callback_slots()
