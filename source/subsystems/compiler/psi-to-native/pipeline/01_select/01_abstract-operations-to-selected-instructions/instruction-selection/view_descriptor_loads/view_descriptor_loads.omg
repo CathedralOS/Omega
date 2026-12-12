@@ -820,3 +820,55 @@ public machine should_run_pure_expression_reuse(
 ) -> bool {
     virtual_register_count > 0u64 && block_count > 0u64 && pure_expression_candidate_count >= 2u64
 }
+
+// Mirrors `entry_block_without_predecessors` in `view_descriptor_loads.rs`:
+// returns `entry_block` when it is in bounds and has zero incoming predecessors,
+// or `UNREACHABLE_BLOCK` otherwise, without computing full dominators.
+public machine entry_block_without_predecessors(
+    blocks: @[BlockEdges],
+    entry_block: u64
+) -> u64 {
+    transition entry_block < blocks.length {
+        false -> UNREACHABLE_BLOCK,
+        true ->
+            match blocks[entry_block].pred_count == 0u64 {
+                true -> entry_block,
+                false -> UNREACHABLE_BLOCK
+            }
+    }
+}
+
+// Mirrors `CfgDominators.has_any_loop` summary flag computed alongside loop marking.
+public machine has_any_loop_block(
+    in_loop: @[bool]
+) -> bool {
+    scan_loop_flags(in_loop, 0u64)
+
+    machine scan_loop_flags(
+        flags: @[bool],
+        block_index: u64
+    ) -> bool
+        requires block_index <= flags.length
+        terminates by flags.length - block_index
+    {
+        transition block_index < flags.length {
+            false -> false,
+            true ->
+                match flags[block_index] {
+                    true -> true,
+                    false -> scan_loop_flags(flags, block_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors the fast exit gate in `float_constant_hoist.rs::hoist_loop_float_constants`
+// including the O(1) `cfg.has_any_loop` short-circuit on acyclic functions.
+public machine should_run_float_constant_hoist(
+    block_count: u64,
+    virtual_register_count: u64,
+    has_float_constant: bool,
+    has_any_loop: bool
+) -> bool {
+    block_count >= 2u64 && virtual_register_count > 0u64 && has_float_constant && has_any_loop
+}
