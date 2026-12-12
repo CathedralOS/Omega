@@ -1,6 +1,7 @@
 // Unit tests for `bounded_process` mirroring `source-rust/foundation/bounded-process`.
 
 use bounded_process.omg as bp;
+use container_and_windows_job.omg as cwj;
 
 public trait BoundedProcessTests {
     machine run()
@@ -295,4 +296,100 @@ public machine test_exit_status_rusage_and_private_root()
     require_true(trunc_ok.status == |bp|::CAPTURE_OK && trunc_ok.new_len == 10u64 && trunc_ok.kept_bytes == 4u64 && trunc_ok.truncated && trunc_budget.observed == 12u64);
     let trunc_agg_over: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(10u64, 10u64, 4u64, true, @mutable trunc_budget);
     require_true(trunc_agg_over.status == |bp|::CAPTURE_ERR_AGGREGATE_OVERFLOW && trunc_budget.observed == 12u64);
+}
+
+public machine test_container_lifecycle_descriptors_and_windows_job_observer()
+    satisfies BoundedProcessTests::run
+    crashes? Trap
+{
+    // 1. Unix killpg EPERM/ESRCH termination and finish lifecycle gates.
+    require_true(|cwj|::classify_unix_kill_group_result(true, 0i32, false) == |cwj|::TERMINATE_CLOSED);
+    require_true(|cwj|::classify_unix_kill_group_result(false, |cwj|::UNIX_ERRNO_ESRCH, false) == |cwj|::TERMINATE_CLOSED);
+    require_true(|cwj|::classify_unix_kill_group_result(false, |cwj|::UNIX_ERRNO_EPERM, false) == |cwj|::TERMINATE_NEEDS_REAP_AND_RETRY);
+    require_true(|cwj|::classify_unix_kill_group_result(false, |cwj|::UNIX_ERRNO_EPERM, true) == |cwj|::TERMINATE_ERROR);
+
+    mutable container: |cwj|::ContainerLifecycleState = |cwj|::container_init();
+    require_true(|cwj|::container_drop_needs_cleanup(@container));
+    require_true(|cwj|::container_try_finish(@mutable container) == |cwj|::FINISH_ERR_CONTAINER_NOT_CLOSED);
+    |cwj|::container_mark_closed(@mutable container);
+    require_true(|cwj|::container_try_finish(@mutable container) == |cwj|::FINISH_ERR_NOT_REAPED);
+    |cwj|::container_mark_reaped(@mutable container);
+    require_true(|cwj|::container_try_finish(@mutable container) == |cwj|::FINISH_OK);
+    require_true(!|cwj|::container_drop_needs_cleanup(@container));
+
+    // 2. Unix `/dev/fd` private descriptor parser (`>= 3`).
+    require_true(!|cwj|::parse_private_descriptor_name("").valid);
+    require_true(!|cwj|::parse_private_descriptor_name("0").valid);
+    require_true(!|cwj|::parse_private_descriptor_name("2").valid);
+    let fd3: |cwj|::DescriptorParseResult = |cwj|::parse_private_descriptor_name("3");
+    let fd128: |cwj|::DescriptorParseResult = |cwj|::parse_private_descriptor_name("128");
+    require_true(fd3.valid && fd3.descriptor == 3i32);
+    require_true(fd128.valid && fd128.descriptor == 128i32);
+    require_true(!|cwj|::parse_private_descriptor_name("4a").valid);
+    require_true(!|cwj|::parse_private_descriptor_name("999999999999").valid);
+
+    // 3. Windows Job Object limit conversion & completion-port notification state.
+    let valid_limits: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+        cpu_seconds: 15u64,
+        address_space_bytes: 67108864u64,
+        file_size_bytes: 1048576u64,
+        open_files: 16u64,
+        active_processes: 4u64,
+        process_memory_bytes: 33554432u64,
+        aggregate_memory_bytes: 67108864u64
+    };
+    let job_limits: |cwj|::WindowsJobLimitsResult = |cwj|::build_windows_job_limits(valid_limits);
+    require_true(job_limits.status == |cwj|::JOB_LIMIT_OK && job_limits.active_processes == 4u32 && job_limits.aggregate_cpu_ticks == 150000000i64);
+
+    let cpu_overflow: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+        cpu_seconds: |cwj|::MAX_WINDOWS_CPU_SECONDS + 1u64,
+        address_space_bytes: 67108864u64,
+        file_size_bytes: 1048576u64,
+        open_files: 16u64,
+        active_processes: 4u64,
+        process_memory_bytes: 33554432u64,
+        aggregate_memory_bytes: 67108864u64
+    };
+    require_true(|cwj|::build_windows_job_limits(cpu_overflow).status == |cwj|::JOB_LIMIT_ERR_CPU_OVERFLOW);
+
+    mutable job_state: |cwj|::WindowsJobObserverState = |cwj|::windows_job_observer_init(777u64);
+    require_true(|cwj|::windows_job_process_notification(@mutable job_state, 999u64, |cwj|::JOB_MSG_ACTIVE_PROCESS_ZERO) == |cwj|::JOB_NOTIFY_ERR_KEY_MISMATCH);
+    require_true(|cwj|::windows_job_process_notification(@mutable job_state, 777u64, |cwj|::JOB_MSG_END_OF_JOB_TIME) == |cwj|::JOB_NOTIFY_OK);
+    require_true(|cwj|::windows_job_process_notification(@mutable job_state, 777u64, |cwj|::JOB_MSG_JOB_MEMORY_LIMIT) == |cwj|::JOB_NOTIFY_OK);
+    require_true(!|cwj|::windows_job_is_complete(@job_state));
+    job_state.primary_exited = true;
+    require_true(!|cwj|::windows_job_is_complete(@job_state));
+    require_true(|cwj|::windows_job_process_notification(@mutable job_state, 777u64, |cwj|::JOB_MSG_ACTIVE_PROCESS_ZERO) == |cwj|::JOB_NOTIFY_OK);
+    require_true(|cwj|::windows_job_is_complete(@job_state) && job_state.limits_reached_mask == (|cwj|::LIMIT_MASK_AGGREGATE_CPU | |cwj|::LIMIT_MASK_AGGREGATE_MEMORY));
+
+    // 4. Windows DEBUG_ONLY_THIS_PROCESS observer & ResumeThread classification.
+    mutable dbg: |cwj|::WindowsDebugObserverState = |cwj|::windows_debug_observer_init(500u32);
+    // Initial loader breakpoint handled once; second breakpoint forwarded unhandled.
+    let bp1: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(
+        @mutable dbg,
+        |cwj|::DEBUG_EVENT_EXCEPTION,
+        500u32,
+        true,
+        |cwj|::STATUS_BREAKPOINT
+    );
+    require_true(bp1.continue_disposition == |cwj|::DEBUG_CONTINUE_HANDLED && !bp1.should_stop && !dbg.abnormal_termination);
+    let bp2: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(
+        @mutable dbg,
+        |cwj|::DEBUG_EVENT_EXCEPTION,
+        500u32,
+        true,
+        |cwj|::STATUS_BREAKPOINT
+    );
+    require_true(bp2.continue_disposition == |cwj|::DEBUG_CONTINUE_NOT_HANDLED && !dbg.abnormal_termination);
+    // Second-chance exception on child PID marks abnormal termination.
+    let crash_ev: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(@mutable dbg, |cwj|::DEBUG_EVENT_EXCEPTION, 500u32, false, 3221225477u32);
+    require_true(crash_ev.continue_disposition == |cwj|::DEBUG_CONTINUE_NOT_HANDLED && dbg.abnormal_termination);
+    // Exit on child PID stops event loop.
+    let exit_ev: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(@mutable dbg, |cwj|::DEBUG_EVENT_EXIT_PROCESS, 500u32, false, 0u32);
+    require_true(exit_ev.should_stop && dbg.exited);
+
+    require_true(|cwj|::classify_resume_thread_count(1u32) == |cwj|::RESUME_DONE);
+    require_true(|cwj|::classify_resume_thread_count(2u32) == |cwj|::RESUME_CONTINUE);
+    require_true(|cwj|::classify_resume_thread_count(0u32) == |cwj|::RESUME_ERR_NOT_SUSPENDED);
+    require_true(|cwj|::classify_resume_thread_count(4294967295u32) == |cwj|::RESUME_ERR_API_FAILED);
 }

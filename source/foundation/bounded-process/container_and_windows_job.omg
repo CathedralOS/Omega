@@ -1,0 +1,377 @@
+// Process-container lifecycle state machine, Unix descriptor cleanup parsing,
+// and Windows Job Object / Debug Observer / suspended thread resumption policies.
+// Mirrors `source-rust/foundation/bounded-process/src/process_child/`:
+// - `process_child.rs`
+// - `descriptors.rs`
+// - `windows/{windows.rs, job.rs, limits.rs, debug.rs, launch.rs}`
+
+use bounded_process.omg as bp;
+
+public const UNIX_ERRNO_EPERM: i32 = 1i32;
+public const UNIX_ERRNO_ESRCH: i32 = 3i32;
+
+public const TERMINATE_CLOSED: u8 = 0u8;
+public const TERMINATE_NEEDS_REAP_AND_RETRY: u8 = 1u8;
+public const TERMINATE_ERROR: u8 = 2u8;
+
+public const FINISH_OK: u8 = 0u8;
+public const FINISH_ERR_CONTAINER_NOT_CLOSED: u8 = 1u8;
+public const FINISH_ERR_NOT_REAPED: u8 = 2u8;
+
+public const WINDOWS_TIME_TICKS_PER_SECOND: u64 = 10000000u64;
+public const MAX_WINDOWS_CPU_SECONDS: u64 = 922337203685u64;
+public const U32_MAX_AS_U64: u64 = 4294967295u64;
+
+public const JOB_MSG_END_OF_JOB_TIME: u32 = 1u32;
+public const JOB_MSG_ACTIVE_PROCESS_LIMIT: u32 = 3u32;
+public const JOB_MSG_ACTIVE_PROCESS_ZERO: u32 = 4u32;
+public const JOB_MSG_PROCESS_MEMORY_LIMIT: u32 = 9u32;
+public const JOB_MSG_JOB_MEMORY_LIMIT: u32 = 10u32;
+
+public const LIMIT_MASK_ACTIVE_PROCESS: u8 = 1u8;
+public const LIMIT_MASK_PROCESS_MEMORY: u8 = 2u8;
+public const LIMIT_MASK_AGGREGATE_MEMORY: u8 = 4u8;
+public const LIMIT_MASK_AGGREGATE_CPU: u8 = 8u8;
+
+public const JOB_LIMIT_OK: u8 = 0u8;
+public const JOB_LIMIT_ERR_CPU_OVERFLOW: u8 = 1u8;
+public const JOB_LIMIT_ERR_ACTIVE_PROCESS_OVERFLOW: u8 = 2u8;
+
+public const JOB_NOTIFY_OK: u8 = 0u8;
+public const JOB_NOTIFY_ERR_KEY_MISMATCH: u8 = 1u8;
+
+public const DEBUG_EVENT_OTHER: u32 = 0u32;
+public const DEBUG_EVENT_EXCEPTION: u32 = 1u32;
+public const DEBUG_EVENT_CREATE_PROCESS: u32 = 3u32;
+public const DEBUG_EVENT_EXIT_PROCESS: u32 = 5u32;
+public const DEBUG_EVENT_LOAD_DLL: u32 = 6u32;
+
+public const STATUS_BREAKPOINT: u32 = 2147483651u32;
+public const STATUS_WX86_BREAKPOINT: u32 = 1073741855u32;
+
+public const DEBUG_CONTINUE_HANDLED: u8 = 0u8;
+public const DEBUG_CONTINUE_NOT_HANDLED: u8 = 1u8;
+
+public const RESUME_DONE: u8 = 0u8;
+public const RESUME_CONTINUE: u8 = 1u8;
+public const RESUME_ERR_NOT_SUSPENDED: u8 = 2u8;
+public const RESUME_ERR_API_FAILED: u8 = 3u8;
+
+public const SNAPSHOT_ATTEMPT_LIMIT: u64 = 8u64;
+
+public data ContainerLifecycleState [copy] {
+    container_closed: bool;
+    reaped: bool;
+    finished: bool;
+}
+
+public data DescriptorParseResult [copy] {
+    valid: bool;
+    descriptor: i32;
+}
+
+public data WindowsJobLimitsResult [copy] {
+    status: u8;
+    active_processes: u32;
+    process_memory_bytes: u64;
+    aggregate_memory_bytes: u64;
+    aggregate_cpu_ticks: i64;
+}
+
+public data WindowsJobObserverState [copy] {
+    owner_key: u64;
+    primary_exited: bool;
+    active_processes_zero: bool;
+    limits_reached_mask: u8;
+}
+
+public data WindowsDebugObserverState [copy] {
+    child_pid: u32;
+    seen_initial_breakpoint: bool;
+    seen_initial_wx86_breakpoint: bool;
+    abnormal_termination: bool;
+    exited: bool;
+}
+
+public data DebugEventStepResult [copy] {
+    continue_disposition: u8;
+    should_stop: bool;
+}
+
+// --- Process Container Lifecycle (`process_child.rs`) ---
+
+public machine container_init(
+) -> ContainerLifecycleState {
+    ContainerLifecycleState { container_closed: false, reaped: false, finished: false }
+}
+
+public machine classify_unix_kill_group_result(
+    succeeded: bool,
+    raw_errno: i32,
+    already_retried: bool
+) -> u8 {
+    match succeeded || raw_errno == UNIX_ERRNO_ESRCH {
+        true -> TERMINATE_CLOSED,
+        false ->
+            match !already_retried && raw_errno == UNIX_ERRNO_EPERM {
+                true -> TERMINATE_NEEDS_REAP_AND_RETRY,
+                false -> TERMINATE_ERROR
+            }
+    }
+}
+
+public machine container_mark_closed(
+    state: @mutable ContainerLifecycleState
+) {
+    state.container_closed = true;
+}
+
+public machine container_mark_reaped(
+    state: @mutable ContainerLifecycleState
+) {
+    state.reaped = true;
+}
+
+public machine container_try_finish(
+    state: @mutable ContainerLifecycleState
+) -> u8 {
+    match !state.container_closed {
+        true -> FINISH_ERR_CONTAINER_NOT_CLOSED,
+        false ->
+            match !state.reaped {
+                true -> FINISH_ERR_NOT_REAPED,
+                false -> {
+                    state.finished = true;
+                    FINISH_OK
+                }
+            }
+    }
+}
+
+public machine container_drop_needs_cleanup(
+    state: @ContainerLifecycleState
+) -> bool {
+    !state.finished
+}
+
+// --- Unix `/dev/fd` Private Descriptor Parsing (`descriptors.rs`) ---
+
+machine parse_decimal_fd_loop(
+    name_bytes: @[u8],
+    byte_index: u64,
+    accumulator: u64
+) -> DescriptorParseResult
+    requires byte_index <= name_bytes.length
+    requires accumulator <= 2147483647u64
+    terminates by name_bytes.length - byte_index
+{
+    transition {
+        byte_index >= name_bytes.length ->
+            match accumulator >= 3u64 {
+                true -> DescriptorParseResult { valid: true, descriptor: accumulator as i32 },
+                false -> DescriptorParseResult { valid: false, descriptor: 0i32 }
+            },
+        _ -> {
+            let byte: u8 = name_bytes[byte_index];
+            match byte < 48u8 || byte > 57u8 {
+                true -> DescriptorParseResult { valid: false, descriptor: 0i32 },
+                false -> {
+                    let digit: u64 = (byte - 48u8) as u64;
+                    match accumulator > 214748364u64 || (accumulator == 214748364u64 && digit > 7u64) {
+                        true -> DescriptorParseResult { valid: false, descriptor: 0i32 },
+                        false -> parse_decimal_fd_loop(name_bytes, byte_index + 1u64, (accumulator * 10u64) + digit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parse_private_descriptor_name(
+    name_bytes: @[u8]
+) -> DescriptorParseResult {
+    match name_bytes.length == 0u64 {
+        true -> DescriptorParseResult { valid: false, descriptor: 0i32 },
+        false -> parse_decimal_fd_loop(name_bytes, 0u64, 0u64)
+    }
+}
+
+// --- Windows Job Object Limits & Notifications (`windows/{limits.rs, job.rs, windows.rs}`) ---
+
+public machine build_windows_job_limits(
+    limits: |bp|::BoundedProcessLimits
+) -> WindowsJobLimitsResult {
+    match limits.active_processes > U32_MAX_AS_U64 {
+        true ->
+            WindowsJobLimitsResult {
+                status: JOB_LIMIT_ERR_ACTIVE_PROCESS_OVERFLOW,
+                active_processes: 0u32,
+                process_memory_bytes: 0u64,
+                aggregate_memory_bytes: 0u64,
+                aggregate_cpu_ticks: 0i64
+            },
+        false ->
+            match limits.cpu_seconds > MAX_WINDOWS_CPU_SECONDS {
+                true ->
+                    WindowsJobLimitsResult {
+                        status: JOB_LIMIT_ERR_CPU_OVERFLOW,
+                        active_processes: 0u32,
+                        process_memory_bytes: 0u64,
+                        aggregate_memory_bytes: 0u64,
+                        aggregate_cpu_ticks: 0i64
+                    },
+                false -> {
+                    // `limits.cpu_seconds <= 922_337_203_685`, so `* 10_000_000 <= i64::MAX`.
+                    let cpu_ticks_u64: u64 = limits.cpu_seconds * WINDOWS_TIME_TICKS_PER_SECOND;
+                    WindowsJobLimitsResult {
+                        status: JOB_LIMIT_OK,
+                        active_processes: limits.active_processes as u32,
+                        process_memory_bytes: limits.process_memory_bytes,
+                        aggregate_memory_bytes: limits.aggregate_memory_bytes,
+                        aggregate_cpu_ticks: cpu_ticks_u64 as i64
+                    }
+                }
+            }
+    }
+}
+
+public machine windows_job_observer_init(
+    owner_key: u64
+) -> WindowsJobObserverState {
+    WindowsJobObserverState {
+        owner_key: owner_key,
+        primary_exited: false,
+        active_processes_zero: false,
+        limits_reached_mask: 0u8
+    }
+}
+
+public machine windows_job_process_notification(
+    state: @mutable WindowsJobObserverState,
+    completion_key: u64,
+    message_code: u32
+) -> u8 {
+    match completion_key != state.owner_key {
+        true -> JOB_NOTIFY_ERR_KEY_MISMATCH,
+        false -> {
+            match message_code {
+                4u32 -> {
+                    state.active_processes_zero = true;
+                },
+                3u32 -> {
+                    state.limits_reached_mask = state.limits_reached_mask | LIMIT_MASK_ACTIVE_PROCESS;
+                },
+                9u32 -> {
+                    state.limits_reached_mask = state.limits_reached_mask | LIMIT_MASK_PROCESS_MEMORY;
+                },
+                10u32 -> {
+                    state.limits_reached_mask = state.limits_reached_mask | LIMIT_MASK_AGGREGATE_MEMORY;
+                },
+                1u32 -> {
+                    state.limits_reached_mask = state.limits_reached_mask | LIMIT_MASK_AGGREGATE_CPU;
+                },
+                _ -> {
+                }
+            };
+            JOB_NOTIFY_OK
+        }
+    }
+}
+
+public machine windows_job_is_complete(
+    state: @WindowsJobObserverState
+) -> bool {
+    state.primary_exited && state.active_processes_zero
+}
+
+// --- Windows Debug Observer (`windows/debug.rs`) ---
+
+public machine windows_debug_observer_init(
+    child_pid: u32
+) -> WindowsDebugObserverState {
+    WindowsDebugObserverState {
+        child_pid: child_pid,
+        seen_initial_breakpoint: false,
+        seen_initial_wx86_breakpoint: false,
+        abnormal_termination: false,
+        exited: false
+    }
+}
+
+public machine windows_debug_observer_step(
+    state: @mutable WindowsDebugObserverState,
+    event_code: u32,
+    event_pid: u32,
+    first_chance: bool,
+    exception_code: u32
+) -> DebugEventStepResult {
+    match event_code == DEBUG_EVENT_EXCEPTION {
+        true ->
+            match first_chance {
+                true ->
+                    match !state.seen_initial_breakpoint && exception_code == STATUS_BREAKPOINT {
+                        true -> {
+                            state.seen_initial_breakpoint = true;
+                            DebugEventStepResult {
+                                continue_disposition: DEBUG_CONTINUE_HANDLED,
+                                should_stop: false
+                            }
+                        },
+                        false ->
+                            match !state.seen_initial_wx86_breakpoint && exception_code == STATUS_WX86_BREAKPOINT {
+                                true -> {
+                                    state.seen_initial_wx86_breakpoint = true;
+                                    DebugEventStepResult {
+                                        continue_disposition: DEBUG_CONTINUE_HANDLED,
+                                        should_stop: false
+                                    }
+                                },
+                                false -> DebugEventStepResult {
+                                        continue_disposition: DEBUG_CONTINUE_NOT_HANDLED,
+                                        should_stop: false
+                                    }
+                            }
+                    },
+                false -> {
+                    match event_pid == state.child_pid {
+                        true -> {
+                            state.abnormal_termination = true;
+                        },
+                        false -> {
+                        }
+                    };
+                    DebugEventStepResult {
+                        continue_disposition: DEBUG_CONTINUE_NOT_HANDLED,
+                        should_stop: false
+                    }
+                }
+            },
+        false ->
+            match event_code == DEBUG_EVENT_EXIT_PROCESS && event_pid == state.child_pid {
+                true -> {
+                    state.exited = true;
+                    DebugEventStepResult {
+                        continue_disposition: DEBUG_CONTINUE_HANDLED,
+                        should_stop: true
+                    }
+                },
+                false -> DebugEventStepResult {
+                        continue_disposition: DEBUG_CONTINUE_HANDLED,
+                        should_stop: false
+                    }
+            }
+    }
+}
+
+// --- Windows Suspended Thread Resumption (`windows/launch.rs`) ---
+
+public machine classify_resume_thread_count(
+    previous_suspend_count: u32
+) -> u8 {
+    match previous_suspend_count {
+        4294967295u32 -> RESUME_ERR_API_FAILED,
+        0u32 -> RESUME_ERR_NOT_SUSPENDED,
+        1u32 -> RESUME_DONE,
+        _ -> RESUME_CONTINUE
+    }
+}

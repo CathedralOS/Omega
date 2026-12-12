@@ -206,14 +206,7 @@ impl ToolCommandChild {
 
 impl BoundedProcessChild {
     pub fn id(&mut self) -> u32 {
-        #[cfg(any(unix, windows))]
-        {
-            self.child.id()
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            self.child.id()
-        }
+        self.child.id()
     }
 
     pub fn spawn(prepared: BoundedProcessPrepared) -> io::Result<Self> {
@@ -339,7 +332,7 @@ impl BoundedProcessChild {
     pub(crate) fn group_signal_refused(error: &io::Error) -> bool {
         #[cfg(unix)]
         {
-            error.raw_os_error() == Some(1)
+            error.raw_os_error() == Some(libc::EPERM)
         }
         #[cfg(not(unix))]
         {
@@ -493,7 +486,7 @@ impl Drop for BoundedProcessChild {
 fn native_container_already_absent(error: &io::Error) -> bool {
     #[cfg(unix)]
     {
-        error.raw_os_error() == Some(3)
+        error.raw_os_error() == Some(libc::ESRCH)
     }
     #[cfg(not(unix))]
     {
