@@ -1,0 +1,250 @@
+use demand_order.omg as dord;
+
+public trait CompileTimeDemandOrderTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sym(
+    idx: u32,
+    gen: u32
+) -> |dord|::SymbolKey {
+    |dord|::SymbolKey { arena_index: idx, generation: gen }
+}
+
+machine settle_round_items(
+    order: @mutable |dord|::DemandOrder,
+    items: @[u32],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len && len <= items.length
+    terminates by len - idx
+{
+    match idx == len {
+        true -> true,
+        false ->
+            match |dord|::demand_order_settle(order, items[idx] as u64) {
+                false -> false,
+                true -> settle_round_items(order, items, idx + 1u64, len)
+            }
+    }
+}
+
+public machine test_value_evaluated_after_every_value_it_reads()
+    satisfies CompileTimeDemandOrderTests::run
+    crashes? Trap
+{
+    // Mirrors `a_value_is_evaluated_after_every_value_it_reads`:
+    // 0 reads 1, 1 reads 2, 2 & 3 free -> rounds: [2, 3], [1], [0], Finished.
+    let holder_syms: [|dord|::SymbolKey; 4] = [
+        sym(1u32, 1u32),
+        sym(2u32, 1u32),
+        sym(3u32, 1u32),
+        sym(4u32, 1u32)
+    ];
+    let holder_spans: [|dord|::SliceSpan; 4] = [
+        |dord|::SliceSpan { start: 0u64, len: 1u64 },
+        |dord|::SliceSpan { start: 1u64, len: 1u64 },
+        |dord|::SliceSpan { start: 2u64, len: 1u64 },
+        |dord|::SliceSpan { start: 3u64, len: 1u64 }
+    ];
+    let read_syms: [|dord|::SymbolKey; 2] = [sym(2u32, 1u32), sym(3u32, 1u32)];
+    let read_spans: [|dord|::SliceSpan; 4] = [
+        |dord|::SliceSpan { start: 0u64, len: 1u64 },
+        |dord|::SliceSpan { start: 1u64, len: 1u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 }
+    ];
+    let waits: [bool; 4] = [true, true, true, true];
+    mutable order: |dord|::DemandOrder;
+    require_true(|dord|::demand_order_build(@holder_spans[..], @holder_syms[..], @read_spans[..], @read_syms[..], @waits[..], @mutable order));
+
+    let r0: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(r0.kind == |dord|::ROUND_EVALUATE && r0.len == 2u64 && r0.items[0u64] == 2u32 && r0.items[1u64] == 3u32);
+    require_true(settle_round_items(@mutable order, @r0.items[..], 0u64, r0.len));
+
+    let r1: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(r1.kind == |dord|::ROUND_EVALUATE && r1.len == 1u64 && r1.items[0u64] == 1u32);
+    require_true(settle_round_items(@mutable order, @r1.items[..], 0u64, r1.len));
+
+    let r2: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(r2.kind == |dord|::ROUND_EVALUATE && r2.len == 1u64 && r2.items[0u64] == 0u32);
+    require_true(settle_round_items(@mutable order, @r2.items[..], 0u64, r2.len));
+
+    let r3: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(r3.kind == |dord|::ROUND_FINISHED && r3.len == 0u64);
+}
+
+public machine test_shared_holder_generation_and_every_value_once()
+    satisfies CompileTimeDemandOrderTests::run
+    crashes? Trap
+{
+    // Mirrors `a_shared_holder_waits_for_each_value_of_its_generation_once`
+    let holder_syms: [|dord|::SymbolKey; 3] = [sym(3u32, 1u32), sym(3u32, 2u32), sym(3u32, 1u32)];
+    let holder_spans: [|dord|::SliceSpan; 4] = [
+        |dord|::SliceSpan { start: 0u64, len: 1u64 },
+        |dord|::SliceSpan { start: 1u64, len: 1u64 },
+        |dord|::SliceSpan { start: 2u64, len: 1u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 }
+    ];
+    let read_syms: [|dord|::SymbolKey; 2] = [sym(3u32, 1u32), sym(3u32, 1u32)];
+    let read_spans: [|dord|::SliceSpan; 4] = [
+        |dord|::SliceSpan { start: 0u64, len: 0u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 },
+        |dord|::SliceSpan { start: 0u64, len: 2u64 }
+    ];
+    let waits: [bool; 4] = [true, true, true, true];
+    mutable order: |dord|::DemandOrder;
+    require_true(|dord|::demand_order_build(@holder_spans[..], @holder_syms[..], @read_spans[..], @read_syms[..], @waits[..], @mutable order));
+    let ns: u64 = order.need_starts[3u64] as u64;
+    let ne: u64 = order.need_starts[4u64] as u64;
+    require_true(ns <= ne && ne <= 128u64 && ne - ns == 2u64 && ns < 127u64);
+    require_true(order.needs[ns] == 0u32 && order.needs[ns + 1u64] == 2u32);
+
+    // Mirrors `every_value_appears_in_exactly_one_round`:
+    // 0 & 1 read 3 twice via two holders; 2 reads 0 & 1 -> rounds [3], [0, 1], [2], Finished.
+    let h2_syms: [|dord|::SymbolKey; 5] = [
+        sym(1u32, 1u32),
+        sym(2u32, 1u32),
+        sym(3u32, 1u32),
+        sym(4u32, 1u32),
+        sym(5u32, 1u32)
+    ];
+    let h2_spans: [|dord|::SliceSpan; 4] = [
+        |dord|::SliceSpan { start: 0u64, len: 1u64 },
+        |dord|::SliceSpan { start: 1u64, len: 1u64 },
+        |dord|::SliceSpan { start: 2u64, len: 1u64 },
+        |dord|::SliceSpan { start: 3u64, len: 2u64 }
+    ];
+    let r2_syms: [|dord|::SymbolKey; 7] = [
+        sym(4u32, 1u32),
+        sym(5u32, 1u32),
+        sym(4u32, 1u32),
+        sym(5u32, 1u32),
+        sym(1u32, 1u32),
+        sym(2u32, 1u32),
+        sym(6u32, 1u32)
+    ];
+    let r2_spans: [|dord|::SliceSpan; 4] = [
+        |dord|::SliceSpan { start: 0u64, len: 2u64 },
+        |dord|::SliceSpan { start: 2u64, len: 2u64 },
+        |dord|::SliceSpan { start: 4u64, len: 3u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 }
+    ];
+    require_true(|dord|::demand_order_build(@h2_spans[..], @h2_syms[..], @r2_spans[..], @r2_syms[..], @waits[..], @mutable order));
+    let p0: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(p0.kind == |dord|::ROUND_EVALUATE && p0.len == 1u64 && p0.items[0u64] == 3u32);
+    require_true(settle_round_items(@mutable order, @p0.items[..], 0u64, p0.len));
+    let p1: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(p1.kind == |dord|::ROUND_EVALUATE && p1.len == 2u64 && p1.items[0u64] == 0u32 && p1.items[1u64] == 1u32);
+    require_true(settle_round_items(@mutable order, @p1.items[..], 0u64, p1.len));
+    let p2: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(p2.kind == |dord|::ROUND_EVALUATE && p2.len == 1u64 && p2.items[0u64] == 2u32);
+    require_true(settle_round_items(@mutable order, @p2.items[..], 0u64, p2.len));
+    let p3: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(p3.kind == |dord|::ROUND_FINISHED);
+}
+
+public machine test_circles_and_self_wait_flags()
+    satisfies CompileTimeDemandOrderTests::run
+    crashes? Trap
+{
+    // Mirrors `values_that_wait_on_each_other_have_no_first_step`:
+    // 0 -> 1, 1 <-> 2, 3 free => [3], then NoFirstStep([1, 2]).
+    let h_syms: [|dord|::SymbolKey; 4] = [
+        sym(1u32, 1u32),
+        sym(2u32, 1u32),
+        sym(3u32, 1u32),
+        sym(4u32, 1u32)
+    ];
+    let h_spans: [|dord|::SliceSpan; 4] = [
+        |dord|::SliceSpan { start: 0u64, len: 1u64 },
+        |dord|::SliceSpan { start: 1u64, len: 1u64 },
+        |dord|::SliceSpan { start: 2u64, len: 1u64 },
+        |dord|::SliceSpan { start: 3u64, len: 1u64 }
+    ];
+    let r_syms: [|dord|::SymbolKey; 3] = [sym(2u32, 1u32), sym(3u32, 1u32), sym(2u32, 1u32)];
+    let r_spans: [|dord|::SliceSpan; 4] = [
+        |dord|::SliceSpan { start: 0u64, len: 1u64 },
+        |dord|::SliceSpan { start: 1u64, len: 1u64 },
+        |dord|::SliceSpan { start: 2u64, len: 1u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 }
+    ];
+    let w4: [bool; 4] = [true, true, true, true];
+    mutable order: |dord|::DemandOrder;
+    require_true(|dord|::demand_order_build(@h_spans[..], @h_syms[..], @r_spans[..], @r_syms[..], @w4[..], @mutable order));
+    let c0: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(c0.kind == |dord|::ROUND_EVALUATE && c0.len == 1u64 && c0.items[0u64] == 3u32);
+    require_true(settle_round_items(@mutable order, @c0.items[..], 0u64, c0.len));
+    let c1: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(c1.kind == |dord|::ROUND_NO_FIRST_STEP && c1.len == 2u64 && c1.items[0u64] == 1u32 && c1.items[1u64] == 2u32);
+
+    // Mirrors `a_value_that_reads_its_own_holder_has_no_first_step`
+    let h2_syms: [|dord|::SymbolKey; 2] = [sym(1u32, 1u32), sym(2u32, 1u32)];
+    let h2_spans: [|dord|::SliceSpan; 2] = [
+        |dord|::SliceSpan { start: 0u64, len: 1u64 },
+        |dord|::SliceSpan { start: 1u64, len: 1u64 }
+    ];
+    let self_syms: [|dord|::SymbolKey; 1] = [sym(1u32, 1u32)];
+    let self_spans: [|dord|::SliceSpan; 2] = [
+        |dord|::SliceSpan { start: 0u64, len: 1u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 }
+    ];
+    let w2_tt: [bool; 2] = [true, true];
+    require_true(|dord|::demand_order_build(@h2_spans[..], @h2_syms[..], @self_spans[..], @self_syms[..], @w2_tt[..], @mutable order));
+    let s0: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(s0.kind == |dord|::ROUND_EVALUATE && s0.len == 1u64 && s0.items[0u64] == 1u32);
+    require_true(settle_round_items(@mutable order, @s0.items[..], 0u64, s0.len));
+    let s1: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(s1.kind == |dord|::ROUND_NO_FIRST_STEP && s1.len == 1u64 && s1.items[0u64] == 0u32);
+
+    // Mirrors `a_value_judged_without_its_own_result_reads_its_holder_freely`
+    let both_syms: [|dord|::SymbolKey; 2] = [sym(1u32, 1u32), sym(2u32, 1u32)];
+    let free_spans: [|dord|::SliceSpan; 2] = [
+        |dord|::SliceSpan { start: 0u64, len: 2u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 }
+    ];
+    let w2_ft: [bool; 2] = [false, true];
+    require_true(|dord|::demand_order_build(@h2_spans[..], @h2_syms[..], @free_spans[..], @both_syms[..], @w2_ft[..], @mutable order));
+    let f0: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(f0.kind == |dord|::ROUND_EVALUATE && f0.len == 1u64 && f0.items[0u64] == 1u32);
+    require_true(settle_round_items(@mutable order, @f0.items[..], 0u64, f0.len));
+    let f1: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(f1.kind == |dord|::ROUND_EVALUATE && f1.len == 1u64 && f1.items[0u64] == 0u32);
+    require_true(settle_round_items(@mutable order, @f1.items[..], 0u64, f1.len));
+    let f2: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(f2.kind == |dord|::ROUND_FINISHED);
+
+    // Mirrors `a_circle_names_the_values_that_wait_on_each_other`:
+    // Both 0 and 1 read {0, 1} -> circle prefers non-self need -> NoFirstStep([0, 1]).
+    let mutual_syms: [|dord|::SymbolKey; 4] = [
+        sym(1u32, 1u32),
+        sym(2u32, 1u32),
+        sym(1u32, 1u32),
+        sym(2u32, 1u32)
+    ];
+    let mutual_spans: [|dord|::SliceSpan; 2] = [
+        |dord|::SliceSpan { start: 0u64, len: 2u64 },
+        |dord|::SliceSpan { start: 2u64, len: 2u64 }
+    ];
+    require_true(|dord|::demand_order_build(@h2_spans[..], @h2_syms[..], @mutual_spans[..], @mutual_syms[..], @w2_tt[..], @mutable order));
+    let m0: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
+    require_true(m0.kind == |dord|::ROUND_NO_FIRST_STEP && m0.len == 2u64 && m0.items[0u64] == 0u32 && m0.items[1u64] == 1u32);
+}

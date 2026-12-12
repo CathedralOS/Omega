@@ -166,11 +166,12 @@ impl DemandOrder {
         if self.ready.is_empty() {
             return Round::NoFirstStep(self.circle());
         }
-        let mut round = std::mem::take(&mut self.ready)
-            .into_iter()
+        self.ready.sort_unstable();
+        let round = self
+            .ready
+            .drain(..)
             .map(|value| value as usize)
             .collect::<Vec<_>>();
-        round.sort_unstable();
         Round::Evaluate(round)
     }
 

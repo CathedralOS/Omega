@@ -1,0 +1,1063 @@
+/*
+source-to-psi/compile_time_invocations/demand_order/demand_order.omg:
+1:1 Omega port of `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/demand_order.rs`.
+
+Flat CSR dependency scheduling (`DemandOrder`) for compile-time evaluation rounds:
+- Deduplicated `(SymbolKey, value)` holder index with O(log N) lower-bound lookup
+- Compressed sparse `needs` and reverse `readers` adjacency rows
+- Zero-allocation round extraction (`ROUND_EVALUATE` / `ROUND_FINISHED` / `ROUND_NO_FIRST_STEP`)
+- Canonical minimum-rotated dependency circle extraction (`demand_order_circle`)
+All loops carry exact structural termination measures with zero synthetic fuel.
+*/
+
+public const MAX_VALUES: u64 = 32u64;
+public const MAX_EDGES: u64 = 128u64;
+public const UNVISITED_STEP: u64 = 18446744073709551615u64;
+
+public const ROUND_EVALUATE: u8 = 0u8;
+public const ROUND_FINISHED: u8 = 1u8;
+public const ROUND_NO_FIRST_STEP: u8 = 2u8;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data SliceSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+data HolderEntry [copy] {
+    key: SymbolKey;
+    value: u32;
+}
+
+public data DemandOrder [copy] {
+    count: u64;
+    waiting_for: [u32; 32];
+    need_starts: [u32; 33];
+    needs: [u32; 128];
+    needs_len: u64;
+    reader_starts: [u32; 33];
+    readers: [u32; 128];
+    readers_len: u64;
+    settled: [bool; 32];
+    ready: [u32; 32];
+    ready_len: u64;
+    unsettled: u64;
+}
+
+public data RoundResult [copy] {
+    kind: u8;
+    items: [u32; 32];
+    len: u64;
+}
+
+machine sym_key_eq(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool
+    reaches none
+{
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+machine sym_key_lt(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool
+    reaches none
+{
+    match a.arena_index < b.arena_index {
+        true -> true,
+        false -> a.arena_index == b.arena_index && a.generation < b.generation
+    }
+}
+
+machine holder_entry_lt(
+    a: HolderEntry,
+    b: HolderEntry
+) -> bool
+    reaches none
+{
+    match sym_key_lt(a.key, b.key) {
+        true -> true,
+        false -> sym_key_eq(a.key, b.key) && a.value < b.value
+    }
+}
+
+machine holder_entry_eq(
+    a: HolderEntry,
+    b: HolderEntry
+) -> bool
+    reaches none
+{
+    sym_key_eq(a.key, b.key) && a.value == b.value
+}
+
+machine insert_holder_sorted(
+    held: @mutable [HolderEntry],
+    pos: u64,
+    entry: HolderEntry
+)
+    requires pos < held.length
+    reaches none
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            held[0u64] = entry;
+        },
+        false -> {
+            let prev: HolderEntry = held[pos - 1u64];
+            match holder_entry_lt(entry, prev) {
+                true -> {
+                    held[pos] = prev;
+                    insert_holder_sorted(held, pos - 1u64, entry)
+                },
+                false -> {
+                    held[pos] = entry;
+                }
+            }
+        }
+    }
+}
+
+machine sort_holders_loop(
+    held: @mutable [HolderEntry],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len && len <= held.length
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            let entry: HolderEntry = held[idx];
+            insert_holder_sorted(held, idx, entry);
+            sort_holders_loop(held, idx + 1u64, len)
+        }
+    }
+}
+
+machine dedup_holders_loop(
+    held: @mutable [HolderEntry],
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= held.length && held.length <= MAX_EDGES && read_idx <= len && write_idx <= len && write_idx >= 1u64
+    ensures result <= len
+    reaches none
+    terminates by len - read_idx
+{
+    match read_idx == len {
+        true -> write_idx,
+        false -> {
+            let cur: HolderEntry = held[read_idx];
+            let prev: HolderEntry = held[write_idx - 1u64];
+            match holder_entry_eq(cur, prev) {
+                true -> dedup_holders_loop(held, read_idx + 1u64, write_idx, len),
+                false ->
+                    match write_idx < len {
+                        true -> {
+                            held[write_idx] = cur;
+                            dedup_holders_loop(held, read_idx + 1u64, write_idx + 1u64, len)
+                        },
+                        false -> write_idx
+                    }
+            }
+        }
+    }
+}
+
+machine collect_value_holders_loop(
+    holder_syms: @[SymbolKey],
+    start: u64,
+    len: u64,
+    off: u64,
+    val_id: u32,
+    held: @mutable [HolderEntry],
+    held_len: u64
+) -> u64
+    requires off <= len && held_len <= held.length
+    ensures result <= held.length
+    reaches none
+    terminates by len - off
+{
+    match off == len {
+        true -> held_len,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < holder_syms.length && held_len < held.length {
+                false -> held_len,
+                true -> {
+                    held[held_len] = HolderEntry { key: holder_syms[idx], value: val_id };
+                    collect_value_holders_loop(holder_syms, start, len, off + 1u64, val_id, held, held_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine collect_all_holders_loop(
+    holder_spans: @[SliceSpan],
+    holder_syms: @[SymbolKey],
+    val_idx: u64,
+    count: u64,
+    held: @mutable [HolderEntry],
+    held_len: u64
+) -> u64
+    requires val_idx <= count && count <= holder_spans.length && count <= MAX_VALUES && held_len <= held.length
+    ensures result <= held.length
+    reaches none
+    terminates by count - val_idx
+{
+    match val_idx == count {
+        true -> held_len,
+        false -> {
+            let span: SliceSpan = holder_spans[val_idx];
+            let next_len: u64 = collect_value_holders_loop(holder_syms, span.start, span.len, 0u64, val_idx as u32, held, held_len);
+            collect_all_holders_loop(holder_spans, holder_syms, val_idx + 1u64, count, held, next_len)
+        }
+    }
+}
+
+machine held_lower_bound(
+    held: @[HolderEntry],
+    lo: u64,
+    span: u64,
+    target: SymbolKey
+) -> u64
+    requires lo <= held.length && span <= held.length - lo
+    ensures result <= held.length
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < held.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match sym_key_lt(held[mid].key, target) {
+                        true -> held_lower_bound(held, mid + 1u64, span_m1 - half, target),
+                        false -> held_lower_bound(held, lo, half, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_u32_range_sorted(
+    arr: @mutable [u32],
+    base: u64,
+    pos: u64,
+    val: u32
+)
+    requires base <= pos && pos < arr.length
+    reaches none
+    terminates by pos - base
+{
+    match pos == base {
+        true -> {
+            arr[base] = val;
+        },
+        false -> {
+            let prev: u32 = arr[pos - 1u64];
+            match val < prev {
+                true -> {
+                    arr[pos] = prev;
+                    insert_u32_range_sorted(arr, base, pos - 1u64, val)
+                },
+                false -> {
+                    arr[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u32_range_loop(
+    arr: @mutable [u32],
+    base: u64,
+    idx: u64,
+    end: u64
+)
+    requires base <= idx && idx <= end && end <= arr.length
+    reaches none
+    terminates by end - idx
+{
+    match idx == end {
+        true -> {
+        },
+        false -> {
+            let v: u32 = arr[idx];
+            insert_u32_range_sorted(arr, base, idx, v);
+            sort_u32_range_loop(arr, base, idx + 1u64, end)
+        }
+    }
+}
+
+machine dedup_u32_range_loop(
+    arr: @mutable [u32],
+    read_idx: u64,
+    write_idx: u64,
+    end: u64
+) -> u64
+    requires end <= arr.length && arr.length <= MAX_EDGES && read_idx <= end && write_idx <= end && write_idx >= 1u64
+    ensures result <= end
+    reaches none
+    terminates by end - read_idx
+{
+    match read_idx == end {
+        true -> write_idx,
+        false -> {
+            let cur: u32 = arr[read_idx];
+            let prev: u32 = arr[write_idx - 1u64];
+            match cur == prev {
+                true -> dedup_u32_range_loop(arr, read_idx + 1u64, write_idx, end),
+                false ->
+                    match write_idx < end {
+                        true -> {
+                            arr[write_idx] = cur;
+                            dedup_u32_range_loop(arr, read_idx + 1u64, write_idx + 1u64, end)
+                        },
+                        false -> write_idx
+                    }
+            }
+        }
+    }
+}
+
+machine append_matching_holders_loop(
+    held: @[HolderEntry],
+    held_len: u64,
+    pos: u64,
+    target: SymbolKey,
+    reader: u64,
+    waits_self: bool,
+    needs: @mutable [u32],
+    needs_len: u64
+) -> u64
+    requires held_len <= held.length && pos <= held_len && needs.length == MAX_EDGES && needs_len <= MAX_EDGES
+    ensures result <= MAX_EDGES
+    reaches none
+    terminates by held_len - pos
+{
+    match pos == held_len {
+        true -> needs_len,
+        false -> {
+            let entry: HolderEntry = held[pos];
+            match !sym_key_eq(entry.key, target) {
+                true -> needs_len,
+                false ->
+                    match ((entry.value as u64) != reader || waits_self) && needs_len < MAX_EDGES {
+                        true -> {
+                            needs[needs_len] = entry.value;
+                            append_matching_holders_loop(held, held_len, pos + 1u64, target, reader, waits_self, needs, needs_len + 1u64)
+                        },
+                        false -> append_matching_holders_loop(held, held_len, pos + 1u64, target, reader, waits_self, needs, needs_len)
+                    }
+            }
+        }
+    }
+}
+
+machine scan_reader_reads_loop(
+    read_syms: @[SymbolKey],
+    start: u64,
+    len: u64,
+    off: u64,
+    held: @[HolderEntry],
+    held_len: u64,
+    reader: u64,
+    waits_self: bool,
+    needs: @mutable [u32],
+    needs_len: u64
+) -> u64
+    requires off <= len && held_len <= held.length && needs.length == MAX_EDGES && needs_len <= MAX_EDGES
+    ensures result <= MAX_EDGES
+    reaches none
+    terminates by len - off
+{
+    match off == len {
+        true -> needs_len,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < read_syms.length {
+                false -> needs_len,
+                true -> {
+                    let sym: SymbolKey = read_syms[idx];
+                    let is_dup: bool = match off > 0u64 {
+                        true -> {
+                            let prev_idx: u64 = start +% (off - 1u64);
+                            prev_idx < read_syms.length && sym_key_eq(read_syms[prev_idx], sym)
+                        },
+                        false -> false
+                    };
+                    match is_dup {
+                        true -> scan_reader_reads_loop(read_syms, start, len, off + 1u64, held, held_len, reader, waits_self, needs, needs_len),
+                        false -> {
+                            let lb: u64 = held_lower_bound(held, 0u64, held_len, sym);
+                            match lb <= held_len {
+                                true -> {
+                                    let next_len: u64 = append_matching_holders_loop(held, held_len, lb, sym, reader, waits_self, needs, needs_len);
+                                    scan_reader_reads_loop(read_syms, start, len, off + 1u64, held, held_len, reader, waits_self, needs, next_len)
+                                },
+                                false -> scan_reader_reads_loop(read_syms, start, len, off + 1u64, held, held_len, reader, waits_self, needs, needs_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bump_reader_counts_loop(
+    needs: @[u32],
+    idx: u64,
+    end: u64,
+    count: u64,
+    reader_counts: @mutable [u32]
+)
+    requires idx <= end && end <= needs.length && count <= reader_counts.length
+    reaches none
+    terminates by end - idx
+{
+    match idx == end {
+        true -> {
+        },
+        false -> {
+            let needed: u64 = needs[idx] as u64;
+            match needed < count && needed < reader_counts.length {
+                true -> {
+                    reader_counts[needed] = reader_counts[needed] +% 1u32;
+                },
+                false -> {
+                }
+            };
+            bump_reader_counts_loop(needs, idx + 1u64, end, count, reader_counts)
+        }
+    }
+}
+
+machine build_needs_rows_loop(
+    read_spans: @[SliceSpan],
+    read_syms: @[SymbolKey],
+    waits_for_itself: @[bool],
+    held: @[HolderEntry],
+    held_len: u64,
+    reader: u64,
+    count: u64,
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    needs_len: u64,
+    reader_counts: @mutable [u32]
+) -> u64
+    requires reader <= count
+        && count <= read_spans.length
+        && count <= waits_for_itself.length
+        && count <= MAX_VALUES
+        && count < need_starts.length
+        && count <= reader_counts.length
+        && held_len <= held.length
+        && needs.length == MAX_EDGES
+        && needs_len <= MAX_EDGES
+    ensures result <= MAX_EDGES
+    reaches none
+    terminates by count - reader
+{
+    match reader == count {
+        true -> {
+            need_starts[count] = needs_len as u32;
+            needs_len
+        },
+        false -> {
+            need_starts[reader] = needs_len as u32;
+            let first: u64 = needs_len;
+            let span: SliceSpan = read_spans[reader];
+            let raw_end: u64 = scan_reader_reads_loop(read_syms, span.start, span.len, 0u64, held, held_len, reader, waits_for_itself[reader], needs, first);
+            match raw_end > first {
+                true -> {
+                    sort_u32_range_loop(needs, first, first + 1u64, raw_end);
+                    let deduped: u64 = dedup_u32_range_loop(needs, first + 1u64, first + 1u64, raw_end);
+                    match first <= deduped {
+                        true -> {
+                            bump_reader_counts_loop(@needs[..], first, deduped, count, reader_counts);
+                            build_needs_rows_loop(
+                                read_spans,
+                                read_syms,
+                                waits_for_itself,
+                                held,
+                                held_len,
+                                reader + 1u64,
+                                count,
+                                need_starts,
+                                needs,
+                                deduped,
+                                reader_counts
+                            )
+                        },
+                        false ->
+                            build_needs_rows_loop(
+                                read_spans,
+                                read_syms,
+                                waits_for_itself,
+                                held,
+                                held_len,
+                                reader + 1u64,
+                                count,
+                                need_starts,
+                                needs,
+                                first,
+                                reader_counts
+                            )
+                    }
+                },
+                false ->
+                    build_needs_rows_loop(
+                        read_spans,
+                        read_syms,
+                        waits_for_itself,
+                        held,
+                        held_len,
+                        reader + 1u64,
+                        count,
+                        need_starts,
+                        needs,
+                        first,
+                        reader_counts
+                    )
+            }
+        }
+    }
+}
+
+machine prefix_sum_readers_loop(
+    reader_counts: @[u32],
+    idx: u64,
+    count: u64,
+    total: u32,
+    reader_starts: @mutable [u32],
+    next_cursor: @mutable [u32]
+) -> u64
+    requires idx <= count && count <= reader_counts.length && count < reader_starts.length && count <= next_cursor.length
+    reaches none
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+            reader_starts[count] = total;
+            total as u64
+        },
+        false -> {
+            reader_starts[idx] = total;
+            next_cursor[idx] = total;
+            prefix_sum_readers_loop(reader_counts, idx + 1u64, count, total +% reader_counts[idx], reader_starts, next_cursor)
+        }
+    }
+}
+
+machine scatter_readers_for_value_loop(
+    needs: @[u32],
+    idx: u64,
+    end: u64,
+    value: u32,
+    count: u64,
+    next_cursor: @mutable [u32],
+    readers: @mutable [u32]
+)
+    requires idx <= end && end <= needs.length && count <= next_cursor.length
+    reaches none
+    terminates by end - idx
+{
+    match idx == end {
+        true -> {
+        },
+        false -> {
+            let needed: u64 = needs[idx] as u64;
+            match needed < count && needed < next_cursor.length {
+                true -> {
+                    let dst: u64 = next_cursor[needed] as u64;
+                    match dst < readers.length {
+                        true -> {
+                            readers[dst] = value;
+                            next_cursor[needed] = next_cursor[needed] +% 1u32;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            scatter_readers_for_value_loop(needs, idx + 1u64, end, value, count, next_cursor, readers)
+        }
+    }
+}
+
+machine fill_waiting_and_readers_loop(
+    value: u64,
+    count: u64,
+    need_starts: @[u32],
+    needs: @[u32],
+    waiting_for: @mutable [u32],
+    next_cursor: @mutable [u32],
+    readers: @mutable [u32],
+    ready: @mutable [u32],
+    ready_len: u64
+) -> u64
+    requires value <= count
+        && count <= MAX_VALUES
+        && count < need_starts.length
+        && count <= waiting_for.length
+        && count <= next_cursor.length
+        && ready.length == MAX_VALUES
+        && ready_len <= MAX_VALUES
+    ensures result <= MAX_VALUES
+    reaches none
+    terminates by count - value
+{
+    match value == count {
+        true -> ready_len,
+        false -> {
+            let s: u64 = need_starts[value] as u64;
+            let e: u64 = need_starts[value + 1u64] as u64;
+            let deg: u32 = match s <= e && e <= needs.length {
+                true -> {
+                    scatter_readers_for_value_loop(needs, s, e, value as u32, count, next_cursor, readers);
+                    (e - s) as u32
+                },
+                false -> 0u32
+            };
+            waiting_for[value] = deg;
+            match deg == 0u32 && ready_len < MAX_VALUES {
+                true -> {
+                    ready[ready_len] = value as u32;
+                    fill_waiting_and_readers_loop(value + 1u64, count, need_starts, needs, waiting_for, next_cursor, readers, ready, ready_len + 1u64)
+                },
+                false -> fill_waiting_and_readers_loop(value + 1u64, count, need_starts, needs, waiting_for, next_cursor, readers, ready, ready_len)
+            }
+        }
+    }
+}
+
+machine clear_order_arrays(
+    out: @mutable DemandOrder,
+    idx: u64
+)
+    requires idx <= MAX_VALUES
+    reaches none
+    terminates by MAX_VALUES - idx
+{
+    match idx == MAX_VALUES {
+        true -> {
+            out.need_starts[MAX_VALUES] = 0u32;
+            out.reader_starts[MAX_VALUES] = 0u32;
+        },
+        false -> {
+            out.waiting_for[idx] = 0u32;
+            out.need_starts[idx] = 0u32;
+            out.reader_starts[idx] = 0u32;
+            out.settled[idx] = false;
+            out.ready[idx] = 0u32;
+            clear_order_arrays(out, idx + 1u64)
+        }
+    }
+}
+
+// 1:1 port of `DemandOrder::new` / `DemandOrder::with_dependencies`.
+public machine demand_order_build(
+    holder_spans: @[SliceSpan],
+    holder_syms: @[SymbolKey],
+    read_spans: @[SliceSpan],
+    read_syms: @[SymbolKey],
+    waits_for_itself: @[bool],
+    out: @mutable DemandOrder
+) -> bool
+    reaches none
+{
+    let count: u64 = holder_spans.length;
+    match count > MAX_VALUES || count != read_spans.length || count != waits_for_itself.length {
+        true -> false,
+        false -> {
+            clear_order_arrays(out, 0u64);
+            out.count = count;
+            out.unsettled = count;
+            out.needs_len = 0u64;
+            out.readers_len = 0u64;
+            out.ready_len = 0u64;
+
+            mutable held: [HolderEntry; 128];
+            let raw_held_len: u64 = collect_all_holders_loop(holder_spans, holder_syms, 0u64, count, @mutable held[..], 0u64);
+            let held_len: u64 = match raw_held_len > 1u64 {
+                true -> {
+                    sort_holders_loop(@mutable held[..], 1u64, raw_held_len);
+                    dedup_holders_loop(@mutable held[..], 1u64, 1u64, raw_held_len)
+                },
+                false -> raw_held_len
+            };
+
+            mutable reader_counts: [u32; 32];
+            let nlen: u64 = build_needs_rows_loop(
+                read_spans,
+                read_syms,
+                waits_for_itself,
+                @held[..],
+                held_len,
+                0u64,
+                count,
+                @mutable out.need_starts[..],
+                @mutable out.needs[..],
+                0u64,
+                @mutable reader_counts[..]
+            );
+            out.needs_len = nlen;
+
+            mutable next_cursor: [u32; 32];
+            let rlen: u64 = prefix_sum_readers_loop(@reader_counts[..], 0u64, count, 0u32, @mutable out.reader_starts[..], @mutable next_cursor[..]);
+            out.readers_len = rlen;
+
+            let ready_count: u64 = fill_waiting_and_readers_loop(
+                0u64,
+                count,
+                @out.need_starts[..],
+                @out.needs[..],
+                @mutable out.waiting_for[..],
+                @mutable next_cursor[..],
+                @mutable out.readers[..],
+                @mutable out.ready[..],
+                0u64
+            );
+            out.ready_len = ready_count;
+            true
+        }
+    }
+}
+
+// First unsettled value in position order, or `count` if all settled.
+machine find_first_unsettled_loop(
+    settled: @[bool],
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= count && count <= settled.length
+    reaches none
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false ->
+            match !settled[idx] {
+                true -> idx,
+                false -> find_first_unsettled_loop(settled, idx + 1u64, count)
+            }
+    }
+}
+
+// Mirrors `unsettled_need` in `DemandOrder::circle`: prefers an unsettled need
+// other than `value` itself when one exists.
+machine find_unsettled_need_loop(
+    needs: @[u32],
+    settled: @[bool],
+    idx: u64,
+    end: u64,
+    value: u64,
+    has_self: bool
+) -> u64
+    requires idx <= end && end <= needs.length
+    reaches none
+    terminates by end - idx
+{
+    match idx == end {
+        true ->
+            match has_self {
+                true -> value,
+                false -> MAX_VALUES
+            },
+        false -> {
+            let needed: u64 = needs[idx] as u64;
+            match needed < settled.length && !settled[needed] {
+                false -> find_unsettled_need_loop(needs, settled, idx + 1u64, end, value, has_self),
+                true ->
+                    match needed == value {
+                        true -> find_unsettled_need_loop(needs, settled, idx + 1u64, end, value, true),
+                        false -> needed
+                    }
+            }
+        }
+    }
+}
+
+machine init_steps_loop(
+    step: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= step.length
+    reaches none
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            step[idx] = UNVISITED_STEP;
+            init_steps_loop(step, idx + 1u64, count)
+        }
+    }
+}
+
+data CircleWalkResult [copy] {
+    cycle_start: u64;
+    walk_len: u64;
+}
+
+machine walk_circle_loop(
+    order: @DemandOrder,
+    cur: u64,
+    step: @mutable [u64],
+    walk: @mutable [u32],
+    walk_len: u64
+) -> CircleWalkResult
+    requires order.count <= MAX_VALUES && walk_len <= order.count && step.length >= MAX_VALUES && walk.length >= MAX_VALUES
+    ensures result.walk_len <= order.count
+    reaches none
+    terminates by order.count - walk_len
+{
+    match cur >= order.count {
+        true -> CircleWalkResult { cycle_start: 0u64, walk_len: walk_len },
+        false ->
+            match step[cur] != UNVISITED_STEP {
+                true -> CircleWalkResult { cycle_start: step[cur], walk_len: walk_len },
+                false ->
+                    match walk_len == order.count {
+                        true -> CircleWalkResult { cycle_start: 0u64, walk_len: walk_len },
+                        false -> {
+                            step[cur] = walk_len;
+                            walk[walk_len] = cur as u32;
+                            let ns: u64 = order.need_starts[cur] as u64;
+                            let ne: u64 = order.need_starts[cur + 1u64] as u64;
+                            let nxt: u64 = match ns <= ne && ne <= MAX_EDGES {
+                                true -> find_unsettled_need_loop(@order.needs[..], @order.settled[..], ns, ne, cur, false),
+                                false -> MAX_VALUES
+                            };
+                            match nxt >= order.count {
+                                true -> CircleWalkResult { cycle_start: 0u64, walk_len: walk_len + 1u64 },
+                                false -> walk_circle_loop(order, nxt, step, walk, walk_len + 1u64)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine find_min_pos_loop(
+    walk: @[u32],
+    start: u64,
+    idx: u64,
+    end: u64,
+    best_off: u64,
+    best_val: u32
+) -> u64
+    requires start <= idx && idx <= end && end <= walk.length
+    reaches none
+    terminates by end - idx
+{
+    match idx == end {
+        true -> best_off,
+        false -> {
+            let v: u32 = walk[idx];
+            match v < best_val {
+                true -> find_min_pos_loop(walk, start, idx + 1u64, end, idx - start, v),
+                false -> find_min_pos_loop(walk, start, idx + 1u64, end, best_off, best_val)
+            }
+        }
+    }
+}
+
+machine copy_rotated_loop(
+    walk: @[u32],
+    start: u64,
+    cycle_len: u64,
+    rot: u64,
+    idx: u64,
+    out: @mutable [u32]
+)
+    requires start <= walk.length
+        && cycle_len <= walk.length - start
+        && cycle_len <= MAX_VALUES
+        && cycle_len <= out.length
+        && idx <= cycle_len
+        && rot < cycle_len
+    reaches none
+    terminates by cycle_len - idx
+{
+    match idx == cycle_len {
+        true -> {
+        },
+        false -> {
+            let src_off: u64 = (rot + idx) % cycle_len;
+            out[idx] = walk[start + src_off];
+            copy_rotated_loop(walk, start, cycle_len, rot, idx + 1u64, out)
+        }
+    }
+}
+
+machine copy_u32_prefix_loop(
+    src: @[u32],
+    dst: @mutable [u32],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len && len <= src.length && len <= dst.length
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            dst[idx] = src[idx];
+            copy_u32_prefix_loop(src, dst, idx + 1u64, len)
+        }
+    }
+}
+
+// 1:1 port of `DemandOrder::next_round` (including canonical rotated `circle()`).
+public machine demand_order_next_round(
+    order: @mutable DemandOrder
+) -> RoundResult
+    reaches none
+{
+    mutable out_items: [u32; 32];
+    match order.unsettled == 0u64 {
+        true -> RoundResult { kind: ROUND_FINISHED, items: out_items, len: 0u64 },
+        false ->
+            match order.ready_len == 0u64 {
+                true ->
+                    match order.count > MAX_VALUES {
+                        true -> RoundResult { kind: ROUND_NO_FIRST_STEP, items: out_items, len: 0u64 },
+                        false -> {
+                            let start_val: u64 = find_first_unsettled_loop(@order.settled[..], 0u64, order.count);
+                            match start_val >= order.count {
+                                true -> RoundResult { kind: ROUND_NO_FIRST_STEP, items: out_items, len: 0u64 },
+                                false -> {
+                                    mutable step: [u64; 32];
+                                    init_steps_loop(@mutable step[..], 0u64, order.count);
+                                    mutable walk: [u32; 32];
+                                    let res: CircleWalkResult = walk_circle_loop(order, start_val, @mutable step[..], @mutable walk[..], 0u64);
+                                    match res.cycle_start < res.walk_len && res.walk_len <= MAX_VALUES {
+                                        false -> RoundResult { kind: ROUND_NO_FIRST_STEP, items: out_items, len: 0u64 },
+                                        true -> {
+                                            let cycle_len: u64 = res.walk_len - res.cycle_start;
+                                            let min_off: u64 = find_min_pos_loop(
+                                                @walk[..],
+                                                res.cycle_start,
+                                                res.cycle_start + 1u64,
+                                                res.walk_len,
+                                                0u64,
+                                                walk[res.cycle_start]
+                                            );
+                                            let rot: u64 = match min_off < cycle_len {
+                                                true -> min_off,
+                                                false -> 0u64
+                                            };
+                                            copy_rotated_loop(@walk[..], res.cycle_start, cycle_len, rot, 0u64, @mutable out_items[..]);
+                                            RoundResult { kind: ROUND_NO_FIRST_STEP, items: out_items, len: cycle_len }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false -> {
+                    let rlen: u64 = match order.ready_len <= MAX_VALUES {
+                        true -> order.ready_len,
+                        false -> MAX_VALUES
+                    };
+                    match rlen > 1u64 {
+                        true -> {
+                            sort_u32_range_loop(@mutable order.ready[..], 0u64, 1u64, rlen);
+                        },
+                        false -> {
+                        }
+                    };
+                    copy_u32_prefix_loop(@order.ready[..], @mutable out_items[..], 0u64, rlen);
+                    order.ready_len = 0u64;
+                    RoundResult { kind: ROUND_EVALUATE, items: out_items, len: rlen }
+                }
+            }
+    }
+}
+
+machine release_readers_loop(
+    order: @mutable DemandOrder,
+    idx: u64,
+    end: u64
+)
+    requires idx <= end && end <= MAX_EDGES
+    reaches none
+    terminates by end - idx
+{
+    match idx == end {
+        true -> {
+        },
+        false -> {
+            let reader: u64 = order.readers[idx] as u64;
+            match reader < MAX_VALUES && order.waiting_for[reader] > 0u32 {
+                true -> {
+                    let rem: u32 = order.waiting_for[reader] - 1u32;
+                    order.waiting_for[reader] = rem;
+                    match rem == 0u32 && order.ready_len < MAX_VALUES {
+                        true -> {
+                            let rpos: u64 = order.ready_len;
+                            order.ready[rpos] = reader as u32;
+                            order.ready_len = rpos + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            release_readers_loop(order, idx + 1u64, end)
+        }
+    }
+}
+
+// 1:1 port of `DemandOrder::settle`.
+public machine demand_order_settle(
+    order: @mutable DemandOrder,
+    value: u64
+) -> bool
+    reaches none
+{
+    match value >= order.count || value >= MAX_VALUES || order.settled[value] || order.waiting_for[value] != 0u32 || order.unsettled == 0u64 {
+        true -> false,
+        false -> {
+            order.settled[value] = true;
+            order.unsettled = order.unsettled - 1u64;
+            let rs: u64 = order.reader_starts[value] as u64;
+            let re: u64 = order.reader_starts[value + 1u64] as u64;
+            match rs <= re && re <= MAX_EDGES {
+                true -> {
+                    release_readers_loop(order, rs, re);
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
