@@ -1,0 +1,183 @@
+// Stage 02 inline assembly instruction contract validation: control-register
+// mov routing, target intersection, arithmetic immediate admissibility,
+// privilege-exit arity, flags-restore place checks, and packed operands.
+
+public const MOV_REG_ORDINARY: u8 = 0u8;
+public const MOV_REG_CR2: u8 = 1u8;
+public const MOV_REG_CR3: u8 = 2u8;
+public const MOV_REG_ZF: u8 = 3u8;
+
+public const MOV_ROUTE_ORDINARY: u8 = 0u8;
+public const MOV_ROUTE_WRITE_CR3: u8 = 1u8;
+public const MOV_ROUTE_READ_CR2: u8 = 2u8;
+public const MOV_ROUTE_READ_CR3: u8 = 3u8;
+public const MOV_ROUTE_ERR_WRITE_CR2: u8 = 4u8;
+public const MOV_ROUTE_ERR_CR_TO_CR: u8 = 5u8;
+public const MOV_ROUTE_ERR_WRITE_ZF: u8 = 6u8;
+
+public const TARGET_ANY: u8 = 0u8;
+public const TARGET_X86_64: u8 = 1u8;
+public const TARGET_AARCH64: u8 = 2u8;
+public const TARGET_INCOMPATIBLE: u8 = 3u8;
+
+public const SHAPE_REGISTER_MOVE: u8 = 0u8;
+public const SHAPE_ADD: u8 = 1u8;
+public const SHAPE_SUBTRACT: u8 = 2u8;
+public const SHAPE_SUBTRACT_THREE_OP: u8 = 3u8;
+public const SHAPE_COMPARE: u8 = 4u8;
+public const SHAPE_TEST: u8 = 5u8;
+public const SHAPE_OTHER: u8 = 6u8;
+
+public const PRODUCER_NONE: u8 = 0u8;
+public const PRODUCER_SUBTRACT: u8 = 1u8;
+public const PRODUCER_ADD: u8 = 2u8;
+public const PRODUCER_BITWISE_AND: u8 = 3u8;
+
+public const CLOBBER_RFLAGS: u8 = 0u8;
+public const CLOBBER_NZCV: u8 = 1u8;
+
+public const EXIT_INTERRUPT_RETURN: u8 = 0u8;
+public const EXIT_SYSTEM_RETURN: u8 = 1u8;
+
+public const EXPR_KIND_NAME: u8 = 0u8;
+public const EXPR_KIND_MEMBER: u8 = 1u8;
+public const EXPR_KIND_INDEXED: u8 = 2u8;
+public const EXPR_KIND_UNARY: u8 = 3u8;
+public const EXPR_KIND_OTHER: u8 = 4u8;
+
+public const TRANSFER_LOAD: u8 = 0u8;
+public const TRANSFER_STORE: u8 = 1u8;
+
+public const PACKED_OP_OK: u8 = 0u8;
+public const PACKED_OP_ERR_BRACKETED: u8 = 1u8;
+public const PACKED_OP_ERR_SCRATCH_REG: u8 = 2u8;
+
+public const U32_MAX_U64: u64 = 4294967295u64;
+public const AARCH64_IMM12_MAX: u64 = 4095u64;
+
+public machine classify_register_move_operands(
+    dst_reg: u8,
+    src_reg: u8
+) -> u8 {
+    match dst_reg == MOV_REG_CR2 {
+        true -> MOV_ROUTE_ERR_WRITE_CR2,
+        false ->
+            match dst_reg == MOV_REG_CR3 {
+                true ->
+                    match src_reg == MOV_REG_CR3 || src_reg == MOV_REG_CR2 {
+                        true -> MOV_ROUTE_ERR_CR_TO_CR,
+                        false -> MOV_ROUTE_WRITE_CR3
+                    },
+                false ->
+                    match src_reg == MOV_REG_CR2 {
+                        true -> MOV_ROUTE_READ_CR2,
+                        false ->
+                            match src_reg == MOV_REG_CR3 {
+                                true -> MOV_ROUTE_READ_CR3,
+                                false ->
+                                    match dst_reg == MOV_REG_ZF {
+                                        true -> MOV_ROUTE_ERR_WRITE_ZF,
+                                        false -> MOV_ROUTE_ORDINARY
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine intersect_asm_target(
+    lhs: u8,
+    rhs: u8
+) -> u8 {
+    match lhs == TARGET_INCOMPATIBLE || rhs == TARGET_INCOMPATIBLE {
+        true -> TARGET_INCOMPATIBLE,
+        false ->
+            match lhs == TARGET_ANY {
+                true -> rhs,
+                false ->
+                    match rhs == TARGET_ANY || lhs == rhs {
+                        true -> lhs,
+                        false -> TARGET_INCOMPATIBLE
+                    }
+            }
+    }
+}
+
+public machine select_arithmetic_flag_producer(
+    shape: u8
+) -> u8 {
+    match shape == SHAPE_SUBTRACT || shape == SHAPE_SUBTRACT_THREE_OP || shape == SHAPE_COMPARE {
+        true -> PRODUCER_SUBTRACT,
+        false ->
+            match shape == SHAPE_ADD {
+                true -> PRODUCER_ADD,
+                false ->
+                    match shape == SHAPE_TEST {
+                        true -> PRODUCER_BITWISE_AND,
+                        false -> PRODUCER_NONE
+                    }
+            }
+    }
+}
+
+public machine select_compare_clobber_kind(
+    register_target: u8
+) -> u8 {
+    match register_target == TARGET_AARCH64 {
+        true -> CLOBBER_NZCV,
+        false -> CLOBBER_RFLAGS
+    }
+}
+
+public machine admits_arithmetic_immediate(
+    value: u64,
+    register_target: u8
+) -> bool {
+    match value <= U32_MAX_U64 {
+        false -> false,
+        true ->
+            match register_target == TARGET_AARCH64 {
+                false -> true,
+                true -> value <= AARCH64_IMM12_MAX || ((value & AARCH64_IMM12_MAX) == 0u64 && (value >> 12u64) <= AARCH64_IMM12_MAX)
+            }
+    }
+}
+
+public machine validate_privilege_exit_arity(
+    exit_kind: u8,
+    operand_count: u32
+) -> bool {
+    match exit_kind == EXIT_INTERRUPT_RETURN {
+        true -> operand_count == 1u32 || operand_count == 2u32 || operand_count == 5u32 || operand_count == 6u32,
+        false -> operand_count == 2u32 || operand_count == 4u32
+    }
+}
+
+public machine is_admitted_flags_restore_place(
+    expr_kind: u8,
+    has_application: bool,
+    is_deref_unary: bool
+) -> bool {
+    (expr_kind == EXPR_KIND_NAME && !has_application) || expr_kind == EXPR_KIND_MEMBER || expr_kind == EXPR_KIND_INDEXED || (expr_kind == EXPR_KIND_UNARY
+        && is_deref_unary)
+}
+
+public machine memory_transfer_destination_is_first(
+    transfer_kind: u8
+) -> bool {
+    transfer_kind == TRANSFER_LOAD
+}
+
+public machine validate_packed_integer_operand(
+    is_bracketed: bool,
+    is_scratch_register: bool
+) -> u8 {
+    match is_bracketed {
+        true -> PACKED_OP_ERR_BRACKETED,
+        false ->
+            match is_scratch_register {
+                true -> PACKED_OP_ERR_SCRATCH_REG,
+                false -> PACKED_OP_OK
+            }
+    }
+}

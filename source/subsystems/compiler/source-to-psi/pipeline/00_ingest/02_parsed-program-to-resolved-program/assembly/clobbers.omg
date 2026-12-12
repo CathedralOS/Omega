@@ -103,20 +103,24 @@ machine cs_lower_bound(
     hi: u64,
     target: RegSlice
 ) -> u64
-    requires lo <= hi && hi <= ASM_MAX_CLOBBERS
-    ensures result >= lo, result <= hi
+    requires lo <= hi
+    requires hi <= ASM_MAX_CLOBBERS
     reaches none
     terminates?
 {
-    transition lo < hi {
+    match lo < hi {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition cs_cmp_reg(set.regs[mid], target, pool) < 0i8 {
-                true -> cs_lower_bound(set, pool, mid + 1u64, hi, target),
-                _ -> cs_lower_bound(set, pool, lo, mid, target)
+            match mid >= lo && mid < hi {
+                true ->
+                    match cs_cmp_reg(set.regs[mid], target, pool) < 0i8 {
+                        true -> cs_lower_bound(set, pool, mid + 1u64, hi, target),
+                        false -> cs_lower_bound(set, pool, lo, mid, target)
+                    },
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 

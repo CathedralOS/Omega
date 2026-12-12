@@ -45,16 +45,32 @@ impl PreparedInstruction {
         }
     }
 }
-fn is_bare_identifier(syntax_trees: &SyntaxTrees, expr: ExpressionHandle, expected: &str) -> bool {
-    matches!(
-        syntax_trees.expressions.expression(expr),
-        ExpressionNode::Name {
-            members,
-            application: None,
-        } if matches!(
-            syntax_trees.expressions.identifier_path_members(*members),
-            [name] if name.as_str(syntax_trees) == expected
-        )
+fn bare_identifier_str(syntax_trees: &SyntaxTrees, expr: ExpressionHandle) -> Option<&str> {
+    let ExpressionNode::Name {
+        members,
+        application: None,
+    } = syntax_trees.expressions.expression(expr)
+    else {
+        return None;
+    };
+    let [name] = syntax_trees.expressions.identifier_path_members(*members) else {
+        return None;
+    };
+    Some(name.as_str(syntax_trees))
+}
+
+fn missing_operand_error(
+    syntax_trees: &SyntaxTrees,
+    mnemonic: &Identifier,
+    mnemonic_site: SourceSpan,
+) -> Diagnostic {
+    error(
+        mnemonic_site,
+        ResolutionRefusalKind::InvalidAssemblyOperand,
+        format!(
+            "assembly instruction `{}` is missing an operand",
+            mnemonic.as_str(syntax_trees)
+        ),
     )
 }
 
@@ -219,16 +235,6 @@ pub(super) fn prepare_instruction(
         AssemblyOperands::Transition(_) => &[],
     };
     let mut operands = values.iter().copied();
-    let spelling = mnemonic.as_str(syntax_trees).to_owned();
-    let mut next_operand = || {
-        operands.next().ok_or_else(|| {
-            error(
-                mnemonic_site,
-                ResolutionRefusalKind::InvalidAssemblyOperand,
-                format!("assembly instruction `{spelling}` is missing an operand"),
-            )
-        })
-    };
     let Some(entry) = asm_catalog_entry(mnemonic.as_str(syntax_trees)) else {
         return Err(error(
             mnemonic_site,
@@ -303,28 +309,39 @@ pub(super) fn prepare_instruction(
         | AsmInstructionShape::Compare
         | AsmInstructionShape::Test
         | AsmInstructionShape::RegisterMove => {
-            let destination = next_operand()?;
-
-            let first_source = next_operand()?;
-            let (left, source) = if contract.shape == AsmInstructionShape::SubtractThreeOperand {
-                let right = next_operand()?;
+            let destination = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let first_source = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let three_operand = contract.shape == AsmInstructionShape::SubtractThreeOperand;
+            let (left, source) = if three_operand {
+                let right = operands
+                    .next()
+                    .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
                 (first_source, right)
             } else {
                 (destination, first_source)
             };
-            for operand in [destination, left, source] {
-                reject_bracketed_asm_operand(
-                    syntax_trees,
-                    mnemonic_site,
-                    mnemonic.as_str(syntax_trees),
-                    operand,
-                )?;
+            let mnemonic_spelling = mnemonic.as_str(syntax_trees);
+            reject_bracketed_asm_operand(
+                syntax_trees,
+                mnemonic_site,
+                mnemonic_spelling,
+                destination,
+            )?;
+            if three_operand {
+                reject_bracketed_asm_operand(syntax_trees, mnemonic_site, mnemonic_spelling, left)?;
             }
+            reject_bracketed_asm_operand(syntax_trees, mnemonic_site, mnemonic_spelling, source)?;
+            let dst_ident = bare_identifier_str(syntax_trees, destination);
+            let src_ident = bare_identifier_str(syntax_trees, source);
             if contract.shape == AsmInstructionShape::RegisterMove {
-                let dst_is_cr2 = is_bare_identifier(syntax_trees, destination, "cr2");
-                let src_is_cr2 = is_bare_identifier(syntax_trees, source, "cr2");
-                let dst_is_cr3 = is_bare_identifier(syntax_trees, destination, "cr3");
-                let src_is_cr3 = is_bare_identifier(syntax_trees, source, "cr3");
+                let dst_is_cr2 = dst_ident == Some("cr2");
+                let src_is_cr2 = src_ident == Some("cr2");
+                let dst_is_cr3 = dst_ident == Some("cr3");
+                let src_is_cr3 = src_ident == Some("cr3");
                 if dst_is_cr2 {
                     return Err(error(
                         mnemonic_site,
@@ -349,9 +366,7 @@ pub(super) fn prepare_instruction(
                     else {
                         unreachable!("write_cr3 contract must exist");
                     };
-                    let arguments = syntax_trees
-                        .expressions
-                        .insert_expression_handles(vec![source]);
+                    let arguments = syntax_trees.expressions.insert_expression_handles([source]);
                     if operands.next().is_some() {
                         return Err(error(
                             mnemonic_site,
@@ -422,40 +437,49 @@ pub(super) fn prepare_instruction(
                     ));
                 }
             }
-            if matches!(syntax_trees.expressions.expression(destination), ExpressionNode::Name { members: path, application: path_application } if path_application.is_none() && matches!(syntax_trees.expressions.identifier_path_members(path.to_owned()), [name] if name.as_str(syntax_trees) == "zf"))
-            {
+            if dst_ident == Some("zf") {
                 return Err(error(
                     mnemonic_site,
                     ResolutionRefusalKind::InvalidAssemblyOperand,
                     "mov/sub/subs/add/cmp cannot directly write ZF; its version is established by the catalog arithmetic result",
                 ));
             }
-            for operand in [destination, left, source] {
-                if let ExpressionNode::Name {
-                    members: path,
-                    application: path_application,
-                } = syntax_trees.expressions.expression(operand)
-                    && path_application.is_none()
-                    && let [name] = syntax_trees
-                        .expressions
-                        .identifier_path_members(path.to_owned())
-                    && let Some((_, target, _)) = scratch_register(name.as_str(syntax_trees))
-                {
-                    contract.target = contract.target.intersect(target).ok_or_else(|| {
-                        error(
-                            mnemonic_site,
-                            ResolutionRefusalKind::InvalidAssemblyOperand,
-                            "assembly instruction and register operands require incompatible targets",
-                        )
-                    })?;
-                }
+            let left_ident = if three_operand {
+                bare_identifier_str(syntax_trees, left)
+            } else {
+                dst_ident
+            };
+            let dst_reg_target = dst_ident
+                .and_then(scratch_register)
+                .map(|(_, target, _)| target);
+            let left_reg_target = if three_operand {
+                left_ident
+                    .and_then(scratch_register)
+                    .map(|(_, target, _)| target)
+            } else {
+                dst_reg_target
+            };
+            let src_reg_target = src_ident
+                .and_then(scratch_register)
+                .map(|(_, target, _)| target);
+            for target in [dst_reg_target, left_reg_target, src_reg_target]
+                .into_iter()
+                .flatten()
+            {
+                contract.target = contract.target.intersect(target).ok_or_else(|| {
+                    error(
+                        mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
+                        "assembly instruction and register operands require incompatible targets",
+                    )
+                })?;
             }
             let producer = arithmetic_flag_producer(contract.shape);
             let value = if let Some(producer) = producer {
                 let spelling = mnemonic.as_str(syntax_trees);
                 let ExpressionNode::Name {
-                    members: path,
                     application: path_application,
+                    ..
                 } = syntax_trees.expressions.expression(destination)
                 else {
                     return Err(error(
@@ -471,48 +495,19 @@ pub(super) fn prepare_instruction(
                         format!("{spelling} requires an unapplied modeled register destination"),
                     ));
                 }
-                let [name] = syntax_trees
-                    .expressions
-                    .identifier_path_members(path.to_owned())
-                else {
+                let Some(register_target) = dst_reg_target else {
                     return Err(error(
                         mnemonic_site,
                         ResolutionRefusalKind::InvalidAssemblyOperand,
                         format!("{spelling} requires a modeled 32-bit register destination"),
                     ));
                 };
-                let Some((_, register_target, _)) = scratch_register(name.as_str(syntax_trees))
-                else {
+                if three_operand && left_reg_target != Some(register_target) {
                     return Err(error(
                         mnemonic_site,
                         ResolutionRefusalKind::InvalidAssemblyOperand,
-                        format!("{spelling} requires a modeled 32-bit register destination"),
+                        format!("{spelling} requires a modeled 32-bit register left input"),
                     ));
-                };
-                contract.target = contract.target.intersect(register_target).ok_or_else(|| {
-                    error(
-                        mnemonic_site,
-                        ResolutionRefusalKind::InvalidAssemblyOperand,
-                        "assembly instruction and register operands require incompatible targets",
-                    )
-                })?;
-                if contract.shape == AsmInstructionShape::SubtractThreeOperand {
-                    let modeled_left = match syntax_trees.expressions.expression(left) {
-                        ExpressionNode::Name {
-                            members: path,
-                            application: path_application,
-                        } if path_application.is_none() => {
-                            matches!(syntax_trees.expressions.identifier_path_members(path.to_owned()), [name] if scratch_register(name.as_str(syntax_trees)).is_some_and(|(_, target, _)| target == register_target))
-                        }
-                        _ => false,
-                    };
-                    if !modeled_left {
-                        return Err(error(
-                            mnemonic_site,
-                            ResolutionRefusalKind::InvalidAssemblyOperand,
-                            format!("{spelling} requires a modeled 32-bit register left input"),
-                        ));
-                    }
                 }
                 if contract.shape == AsmInstructionShape::Compare {
                     contract.clobbers = match register_target {
@@ -527,13 +522,7 @@ pub(super) fn prepare_instruction(
                                 || value <= 4095
                                 || (value & 4095 == 0 && value >> 12 <= 4095))
                     }),
-                    ExpressionNode::Name {
-                        members: path,
-                        application: path_application,
-                    } if path_application.is_none() => {
-                        matches!(syntax_trees.expressions.identifier_path_members(path.to_owned()), [name] if scratch_register(name.as_str(syntax_trees)).is_some_and(|(_, target, _)| target == register_target))
-                    }
-                    _ => false,
+                    _ => src_reg_target == Some(register_target),
                 };
                 if !admitted_source {
                     return Err(error(
@@ -544,6 +533,7 @@ pub(super) fn prepare_instruction(
                         ),
                     ));
                 }
+                let same_register = left_ident.is_some() && left_ident == src_ident;
                 match producer {
                     generated_statements::ArithmeticFlagProducer::Subtract => {
                         generated_statements::subtraction(syntax_trees, left, source)
@@ -552,30 +542,6 @@ pub(super) fn prepare_instruction(
                         generated_statements::addition(syntax_trees, left, source)
                     }
                     generated_statements::ArithmeticFlagProducer::BitwiseAnd => {
-                        let same_register = match (
-                            syntax_trees.expressions.expression(left),
-                            syntax_trees.expressions.expression(source),
-                        ) {
-                            (
-                                ExpressionNode::Name {
-                                    members: left_path,
-                                    application: None,
-                                },
-                                ExpressionNode::Name {
-                                    members: right_path,
-                                    application: None,
-                                },
-                            ) => {
-                                let left_members = syntax_trees
-                                    .expressions
-                                    .identifier_path_members(left_path.to_owned());
-                                let right_members = syntax_trees
-                                    .expressions
-                                    .identifier_path_members(right_path.to_owned());
-                                matches!((left_members, right_members), ([l], [r]) if l.as_str(syntax_trees) == r.as_str(syntax_trees))
-                            }
-                            _ => false,
-                        };
                         if same_register {
                             left
                         } else {
@@ -615,21 +581,15 @@ pub(super) fn prepare_instruction(
             })
         }
         AsmInstructionShape::MemoryTransfer(kind) => {
-            let first = next_operand()?;
-
-            let second = next_operand()?;
-            reject_bracketed_asm_operand(
-                syntax_trees,
-                mnemonic_site,
-                mnemonic.as_str(syntax_trees),
-                first,
-            )?;
-            reject_bracketed_asm_operand(
-                syntax_trees,
-                mnemonic_site,
-                mnemonic.as_str(syntax_trees),
-                second,
-            )?;
+            let first = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let second = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let mnemonic_spelling = mnemonic.as_str(syntax_trees);
+            reject_bracketed_asm_operand(syntax_trees, mnemonic_site, mnemonic_spelling, first)?;
+            reject_bracketed_asm_operand(syntax_trees, mnemonic_site, mnemonic_spelling, second)?;
             let (target, value) = match kind {
                 AsmMemoryTransferKind::Load => (first, second),
                 AsmMemoryTransferKind::Store => (second, first),
@@ -675,10 +635,10 @@ pub(super) fn prepare_instruction(
             contract,
         )),
         AsmInstructionShape::SoftwareInterrupt => {
-            let vector = next_operand()?;
-            let arguments = syntax_trees
-                .expressions
-                .insert_expression_handles(vec![vector]);
+            let vector = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let arguments = syntax_trees.expressions.insert_expression_handles([vector]);
             Ok(PreparedInstruction::new(
                 asm_intrinsic_call(syntax_trees, mnemonic, "asm#int", arguments),
                 contract,
@@ -687,12 +647,15 @@ pub(super) fn prepare_instruction(
         AsmInstructionShape::PortOut
         | AsmInstructionShape::PortOut16
         | AsmInstructionShape::PortOut32 => {
-            let port = next_operand()?;
-
-            let value = next_operand()?;
+            let port = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let value = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             let arguments = syntax_trees
                 .expressions
-                .insert_expression_handles(vec![port, value]);
+                .insert_expression_handles([port, value]);
             let intrinsic = match contract.shape {
                 AsmInstructionShape::PortOut => "asm#port_out",
                 AsmInstructionShape::PortOut16 => "asm#port_out16",
@@ -707,12 +670,13 @@ pub(super) fn prepare_instruction(
         AsmInstructionShape::PortIn
         | AsmInstructionShape::PortIn16
         | AsmInstructionShape::PortIn32 => {
-            let destination = next_operand()?;
-
-            let port = next_operand()?;
-            let arguments = syntax_trees
-                .expressions
-                .insert_expression_handles(vec![port]);
+            let destination = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let port = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let arguments = syntax_trees.expressions.insert_expression_handles([port]);
             let intrinsic = match contract.shape {
                 AsmInstructionShape::PortIn => "asm#port_in",
                 AsmInstructionShape::PortIn16 => "asm#port_in16",
@@ -729,7 +693,9 @@ pub(super) fn prepare_instruction(
             Ok(PreparedInstruction::new(statement, contract))
         }
         AsmInstructionShape::TimeStampCounterRead => {
-            let destination = next_operand()?;
+            let destination = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             let statement = asm_intrinsic_result_assignment(
                 syntax_trees,
                 mnemonic,
@@ -741,17 +707,11 @@ pub(super) fn prepare_instruction(
         }
         AsmInstructionShape::MemoryFence(kind) => {
             let kind = if kind.target() == AsmTargetApplicability::Aarch64 {
-                let option = next_operand()?;
-                let value = match syntax_trees.expressions.expression(option) {
-                    ExpressionNode::Name {
-                        members,
-                        application: None,
-                    } => match syntax_trees.expressions.identifier_path_members(*members) {
-                        [name] => AsmFenceKind::from_aarch64_option(name.as_str(syntax_trees)),
-                        _ => None,
-                    },
-                    _ => None,
-                };
+                let option = operands
+                    .next()
+                    .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+                let value = bare_identifier_str(syntax_trees, option)
+                    .and_then(AsmFenceKind::from_aarch64_option);
                 value.ok_or_else(|| {
                     error(
                         mnemonic_site,
@@ -788,7 +748,9 @@ pub(super) fn prepare_instruction(
             contract,
         )),
         AsmInstructionShape::FlagsSnapshot => {
-            let destination = next_operand()?;
+            let destination = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             let statement = asm_intrinsic_result_assignment(
                 syntax_trees,
                 mnemonic,
@@ -799,7 +761,9 @@ pub(super) fn prepare_instruction(
             Ok(PreparedInstruction::new(statement, contract))
         }
         AsmInstructionShape::FlagsRestore => {
-            let source = next_operand()?;
+            let source = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             let is_place = matches!(
                 syntax_trees.expressions.expression(source),
                 ExpressionNode::Name {
@@ -819,21 +783,20 @@ pub(super) fn prepare_instruction(
                     "asm instruction `popfq` requires a saved-flags `u64` place, not a literal or computed value",
                 ));
             }
-            let arguments = syntax_trees
-                .expressions
-                .insert_expression_handles(vec![source]);
+            let arguments = syntax_trees.expressions.insert_expression_handles([source]);
             Ok(PreparedInstruction::new(
                 asm_intrinsic_call(syntax_trees, mnemonic, "asm#popfq", arguments),
                 contract,
             ))
         }
         AsmInstructionShape::MsrRead => {
-            let destination = next_operand()?;
-
-            let index = next_operand()?;
-            let arguments = syntax_trees
-                .expressions
-                .insert_expression_handles(vec![index]);
+            let destination = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let index = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let arguments = syntax_trees.expressions.insert_expression_handles([index]);
             let statement = asm_intrinsic_result_assignment(
                 syntax_trees,
                 mnemonic,
@@ -844,19 +807,24 @@ pub(super) fn prepare_instruction(
             Ok(PreparedInstruction::new(statement, contract))
         }
         AsmInstructionShape::MsrWrite => {
-            let index = next_operand()?;
-
-            let value = next_operand()?;
+            let index = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let value = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             let arguments = syntax_trees
                 .expressions
-                .insert_expression_handles(vec![index, value]);
+                .insert_expression_handles([index, value]);
             Ok(PreparedInstruction::new(
                 asm_intrinsic_call(syntax_trees, mnemonic, "asm#wrmsr", arguments),
                 contract,
             ))
         }
         AsmInstructionShape::ControlRegisterRead(register) => {
-            let destination = next_operand()?;
+            let destination = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             let statement = asm_intrinsic_result_assignment(
                 syntax_trees,
                 mnemonic,
@@ -867,10 +835,10 @@ pub(super) fn prepare_instruction(
             Ok(PreparedInstruction::new(statement, contract))
         }
         AsmInstructionShape::ControlRegisterWrite(register) => {
-            let source = next_operand()?;
-            let arguments = syntax_trees
-                .expressions
-                .insert_expression_handles(vec![source]);
+            let source = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let arguments = syntax_trees.expressions.insert_expression_handles([source]);
             Ok(PreparedInstruction::new(
                 asm_intrinsic_call(
                     syntax_trees,
@@ -884,7 +852,9 @@ pub(super) fn prepare_instruction(
             ))
         }
         AsmInstructionShape::SystemRegisterRead(register) => {
-            let destination = next_operand()?;
+            let destination = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             let statement = asm_intrinsic_result_assignment(
                 syntax_trees,
                 mnemonic,
@@ -895,10 +865,10 @@ pub(super) fn prepare_instruction(
             Ok(PreparedInstruction::new(statement, contract))
         }
         AsmInstructionShape::SystemRegisterWrite(register) => {
-            let source = next_operand()?;
-            let arguments = syntax_trees
-                .expressions
-                .insert_expression_handles(vec![source]);
+            let source = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
+            let arguments = syntax_trees.expressions.insert_expression_handles([source]);
             Ok(PreparedInstruction::new(
                 asm_intrinsic_call(
                     syntax_trees,
@@ -912,10 +882,12 @@ pub(super) fn prepare_instruction(
             ))
         }
         AsmInstructionShape::GlobalDescriptorTable(operation) => {
-            let operand = next_operand()?;
+            let operand = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             let arguments = syntax_trees
                 .expressions
-                .insert_expression_handles(vec![operand]);
+                .insert_expression_handles([operand]);
             Ok(PreparedInstruction::new(
                 asm_intrinsic_call(
                     syntax_trees,
@@ -927,7 +899,9 @@ pub(super) fn prepare_instruction(
             ))
         }
         AsmInstructionShape::FxState(operation) => {
-            let operand = next_operand()?;
+            let operand = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             reject_bracketed_asm_operand(
                 syntax_trees,
                 mnemonic_site,
@@ -936,7 +910,7 @@ pub(super) fn prepare_instruction(
             )?;
             let arguments = syntax_trees
                 .expressions
-                .insert_expression_handles(vec![operand]);
+                .insert_expression_handles([operand]);
             Ok(PreparedInstruction::new(
                 asm_intrinsic_call(
                     syntax_trees,
@@ -949,11 +923,12 @@ pub(super) fn prepare_instruction(
         }
         AsmInstructionShape::PrivilegeExit(kind) => {
             let collected: Vec<ExpressionHandle> = operands.by_ref().collect();
+            let mnemonic_spelling = mnemonic.as_str(syntax_trees);
             for &operand in &collected {
                 reject_bracketed_asm_operand(
                     syntax_trees,
                     mnemonic_site,
-                    mnemonic.as_str(syntax_trees),
+                    mnemonic_spelling,
                     operand,
                 )?;
             }
@@ -988,46 +963,49 @@ pub(super) fn prepare_instruction(
             ))
         }
         AsmInstructionShape::PackedInteger(primitive) => {
-            let destination = next_operand()?;
+            let destination = operands
+                .next()
+                .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
             let mut inputs = Vec::with_capacity(primitive.inputs());
             for _ in 0..primitive.inputs() {
-                inputs.push(next_operand()?);
+                inputs.push(
+                    operands.next().ok_or_else(|| {
+                        missing_operand_error(syntax_trees, mnemonic, mnemonic_site)
+                    })?,
+                );
             }
-            let mut immediates = Vec::with_capacity(primitive.immediates());
-            for _ in 0..primitive.immediates() {
-                immediates.push(next_operand()?);
-            }
+            let immediate_count = primitive.immediates();
+            let mut machine_arguments = Vec::with_capacity(immediate_count);
+            let mnemonic_spelling = mnemonic.as_str(syntax_trees);
             for &operand in std::iter::once(&destination).chain(&inputs) {
                 reject_bracketed_asm_operand(
                     syntax_trees,
                     mnemonic_site,
-                    mnemonic.as_str(syntax_trees),
+                    mnemonic_spelling,
                     operand,
                 )?;
-                if let ExpressionNode::Name {
-                    members,
-                    application: None,
-                } = syntax_trees.expressions.expression(operand)
-                    && let [name] = syntax_trees.expressions.identifier_path_members(*members)
-                    && scratch_register(name.as_str(syntax_trees)).is_some()
+                if bare_identifier_str(syntax_trees, operand)
+                    .and_then(scratch_register)
+                    .is_some()
                 {
                     return Err(error(
                         mnemonic_site,
                         ResolutionRefusalKind::InvalidAssemblyOperand,
                         format!(
-                            "asm instruction `{}` reads and writes typed array places, not \
-                             scratch registers",
-                            mnemonic.as_str(syntax_trees)
+                            "asm instruction `{mnemonic_spelling}` reads and writes typed array places, not \
+                             scratch registers"
                         ),
                     ));
                 }
             }
-            let mut machine_arguments = Vec::with_capacity(immediates.len());
-            for immediate in immediates {
+            for _ in 0..immediate_count {
+                let immediate = operands
+                    .next()
+                    .ok_or_else(|| missing_operand_error(syntax_trees, mnemonic, mnemonic_site))?;
                 machine_arguments.push(packed_immediate(
                     syntax_trees,
                     mnemonic_site,
-                    mnemonic.as_str(syntax_trees),
+                    mnemonic_spelling,
                     immediate,
                 )?);
             }
