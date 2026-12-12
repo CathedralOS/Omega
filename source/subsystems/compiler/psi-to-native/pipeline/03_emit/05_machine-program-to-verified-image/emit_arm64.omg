@@ -4264,6 +4264,9 @@ machine emit_a64_inst(
             _ -> COND_GE
         }
     }
+    // V0..V6 and V16..V29 can carry live values here. Only V30 and
+    // V31 are free for scalar reloads. V7 holds a third operand or a
+    // spilled result. FMADD reads the addend before writing its result.
     machine emit_fcmp_pair_a64(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
@@ -4277,19 +4280,19 @@ machine emit_a64_inst(
         let r1: u8 = |ra|::get_val_reg(plan, a1);
         let vn: u32 = match r0 != |ra|::REG_NONE {
             true -> (r0 as u32),
-            _ -> REG_V0
+            _ -> REG_V30
         };
         let vm: u32 = match r1 != |ra|::REG_NONE {
             true -> (r1 as u32),
-            _ -> REG_V1
+            _ -> REG_V31
         };
         let ok0: bool = match r0 != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_load_val_fp(plan, pc, a0, REG_V0, is_f64, out)
+            _ -> |enc|::a64_load_val_fp(plan, pc, a0, REG_V30, is_f64, out)
         };
         let ok1: bool = ok0 && match r1 != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_load_val_fp(plan, pc, a1, REG_V1, is_f64, out)
+            _ -> |enc|::a64_load_val_fp(plan, pc, a1, REG_V31, is_f64, out)
         };
         ok1 && emit_word(
             out,
@@ -4941,23 +4944,23 @@ machine emit_a64_inst(
         let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
         let vd: u32 = match dr != |ra|::REG_NONE {
             true -> (dr as u32),
-            _ -> REG_V0
+            _ -> |enc|::REG_V7
         };
         let vn: u32 = match r0 != |ra|::REG_NONE {
             true -> (r0 as u32),
-            _ -> REG_V0
+            _ -> REG_V30
         };
         let vm: u32 = match r1 != |ra|::REG_NONE {
             true -> (r1 as u32),
-            _ -> REG_V1
+            _ -> REG_V31
         };
         let ok0: bool = match r0 != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V0, is_f64, out)
+            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V30, is_f64, out)
         };
         let ok1: bool = ok0 && match r1 != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg1, REG_V1, is_f64, out)
+            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg1, REG_V31, is_f64, out)
         };
         let op_w: u32 = match is_f64 {
             true ->
@@ -4977,7 +4980,7 @@ machine emit_a64_inst(
         };
         ok1 && emit_word(out, op_w) && match dr != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_store_fp_val(plan, pc, REG_V0, inst.dst, is_f64, out)
+            _ -> |enc|::a64_store_fp_val(plan, pc, |enc|::REG_V7, inst.dst, is_f64, out)
         }
     }
     machine emit_float_unary(
@@ -4995,11 +4998,11 @@ machine emit_a64_inst(
         };
         let vn: u32 = match r0 != |ra|::REG_NONE {
             true -> (r0 as u32),
-            _ -> REG_V0
+            _ -> REG_V30
         };
         let ok0: bool = match r0 != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V0, is_f64, out)
+            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V30, is_f64, out)
         };
         ok0 && emit_word(
             out,
@@ -5030,27 +5033,27 @@ machine emit_a64_inst(
         };
         let vn: u32 = match r0 != |ra|::REG_NONE {
             true -> (r0 as u32),
-            _ -> REG_V0
+            _ -> REG_V30
         };
         let vm: u32 = match r1 != |ra|::REG_NONE {
             true -> (r1 as u32),
-            _ -> REG_V1
+            _ -> REG_V31
         };
         let va: u32 = match r2 != |ra|::REG_NONE {
             true -> (r2 as u32),
-            _ -> REG_V2
+            _ -> |enc|::REG_V7
         };
         let ok0: bool = match r0 != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V0, is_f64, out)
+            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V30, is_f64, out)
         };
         let ok1: bool = ok0 && match r1 != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg1, REG_V1, is_f64, out)
+            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg1, REG_V31, is_f64, out)
         };
         let ok2: bool = ok1 && match r2 != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_load_val_fp(plan, pc, inst.imm, REG_V2, is_f64, out)
+            _ -> |enc|::a64_load_val_fp(plan, pc, inst.imm, |enc|::REG_V7, is_f64, out)
         };
         ok2 && emit_word(
             out,
@@ -5108,23 +5111,23 @@ machine emit_a64_inst(
             true -> |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out),
             _ ->
                 match src_fp {
-                    true -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V0, true, out),
-                    _ -> (|enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) && emit_word(out, enc_fmov_x_to_d(REG_V0, REG_X16)))
+                    true -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V30, true, out),
+                    _ -> (|enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) && emit_word(out, enc_fmov_x_to_d(REG_V30, REG_X16)))
                 }
         };
         let op_w: u32 = match kind {
             0 ->
                 match inst.type_id == |psi|::TY_F64 {
-                    true -> enc_fcvt_s_to_d(REG_V0, REG_V0),
-                    _ -> enc_fcvt_d_to_s(REG_V0, REG_V0)
+                    true -> enc_fcvt_s_to_d(REG_V30, REG_V30),
+                    _ -> enc_fcvt_d_to_s(REG_V30, REG_V30)
                 },
-            1 -> enc_scvtf_x_to_d(REG_V0, REG_X16),
-            2 -> enc_fcvtzs_d_to_x(REG_X16, REG_V0),
-            _ -> enc_fmov_d_to_x(REG_X16, REG_V0)
+            1 -> enc_scvtf_x_to_d(REG_V30, REG_X16),
+            2 -> enc_fcvtzs_d_to_x(REG_X16, REG_V30),
+            _ -> enc_fmov_d_to_x(REG_X16, REG_V30)
         };
         let _r0: u8 = r0;
         ok_in && emit_word(out, op_w) && match dst_fp && (kind == 0 || kind == 1) {
-            true -> |enc|::a64_store_fp_val(plan, pc, REG_V0, inst.dst, inst.type_id == |psi|::TY_F64, out),
+            true -> |enc|::a64_store_fp_val(plan, pc, REG_V30, inst.dst, inst.type_id == |psi|::TY_F64, out),
             _ ->
                 match dst_fp && dr != |ra|::REG_NONE {
                     true -> emit_word(out, enc_fmov_x_to_d(dr as u32, REG_X16)),
@@ -5148,11 +5151,11 @@ machine emit_a64_inst(
         };
         let vn: u32 = match r0 != |ra|::REG_NONE {
             true -> (r0 as u32),
-            _ -> REG_V0
+            _ -> REG_V30
         };
         let ok0: bool = match r0 != |ra|::REG_NONE {
             true -> true,
-            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V0, is_f64, out)
+            _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V30, is_f64, out)
         };
         ok0 && emit_word(
             out,
