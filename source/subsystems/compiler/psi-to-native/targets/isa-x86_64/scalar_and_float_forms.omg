@@ -243,8 +243,8 @@ public machine encode_materialize_i64(
             }
         },
         _ -> {
-            transition bits <= 4294967295u64 {
-                true -> {
+            transition {
+                bits <= 4294967295u64 -> {
                     let r0: |sfe|::AppendResult = match dst >= 8u8 {
                         true -> p2(out, 0u64, 65u8, 184u8 | (dst & 7u8)),
                         _ -> p1(out, 0u64, 184u8 | (dst & 7u8))
@@ -252,6 +252,17 @@ public machine encode_materialize_i64(
                     transition r0.ok && r0.next_len <= out.length {
                         true -> p_u32(out, r0.next_len, bits as u32),
                         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                // Only the negative i32 range has ones in every bit from 31 through 63.
+                bits >= 18446744071562067968u64 -> {
+                    let header: |sfe|::AppendResult = p3(out, 0u64, |sfe|::rex64(0u8, 0u8, dst), 199u8, |sfe|::modrm(3u8, 0u8, dst));
+                    transition header.ok {
+                        true -> {
+                            let bytes: [u8; 8] = |cb|::u64_to_le_bytes(bits);
+                            p4(out, header.next_len, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
+                        },
+                        _ -> header
                     }
                 },
                 _ -> {

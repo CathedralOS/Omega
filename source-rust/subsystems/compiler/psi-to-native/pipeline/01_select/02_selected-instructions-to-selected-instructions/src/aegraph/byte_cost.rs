@@ -233,6 +233,39 @@ mod tests {
     }
 
     #[test]
+    fn x86_move_price_is_the_shortest_lossless_immediate() {
+        let target = NativeTarget::linux_x64();
+        for bits in [
+            0,
+            0x7fff_ffff,
+            0x8000_0000,
+            0xffff_ffff,
+            0x1_0000_0000,
+            0xffff_ffff_7fff_ffff,
+            0xffff_ffff_8000_0000,
+            u64::MAX,
+        ] {
+            // Compare independent candidates at the fixed low-register binding.
+            let low = bits & 0xffff_ffff;
+            let extended = if low & 0x8000_0000 == 0 {
+                low
+            } else {
+                low | 0xffff_ffff_0000_0000
+            };
+            let expected = [(low, 5), (extended, 7), (bits, 10)]
+                .into_iter()
+                .filter_map(|(written, price)| (written == bits).then_some(price))
+                .min();
+            let row = selected(target, ENode::Const(bits));
+            assert_eq!(
+                encoded_bytes(target.architecture, &row),
+                expected,
+                "{bits:#x}"
+            );
+        }
+    }
+
+    #[test]
     fn output_copy_prices_match_replay() {
         for (target, expected) in [
             (NativeTarget::linux_x64(), 3),

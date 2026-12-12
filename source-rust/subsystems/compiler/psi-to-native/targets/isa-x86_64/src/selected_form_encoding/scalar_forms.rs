@@ -524,6 +524,10 @@ pub(crate) fn encode_unchecked(
                 }
                 bytes.push(0xb8 | (regs[0] & 7));
                 bytes.extend((bits as u32).to_le_bytes());
+            } else if let Ok(immediate) = i32::try_from(bits as i64) {
+                // REX.W + C7 /0 writes the sign-extended imm32 without touching flags.
+                bytes.extend([rex64(0, 0, regs[0]), 0xc7, modrm(3, 0, regs[0])]);
+                bytes.extend(immediate.to_le_bytes());
             } else {
                 bytes.extend([0x48 | (regs[0] >> 3), 0xb8 | (regs[0] & 7)]);
                 bytes.extend(bits.to_le_bytes());
