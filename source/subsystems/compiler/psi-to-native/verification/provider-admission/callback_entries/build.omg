@@ -1,0 +1,8 @@
+use callback_entries_test.omg as cetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_callback_entries" };
+    _ = builder.tests.group::<|cetest|::CallbackEntriesTests::run>();
+}
