@@ -170,9 +170,7 @@ public machine canonical_segment(
 public machine fixed_read_segments(
     path: @[ReadProjection],
     out: @mutable [PathSegment]
-) -> FixedSegmentsResult
-    terminates?
-{
+) -> FixedSegmentsResult {
     fixed_read_segments_step(path, out, 0u64)
 }
 
@@ -181,46 +179,38 @@ machine fixed_read_segments_step(
     out: @mutable [PathSegment],
     idx: u64
 ) -> FixedSegmentsResult
-    terminates?
+    requires idx <= path.length
+    terminates by path.length - idx
 {
     match idx < path.length {
         false -> FixedSegmentsResult { valid: true, written: idx },
         true ->
             match idx < out.length {
                 false -> FixedSegmentsResult { valid: false, written: idx },
-                true -> fixed_read_one(path, out, idx)
-            }
-    }
-}
-
-machine fixed_read_one(
-    path: @[ReadProjection],
-    out: @mutable [PathSegment],
-    idx: u64
-) -> FixedSegmentsResult
-    requires idx < path.length && idx < out.length
-    terminates?
-{
-    let step: ReadProjection = path[idx];
-    match step.kind == PROJ_REFERENT {
-        true -> {
-            out[idx] = PathSegment { kind: SEG_REFERENT, payload: 0u64 };
-            fixed_read_segments_step(path, out, idx + 1u64)
-        },
-        false ->
-            match step.kind == PROJ_STATIC && is_canonical_segment_kind(step.static_seg_kind) {
                 true -> {
-                    out[idx] = PathSegment { kind: step.static_seg_kind, payload: step.payload };
-                    fixed_read_segments_step(path, out, idx + 1u64)
-                },
-                false ->
-                    match step.kind == PROJ_INDEX_LITERAL && !step.is_negative_literal {
+                    let step: ReadProjection = path[idx];
+                    match step.kind == PROJ_REFERENT {
                         true -> {
-                            out[idx] = PathSegment { kind: SEG_FIXED_INDEX, payload: step.payload };
+                            out[idx] = PathSegment { kind: SEG_REFERENT, payload: 0u64 };
                             fixed_read_segments_step(path, out, idx + 1u64)
                         },
-                        false -> FixedSegmentsResult { valid: false, written: idx }
+                        false ->
+                            match step.kind == PROJ_STATIC && is_canonical_segment_kind(step.static_seg_kind) {
+                                true -> {
+                                    out[idx] = PathSegment { kind: step.static_seg_kind, payload: step.payload };
+                                    fixed_read_segments_step(path, out, idx + 1u64)
+                                },
+                                false ->
+                                    match step.kind == PROJ_INDEX_LITERAL && !step.is_negative_literal {
+                                        true -> {
+                                            out[idx] = PathSegment { kind: SEG_FIXED_INDEX, payload: step.payload };
+                                            fixed_read_segments_step(path, out, idx + 1u64)
+                                        },
+                                        false -> FixedSegmentsResult { valid: false, written: idx }
+                                    }
+                            }
                     }
+                }
             }
     }
 }
@@ -230,9 +220,7 @@ public machine extended_lineage(
     base_len: u64,
     extra: @[PathSegment],
     out: @mutable [PathSegment]
-) -> ExtendedLineageResult
-    terminates?
-{
+) -> ExtendedLineageResult {
     match base_len <= out.length && extra.length <= out.length - base_len {
         false -> ExtendedLineageResult { status: BIND_REFUSED, total_len: base_len },
         true -> extended_lineage_step(base_len, extra, out, 0u64)
@@ -246,7 +234,7 @@ machine extended_lineage_step(
     idx: u64
 ) -> ExtendedLineageResult
     requires base_len <= out.length && extra.length <= out.length - base_len && idx <= extra.length
-    terminates?
+    terminates by extra.length - idx
 {
     match idx < extra.length {
         false -> ExtendedLineageResult { status: BIND_OK, total_len: base_len + extra.length },
@@ -268,9 +256,7 @@ public machine beneath_self_place(
     base_len: u64,
     extra: @[PathSegment],
     out: @mutable [PathSegment]
-) -> ExtendedLineageResult
-    terminates?
-{
+) -> ExtendedLineageResult {
     match root == self_place {
         false -> ExtendedLineageResult { status: BIND_REFUSED, total_len: base_len },
         true -> extended_lineage(base_len, extra, out)
@@ -281,9 +267,7 @@ public machine beneath_self_place(
 public machine position_of_case(
     cases: @[u64],
     target_case: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     position_of_case_step(cases, target_case, 0u64)
 }
 
@@ -292,7 +276,8 @@ machine position_of_case_step(
     target_case: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= cases.length
+    terminates by cases.length - idx
 {
     match idx < cases.length {
         false -> NOT_FOUND,
@@ -309,9 +294,7 @@ public machine clause_input(
     rows: @[ValueRow],
     value_id: u64,
     expected_type: ScalarTypeDesc
-) -> ObservationOutcome
-    terminates?
-{
+) -> ObservationOutcome {
     clause_input_step(rows, value_id, expected_type, 0u64)
 }
 
@@ -321,7 +304,8 @@ machine clause_input_step(
     expected_type: ScalarTypeDesc,
     idx: u64
 ) -> ObservationOutcome
-    terminates?
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
     match idx < rows.length {
         false -> ObservationOutcome {
@@ -450,9 +434,7 @@ public machine lookup_case_name(
     names: @[EntryCaseName],
     place_id: u64,
     case_id: u64
-) -> CaseAnswer
-    terminates?
-{
+) -> CaseAnswer {
     lookup_case_name_step(names, place_id, case_id, 0u64)
 }
 
@@ -462,7 +444,8 @@ machine lookup_case_name_step(
     case_id: u64,
     idx: u64
 ) -> CaseAnswer
-    terminates?
+    requires idx <= names.length
+    terminates by names.length - idx
 {
     match idx < names.length {
         false -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 },
@@ -484,9 +467,7 @@ public machine held_case_at(
     target_excluded: bool,
     other_excluded_mask: u64,
     boundary_names: @[EntryCaseName]
-) -> CaseAnswer
-    terminates?
-{
+) -> CaseAnswer {
     match primary.reached_kind == REACHED_CASE {
         true ->
             match primary.selected_case == target_case {
@@ -508,9 +489,7 @@ machine held_case_exclusion(
     target_excluded: bool,
     other_excluded_mask: u64,
     boundary_names: @[EntryCaseName]
-) -> CaseAnswer
-    terminates?
-{
+) -> CaseAnswer {
     let target_pos: u64 = position_of_case(declared_cases, target_case);
     match target_pos == NOT_FOUND {
         true -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 },
@@ -536,7 +515,8 @@ machine all_other_cases_excluded(
     excluded_mask: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= declared_cases.length
+    terminates by declared_cases.length - idx
 {
     match idx < declared_cases.length {
         false -> true,

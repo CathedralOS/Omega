@@ -455,7 +455,7 @@ machine zero_u64_step(
 ) -> u64
     requires count <= buf.length
     requires index <= count
-    terminates?
+    terminates by count - index
 {
     match index < count {
         false -> count,
@@ -476,7 +476,7 @@ machine count_transfer_sources_step(
     requires edge_count <= edges.length
     requires eq_count < offsets.length
     requires index <= edge_count
-    terminates?
+    terminates by edge_count - index
 {
     match index < edge_count {
         false -> edge_count,
@@ -508,7 +508,7 @@ machine prefix_sum_offsets_step(
 ) -> u64
     requires eq_count < offsets.length
     requires index <= eq_count
-    terminates?
+    terminates by eq_count - index
 {
     match index < eq_count {
         false -> offsets[eq_count],
@@ -537,7 +537,7 @@ machine copy_u64_step(
     requires count <= src.length
     requires count <= dst.length
     requires index <= count
-    terminates?
+    terminates by count - index
 {
     match index < count {
         false -> count,
@@ -559,7 +559,7 @@ machine scatter_transfers_step(
     requires edge_count <= edges.length
     requires eq_count <= cursors.length
     requires index <= edge_count
-    terminates?
+    terminates by edge_count - index
 {
     match index < edge_count {
         false -> edge_count,
@@ -593,9 +593,7 @@ public machine build_transfer_csr(
     offsets: @mutable [u64],
     cursors: @mutable [u64],
     csr_edges: @mutable [TransferEdge]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match edge_count <= edges.length && eq_count < offsets.length && eq_count <= cursors.length {
         false -> 0u64,
         true -> {
@@ -623,7 +621,7 @@ machine seed_worklist_step(
     requires pending_len <= index
     requires index <= eq_count
     ensures result <= eq_count
-    terminates?
+    terminates by eq_count - index
 {
     match index < eq_count {
         false -> pending_len,
@@ -669,7 +667,7 @@ machine propagate_transfers_step(
     requires edge_pos <= edge_end
     requires pending_len <= pending.length
     ensures result <= pending.length
-    terminates?
+    terminates by edge_end - edge_pos
 {
     match edge_pos < edge_end {
         false -> pending_len,
@@ -730,7 +728,7 @@ machine solve_worklist_step(
     requires eq_count < offsets.length
     requires eq_count <= queued.length
     requires pending_len <= pending.length
-    terminates?
+    terminates by steps_left
 {
     match pending_len == 0u64 || steps_left == 0u64 {
         true -> 0u64,
@@ -766,9 +764,7 @@ public machine solve_equations(
     pending: @mutable [u64],
     root: u64,
     max_steps: u64
-) -> Reached
-    terminates?
-{
+) -> Reached {
     match eq_count <= equations.length && eq_count < offsets.length && eq_count <= queued.length && eq_count <= pending.length && root < eq_count {
         false -> reached_unknown(),
         true -> {
@@ -788,7 +784,7 @@ machine retire_crossed_observation_seeds_step(
 ) -> u64
     requires eq_count <= equations.length
     requires index <= eq_count
-    terminates?
+    terminates by eq_count - index
 {
     match index < eq_count {
         false -> eq_count,
@@ -824,7 +820,7 @@ machine any_selector_entry_crossed_step(
     index: u64
 ) -> bool
     requires index <= selector_entries.length
-    terminates?
+    terminates by selector_entries.length - index
 {
     match index < selector_entries.length {
         false -> false,
@@ -863,7 +859,7 @@ machine apply_fallbacks_reverse_step(
     requires eq_count <= pending.length
     requires remaining <= fallbacks.length
     requires root < eq_count
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> current_solved,
@@ -943,9 +939,7 @@ public machine finalize_reaching_equations(
     root_depth: u64,
     asked_kind: u64,
     max_steps: u64
-) -> SolveOutcome
-    terminates?
-{
+) -> SolveOutcome {
     match eq_count <= equations.length && eq_count < offsets.length && eq_count <= queued.length && eq_count <= pending.length && root < eq_count {
         false -> SolveOutcome { reached: reached_unknown(), boundary: boundary_local() },
         true -> {

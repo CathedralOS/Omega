@@ -7,8 +7,7 @@ use call_join_and_returned.omg as cjr;
 
 public trait StorageBindingsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -29,7 +28,6 @@ machine assert_true(
 public machine test_canonical_fixed_reads_and_entry_bindings()
     satisfies StorageBindingsTests::run
     crashes? Trap
-    terminates?
 {
     // canonical_segment accepts Field/Case/FixedIndex/Referent, rejects Extent/RuntimeIndex.
     assert_true(|base|::canonical_segment(|base|::PathSegment { kind: |base|::SEG_FIELD, payload: 3u64 }));
@@ -121,7 +119,6 @@ public machine test_canonical_fixed_reads_and_entry_bindings()
 public machine test_held_case_at_recast_and_clause_input()
     satisfies StorageBindingsTests::run
     crashes? Trap
-    terminates?
 {
     let cases: [u64; 3] = [10u64, 20u64, 30u64];
     let names: [|base|::EntryCaseName; 2] = [
@@ -228,7 +225,6 @@ public machine test_held_case_at_recast_and_clause_input()
 public machine test_join_entry_reads_renaming_and_entry_preservation()
     satisfies StorageBindingsTests::run
     crashes? Trap
-    terminates?
 {
     let u64_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
         kind: |base|::SCALAR_INT_UNSIGNED,
@@ -374,7 +370,6 @@ public machine test_join_entry_reads_renaming_and_entry_preservation()
 public machine test_call_theorem_subjects_and_returned_access_policies()
     satisfies StorageBindingsTests::run
     crashes? Trap
-    terminates?
 {
     let u64_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
         kind: |base|::SCALAR_INT_UNSIGNED,

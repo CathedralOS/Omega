@@ -4,8 +4,7 @@ use omission.omg as om;
 
 public trait OmissionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -51,7 +50,6 @@ machine blank_op(
 public machine test_omission_transfers_valid_chain_and_lookup()
     satisfies OmissionTests::run
     crashes? Trap
-    terminates?
 {
     // op 0: EstablishZeroedStructural -> result place 10
     // op 1: EstablishStructuralCase(case 7, fields [0..1)) -> result place 20 (mutable omission site)
@@ -141,7 +139,6 @@ public machine test_omission_transfers_valid_chain_and_lookup()
 public machine test_omission_transfers_refuses_malformed_links()
     satisfies OmissionTests::run
     crashes? Trap
-    terminates?
 {
     let ops: [|om|::OpInfo; 3] = [
         |om|::OpInfo {
@@ -221,7 +218,6 @@ public machine test_omission_transfers_refuses_malformed_links()
 public machine test_visit_initialization_places_composes_beneath()
     satisfies OmissionTests::run
     crashes? Trap
-    terminates?
 {
     // Transfer 0 -> 1: dest_root 20, segs [Case(7), Field(3)]
     // Transfer 1 -> 2: dest_root 99, segs [Field(5)]
@@ -293,7 +289,6 @@ public machine test_visit_initialization_places_composes_beneath()
 public machine test_consumes_hole_expiration_and_overlap()
     satisfies OmissionTests::run
     crashes? Trap
-    terminates?
 {
     let debt_segs: [|om|::Seg; 2] = [|om|::seg_field(1u64), |om|::seg_field(2u64)];
     let holes: [|om|::InitializationDebt; 2] = [

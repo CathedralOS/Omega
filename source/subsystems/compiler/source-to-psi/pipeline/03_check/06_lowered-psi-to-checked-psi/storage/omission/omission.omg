@@ -170,19 +170,29 @@ machine binary_search_u64(
     limit: u64
 ) -> bool
     requires limit <= arr.length && lo <= hi && hi <= limit
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> false,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + ((hi - lo) / 2u64);
             let val: u64 = arr[mid];
             match val == target {
                 true -> true,
                 false ->
                     match val < target {
-                        true -> binary_search_u64(arr, target, mid + 1u64, hi, limit),
-                        false -> binary_search_u64(arr, target, lo, mid, limit)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            match hi - next_lo < hi - lo {
+                                true -> binary_search_u64(arr, target, next_lo, hi, limit),
+                                false -> false
+                            }
+                        },
+                        false ->
+                            match mid - lo < hi - lo {
+                                true -> binary_search_u64(arr, target, lo, mid, limit),
+                                false -> false
+                            }
                     }
             }
         }
@@ -198,19 +208,29 @@ machine binary_search_transfer(
 ) -> TransferLookup
     requires limit <= transfers.length && lo <= hi && hi <= limit
     ensures result.index <= limit
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> TransferLookup { found: false, index: 0u64 },
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + ((hi - lo) / 2u64);
             let key: u64 = transfers[mid].operand;
             match key == operand {
                 true -> TransferLookup { found: true, index: mid },
                 false ->
                     match key < operand {
-                        true -> binary_search_transfer(transfers, operand, mid + 1u64, hi, limit),
-                        false -> binary_search_transfer(transfers, operand, lo, mid, limit)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            match hi - next_lo < hi - lo {
+                                true -> binary_search_transfer(transfers, operand, next_lo, hi, limit),
+                                false -> TransferLookup { found: false, index: 0u64 }
+                            }
+                        },
+                        false ->
+                            match mid - lo < hi - lo {
+                                true -> binary_search_transfer(transfers, operand, lo, mid, limit),
+                                false -> TransferLookup { found: false, index: 0u64 }
+                            }
                     }
             }
         }
@@ -225,7 +245,6 @@ public machine transfer_from(
 ) -> TransferLookup
     requires transfer_count <= transfers.length
     ensures result.index <= transfer_count
-    terminates?
 {
     binary_search_transfer(transfers, operand, 0u64, transfer_count, transfer_count)
 }
@@ -238,7 +257,6 @@ public machine transfers_starts(
     operation: u64
 ) -> bool
     requires transfer_count <= transfers.length
-    terminates?
 {
     match binary_search_u64(sites, operation, 0u64, sites.length, sites.length) {
         true -> true,
@@ -251,7 +269,7 @@ machine sites_strictly_ascending(
     idx: u64
 ) -> bool
     requires idx <= sites.length
-    terminates?
+    terminates by sites.length - idx
 {
     match idx < sites.length {
         false -> true,
@@ -272,7 +290,7 @@ machine stores_strictly_ascending(
     idx: u64
 ) -> bool
     requires idx <= stores.length
-    terminates?
+    terminates by stores.length - idx
 {
     match idx < stores.length {
         false -> true,
@@ -297,7 +315,7 @@ machine validate_sites_are_ctors(
     idx: u64
 ) -> bool
     requires idx <= sites.length
-    terminates?
+    terminates by sites.length - idx
 {
     match idx < sites.length {
         false -> true,
@@ -321,7 +339,7 @@ machine copy_segs(
     requires src_at <= src_end && src_end <= src.length
     requires dst_at <= dst.length
     ensures result >= dst_at && result <= dst.length
-    terminates?
+    terminates by src_end - src_at
 {
     match src_at < src_end && dst_at < dst.length {
         false -> dst_at,
@@ -348,7 +366,7 @@ machine process_store_links(
     requires s_len <= out_segs.length
     ensures result.transfer_count <= transfers.length
     ensures result.seg_count <= out_segs.length
-    terminates?
+    terminates by stores.length - idx
 {
     match idx < stores.length {
         false -> OmissionBuildResult { status: STATUS_OK, transfer_count: t_len, seg_count: s_len },
@@ -426,7 +444,7 @@ machine check_assigned_once_step(
     match_valid: bool
 ) -> bool
     requires at <= end && end <= entries.length
-    terminates?
+    terminates by end - at
 {
     match at < end {
         false -> matches_seen == 1u64 && match_valid,
@@ -462,7 +480,7 @@ machine process_omitted_field_inits(
     requires s_len <= out_segs.length
     ensures result.transfer_count <= transfers.length
     ensures result.seg_count <= out_segs.length
-    terminates?
+    terminates by inits.length - idx
 {
     match idx < inits.length {
         false -> OmissionBuildResult { status: STATUS_OK, transfer_count: t_len, seg_count: s_len },
@@ -605,7 +623,7 @@ machine insert_transfer_sorted(
     val: TransferRow
 )
     requires pos < transfers.length
-    terminates?
+    terminates by pos
 {
     match pos == 0u64 {
         true -> {
@@ -632,7 +650,7 @@ machine sort_transfers_step(
     count: u64
 )
     requires idx <= count && count <= transfers.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> {
@@ -651,7 +669,7 @@ machine has_duplicate_operand(
     count: u64
 ) -> bool
     requires idx <= count && count <= transfers.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> false,
@@ -675,7 +693,7 @@ machine verify_init_parents_start(
     idx: u64
 ) -> bool
     requires t_count <= transfers.length && idx <= inits.length
-    terminates?
+    terminates by inits.length - idx
 {
     match idx < inits.length {
         false -> true,
@@ -700,7 +718,6 @@ public machine verify_omission_transfers(
 ) -> OmissionBuildResult
     ensures result.transfer_count <= transfers.length
     ensures result.seg_count <= out_segs.length
-    terminates?
 {
     match !sites_strictly_ascending(sites, 0u64) || !stores_strictly_ascending(stores, 0u64) {
         true -> OmissionBuildResult {
@@ -786,7 +803,7 @@ machine collect_init_debts_step(
     requires cur_seg_start <= cur_seg_end && cur_seg_end <= debt_segs.length
     requires d_len <= debts.length
     requires s_len <= debt_segs.length
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> DebtBuildResult {
@@ -884,7 +901,7 @@ machine copy_segs_within(
     requires src_at <= src_end && src_end <= buf.length
     requires dst_at <= buf.length
     ensures result >= dst_at && result <= buf.length
-    terminates?
+    terminates by src_end - src_at
 {
     match src_at < src_end && dst_at < buf.length {
         false -> dst_at,
@@ -908,7 +925,6 @@ public machine visit_initialization_places(
     debt_segs: @mutable [Seg]
 ) -> DebtBuildResult
     requires t_count <= transfers.length
-    terminates?
 {
     match place_segs.length <= debt_segs.length {
         false -> DebtBuildResult {
@@ -937,7 +953,7 @@ machine paths_may_overlap(
 ) -> bool
     requires ls <= le && le <= left.length
     requires rs <= re && re <= right.length
-    terminates?
+    terminates by le - ls
 {
     match ls < le && rs < re {
         false -> true,
@@ -972,7 +988,7 @@ machine any_used_overlaps_hole(
 ) -> bool
     requires idx <= used.length
     requires hs <= he && he <= debt_segs.length
-    terminates?
+    terminates by used.length - idx
 {
     match idx < used.length {
         false -> false,
@@ -1000,7 +1016,7 @@ machine consumes_hole_step(
     idx: u64
 ) -> bool
     requires idx <= hole_count && hole_count <= holes.length
-    terminates?
+    terminates by hole_count - idx
 {
     match idx < hole_count {
         false -> false,
@@ -1040,7 +1056,6 @@ public machine consumes_hole(
     used_segs: @[Seg]
 ) -> bool
     requires hole_count <= holes.length
-    terminates?
 {
     consumes_hole_step(holes, hole_count, debt_segs, touch, used, used_segs, 0u64)
 }

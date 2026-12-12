@@ -5,8 +5,7 @@ use byte_views_and_predicates.omg as bvp;
 
 public trait StorageBackingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -27,7 +26,6 @@ machine assert_true(
 public machine test_enclosing_allocation_single_inline_and_competing_indices()
     satisfies StorageBackingTests::run
     crashes? Trap
-    terminates?
 {
     // Pool:
     // [0..3]: Field(1), Referent, Field(4) -> enclosing_allocation_len == 2
@@ -90,7 +88,6 @@ public machine test_enclosing_allocation_single_inline_and_competing_indices()
 public machine test_region_contains_whole_storage_and_current_subject()
     satisfies StorageBackingTests::run
     crashes? Trap
-    terminates?
 {
     // [0..1]: Field(1)
     // [1..3]: Field(1), RuntimeIndex(9)
@@ -144,7 +141,6 @@ public machine test_region_contains_whole_storage_and_current_subject()
 public machine test_expanded_indexed_and_complete_fixed_array_reborrows()
     satisfies StorageBackingTests::run
     crashes? Trap
-    terminates?
 {
     // Pool:
     // [0..2]: Field(1), RuntimeIndex(7)
@@ -223,7 +219,6 @@ public machine test_expanded_indexed_and_complete_fixed_array_reborrows()
 public machine test_only_carrier_above_referent_and_byte_view_predicates()
     satisfies StorageBackingTests::run
     crashes? Trap
-    terminates?
 {
     let pool: [|br|::PathSegment; 4] = [
         |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
