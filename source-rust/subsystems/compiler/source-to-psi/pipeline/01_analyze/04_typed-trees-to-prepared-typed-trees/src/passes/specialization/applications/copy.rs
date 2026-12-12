@@ -59,6 +59,8 @@ pub(super) fn template(
     }
     let mut pending = vec![symbol];
     let mut parts = Vec::new();
+    let mut staging: Option<TypedTreeTables> = None;
+    let mut embedded = Vec::new();
     let mut position = 0;
     while position < pending.len() {
         let declaration = pending[position];
@@ -83,7 +85,7 @@ pub(super) fn template(
                 "a nested declaration has static binders different from its enclosing template",
             ));
         }
-        if has_unserved_type_expression(program, &types) {
+        if has_unserved_type_expression(program, &types, &mut staging, &mut embedded) {
             return Err(unserved(
                 "a declaration template has an embedded type expression without a retained static operand",
             ));
@@ -343,35 +345,71 @@ fn cast_indices_can_be_copied(
     .is_ok_and(|name| program.semantic_domains.name(cast.semantic_domain_id) == Some(name.as_str()))
 }
 
-/// Clones `expression` into fresh rows of `program` via a staging table and
-/// remaps its symbols.
+/// Clones `expression` into fresh rows of `program` via a reused staging table
+/// and remaps its symbols.
 fn copy_expression(
     program: &mut TypedTrees,
+    staging: &mut ExpressionTable,
     expression: ExpressionHandle,
     symbols: SymbolRebinding<'_>,
 ) -> ExpressionHandle {
     if !expression.is_valid() {
         return expression;
     }
-    let mut staging = ExpressionTable::default();
     let staged = staging.copy_from(&program.expression_table, expression);
-    let copied = program.expression_table.copy_from(&staging, staged);
+    let copied = program.expression_table.copy_from(staging, staged);
     program.expression_table.remap_symbols_in(copied, symbols);
     copied
 }
 
+/// Returns false when `reference` peels strictly through single-child wrappers
+/// (`Reference`, `Slice`, `FixedArray` with literal/const-parameter length) to
+/// a leaf (`Named` or `Unit`), guaranteeing zero embedded type expressions.
+fn may_contain_embedded_type_expression(
+    program: &TypedTrees,
+    mut reference: TypeReferenceHandle,
+) -> bool {
+    use crate::source_state::types::FixedArrayLength;
+
+    let max_depth = program.type_reference_table.type_reference_count().max(1);
+    for _ in 0..max_depth {
+        if !reference.is_valid() {
+            return false;
+        }
+        match program.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { .. } | TypeReferenceNode::Unit => return false,
+            TypeReferenceNode::Reference { referee, .. } => reference = *referee,
+            TypeReferenceNode::Slice { element_type } => reference = *element_type,
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length: FixedArrayLength::Literal(_) | FixedArrayLength::ConstParameter { .. },
+            } => reference = *element_type,
+            TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::ConstExpression(_) => return true,
+        }
+    }
+    true
+}
+
 /// Returns true if any non-contract embedded type expression lacks a valid
 /// static operand for the copier to carry over.
-fn has_unserved_type_expression(program: &TypedTrees, references: &[TypeReferenceHandle]) -> bool {
-    if !references.iter().any(|reference| reference.is_valid()) {
-        return false;
-    }
-    let mut staging = TypedTreeTables::default();
-    let mut embedded = Vec::new();
-    for reference in references.iter().filter(|reference| reference.is_valid()) {
-        let start = embedded.len();
-        staging.copy_type_reference_with_expressions(&program.tables, *reference, &mut embedded);
-        if embedded[start..].iter().any(|copied| {
+fn has_unserved_type_expression(
+    program: &TypedTrees,
+    references: &[TypeReferenceHandle],
+    staging: &mut Option<TypedTreeTables>,
+    embedded: &mut Vec<typed_trees::types::TypeExpressionCopy>,
+) -> bool {
+    for &reference in references {
+        if !may_contain_embedded_type_expression(program, reference) {
+            continue;
+        }
+        let table = staging.get_or_insert_with(TypedTreeTables::default);
+        embedded.clear();
+        table.copy_type_reference_with_expressions(&program.tables, reference, embedded);
+        if embedded.iter().any(|copied| {
             !copied.contract_expression
                 && program
                     .static_operand_from_type_reference(copied.source)
@@ -395,7 +433,7 @@ pub(super) struct CopiedDeclarations {
 /// parameter symbols; checked termination summaries are never inherited.
 fn copy_progress(
     program: &mut TypedTrees,
-    source: &Machine,
+    source_symbol: SymbolHandle,
     machine: &mut Machine,
     symbols: SymbolRebinding<'_>,
 ) -> Served<()> {
@@ -413,9 +451,10 @@ fn copy_progress(
         }
     }
     if let Some(mut custody) = program
-        .ranking_expression_custody_for(source.symbol)
+        .ranking_expression_custody_for(source_symbol)
         .cloned()
     {
+        let mut staging = ExpressionTable::default();
         custody.machine = machine.symbol;
         for expression in custody
             .subjects
@@ -423,7 +462,7 @@ fn copy_progress(
             .chain(&mut custody.view_arguments)
             .chain(custody.rank_range.iter_mut())
         {
-            *expression = copy_expression(program, *expression, symbols);
+            *expression = copy_expression(program, &mut staging, *expression, symbols);
         }
         program.ranking_expression_custody.push(custody);
     }
@@ -437,7 +476,7 @@ pub(super) fn copy_declarations(
     template_symbol: SymbolHandle,
     operands: &[Operand],
 ) -> Served<CopiedDeclarations> {
-    copy_declarations_with_region_binders(program, template_symbol, operands, None)
+    copy_declarations_with_region_binders(program, template_symbol, operands, None, true)
 }
 
 // If a type equation supplies a lifetime omitted from a reference argument,
@@ -503,6 +542,7 @@ fn copy_declarations_with_region_binders(
     template_symbol: SymbolHandle,
     operands: &[Operand],
     specialization_application: Option<StaticMachineApplicationHandle>,
+    retain_originals: bool,
 ) -> Served<CopiedDeclarations> {
     let parts = template(program, template_symbol)?;
     let mut bound_parameters = operands
@@ -542,6 +582,7 @@ fn copy_declarations_with_region_binders(
             "a copied body has an embedded type expression without a retained static operand",
         ));
     }
+    embedded.clear();
     // Type iteration starts at a 0-based count; expression iteration starts at 1-based ID.
     let type_start = program.type_reference_table.type_reference_count();
     let expression_start = program.expression_table.expression_count() + 1;
@@ -671,9 +712,9 @@ fn copy_declarations_with_region_binders(
     let state_symbol = copied_symbol(&renamed, parts[0].1.symbol)?;
     let symbols = renamed.rebinding();
     let mut substitutions = Vec::with_capacity(operands.len());
-    let mut lifetimes = parts[0].0.lifetime_parameters.clone();
-    let (generalized_refs, mut operand_region_formals) =
+    let (mut lifetimes, generalized_refs, mut operand_region_formals) =
         if let Some(application) = specialization_application {
+            let mut lifetimes = parts[0].0.lifetime_parameters.clone();
             let supplier = program
                 .expression_table
                 .static_machine_application(application)
@@ -692,7 +733,7 @@ fn copy_declarations_with_region_binders(
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            program
+            let (refs, formals) = program
                 .generalize_specialization_operands(
                     template_symbol,
                     supplier,
@@ -700,9 +741,10 @@ fn copy_declarations_with_region_binders(
                     &mut lifetimes,
                     &region_operands,
                 )
-                .map_err(unserved)?
+                .map_err(unserved)?;
+            (Some(lifetimes), refs, formals)
         } else {
-            (Vec::new(), Vec::new())
+            (None, Vec::new(), Vec::new())
         };
     let mut generalized_iter = generalized_refs.into_iter();
     for operand in operands {
@@ -770,27 +812,48 @@ fn copy_declarations_with_region_binders(
         };
         substitutions.push((operand.parameter, reference));
     }
+    let bound_count = parts[0].0.type_parameters.count();
+    let part_meta = parts
+        .iter()
+        .map(|(source, source_state)| (source.symbol, source_state.symbol, source.type_parameters))
+        .collect::<Vec<_>>();
     let mut root_name = Some(root_name);
     let mut copied = Vec::with_capacity(parts.len());
-    for ((source, source_state), staged) in parts.iter().zip(staged) {
+    let (originals, work_parts): (Vec<(Machine, State)>, Vec<(Machine, State)>) =
+        if retain_originals {
+            let cloned = parts.clone();
+            (parts, cloned)
+        } else {
+            (Vec::new(), parts)
+        };
+    for ((mut machine, mut state), staged) in work_parts.into_iter().zip(staged) {
         let first_expression = program.expression_table.expression_count() + 1;
-        let mut machine = source.clone();
-        machine.symbol = copied_symbol(&renamed, source.symbol)?;
-        if source.symbol == template_symbol {
+        let source_symbol = machine.symbol;
+        let source_type_parameters = machine.type_parameters;
+        let source_contracts = machine.contracts;
+        let source_state_symbol = state.symbol;
+        let source_state_parameters = state.parameters;
+        let source_state_contracts = state.contracts;
+        machine.symbol = copied_symbol(&renamed, source_symbol)?;
+        if source_symbol == template_symbol {
             machine.name = Identifier::generated(
                 root_name
                     .take()
                     .expect("template root appears once in parts"),
             );
-            machine.lifetime_parameters = std::mem::take(&mut lifetimes);
+            if let Some(generalized_lifetimes) = lifetimes.take() {
+                machine.lifetime_parameters = generalized_lifetimes;
+            }
         }
         machine.is_public = false;
-        copy_progress(program, source, &mut machine, symbols)?;
-        machine.type_parameters = if source.type_parameters.is_empty() {
+        copy_progress(program, source_symbol, &mut machine, symbols)?;
+        machine.type_parameters = if source_type_parameters.is_empty() {
             HandleSpan::empty()
         } else {
             let remaining = program
-                .machine_type_parameters(source)
+                .tables
+                .data_type_parameters
+                .span_or_empty(source_type_parameters)
                 .iter()
                 .filter(|parameter| !is_bound(parameter.symbol))
                 .cloned()
@@ -799,23 +862,34 @@ fn copy_declarations_with_region_binders(
                     Ok(parameter)
                 })
                 .collect::<Served<Vec<_>>>()?;
-            program.tables.data_type_parameters.insert_many(remaining)
+            if remaining.is_empty() {
+                HandleSpan::empty()
+            } else {
+                program.tables.data_type_parameters.insert_many(remaining)
+            }
         };
         machine.conformance_bounds.clear();
         machine.contracts = HandleSpan::empty();
         machine.states = HandleSpan::empty();
-        if !source.contracts.is_empty() {
-            for contract in program.machine_contracts(source).to_vec() {
-                let contract = program
-                    .copy_callable_contract(&contract, symbols, &substitutions, source.symbol)
-                    .map_err(unserved)?;
-                program.push_machine_contract(&mut machine, contract);
+        if !source_contracts.is_empty() {
+            let source_list = program
+                .signature_contracts
+                .span_or_empty(source_contracts)
+                .to_vec();
+            let mut copied_contracts = Vec::with_capacity(source_list.len());
+            for contract in &source_list {
+                copied_contracts.push(
+                    program
+                        .copy_callable_contract(contract, symbols, &substitutions, source_symbol)
+                        .map_err(unserved)?,
+                );
             }
+            machine.contracts = program.signature_contracts.insert_many(copied_contracts);
         }
-        let mut state = source_state.clone();
-        state.symbol = copied_symbol(&renamed, source_state.symbol)?;
+        state.symbol = copied_symbol(&renamed, source_state_symbol)?;
         state.parameters = HandleSpan::empty();
         state.contracts = HandleSpan::empty();
+        embedded.clear();
         state.statement_nodes = program.tables.copy_statement_nodes_with_type_expressions(
             &staging,
             staged,
@@ -824,36 +898,55 @@ fn copy_declarations_with_region_binders(
         program
             .tables
             .remap_statement_symbols(state.statement_nodes, symbols);
-        if source.symbol == template_symbol {
-            for &(source_parameter, carrier_type) in &runtime_value_operands {
-                let fresh = copied_symbol(&renamed, source_parameter)?;
-                let name = Identifier::generated(program.symbols.name(source_parameter));
-                program.push_state_parameter(
-                    &mut state,
-                    crate::source_state::signature::StateParameter {
+        let promoted_len = if source_symbol == template_symbol {
+            runtime_value_operands.len()
+        } else {
+            0
+        };
+        let total_params = promoted_len + source_state_parameters.len();
+        if total_params > 0 {
+            let mut parameters = Vec::with_capacity(total_params);
+            if source_symbol == template_symbol {
+                for &(source_parameter, carrier_type) in &runtime_value_operands {
+                    let fresh = copied_symbol(&renamed, source_parameter)?;
+                    let name = Identifier::generated(program.symbols.name(source_parameter));
+                    parameters.push(crate::source_state::signature::StateParameter {
                         symbol: fresh,
                         name,
                         type_reference: carrier_type,
                         is_const: false,
                         is_mutable: false,
                         relevance: language_core::BindingRelevance::Relevant,
-                    },
+                    });
+                }
+            }
+            if !source_state_parameters.is_empty() {
+                for mut parameter in program
+                    .state_parameters
+                    .span_or_empty(source_state_parameters)
+                    .iter()
+                    .cloned()
+                {
+                    parameter.symbol = copied_symbol(&renamed, parameter.symbol)?;
+                    parameters.push(parameter);
+                }
+            }
+            state.parameters = program.state_parameters.insert_many(parameters);
+        }
+        if !source_state_contracts.is_empty() {
+            let source_list = program
+                .signature_contracts
+                .span_or_empty(source_state_contracts)
+                .to_vec();
+            let mut copied_contracts = Vec::with_capacity(source_list.len());
+            for contract in &source_list {
+                copied_contracts.push(
+                    program
+                        .copy_callable_contract(contract, symbols, &substitutions, source_symbol)
+                        .map_err(unserved)?,
                 );
             }
-        }
-        if !source_state.parameters.is_empty() {
-            for mut parameter in program.state_parameters(source_state).to_vec() {
-                parameter.symbol = copied_symbol(&renamed, parameter.symbol)?;
-                program.push_state_parameter(&mut state, parameter);
-            }
-        }
-        if !source_state.contracts.is_empty() {
-            for contract in program.state_contracts(source_state).to_vec() {
-                let contract = program
-                    .copy_callable_contract(&contract, symbols, &substitutions, source.symbol)
-                    .map_err(unserved)?;
-                program.push_state_contract(&mut state, contract);
-            }
+            state.contracts = program.signature_contracts.insert_many(copied_contracts);
         }
         let expression_count = program.expression_table.expression_count() + 1 - first_expression;
         let body = CopiedCallableBody {
@@ -881,44 +974,45 @@ fn copy_declarations_with_region_binders(
     }
     let header_entries = copied
         .iter_mut()
-        .zip(&parts)
-        .map(|((machine, state, _), (source, _))| (source.symbol, machine, state));
+        .zip(&part_meta)
+        .map(|((machine, state, _), &(source_symbol, _, _))| (source_symbol, machine, state));
     program
         .apply_copied_callable_headers(header_entries, symbols, &substitutions)
         .map_err(Stop::Defect)?;
     let mut bodies = Vec::with_capacity(copied.len());
-    for ((mut machine, state, body), (source, _)) in copied.into_iter().zip(&parts) {
+    for ((mut machine, state, body), &(source_symbol, _, _)) in copied.into_iter().zip(&part_meta) {
         let copied_machine = machine.symbol;
         program.push_machine_state(&mut machine, state);
         program.push_machine(machine);
-        bodies.push((source.symbol, copied_machine, body));
+        bodies.push((source_symbol, copied_machine, body));
     }
     if let Some(application) = specialization_application {
         // Record the enclosing application's specialization entry for each nested child.
-        let bound_count = parts[0].0.type_parameters.count();
         let mut conformance_arguments: Vec<SymbolHandle> = operands
             .iter()
             .filter(|operand| matches!(operand.value, StaticMachineBindingValue::Conformance(_)))
             .filter_map(Operand::declaration)
             .collect();
-        for (index, (source, state)) in parts.iter().enumerate() {
+        for (index, &(source_symbol, source_state_symbol, source_type_parameters)) in
+            part_meta.iter().enumerate()
+        {
             // Keep the child's own prefix of enclosing parameter handles so
             // downstream correspondence checks see the child's signature references.
-            if source.type_parameters.count() < bound_count {
+            if source_type_parameters.count() < bound_count {
                 return Err(Stop::Defect("a copied child lost its enclosing binders"));
             }
             let template_parameters =
-                HandleSpan::from_parts_or_empty(source.type_parameters.start(), bound_count);
-            let is_last = index + 1 == parts.len();
+                HandleSpan::from_parts_or_empty(source_type_parameters.start(), bound_count);
+            let is_last = index + 1 == part_meta.len();
             program.machine_specializations.push(MachineSpecialization {
-                template: source.symbol,
-                instance: copied_symbol(&renamed, source.symbol)?,
+                template: source_symbol,
+                instance: copied_symbol(&renamed, source_symbol)?,
                 template_parameters,
                 binding_application: application,
                 states: program.captured_machine_states.insert_many([
                     crate::source_state::CapturedMachineState {
-                        template: state.symbol,
-                        instance: copied_symbol(&renamed, state.symbol)?,
+                        template: source_state_symbol,
+                        instance: copied_symbol(&renamed, source_state_symbol)?,
                     },
                 ]),
                 conformance_arguments: if is_last {
@@ -926,7 +1020,7 @@ fn copy_declarations_with_region_binders(
                 } else {
                     conformance_arguments.clone()
                 },
-                operand_region_formals: if source.symbol == template_symbol {
+                operand_region_formals: if source_symbol == template_symbol {
                     std::mem::take(&mut operand_region_formals)
                 } else {
                     Vec::new()
@@ -953,7 +1047,7 @@ fn copy_declarations_with_region_binders(
         machine: machine_symbol,
         state: state_symbol,
         symbols: renamed,
-        originals: parts,
+        originals,
     })
 }
 
@@ -1014,6 +1108,7 @@ pub(super) fn generate(
         template_symbol,
         operands,
         Some(application),
+        false,
     )?;
     Ok(Generated {
         machine: copied.machine,

@@ -498,3 +498,139 @@ public machine plan_copied_symbol_rebinding(
         }
     }
 }
+
+public const TY_NODE_NAMED: u8 = 0u8;
+public const TY_NODE_UNIT: u8 = 1u8;
+public const TY_NODE_REFERENCE: u8 = 2u8;
+public const TY_NODE_SLICE: u8 = 3u8;
+public const TY_NODE_FIXED_ARRAY_STATIC_LEN: u8 = 4u8;
+public const TY_NODE_COMPOUND_OR_EXPR: u8 = 5u8;
+
+public const TY_CHILD_NONE: u32 = 4294967295u32;
+
+public data TypeRefNodeSpec [copy] {
+    kind: u8;
+    child_index: u32;
+}
+
+public data TypeExprPrefilterSummary [copy] {
+    needs_staging_count: u64;
+    skipped_leaf_count: u64;
+    any_needs_staging: bool;
+}
+
+public data BatchedStateCopyPlan [copy] {
+    total_state_params: u64;
+    promoted_prefix_len: u64;
+    move_originals_directly: bool;
+    clone_lifetimes_for_generalize: bool;
+}
+
+machine type_ref_may_contain_embedded_expr(
+    nodes: @[TypeRefNodeSpec],
+    index: u64,
+    fuel: u64
+) -> bool
+    requires nodes.length <= 4096u64
+    requires fuel <= nodes.length
+    terminates by fuel
+{
+    transition fuel == 0u64 {
+        true -> true,
+        false -> {
+            transition index < nodes.length {
+                false -> false,
+                true -> {
+                    let node: TypeRefNodeSpec = nodes[index];
+                    transition node.kind == TY_NODE_NAMED || node.kind == TY_NODE_UNIT {
+                        true -> false,
+                        false -> {
+                            transition node.kind == TY_NODE_REFERENCE || node.kind == TY_NODE_SLICE || node.kind == TY_NODE_FIXED_ARRAY_STATIC_LEN {
+                                false -> true,
+                                true -> {
+                                    transition node.child_index == TY_CHILD_NONE {
+                                        true -> false,
+                                        false -> type_ref_may_contain_embedded_expr(nodes, node.child_index as u64, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefilter_type_refs_loop(
+    nodes: @[TypeRefNodeSpec],
+    refs: @[u32],
+    cursor: u64,
+    needs_staging: u64,
+    skipped: u64
+) -> TypeExprPrefilterSummary
+    requires nodes.length <= 4096u64
+    requires refs.length <= 4096u64
+    requires cursor <= refs.length
+    requires needs_staging <= cursor
+    requires skipped <= cursor
+    terminates by refs.length - cursor
+{
+    transition cursor == refs.length {
+        true -> TypeExprPrefilterSummary {
+                needs_staging_count: needs_staging,
+                skipped_leaf_count: skipped,
+                any_needs_staging: needs_staging > 0u64
+            },
+        false -> {
+            let r: u32 = refs[cursor];
+            let may_have: bool = match r == TY_CHILD_NONE {
+                true -> false,
+                false -> type_ref_may_contain_embedded_expr(nodes, r as u64, nodes.length)
+            };
+            transition may_have {
+                true -> prefilter_type_refs_loop(nodes, refs, cursor + 1u64, needs_staging + 1u64, skipped),
+                false -> prefilter_type_refs_loop(nodes, refs, cursor + 1u64, needs_staging, skipped + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of Stage 04 `may_contain_embedded_type_expression` pre-filter:
+// skips pure leaf types and single-child wrapper chains (`Reference`/`Slice`/
+// static-length `FixedArray`) so `TypedTreeTables` staging is only allocated
+// when a compound or const-expression type reference is present.
+public machine classify_type_ref_embedded_expr_scan(
+    nodes: @[TypeRefNodeSpec],
+    refs: @[u32]
+) -> TypeExprPrefilterSummary
+    requires nodes.length <= 4096u64
+    requires refs.length <= 4096u64
+{
+    prefilter_type_refs_loop(nodes, refs, 0u64, 0u64, 0u64)
+}
+
+// 1:1 port of Stage 04 batched state-parameter copy and `originals` ownership
+// mode (`generate` moves `parts` without re-cloning `Machine`/`State`;
+// `copy_declarations` retains `originals` and skips lifetime generalization).
+public machine plan_batched_state_parameters_copy(
+    is_root: bool,
+    promoted_runtime_count: u64,
+    source_param_count: u64,
+    has_specialization_application: bool,
+    retain_originals: bool
+) -> BatchedStateCopyPlan
+    requires promoted_runtime_count <= 4096u64
+    requires source_param_count <= 4096u64
+{
+    let prefix: u64 = match is_root {
+        true -> promoted_runtime_count,
+        false -> 0u64
+    };
+    BatchedStateCopyPlan {
+        total_state_params: prefix + source_param_count,
+        promoted_prefix_len: prefix,
+        move_originals_directly: !retain_originals,
+        clone_lifetimes_for_generalize: has_specialization_application
+    }
+}

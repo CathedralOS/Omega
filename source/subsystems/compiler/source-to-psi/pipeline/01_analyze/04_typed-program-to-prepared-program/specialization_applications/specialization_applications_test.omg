@@ -797,3 +797,68 @@ public machine test_borrowed_application_key_index_probe()
     assert_equal_bool(miss.found, false);
     assert_equal_u64(miss.probes, 3u64);
 }
+
+// 13. Leaf-type pre-filter peels Reference/Slice/static FixedArray chains to Named/Unit
+//     without allocating staging tables, while flagging compound/const-expr and cycle nodes.
+public machine test_type_ref_embedded_expr_prefilter()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let none_idx: u32 = |declaration_copy|::TY_CHILD_NONE;
+    let nodes: [|declaration_copy|::TypeRefNodeSpec; 6] = [
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_NAMED,
+            child_index: none_idx
+        },
+        |declaration_copy|::TypeRefNodeSpec { kind: |declaration_copy|::TY_NODE_SLICE, child_index: 0u32 },
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_REFERENCE,
+            child_index: 1u32
+        },
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_FIXED_ARRAY_STATIC_LEN,
+            child_index: 0u32
+        },
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_COMPOUND_OR_EXPR,
+            child_index: none_idx
+        },
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_REFERENCE,
+            child_index: 4u32
+        }
+    ];
+
+    // Pure leaf + wrapper chains skip staging completely.
+    let leaf_refs: [u32; 4] = [0u32, 2u32, 3u32, none_idx];
+    let leaf_summary: |declaration_copy|::TypeExprPrefilterSummary = |declaration_copy|::classify_type_ref_embedded_expr_scan(@nodes[..], @leaf_refs[..]);
+    assert_equal_bool(leaf_summary.any_needs_staging, false);
+    assert_equal_u64(leaf_summary.needs_staging_count, 0u64);
+    assert_equal_u64(leaf_summary.skipped_leaf_count, 4u64);
+
+    // Reference wrapping a compound/const-expr node triggers staging for that entry only.
+    let mixed_refs: [u32; 3] = [2u32, 5u32, 0u32];
+    let mixed_summary: |declaration_copy|::TypeExprPrefilterSummary = |declaration_copy|::classify_type_ref_embedded_expr_scan(@nodes[..], @mixed_refs[..]);
+    assert_equal_bool(mixed_summary.any_needs_staging, true);
+    assert_equal_u64(mixed_summary.needs_staging_count, 1u64);
+    assert_equal_u64(mixed_summary.skipped_leaf_count, 2u64);
+}
+
+// 14. Batched state-parameter copy promotes runtime-value binders on the root only,
+//     moves originals directly in `generate`, and skips lifetime cloning without an application.
+public machine test_batched_state_parameter_copy_and_originals_mode()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let root_gen: |declaration_copy|::BatchedStateCopyPlan = |declaration_copy|::plan_batched_state_parameters_copy(true, 2u64, 3u64, true, false);
+    assert_equal_u64(root_gen.total_state_params, 5u64);
+    assert_equal_u64(root_gen.promoted_prefix_len, 2u64);
+    assert_equal_bool(root_gen.move_originals_directly, true);
+    assert_equal_bool(root_gen.clone_lifetimes_for_generalize, true);
+
+    let child_copy: |declaration_copy|::BatchedStateCopyPlan = |declaration_copy|::plan_batched_state_parameters_copy(false, 2u64, 3u64, false, true);
+    assert_equal_u64(child_copy.total_state_params, 3u64);
+    assert_equal_u64(child_copy.promoted_prefix_len, 0u64);
+    assert_equal_bool(child_copy.move_originals_directly, false);
+    assert_equal_bool(child_copy.clone_lifetimes_for_generalize, false);
+}
