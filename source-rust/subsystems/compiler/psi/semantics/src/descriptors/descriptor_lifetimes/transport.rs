@@ -672,8 +672,10 @@ fn transport_authority_mask(
         }
         return after;
     }
-    if candidates.len() > 1 {
-        candidates.sort_unstable();
+    if candidates.len() > 1 && !candidates.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !candidates.is_sorted() {
+            candidates.sort_unstable();
+        }
         candidates.dedup();
     }
     for candidate in candidates.drain(..) {
@@ -709,7 +711,7 @@ fn snapshot_compact_loc_sets(
             by_pos.push((pos_idx, set.clone()));
         }
     }
-    if by_pos.len() > 1 {
+    if by_pos.len() > 1 && !by_pos.is_sorted_by_key(|&(pos_idx, _)| pos_idx) {
         by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
     }
     let mut ov = Vec::with_capacity(overflow.len());
@@ -736,7 +738,7 @@ fn take_compact_loc_sets(
             by_pos.push((pos_idx, set));
         }
     }
-    if by_pos.len() > 1 {
+    if by_pos.len() > 1 && !by_pos.is_sorted_by_key(|&(pos_idx, _)| pos_idx) {
         by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
     }
     overflow.retain(|(_, set)| !set.is_empty());
@@ -931,7 +933,7 @@ fn run_forward_may_pass(
         let step = index.steps[pos_idx as usize];
         if step.authority_derivations.len() > 1 {
             needs_must_pass = true;
-            for &target_idx in &index.edge_targets[pos_idx as usize] {
+            for &target_idx in index.edge_targets_for(pos_idx as usize) {
                 if target_idx != u32::MAX && Some(target_idx) != birth_idx {
                     scratch.must_seeds.push(target_idx);
                 }
@@ -974,7 +976,7 @@ fn run_forward_may_pass(
         if after.is_empty() && !matches!(start, DescriptorStart::OnEdgeTo(_)) {
             continue;
         }
-        let targets = &index.edge_targets[pos_idx as usize];
+        let targets = index.edge_targets_for(pos_idx as usize);
         for (edge, &target_idx) in step.successors.iter().zip(targets) {
             if edge.target == birth {
                 continue;
@@ -1001,7 +1003,7 @@ fn run_forward_may_pass(
                     after.clone()
                 };
                 if target_idx != u32::MAX {
-                    if index.pred_edges[target_idx as usize].len() > 1 {
+                    if index.pred_edges_for(target_idx as usize).len() > 1 {
                         needs_must_pass = true;
                         scratch.must_seeds.push(target_idx);
                     }
@@ -1052,7 +1054,7 @@ fn run_forward_may_pass(
                 continue;
             }
             if target_idx != u32::MAX {
-                if index.pred_edges[target_idx as usize].len() > 1 {
+                if index.pred_edges_for(target_idx as usize).len() > 1 {
                     needs_must_pass = true;
                     scratch.must_seeds.push(target_idx);
                 }
@@ -1094,7 +1096,7 @@ fn run_must_refinement_pass(
     while let Some(pos_idx) = scratch.worklist.pop_front() {
         scratch.in_worklist[pos_idx as usize] = false;
         let position = index.positions[pos_idx as usize];
-        let preds = &index.pred_edges[pos_idx as usize];
+        let preds = index.pred_edges_for(pos_idx as usize);
         let any_empty_pred = preds.is_empty()
             || preds.iter().any(|&(pred_idx, _)| {
                 let has_birth = (start == DescriptorStart::AfterDefinition
@@ -1187,7 +1189,7 @@ fn run_must_refinement_pass(
             current.unwrap_or(LocSet::EMPTY)
         };
         if scratch.set_established(pos_idx, current) {
-            for &target_idx in &index.edge_targets[pos_idx as usize] {
+            for &target_idx in index.edge_targets_for(pos_idx as usize) {
                 if target_idx != u32::MAX
                     && Some(target_idx) != birth_idx
                     && !scratch.established_is_empty(target_idx)
@@ -1329,8 +1331,10 @@ pub(super) fn transport_authority<'locations>(
                 .filter_map(move |(source, destination)| location.transported(source, destination))
         })
         .collect::<Vec<_>>();
-    if candidates.len() > 1 {
-        candidates.sort_unstable();
+    if candidates.len() > 1 && !candidates.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !candidates.is_sorted() {
+            candidates.sort_unstable();
+        }
         candidates.dedup();
     }
     for candidate in candidates {
@@ -1384,8 +1388,13 @@ pub(super) fn transport_authority_slice<'locations>(
                 }
             }
         }
-        if after.len() > initial_len && after.len() > 1 {
-            after.sort_unstable();
+        if after.len() > initial_len
+            && after.len() > 1
+            && !after.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            if !after.is_sorted() {
+                after.sort_unstable();
+            }
             after.dedup();
         }
         return after;
@@ -1398,8 +1407,10 @@ pub(super) fn transport_authority_slice<'locations>(
                 .filter_map(move |(source, destination)| location.transported(source, destination))
         })
         .collect::<Vec<_>>();
-    if candidates.len() > 1 {
-        candidates.sort_unstable();
+    if candidates.len() > 1 && !candidates.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !candidates.is_sorted() {
+            candidates.sort_unstable();
+        }
         candidates.dedup();
     }
     for candidate in candidates {
@@ -1418,8 +1429,13 @@ pub(super) fn transport_authority_slice<'locations>(
             after.push(candidate);
         }
     }
-    if after.len() > initial_len && after.len() > 1 {
-        after.sort_unstable();
+    if after.len() > initial_len
+        && after.len() > 1
+        && !after.windows(2).all(|pair| pair[0] < pair[1])
+    {
+        if !after.is_sorted() {
+            after.sort_unstable();
+        }
         after.dedup();
     }
     after
