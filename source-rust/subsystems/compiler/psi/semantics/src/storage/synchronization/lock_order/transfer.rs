@@ -95,8 +95,12 @@ fn input_regions(
             regions.extend_from_slice(resource.input_regions());
         }
     }
-    regions.sort_unstable();
-    regions.dedup();
+    if regions.len() > 1 && !regions.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !regions.is_sorted() {
+            regions.sort_unstable();
+        }
+        regions.dedup();
+    }
     (!regions.is_empty()).then(|| regions.into())
 }
 
@@ -493,9 +497,25 @@ fn apply_atomic_store(
             .retain(|(resource, prior)| *prior == scalar || !resource.alias_needs_provider(target));
         return;
     }
+    if let Some((last_resource, last_scalar)) = def_stores.last_mut() {
+        match (*last_resource).cmp(target) {
+            std::cmp::Ordering::Less => {
+                def_stores.push((target.clone(), scalar));
+                return;
+            }
+            std::cmp::Ordering::Equal => {
+                *last_scalar = scalar;
+                return;
+            }
+            std::cmp::Ordering::Greater => {}
+        }
+    } else {
+        def_stores.push((target.clone(), scalar));
+        return;
+    }
     match def_stores.binary_search_by(|(r, _)| r.cmp(target)) {
-        Ok(i) => def_stores[i].1 = scalar,
-        Err(i) => def_stores.insert(i, (target.clone(), scalar)),
+        Ok(existing_index) => def_stores[existing_index].1 = scalar,
+        Err(insert_index) => def_stores.insert(insert_index, (target.clone(), scalar)),
     }
 }
 
@@ -504,10 +524,23 @@ pub(super) fn insert_held(
     resource: LockResource,
     condition: SpinCondition,
 ) -> bool {
+    if let Some((last_resource, _)) = held.last() {
+        match (*last_resource).cmp(&resource) {
+            std::cmp::Ordering::Less => {
+                held.push((resource, condition));
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+    } else {
+        held.push((resource, condition));
+        return true;
+    }
     match held.binary_search_by(|(r, _)| r.cmp(&resource)) {
         Ok(_) => false,
-        Err(i) => {
-            held.insert(i, (resource, condition));
+        Err(insert_index) => {
+            held.insert(insert_index, (resource, condition));
             true
         }
     }
@@ -517,10 +550,73 @@ pub(super) fn union_held(
     dst: &mut Vec<(LockResource, SpinCondition)>,
     src: &[(LockResource, SpinCondition)],
 ) -> bool {
+    if src.is_empty() {
+        return false;
+    }
+    if dst.is_empty() && src.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        dst.extend_from_slice(src);
+        return true;
+    }
+    if src.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        // Two-pointer scan to check whether any entry in `src` is missing from `dst`.
+        let mut dst_cursor = 0usize;
+        let mut src_cursor = 0usize;
+        let mut missing_count = 0usize;
+        while src_cursor < src.len() {
+            while dst_cursor < dst.len() && dst[dst_cursor].0 < src[src_cursor].0 {
+                dst_cursor += 1;
+            }
+            if dst_cursor < dst.len() && dst[dst_cursor].0 == src[src_cursor].0 {
+                dst_cursor += 1;
+            } else {
+                missing_count += 1;
+            }
+            src_cursor += 1;
+        }
+        if missing_count == 0 {
+            return false;
+        }
+        // Fast path: all incoming entries are strictly greater than `dst`'s tail.
+        if dst.last().is_none_or(|(last, _)| *last < src[0].0) {
+            dst.extend_from_slice(src);
+            return true;
+        }
+        // Single O(N + M) two-pointer merge keeping `dst`'s existing condition on equal keys.
+        let mut merged = Vec::with_capacity(dst.len() + missing_count);
+        let existing = std::mem::take(dst);
+        let mut existing_iter = existing.into_iter().peekable();
+        let mut src_index = 0usize;
+        while src_index < src.len() {
+            match existing_iter.peek() {
+                Some((existing_resource, _)) => match existing_resource.cmp(&src[src_index].0) {
+                    std::cmp::Ordering::Less => {
+                        merged.push(existing_iter.next().expect("peeked existing entry"));
+                    }
+                    std::cmp::Ordering::Equal => {
+                        merged.push(existing_iter.next().expect("peeked existing entry"));
+                        src_index += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        let (resource, condition) = &src[src_index];
+                        merged.push((resource.clone(), *condition));
+                        src_index += 1;
+                    }
+                },
+                None => {
+                    for (resource, condition) in &src[src_index..] {
+                        merged.push((resource.clone(), *condition));
+                    }
+                    break;
+                }
+            }
+        }
+        merged.extend(existing_iter);
+        *dst = merged;
+        return true;
+    }
     let mut changed = false;
     for (resource, condition) in src {
-        if let Err(i) = dst.binary_search_by(|(r, _)| r.cmp(resource)) {
-            dst.insert(i, (resource.clone(), *condition));
+        if insert_held(dst, resource.clone(), *condition) {
             changed = true;
         }
     }

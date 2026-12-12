@@ -206,3 +206,72 @@ public machine test_must_execute_without_crash_and_rpo()
     _ = |lot|::compute_must_execute_without_crash(@loop_blocks[..], @loop_succs[..], 0u64, false, @mutable lmust[..]);
     require_true(lmust[0u64] && lmust[1u64] && lmust[2u64]);
 }
+
+public machine test_fast_held_store_inserts_and_linear_merge()
+    satisfies LockOrderTransferTests::run
+    crashes? Trap
+{
+    let zero_held: |lot|::HeldLock = |lot|::HeldLock { resource_id: 0u64, condition: 0u64 };
+    mutable held: [|lot|::HeldLock; 6] = [
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held
+    ];
+    let r1: |lot|::SetOpOut = |lot|::insert_held_lock_fast(@mutable held[..], 0u64, |lot|::HeldLock { resource_id: 20u64, condition: 1u64 });
+    require_true(r1.new_len == 1u64 && r1.changed);
+    let r2: |lot|::SetOpOut = |lot|::insert_held_lock_fast(@mutable held[..], r1.new_len, |lot|::HeldLock { resource_id: 40u64, condition: 2u64 });
+    require_true(r2.new_len == 2u64 && r2.changed);
+    let r3: |lot|::SetOpOut = |lot|::insert_held_lock_fast(@mutable held[..], r2.new_len, |lot|::HeldLock { resource_id: 10u64, condition: 3u64 });
+    require_true(r3.new_len == 3u64 && r3.changed);
+    // Duplicate resource_id preserves original condition and reports changed == false.
+    let r4: |lot|::SetOpOut = |lot|::insert_held_lock_fast(@mutable held[..], r3.new_len, |lot|::HeldLock { resource_id: 20u64, condition: 99u64 });
+    require_true(r4.new_len == 3u64 && !r4.changed && held[1u64].condition == 1u64);
+
+    // Linear merge parity with union_held_locks: merges [10, 20, 40] with [5, 20(cond=77), 30, 50].
+    let incoming: [|lot|::HeldLock; 4] = [
+        |lot|::HeldLock { resource_id: 5u64, condition: 5u64 },
+        |lot|::HeldLock { resource_id: 20u64, condition: 77u64 },
+        |lot|::HeldLock { resource_id: 30u64, condition: 6u64 },
+        |lot|::HeldLock { resource_id: 50u64, condition: 7u64 }
+    ];
+    mutable merged: [|lot|::HeldLock; 8] = [
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held
+    ];
+    let merge_result: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@held[..], r4.new_len, @incoming[..], 4u64, @mutable merged[..]);
+    require_true(merge_result.new_len == 6u64 && merge_result.changed);
+    require_true(merged[0u64].resource_id == 5u64 && merged[1u64].resource_id == 10u64);
+    require_true(merged[2u64].resource_id == 20u64 && merged[2u64].condition == 1u64);
+    require_true(merged[3u64].resource_id == 30u64 && merged[4u64].resource_id == 40u64 && merged[5u64].resource_id == 50u64);
+
+    // Merging a subset reports changed == false.
+    mutable subset_output: [|lot|::HeldLock; 8] = [
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held,
+        zero_held
+    ];
+    let subset_result: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@merged[..], merge_result.new_len, @held[..], r4.new_len, @mutable subset_output[..]);
+    require_true(!subset_result.changed && subset_result.new_len == 6u64);
+
+    // record_definite_store_fast: ascending append, out-of-order insert, and in-place scalar overwrite.
+    let zero_store: |lot|::DefStore = |lot|::DefStore { resource_id: 0u64, scalar: 0u64 };
+    mutable stores: [|lot|::DefStore; 4] = [zero_store, zero_store, zero_store, zero_store];
+    let s1: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], 0u64, |lot|::DefStore { resource_id: 20u64, scalar: 1u64 });
+    let s2: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], s1.new_len, |lot|::DefStore { resource_id: 10u64, scalar: 2u64 });
+    let s3: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], s2.new_len, |lot|::DefStore { resource_id: 20u64, scalar: 9u64 });
+    require_true(s3.new_len == 2u64 && s3.changed && stores[0u64].resource_id == 10u64 && stores[1u64].scalar == 9u64);
+}

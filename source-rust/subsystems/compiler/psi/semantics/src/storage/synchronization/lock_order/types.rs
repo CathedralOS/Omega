@@ -543,8 +543,7 @@ impl<R> ProtocolEvent<R> {
             for lock in held_locks {
                 held.extend_from_slice(resolve(lock)?.resources());
             }
-            held.sort_unstable();
-            held.dedup();
+            sort_dedup_if_needed(&mut held);
         }
         let resources = targets.resources();
         let exact_target = targets.exact().is_some();
@@ -778,18 +777,21 @@ impl LockOrderSummary {
         for subject in &mut self.acquires {
             map_one(subject)?;
         }
-        self.acquires.sort();
-        self.acquires.dedup();
+        sort_dedup_if_needed(&mut self.acquires);
 
         for (subject, _) in &mut self.holds_on_return {
             map_one(subject)?;
         }
-        self.holds_on_return.sort_by(|a, b| a.0.cmp(&b.0));
+        if self.holds_on_return.len() > 1 && !self.holds_on_return.is_sorted_by(|a, b| a.0 <= b.0) {
+            self.holds_on_return.sort_by(|a, b| a.0.cmp(&b.0));
+        }
 
         for (subject, _) in &mut self.definite_stores {
             map_one(subject)?;
         }
-        self.definite_stores.sort_by(|a, b| a.0.cmp(&b.0));
+        if self.definite_stores.len() > 1 && !self.definite_stores.is_sorted_by(|a, b| a.0 <= b.0) {
+            self.definite_stores.sort_by(|a, b| a.0.cmp(&b.0));
+        }
 
         for edge in &mut self.constraints {
             map_one(&mut edge.before)?;
@@ -806,7 +808,11 @@ impl LockOrderSummary {
             for (subject, _) in &mut guard.cleanup_stores {
                 map_one(subject)?;
             }
-            guard.cleanup_stores.sort_by(|a, b| a.0.cmp(&b.0));
+            if guard.cleanup_stores.len() > 1
+                && !guard.cleanup_stores.is_sorted_by(|a, b| a.0 <= b.0)
+            {
+                guard.cleanup_stores.sort_by(|a, b| a.0.cmp(&b.0));
+            }
         }
 
         for event in &mut self.protocol_events {
@@ -830,22 +836,19 @@ impl LockOrderSummary {
             for subject in subjects.iter_mut() {
                 map_one(subject)?;
             }
-            subjects.sort();
-            subjects.dedup();
+            sort_dedup_if_needed(subjects);
         }
         if let Some(subjects) = &mut self.cycle_wait_atomics {
             for subject in subjects.iter_mut() {
                 map_one(subject)?;
             }
-            subjects.sort();
-            subjects.dedup();
+            sort_dedup_if_needed(subjects);
         }
         if let Some(subjects) = &mut self.interrupt_wait_subjects {
             for subject in subjects.iter_mut() {
                 map_one(subject)?;
             }
-            subjects.sort();
-            subjects.dedup();
+            sort_dedup_if_needed(subjects);
         }
         for param in &mut self.cycle_wait_formals {
             let mut subject = LockSubject {
@@ -855,8 +858,7 @@ impl LockOrderSummary {
             map_one(&mut subject)?;
             *param = subject.parameter;
         }
-        self.cycle_wait_formals.sort_unstable();
-        self.cycle_wait_formals.dedup();
+        sort_dedup_if_needed(&mut self.cycle_wait_formals);
         let mut mapped_spawns: Vec<AsyncBackedField<LockSubject>> = Vec::new();
         for mut entry in std::mem::take(&mut self.spawns_async_workers_on) {
             if map_one(&mut entry.mutated).is_none() {
@@ -900,8 +902,7 @@ impl LockOrderSummary {
         for subject in &mut self.guaranteed_writes {
             map_one(subject)?;
         }
-        self.guaranteed_writes.sort();
-        self.guaranteed_writes.dedup();
+        sort_dedup_if_needed(&mut self.guaranteed_writes);
         let mut mapped_effects: Vec<(
             LockSubject,
             crate::storage::synchronization::sync_model::WriteEffect,
@@ -914,22 +915,32 @@ impl LockOrderSummary {
                 mapped_effects.push((subject, effect));
             }
         }
-        mapped_effects.sort();
+        if mapped_effects.len() > 1 && !mapped_effects.is_sorted() {
+            mapped_effects.sort();
+        }
         self.guaranteed_write_effects = mapped_effects;
         for (subject, _) in &mut self.interrupt_wait_predicates {
             map_one(subject)?;
         }
-        self.interrupt_wait_predicates.sort();
-        self.interrupt_wait_predicates.dedup();
+        sort_dedup_if_needed(&mut self.interrupt_wait_predicates);
         let mut mapped_cases: Vec<ReturnedCasePredicate<LockSubject>> = Vec::new();
         for mut entry in std::mem::take(&mut self.returned_case_predicates) {
             if map_one(&mut entry.subject).is_some() {
                 mapped_cases.push(entry);
             }
         }
-        mapped_cases.sort();
-        mapped_cases.dedup();
+        sort_dedup_if_needed(&mut mapped_cases);
         self.returned_case_predicates = mapped_cases;
         Some(())
     }
+}
+
+pub(super) fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
+    if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    if !items.is_sorted() {
+        items.sort_unstable();
+    }
+    items.dedup();
 }
