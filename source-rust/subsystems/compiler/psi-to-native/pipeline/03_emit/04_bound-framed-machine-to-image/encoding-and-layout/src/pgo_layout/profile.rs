@@ -13,7 +13,6 @@ use machine_code::{
 };
 use selected_instructions::SelectedBlockId;
 use semantic_vocabulary::MachineId;
-use std::collections::VecDeque;
 use target_vocabulary::CallSiteOwner;
 
 /// Static weight for loop back-edges and intra-loop hot body edges.
@@ -81,7 +80,6 @@ impl PgoBlockProfile {
         Self::default()
     }
 
-    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.edges.is_empty()
     }
@@ -440,6 +438,13 @@ impl FunctionBranchWeights {
 
     pub(crate) fn analyze(fragment: &FunctionFragment, profile: &PgoProfile) -> Self {
         let count = fragment.blocks.len();
+        if count == 0 {
+            return Self {
+                is_cold: Vec::new(),
+                in_loop: Vec::new(),
+                edge_weights: Vec::new(),
+            };
+        }
         let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
         let block_index: Vec<(SelectedBlockId, usize)> = if blocks_sorted {
             Vec::new()
@@ -475,42 +480,45 @@ impl FunctionBranchWeights {
             }
         };
 
-        let mut succs: Vec<Vec<usize>> = vec![Vec::new(); count];
-        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut succ_offsets: Vec<usize> = Vec::with_capacity(count + 1);
+        succ_offsets.push(0);
+        let mut succ_targets: Vec<usize> = Vec::with_capacity(count.saturating_mul(2));
         let mut directly_cold = vec![false; count];
+        let mut any_directly_cold = false;
 
         for (src, block) in fragment.blocks.iter().enumerate() {
             for row in &block.instructions {
-                if is_cold_control(&row.control) {
+                if src > 0 && is_cold_control(&row.control) {
                     directly_cold[src] = true;
+                    any_directly_cold = true;
                 }
                 if let Some(branch) = row.branch.as_deref() {
                     match branch {
                         FunctionFragmentBranchEvidence::Jump(jump) => {
                             if let Some(dst) = index_of(jump.target_block) {
-                                succs[src].push(dst);
-                                preds[dst].push(src);
+                                succ_targets.push(dst);
                             }
                         }
                         FunctionFragmentBranchEvidence::Conditional(cond) => {
-                            let taken = index_of(cond.when_taken_block);
-                            let fall = index_of(cond.when_fallthrough_block);
-                            if let Some(t) = taken {
-                                succs[src].push(t);
-                                preds[t].push(src);
+                            if let Some(taken) = index_of(cond.when_taken_block) {
+                                succ_targets.push(taken);
                             }
-                            if let Some(f) = fall {
-                                succs[src].push(f);
-                                preds[f].push(src);
+                            if let Some(fall) = index_of(cond.when_fallthrough_block) {
+                                succ_targets.push(fall);
                             }
                         }
                     }
                 }
             }
+            succ_offsets.push(succ_targets.len());
         }
-        // Entry block is never cold.
-        if count > 0 {
-            directly_cold[0] = false;
+
+        if succ_targets.is_empty() {
+            return Self {
+                is_cold: directly_cold,
+                in_loop: vec![false; count],
+                edge_weights: Vec::new(),
+            };
         }
 
         // Static cold classification: restrict to direct trap/crash/abort/cleanup/no-normal-invoke
@@ -520,58 +528,89 @@ impl FunctionBranchWeights {
         let mut is_cold = directly_cold;
 
         // Backward fixed-point: a non-entry block whose every successor is cold is also cold.
-        loop {
-            let mut changed = false;
-            for blk in 1..count {
-                if !is_cold[blk] && !succs[blk].is_empty() && succs[blk].iter().all(|&s| is_cold[s])
-                {
-                    is_cold[blk] = true;
-                    changed = true;
+        if any_directly_cold {
+            loop {
+                let mut changed = false;
+                for blk in 1..count {
+                    if is_cold[blk] {
+                        continue;
+                    }
+                    let succs = &succ_targets[succ_offsets[blk]..succ_offsets[blk + 1]];
+                    if !succs.is_empty() && succs.iter().all(|&succ_block| is_cold[succ_block]) {
+                        is_cold[blk] = true;
+                        changed = true;
+                    }
                 }
-            }
-            if !changed {
-                break;
+                if !changed {
+                    break;
+                }
             }
         }
 
         // Loop back-edge & natural loop-body detection via DFS from entry (block 0).
         let mut state = vec![0u8; count]; // 0 = unvisited, 1 = on stack, 2 = done
         let mut back_edges: Vec<(usize, usize)> = Vec::new();
-        if count > 0 {
-            let mut stack: Vec<(usize, usize)> = vec![(0, 0)];
+        {
+            let mut stack: Vec<(usize, usize)> = Vec::with_capacity(count.min(64));
+            stack.push((0, succ_offsets[0]));
             state[0] = 1;
-            while let Some((u, edge_idx)) = stack.pop() {
-                if edge_idx < succs[u].len() {
-                    stack.push((u, edge_idx + 1));
-                    let v = succs[u][edge_idx];
-                    match state[v] {
+            while let Some((src_block, edge_cursor)) = stack.pop() {
+                let end_cursor = succ_offsets[src_block + 1];
+                if edge_cursor < end_cursor {
+                    stack.push((src_block, edge_cursor + 1));
+                    let dst_block = succ_targets[edge_cursor];
+                    match state[dst_block] {
                         0 => {
-                            state[v] = 1;
-                            stack.push((v, 0));
+                            state[dst_block] = 1;
+                            stack.push((dst_block, succ_offsets[dst_block]));
                         }
                         1 => {
-                            back_edges.push((u, v));
+                            back_edges.push((src_block, dst_block));
                         }
                         _ => {}
                     }
                 } else {
-                    state[u] = 2;
+                    state[src_block] = 2;
                 }
             }
         }
 
         let mut in_loop = vec![false; count];
-        for &(tail, header) in &back_edges {
-            in_loop[header] = true;
-            if !in_loop[tail] {
-                in_loop[tail] = true;
-                let mut queue = VecDeque::new();
-                queue.push_back(tail);
-                while let Some(curr) = queue.pop_front() {
-                    for &p in &preds[curr] {
-                        if !in_loop[p] && p != header {
-                            in_loop[p] = true;
-                            queue.push_back(p);
+        if !back_edges.is_empty() {
+            // Build flat CSR predecessors lazily only when at least one back-edge exists.
+            let mut pred_offsets = vec![0usize; count + 1];
+            for &dst_block in &succ_targets {
+                pred_offsets[dst_block + 1] += 1;
+            }
+            for block_pos in 0..count {
+                pred_offsets[block_pos + 1] += pred_offsets[block_pos];
+            }
+            let mut pred_targets = vec![0usize; succ_targets.len()];
+            let mut pred_write = pred_offsets[..count].to_vec();
+            for src_block in 0..count {
+                for &dst_block in
+                    &succ_targets[succ_offsets[src_block]..succ_offsets[src_block + 1]]
+                {
+                    let slot = pred_write[dst_block];
+                    pred_targets[slot] = src_block;
+                    pred_write[dst_block] = slot + 1;
+                }
+            }
+
+            let mut loop_worklist: Vec<usize> = Vec::new();
+            for &(tail, header) in &back_edges {
+                in_loop[header] = true;
+                if !in_loop[tail] {
+                    in_loop[tail] = true;
+                    loop_worklist.clear();
+                    loop_worklist.push(tail);
+                    while let Some(curr) = loop_worklist.pop() {
+                        for &pred_block in &pred_targets[pred_offsets[curr]..pred_offsets[curr + 1]]
+                        {
+                            if !in_loop[pred_block] && pred_block != header {
+                                in_loop[pred_block] = true;
+                                loop_worklist.push(pred_block);
+                            }
                         }
                     }
                 }
@@ -579,40 +618,57 @@ impl FunctionBranchWeights {
         }
 
         // Assign edge weights (empirical profile overrides static priors).
-        let mut edge_weights = Vec::with_capacity(count * 2);
-        let mut empirical_in_sum: Vec<Option<u64>> = vec![None; count];
-        for (src, dsts) in succs.iter().enumerate() {
-            let src_id = fragment.blocks[src].block;
-            for &dst in dsts {
-                let dst_id = fragment.blocks[dst].block;
-                let weight = if let Some(emp) = profile.edge_count(fragment.machine, src_id, dst_id)
-                {
-                    let slot = empirical_in_sum[dst].get_or_insert(0);
-                    *slot = slot.saturating_add(emp);
-                    emp
-                } else if is_cold[dst] {
-                    WEIGHT_COLD
-                } else if back_edges.contains(&(src, dst)) || (in_loop[src] && in_loop[dst]) {
-                    WEIGHT_HOT
-                } else {
-                    WEIGHT_WARM
-                };
-                edge_weights.push(((src, dst), weight));
+        let mut edge_weights = Vec::with_capacity(succ_targets.len());
+        if profile.is_empty() {
+            for src in 0..count {
+                let src_in_loop = in_loop[src];
+                for &dst in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
+                    let weight = if is_cold[dst] {
+                        WEIGHT_COLD
+                    } else if src_in_loop && in_loop[dst] {
+                        WEIGHT_HOT
+                    } else {
+                        WEIGHT_WARM
+                    };
+                    edge_weights.push(((src, dst), weight));
+                }
             }
-        }
-        finalize_sorted_last_wins(&mut edge_weights);
+        } else {
+            let mut empirical_in_sum: Vec<Option<u64>> = vec![None; count];
+            for src in 0..count {
+                let src_id = fragment.blocks[src].block;
+                let src_in_loop = in_loop[src];
+                for &dst in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
+                    let dst_id = fragment.blocks[dst].block;
+                    let weight =
+                        if let Some(emp) = profile.edge_count(fragment.machine, src_id, dst_id) {
+                            let slot = empirical_in_sum[dst].get_or_insert(0);
+                            *slot = slot.saturating_add(emp);
+                            emp
+                        } else if is_cold[dst] {
+                            WEIGHT_COLD
+                        } else if src_in_loop && in_loop[dst] {
+                            WEIGHT_HOT
+                        } else {
+                            WEIGHT_WARM
+                        };
+                    edge_weights.push(((src, dst), weight));
+                }
+            }
 
-        // Empirical profile overrides static coldness when edge counts cover a branch.
-        for blk in 1..count {
-            if let Some(in_sum) = empirical_in_sum[blk] {
-                if in_sum > 0 {
-                    is_cold[blk] = false;
-                } else {
-                    // Explicitly zero empirical count on a profiled block marks it cold.
-                    is_cold[blk] = true;
+            // Empirical profile overrides static coldness when edge counts cover a branch.
+            for blk in 1..count {
+                if let Some(in_sum) = empirical_in_sum[blk] {
+                    if in_sum > 0 {
+                        is_cold[blk] = false;
+                    } else {
+                        // Explicitly zero empirical count on a profiled block marks it cold.
+                        is_cold[blk] = true;
+                    }
                 }
             }
         }
+        finalize_sorted_last_wins(&mut edge_weights);
 
         Self {
             is_cold,
