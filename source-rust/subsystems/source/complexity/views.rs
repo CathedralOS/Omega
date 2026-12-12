@@ -8,11 +8,14 @@ use terminal_psi::{
 };
 
 #[derive(Clone, Default)]
-pub(super) struct Lengths(Vec<Option<u64>>);
+// Place IDs span mutually exclusive arms. Only a few literals may be
+// available on any one path, and each successor forks this table.
+pub(super) struct Lengths(Vec<(PlaceId, u64)>);
 
 impl Lengths {
     fn get(&self, place: PlaceId) -> Option<u64> {
-        self.0.get(place.get() as usize).copied().flatten()
+        let slot = self.0.binary_search_by_key(&place, |fact| fact.0).ok()?;
+        Some(self.0[slot].1)
     }
 
     pub fn argument(&self, source: &StructuralArgument) -> Option<u64> {
@@ -28,16 +31,18 @@ impl Lengths {
     }
 
     fn set(&mut self, id: PlaceId, length: Option<u64>, fuel: &mut Fuel) -> Result<(), Failure> {
-        let slot = id.get() as usize;
-        if slot >= self.0.len() {
-            if length.is_none() {
-                return Ok(());
+        match (self.0.binary_search_by_key(&id, |fact| fact.0), length) {
+            (Ok(slot), Some(value)) => self.0[slot].1 = value,
+            (Ok(slot), None) => {
+                fuel.pay(self.0.len() - slot - 1)?;
+                self.0.remove(slot);
             }
-            let size = slot.checked_add(1).ok_or(Failure::Limit)?;
-            fuel.pay(size - self.0.len())?;
-            self.0.resize(size, None);
+            (Err(slot), Some(value)) => {
+                fuel.pay(1 + self.0.len() - slot)?;
+                self.0.insert(slot, (id, value));
+            }
+            (Err(_), None) => {}
         }
-        self.0[slot] = length;
         Ok(())
     }
 
@@ -91,5 +96,33 @@ impl Lengths {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_branch_pays_only_for_lengths_on_its_path() {
+        let earlier = PlaceId::new(1).unwrap();
+        let later = PlaceId::new(500_000).unwrap();
+        let mut fuel = Fuel(4);
+        let mut facts = super::super::Facts::default();
+        facts.lengths.set(later, Some(2), &mut fuel).unwrap();
+        let mut sibling = facts.fork(&mut fuel).unwrap();
+        sibling.lengths.set(earlier, Some(0), &mut fuel).unwrap();
+        assert_eq!(sibling.lengths.get(earlier), Some(0));
+        assert_eq!(sibling.lengths.get(later), Some(2));
+        assert_eq!(facts.lengths.get(earlier), None);
+        assert!(matches!(
+            sibling.lengths.set(earlier, None, &mut fuel),
+            Err(Failure::Limit)
+        ));
+        sibling.lengths.set(earlier, None, &mut Fuel(1)).unwrap();
+        sibling.lengths.set(later, None, &mut fuel).unwrap();
+        assert_eq!(sibling.lengths.get(earlier), None);
+        assert_eq!(sibling.lengths.get(later), None);
+        assert_eq!(facts.lengths.get(later), Some(2));
     }
 }
