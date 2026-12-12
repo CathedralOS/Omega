@@ -204,9 +204,7 @@ impl<'a> Replay<'a> {
         if !machine.flow.contains_key(&machine.entry) {
             return None;
         }
-        let mut arrivals = States::new();
         let mut invocation_states = InvocationStates::new();
-        let mut normal_exits = States::new();
         let mut pruned_edges: Vec<((DescriptorPosition, usize), State)> = Vec::new();
         // Visit a branch join after its acyclic predecessors. A backedge still
         // requeues a changed state, and several arrivals only queue it once.
@@ -217,6 +215,8 @@ impl<'a> Replay<'a> {
         }
         let entry_rank = ranks.get(&machine.entry)?;
         let mut states_by_rank: Vec<Option<State>> = vec![None; order.len()];
+        let mut arrivals_by_rank: Vec<Option<State>> = vec![None; order.len()];
+        let mut normal_exits_by_rank: Vec<Option<State>> = vec![None; order.len()];
         states_by_rank[entry_rank] = Some(self.initial(machine)?);
         let mut is_normal_exit = vec![false; order.len()];
         for exit in &machine.normal_exits {
@@ -416,7 +416,7 @@ impl<'a> Replay<'a> {
                     .iter()
                     .any(|binding| matches!(binding.source, DescriptorFlowSource::Contents(_)))
             }) {
-                arrivals.insert(position, after.clone());
+                arrivals_by_rank[rank] = Some(after.clone());
             }
             *failure = incomplete(
                 Some(position),
@@ -469,7 +469,7 @@ impl<'a> Replay<'a> {
                 } else {
                     exit_after
                 };
-                normal_exits.insert(position, completed);
+                normal_exits_by_rank[rank] = Some(completed);
             }
             let edge_predicates = if has_call_input_predicates {
                 machine.payload_edge_predicates.get(&position)
@@ -593,12 +593,13 @@ impl<'a> Replay<'a> {
                 }
             }
         }
-        let mut states = States::new();
-        for (rank, state) in states_by_rank.into_iter().enumerate() {
-            if let Some(state) = state {
-                states.insert(order[rank], state);
-            }
-        }
+        let states = States::from_unsorted(
+            states_by_rank
+                .into_iter()
+                .enumerate()
+                .filter_map(|(rank, state)| state.map(|state| (order[rank], state)))
+                .collect(),
+        );
         let pruned_before = self.replay_pruned_case_arms(
             machine,
             &order,
@@ -609,8 +610,22 @@ impl<'a> Replay<'a> {
             pruned_edges,
             depth,
             &case_storage,
-            &mut arrivals,
+            &mut arrivals_by_rank,
             &mut invocation_states,
+        );
+        let arrivals = States::from_unsorted(
+            arrivals_by_rank
+                .into_iter()
+                .enumerate()
+                .filter_map(|(rank, state)| state.map(|state| (order[rank], state)))
+                .collect(),
+        );
+        let normal_exits = States::from_unsorted(
+            normal_exits_by_rank
+                .into_iter()
+                .enumerate()
+                .filter_map(|(rank, state)| state.map(|state| (order[rank], state)))
+                .collect(),
         );
         let states = Arc::new(states);
         let mut callees = self
@@ -654,7 +669,7 @@ impl<'a> Replay<'a> {
         pruned_edges: Vec<((DescriptorPosition, usize), State)>,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
-        arrivals: &mut States,
+        arrivals_by_rank: &mut [Option<State>],
         invocation_states: &mut InvocationStates,
     ) -> States {
         if pruned_edges.is_empty() {
@@ -755,16 +770,10 @@ impl<'a> Replay<'a> {
                 };
                 carried
             };
-            match pruned.entry(edge.target) {
-                std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert(carried);
-                    pending.insert(target_rank);
-                }
-                std::collections::btree_map::Entry::Occupied(mut slot) => {
-                    if merge_state(&*self.type_index, slot.get_mut(), &carried) {
-                        pending.insert(target_rank);
-                    }
-                }
+            if pruned.insert_or_merge(edge.target, carried, |existing, incoming| {
+                merge_state(&*self.type_index, existing, incoming)
+            }) {
+                pending.insert(target_rank);
             }
         }
         let mut visits = 0usize;
@@ -925,7 +934,7 @@ impl<'a> Replay<'a> {
                     .iter()
                     .any(|binding| matches!(binding.source, DescriptorFlowSource::Contents(_)))
             }) {
-                arrivals.insert(position, after.clone());
+                arrivals_by_rank[rank] = Some(after.clone());
             }
             if is_normal_exit[rank]
                 && let Ok(exit_edge) = single_exit_cleanup_edge_in(calls_at_pos)
@@ -1052,16 +1061,10 @@ impl<'a> Replay<'a> {
                     };
                     carried
                 };
-                match pruned.entry(edge.target) {
-                    std::collections::btree_map::Entry::Vacant(slot) => {
-                        slot.insert(carried);
-                        pending.insert(target_rank);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut slot) => {
-                        if merge_state(&*self.type_index, slot.get_mut(), &carried) {
-                            pending.insert(target_rank);
-                        }
-                    }
+                if pruned.insert_or_merge(edge.target, carried, |existing, incoming| {
+                    merge_state(&*self.type_index, existing, incoming)
+                }) {
+                    pending.insert(target_rank);
                 }
             }
         }

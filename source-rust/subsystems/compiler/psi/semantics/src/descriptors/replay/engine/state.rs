@@ -784,6 +784,155 @@ impl Slots {
     }
 }
 
+/// Contiguous sorted unique-key map replacing `BTreeMap` for replay state
+/// snapshots (`States`, `InvocationStates`, and `State::contents`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FlatSortedMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K, V> Default for FlatSortedMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<K: Ord, V> FlatSortedMap<K, V> {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn from_unsorted(mut entries: Vec<(K, V)>) -> Self {
+        if entries.len() > 1 {
+            entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
+        Self { entries }
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[(K, V)] {
+        &self.entries
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+        let index = self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .ok()?;
+        Some(&self.entries[index].1)
+    }
+
+    #[inline]
+    pub(crate) fn contains_key(&self, key: &K) -> bool {
+        self.entries
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .is_ok()
+    }
+
+    pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.entries.last().is_none_or(|(last, _)| *last < key) {
+            self.entries.push((key, value));
+            return None;
+        }
+        match self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, value)),
+            Err(index) => {
+                self.entries.insert(index, (key, value));
+                None
+            }
+        }
+    }
+
+    /// Inserts `value` when `key` is absent, or runs `merge` on the existing
+    /// entry in a single binary search. Returns `true` when inserted or when
+    /// `merge` reports a change.
+    pub(crate) fn insert_or_merge(
+        &mut self,
+        key: K,
+        value: V,
+        merge: impl FnOnce(&mut V, &V) -> bool,
+    ) -> bool {
+        if self.entries.last().is_none_or(|(last, _)| *last < key) {
+            self.entries.push((key, value));
+            return true;
+        }
+        match self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(index) => merge(&mut self.entries[index].1, &value),
+            Err(index) => {
+                self.entries.insert(index, (key, value));
+                true
+            }
+        }
+    }
+
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
+        self.entries.retain_mut(|(key, value)| keep(key, value));
+    }
+
+    #[inline]
+    pub(crate) fn keys(&self) -> std::iter::Map<std::slice::Iter<'_, (K, V)>, fn(&(K, V)) -> &K> {
+        self.entries.iter().map(|(key, _)| key)
+    }
+
+    #[inline]
+    pub(crate) fn values(&self) -> std::iter::Map<std::slice::Iter<'_, (K, V)>, fn(&(K, V)) -> &V> {
+        self.entries.iter().map(|(_, value)| value)
+    }
+}
+
+impl<K: Ord, V> std::ops::Index<&K> for FlatSortedMap<K, V> {
+    type Output = V;
+
+    #[inline]
+    fn index(&self, key: &K) -> &Self::Output {
+        self.get(key).expect("no entry found for key")
+    }
+}
+
+impl<K: Ord, V, const N: usize> From<[(K, V); N]> for FlatSortedMap<K, V> {
+    fn from(items: [(K, V); N]) -> Self {
+        let mut map = Self {
+            entries: Vec::with_capacity(N),
+        };
+        for (key, value) in items {
+            map.insert(key, value);
+        }
+        map
+    }
+}
+
+impl<'a, K: Ord, V> IntoIterator for &'a FlatSortedMap<K, V> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, (K, V)>, fn(&'a (K, V)) -> (&'a K, &'a V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+}
+
+pub(crate) type ContentsMap = FlatSortedMap<DescriptorContentsQuery, Value>;
+
 #[derive(Clone, Default, Eq)]
 pub(crate) struct State {
     pub(crate) cases: Arc<super::super::case_flow::CurrentCases>,
@@ -792,7 +941,7 @@ pub(crate) struct State {
     /// the values stored through them. Replacing a referent must not
     /// replace the header's captured backing with the replacement value.
     pub(crate) arrival_backing: Arc<Slots>,
-    pub(crate) contents: Arc<BTreeMap<DescriptorContentsQuery, Value>>,
+    pub(crate) contents: Arc<ContentsMap>,
     pub(crate) contents_invalidated: bool,
 }
 
@@ -806,8 +955,9 @@ impl PartialEq for State {
             && (Arc::ptr_eq(&self.contents, &other.contents) || self.contents == other.contents)
     }
 }
-pub(crate) type States = BTreeMap<DescriptorPosition, State>;
-pub(crate) type InvocationStates = BTreeMap<(DescriptorPosition, DescriptorInvocationOwner), State>;
+pub(crate) type States = FlatSortedMap<DescriptorPosition, State>;
+pub(crate) type InvocationStates =
+    FlatSortedMap<(DescriptorPosition, DescriptorInvocationOwner), State>;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StorageResolution {
@@ -1381,7 +1531,7 @@ impl State {
         Arc::make_mut(&mut self.slots)
     }
 
-    pub(crate) fn contents_mut(&mut self) -> &mut BTreeMap<DescriptorContentsQuery, Value> {
+    pub(crate) fn contents_mut(&mut self) -> &mut ContentsMap {
         Arc::make_mut(&mut self.contents)
     }
 
@@ -1413,13 +1563,12 @@ impl State {
         &self,
         root: PlaceId,
     ) -> impl Iterator<Item = (&DescriptorContentsQuery, &Value)> {
-        let start = DescriptorContentsQuery {
-            root,
-            steps: Vec::new(),
-        };
-        self.contents
-            .range(start..)
+        let entries = self.contents.as_slice();
+        let start = entries.partition_point(|(query, _)| query.root < root);
+        entries[start..]
+            .iter()
             .take_while(move |(query, _)| query.root == root)
+            .map(|(query, value)| (query, value))
     }
 
     pub(super) fn incoming_effect(query: &DescriptorContentsQuery) -> OriginSet {
@@ -1636,5 +1785,43 @@ mod tests {
                 shared,
             );
         }
+    }
+
+    #[test]
+    fn flat_sorted_map_maintains_sorted_unique_entries() {
+        let mut map = FlatSortedMap::new();
+        assert!(map.is_empty());
+        assert_eq!(map.insert(3u32, 30u32), None);
+        assert_eq!(map.insert(5u32, 50u32), None);
+        assert_eq!(map.insert(1u32, 10u32), None);
+        assert_eq!(map.insert(3u32, 31u32), Some(30));
+        assert_eq!(map.get(&1), Some(&10));
+        assert_eq!(map.get(&3), Some(&31));
+        assert_eq!(map.get(&4), None);
+        assert!(map.contains_key(&5));
+        assert!(!map.contains_key(&4));
+
+        assert!(map.insert_or_merge(2, 20, |_, _| false));
+        assert!(!map.insert_or_merge(2, 20, |existing, incoming| {
+            let changed = *existing != *incoming;
+            *existing = *incoming;
+            changed
+        }));
+        assert!(map.insert_or_merge(2, 25, |existing, incoming| {
+            let changed = *existing != *incoming;
+            *existing = *incoming;
+            changed
+        }));
+        assert_eq!(map.get(&2), Some(&25));
+
+        map.retain(|&k, _| k % 2 == 1);
+        assert_eq!(map.as_slice(), &[(1, 10), (3, 31), (5, 50)]);
+
+        let built = FlatSortedMap::from_unsorted(vec![(5, 50), (1, 10), (3, 31)]);
+        assert_eq!(built, map);
+        assert_eq!(
+            FlatSortedMap::from([(3, 30), (1, 10), (3, 31), (5, 50)]),
+            map
+        );
     }
 }

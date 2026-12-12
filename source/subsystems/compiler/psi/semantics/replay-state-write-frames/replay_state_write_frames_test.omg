@@ -201,3 +201,87 @@ public machine test_rank_table_and_root_destinations()
     assert_true(!|rd|::root_destinations_accepts(@dests, p_b_1, true, 2u64));
     assert_true(!|rd|::root_destinations_accepts(@dests, p_b_1, false, 2u64));
 }
+
+public machine test_flat_sorted_contents_map_and_root_range()
+    satisfies PsiSemanticsReplayStateWriteFramesTests::run
+    crashes? Trap
+{
+    let empty: |al|::ContentsEntry = |al|::ContentsEntry { root: 0u64, path_tag: 0u64, known: false, origin_mask: 0u64 };
+    mutable entries: [|al|::ContentsEntry; 4] = [empty, empty, empty, empty];
+
+    // Tail-push fast path + out-of-order sorted insertion.
+    let u1: |al|::ContentsUpsertResult = |al|::contents_upsert(
+        @mutable entries[..],
+        0u64,
+        |al|::ContentsEntry { root: 2u64, path_tag: 10u64, known: true, origin_mask: 4u64 }
+    );
+    assert_true(u1.new_len == 1u64 && u1.changed && u1.inserted);
+
+    let u2: |al|::ContentsUpsertResult = |al|::contents_upsert(
+        @mutable entries[..],
+        u1.new_len,
+        |al|::ContentsEntry { root: 2u64, path_tag: 20u64, known: true, origin_mask: 8u64 }
+    );
+    assert_true(u2.new_len == 2u64 && u2.changed && u2.inserted);
+
+    let u3: |al|::ContentsUpsertResult = |al|::contents_upsert(
+        @mutable entries[..],
+        u2.new_len,
+        |al|::ContentsEntry { root: 1u64, path_tag: 5u64, known: true, origin_mask: 2u64 }
+    );
+    assert_true(u3.new_len == 3u64 && u3.changed && u3.inserted);
+
+    let u4: |al|::ContentsUpsertResult = |al|::contents_upsert(
+        @mutable entries[..],
+        u3.new_len,
+        |al|::ContentsEntry { root: 3u64, path_tag: 1u64, known: true, origin_mask: 16u64 }
+    );
+    assert_true(u4.new_len == 4u64 && u4.changed && u4.inserted);
+
+    // Negative: buffer full, inserting a brand-new key does not grow len.
+    let full: |al|::ContentsUpsertResult = |al|::contents_upsert(
+        @mutable entries[..],
+        u4.new_len,
+        |al|::ContentsEntry { root: 4u64, path_tag: 1u64, known: true, origin_mask: 32u64 }
+    );
+    assert_true(full.new_len == 4u64 && !full.changed && !full.inserted);
+
+    // Root-range partition_point: root 2 spans [1..3), absent root 9 spans [4..4).
+    let r2: |al|::ContentsRange = |al|::contents_for_root_range(@entries[..], u4.new_len, 2u64);
+    assert_true(r2.start == 1u64 && r2.end == 3u64);
+    let r_miss: |al|::ContentsRange = |al|::contents_for_root_range(@entries[..], u4.new_len, 9u64);
+    assert_true(r_miss.start == 4u64 && r_miss.end == 4u64);
+
+    // Single-search insert_or_merge: idempotent subset, union growth, and absorbing unknown.
+    let m_same: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(
+        @mutable entries[..],
+        u4.new_len,
+        |al|::ContentsEntry { root: 2u64, path_tag: 10u64, known: true, origin_mask: 4u64 }
+    );
+    assert_true(m_same.new_len == 4u64 && !m_same.changed && !m_same.inserted);
+
+    let m_grow: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(
+        @mutable entries[..],
+        u4.new_len,
+        |al|::ContentsEntry { root: 2u64, path_tag: 10u64, known: true, origin_mask: 32u64 }
+    );
+    assert_true(m_grow.new_len == 4u64 && m_grow.changed && !m_grow.inserted);
+    let h_grow: |al|::ContentsHit = |al|::contents_get(@entries[..], u4.new_len, 2u64, 10u64);
+    assert_true(h_grow.found && h_grow.known && h_grow.origin_mask == 36u64);
+
+    let m_unk: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(
+        @mutable entries[..],
+        u4.new_len,
+        |al|::ContentsEntry { root: 2u64, path_tag: 10u64, known: false, origin_mask: 0u64 }
+    );
+    assert_true(m_unk.new_len == 4u64 && m_unk.changed && !m_unk.inserted);
+    let h_unk: |al|::ContentsHit = |al|::contents_get(@entries[..], u4.new_len, 2u64, 10u64);
+    assert_true(h_unk.found && !h_unk.known);
+
+    // Retain drops root 2 while keeping roots 1 and 3 sorted.
+    let kept: u64 = |al|::contents_retain_drop_root(@mutable entries[..], u4.new_len, 2u64);
+    assert_true(kept == 2u64);
+    assert_true(!|al|::contents_get(@entries[..], kept, 2u64, 10u64).found);
+    assert_true(|al|::contents_get(@entries[..], kept, 1u64, 5u64).found);
+    assert_true(|al|::contents_get(@entries[..], kept, 3u64, 1u64).found);
+}
