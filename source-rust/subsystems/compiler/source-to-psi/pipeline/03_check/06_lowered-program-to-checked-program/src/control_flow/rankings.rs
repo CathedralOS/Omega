@@ -6,7 +6,6 @@ use semantic_vocabulary::{
     BlockId, CycleComponentId, EdgeId, IntegerType, IntegerValue, MachineId, ObligationId,
     Proposition, ScalarTerm, ScalarType, ValueId,
 };
-use std::collections::VecDeque;
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::ValueOrigin;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
@@ -164,7 +163,12 @@ impl Plan {
                     "ranking observation cannot call its own machine",
                 ));
             }
-            let Some(target) = module.machines.iter().find(|machine| machine.id == callee) else {
+            let target = usize::try_from(callee.get() - 1)
+                .ok()
+                .and_then(|slot| module.machines.get(slot))
+                .filter(|machine| machine.id == callee)
+                .or_else(|| module.machines.iter().find(|machine| machine.id == callee));
+            let Some(target) = target else {
                 return Err(foreign(
                     self.bindings.machine,
                     "ranking call targets a machine outside the module",
@@ -273,12 +277,12 @@ pub(crate) fn form(
         arguments: &arguments,
     };
     for (cycle_index, (cycle, members)) in ranked.iter().zip(&actual).enumerate() {
-        if cycle
-            .ranks
-            .iter()
-            .map(|rank| rank.block)
-            .collect::<Vec<_>>()
-            != *members
+        if cycle.ranks.len() != members.len()
+            || cycle
+                .ranks
+                .iter()
+                .zip(members)
+                .any(|(rank, member)| rank.block != *member)
         {
             return Err(foreign(
                 machine.id,
@@ -301,12 +305,14 @@ pub(crate) fn form(
                     .map(|(edge, target)| (edge, block.id, target)),
             );
         }
-        if cycle
-            .edges
-            .iter()
-            .map(|edge| (edge.edge, edge.source, edge.target))
-            .collect::<Vec<_>>()
-            != internal
+        if cycle.edges.len() != internal.len()
+            || cycle
+                .edges
+                .iter()
+                .zip(&internal)
+                .any(|(edge, &(edge_id, source, target))| {
+                    (edge.edge, edge.source, edge.target) != (edge_id, source, target)
+                })
         {
             return Err(foreign(
                 machine.id,
@@ -320,12 +326,8 @@ pub(crate) fn form(
         let signature = cycle
             .rank_values(first.values)
             .ok_or_else(|| foreign(machine.id, "ranking has no complete nonempty carrier tuple"))?;
-        let carriers = signature
-            .iter()
-            .map(|rank| rank.integer_type)
-            .collect::<Vec<_>>();
-        if carriers.iter().any(|integer| {
-            integer
+        if signature.iter().any(|rank| {
+            rank.integer_type
                 .width()
                 .is_none_or(|width| matches!(width, semantic_vocabulary::IntegerWidth::Bits(0)))
         }) {
@@ -419,52 +421,72 @@ pub(crate) fn form(
                 "ranking has surplus unbound observations",
             ));
         }
-        contains_preserving_cycle.push(!acyclic(machine, cycle, |edge| {
+        contains_preserving_cycle.push(!acyclic(machine, cycle, |_, edge| {
             edge.comparison == TerminalNaturalRankComparison::Preserving
         })?);
     }
-    expected.sort_by_key(|(key, _, _)| *key);
-    if expected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(foreign(
-            machine.id,
-            "duplicate ranking component or edge identity",
-        ));
+    if expected.len() > 1 {
+        expected.sort_by_key(|(key, _, _)| *key);
+        if expected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(foreign(
+                machine.id,
+                "duplicate ranking component or edge identity",
+            ));
+        }
     }
-    let mut claimed = vec![false; expected.len()];
     let mut bindings = Bindings {
         machine: machine.id,
         rows: Vec::with_capacity(expected.len()),
         contains_preserving_cycle,
     };
-    for (obligation, row) in tables.obligations.iter() {
-        let key = match row.kind {
-            ObligationKind::WellFoundedness { component } => (component, None),
-            ObligationKind::RankComparison { component, edge } => (component, Some(edge)),
-            _ => continue,
-        };
-        let Some(index) = expected.binary_search_by_key(&key, |(key, _, _)| *key).ok() else {
+    if expected.is_empty() {
+        for (_, row) in tables.obligations.iter() {
+            if matches!(
+                row.kind,
+                ObligationKind::WellFoundedness { .. } | ObligationKind::RankComparison { .. }
+            ) {
+                return Err(foreign(
+                    machine.id,
+                    "ranking obligation has no actual component or edge",
+                ));
+            }
+        }
+    } else {
+        let mut claimed = vec![false; expected.len()];
+        for (obligation, row) in tables.obligations.iter() {
+            let key = match row.kind {
+                ObligationKind::WellFoundedness { component } => (component, None),
+                ObligationKind::RankComparison { component, edge } => (component, Some(edge)),
+                _ => continue,
+            };
+            let Some(index) = expected.binary_search_by_key(&key, |(key, _, _)| *key).ok() else {
+                return Err(foreign(
+                    machine.id,
+                    "ranking obligation has no actual component or edge",
+                ));
+            };
+            if expected[index].1 != row.created_at || std::mem::replace(&mut claimed[index], true) {
+                return Err(foreign(
+                    machine.id,
+                    "ranking obligation is duplicate, stale, surplus or at another point",
+                ));
+            }
+            // IdTable iteration is in identity order, ready for binary lookup.
+            bindings.rows.push((obligation, expected[index].2));
+        }
+        if claimed.contains(&false) {
             return Err(foreign(
                 machine.id,
-                "ranking obligation has no actual component or edge",
-            ));
-        };
-        if expected[index].1 != row.created_at || std::mem::replace(&mut claimed[index], true) {
-            return Err(foreign(
-                machine.id,
-                "ranking obligation is duplicate, stale, surplus or at another point",
+                "ranking is missing an exact relation or edge obligation",
             ));
         }
-        // IdTable iteration is in identity order, ready for binary lookup.
-        bindings.rows.push((obligation, expected[index].2));
     }
-    if claimed.contains(&false) {
-        return Err(foreign(
-            machine.id,
-            "ranking is missing an exact relation or edge obligation",
-        ));
+    if pure_callees.len() > 1 {
+        if !pure_callees.is_sorted() {
+            pure_callees.sort_unstable();
+        }
+        pure_callees.dedup();
     }
-    pure_callees.sort_unstable();
-    pure_callees.dedup();
     Ok(Plan {
         bindings: std::sync::Arc::new(bindings),
         descriptors,
@@ -477,7 +499,7 @@ type EdgeArguments<'a> = (EdgeId, &'a [ValueId], &'a [StructuralArgument]);
 /// Borrow successor arguments once, including every arm of a case terminator.
 /// A later query must not walk all blocks or all case arms again.
 fn edge_arguments(machine: &TerminalMachine) -> Vec<EdgeArguments<'_>> {
-    let mut arguments = Vec::new();
+    let mut arguments = Vec::with_capacity(machine.blocks.len());
     for block in &machine.blocks {
         match &block.terminator {
             terminal_psi::Terminator::Jump {
@@ -513,7 +535,9 @@ fn edge_arguments(machine: &TerminalMachine) -> Vec<EdgeArguments<'_>> {
             _ => {}
         }
     }
-    arguments.sort_unstable_by_key(|(edge, _, _)| *edge);
+    if arguments.len() > 1 && !arguments.is_sorted_by_key(|(edge, _, _)| *edge) {
+        arguments.sort_unstable_by_key(|(edge, _, _)| *edge);
+    }
     arguments
 }
 
@@ -532,7 +556,7 @@ fn edge_actuals<'a>(
 fn acyclic(
     machine: &TerminalMachine,
     cycle: &TerminalNaturalCycle,
-    retain: impl Fn(&terminal_psi::TerminalNaturalRankEdge) -> bool,
+    retain: impl Fn(usize, &terminal_psi::TerminalNaturalRankEdge) -> bool,
 ) -> Checked<bool> {
     let rank_index = |block| {
         cycle
@@ -540,32 +564,52 @@ fn acyclic(
             .binary_search_by_key(&block, |rank| rank.block)
             .map_err(|_| foreign(machine.id, "rank comparison has no component member"))
     };
-    let mut incoming = vec![0usize; cycle.ranks.len()];
-    let mut outgoing = vec![Vec::new(); cycle.ranks.len()];
-    for edge in &cycle.edges {
-        if retain(edge) {
+    let mut retained_edges: Vec<(usize, usize)> = Vec::new();
+    for (edge_index, edge) in cycle.edges.iter().enumerate() {
+        if retain(edge_index, edge) {
             let source = rank_index(edge.source)?;
             let target = rank_index(edge.target)?;
-            incoming[target] += 1;
-            outgoing[source].push(target);
+            retained_edges.push((source, target));
         }
     }
-    let mut ready = incoming
-        .iter()
-        .enumerate()
-        .filter_map(|(index, incoming)| (*incoming == 0).then_some(index))
-        .collect::<VecDeque<_>>();
-    let mut removed = 0;
-    while let Some(block) = ready.pop_front() {
-        removed += 1;
-        for target in &outgoing[block] {
-            incoming[*target] -= 1;
-            if incoming[*target] == 0 {
-                ready.push_back(*target);
+    if retained_edges.is_empty() {
+        return Ok(true);
+    }
+    let rank_count = cycle.ranks.len();
+    let mut incoming = vec![0usize; rank_count];
+    let mut outgoing_offsets = vec![0usize; rank_count + 1];
+    for &(source, target) in &retained_edges {
+        incoming[target] += 1;
+        outgoing_offsets[source + 1] += 1;
+    }
+    for slot in 0..rank_count {
+        outgoing_offsets[slot + 1] += outgoing_offsets[slot];
+    }
+    let mut outgoing_cursor = outgoing_offsets[..rank_count].to_vec();
+    let mut outgoing_targets = vec![0usize; retained_edges.len()];
+    for &(source, target) in &retained_edges {
+        let cursor = &mut outgoing_cursor[source];
+        outgoing_targets[*cursor] = target;
+        *cursor += 1;
+    }
+    let mut ready = Vec::with_capacity(rank_count);
+    for (rank_slot, &in_degree) in incoming.iter().enumerate() {
+        if in_degree == 0 {
+            ready.push(rank_slot);
+        }
+    }
+    let mut queue_head = 0usize;
+    while queue_head < ready.len() {
+        let block = ready[queue_head];
+        queue_head += 1;
+        for &target in &outgoing_targets[outgoing_offsets[block]..outgoing_offsets[block + 1]] {
+            incoming[target] -= 1;
+            if incoming[target] == 0 {
+                ready.push(target);
             }
         }
     }
-    Ok(removed == cycle.ranks.len())
+    Ok(queue_head == rank_count)
 }
 
 /// A changed rank expression can preserve its value. Try a weaker proof on
@@ -622,29 +666,24 @@ pub(crate) fn settle_comparisons(
                 Err(error) => Err(error),
             }
         };
-        let mut weak: Vec<(EdgeId, (ObligationId, usize, _))> = Vec::new();
-        for &(obligation, index) in &edges {
-            let edge = &cycle.edges[index];
+        let edge_count = cycle.edges.len();
+        let mut weak_mask = vec![false; edge_count];
+        let mut weak_updates: Vec<(ObligationId, usize, crate::Evidence)> = Vec::new();
+        for &(obligation, edge_index) in &edges {
+            let edge = &cycle.edges[edge_index];
             if edge.comparison == TerminalNaturalRankComparison::Strict
                 && matches!(&decided[slot(obligation)], Some(Err(error)) if missing(error))
                 && let Some(evidence) = probe(obligation, edge.edge, Comparison::Preserving)?
             {
-                match weak.binary_search_by_key(&edge.edge, |(existing, _)| *existing) {
-                    Ok(position) => weak[position].1 = (obligation, index, evidence),
-                    Err(position) => {
-                        weak.insert(position, (edge.edge, (obligation, index, evidence)))
-                    }
-                }
+                weak_mask[edge_index] = true;
+                weak_updates.push((obligation, edge_index, evidence));
             }
         }
-        if weak.is_empty() {
+        if weak_updates.is_empty() {
             continue;
         }
-        let preserves = |edge: &terminal_psi::TerminalNaturalRankEdge| {
-            edge.comparison == TerminalNaturalRankComparison::Preserving
-                || weak
-                    .binary_search_by_key(&edge.edge, |(existing, _)| *existing)
-                    .is_ok()
+        let preserves = |edge_index: usize, edge: &terminal_psi::TerminalNaturalRankEdge| {
+            edge.comparison == TerminalNaturalRankComparison::Preserving || weak_mask[edge_index]
         };
         if acyclic(machine, cycle, preserves)? {
             let Some(Ok(Discharged::FiniteIntegerRanking(checked))) =
@@ -655,11 +694,11 @@ pub(crate) fn settle_comparisons(
                     "settling a rank comparison lost its checked finite relation",
                 ));
             };
-            for (_, (_, index, _)) in &weak {
-                checked.bindings.edges[*index].comparison =
+            for &(_, edge_index, _) in &weak_updates {
+                checked.bindings.edges[edge_index].comparison =
                     TerminalNaturalRankComparison::Preserving;
             }
-            for (_, (obligation, _, evidence)) in weak {
+            for (obligation, _, evidence) in weak_updates {
                 decided[slot(obligation)] = Some(Ok(Discharged::ProofEvidence(evidence)));
             }
             continue;
@@ -667,21 +706,18 @@ pub(crate) fn settle_comparisons(
 
         // Search failure alone leaves unsupported inputs incomplete. Diagnose a
         // nondecreasing circuit only when its actual transfers prove equality.
-        let mut fixed = Vec::new();
-        for (obligation, index) in edges {
-            let edge = &cycle.edges[index];
-            if preserves(edge)
+        let mut fixed_mask = vec![false; edge_count];
+        for (obligation, edge_index) in edges {
+            let edge = &cycle.edges[edge_index];
+            if preserves(edge_index, edge)
                 && probe(obligation, edge.edge, Comparison::Equal)?.is_some()
-                && let Err(position) = fixed.binary_search(&edge.edge)
             {
-                fixed.insert(position, edge.edge);
+                fixed_mask[edge_index] = true;
             }
         }
-        if !acyclic(machine, cycle, |edge| {
-            fixed.binary_search(&edge.edge).is_ok()
-        })? {
-            for (edge, (obligation, _, _)) in weak {
-                if fixed.binary_search(&edge).is_ok() {
+        if !acyclic(machine, cycle, |edge_index, _| fixed_mask[edge_index])? {
+            for (obligation, edge_index, _) in weak_updates {
+                if fixed_mask[edge_index] {
                     decided[slot(obligation)] = Some(Err(refusal(
                         RefusalReason::Unproved(NoDerivation),
                         machine.id,
