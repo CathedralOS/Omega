@@ -1,6 +1,7 @@
 //! Shared-reload eligibility, unit-write crossing extension, and span-close computation.
 
 use super::super::{RuntimeSpillSpanPolicy, surviving_home_exists};
+use super::SparseBlockLists;
 use super::constraints::SpillAccessConstraints;
 use super::uses::VictimUses;
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -9,7 +10,7 @@ use selected_instructions::SelectedFunction;
 
 pub(super) struct ReloadSpanPlan {
     pub shared_reload: Vec<bool>,
-    pub span_closes: Vec<Vec<usize>>,
+    pub span_closes: SparseBlockLists<usize>,
     pub crossed_unit_write: bool,
 }
 
@@ -32,6 +33,13 @@ pub(super) fn plan_reload_spans(
     let bits_conversion = &constraints.bits_conversion;
     let allow_shared = span_policy != RuntimeSpillSpanPolicy::PerUse;
     let any_flexible = allow_shared && flexible_uses.iter().any(|&flexible| flexible);
+    if !any_flexible && redefinitions.is_empty() && structural_uses.is_empty() {
+        return ReloadSpanPlan {
+            shared_reload: vec![false; function.blocks.len()],
+            span_closes: SparseBlockLists::empty(),
+            crossed_unit_write: false,
+        };
+    }
     let mut implicit_use_units: Vec<RegisterUnitId> = Vec::new();
     let mut pinned_units: Vec<RegisterUnitId> = Vec::new();
     let mut base_excluded_mask = 0u128;
@@ -257,8 +265,10 @@ pub(super) fn plan_reload_spans(
                 }
             })
     };
-    let mut crossed_unit_writes: Vec<Vec<usize>> = vec![Vec::new(); function.blocks.len()];
-    if span_policy == RuntimeSpillSpanPolicy::UnitWriteCrossing {
+    let mut crossed_unit_writes: SparseBlockLists<usize> = SparseBlockLists::empty();
+    if span_policy == RuntimeSpillSpanPolicy::UnitWriteCrossing && base_surviving_home {
+        let mut written: Vec<RegisterUnitId> = Vec::new();
+        let mut trial: Vec<RegisterUnitId> = Vec::new();
         for &block_index in use_blocks {
             if !shared_reload[block_index] {
                 continue;
@@ -268,14 +278,15 @@ pub(super) fn plan_reload_spans(
                 .iter()
                 .any(|pending| pending.block == block_index);
             let unpinned = &use_positions[block_index].unpinned;
-            let block_redefs = &redefinitions[block_index];
+            let block_redefs = redefinitions.block_slice(block_index);
             let first_unpinned = unpinned.first().copied();
             let last_unpinned = unpinned.last().copied();
             let mut open = false;
             let mut written_mask = 0u128;
-            let mut written: Vec<RegisterUnitId> = Vec::new();
+            written.clear();
             let mut unpinned_cursor = 0usize;
             let mut redef_cursor = 0usize;
+            let crossed_block_start = crossed_unit_writes.begin_block();
             if let Some(start_idx) = first_unpinned {
                 for (offset, instruction) in block.instructions[start_idx..].iter().enumerate() {
                     let index = start_idx + offset;
@@ -314,13 +325,14 @@ pub(super) fn plan_reload_spans(
                             .any(|&view_mask| (view_mask & trial_mask) == 0)
                         {
                             written_mask = trial_mask;
-                            crossed_unit_writes[block_index].push(index);
+                            crossed_unit_writes.push_item(index);
                         } else {
                             open = false;
                             written_mask = 0;
                         }
                     } else {
-                        let mut trial = written.clone();
+                        trial.clear();
+                        trial.extend_from_slice(&written);
                         trial.extend(instruction.clobbers.iter().copied());
                         trial.extend(instruction.implicit_defs.iter().copied());
                         trial.sort_unstable();
@@ -332,8 +344,8 @@ pub(super) fn plan_reload_spans(
                             &pinned_units,
                             &trial,
                         ) {
-                            written = trial;
-                            crossed_unit_writes[block_index].push(index);
+                            std::mem::swap(&mut written, &mut trial);
+                            crossed_unit_writes.push_item(index);
                         } else {
                             open = false;
                             written.clear();
@@ -341,13 +353,15 @@ pub(super) fn plan_reload_spans(
                     }
                 }
             }
+            crossed_unit_writes.finish_block(block_index, crossed_block_start);
         }
     }
-    let crossed_unit_write = crossed_unit_writes.iter().any(|set| !set.is_empty());
-    let mut span_closes: Vec<Vec<usize>> = vec![Vec::new(); function.blocks.len()];
+    let crossed_unit_write = !crossed_unit_writes.is_empty();
+    let mut span_closes: SparseBlockLists<usize> = SparseBlockLists::empty();
     for &block_index in use_blocks {
+        let block_redefs = redefinitions.block_slice(block_index);
         if !shared_reload[block_index]
-            && redefinitions[block_index].is_empty()
+            && block_redefs.is_empty()
             && !structural_uses
                 .iter()
                 .any(|pending| pending.block == block_index)
@@ -355,11 +369,11 @@ pub(super) fn plan_reload_spans(
             continue;
         }
         let block = &function.blocks[block_index];
-        let block_redefs = &redefinitions[block_index];
-        let crossed = &crossed_unit_writes[block_index];
+        let crossed = crossed_unit_writes.block_slice(block_index);
+        let closes_block_start = span_closes.begin_block();
         if let Some(writers) = function.blocks.block_unit_writer_indices(block_index) {
             let had_redefs = !block_redefs.is_empty();
-            let mut closes: Vec<usize> = block_redefs.clone();
+            span_closes.extend_from_slice(block_redefs);
             let mut crossed_cursor = 0usize;
             for &index in writers {
                 if !advance_contains(crossed, &mut crossed_cursor, index)
@@ -368,26 +382,25 @@ pub(super) fn plan_reload_spans(
                         .get(index)
                         .is_some_and(&writes_class_unit)
                 {
-                    closes.push(index);
+                    span_closes.push_item(index);
                 }
             }
-            if had_redefs && closes.len() > 1 {
-                closes.sort_unstable();
-                closes.dedup();
+            if had_redefs {
+                span_closes.finish_block_sorted_dedup(block_index, closes_block_start);
+            } else {
+                span_closes.finish_block(block_index, closes_block_start);
             }
-            span_closes[block_index] = closes;
         } else {
             let mut redef_cursor = 0usize;
             let mut crossed_cursor = 0usize;
-            let mut closes = Vec::new();
             for (index, instruction) in block.instructions.iter().enumerate() {
                 let is_redef = advance_contains(block_redefs, &mut redef_cursor, index);
                 let is_crossed = advance_contains(crossed, &mut crossed_cursor, index);
                 if is_redef || (!is_crossed && writes_class_unit(instruction)) {
-                    closes.push(index);
+                    span_closes.push_item(index);
                 }
             }
-            span_closes[block_index] = closes;
+            span_closes.finish_block(block_index, closes_block_start);
         }
     }
     ReloadSpanPlan {

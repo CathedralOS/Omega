@@ -98,7 +98,8 @@ public machine test_spill_widths_and_established_stores()
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 64u16) == |u|::SPILL_WIDTH_WORD);
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 128u16) == |u|::SPILL_WIDTH_PACKED128);
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 256u16) == |u|::SPILL_WIDTH_PACKED256);
-    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 512u16) == |u|::SPILL_WIDTH_NONE);
+    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 512u16) == |u|::SPILL_WIDTH_PACKED512);
+    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 1024u16) == |u|::SPILL_WIDTH_NONE);
     require_true(|u|::classify_spill_width(|cand|::SCALAR_FLOAT, 64u16) == |u|::SPILL_WIDTH_WORD);
 
     // Definition inst 10 establishes (op=3, place=7). Writes matching (3, 7) are inst 40 and inst 15 (duplicate 40 deduped).

@@ -718,3 +718,93 @@ public machine has_any_natural_loop_backedge(
         }
     }
 }
+
+// 1:1 port of the `reload_spans.rs::plan_reload_spans` fast-exit gate:
+// when no block has a flexible shared-reload candidate, no block has redefinitions,
+// and there are no structural uses, reload-span analysis is empty and skips scanning
+// the register model and use blocks.
+public machine can_skip_reload_span_analysis(
+    policy: u8,
+    any_flexible_use: bool,
+    has_redefinitions: bool,
+    has_structural_uses: bool
+) -> bool {
+    let allow_shared: bool = policy != POLICY_PER_USE;
+    let any_flexible: bool = allow_shared && any_flexible_use;
+    !any_flexible && !has_redefinitions && !has_structural_uses
+}
+
+// 1:1 port of `derivation.rs::SparseBlockLists::block_slice`:
+// sparse flat CSR block range descriptor + O(1)/O(log K) lookup over ascending `block_index`.
+public data SparseBlockRange [copy] {
+    block_index: u64;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public data SparseSliceOutcome [copy] {
+    found: bool;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public machine lookup_sparse_block_range(
+    block_ranges: @[SparseBlockRange],
+    target_block: u64
+) -> SparseSliceOutcome {
+    match block_ranges.length == 0u64 {
+        true -> SparseSliceOutcome { found: false, start_offset: 0u64, end_offset: 0u64 },
+        false ->
+            match block_ranges.length == 1u64 {
+                true -> {
+                    let single_entry: SparseBlockRange = block_ranges[0u64];
+                    match single_entry.block_index == target_block {
+                        true -> SparseSliceOutcome {
+                                found: true,
+                                start_offset: single_entry.start_offset,
+                                end_offset: single_entry.end_offset
+                            },
+                        false -> SparseSliceOutcome { found: false, start_offset: 0u64, end_offset: 0u64 }
+                    }
+                },
+                false -> search_range(block_ranges, target_block, 0u64, block_ranges.length)
+            }
+    }
+
+    machine search_range(
+        block_ranges: @[SparseBlockRange],
+        target_block: u64,
+        lower_bound: u64,
+        span_length: u64
+    ) -> SparseSliceOutcome
+        requires lower_bound <= block_ranges.length && span_length <= block_ranges.length - lower_bound
+        terminates by span_length
+    {
+        match span_length == 0u64 {
+            true -> SparseSliceOutcome { found: false, start_offset: 0u64, end_offset: 0u64 },
+            false -> {
+                let span_minus_one: u64 = span_length - 1u64;
+                let half_span: u64 = span_length / 2u64;
+                transition half_span <= span_minus_one && half_span < block_ranges.length - lower_bound {
+                    false -> SparseSliceOutcome { found: false, start_offset: 0u64, end_offset: 0u64 },
+                    true -> {
+                        let mid_index: u64 = lower_bound + half_span;
+                        let entry: SparseBlockRange = block_ranges[mid_index];
+                        match entry.block_index == target_block {
+                            true -> SparseSliceOutcome {
+                                    found: true,
+                                    start_offset: entry.start_offset,
+                                    end_offset: entry.end_offset
+                                },
+                            false ->
+                                match entry.block_index < target_block {
+                                    true -> search_range(block_ranges, target_block, mid_index + 1u64, span_minus_one - half_span),
+                                    false -> search_range(block_ranges, target_block, lower_bound, half_span)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

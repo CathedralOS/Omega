@@ -210,3 +210,38 @@ public machine test_call_boundary_reachability_and_acyclic_backedge_gate()
     let loop_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 0u64];
     require_ok(|sp|::has_any_natural_loop_backedge(4u64, @loop_offsets[..], @loop_targets[..], @dom_acyclic[..]));
 }
+
+public machine test_reload_span_fast_exit_and_sparse_block_lookup()
+    satisfies RuntimeSpillSpansTests::run
+    crashes? Trap
+{
+    // Fast-exit triggers under PerUse (or no flexible uses) when no redefs or structural uses exist.
+    require_ok(|sp|::can_skip_reload_span_analysis(|sp|::POLICY_PER_USE, true, false, false));
+    require_ok(|sp|::can_skip_reload_span_analysis(|sp|::POLICY_UNIT_WRITE_CROSSING, false, false, false));
+    require_ok(!|sp|::can_skip_reload_span_analysis(|sp|::POLICY_UNIT_WRITE_CROSSING, true, false, false));
+    require_ok(!|sp|::can_skip_reload_span_analysis(|sp|::POLICY_PER_USE, true, true, false));
+    require_ok(!|sp|::can_skip_reload_span_analysis(|sp|::POLICY_PER_USE, true, false, true));
+
+    // Sparse block-slice lookup: empty, single-entry fast path, and multi-entry binary search.
+    let empty_ranges: [|sp|::SparseBlockRange; 0] = [];
+    let miss_empty: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@empty_ranges[..], 3u64);
+    require_ok(!miss_empty.found);
+
+    let single_range: [|sp|::SparseBlockRange; 1] = [|sp|::SparseBlockRange { block_index: 5u64, start_offset: 0u64, end_offset: 2u64 }];
+    let hit_single: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@single_range[..], 5u64);
+    require_ok(hit_single.found && hit_single.start_offset == 0u64 && hit_single.end_offset == 2u64);
+    require_ok(!|sp|::lookup_sparse_block_range(@single_range[..], 4u64).found);
+
+    let multi_ranges: [|sp|::SparseBlockRange; 3] = [
+        |sp|::SparseBlockRange { block_index: 1u64, start_offset: 0u64, end_offset: 2u64 },
+        |sp|::SparseBlockRange { block_index: 7u64, start_offset: 2u64, end_offset: 5u64 },
+        |sp|::SparseBlockRange { block_index: 14u64, start_offset: 5u64, end_offset: 6u64 }
+    ];
+    let hit_mid: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@multi_ranges[..], 7u64);
+    require_ok(hit_mid.found && hit_mid.start_offset == 2u64 && hit_mid.end_offset == 5u64);
+    let hit_last: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@multi_ranges[..], 14u64);
+    require_ok(hit_last.found && hit_last.start_offset == 5u64 && hit_last.end_offset == 6u64);
+    require_ok(!|sp|::lookup_sparse_block_range(@multi_ranges[..], 0u64).found);
+    require_ok(!|sp|::lookup_sparse_block_range(@multi_ranges[..], 9u64).found);
+    require_ok(!|sp|::lookup_sparse_block_range(@multi_ranges[..], 20u64).found);
+}
