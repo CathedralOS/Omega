@@ -345,29 +345,42 @@ pub(crate) struct ClassCost {
 /// Completed DP table over all canonical e-classes of an [`AeGraph`].
 #[derive(Debug)]
 pub(crate) struct DpExtraction {
-    /// Indexed by `EClassId.0`. `Some` for every canonical e-class.
+    /// Indexed by `EClassId.0`. Only classes with a legal cover have a cost.
     costs: Vec<Option<ClassCost>>,
 }
 
 impl DpExtraction {
     /// Runs bottom-up Sethi-Ullman register-pressure-aware DP over `eg`.
+    #[cfg(any(test, feature = "dag-profile"))]
     pub(crate) fn solve(eg: &AeGraph, model: &TargetCostModel) -> Self {
-        Self::solve_ordered(eg, model, &eg.topological_order(), &[])
+        Self::solve_ordered(eg, model, &eg.topological_order(), &[], &|_| true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn solve_roots(eg: &AeGraph, model: &TargetCostModel, roots: &[EClassId]) -> Self {
+        Self::solve_legal_roots(eg, model, roots, |_| true).expect("test graph has a cover")
     }
 
     /// Compare complete DAGs. The second DP proposes alternatives
     /// assuming that values available to distinct consumers have already been
     /// materialized. Only the score of the actual reachable schedule can win.
-    pub(crate) fn solve_roots(eg: &AeGraph, model: &TargetCostModel, roots: &[EClassId]) -> Self {
-        if roots.is_empty() {
-            return Self::solve(eg, model);
-        }
+    pub(crate) fn solve_legal_roots(
+        eg: &AeGraph,
+        model: &TargetCostModel,
+        roots: &[EClassId],
+        can_emit: impl Fn(ENode) -> bool,
+    ) -> Option<Self> {
         let order = eg.topological_order();
-        let tree = Self::solve_ordered(eg, model, &order, &[]);
+        let tree = Self::solve_ordered(eg, model, &order, &[], &can_emit);
+        // A schedule omits classes with no cover. Reject incomplete plans
+        // before comparing costs or recording a partial schedule.
+        for &root in roots {
+            tree.class_cost(eg, root)?;
+        }
         // With only one encoding per value there is nothing to choose, even
         // for a DAG. A single output, on the other hand, can hide a diamond.
-        if !order.iter().any(|&class| eg.class_nodes(class).len() > 1) {
-            return tree;
+        if roots.is_empty() || !order.iter().any(|&class| eg.class_nodes(class).len() > 1) {
+            return Some(tree);
         }
         let mut reachable = vec![false; eg.class_count()];
         let mut shared = vec![false; eg.class_count()];
@@ -375,14 +388,22 @@ impl DpExtraction {
         for &root in roots {
             reachable[eg.find_const(root).0 as usize] = true;
         }
-        // Visit all alternatives, including unfused operands absent from the
-        // tree winner. Alternatives of the same parent represent one consumer.
+        // Only realizable alternatives can contribute consumers. This still
+        // includes unfused operands absent from the tree winner.
         for &class in order.iter().rev() {
             if !reachable[class.0 as usize] {
                 continue;
             }
             for &id in eg.class_nodes(class) {
-                let (children, arity) = eg.node(id).children();
+                let node = eg.node(id);
+                let (children, arity) = node.children();
+                if !can_emit(node)
+                    || children[..arity]
+                        .iter()
+                        .any(|&child| tree.class_cost(eg, child).is_none())
+                {
+                    continue;
+                }
                 for &child in &children[..arity] {
                     let i = eg.find_const(child).0 as usize;
                     if last_parent[i] != Some(class) {
@@ -398,13 +419,13 @@ impl DpExtraction {
             .enumerate()
             .any(|(i, &share)| share && tree.costs[i].is_some_and(|c| c.cycle_cost > 0))
         {
-            return tree;
+            return Some(tree);
         }
-        let proposal = Self::solve_ordered(eg, model, &order, &shared);
+        let proposal = Self::solve_ordered(eg, model, &order, &shared, &can_emit);
         if proposal.forest_score(eg, model, roots) < tree.forest_score(eg, model, roots) {
-            proposal
+            Some(proposal)
         } else {
-            tree
+            Some(tree)
         }
     }
 
@@ -434,12 +455,16 @@ impl DpExtraction {
         model: &TargetCostModel,
         order: &[EClassId],
         shared: &[bool],
+        can_emit: &impl Fn(ENode) -> bool,
     ) -> Self {
         let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
         for &class in order {
             let mut best: Option<(u32, u32, u32, u16, u8, ClassCost)> = None;
             for &nid in eg.class_nodes(class) {
                 let node = eg.node(nid);
+                if !can_emit(node) {
+                    continue;
+                }
                 let (raw_children, arity) = node.children();
 
                 // Deduplicate canonical child classes for cycle sum and Ershov number.
@@ -792,4 +817,45 @@ pub(crate) fn measure_peak_live_regs(
         }
     }
     peak
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aegraph::EmitRows;
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::VirtualRegisterId;
+    use target::NativeTarget;
+
+    #[test]
+    fn illegal_cheaper_mask_keeps_the_register_form_available() {
+        let environment =
+            baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            Architecture::X86_64,
+        )
+        .unwrap();
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let mut graph = AeGraph::with_capacity(6);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        let mask = graph.add(ENode::Const((1u64 << 33) - 1));
+        let register_form = ENode::And(input, mask);
+        let root = graph.add(register_form);
+        assert!(graph.add_equivalent(root, ENode::AndMask(input, 33)));
+        let unsupported = graph.add(ENode::AndMask(input, 34));
+        let dependent = graph.add(ENode::Not(unsupported));
+        let solve = |roots: &[EClassId]| {
+            DpExtraction::solve_legal_roots(&graph, &model, roots, |node| {
+                rows.can_emit_node(node, &[])
+            })
+        };
+        let plan = solve(&[root]).unwrap();
+        assert_eq!(
+            graph.node(plan.class_cost(&graph, root).unwrap().best_node),
+            register_form
+        );
+        assert!(solve(&[root, dependent]).is_none());
+    }
 }

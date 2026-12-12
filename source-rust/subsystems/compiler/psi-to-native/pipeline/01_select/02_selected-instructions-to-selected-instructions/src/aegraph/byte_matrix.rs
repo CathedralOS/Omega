@@ -1,0 +1,348 @@
+//! Generated single-region workloads for the production extractor. Each case
+//! has six independent binary operators, two interacting branches and one of
+//! four output demands. Only replay can count distinct captured graphs.
+use super::*;
+use register_environment::baseline_target_register_environment;
+use selected_instructions::{ShiftDirection, ShiftedAluOp};
+use target::NativeTarget;
+
+const INPUTS: usize = 8;
+// At most 13 input instructions. Leave room for emitted temporaries and copies.
+const REGISTERS: usize = 64;
+pub(super) const CASES: usize = 6usize.pow(6) * 2 * 4 * 4;
+
+struct Case {
+    operators: [usize; 6],
+    scale_by_five: bool,
+    branch: usize,
+    demand: usize,
+}
+
+impl Case {
+    fn new(index: usize) -> Self {
+        // CASES has only factors 2 and 3. This coprime stride visits every
+        // tuple once, covering every branch/demand pair in each 32 visits.
+        let mut ordinal = (index as u64 * 922_711 % CASES as u64) as usize;
+        let mut digit = |radix: usize| {
+            let value = ordinal % radix;
+            ordinal /= radix;
+            value
+        };
+        Self {
+            demand: digit(4),
+            branch: digit(4),
+            scale_by_five: digit(2) != 0,
+            operators: std::array::from_fn(|_| digit(6)),
+        }
+    }
+
+    // Evaluate the source expression with 64-bit wrapping semantics, without
+    // using the emitted operands, optimizer, cost model or oracle.
+    fn reference(&self, inputs: [u64; INPUTS]) -> [u64; 3] {
+        let apply = |slot: usize, left: u64, right: u64| match self.operators[slot] {
+            0 => left.wrapping_add(right),
+            1 => left.wrapping_sub(right),
+            2 => left.wrapping_mul(right),
+            3 => left & right,
+            4 => left | right,
+            5 => left ^ right,
+            _ => unreachable!(),
+        };
+        let first = apply(0, inputs[0], inputs[1]);
+        let shared = apply(1, first, inputs[2]);
+        let left =
+            inputs[3].wrapping_add(shared.wrapping_mul(if self.scale_by_five { 5 } else { 4 }));
+        let right = inputs[4].wrapping_add(match self.branch {
+            0 => shared.wrapping_mul(4),
+            1 => shared.wrapping_mul(5),
+            2 => left.wrapping_mul(2),
+            3 => first.wrapping_mul(inputs[7]),
+            _ => unreachable!(),
+        });
+        let joined = apply(4, apply(2, left, inputs[5]), apply(3, right, inputs[6]));
+        let result = apply(5, joined, shared);
+        match self.demand {
+            0 => [result, 0, 0],
+            1 => [shared, result, 0],
+            2 => [left, right, result],
+            3 => [result, result, 0],
+            _ => unreachable!(),
+        }
+    }
+
+    fn emit(&self, rows: &EmitRows<'_>, region: &mut Vec<SelectedInstruction>) -> Vec<usize> {
+        // Here class numbers are only placeholders for operand registers in
+        // the target row builder. Production constructs its own graph below.
+        let mut push = |node| {
+            let destination = (INPUTS + region.len()) as u32;
+            let instruction = rows
+                .build_instruction(
+                    node,
+                    VirtualRegisterId(destination),
+                    SelectedInstructionId(region.len() as u32),
+                    SelectedInstructionProvenance::default(),
+                    |source| Some(VirtualRegisterId(source.0)),
+                )
+                .unwrap();
+            region.push(instruction);
+            EClassId(destination)
+        };
+        let binary = |slot: usize, left, right| match self.operators[slot] {
+            0 => ENode::Add(left, right),
+            1 => ENode::Sub(left, right),
+            2 => ENode::Mul(left, right),
+            3 => ENode::And(left, right),
+            4 => ENode::Or(left, right),
+            5 => ENode::Xor(left, right),
+            _ => unreachable!(),
+        };
+        let first = push(binary(0, EClassId(0), EClassId(1)));
+        let shared = push(binary(1, first, EClassId(2)));
+        let scaled = if self.scale_by_five {
+            let factor = push(ENode::Const(5));
+            push(ENode::Mul(shared, factor))
+        } else {
+            push(ENode::ShlImm(shared, 2))
+        };
+        let left = push(ENode::Add(EClassId(3), scaled));
+        let second = match self.branch {
+            0 => push(ENode::ShlImm(shared, 2)),
+            1 => {
+                let factor = push(ENode::Const(5));
+                push(ENode::Mul(shared, factor))
+            }
+            2 => push(ENode::Add(left, left)),
+            3 => push(ENode::Mul(first, EClassId(7))),
+            _ => unreachable!(),
+        };
+        let right = push(ENode::Add(EClassId(4), second));
+        let left_arm = push(binary(2, left, EClassId(5)));
+        let right_arm = push(binary(3, right, EClassId(6)));
+        let joined = push(binary(4, left_arm, right_arm));
+        let result = push(binary(5, joined, shared)).0 as usize;
+        match self.demand {
+            0 => vec![result],
+            1 => vec![shared.0 as usize, result],
+            2 => vec![left.0 as usize, right.0 as usize, result],
+            3 => {
+                region.push(rows.build_copy(
+                    VirtualRegisterId(result as u32),
+                    VirtualRegisterId(result as u32 + 1),
+                    SelectedInstructionId(region.len() as u32),
+                    SelectedInstructionProvenance::default(),
+                ));
+                vec![result, result + 1]
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+// Interpret the actual selected rows, including fused instructions and copies.
+// No flags are live across this pure region. Reject any unmodelled operation.
+fn execute(region: &[SelectedInstruction], inputs: [u64; INPUTS]) -> [u64; REGISTERS] {
+    use SelectedInstructionKind::*;
+    let mut values = [0; REGISTERS];
+    values[..INPUTS].copy_from_slice(&inputs);
+    for instruction in region {
+        let (destination, operands) = instruction.operands.split_last().unwrap();
+        let read = |index: usize| values[operands[index].virtual_register.0 as usize];
+        #[allow(clippy::wildcard_enum_match_arm)] // Fail closed outside this scalar subset.
+        let result = match instruction.kind {
+            MaterializeI64 {
+                value: IntegerValue::Unsigned(value),
+            } => u64::try_from(value).unwrap(),
+            CopyI64 => read(0),
+            WrappingAddI64 => read(0).wrapping_add(read(1)),
+            WrappingSubtractI64 => read(0).wrapping_sub(read(1)),
+            WrappingMultiplyI64 => read(0).wrapping_mul(read(1)),
+            BitwiseAndI64 => read(0) & read(1),
+            BitwiseOrI64 => read(0) | read(1),
+            BitwiseXorI64 => read(0) ^ read(1),
+            ShiftLeftI64Immediate { shift } => read(0) << shift,
+            AddShiftedLeftI64 { shift } => read(0).wrapping_add(read(1) << shift),
+            MultiplyAddI64 => read(0).wrapping_mul(read(1)).wrapping_add(read(2)),
+            ShiftedAluI64 {
+                op,
+                shift_kind: ShiftDirection::Left,
+                shift,
+            } => {
+                let shifted = read(1) << shift;
+                match op {
+                    ShiftedAluOp::Add => read(0).wrapping_add(shifted),
+                    ShiftedAluOp::Subtract => read(0).wrapping_sub(shifted),
+                    ShiftedAluOp::BitwiseAnd => read(0) & shifted,
+                    ShiftedAluOp::BitwiseOr => read(0) | shifted,
+                    ShiftedAluOp::BitwiseXor => read(0) ^ shifted,
+                }
+            }
+            other => panic!("unsupported matrix operation {other:?}"),
+        };
+        values[destination.virtual_register.0 as usize] = result;
+    }
+    values
+}
+
+fn check(
+    index: usize,
+    case: &Case,
+    environment: &ValidatedTargetRegisterEnvironment,
+    rows: &EmitRows<'_>,
+    region: &[SelectedInstruction],
+    outputs: &[usize],
+) {
+    let mut defined = [false; REGISTERS];
+    defined[..INPUTS].fill(true);
+    for instruction in region {
+        assert!(
+            is_pure_aegraph_inst(
+                instruction,
+                &[1; REGISTERS],
+                &[true; REGISTERS],
+                &[false; REGISTERS],
+                &[false; REGISTERS],
+                &[],
+                &[],
+                rows,
+            ),
+            "impure row in case {index}"
+        );
+        let constraint = environment.constraint(instruction.constraint).unwrap();
+        assert_eq!(instruction.implicit_uses, constraint.implicit_uses);
+        assert_eq!(instruction.implicit_defs, constraint.implicit_defs);
+        assert_eq!(instruction.clobbers, constraint.clobbers);
+        assert_eq!(instruction.operands.len(), constraint.operands.len());
+        for (operand, spec) in instruction.operands.iter().zip(&constraint.operands) {
+            assert_eq!(operand.operand, spec.operand);
+            assert_eq!(operand.access, spec.access);
+            assert_eq!(operand.class, spec.class);
+            assert_eq!(operand.fixed_view, spec.fixed_view);
+            assert_eq!(operand.tied_to, spec.tied_to);
+            assert_eq!(operand.early_clobber, spec.early_clobber);
+        }
+        let (destination, sources) = instruction.operands.split_last().unwrap();
+        for source in sources {
+            assert!(
+                defined[source.virtual_register.0 as usize],
+                "undefined read in case {index}"
+            );
+        }
+        assert!(
+            !std::mem::replace(&mut defined[destination.virtual_register.0 as usize], true),
+            "multiple definitions in case {index}"
+        );
+    }
+    assert!(
+        outputs.iter().all(|&output| defined[output]),
+        "missing result in case {index}"
+    );
+    let mut state = index as u64 + 1;
+    for sample in 0..16 {
+        let inputs = std::array::from_fn(|position| match sample {
+            0 => 0,
+            1 => u64::MAX,
+            2 => 1,
+            3 => 1 << 63,
+            4 => (1 << 63) - 1,
+            5 => [0xaaaa_aaaa_aaaa_aaaa, 0x5555_5555_5555_5555][position % 2],
+            6 => [u64::MAX, 1, 0, 1 << 63][position % 4],
+            7 => 1 << (9 * position),
+            _ => {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state
+            }
+        });
+        let expected = case.reference(inputs);
+        let actual = execute(region, inputs);
+        for (&output, value) in outputs.iter().zip(expected) {
+            assert_eq!(
+                actual[output], value,
+                "matrix result mismatch on {:?} case {index} output {output} inputs {inputs:?}",
+                rows.arch
+            );
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "matrix result mismatch")]
+fn misdirecting_only_the_duplicate_result_fails_validation() {
+    let target = NativeTarget::linux_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let rows = EmitRows::resolve(
+        &environment,
+        &environment.selected_keys(),
+        target.architecture,
+    )
+    .unwrap();
+    let case = Case::new(1);
+    assert_eq!(case.demand, 3);
+    let mut region = Vec::new();
+    let outputs = case.emit(&rows, &mut region);
+    let copy = region.last_mut().unwrap();
+    assert_eq!(copy.kind, SelectedInstructionKind::CopyI64);
+    copy.operands[0].virtual_register = VirtualRegisterId(0);
+    check(1, &case, &environment, &rows, &region, &outputs);
+}
+
+pub(super) fn generate(target: NativeTarget, count: usize, mut visit: impl FnMut(String)) {
+    assert!((1..=CASES).contains(&count));
+    let environment = baseline_target_register_environment(target).unwrap();
+    let rows = EmitRows::resolve(
+        &environment,
+        &environment.selected_keys(),
+        target.architecture,
+    )
+    .unwrap();
+    let model = TargetCostModel::for_architecture(target.architecture);
+    let mut scratch = RegionScratch::new(REGISTERS);
+    let mut temporaries = Vec::new();
+    let mut region = Vec::with_capacity(13);
+    for index in 0..count {
+        region.clear();
+        temporaries.clear();
+        let case = Case::new(index);
+        let outputs = case.emit(&rows, &mut region);
+        check(index, &case, &environment, &rows, &region, &outputs);
+        let mut uses = [0; REGISTERS];
+        for instruction in &region {
+            for source in instruction.operands.split_last().unwrap().1 {
+                uses[source.virtual_register.0 as usize] += 1;
+            }
+        }
+        for &output in &outputs {
+            uses[output] += 1;
+        }
+        let mut capture = byte_capture::Capture::default();
+        let mut next_instruction = region.len() as u32;
+        let mut next_register = INPUTS as u32 + next_instruction;
+        let proposal = optimize_pure_region(
+            &region,
+            None,
+            REGISTERS,
+            &uses,
+            &[None; REGISTERS],
+            &[None; REGISTERS],
+            &[false; REGISTERS],
+            &rows,
+            &model,
+            rows.mat_row.operands[0].class,
+            &mut next_instruction,
+            &mut next_register,
+            &mut temporaries,
+            &mut scratch,
+            #[cfg(feature = "dag-profile")]
+            None,
+            Some(&mut capture),
+        );
+        let rewrite = proposal
+            .as_ref()
+            .map(|(instructions, _)| instructions.as_slice());
+        if let Some(retained) = rewrite {
+            check(index, &case, &environment, &rows, retained, &outputs);
+        }
+        visit(capture.row(target.architecture, &region, rewrite));
+    }
+}

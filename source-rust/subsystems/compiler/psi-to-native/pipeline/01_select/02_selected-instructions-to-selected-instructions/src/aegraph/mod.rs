@@ -27,8 +27,12 @@
 mod byte_capture;
 #[cfg(feature = "dag-bytes")]
 mod byte_cost;
+#[cfg(all(test, feature = "dag-bytes"))]
+mod byte_matrix;
 #[cfg(test)]
 mod byte_oracle;
+#[cfg(test)]
+mod byte_placement;
 #[cfg(test)]
 mod byte_replay;
 #[cfg(test)]
@@ -44,6 +48,7 @@ mod dag_tests;
 pub(crate) mod dp_extract;
 pub(crate) mod egraph;
 mod known_bits;
+mod placement;
 #[cfg(test)]
 mod region_benchmarks;
 pub(crate) mod rewrites;
@@ -1823,19 +1828,10 @@ fn optimize_pure_region(
             eg.find_const(scratch.vreg_to_class[v.0 as usize].expect("root defined"))
         }),
     );
-    let dp = DpExtraction::solve_roots(&eg, model, &scratch.root_classes);
+    let dp = DpExtraction::solve_legal_roots(&eg, model, &scratch.root_classes, |node| {
+        emit_rows.can_emit_node(node, &scratch.region_live_units)
+    })?;
     let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
-    #[cfg(feature = "dag-bytes")]
-    if let Some(capture) = capture {
-        capture.record(
-            &eg,
-            &scratch.root_classes,
-            &dp,
-            &schedule,
-            emit_rows,
-            &scratch.region_live_units,
-        );
-    }
     #[cfg(feature = "dag-profile")]
     if let Some(profile) = profile
         && profile.record(&eg, model, &scratch.root_classes, &dp, &schedule)
@@ -1852,10 +1848,6 @@ fn optimize_pure_region(
         let node = eg.node(cost.best_node);
         if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
             continue;
-        }
-        // Verify we can legally emit this node without clobbering live implicit units.
-        if !emit_rows.can_emit_node(node, &scratch.region_live_units) {
-            return None;
         }
         new_cycles = new_cycles.saturating_add(model.node_latency(node));
         new_inst_count += 1;
@@ -1877,6 +1869,17 @@ fn optimize_pure_region(
                 scratch.orig_last_ext_use[idx] = Some(orig_pos);
             }
         }
+    }
+    #[cfg(feature = "dag-bytes")]
+    if let Some(capture) = capture {
+        capture.record(
+            &eg,
+            &scratch.root_classes,
+            &dp,
+            &schedule,
+            emit_rows,
+            scratch,
+        );
     }
     let mut class_sched_pos: Vec<Option<usize>> = vec![None; eg.class_count()];
     for (sched_idx, &c) in schedule.iter().enumerate() {
@@ -1960,7 +1963,50 @@ fn optimize_pure_region(
             preserved.push((source, None));
         }
     }
-    let extra_copies = external_copies.len() + internal_outputs.len() + preserved.len();
+    // Only search for a new order if the current one needs a temporary.
+    // Materialize each class in its first output and fan out from there.
+    // Cycles and oversized regions keep the preservation plan above.
+    let direct = if !preserved.is_empty()
+        || internal_outputs
+            .iter()
+            .any(|&(class, _, _)| primary_root_for_class[class.0 as usize].is_none())
+    {
+        placement::schedule(
+            &eg,
+            &dp,
+            &schedule,
+            &scratch.live_out_vregs,
+            &scratch.root_classes,
+            &scratch.orig_last_ext_use,
+        )
+    } else {
+        None
+    };
+    let mut direct_copies = 0;
+    if direct.is_some() {
+        external_copies.clear();
+        internal_outputs.clear();
+        preserved.clear();
+        primary_root_for_class.fill(None);
+        for (&class, &(destination, position)) in
+            scratch.root_classes.iter().zip(&scratch.live_out_vregs)
+        {
+            let primary = &mut primary_root_for_class[class.0 as usize];
+            if primary.is_some() {
+                internal_outputs.push((class, destination, position));
+            } else {
+                *primary = Some((destination, position));
+                if matches!(
+                    eg.node(dp.class_cost(&eg, class)?.best_node),
+                    ENode::External(_) | ENode::ExternalVec(_)
+                ) {
+                    direct_copies += 1;
+                }
+            }
+        }
+    }
+    let extra_copies =
+        external_copies.len() + internal_outputs.len() + preserved.len() + direct_copies;
     let total_new_insts = new_inst_count + extra_copies;
     let new_cycles = new_cycles.saturating_add(extra_copies as u32);
 
@@ -1972,6 +2018,7 @@ fn optimize_pure_region(
     } else if new_cycles == baseline_cycles
         && total_new_insts == region.len()
         && preserved.is_empty()
+        && direct.is_none()
     {
         // The graph peak does not account for scratch lifetimes.
         let old_peak = region_peak_live_regs(
@@ -1983,7 +2030,46 @@ fn optimize_pure_region(
             &mut scratch.peak_live,
         );
         let new_peak = schedule_peak_live_regs(&eg, &dp, &schedule, &scratch.root_classes);
+        // With a distinct result, a small x86 displacement uses one LEA
+        // instead of copying the input before SUB. Accept the tie only
+        // when every other result keeps its original instruction kind.
+        let shorter = || {
+            let mut changed = false;
+            for &class in &schedule {
+                let node = eg.node(dp.class_cost(&eg, class)?.best_node);
+                if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+                    continue;
+                }
+                let (destination, position) = primary_root_for_class[class.0 as usize]?;
+                let original = &region[position];
+                if matches!(original.kind, SelectedInstructionKind::WrappingSubtractI64)
+                    && matches!(
+                        node,
+                        ENode::SubImm(_, 1..=128) | ENode::AddImm(_, -128..=127)
+                    )
+                {
+                    changed = true;
+                } else if emit_rows
+                    .build_instruction(
+                        node,
+                        destination,
+                        original.id,
+                        SelectedInstructionProvenance::default(),
+                        |child| Some(VirtualRegisterId(child.0)),
+                    )?
+                    .kind
+                    != original.kind
+                {
+                    return None;
+                }
+            }
+            Some(changed)
+        };
         new_peak < old_peak
+            || (new_peak == old_peak
+                && model.arch == Architecture::X86_64
+                && extra_copies == 0
+                && shorter() == Some(true))
     } else {
         false
     };
@@ -2005,12 +2091,35 @@ fn optimize_pure_region(
     let mut emitted: Vec<SelectedInstruction> = Vec::with_capacity(total_new_insts);
     let mut attached_merged_prov = false;
 
-    for &c in &schedule {
+    if direct.is_some() {
+        for &class in &schedule {
+            if let ENode::External(source) | ENode::ExternalVec(source) =
+                eg.node(dp.class_cost(&eg, class)?.best_node)
+            {
+                class_vreg[class.0 as usize] = Some(source);
+            }
+        }
+    }
+    for &c in direct.as_ref().unwrap_or(&schedule) {
         let root = eg.find_const(c);
         let cost = dp.class_cost(&eg, root)?;
         let node = eg.node(cost.best_node);
         if let ENode::External(v) | ENode::ExternalVec(v) = node {
             class_vreg[root.0 as usize] = Some(v);
+            if let Some((destination, position)) = primary_root_for_class[root.0 as usize] {
+                let original = &region[position];
+                let mut provenance = original.provenance.clone();
+                if !attached_merged_prov {
+                    merge_provenance_into(&mut provenance, &merged_region_prov);
+                    attached_merged_prov = true;
+                }
+                emitted.push(if is_vec128[destination.0 as usize] {
+                    emit_rows.build_vec_copy(v, destination, original.id, provenance)?
+                } else {
+                    emit_rows.build_copy(v, destination, original.id, provenance)
+                });
+                class_vreg[root.0 as usize] = Some(destination);
+            }
             continue;
         }
 

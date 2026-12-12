@@ -88,6 +88,7 @@ fn charge_outputs(graph: &mut Graph, copy: u32) {
 struct Visit {
     key: String,
     before: Option<u32>,
+    cutoffs: String,
     plan: String,
     after: Option<u32>,
     rewritten: bool,
@@ -118,11 +119,21 @@ fn compare_retained(
         for same in group.chunk_by(|left, right| left == right) {
             let visit = &same[0];
             let actual = visit.after.map(u64::from).ok_or("unknown_bytes");
-            // A cheaper cover may require extra scratch copies. Only an
-            // observed legal sequence at the lower bound closes this gap.
+            // If both observed sequences miss the bound, independently
+            // try to schedule the oracle plan under the captured hazards.
+            let placement = match (minimum, actual, &best) {
+                (Ok(limit), Ok(bytes), Ok(answer))
+                    if bytes > limit && visit.before.map(u64::from) != Some(limit) =>
+                {
+                    super::byte_placement::witness(graph, answer, &visit.cutoffs)
+                }
+                _ => None,
+            };
             let result = match (minimum, actual) {
                 (Ok(limit), Ok(bytes))
-                    if bytes > limit && visit.before.map(u64::from) != Some(limit) =>
+                    if bytes > limit
+                        && visit.before.map(u64::from) != Some(limit)
+                        && placement.is_none() =>
                 {
                     Err("placement_unproved")
                 }
@@ -140,11 +151,12 @@ fn compare_retained(
                     "rewrite_gap"
                 };
                 eprintln!(
-                    "DAG region_gap {arch} {kind} visits={} original={} retained={bytes} lower_bound={limit} proposal={} witness={:?} graph={}",
+                    "DAG region_gap {arch} {kind} visits={} original={} retained={bytes} lower_bound={limit} proposal={} witness={:?} placement={placement:?} cutoffs={} graph={}",
                     same.len(),
                     visit.before.unwrap(),
                     visit.plan,
                     answer.plan,
+                    visit.cutoffs,
                     visit.key
                 );
             }
@@ -196,17 +208,19 @@ impl Corpus {
             self.uncaptured += 1;
         } else {
             let (plan, key) = payload.split_once(' ').expect("incomplete observation");
+            let (plan, cutoffs) = plan.split_once('/').unwrap_or((plan, ""));
             self.visits.push(Visit {
                 key: key.into(),
                 plan: plan.into(),
                 before,
+                cutoffs: cutoffs.into(),
                 after,
                 rewritten: mode == "rewrite",
             });
         }
     }
 
-    fn replay(&mut self, arch: &str, copy: u32, enforce: bool) {
+    fn replay(&mut self, arch: &str, copy: u32, enforce: bool) -> usize {
         assert!(!self.visits.is_empty(), "no captured graphs for {arch}");
         self.visits.sort_unstable();
         let mut report = Report::default();
@@ -268,6 +282,7 @@ impl Corpus {
         report.finish(&format!("proposal {arch}"), self.uncaptured, enforce);
         regions.finish(&format!("relaxed {arch}"), self.uncaptured, false);
         certified.finish(&format!("region {arch}"), self.uncaptured, enforce);
+        nontrivial
     }
 }
 
@@ -285,7 +300,10 @@ fn compare_production_traces() {
         let input = BufReader::new(std::fs::File::open(&path).unwrap());
         for line in input.lines() {
             let line = line.unwrap();
-            let Some(row) = line.strip_prefix("DAGBYTES1 ") else {
+            let Some(row) = line
+                .strip_prefix("DAGBYTES1 ")
+                .or_else(|| line.strip_prefix("DAGBYTES2 "))
+            else {
                 assert!(!line.contains("DAGBYTES"), "bad trace record {line}");
                 continue;
             };
@@ -302,6 +320,44 @@ fn compare_production_traces() {
     let enforce = std::env::var_os("OMEGA_DAG_ENFORCE").is_some();
     x86.replay("x86_64", 3, enforce);
     arm.replay("arm64", 4, enforce);
+}
+
+#[cfg(feature = "dag-bytes")]
+#[test]
+fn generated_scalar_matrix() {
+    use super::byte_matrix;
+    use target::NativeTarget;
+    let count =
+        std::env::var("OMEGA_DAG_CASES").map_or(64, |value| value.parse::<usize>().unwrap());
+    let enforce = std::env::var_os("OMEGA_DAG_ENFORCE").is_some();
+    for (target, arch, copy) in [
+        (NativeTarget::linux_x64(), "x86_64", 3),
+        (NativeTarget::linux_arm64(), "arm64", 4),
+    ] {
+        let mut corpus = Corpus::default();
+        let start = std::time::Instant::now();
+        byte_matrix::generate(target, count, |row| corpus.add(&row));
+        assert_eq!(corpus.visits.len() + corpus.uncaptured, count);
+        eprintln!(
+            "DAG matrix {arch} checked={count}/{} elapsed={:?}",
+            byte_matrix::CASES,
+            start.elapsed()
+        );
+        let alternatives = corpus.replay(arch, copy, enforce);
+        if enforce {
+            assert!(
+                alternatives >= 1_000_000,
+                "too few distinct choice-bearing graphs"
+            );
+        }
+        eprintln!(
+            "DAG matrix {arch} replayed={count} elapsed={:?}",
+            start.elapsed()
+        );
+    }
+    if enforce {
+        assert_eq!(count, byte_matrix::CASES);
+    }
 }
 
 #[test]

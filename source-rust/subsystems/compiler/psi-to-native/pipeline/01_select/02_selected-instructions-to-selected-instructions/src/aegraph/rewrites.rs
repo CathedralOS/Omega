@@ -23,7 +23,7 @@
      - `a op (b shift k)` <-> `ShiftedAlu(op, dir, a, b, k)` (AArch64)
      - `x + Const(c)` <-> `AddImm(x, c)` (x86-64 `lea`) / `SubImm(x, -c)` (u12)
      - `x - Const(c)` <-> `SubImm(x, c)` (u12) / `AddImm(x, -c)` (x86-64 `lea`)
-     - `x & Const((1 << w) - 1)` <-> `AndMask(x, w)`
+     - `x & Const((1 << w) - 1)` <-> `AndMask(x, w)` or zero-extension for 8, 16, 32 bits
   4. `ProvedValueRanges`-aware rewrites:
      - `Zext(x, w)` <-> `x` when `ValueRange(x)` proves `0 <= x < 2^w`
      - `AndMask(x, w)` <-> `x` when `ValueRange(x)` proves `0 <= x < 2^w`
@@ -749,6 +749,12 @@ fn collect_node_rewrites(
                         && next.is_power_of_two()
                     {
                         let w = next.trailing_zeros() as u8;
+                        // Zero-extension preserves flags even where an AND
+                        // would clobber them. The x86-64 mask immediate also
+                        // sign-extends, so it cannot express a low 32-bit mask.
+                        if matches!(w, 8 | 16 | 32) {
+                            equivs.push((class, ENode::Zext(var, w)));
+                        }
                         if (1..=63).contains(&w) && caps.can_introduce_shift_or_mask {
                             equivs.push((class, ENode::AndMask(var, w)));
                         }
@@ -816,22 +822,7 @@ fn collect_node_rewrites(
             }
         }
 
-        ENode::AndMask(a, w) => {
-            if let Some(ca) = eg.const_val(a) {
-                let mask = (1u64 << w) - 1;
-                equivs.push((class, ENode::Const(ca & mask)));
-                return;
-            }
-            // ProvedValueRanges rule: if `0 <= a < 2^w`, masking low `w` bits is a no-op!
-            if let Some(range) = eg.value_range(a)
-                && let Some(ubits) = range.unsigned_bit_width()
-                && ubits <= w
-            {
-                unions.push((class, a));
-            }
-        }
-
-        ENode::Zext(a, bits) => {
+        ENode::AndMask(a, bits) | ENode::Zext(a, bits) => {
             if let Some(ca) = eg.const_val(a) {
                 let mask = if bits >= 64 {
                     u64::MAX
@@ -841,7 +832,11 @@ fn collect_node_rewrites(
                 equivs.push((class, ENode::Const(ca & mask)));
                 return;
             }
-            // ProvedValueRanges rule: if `0 <= a < 2^bits`, zero-extension is a no-op!
+            // An incoming immediate mask can also be a zero-extension.
+            if matches!(node, ENode::AndMask(_, 8 | 16 | 32)) {
+                equivs.push((class, ENode::Zext(a, bits)));
+            }
+            // If the value already fits, either operation is redundant.
             if let Some(range) = eg.value_range(a)
                 && let Some(ubits) = range.unsigned_bit_width()
                 && ubits <= bits
@@ -1380,6 +1375,60 @@ fn add_shifted_bitwise_rewrites(
                     },
                 ));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aegraph::{EmitRows, optimize_function_aegraph, tests::build_single_block_fn};
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
+        VirtualRegisterId, verify_selected_function_invariants,
+    };
+    use target::NativeTarget;
+
+    #[test]
+    fn x86_low_masks_emit_zero_extensions_only_at_supported_widths() {
+        let target = NativeTarget::windows_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        for (width, expected) in [
+            (8, SelectedInstructionKind::ZeroExtendU8),
+            (16, SelectedInstructionKind::ZeroExtendU16),
+            (32, SelectedInstructionKind::ZeroExtendU32),
+            (33, SelectedInstructionKind::BitwiseAndI64),
+        ] {
+            let selected = |node, id| {
+                rows.build_instruction(
+                    node,
+                    VirtualRegisterId(id + 1),
+                    SelectedInstructionId(id),
+                    SelectedInstructionProvenance::default(),
+                    |class| Some(VirtualRegisterId(class.0)),
+                )
+                .unwrap()
+            };
+            let instructions = vec![
+                selected(ENode::Const((1u64 << width) - 1), 0),
+                selected(ENode::And(EClassId(0), EClassId(1)), 1),
+            ];
+            let (mut function, environment, keys, class) =
+                build_single_block_fn(target, 1, 2, instructions, VirtualRegisterId(2));
+            let changed =
+                optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+            assert_eq!(changed, width != 33);
+            let body = &function.blocks[0].instructions;
+            assert_eq!(body.len(), if changed { 1 } else { 2 });
+            assert_eq!(body.last().unwrap().kind, expected);
+            verify_selected_function_invariants(&function).unwrap();
         }
     }
 }
