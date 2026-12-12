@@ -500,7 +500,7 @@ public machine check_deref_field_read_inst(
             }
         };
         transition seen {
-            true -> |crel|::set_bounds_from_prior_field_reads(ir, idx, |psi|::OP_DEREF_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs),
+            true -> |crel|::set_bounds_from_prior_field_reads(prog, ir, idx, |psi|::OP_DEREF_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs),
             _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, raw_ty), |cint|::carrier_max_sm_p(prog, raw_ty), cs)
         }
     }
@@ -2642,6 +2642,13 @@ public machine check_case_payload_inst(
             }
         };
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
+        match |ccal|::descriptor_wrapper(prog, bty) {
+            true -> {
+                cs.val_loan_id[dst] = cs.place_loan_id[pid];
+            },
+            _ -> {
+            }
+        };
         match |psi|::is_borrow_type(bty) {
             true -> {
                 let plid: u8 = cs.place_loan_id[pid];

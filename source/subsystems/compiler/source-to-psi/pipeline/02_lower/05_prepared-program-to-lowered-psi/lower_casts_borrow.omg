@@ -509,6 +509,64 @@ public machine emit_decl_contracts(
     |lcon|::emit_decl_contracts_imm(src, prog, did, want_kind, emit_op, 0, subst_did, subst_ca, res_vid, err_pos, ir)
 }
 
+// Retire unconsumed named locals on a terminating transition arm without
+// mutating `place_consumed` for sibling arms of the same transition.
+public machine retire_arm_locals(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    transition prog.domain_count <= 3 && prog.has_data_cleanup == 0 {
+        true -> true,
+        _ -> walk(src, prog, ir.place_count, pos, ir)
+    }
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        transition {
+            pid == 0 -> true,
+            pid < |psi|::MAX_PLACES -> retire(src, prog, pid, pos, ir),
+            _ -> |psi|::fail_machine(ir, pos)
+        }
+    }
+
+    machine retire(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires pid > 0, pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        let place: |psi|::Place = ir.places[pid];
+        let cleanup: u64 = |psi|::type_cleanup_decl(prog, place.type_id);
+        let need_cleanup: bool = place.kind == |psi|::PLACE_LOCAL && place.name_len > 0 && ir.place_consumed[pid] == 0 && cleanup > 0 && cleanup != ir.decl_id;
+        let ok: bool = match need_cleanup {
+            true -> {
+                let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MOVE, place.type_id, pid, |psi|::FIELD_WHOLE, 0, pos, ir);
+                cleanup_moved_value(src, prog, value, cleanup, pos, ir)
+            },
+            _ -> true
+        };
+        transition ok {
+            true -> walk(src, prog, pid - 1, pos, ir),
+            _ -> |psi|::fail_machine(ir, pos)
+        }
+    }
+}
+
 // Retire the named locals introduced by a normally completing expression scope.
 // The caller hides bindings after emitting these calls.
 public machine retire_expression_locals(
@@ -623,6 +681,30 @@ machine emit_cleanup_call(
 // Stage 05 keeps a temporary owner's cleanup attached to the call that borrows it.
 const CALL_TEMP_OWNER: u8 = 8;
 const CALL_TEMP_RESIDUAL: u8 = 16;
+const CALL_TEMP_ARRAY: u8 = 32;
+
+public machine defer_literal_owner(
+    ir: @mutable |psi|::TerminalMachine,
+    value: u64
+)
+    terminates?
+{
+    let definition: u64 = |psi|::defining_inst(ir, value, |psi|::MAX_INSTS);
+    match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_BORROW {
+        true -> {
+            let owner: u64 = ir.insts[definition].arg0;
+            match owner > 0 && owner < |psi|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_OWNER) != 0 {
+                true -> {
+                    ir.place_flags[owner] = ir.place_flags[owner] | CALL_TEMP_ARRAY;
+                },
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+}
 
 public machine mark_call_result_projection(
     ir: @mutable |psi|::TerminalMachine,
@@ -668,7 +750,7 @@ public machine borrow_call_temporary(
     };
     let direct: bool = !dot || (value.next_tok < 4093 && path.next_tok == value.next_tok + 2 && path.byte_off <= 4194304);
     let tail: u16 = |lcor|::tok_kind(ts, path.next_tok);
-    let end_argument: bool = tail == |lex|::TOK_COMMA || tail == |lex|::TOK_RPAREN;
+    let end_argument: bool = tail == |lex|::TOK_COMMA || tail == |lex|::TOK_RPAREN || (ir.expression_cleanup && tail == |lex|::TOK_RBRACKET);
     transition value.val_id > 0 && ir.erased_mode == 0 && path.ok && path.owner_did == did && path.type_id == pointee && direct && end_argument
             && (!dot || value.type_id == carrier) && |psi|::is_data_type(carrier) && did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0
             && ((cleanup > 0 && cleanup != ir.decl_id) || (cleanup == 0 && prog.decls[did].copy_kind == |arena|::COPY_COPY)) {
@@ -804,7 +886,7 @@ machine retire_call_temporaries(
                 borrowed && owner > 0 && owner < |psi|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_OWNER) != 0 -> {
                     let ty: u16 = ir.places[owner].type_id;
                     let cleanup: u64 = |psi|::type_cleanup_decl(prog, ty);
-                    ir.place_consumed[owner] == 0 && match scalar_result {
+                    ir.place_consumed[owner] == 0 && match scalar_result && (ir.place_flags[owner] & CALL_TEMP_ARRAY) == 0 {
                         true -> retire_owned_place(src, prog, owner, ty, cleanup, pos, ir),
                         _ -> ir.expression_cleanup
                     }
@@ -819,6 +901,98 @@ machine retire_call_temporaries(
             }
         },
         _ -> |psi|::fail_machine(ir, pos)
+    }
+}
+
+public machine array_member_count(
+    prog: @|pops|::ProgramArena,
+    field: |lcor|::FieldInfo
+) -> u64
+    terminates?
+{
+    let identity: u64 = match field.found && field.member_slot > 0 && field.member_slot < |arena|::MAX_MEMBERS {
+        true -> prog.members[field.member_slot].type_id as u64,
+        _ -> 0
+    };
+    match identity > 0 && identity < |arena|::MAX_TYPES && prog.types[identity].kind == |arena|::TYK_ARRAY {
+        true -> prog.types[identity].array_len,
+        _ -> 0
+    }
+}
+
+public machine array_element_field(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    field: |lcor|::FieldInfo,
+    index: u64
+) -> |lcor|::FieldInfo
+    terminates?
+{
+    let count: u64 = array_member_count(prog, field);
+    let array: u64 = match field.member_slot < |arena|::MAX_MEMBERS {
+        true -> prog.members[field.member_slot].type_id as u64,
+        _ -> 0
+    };
+    let element: u64 = match array > 0 && array < |arena|::MAX_TYPES {
+        true -> prog.types[array].elem_ty as u64,
+        _ -> 0
+    };
+    transition index < count && index < 16 && element > 0 && element < |arena|::MAX_TYPES && field.leaf_slot < 16 && field.byte_off <= 4194304 {
+        true -> {
+            let ty: u16 = |lcor|::resolve_type_entry_to_psi(prog, element);
+            let declaration: u64 = |psi|::data_decl_id(ty);
+            let stride: u64 = prog.types[element].byte_size;
+            transition |psi|::is_data_type(ty) && declaration > 0 && declaration < |arena|::MAX_DECLS && prog.decls[declaration].member_count == 1
+                    && |llfp|::count_data_leaves(src, prog, declaration) == 1 && (prog.decls[declaration].flags & |arena|::FLAG_IS_SUM) == 0 && stride > 0
+                    && stride <= 4194304 && stride == prog.decls[declaration].byte_size && |psi|::type_cleanup_decl(prog, ty) != 0 {
+                true ->
+                    |lcor|::FieldInfo {
+                        found: true,
+                        field_idx: field.field_idx,
+                        leaf_slot: field.leaf_slot + index,
+                        byte_off: field.byte_off + index * stride,
+                        type_id: ty,
+                        member_slot: field.member_slot
+                    },
+                _ -> |lcor|::FieldInfo { .. }
+            }
+        },
+        _ -> |lcor|::FieldInfo { .. }
+    }
+}
+
+machine retire_array_elements(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    owner: u64,
+    field: |lcor|::FieldInfo,
+    moved: u64,
+    remaining: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    transition {
+        remaining == 0 -> true,
+        remaining <= 16 -> {
+            let element: |lcor|::FieldInfo = array_element_field(src, prog, field, remaining - 1);
+            let cleanup: u64 = |psi|::type_cleanup_decl(prog, element.type_id);
+            let settled: bool = element.found && (element.leaf_slot == moved || (cleanup != 0 && cleanup != ir.decl_id && retire_projected_member(
+                src,
+                prog,
+                owner,
+                element,
+                cleanup,
+                position,
+                ir
+            )));
+            transition settled {
+                true -> retire_array_elements(src, prog, owner, field, moved, remaining - 1, position, ir),
+                _ -> false
+            }
+        },
+        _ -> false
     }
 }
 
@@ -884,8 +1058,11 @@ machine retire_call_result_residual(
                 let member: |ptab|::Member = prog.members[first + ordinal];
                 let field: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, declaration, member.name_start, member.name_len);
                 let cleanup: u64 = |psi|::type_cleanup_decl(prog, field.type_id);
-                let settled: bool = field.found && field.member_slot == first + ordinal && match field.leaf_slot != moved_field && cleanup != 0 {
-                    true -> cleanup != ir.decl_id && retire_projected_member(src, prog, owner, field, cleanup, position, ir),
+                let settled: bool = field.found && field.member_slot == first + ordinal && match {
+                    field.type_id == |psi|::TY_ARRAY && moved_field >= field.leaf_slot && owner < |psi|::MAX_PLACES && field.leaf_slot < 16 && field.leaf_slot + 1 == |llfp|::count_data_leaves(src, prog, declaration) && ir.places[owner].field_count > field.leaf_slot + 1 ->
+                        retire_array_elements(src, prog, owner, field, moved_field, array_member_count(prog, field), position, ir),
+                    field.leaf_slot != moved_field && cleanup != 0 ->
+                        cleanup != ir.decl_id && retire_projected_member(src, prog, owner, field, cleanup, position, ir),
                     _ -> true
                 };
                 transition settled {
@@ -2116,6 +2293,231 @@ machine lower_selector_index(
     }
 }
 
+public data ElementPath {
+    columns: u64;
+    field_offset: u64;
+    width: u64;
+}
+public machine emit_elem_dispatch(
+    prog: @|pops|::ProgramArena,
+    pid: u64,
+    idx_v: u64,
+    next_i: u64,
+    op: u8,
+    access: u64,
+    bty: u16,
+    elem_ty: u16,
+    arr_len: u64,
+    stride: u64,
+    path: ElementPath,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires pid < 128, idx_v < 1024, arr_len > 0, arr_len <= 16, access <= 255, stride <= 65536
+    terminates?
+{
+    let ck: u8 = match bty == |psi|::TY_BORROW {
+        true -> |arena|::COPY_COPY,
+        _ -> |arena|::COPY_AFFINE
+    };
+    let mflag: u8 = match bty == |psi|::TY_BORROW {
+        true -> 0,
+        _ -> 1
+    };
+    let res_p: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: mflag,
+            copy_kind: ck,
+            lifetime_origin: 0,
+            type_id: bty,
+            elem_type: elem_ty,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 0,
+            field_count: 1
+        },
+        pos
+    );
+    mutable jmps: [u64; 16];
+    let ok_loop: bool = res_p > 0 && res_p < 128 && walk_arms(pid, idx_v, res_p, op, access, bty, elem_ty, arr_len, stride, path, 0, @mutable jmps, pos, ir);
+    let jb: u64 = match ok_loop {
+        true -> |psi|::open_block(ir, pos),
+        _ -> 0
+    };
+    let ok_p: bool = jb > 0 && patch_all(@jmps, arr_len, jb, 0, ir);
+    let rd_op: u8 = match ck == |arena|::COPY_COPY {
+        true -> |psi|::OP_READ,
+        _ -> |psi|::OP_MOVE
+    };
+    let vid: u64 = match ok_p {
+        true -> |lcor|::emit_val_inst_local(rd_op, bty, res_p, |psi|::FIELD_WHOLE, 0, pos, ir),
+        _ -> 0
+    };
+    transition vid > 0 {
+        true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: next_i },
+        _ -> |lcor|::err_expr_d(ir, 125, pos)
+    }
+    machine walk_arms(
+        pid: u64,
+        idx_v: u64,
+        res_p: u64,
+        op: u8,
+        access: u64,
+        bty: u16,
+        elem_ty: u16,
+        arr_len: u64,
+        stride: u64,
+        path: ElementPath,
+        k: u64,
+        jmps: @mutable [u64; 16],
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires pid < 128, idx_v < 1024, res_p < 128, arr_len <= 16, access <= 255, stride <= 65536
+        terminates?
+    {
+        transition k < arr_len && k < 16 {
+            true -> step_arm(pid, idx_v, res_p, op, access, bty, elem_ty, arr_len, stride, path, k, jmps, pos, ir),
+            _ -> emit_trap_arm(pos, ir)
+        }
+    }
+    machine step_arm(
+        pid: u64,
+        idx_v: u64,
+        res_p: u64,
+        op: u8,
+        access: u64,
+        bty: u16,
+        elem_ty: u16,
+        arr_len: u64,
+        stride: u64,
+        path: ElementPath,
+        k: u64,
+        jmps: @mutable [u64; 16],
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires pid < 128, idx_v < 1024, res_p < 128, arr_len <= 16, access <= 255, stride <= 65536, k < 16
+        terminates?
+    {
+        let kv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, k, pos, ir);
+        let cmp: u64 = match kv > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, idx_v, kv, 0, pos, ir),
+            _ -> 0
+        };
+        let br_i: u64 = match cmp > 0 {
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: cmp, arg1: 0, imm: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        let c0: bool = br_i > 0 && |psi|::close_block(ir, br_i, pos);
+        let b_arm: u64 = match c0 {
+            true -> |psi|::open_block(ir, pos),
+            _ -> 0
+        };
+        let columns: u64 = path.columns;
+        let row: u64 = match columns > 0 {
+            true -> k / columns,
+            _ -> k
+        };
+        let column: u64 = match columns > 0 {
+            true -> k % columns,
+            _ -> 0
+        };
+        let start: u64 = path.field_offset;
+        let width: u64 = path.width;
+        let offset: u64 = match {
+            columns == 0 -> k * stride,
+            columns <= 16 && start <= 65536 && width > 0 && width <= 65536 && row < 16 && column < 16 -> row * stride + start + column * width,
+            _ -> 4194304
+        };
+        let bv: u64 = match b_arm > 0 && offset < 4194304 {
+            true -> |lcor|::emit_val_inst_local(op, bty, pid, row, (access << 32) | offset, pos, ir),
+            _ -> 0
+        };
+        match bv > 0 && bv < 1024 {
+            true -> {
+                ir.val_elem_types[bv] = elem_ty;
+            },
+            _ -> {
+            }
+        };
+        let st_i: u64 = match bv > 0 {
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: bty, dst: res_p, arg0: bv, arg1: 0, imm: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        let j_i: u64 = match st_i > 0 {
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        let c1: bool = j_i > 0 && |psi|::close_block(ir, j_i, pos);
+        let b_next: u64 = match c1 {
+            true -> |psi|::open_block(ir, pos),
+            _ -> 0
+        };
+        let p_br: bool = b_next > 0 && |psi|::patch_branch_true(ir, br_i, b_arm) && |psi|::patch_branch_false(ir, br_i, b_next);
+        jmps[k] = j_i;
+        transition p_br {
+            true -> walk_arms(pid, idx_v, res_p, op, access, bty, elem_ty, arr_len, stride, path, k + 1, jmps, pos, ir),
+            _ -> false
+        }
+    }
+    machine emit_trap_arm(
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let ui: u64 = |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_UNREACHABLE,
+                type_id: |psi|::TY_NEVER,
+                dst: 0,
+                arg0: 0,
+                arg1: 0,
+                imm: 0,
+                src_tok: pos
+            },
+            pos
+        );
+        ui > 0 && |psi|::close_block(ir, ui, pos)
+    }
+    machine step_patch(
+        jmps: @[u64; 16],
+        arr_len: u64,
+        jb: u64,
+        k: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires k < arr_len && k < 16 && arr_len <= 16
+        terminates?
+    {
+        let ok: bool = |psi|::patch_jump(ir, jmps[k], jb);
+        transition ok {
+            true -> patch_all(jmps, arr_len, jb, k + 1, ir),
+            _ -> false
+        }
+    }
+    machine patch_all(
+        jmps: @[u64; 16],
+        arr_len: u64,
+        jb: u64,
+        k: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires arr_len <= 16
+        terminates?
+    {
+        transition k < arr_len && k < 16 {
+            true -> step_patch(jmps, arr_len, jb, k, ir),
+            _ -> true
+        }
+    }
+}
+
 public machine lower_borrow_expr(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2381,208 +2783,7 @@ public machine lower_borrow_expr(
                 is_const && cval < arr_len && cval < 16 && access <= 255 && stride <= 65536 ->
                     |lcor|::emit_fixed_array_element_borrow(next_i, op, bty, elem_ty, pid, cval, access, stride, pos, ir),
                 is_const -> |lcor|::err_expr_d(ir, 125, pos),
-                _ -> emit_elem_dispatch(prog, pid, idx_v, next_i, op, access, bty, elem_ty, arr_len, stride, pos, ir)
-            }
-        }
-        machine emit_elem_dispatch(
-            prog: @|pops|::ProgramArena,
-            pid: u64,
-            idx_v: u64,
-            next_i: u64,
-            op: u8,
-            access: u64,
-            bty: u16,
-            elem_ty: u16,
-            arr_len: u64,
-            stride: u64,
-            pos: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> |lcor|::ExprResult
-            requires pid < 128, idx_v < 1024, arr_len > 0, arr_len <= 16, access <= 255, stride <= 65536
-            terminates?
-        {
-            let ck: u8 = match bty == |psi|::TY_BORROW {
-                true -> |arena|::COPY_COPY,
-                _ -> |arena|::COPY_AFFINE
-            };
-            let mflag: u8 = match bty == |psi|::TY_BORROW {
-                true -> 0,
-                _ -> 1
-            };
-            let res_p: u64 = |psi|::push_place(
-                ir,
-                |psi|::Place {
-                    kind: |psi|::PLACE_LOCAL,
-                    mutable_flag: mflag,
-                    copy_kind: ck,
-                    lifetime_origin: 0,
-                    type_id: bty,
-                    elem_type: elem_ty,
-                    name_start: 0,
-                    name_len: 0,
-                    byte_offset: 0,
-                    check_slot: 0,
-                    field_count: 1
-                },
-                pos
-            );
-            mutable jmps: [u64; 16];
-            let ok_loop: bool = res_p > 0 && res_p < 128 && walk_arms(pid, idx_v, res_p, op, access, bty, elem_ty, arr_len, stride, 0, @mutable jmps, pos, ir);
-            let jb: u64 = match ok_loop {
-                true -> |psi|::open_block(ir, pos),
-                _ -> 0
-            };
-            let ok_p: bool = jb > 0 && patch_all(@jmps, arr_len, jb, 0, ir);
-            let rd_op: u8 = match ck == |arena|::COPY_COPY {
-                true -> |psi|::OP_READ,
-                _ -> |psi|::OP_MOVE
-            };
-            let vid: u64 = match ok_p {
-                true -> |lcor|::emit_val_inst_local(rd_op, bty, res_p, |psi|::FIELD_WHOLE, 0, pos, ir),
-                _ -> 0
-            };
-            transition vid > 0 {
-                true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: next_i },
-                _ -> |lcor|::err_expr_d(ir, 125, pos)
-            }
-        }
-        machine walk_arms(
-            pid: u64,
-            idx_v: u64,
-            res_p: u64,
-            op: u8,
-            access: u64,
-            bty: u16,
-            elem_ty: u16,
-            arr_len: u64,
-            stride: u64,
-            k: u64,
-            jmps: @mutable [u64; 16],
-            pos: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> bool
-            requires pid < 128, idx_v < 1024, res_p < 128, arr_len <= 16, access <= 255, stride <= 65536
-            terminates?
-        {
-            transition k < arr_len && k < 16 {
-                true -> step_arm(pid, idx_v, res_p, op, access, bty, elem_ty, arr_len, stride, k, jmps, pos, ir),
-                _ -> emit_trap_arm(pos, ir)
-            }
-        }
-        machine step_arm(
-            pid: u64,
-            idx_v: u64,
-            res_p: u64,
-            op: u8,
-            access: u64,
-            bty: u16,
-            elem_ty: u16,
-            arr_len: u64,
-            stride: u64,
-            k: u64,
-            jmps: @mutable [u64; 16],
-            pos: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> bool
-            requires pid < 128, idx_v < 1024, res_p < 128, arr_len <= 16, access <= 255, stride <= 65536, k < 16
-            terminates?
-        {
-            let kv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, k, pos, ir);
-            let cmp: u64 = match kv > 0 {
-                true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, idx_v, kv, 0, pos, ir),
-                _ -> 0
-            };
-            let br_i: u64 = match cmp > 0 {
-                true ->
-                    |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: cmp, arg1: 0, imm: 0, src_tok: pos }, pos),
-                _ -> 0
-            };
-            let c0: bool = br_i > 0 && |psi|::close_block(ir, br_i, pos);
-            let b_arm: u64 = match c0 {
-                true -> |psi|::open_block(ir, pos),
-                _ -> 0
-            };
-            let bv: u64 = match b_arm > 0 {
-                true -> |lcor|::emit_val_inst_local(op, bty, pid, k, (access << 32) | (k * stride), pos, ir),
-                _ -> 0
-            };
-            match bv > 0 && bv < 1024 {
-                true -> {
-                    ir.val_elem_types[bv] = elem_ty;
-                },
-                _ -> {
-                }
-            };
-            let st_i: u64 = match bv > 0 {
-                true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: bty, dst: res_p, arg0: bv, arg1: 0, imm: 0, src_tok: pos }, pos),
-                _ -> 0
-            };
-            let j_i: u64 = match st_i > 0 {
-                true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
-                _ -> 0
-            };
-            let c1: bool = j_i > 0 && |psi|::close_block(ir, j_i, pos);
-            let b_next: u64 = match c1 {
-                true -> |psi|::open_block(ir, pos),
-                _ -> 0
-            };
-            let p_br: bool = b_next > 0 && |psi|::patch_branch_true(ir, br_i, b_arm) && |psi|::patch_branch_false(ir, br_i, b_next);
-            jmps[k] = j_i;
-            transition p_br {
-                true -> walk_arms(pid, idx_v, res_p, op, access, bty, elem_ty, arr_len, stride, k + 1, jmps, pos, ir),
-                _ -> false
-            }
-        }
-        machine emit_trap_arm(
-            pos: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> bool
-            terminates?
-        {
-            let ui: u64 = |psi|::push_inst(
-                ir,
-                |psi|::Inst {
-                    op: |psi|::OP_UNREACHABLE,
-                    type_id: |psi|::TY_NEVER,
-                    dst: 0,
-                    arg0: 0,
-                    arg1: 0,
-                    imm: 0,
-                    src_tok: pos
-                },
-                pos
-            );
-            ui > 0 && |psi|::close_block(ir, ui, pos)
-        }
-        machine step_patch(
-            jmps: @[u64; 16],
-            arr_len: u64,
-            jb: u64,
-            k: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> bool
-            requires k < arr_len && k < 16 && arr_len <= 16
-            terminates?
-        {
-            let ok: bool = |psi|::patch_jump(ir, jmps[k], jb);
-            transition ok {
-                true -> patch_all(jmps, arr_len, jb, k + 1, ir),
-                _ -> false
-            }
-        }
-        machine patch_all(
-            jmps: @[u64; 16],
-            arr_len: u64,
-            jb: u64,
-            k: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> bool
-            requires arr_len <= 16
-            terminates?
-        {
-            transition k < arr_len && k < 16 {
-                true -> step_patch(jmps, arr_len, jb, k, ir),
-                _ -> true
+                _ -> emit_elem_dispatch(prog, pid, idx_v, next_i, op, access, bty, elem_ty, arr_len, stride, ElementPath { .. }, pos, ir)
             }
         }
     }
@@ -5138,9 +5339,74 @@ machine lower_field_read_mode(
             };
             let siid: u64 = ir.inst_count;
             |lcor|::stamp_inst_field(ir, siid, fidx, |psi|::ACC_OP_READ);
-            match res.val_id == 0 || retain_field_domains(src, prog, fty, res.val_id, pos, ir) {
-                true -> res,
+            let bound: |lcor|::ExprResult = match !do_move && res.val_id != 0 && |psi|::strip_domains(prog, fty) == |psi|::TY_ARRAY && |psi|::type_domain_mask(
+                    prog,
+                    fty
+                ) != 0 && mslot > 0 && mslot < |arena|::MAX_MEMBERS {
+                true -> bind_array_field(prog, res, prog.members[mslot].type_id as u64, pos, ir),
+                _ -> res
+            };
+            match bound.val_id == 0 || retain_field_domains(src, prog, fty, bound.val_id, pos, ir) {
+                true -> bound,
                 _ -> |lcor|::err_expr_d(ir, 212, pos)
+            }
+        }
+        // Capture the complete fixed array. The field predicate and any
+        // subsequent element read must observe this same copy.
+        machine bind_array_field(
+            prog: @|pops|::ProgramArena,
+            value: |lcor|::ExprResult,
+            member: u64,
+            position: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            terminates?
+        {
+            let array: u64 = match member > 0 && member < |arena|::MAX_TYPES && prog.types[member].kind == |arena|::TYK_QUAL {
+                true -> prog.types[member].elem_ty as u64,
+                _ -> member
+            };
+            transition array > 0 && array < |arena|::MAX_TYPES && prog.types[array].kind == |arena|::TYK_ARRAY && prog.types[array].elem_ty == |psi|::TY_U8
+                    && prog.types[array].array_len > 0 {
+                true -> {
+                    let count: u64 = prog.types[array].array_len;
+                    let place: u64 = |psi|::push_place_sized(
+                        ir,
+                        |psi|::Place {
+                            kind: |psi|::PLACE_LOCAL,
+                            copy_kind: |arena|::COPY_COPY,
+                            type_id: value.type_id,
+                            elem_type: |psi|::TY_U8,
+                            field_count: count,
+                            ..
+                        },
+                        count,
+                        1,
+                        position
+                    );
+                    let stored: bool = place > 0 && |psi|::push_inst(
+                        ir,
+                        |psi|::Inst {
+                            op: |psi|::OP_STORE,
+                            type_id: value.type_id,
+                            dst: place,
+                            arg0: value.val_id,
+                            src_tok: position,
+                            ..
+                        },
+                        position
+                    ) > 0;
+                    let read: u64 = match stored {
+                        true -> |lcor|::emit_val_inst_local(|psi|::OP_READ, value.type_id, place, 0, 0, position, ir),
+                        _ -> 0
+                    };
+                    |lcor|::ExprResult {
+                        val_id: read,
+                        type_id: value.type_id,
+                        next_tok: value.next_tok
+                    }
+                },
+                _ -> value
             }
         }
         machine emit_inv_reprobe_if_needed(

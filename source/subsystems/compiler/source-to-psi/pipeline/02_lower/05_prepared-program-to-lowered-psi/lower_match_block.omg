@@ -329,6 +329,18 @@ const NESTED_ARM_INT: u8 = 2;
 const NESTED_ARM_BOOL: u8 = 3;
 const NESTED_ARM_FINAL: u8 = 4;
 
+// A tag test through a shared reference leaves every payload field with its owner.
+machine can_match_tag_only(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    subject: u64,
+    variant: |lcor|::VariantInfo
+) -> bool
+    terminates?
+{
+    variant.field_count == 0 || (subject > 0 && subject < |psi|::MAX_PLACES && |psi|::strip_domains(prog, ir.places[subject].type_id) == |psi|::TY_BORROW)
+}
+
 public machine lower_nested_match(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -457,7 +469,10 @@ public machine lower_nested_match(
                 true -> 1,
                 _ -> 0
             };
-            let tag_v: u64 = match vi.found && vi.field_count == 0 && pid > 0 && pid < |psi|::MAX_PLACES && arr_i < 4092 && |lcor|::tok_kind(ts, arr_i) == |lex|::TOK_ARROW {
+            let tag_v: u64 = match vi.found && pid > 0 && pid < |psi|::MAX_PLACES && can_match_tag_only(prog, ir, pid, vi) && arr_i < 4092 && |lcor|::tok_kind(
+                    ts,
+                    arr_i
+                ) == |lex|::TOK_ARROW {
                 true -> |lcor|::emit_val_inst(|psi|::OP_GET_TAG, |psi|::TY_U8, pid, 0, is_deref, pos, ir),
                 _ -> 0
             };
@@ -6624,7 +6639,7 @@ public machine lower_one_match_arm(
                 match k == |lex|::TOK_LBRACE && after_v < 4093 {
                     true -> |lidx|::bind_sum_brace_pat(src, prog, ts, after_v + 1, subj_pid, vi, base, ir),
                     _ ->
-                        match vi.field_count == 0 {
+                        match can_match_tag_only(prog, ir, subj_pid, vi) {
                             true -> after_v,
                             _ -> 0
                         }

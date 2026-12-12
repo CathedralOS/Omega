@@ -3606,8 +3606,101 @@ public machine lower_call_result_field(
     let bty: u16 = |psi|::strip_domains(prog, res.type_id);
     let did: u64 = |lcor|::resolve_ls_or_data_did(prog, bty);
     transition did > 0 && did < |arena|::MAX_DECLS {
-        true -> lower_call_result_field_at(src, prog, res, bty, did, pos, f_len, expected_ty, ir),
+        true -> {
+            let field: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, pos, f_len);
+            let bracket: u64 = res.next_tok + 2;
+            transition {
+                field.found && expected_ty == |psi|::TY_BORROW && |psi|::is_data_type(field.type_id) ->
+                    |lcst|::borrow_call_temporary(src, prog, ts, res, field.type_id, pos, base, ir),
+                field.found && field.type_id == |psi|::TY_ARRAY && bracket < 4092 && |lcor|::tok_kind(ts, bracket) == |lex|::TOK_LBRACKET ->
+                    project_array_result(src, prog, ts, res, did, field, bracket, pos, base, expected_ty, ir),
+                _ -> lower_call_result_field_at(src, prog, res, bty, did, pos, f_len, expected_ty, ir)
+            }
+        },
         _ -> |lcor|::err_expr_d(ir, 170, pos)
+    }
+}
+
+// Split the trailing array of a temporary into separate ownership slots.
+// The result still occupies its declared bytes. Each projected move names
+// one element and leaves every other element for normal call cleanup.
+machine project_array_result(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    result: |lcor|::ExprResult,
+    declaration: u64,
+    field: |lcor|::FieldInfo,
+    bracket: u64,
+    position: u64,
+    base: u64,
+    expected: u16,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires declaration < |arena|::MAX_DECLS, bracket < 4092
+    terminates?
+{
+    let record: |ptab|::Decl = prog.decls[declaration];
+    let shape: |lcor|::FieldInfo = |lcst|::array_element_field(src, prog, field, 0);
+    let count: u64 = |lcst|::array_member_count(prog, field);
+    let leaves: u64 = |llfp|::count_data_leaves(src, prog, declaration);
+    transition shape.found && leaves > 0 && leaves <= 16 && field.leaf_slot == leaves - 1 && count > 0 && count <= 16 && leaves - 1 + count <= 16
+            && result.type_id == |psi|::strip_domains(prog, result.type_id) && |psi|::type_cleanup_decl(prog, result.type_id) == 0 && (expected == |psi|::TY_NONE
+            || expected == shape.type_id) && |lcor|::tok_kind(ts, bracket + 1) == |lex|::TOK_INT {
+        true -> {
+            let selector: |lcor|::ExprResult = |lcor|::lower_pat_int(src, prog, ts, bracket + 1, |psi|::TY_U64, base, ir);
+            let definition: u64 = |psi|::defining_inst(ir, selector.val_id, |psi|::MAX_INSTS);
+            let index: u64 = match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].arg0 == 0 {
+                true -> ir.insts[definition].imm,
+                _ -> count
+            };
+            let selected: |lcor|::FieldInfo = |lcst|::array_element_field(src, prog, field, index);
+            let owner: u64 = match selected.found && selector.next_tok == bracket + 2 && |lcor|::tok_kind(ts, bracket + 2) == |lex|::TOK_RBRACKET {
+                true ->
+                    |psi|::push_place_sized(
+                        ir,
+                        |psi|::Place {
+                            kind: |psi|::PLACE_LOCAL,
+                            type_id: result.type_id,
+                            copy_kind: record.copy_kind,
+                            field_count: leaves - 1 + count,
+                            ..
+                        },
+                        record.byte_size,
+                        record.align,
+                        position
+                    ),
+                _ -> 0
+            };
+            let stored: bool = owner > 0 && |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_STORE,
+                    type_id: result.type_id,
+                    dst: owner,
+                    arg0: result.val_id,
+                    src_tok: position,
+                    ..
+                },
+                position
+            ) > 0;
+            let value: u64 = match stored {
+                true -> |lcor|::emit_val_inst_local(|psi|::OP_MOVE, selected.type_id, owner, selected.leaf_slot, selected.byte_off, position, ir),
+                _ -> 0
+            };
+            transition value > 0 {
+                true -> {
+                    |lcst|::mark_call_result_projection(ir, owner);
+                    |lcor|::ExprResult {
+                        val_id: value,
+                        type_id: selected.type_id,
+                        next_tok: bracket + 3
+                    }
+                },
+                _ -> |lcor|::err_expr_d(ir, 170, position)
+            }
+        },
+        _ -> |lcor|::err_expr_d(ir, 170, position)
     }
 }
 machine lower_call_result_field_at(

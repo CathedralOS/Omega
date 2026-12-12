@@ -532,6 +532,67 @@ machine check_call_reqs_loop(
     }
 }
 
+public machine retained_field_loan(
+    cs: @|cst|::CheckState,
+    owner: u64,
+    member: u64,
+    loan: u64
+) -> u64
+    terminates?
+{
+    transition loan <= cs.loan_count && loan < 32 {
+        true ->
+            match cs.loan_active[loan] == |cst|::LOAN_ACTIVE && cs.loan_carrier[loan] as u64 == owner && cs.loan_member[loan] as u64 == member {
+                true -> loan,
+                _ -> retained_field_loan(cs, owner, member, loan + 1)
+            },
+        _ -> 0
+    }
+}
+
+// Apply a checked permutation to the loans, using each loan's original
+// member exactly once. An unknown mutable call loses the precise member.
+machine restore_members(
+    cs: @mutable |cst|::CheckState,
+    owner: u64,
+    routes: u64,
+    loan: u64
+)
+    terminates?
+{
+    transition loan <= cs.loan_count && loan < 32 {
+        true -> {
+            let member: u64 = cs.loan_member[loan] as u64;
+            match cs.loan_carrier[loan] as u64 == owner && member > 0 && member <= 8 {
+                true -> {
+                    cs.loan_member[loan] = destination(routes, member, 0);
+                },
+                _ -> {
+                }
+            };
+            restore_members(cs, owner, routes, loan + 1)
+        },
+        _ -> {
+        }
+    }
+    machine destination(
+        routes: u64,
+        member: u64,
+        field: u64
+    ) -> u8
+        terminates?
+    {
+        transition field < 8 {
+            true ->
+                match ((routes >>(field * 8)) & 255) == member {
+                    true -> (field + 1) as u8,
+                    _ -> destination(routes, member, field + 1)
+                },
+            _ -> 0
+        }
+    }
+}
+
 // Standalone acyclic helper for one call-argument loan release (keeps release_call_loans 2-state).
 machine release_one_call_loan(
     prog: @|pops|::ProgramArena,
@@ -599,6 +660,23 @@ machine release_one_call_loan(
         };
 
         let is_kept: bool = (ret_lid > 0 && (ret_lid as u64) == lid) || (lid > 0 && lid < 32 && (((ret_alias as u64) >> lid) & 1) != 0);
+        match lid > 0 && lid < 32 && cs.loan_kind[lid] == (|psi|::ACCESS_MUT as u8) && call_instruction < |psi|::MAX_INSTS {
+            true -> {
+                let call: |psi|::Inst = ir.insts[call_instruction];
+                let owner: u64 = cs.loan_root[lid] as u64;
+                let routes: u64 = match arg_k == 0 && call.arg0 < |arena|::MAX_DECLS && di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_BORROW
+                        && ir.insts[di].arg0 == owner {
+                    true -> cs.restored_fields[call.arg0],
+                    _ -> 0
+                };
+                match owner > 0 && owner < |psi|::MAX_PLACES && routes == 130 && call.imm == 2 && call.arg1 < 511 && ir.places[owner].field_count == 1 {
+                    true -> replace_retained(prog, ir, call_instruction, owner, ir.call_args[call.arg1 + 1], cs),
+                    _ -> restore_members(cs, owner, routes, 1)
+                };
+            },
+            _ -> {
+            }
+        };
         match di > 0 && di < |psi|::MAX_INSTS && !is_kept {
             true -> try_restore_mut_slice(ir, di, lid, cs),
             _ -> {
@@ -624,10 +702,101 @@ machine release_one_call_loan(
             _ -> {
             }
         };
+        match keep_facts && !is_kept && lid > 0 && lid < 32 && di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_REBORROW {
+            true -> {
+                let parent: u64 = cs.loan_parent[lid] as u64;
+                let carrier: u64 = ir.insts[di].arg0;
+                match parent > 0 && parent < 32 && carrier > 0 && carrier < |psi|::MAX_PLACES && (cs.loan_carrier[parent] as u64) == carrier && cs.loan_parent[parent] == 0
+                        && cs.loan_child_cnt[parent] == 1 && cs.loan_alias_mask[parent] == 0 && cs.loan_root_is_recast[parent] == 0 && cs.loan_root_fidx[parent] == 65535
+                        && (cs.nll_uses.place_last_use[carrier] as u64) <= call_instruction && fresh_view(
+                        ir,
+                        call_instruction,
+                        di,
+                        carrier,
+                        cs.loan_root[parent] as u64
+                    ) {
+                    true -> {
+                        cs.loan_field_written[parent] = 2;
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
         transition lid > 0 && lid < 32 && !is_kept {
             true -> release_loan_id_ex(prog, ir, call_instruction, lid, keep_facts, keep_root_case, cs),
             _ -> {
             }
+        }
+    }
+    // The incoming owned argument becomes resident. Only the displaced
+    // loan is eligible for the ordinary last-holder check.
+    machine replace_retained(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        at: u64,
+        owner: u64,
+        value: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires owner < |psi|::MAX_PLACES
+        terminates?
+    {
+        let old: u64 = retained_field_loan(cs, owner, 1, 1);
+        let incoming: u64 = match value > 0 && value < |psi|::MAX_VALS {
+            true -> cs.val_loan_id[value] as u64,
+            _ -> 0
+        };
+        transition incoming > 0 && incoming < 32 && incoming != old && cs.loan_active[incoming] == |cst|::LOAN_ACTIVE && cs.loan_carrier[incoming] == 0
+                && cs.loan_val[incoming] as u64 == value && cs.loan_kind[incoming] == (|psi|::ACCESS_SHARED as u8) {
+            true -> {
+                cs.loan_carrier[incoming] = owner as u16;
+                cs.loan_member[incoming] = 1;
+                cs.place_loan_id[owner] = incoming as u8;
+                match old > 0 && old < 32 && cs.loan_kind[old] == (|psi|::ACCESS_SHARED as u8) {
+                    true -> {
+                        cs.loan_carrier[old] = 0;
+                        cs.loan_member[old] = 0;
+                        release_loan_id_ex(prog, ir, at, old, false, false, cs);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        }
+    }
+    // The caller's fresh view ends with this reborrow. A checked non-writing
+    // argument can preserve the root's scalar facts only if there was no
+    // earlier use of the view, intervening write, or control-flow join.
+    machine fresh_view(
+        body: @|psi|::TerminalMachine,
+        before: u64,
+        reborrow: u64,
+        carrier: u64,
+        root: u64
+    ) -> bool
+        terminates?
+    {
+        transition before > 1 && before < |psi|::MAX_INSTS {
+            true -> {
+                let instruction: |psi|::Inst = body.insts[before - 1];
+                transition {
+                    instruction.op == |psi|::OP_STORE && instruction.dst == carrier && before > 3 && before <= reborrow -> {
+                        let cast: |psi|::Inst = body.insts[before - 2];
+                        let borrow: |psi|::Inst = body.insts[before - 3];
+                        cast.op == |psi|::OP_CAST && cast.dst == instruction.arg0 && cast.type_id == |psi|::TY_BORROW_MUT && borrow.op == |psi|::OP_BORROW
+                            && borrow.dst == cast.arg0 && borrow.arg0 == root && borrow.type_id == |psi|::TY_BORROW_MUT
+                    },
+                    instruction.op == |psi|::OP_CONST_INT || (instruction.op == |psi|::OP_REBORROW && (instruction.arg0 != carrier || before - 1 == reborrow)) ->
+                        fresh_view(body, before - 1, reborrow, carrier, root),
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
     machine moved_argument_loan(
@@ -2445,8 +2614,13 @@ public machine check_call_inst(
         terminates?
     {
         let ret_lid: u8 = compute_ret_loan(prog, ir, first_a, argc, ins, cs);
-        release_call_loans(prog, ir, idx, ins.arg0, first_a, argc, ret_lid, cs);
-        record_ret(prog, ir, ins, ret_lid, idx, cs)
+        transition ins.arg0 < |arena|::MAX_DECLS && cs.returned_element[ins.arg0] != 0 && ret_lid == 0 {
+            true -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            _ -> {
+                release_call_loans(prog, ir, idx, ins.arg0, first_a, argc, ret_lid, cs);
+                record_ret(prog, ir, ins, ret_lid, idx, cs)
+            }
+        }
     }
 
     machine compute_ret_loan(
@@ -2601,11 +2775,71 @@ public machine check_call_inst(
             _ -> 255
         };
         transition {
+            cs.returned_element[cid] != 0 -> {
+                let input: u64 = cs.returned_input[cid] as u64;
+                transition input > 0 && input <= argc && input <= 16 && first_a > 0 && first_a < |psi|::MAX_CALL_ARGS && first_a + input - 1 < |psi|::MAX_CALL_ARGS
+                        && is_single && sgl_idx == input - 1 {
+                    true -> element_loan(ir, ir.call_args[first_a + input - 1], cs.returned_element[cid] as u64, cs),
+                    _ -> 0
+                }
+            },
             rorig == 255 && eff_mask == 0 -> |cown|::alloc_loan(cs, lkind, 0, 1, 0, dst, 0, 255),
             is_single && sgl_idx < argc && first_a > 0 && first_a < |psi|::MAX_CALL_ARGS && sgl_idx < 64 && first_a + sgl_idx < 512 ->
                 copy_arg_loan(ir, first_a + sgl_idx, cs),
             eff_mask != 0 -> alloc_alias_loan(ir, first_a, argc, eff_mask, lkind, dst, cs),
             _ -> 0
+        }
+    }
+    // Recover the descriptor stored in the selected slot. The array's own
+    // borrow ends at the call and cannot back the returned reference.
+    machine element_loan(
+        body: @|psi|::TerminalMachine,
+        argument: u64,
+        element: u64,
+        cs: @|cst|::CheckState
+    ) -> u8
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(body, argument, |psi|::MAX_INSTS);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_BORROW {
+            true -> {
+                let owner: u64 = body.insts[definition].arg0;
+                transition owner > 0 && owner < |psi|::MAX_PLACES && body.places[owner].type_id == |psi|::TY_ARRAY && body.places[owner].elem_type == |psi|::TY_BORROW
+                        && body.places[owner].mutable_flag == 0 && element > 0 && element <= body.places[owner].field_count {
+                    true -> find_store(body, definition, owner, element - 1, cs),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+        machine find_store(
+            body: @|psi|::TerminalMachine,
+            before: u64,
+            owner: u64,
+            index: u64,
+            cs: @|cst|::CheckState
+        ) -> u8
+            terminates?
+        {
+            transition before > 1 && before < |psi|::MAX_INSTS {
+                true -> {
+                    let instruction: |psi|::Inst = body.insts[before - 1];
+                    let value: u64 = instruction.arg0;
+                    transition {
+                        instruction.op == |psi|::OP_FIELD_WRITE && instruction.dst == owner && instruction.arg1 == index && instruction.type_id == |psi|::TY_BORROW && value > 0 && value < |psi|::MAX_VALS -> {
+                            let loan: u64 = cs.val_loan_id[value] as u64;
+                            transition loan > 0 && loan < 32 && cs.loan_active[loan] == |cst|::LOAN_ACTIVE && cs.loan_kind[loan] == (|psi|::ACCESS_SHARED as u8) {
+                                true -> cs.val_loan_id[value],
+                                _ -> 0
+                            }
+                        },
+                        instruction.op == |psi|::OP_READ || (instruction.op == |psi|::OP_FIELD_WRITE && instruction.arg1 != index) ->
+                            find_store(body, before - 1, owner, index, cs),
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
         }
     }
     machine first_set_u16(
@@ -3350,6 +3584,33 @@ machine ty_is_borrow_or_slice(
     }
 }
 
+// A record with one shared descriptor has a unique payload path. Resolve
+// both interned type entries and the concrete Psi type of a specialization.
+public machine descriptor_wrapper(
+    prog: @|pops|::ProgramArena,
+    ty: u16
+) -> bool
+    terminates?
+{
+    let identity: u64 = ty as u64;
+    let declaration: u64 = match {
+        |psi|::is_data_type(ty) -> |psi|::data_decl_id(ty),
+        identity > 31 && identity < |arena|::MAX_TYPES && prog.types[identity].kind == |arena|::TYK_RECORD -> prog.types[identity].decl_id,
+        _ -> 0
+    };
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS && prog.decls[declaration].member_count == 1 && (prog.decls[declaration].flags & |arena|::FLAG_IS_SUM) == 0 {
+        true -> {
+            let member: u64 = prog.decls[declaration].first_member;
+            let field: u64 = match member > 0 && member < |arena|::MAX_MEMBERS && prog.members[member].kind == |arena|::MEMBER_FIELD {
+                true -> prog.members[member].type_id as u64,
+                _ -> 0
+            };
+            field == (|psi|::TY_BORROW as u64) || (field > 31 && field < |arena|::MAX_TYPES && prog.types[field].kind == |arena|::TYK_BORROW && (prog.types[field].flags & (|ptab|::TYF_MUT | |ptab|::TYF_WRITE)) == 0)
+        },
+        _ -> false
+    }
+}
+
 machine data_contains_borrow(
     prog: @|pops|::ProgramArena,
     bty: u16
@@ -3423,7 +3684,7 @@ machine data_contains_borrow(
         requires j < 32, ff < |arena|::MAX_MEMBERS, j < |arena|::MAX_MEMBERS - ff
         terminates?
     {
-        transition ty_is_borrow_or_slice(prog, prog.members[ff + j].type_id) {
+        transition ty_is_borrow_or_slice(prog, prog.members[ff + j].type_id) || descriptor_wrapper(prog, prog.members[ff + j].type_id) {
             true -> true,
             _ -> walk_mems(prog, ff, fc, j + 1)
         }

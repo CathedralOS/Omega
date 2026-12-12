@@ -2101,7 +2101,7 @@ public machine check_interrupt_work_sync(
     }
 }
 
-machine sync_ret_sum_cache(
+public machine sync_ret_sum_cache(
     prog: @|pops|::ProgramArena,
     cs: @mutable |cst|::CheckState
 )
@@ -2158,6 +2158,8 @@ machine sync_ret_sum_cache(
         cs.work_scratch.leaf_cnt_cache[i] = 0;
         cs.result_independent[i] = false;
         cs.returned_input[i] = 0;
+        cs.returned_element[i] = 0;
+        cs.restored_fields[i] = 0;
         let is_seeded: bool = i > 0 && i <= prog.decl_count && prog.decls[i].kind == |arena|::DECL_MACHINE && (prog.decls[i].flags & |arena|::FLAG_HAS_BODY) == 0
             && (prog.decls[i].copy_kind & 1) == 1 && prog.decls[i].byte_size != 100;
         match is_seeded {
@@ -2244,6 +2246,126 @@ machine returned_descriptor_input(
     }
 }
 
+machine returned_element(
+    body: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+) -> u8
+    terminates?
+{
+    let last: u64 = body.inst_count;
+    let definition: u64 = match last > 0 && last < |psi|::MAX_INSTS {
+        true -> |psi|::defining_inst(body, body.insts[last].arg0, last),
+        _ -> 0
+    };
+    transition definition > 0 && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_INDEX_READ {
+        true -> {
+            let selector: u64 = body.insts[definition].arg1;
+            let high: u64 = match selector < |psi|::MAX_VALS {
+                true -> cs.val_hi[selector],
+                _ -> 64
+            };
+            transition selector > 0 && selector < |psi|::MAX_VALS && cs.val_known[selector] == 1 && cs.val_lo_neg[selector] == 0 && cs.val_hi_neg[selector] == 0
+                    && cs.val_lo[selector] == high && high < 64 {
+                true -> (high + 1) as u8,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+// In a straight-line restoration window, each linear field can be taken
+// once and written once. Trace the writes back through owned temporaries.
+// Do not publish a partial map when the receiver can escape or be rewritten.
+machine restored_fields(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    index: u64,
+    taken: u64,
+    restored: u64,
+    sources: u64,
+    routes: u64
+) -> u64
+    terminates?
+{
+    transition index <= ir.inst_count && index < |psi|::MAX_INSTS {
+        true -> {
+            let ins: |psi|::Inst = ir.insts[index];
+            let field: u64 = ins.arg1;
+            let bit: u64 = match field < 8 {
+                true -> 1u64 << field,
+                _ -> 0
+            };
+            match {
+                (ir.inst_flags[index] & |psi|::INST_ERASED) != 0 -> restored_fields(prog, ir, index + 1, taken, restored, sources, routes),
+                ins.op == |psi|::OP_RETURN && taken == restored && (sources == taken || (sources == 256 && taken == 1)) -> routes,
+                ins.op == |psi|::OP_DEREF_MOVE_FIELD && ins.arg0 == 1 && bit != 0 && (taken & bit) == 0 && |cown|::type_is_linear(prog, ins.type_id) ->
+                    restored_fields(prog, ir, index + 1, taken | bit, restored, sources, routes),
+                ins.op == |psi|::OP_DEREF_FIELD_WRITE && ins.dst == 1 && field < 8 && (taken & bit) != 0 && (restored & bit) == 0 -> {
+                    let origin: u64 = field_source(ir, ins.arg0, index);
+                    let source_bit: u64 = match {
+                        origin == 130 -> 256,
+                        origin > 0 && origin <= 8 -> 1u64 << (origin - 1),
+                        _ -> 0
+                    };
+                    match source_bit != 0 && (sources & source_bit) == 0 && origin <= 130 {
+                        true -> restored_fields(prog, ir, index + 1, taken, restored | bit, sources | source_bit, routes | (origin << (field * 8))),
+                        _ -> 0
+                    }
+                },
+                (ins.op == |psi|::OP_MOVE && ins.arg0 != 1) || (ins.op == |psi|::OP_STORE && ins.dst != 1) || ins.op == |psi|::OP_CONST_INT || (ins.op == |psi|::OP_BORROW && ins.arg0 != 1) || ins.op == |psi|::OP_CAST || ins.op == |psi|::OP_ADMIT_DOMAIN || (ins.op == |psi|::OP_CALL && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && (prog.decls[ins.arg0].flags & |arena|::FLAG_BOUNDARY_OP) != 0) ->
+                    restored_fields(prog, ir, index + 1, taken, restored, sources, routes),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+    machine field_source(
+        ir: @|psi|::TerminalMachine,
+        value: u64,
+        before: u64
+    ) -> u64
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, value, before);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_MOVE && ir.insts[definition].arg1 == |psi|::FIELD_WHOLE {
+            true -> {
+                let place: u64 = ir.insts[definition].arg0;
+                match {
+                    place == 2 && ir.places[2].kind == |psi|::PLACE_PARAM -> 130,
+                    place > 1 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_LOCAL -> prior_store(ir, place, definition - 1),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+    machine prior_store(
+        ir: @|psi|::TerminalMachine,
+        place: u64,
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index > 0 && index < |psi|::MAX_INSTS {
+            true -> {
+                let store: |psi|::Inst = ir.insts[index];
+                match store.op == |psi|::OP_STORE && store.dst == place {
+                    true -> {
+                        let def: u64 = |psi|::defining_inst(ir, store.arg0, index);
+                        match def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_DEREF_MOVE_FIELD && ir.insts[def].arg0 == 1 && ir.insts[def].arg1 < 8 {
+                            true -> ir.insts[def].arg1 + 1,
+                            _ -> 0
+                        }
+                    },
+                    _ -> prior_store(ir, place, index - 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
 machine publish_ret_sum(
     prog: @mutable |pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2267,8 +2389,17 @@ machine publish_ret_sum(
         terminates?
     {
         let par: u64 = prog.decls[did].parent_decl;
+        cs.restored_fields[did] = match ir.block_count == 1 && ir.ret_type == |psi|::TY_UNIT && ir.place_count > 0 && ir.places[1].kind == |psi|::PLACE_PARAM
+                && ir.places[1].type_id == |psi|::TY_BORROW_MUT && |psi|::is_data_type(ir.places[1].elem_type) {
+            true -> restored_fields(prog, ir, 1, 0, 0, 0, 0),
+            _ -> 0
+        };
         cs.returned_input[did] = match |psi|::is_borrow_type(ir.ret_type) || ir.ret_type == |psi|::TY_SLICE {
             true -> returned_descriptor_input(ir, cs),
+            _ -> 0
+        };
+        cs.returned_element[did] = match cs.returned_input[did] != 0 {
+            true -> returned_element(ir, cs),
             _ -> 0
         };
         cs.result_independent[did] = ir.block_count == 1 && |psi|::is_data_type(ir.ret_type) && (prog.decls[did].flags & |arena|::FLAG_BOUNDARY_OP) == 0

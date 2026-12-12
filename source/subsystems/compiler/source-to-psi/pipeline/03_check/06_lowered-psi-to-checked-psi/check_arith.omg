@@ -4190,6 +4190,7 @@ machine copy_check_state(
         dst.loan_field_mask[i] = src.loan_field_mask[i];
         dst.loan_high_field[i] = src.loan_high_field[i];
         dst.loan_carrier[i] = src.loan_carrier[i];
+        dst.loan_member[i] = src.loan_member[i];
         dst.loan_val[i] = src.loan_val[i];
         dst.loan_parent[i] = src.loan_parent[i];
         dst.loan_child_cnt[i] = src.loan_child_cnt[i];

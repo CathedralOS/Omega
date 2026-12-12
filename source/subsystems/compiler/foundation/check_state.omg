@@ -295,6 +295,7 @@ public data CfgStates {
     loan_field_mask: [u64; 512]; // slot * 32 + lid
     loan_high_field: [u16; 512]; // slot * 32 + lid (exact f_idx >= 63 for single-field loans, else 0)
     loan_carrier: [u16; 512]; // slot * 32 + lid
+    loan_member: [u8; 512];
     loan_val: [u16; 512]; // slot * 32 + lid
     loan_parent: [u8; 512]; // slot * 32 + lid
     loan_child_cnt: [u8; 512]; // slot * 32 + lid
@@ -426,6 +427,7 @@ public data CheckState {
     loan_field_mask: [u64; 32]; // bitmask of borrowed fields on loan_root
     loan_high_field: [u16; 32]; // exact f_idx >= 63 when single-field loan overflows bit 63, else 0
     loan_carrier: [u16; 32]; // PlaceId storing this borrow (0 if temp Val only)
+    loan_member: [u8; 32]; // One-based retained field in the carrier. Zero means unknown or whole.
     loan_val: [u16; 32]; // ValId that formed this loan
     loan_parent: [u8; 32]; // parent LoanId (1..=31) if reborrow, 0 if root borrow
     loan_child_cnt: [u8; 32]; // active direct child loans (must reach 0 before parent restores)
@@ -602,6 +604,8 @@ public data CheckState {
     ret_ge_param_mask: [u8; 4096]; // bit k (0..7): return value provably >= param[k] on every return path
     ret_le_param_mask: [u8; 4096]; // bit k (0..7): return value provably <= param[k] on every return path
     returned_input: [u8; 4096]; // Checked single-return descriptor origin, one-based.
+    returned_element: [u8; 4096]; // One-based element within that input, or zero for the input itself.
+    restored_fields: [u64; 4096]; // Per destination byte, source field + 1 or 128 + argument.
     result_independent: [bool; 4096]; // Checked result cannot carry a loan from any input.
     ret_lt_guard_param: [u8; 4096]; // 1-based bool param index selecting return lifetime origin, else 0
     ret_lt_true_mask: [u16; 4096];
