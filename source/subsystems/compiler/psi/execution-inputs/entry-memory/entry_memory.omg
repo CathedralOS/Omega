@@ -485,14 +485,15 @@ machine validate_record_fields_body(
         false -> DecodeRecordResult { status: STATUS_OUTPUT_BUFFER_TOO_SMALL, decoded_count: 0u64 },
         true -> {
             zero_words(occupied_words, needed_words, 0u64);
-            let field_status: u8 = decode_all_fields(fields, changing_field_ids, contents, occupied_words, decoded_out, 0u64);
+            let changing_sorted: bool = u64_slice_is_sorted(changing_field_ids);
+            let field_status: u8 = decode_all_fields(fields, changing_field_ids, changing_sorted, contents, occupied_words, decoded_out, 0u64);
             transition field_status == STATUS_OK {
                 false -> DecodeRecordResult { status: field_status, decoded_count: 0u64 },
                 true -> {
                     transition padding_is_canonical_zero(contents, occupied_words) {
                         false -> DecodeRecordResult { status: STATUS_NON_ZERO_PADDING, decoded_count: 0u64 },
                         true -> {
-                            transition any_requirement_field_changing(requirement_field_ids, changing_field_ids) {
+                            transition any_requirement_field_changing(requirement_field_ids, changing_field_ids, changing_sorted) {
                                 true -> DecodeRecordResult {
                                         status: STATUS_CHANGING_REQUIREMENT_FIELD,
                                         decoded_count: 0u64
@@ -528,6 +529,7 @@ machine validate_record_fields_body(
     machine decode_all_fields(
         fields: @[EntryFieldSpec],
         changing_field_ids: @[u64],
+        changing_sorted: bool,
         contents: @[u8],
         occupied_words: @mutable [u64],
         decoded_out: @mutable [DecodedScalarField],
@@ -540,12 +542,12 @@ machine validate_record_fields_body(
         transition idx < fields.length {
             false -> STATUS_OK,
             true -> {
-                let res: SingleFieldResult = decode_single_field(fields[idx], changing_field_ids, contents, occupied_words);
+                let res: SingleFieldResult = decode_single_field(fields[idx], changing_field_ids, changing_sorted, contents, occupied_words);
                 transition res.status == STATUS_OK {
                     false -> res.status,
                     true -> {
                         decoded_out[idx] = res.decoded;
-                        decode_all_fields(fields, changing_field_ids, contents, occupied_words, decoded_out, idx + 1u64)
+                        decode_all_fields(fields, changing_field_ids, changing_sorted, contents, occupied_words, decoded_out, idx + 1u64)
                     }
                 }
             }
@@ -556,6 +558,7 @@ machine validate_record_fields_body(
 machine decode_single_field(
     field: EntryFieldSpec,
     changing_field_ids: @[u64],
+    changing_sorted: bool,
     contents: @[u8],
     occupied_words: @mutable [u64]
 ) -> SingleFieldResult
@@ -573,7 +576,7 @@ machine decode_single_field(
     transition field.has_field_qualifications {
         true -> SingleFieldResult { status: STATUS_DECLARED_FIELD_DOMAIN, decoded: empty },
         _ -> {
-            transition field.requires_evidence && contains_u64(changing_field_ids, field.field_id) {
+            transition field.requires_evidence && contains_u64(changing_field_ids, changing_sorted, field.field_id) {
                 true -> SingleFieldResult { status: STATUS_CHANGING_FIELD_NEEDS_PROOF, decoded: empty },
                 _ -> {
                     transition field.is_erased {
@@ -949,33 +952,76 @@ public machine padding_is_canonical_zero(
             true -> {
                 let word_idx: u64 = idx / 64u64;
                 let bit_idx: u64 = idx % 64u64;
-                let is_live: bool = match word_idx < words.length {
-                    true -> ((words[word_idx] & (1u64 << bit_idx)) != 0u64),
-                    false -> false
-                };
-                transition !is_live && contents[idx] != 0u8 {
-                    true -> false,
-                    _ -> scan_padding(contents, words, idx + 1u64)
+                let full_word: bool = bit_idx == 0u64 && word_idx < words.length && words[word_idx] == U64_MAX;
+                transition full_word {
+                    true -> {
+                        let rem: u64 = contents.length - idx;
+                        transition rem <= 64u64 {
+                            true -> true,
+                            false -> scan_padding(contents, words, idx + 64u64)
+                        }
+                    },
+                    false -> {
+                        let is_live: bool = match word_idx < words.length {
+                            true -> ((words[word_idx] & (1u64 << bit_idx)) != 0u64),
+                            false -> false
+                        };
+                        transition !is_live && contents[idx] != 0u8 {
+                            true -> false,
+                            _ -> scan_padding(contents, words, idx + 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+machine u64_slice_is_sorted(
+    items: @[u64]
+) -> bool
+    reaches none
+{
+    match items.length <= 1u64 {
+        true -> true,
+        false -> scan(items, 1u64)
+    }
+
+    machine scan(
+        items: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        transition idx == 0u64 || idx >= items.length {
+            true -> true,
+            false ->
+                match items[idx - 1u64] > items[idx] {
+                    true -> false,
+                    false -> scan(items, idx + 1u64)
+                }
+        }
+    }
+}
+
 machine any_requirement_field_changing(
     requirement_field_ids: @[u64],
-    changing_field_ids: @[u64]
+    changing_field_ids: @[u64],
+    changing_sorted: bool
 ) -> bool
     reaches none
 {
     transition changing_field_ids.length == 0u64 {
         true -> false,
-        _ -> scan_reqs(requirement_field_ids, changing_field_ids, 0u64)
+        _ -> scan_reqs(requirement_field_ids, changing_field_ids, changing_sorted, 0u64)
     }
 
     machine scan_reqs(
         reqs: @[u64],
         changing: @[u64],
+        changing_sorted: bool,
         idx: u64
     ) -> bool
         requires idx <= reqs.length
@@ -985,9 +1031,9 @@ machine any_requirement_field_changing(
         transition idx < reqs.length {
             false -> false,
             true -> {
-                transition contains_u64(changing, reqs[idx]) {
+                transition contains_u64(changing, changing_sorted, reqs[idx]) {
                     true -> true,
-                    _ -> scan_reqs(reqs, changing, idx + 1u64)
+                    _ -> scan_reqs(reqs, changing, changing_sorted, idx + 1u64)
                 }
             }
         }
@@ -996,24 +1042,93 @@ machine any_requirement_field_changing(
 
 machine contains_u64(
     items: @[u64],
+    is_sorted: bool,
     needle: u64
 ) -> bool
     reaches none
 {
-    transition needle > 0u64 {
-        true -> {
-            let probe: u64 = needle - 1u64;
-            transition probe < items.length {
+    match items.length == 0u64 {
+        true -> false,
+        false -> {
+            let dense_hit: bool = match needle > 0u64 {
                 true -> {
-                    transition items[probe] == needle {
-                        true -> true,
-                        _ -> scan_u64(items, needle, 0u64)
+                    let probe: u64 = needle - 1u64;
+                    match probe < items.length {
+                        true -> items[probe] == needle,
+                        false -> false
                     }
                 },
-                _ -> scan_u64(items, needle, 0u64)
+                false -> false
+            };
+            match dense_hit {
+                true -> true,
+                false ->
+                    match is_sorted {
+                        true -> contains_u64_sorted(items, needle),
+                        false -> scan_u64(items, needle, 0u64)
+                    }
             }
-        },
-        _ -> scan_u64(items, needle, 0u64)
+        }
+    }
+
+    machine contains_u64_sorted(
+        items: @[u64],
+        needle: u64
+    ) -> bool
+        requires items.length > 0u64
+        reaches none
+    {
+        let first: u64 = items[0u64];
+        match needle <= first {
+            true -> needle == first,
+            false -> {
+                let last_index: u64 = items.length - 1u64;
+                let last: u64 = items[last_index];
+                match needle >= last {
+                    true -> needle == last,
+                    false ->
+                        match last_index <= 1u64 {
+                            true -> false,
+                            false -> binary_search_u64(items, needle, 1u64, last_index - 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine binary_search_u64(
+        items: @[u64],
+        needle: u64,
+        lo: u64,
+        span: u64
+    ) -> bool
+        requires lo <= items.length
+        requires span <= items.length - lo
+        reaches none
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> false,
+            false -> {
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= items.length - lo && rem >= 1u64 {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let current: u64 = items[mid];
+                        match current == needle {
+                            true -> true,
+                            false ->
+                                match current < needle {
+                                    true -> binary_search_u64(items, needle, mid + 1u64, rem - 1u64),
+                                    false -> binary_search_u64(items, needle, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine scan_u64(

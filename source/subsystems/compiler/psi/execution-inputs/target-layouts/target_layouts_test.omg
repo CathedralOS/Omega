@@ -246,14 +246,25 @@ public machine test_target_context_and_admission_lookups()
         }
     ];
     let hit: |tl|::OptU64 = |tl|::find_realization_for_target(@realizations[..], 11u64, 12u64, @pool[..]);
-    require_true(hit.found && hit.value == 1u64);
+    let hit_first: |tl|::OptU64 = |tl|::find_realization_for_target(@realizations[..], 0u64, 11u64, @pool[..]);
+    let hit_last: |tl|::OptU64 = |tl|::find_realization_for_target(@realizations[..], 23u64, 11u64, @pool[..]);
+    let miss_low: |tl|::OptU64 = |tl|::find_realization_for_target(@realizations[..], 0u64, 4u64, @pool[..]);
+    let miss_high: |tl|::OptU64 = |tl|::find_realization_for_target(@realizations[1..2], 23u64, 11u64, @pool[..]);
+    let miss_empty: |tl|::OptU64 = |tl|::find_realization_for_target(@realizations[0..0], 11u64, 12u64, @pool[..]);
+    require_true(hit.found && hit.value == 1u64 && hit_first.found && hit_first.value == 0u64 && hit_last.found && hit_last.value == 2u64 && !miss_low.found
+        && !miss_high.found && !miss_empty.found);
     require_true(|tl|::realization_matches_target(@realizations[1u64], @target));
 
-    // Resolved record dense 1-based probe and binary search fallback.
+    // Resolved record dense 1-based probe, endpoint guards, and interior binary search fallback.
     let rec_ids: [u32; 4] = [3u32, 7u32, 12u32, 42u32];
+    let r_first: |tl|::OptU64 = |tl|::find_resolved_record(@rec_ids[..], 3u32);
     let r_hit: |tl|::OptU64 = |tl|::find_resolved_record(@rec_ids[..], 12u32);
+    let r_last: |tl|::OptU64 = |tl|::find_resolved_record(@rec_ids[..], 42u32);
+    let r_low: |tl|::OptU64 = |tl|::find_resolved_record(@rec_ids[..], 1u32);
     let r_miss: |tl|::OptU64 = |tl|::find_resolved_record(@rec_ids[..], 9u32);
-    require_true(r_hit.found && r_hit.value == 2u64 && !r_miss.found);
+    let r_high: |tl|::OptU64 = |tl|::find_resolved_record(@rec_ids[..], 99u32);
+    require_true(r_first.found && r_first.value == 0u64 && r_hit.found && r_hit.value == 2u64 && r_last.found && r_last.value == 3u64 && !r_low.found
+        && !r_miss.found && !r_high.found);
     let dense_rec_ids: [u32; 3] = [1u32, 2u32, 3u32];
     let dr1: |tl|::OptU64 = |tl|::find_resolved_record(@dense_rec_ids[..], 1u32);
     let dr3: |tl|::OptU64 = |tl|::find_resolved_record(@dense_rec_ids[..], 3u32);
