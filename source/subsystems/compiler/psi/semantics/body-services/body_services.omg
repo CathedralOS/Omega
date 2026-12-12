@@ -36,14 +36,10 @@ public data PredNode [copy] {
     pred_len: u64;
 }
 
-public data UnionPrefix [copy] {
-    t: u64;
-    s: u64;
-}
-
 public data UnionResult [copy] {
     new_len: u64;
     changed: bool;
+    capacity_error: bool;
 }
 
 public data MachineDecl [copy] {
@@ -464,154 +460,107 @@ public machine append_predecessor_ascending(
     }
 }
 
-machine copy_u64_range(
-    dst: @mutable [u64],
-    dst_pos: u64,
-    src: @[u64],
-    src_pos: u64,
-    remaining: u64
+// Return the first remaining target position that could contain this ID.
+machine advance_to_service(
+    services: @[u64],
+    position: u64,
+    service: u64
 ) -> u64
-    terminates by remaining
+    requires position <= services.length
+    ensures result <= services.length
+    terminates by services.length - position
 {
-    match remaining == 0u64 {
-        true -> dst_pos,
-        false ->
-            match dst_pos < dst.length && src_pos < src.length {
-                false -> dst_pos,
-                true -> {
-                    dst[dst_pos] = src[src_pos];
-                    copy_u64_range(dst, dst_pos + 1u64, src, src_pos + 1u64, remaining - 1u64)
-                }
-            }
+    transition position < services.length && services[position] < service {
+        true -> advance_to_service(services, position + 1u64, service),
+        _ -> position
     }
 }
 
-machine union_prefix_scan(
-    target: @[u64],
-    target_len: u64,
+// Each row is canonical. A match consumes one entry from both rows.
+machine missing_service_count(
+    services: @[u64],
     source: @[u64],
-    t: u64,
-    s: u64,
-    remaining: u64
-) -> UnionPrefix
-    requires t <= target_len && target_len <= target.length && s <= source.length
-    terminates by remaining
+    position: u64,
+    source_index: u64,
+    matches: u64
+) -> u64
+    requires position <= services.length && matches <= source_index && source_index <= source.length
+    terminates by source.length - source_index
 {
-    match remaining == 0u64 || t == target_len || s == source.length {
-        true -> UnionPrefix { t: t, s: s },
-        false -> {
-            let tv: u64 = target [t];
-            let sv: u64 = source[s];
-            match tv < sv {
-                true -> union_prefix_scan(target, target_len, source, t + 1u64, s, remaining - 1u64),
-                false ->
-                    match tv == sv {
-                        true -> union_prefix_scan(target, target_len, source, t + 1u64, s + 1u64, remaining - 1u64),
-                        false -> UnionPrefix { t: t, s: s }
-                    }
+    transition position < services.length && source_index < source.length {
+        true -> {
+            let service: u64 = source[source_index];
+            let candidate: u64 = advance_to_service(services, position, service);
+            transition candidate < services.length && services[candidate] == service {
+                true -> missing_service_count(services, source, candidate + 1u64, source_index + 1u64, matches + 1u64),
+                _ -> missing_service_count(services, source, candidate, source_index + 1u64, matches)
             }
+        },
+        _ -> {
+            source.length - matches
         }
     }
 }
 
-machine union_merge_tail(
-    target: @[u64],
-    target_len: u64,
+// Fill the tail backwards. Once the output reaches the unread prefix,
+// every remaining source ID is already in place.
+machine merge_service_tail(
+    services: @mutable [u64],
     source: @[u64],
-    t: u64,
-    s: u64,
-    scratch: @mutable [u64],
-    out_pos: u64,
-    remaining: u64
+    target_end: u64,
+    source_end: u64,
+    output_end: u64
 ) -> u64
-    requires t <= target_len && target_len <= target.length && s <= source.length
-    terminates by remaining
+    requires target_end <= output_end && output_end <= services.length && source_end <= source.length
+    terminates by output_end
 {
-    match t == target_len {
-        true -> copy_u64_range(scratch, out_pos, source, s, source.length - s),
-        false ->
-            match s == source.length {
-                true -> copy_u64_range(scratch, out_pos, target, t, target_len - t),
-                false ->
-                    match remaining == 0u64 || out_pos >= scratch.length {
-                        true -> out_pos,
-                        false -> {
-                            let tv: u64 = target [t];
-                            let sv: u64 = source[s];
-                            match tv < sv {
-                                true -> {
-                                    scratch[out_pos] = tv;
-                                    union_merge_tail(target, target_len, source, t + 1u64, s, scratch, out_pos + 1u64, remaining - 1u64)
-                                },
-                                false ->
-                                    match tv == sv {
-                                        true -> {
-                                            scratch[out_pos] = tv;
-                                            union_merge_tail(target, target_len, source, t + 1u64, s + 1u64, scratch, out_pos + 1u64, remaining - 1u64)
-                                        },
-                                        false -> {
-                                            scratch[out_pos] = sv;
-                                            union_merge_tail(target, target_len, source, t, s + 1u64, scratch, out_pos + 1u64, remaining - 1u64)
-                                        }
-                                    }
-                            }
-                        }
-                    }
+    transition output_end > target_end && source_end > 0u64 {
+        true -> {
+            let service: u64 = source[source_end - 1u64];
+            let write: u64 = output_end - 1u64;
+            transition target_end > 0u64 && services[target_end - 1u64] > service {
+                true -> {
+                    services[write] = services[target_end - 1u64];
+                    merge_service_tail(services, source, target_end - 1u64, source_end, write)
+                },
+                _ -> {
+                    let next_end: u64 = match target_end > 0u64 && services[target_end - 1u64] == service {
+                        true -> target_end - 1u64,
+                        false -> target_end
+                    };
+                    services[write] = service;
+                    merge_service_tail(services, source, next_end, source_end - 1u64, write)
+                }
             }
+        },
+        _ -> target_end
     }
 }
 
-// Sorted-set union with subset no-op and in-place tail-append fast path
-// (mirrors union() in body_services.rs).
+// Both inputs are strictly ascending. A short destination is left intact.
 public machine union_sorted_u64(
-    target: @mutable [u64],
+    services: @mutable [u64],
     target_len: u64,
-    source: @[u64],
-    scratch: @mutable [u64]
-) -> UnionResult {
-    match source.length == 0u64 || target_len > target.length || target_len > 1000000000u64 || source.length > 1000000000u64 {
-        true -> UnionResult { new_len: target_len, changed: false },
-        false ->
-            match target_len == 0u64 {
-                true -> {
-                    let copied: u64 = copy_u64_range(target, 0u64, source, 0u64, source.length);
-                    UnionResult { new_len: copied, changed: copied > 0u64 }
-                },
-                false -> {
-                    let prefix_budget: u64 = target_len + source.length;
-                    let prefix: UnionPrefix = union_prefix_scan(@target [..], target_len, source, 0u64, 0u64, prefix_budget);
-                    match prefix.t <= target_len && prefix.s <= source.length {
-                        false -> UnionResult { new_len: target_len, changed: false },
-                        true ->
-                            match prefix.s == source.length {
-                                true -> UnionResult { new_len: target_len, changed: false },
-                                false ->
-                                    match prefix.t == target_len {
-                                        true -> {
-                                            let appended: u64 = copy_u64_range(target, target_len, source, prefix.s, source.length - prefix.s);
-                                            UnionResult { new_len: appended, changed: appended > target_len }
-                                        },
-                                        false -> {
-                                            let copied_prefix: u64 = copy_u64_range(scratch, 0u64, @target [..], 0u64, prefix.t);
-                                            let tail_budget: u64 = (target_len - prefix.t) + (source.length - prefix.s);
-                                            let merged_len: u64 = union_merge_tail(
-                                                @target [..],
-                                                target_len,
-                                                source,
-                                                prefix.t,
-                                                prefix.s,
-                                                scratch,
-                                                copied_prefix,
-                                                tail_budget
-                                            );
-                                            let final_len: u64 = copy_u64_range(target, 0u64, @scratch[..], 0u64, merged_len);
-                                            UnionResult { new_len: final_len, changed: true }
-                                        }
-                                    }
-                            }
-                    }
-                }
+    source: @[u64]
+) -> UnionResult
+    requires target_len <= services.length
+    ensures result.new_len <= services.length
+{
+    let missing: u64 = match target_len == 0u64 || (source.length > 0u64 && services[target_len - 1u64] < source[0u64]) {
+        true -> source.length,
+        false -> missing_service_count(@services[0u64..target_len], source, 0u64, 0u64, 0u64)
+    };
+    match missing <= services.length - target_len {
+        false -> UnionResult { new_len: target_len, changed: false, capacity_error: true },
+        true -> {
+            let new_len: u64 = target_len + missing;
+            _ = merge_service_tail(services, source, target_len, source.length, new_len);
+            UnionResult {
+                new_len: new_len,
+                changed: missing > 0u64,
+                capacity_error: false
             }
+        }
     }
 }
 
