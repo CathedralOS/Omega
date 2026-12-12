@@ -484,6 +484,24 @@ machine test_operation_permissions_flat_tables()
     assert_true(!|op|::answer_table_upsert(@mutable table[..], @mutable count, k_missing, |op|::JUDGMENT_FOUND));
     assert_true(count == 3u64);
 
+    // Tail overwrite, head insert, and 2-element gap insert fast paths on FlatMap.
+    assert_true(|op|::answer_table_upsert(@mutable table[..], @mutable count, k3, |op|::JUDGMENT_FOUND));
+    assert_true(|op|::answer_table_get(@table[..], count, k3) == |op|::JUDGMENT_FOUND);
+    mutable gap_table: [|op|::AnswerEntry; 3] = [
+        |op|::AnswerEntry { key: k1, state: 0u8 },
+        |op|::AnswerEntry { key: k1, state: 0u8 },
+        |op|::AnswerEntry { key: k1, state: 0u8 }
+    ];
+    mutable gap_count: u64 = 0u64;
+    assert_true(|op|::answer_table_upsert(@mutable gap_table[..], @mutable gap_count, k3, |op|::JUDGMENT_NOT_FOUND));
+    assert_true(|op|::answer_table_upsert(@mutable gap_table[..], @mutable gap_count, k1, |op|::JUDGMENT_FOUND));
+    assert_true(|op|::answer_table_get(@gap_table[..], gap_count, k2) == |op|::JUDGMENT_ABSENT);
+    assert_true(|op|::answer_table_upsert(@mutable gap_table[..], @mutable gap_count, k2, |op|::JUDGMENT_DENIED));
+    assert_true(gap_count == 3u64);
+    assert_true(|op|::answer_table_get(@gap_table[..], gap_count, k1) == |op|::JUDGMENT_FOUND);
+    assert_true(|op|::answer_table_get(@gap_table[..], gap_count, k2) == |op|::JUDGMENT_DENIED);
+    assert_true(|op|::answer_table_get(@gap_table[..], gap_count, k3) == |op|::JUDGMENT_NOT_FOUND);
+
     // Exposed-position DFS worklist with a cycle (1,0) -> (2,0) -> (1,0) and isolated (3,0).
     let p10: |op|::FlowPosition = |op|::FlowPosition { block_id: 1u64, op_index: 0u64 };
     let p20: |op|::FlowPosition = |op|::FlowPosition { block_id: 2u64, op_index: 0u64 };

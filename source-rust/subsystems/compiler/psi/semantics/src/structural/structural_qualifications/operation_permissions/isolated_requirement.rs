@@ -126,9 +126,8 @@ impl<'a> PrivateInputs<'a> {
         let Some(&ty) = self.graph.place_types.get(&root) else {
             return false;
         };
-        let start = self.governed.partition_point(|(place, _)| *place < root);
-        let end = start + self.governed[start..].partition_point(|(place, _)| *place <= root);
-        let protected = &self.governed[start..end];
+        let range = super::equal_range_bounds_by_key(&self.governed, &root, |(place, _)| *place);
+        let protected = &self.governed[range];
         if protected.is_empty() {
             // Reaching this cut without exposing a private input is what
             // makes other roots independent, even when they contain loans.
@@ -173,7 +172,9 @@ fn abstract_call(
         parameter,
         requirement: call.callee,
     };
-    bindings.binary_search(&origin).ok()?;
+    if !super::sorted_contains(bindings, &origin) {
+        return None;
+    }
     if invocation.owner != owner
         || call.required_contract.is_some()
         || !requirement.blocks.is_empty()
@@ -242,10 +243,8 @@ pub(super) fn sites(
     if !graph.private_storage.typed_memory {
         return None;
     }
-    let owner_start = bindings.partition_point(|row| row.owner < machine.id);
-    let owner_end =
-        owner_start + bindings[owner_start..].partition_point(|row| row.owner <= machine.id);
-    let owner_bindings = &bindings[owner_start..owner_end];
+    let owner_range = super::equal_range_bounds_by_key(bindings, &machine.id, |row| row.owner);
+    let owner_bindings = &bindings[owner_range];
     if owner_bindings.is_empty() {
         return None;
     }
@@ -323,16 +322,7 @@ pub(super) fn sites(
     }
     let mut exposed: Vec<DescriptorPosition> = Vec::new();
     while let Some(position) = pending.pop() {
-        let inserted = if exposed.last().is_some_and(|&last| last < position) {
-            exposed.push(position);
-            true
-        } else if let Err(index) = exposed.binary_search(&position) {
-            exposed.insert(index, position);
-            true
-        } else {
-            false
-        };
-        if inserted {
+        if super::insert_sorted_unique(&mut exposed, position) {
             pending.extend(
                 graph
                     .flow
@@ -343,8 +333,8 @@ pub(super) fn sites(
             );
         }
     }
-    candidates.retain(|(position, _)| exposed.binary_search(position).is_err());
-    if candidates.len() > 1 {
+    candidates.retain(|(position, _)| !super::sorted_contains(&exposed, position));
+    if candidates.len() > 1 && !candidates.is_sorted() {
         candidates.sort_unstable();
     }
     (!candidates.is_empty()).then_some(candidates)

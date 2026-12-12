@@ -29,28 +29,209 @@ impl<K, V> Default for FlatMap<K, V> {
 
 impl<K: Ord, V> FlatMap<K, V> {
     fn get(&self, key: &K) -> Option<&V> {
-        self.entries
+        let (first_key, first_value) = self.entries.first()?;
+        match key.cmp(first_key) {
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Equal => return Some(first_value),
+            std::cmp::Ordering::Greater => {}
+        }
+        let last_index = self.entries.len() - 1;
+        let (last_key, last_value) = &self.entries[last_index];
+        match key.cmp(last_key) {
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Equal => return Some(last_value),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        self.entries[1..last_index]
             .binary_search_by(|(candidate, _)| candidate.cmp(key))
             .ok()
-            .map(|index| &self.entries[index].1)
+            .map(|index| &self.entries[1 + index].1)
     }
 
     fn insert(&mut self, key: K, value: V) {
-        if self.entries.last().is_some_and(|(last, _)| *last < key) {
+        let Some((last_key, last_value)) = self.entries.last_mut() else {
             self.entries.push((key, value));
             return;
+        };
+        match (*last_key).cmp(&key) {
+            std::cmp::Ordering::Less => {
+                self.entries.push((key, value));
+                return;
+            }
+            std::cmp::Ordering::Equal => {
+                *last_value = value;
+                return;
+            }
+            std::cmp::Ordering::Greater => {}
         }
-        match self
-            .entries
-            .binary_search_by(|(candidate, _)| candidate.cmp(&key))
-        {
-            Ok(index) => self.entries[index].1 = value,
-            Err(index) => self.entries.insert(index, (key, value)),
+        match key.cmp(&self.entries[0].0) {
+            std::cmp::Ordering::Less => {
+                self.entries.insert(0, (key, value));
+                return;
+            }
+            std::cmp::Ordering::Equal => {
+                self.entries[0].1 = value;
+                return;
+            }
+            std::cmp::Ordering::Greater => {}
+        }
+        let last_index = self.entries.len() - 1;
+        if last_index <= 1 {
+            self.entries.insert(1, (key, value));
+            return;
+        }
+        match self.entries[1..last_index].binary_search_by(|(candidate, _)| candidate.cmp(&key)) {
+            Ok(index) => self.entries[1 + index].1 = value,
+            Err(index) => self.entries.insert(1 + index, (key, value)),
         }
     }
 
     fn clear(&mut self) {
         self.entries.clear();
+    }
+}
+
+pub(super) fn sorted_contains<T: Ord>(sorted: &[T], target: &T) -> bool {
+    let Some(first) = sorted.first() else {
+        return false;
+    };
+    match target.cmp(first) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    match target.cmp(&sorted[last_index]) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    sorted[1..last_index].binary_search(target).is_ok()
+}
+
+pub(super) fn sorted_index_by_u64_id<T>(
+    sorted: &[T],
+    target: u64,
+    key: impl Fn(&T) -> u64,
+) -> Option<usize> {
+    let first = key(sorted.first()?);
+    if target <= first {
+        return (target == first).then_some(0);
+    }
+    let last_index = sorted.len() - 1;
+    let last = key(&sorted[last_index]);
+    if target >= last {
+        return (target == last).then_some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    if let Some(slot) = target
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(slot)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(slot);
+    }
+    if let Some(offset) = target
+        .checked_sub(first)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(offset)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(offset);
+    }
+    sorted[1..last_index]
+        .binary_search_by_key(&target, key)
+        .ok()
+        .map(|slot| 1 + slot)
+}
+
+pub(super) fn equal_range_bounds_by_key<T, K: Ord>(
+    rows: &[T],
+    target: &K,
+    key: impl Fn(&T) -> K,
+) -> std::ops::Range<usize> {
+    let Some(first) = rows.first() else {
+        return 0..0;
+    };
+    let first_key = key(first);
+    if *target < first_key {
+        return 0..0;
+    }
+    let last_index = rows.len() - 1;
+    let last_key = key(&rows[last_index]);
+    if *target > last_key {
+        return rows.len()..rows.len();
+    }
+    if *target == first_key {
+        if *target == last_key {
+            return 0..rows.len();
+        }
+        if key(&rows[1]) != *target {
+            return 0..1;
+        }
+        let end = 2 + rows[2..last_index].partition_point(|row| key(row) == *target);
+        return 0..end;
+    }
+    if last_index <= 1 {
+        return if *target == last_key { 1..2 } else { 1..1 };
+    }
+    let start = 1 + rows[1..last_index].partition_point(|row| key(row) < *target);
+    if *target == last_key {
+        return start..rows.len();
+    }
+    if key(&rows[start]) != *target {
+        return start..start;
+    }
+    if key(&rows[start + 1]) != *target {
+        return start..(start + 1);
+    }
+    let end = start + 2 + rows[start + 2..last_index].partition_point(|row| key(row) == *target);
+    start..end
+}
+
+pub(super) fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
+    let Some(last) = sorted.last() else {
+        sorted.push(value);
+        return true;
+    };
+    match last.cmp(&value) {
+        std::cmp::Ordering::Less => {
+            sorted.push(value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    match value.cmp(&sorted[0]) {
+        std::cmp::Ordering::Less => {
+            sorted.insert(0, value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index <= 1 {
+        sorted.insert(1, value);
+        return true;
+    }
+    match sorted[1..last_index].binary_search(&value) {
+        Ok(_) => false,
+        Err(pos) => {
+            sorted.insert(1 + pos, value);
+            true
+        }
     }
 }
 
@@ -194,24 +375,24 @@ fn failure(machine: MachineId, detail: &'static str) -> StructuralQualificationE
 }
 impl<'a> PermissionsContext<'a> {
     fn declaration(&self, identity: MachineId) -> Judged<usize> {
-        self.declarations
-            .binary_search_by_key(&identity, |(body, _)| body.id)
-            .map_err(|_| {
-                failure(
-                    identity,
-                    "the compiler cannot find the function performing this access",
-                )
-            })
+        sorted_index_by_u64_id(&self.declarations, identity.get(), |(body, _)| {
+            body.id.get()
+        })
+        .ok_or_else(|| {
+            failure(
+                identity,
+                "the compiler cannot find the function performing this access",
+            )
+        })
     }
     fn machine(&self, identity: MachineId) -> Judged<&'a TerminalMachine> {
         Ok(self.declarations[self.declaration(identity)?].0)
     }
     fn block(&self, identity: MachineId, block: BlockId) -> Judged<&'a terminal_psi::Block> {
         let blocks = &self.declarations[self.declaration(identity)?].1;
-        blocks
-            .binary_search_by_key(&block, |row| row.id)
+        sorted_index_by_u64_id(blocks, block.get(), |row| row.id.get())
             .map(|index| blocks[index])
-            .map_err(|_| failure(identity, "memory access has no original block"))
+            .ok_or_else(|| failure(identity, "memory access has no original block"))
     }
     fn original_call(
         &self,
@@ -236,10 +417,9 @@ impl<'a> PermissionsContext<'a> {
             "memory access call has no supported original invocation"))
     }
     fn descriptor(&self, identity: MachineId) -> Judged<&'a DescriptorMachine> {
-        self.by_id
-            .binary_search_by_key(&identity, |row| row.id)
+        sorted_index_by_u64_id(&self.by_id, identity.get(), |row| row.id.get())
             .map(|index| self.by_id[index])
-            .map_err(|_| {
+            .ok_or_else(|| {
                 failure(
                     identity,
                     "the compiler cannot trace this value through its storage history",
@@ -276,11 +456,10 @@ impl<'a> Permissions<'_, 'a> {
         // only a positively proved, untouched empty producer. A moved-out
         // hole or an unknown write cannot recreate that initial state.
         let descriptor = self.descriptor(machine)?;
-        let producer = descriptor
-            .places
-            .binary_search_by_key(&query.root, |place| place.place)
-            .ok()
-            .and_then(|index| descriptor.places[index].producer);
+        let producer = sorted_index_by_u64_id(&descriptor.places, query.root.get(), |place| {
+            place.place.get()
+        })
+        .and_then(|index| descriptor.places[index].producer);
         if let Some(producer) = producer {
             let empty = self
                 .block(machine, producer.0)?
@@ -668,10 +847,7 @@ impl<'a> Permissions<'_, 'a> {
         ) {
             return Ok(SubjectCallers::default());
         }
-        let range = self.incoming.partition_point(|row| row.0 < subject.machine)
-            ..self
-                .incoming
-                .partition_point(|row| row.0 <= subject.machine);
+        let range = equal_range_bounds_by_key(&self.incoming, &subject.machine, |row| row.0);
         if range.is_empty()
             && let Some(boundary) = self.uncalled_routed_boundary(subject)?
         {
@@ -778,10 +954,8 @@ impl<'a> Permissions<'_, 'a> {
                 subject.source,
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })
             )
-            || self
-                .incoming
-                .binary_search_by_key(&subject.machine, |row| row.0)
-                .is_ok()
+            || sorted_index_by_u64_id(&self.incoming, subject.machine.get(), |row| row.0.get())
+                .is_some()
             || self
                 .module
                 .interfaces
@@ -815,10 +989,8 @@ impl<'a> Permissions<'_, 'a> {
     }
     fn is_entry(&self, subject: &Subject) -> Judged<bool> {
         if self.module.entry.is_none()
-            && self
-                .private_helpers
-                .binary_search(&subject.machine)
-                .is_err()
+            && sorted_index_by_u64_id(&self.private_helpers, subject.machine.get(), |id| id.get())
+                .is_none()
         {
             return Ok(self.uncalled_routed_boundary(subject)?.is_none());
         }
@@ -2186,10 +2358,8 @@ impl<'a> Permissions<'_, 'a> {
                 } else {
                     // A helper inherits its callers' access rules. Its local proof
                     // can only account for this standalone generic declaration.
-                    if self
-                        .incoming
-                        .binary_search_by_key(&identity, |row| row.0)
-                        .is_ok()
+                    if sorted_index_by_u64_id(&self.incoming, identity.get(), |row| row.0.get())
+                        .is_some()
                     {
                         return Err(unresolved());
                     }
@@ -2484,9 +2654,10 @@ fn validate_collecting(
         if governed
             || (!governed_public_inputs.is_empty()
                 && machine.module_invocations().any(|call| {
-                    call.inputs
-                        .required_contract
-                        .is_some_and(|id| governed_public_inputs.binary_search(&id).is_ok())
+                    call.inputs.required_contract.is_some_and(|id| {
+                        sorted_index_by_u64_id(&governed_public_inputs, id.get(), |row| row.get())
+                            .is_some()
+                    })
                 }))
         {
             roots.push(machine.id);
@@ -2522,7 +2693,7 @@ fn validate_collecting(
             body.operations()
                 .any(|operation| {
                     matches!(&operation.kind, OperationKind::BoundaryCall { boundary, .. }
-                        if activation_boundaries.binary_search(boundary).is_ok())
+                        if sorted_index_by_u64_id(&activation_boundaries, boundary.get(), |id| id.get()).is_some())
                 })
                 .then_some(body.id)
         }));
@@ -2544,13 +2715,13 @@ fn validate_collecting(
         roots.extend(module.machines.iter().filter_map(|machine| {
             (machine.operations().any(|operation| matches!(&operation.kind,
                 OperationKind::BoundaryCall { boundary, .. } if boundary_accesses::routed_bodies(&routed_providers, *boundary).is_some()))
-                || machine.module_invocations().any(|call| bodies.binary_search(&call.inputs.callee).is_ok()))
+                || machine.module_invocations().any(|call| sorted_index_by_u64_id(&bodies, call.inputs.callee.get(), |id| id.get()).is_some()))
                 .then_some(machine.id)
         }));
     }
     let live = closed_callers(rows, !routed_providers.is_empty(), source_witnesses);
     if let Some(live) = &live {
-        roots.retain(|id| live.binary_search(id).is_ok());
+        roots.retain(|id| sorted_index_by_u64_id(live, id.get(), |row| row.get()).is_some());
     }
     let analyses = rows
         .analyses()
@@ -2577,7 +2748,7 @@ fn validate_collecting(
     let mut declarations = module
         .machines
         .iter()
-        .filter(|body| by_id.binary_search_by_key(&body.id, |row| row.id).is_ok())
+        .filter(|body| sorted_index_by_u64_id(&by_id, body.id.get(), |row| row.id.get()).is_some())
         .map(|body| {
             let mut blocks = body.blocks.iter().collect::<Vec<_>>();
             if !blocks.is_sorted_by_key(|block| block.id) {
@@ -2623,7 +2794,9 @@ fn validate_collecting(
         }
         separately_callable.sort_unstable();
         separately_callable.dedup();
-        private_helpers.retain(|id| separately_callable.binary_search(id).is_err());
+        private_helpers.retain(|id| {
+            sorted_index_by_u64_id(&separately_callable, id.get(), |row| row.get()).is_none()
+        });
         private_helpers.sort_unstable();
         private_helpers.dedup();
     }
@@ -2745,7 +2918,8 @@ fn validate_collecting(
     }
     if let Some(live) = &live {
         ctx.incoming.retain(|(callee, caller, ..)| {
-            live.binary_search(callee).is_err() || live.binary_search(caller).is_ok()
+            sorted_index_by_u64_id(live, callee.get(), |row| row.get()).is_none()
+                || sorted_index_by_u64_id(live, caller.get(), |row| row.get()).is_some()
         });
     } else if !ctx.private_helpers.is_empty() {
         // A private helper folded into an enclosing SCC can leave an uncalled
@@ -2776,8 +2950,10 @@ fn validate_collecting(
         let mut reachable_machines = vec![false; machine_ids.len()];
         let mut worklist: Vec<MachineId> = Vec::new();
         for machine in &module.machines {
-            if ctx.private_helpers.binary_search(&machine.id).is_err()
-                && let Ok(machine_index) = machine_ids.binary_search(&machine.id)
+            if sorted_index_by_u64_id(&ctx.private_helpers, machine.id.get(), |row| row.get())
+                .is_none()
+                && let Some(machine_index) =
+                    sorted_index_by_u64_id(&machine_ids, machine.id.get(), |row| row.get())
                 && !reachable_machines[machine_index]
             {
                 reachable_machines[machine_index] = true;
@@ -2785,12 +2961,10 @@ fn validate_collecting(
             }
         }
         while let Some(caller) = worklist.pop() {
-            let start = edges.partition_point(|&(from, _)| from < caller);
-            for &(_, callee) in edges[start..]
-                .iter()
-                .take_while(|&&(from, _)| from == caller)
-            {
-                if let Ok(callee_index) = machine_ids.binary_search(&callee)
+            let range = equal_range_bounds_by_key(&edges, &caller, |&(from, _)| from);
+            for &(_, callee) in &edges[range] {
+                if let Some(callee_index) =
+                    sorted_index_by_u64_id(&machine_ids, callee.get(), |row| row.get())
                     && !reachable_machines[callee_index]
                 {
                     reachable_machines[callee_index] = true;
@@ -2799,16 +2973,14 @@ fn validate_collecting(
             }
         }
         ctx.incoming.retain(|(_, caller, ..)| {
-            ctx.private_helpers.binary_search(caller).is_err()
-                || machine_ids
-                    .binary_search(caller)
-                    .is_ok_and(|machine_index| reachable_machines[machine_index])
+            sorted_index_by_u64_id(&ctx.private_helpers, caller.get(), |row| row.get()).is_none()
+                || sorted_index_by_u64_id(&machine_ids, caller.get(), |row| row.get())
+                    .is_some_and(|machine_index| reachable_machines[machine_index])
         });
         roots.retain(|id| {
-            ctx.private_helpers.binary_search(id).is_err()
-                || machine_ids
-                    .binary_search(id)
-                    .is_ok_and(|machine_index| reachable_machines[machine_index])
+            sorted_index_by_u64_id(&ctx.private_helpers, id.get(), |row| row.get()).is_none()
+                || sorted_index_by_u64_id(&machine_ids, id.get(), |row| row.get())
+                    .is_some_and(|machine_index| reachable_machines[machine_index])
         });
     }
     if !ctx
@@ -2861,9 +3033,8 @@ fn validate_collecting(
                 }
             }
             Err(error) => {
-                match checked_missing.binary_search(&identity) {
-                    Ok(_) => continue,
-                    Err(insert_position) => checked_missing.insert(insert_position, identity),
+                if !insert_sorted_unique(&mut checked_missing, identity) {
+                    continue;
                 }
                 work.push(Err(error));
                 continue;
