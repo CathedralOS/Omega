@@ -1,0 +1,249 @@
+// 1:1 port of Stage 03 `expressions/equality_preparation.rs` cohort owner fusion,
+// hoisted variant literal-case prefiltering, and direct zero-alloc left-associative
+// AND/OR expression folding.
+
+public const COHORT_SITE_SKIP_BUILTIN: u8 = 0u8;
+public const COHORT_SITE_PROCEED: u8 = 1u8;
+public const COHORT_SITE_ERR_INVALID_IDENTITY: u8 = 2u8;
+public const COHORT_SITE_ERR_CONFLICTING_OPERANDS: u8 = 3u8;
+public const COHORT_SITE_ERR_CONFLICTING_SYNTHESIS: u8 = 4u8;
+
+public data OwnerSiteObservation [copy] {
+    has_left: bool;
+    left_identity: u64;
+    left_is_plain_builtin: bool;
+    has_right: bool;
+    right_identity: u64;
+    right_is_plain_builtin: bool;
+    has_own_synthesis: bool;
+    own_synthesis_identity: u64;
+}
+
+public data CohortSiteCheck [copy] {
+    status: u8;
+    has_both_operands: bool;
+    left_identity: u64;
+    right_identity: u64;
+    has_own_synthesis: bool;
+    own_synthesis_identity: u64;
+}
+
+public data VariantCompareRow [copy] {
+    variant_symbol: u32;
+    non_erased_payload_count: u32;
+}
+
+public data StructuralFoldSummary [copy] {
+    live_variants: u32;
+    and_nodes: u32;
+    or_nodes: u32;
+    empty_fallback_bool: bool;
+    emitted_any: bool;
+}
+
+machine check_rest_owners(
+    observations: @[OwnerSiteObservation],
+    cursor: u64,
+    prev_has_left: bool,
+    prev_left_id: u64,
+    prev_has_right: bool,
+    prev_right_id: u64,
+    prev_has_own: bool,
+    prev_own_id: u64
+) -> CohortSiteCheck
+    requires observations.length <= 4096u64
+    requires cursor <= observations.length
+    terminates by observations.length - cursor
+{
+    transition cursor == observations.length {
+        true ->
+            CohortSiteCheck {
+                status: COHORT_SITE_PROCEED,
+                has_both_operands: prev_has_left && prev_has_right,
+                left_identity: prev_left_id,
+                right_identity: prev_right_id,
+                has_own_synthesis: prev_has_own,
+                own_synthesis_identity: prev_own_id
+            },
+        false -> {
+            let obs: OwnerSiteObservation = observations[cursor];
+            let invalid_id: bool = (obs.has_left && obs.left_identity == 0u64) || (obs.has_right && obs.right_identity == 0u64);
+            transition invalid_id {
+                true ->
+                    CohortSiteCheck {
+                        status: COHORT_SITE_ERR_INVALID_IDENTITY,
+                        has_both_operands: false,
+                        left_identity: 0u64,
+                        right_identity: 0u64,
+                        has_own_synthesis: false,
+                        own_synthesis_identity: 0u64
+                    },
+                false -> {
+                    let operand_conflict: bool = obs.has_left != prev_has_left || obs.has_right != prev_has_right || (obs.has_left && obs.left_identity != prev_left_id)
+                        || (obs.has_right && obs.right_identity != prev_right_id);
+                    transition operand_conflict {
+                        true ->
+                            CohortSiteCheck {
+                                status: COHORT_SITE_ERR_CONFLICTING_OPERANDS,
+                                has_both_operands: false,
+                                left_identity: 0u64,
+                                right_identity: 0u64,
+                                has_own_synthesis: false,
+                                own_synthesis_identity: 0u64
+                            },
+                        false -> {
+                            let synth_conflict: bool = obs.has_own_synthesis != prev_has_own || (obs.has_own_synthesis && obs.own_synthesis_identity != prev_own_id);
+                            transition synth_conflict {
+                                true ->
+                                    CohortSiteCheck {
+                                        status: COHORT_SITE_ERR_CONFLICTING_SYNTHESIS,
+                                        has_both_operands: false,
+                                        left_identity: 0u64,
+                                        right_identity: 0u64,
+                                        has_own_synthesis: false,
+                                        own_synthesis_identity: 0u64
+                                    },
+                                false ->
+                                    check_rest_owners(
+                                        observations,
+                                        cursor + 1u64,
+                                        prev_has_left,
+                                        prev_left_id,
+                                        prev_has_right,
+                                        prev_right_id,
+                                        prev_has_own,
+                                        prev_own_id
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_in_cohort` fused single-owner fast path and multi-owner
+// operand/synthesis consistency validation without re-querying owner 0.
+public machine evaluate_cohort_equality_owners(
+    observations: @[OwnerSiteObservation]
+) -> CohortSiteCheck
+    requires observations.length <= 4096u64
+{
+    transition observations.length == 0u64 {
+        true ->
+            CohortSiteCheck {
+                status: COHORT_SITE_SKIP_BUILTIN,
+                has_both_operands: false,
+                left_identity: 0u64,
+                right_identity: 0u64,
+                has_own_synthesis: false,
+                own_synthesis_identity: 0u64
+            },
+        false -> {
+            let first: OwnerSiteObservation = observations[0u64];
+            let single_plain_builtin: bool = observations.length == 1u64 && !first.has_own_synthesis && (!first.has_left || first.left_is_plain_builtin)
+                && (!first.has_right || first.right_is_plain_builtin);
+            transition single_plain_builtin {
+                true ->
+                    CohortSiteCheck {
+                        status: COHORT_SITE_SKIP_BUILTIN,
+                        has_both_operands: first.has_left && first.has_right,
+                        left_identity: first.left_identity,
+                        right_identity: first.right_identity,
+                        has_own_synthesis: false,
+                        own_synthesis_identity: 0u64
+                    },
+                false -> {
+                    let invalid_first: bool = (first.has_left && first.left_identity == 0u64) || (first.has_right && first.right_identity == 0u64);
+                    transition invalid_first {
+                        true ->
+                            CohortSiteCheck {
+                                status: COHORT_SITE_ERR_INVALID_IDENTITY,
+                                has_both_operands: false,
+                                left_identity: 0u64,
+                                right_identity: 0u64,
+                                has_own_synthesis: false,
+                                own_synthesis_identity: 0u64
+                            },
+                        false ->
+                            check_rest_owners(
+                                observations,
+                                1u64,
+                                first.has_left,
+                                first.left_identity,
+                                first.has_right,
+                                first.right_identity,
+                                first.has_own_synthesis,
+                                first.own_synthesis_identity
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fold_variants_loop(
+    variants: @[VariantCompareRow],
+    left_literal_case: u32,
+    right_literal_case: u32,
+    cursor: u64,
+    live_variants: u64,
+    and_nodes: u64,
+    or_nodes: u64
+) -> StructuralFoldSummary
+    requires variants.length <= 4096u64
+    requires cursor <= variants.length
+    requires live_variants <= cursor
+    requires and_nodes <= cursor * 65536u64
+    requires or_nodes <= cursor
+    terminates by variants.length - cursor
+{
+    transition cursor == variants.length {
+        true ->
+            StructuralFoldSummary {
+                live_variants: live_variants as u32,
+                and_nodes: and_nodes as u32,
+                or_nodes: or_nodes as u32,
+                empty_fallback_bool: false,
+                emitted_any: live_variants > 0u64
+            },
+        false -> {
+            let v: VariantCompareRow = variants[cursor];
+            let skip_left: bool = left_literal_case != 0u32 && left_literal_case != v.variant_symbol;
+            let skip_right: bool = right_literal_case != 0u32 && right_literal_case != v.variant_symbol;
+            transition skip_left || skip_right {
+                true -> fold_variants_loop(variants, left_literal_case, right_literal_case, cursor + 1u64, live_variants, and_nodes, or_nodes),
+                false -> {
+                    // Direct left-associative fold for this variant:
+                    // `left_tag && right_tag && payload_0 && ... && payload_{k-1}`
+                    // uses `1 + k` AND nodes (capped safely by payload_count <= 4096).
+                    let payload_k: u64 = match v.non_erased_payload_count <= 4096u32 {
+                        true -> v.non_erased_payload_count as u64,
+                        false -> 4096u64
+                    };
+                    let variant_ands: u64 = 1u64 + payload_k;
+                    let next_or: u64 = match live_variants > 0u64 {
+                        true -> or_nodes + 1u64,
+                        false -> or_nodes
+                    };
+                    fold_variants_loop(variants, left_literal_case, right_literal_case, cursor + 1u64, live_variants + 1u64, and_nodes + variant_ands, next_or)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Preparation::compare` hoisted `literal_case` prefiltering and direct
+// zero-alloc left-associative folding across variant alternatives and payloads.
+// `left_literal_case == 0` / `right_literal_case == 0` means dynamic (non-literal) operand.
+public machine fold_structural_variants(
+    variants: @[VariantCompareRow],
+    left_literal_case: u32,
+    right_literal_case: u32
+) -> StructuralFoldSummary
+    requires variants.length <= 4096u64
+{
+    fold_variants_loop(variants, left_literal_case, right_literal_case, 0u64, 0u64, 0u64, 0u64)
+}
