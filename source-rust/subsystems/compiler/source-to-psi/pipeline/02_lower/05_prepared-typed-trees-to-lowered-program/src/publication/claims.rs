@@ -43,36 +43,86 @@ fn lookup_ordinal(index: &[(MachineId, usize)], machine: MachineId) -> Option<us
         .map(|pos| index[pos].1)
 }
 
-#[allow(clippy::too_many_arguments)]
+// The sorted type table doubles as the pending stack. Links are one-based
+// positions in this table. Zero is the empty stack and the unused stamp.
+struct CleanupSlot<'module> {
+    declaration: &'module terminal_psi::StructuralTypeDeclaration,
+    stamp: usize,
+    previous: usize,
+}
+
+fn cleanup_slots(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+) -> Option<Box<[CleanupSlot<'_>]>> {
+    if !declarations
+        .iter()
+        .any(|declaration| declaration.nominal_cleanup.is_some())
+    {
+        return Some(Box::default());
+    }
+    let mut slots: Box<[_]> = declarations
+        .iter()
+        .map(|declaration| CleanupSlot {
+            declaration,
+            stamp: 0,
+            previous: 0,
+        })
+        .collect();
+    if !slots
+        .windows(2)
+        .all(|pair| pair[0].declaration.id < pair[1].declaration.id)
+    {
+        slots.sort_unstable_by_key(|slot| slot.declaration.id);
+        if slots
+            .windows(2)
+            .any(|pair| pair[0].declaration.id == pair[1].declaration.id)
+        {
+            return None;
+        }
+    }
+    Some(slots)
+}
+
+fn schedule_cleanup_type(
+    slots: &mut [CleanupSlot<'_>],
+    type_id: StructuralTypeId,
+    stamp: usize,
+    pending: &mut usize,
+) -> bool {
+    let index = if let Ok(index) = usize::try_from(type_id.get() - 1)
+        && slots
+            .get(index)
+            .is_some_and(|slot| slot.declaration.id == type_id)
+    {
+        index
+    } else if let Ok(index) = slots.binary_search_by_key(&type_id, |slot| slot.declaration.id) {
+        index
+    } else {
+        return false;
+    };
+    let slot = &mut slots[index];
+    if slot.stamp != stamp {
+        slot.stamp = stamp;
+        slot.previous = *pending;
+        *pending = index + 1;
+    }
+    true
+}
+
 fn collect_type_cleanup_machines(
-    module: &TerminalModule,
+    slots: &mut [CleanupSlot<'_>],
     ordinals: &[(MachineId, usize)],
-    type_index: &[(StructuralTypeId, usize)],
     root_type: StructuralTypeId,
-    visited_types: &mut [u32],
-    type_stamp: u32,
-    stack: &mut Vec<StructuralTypeId>,
+    stamp: usize,
     targets: &mut Vec<usize>,
 ) -> bool {
-    stack.clear();
-    stack.push(root_type);
-    while let Some(ty) = stack.pop() {
-        let slot = if let Ok(guess) = usize::try_from(ty.get() - 1)
-            && let Some(&(id, slot)) = type_index.get(guess)
-            && id == ty
-        {
-            slot
-        } else {
-            let Ok(pos) = type_index.binary_search_by_key(&ty, |(id, _)| *id) else {
-                return false;
-            };
-            type_index[pos].1
-        };
-        if visited_types[slot] == type_stamp {
-            continue;
-        }
-        visited_types[slot] = type_stamp;
-        let declaration = &module.types.structural_types[slot];
+    let mut pending = 0;
+    if !schedule_cleanup_type(slots, root_type, stamp, &mut pending) {
+        return false;
+    }
+    while let Some(index) = pending.checked_sub(1) {
+        let declaration = slots[index].declaration;
+        pending = slots[index].previous;
         if let Some(selection) = &declaration.nominal_cleanup {
             let Some(target) = lookup_ordinal(ordinals, selection.cleanup_machine) else {
                 return false;
@@ -82,12 +132,15 @@ fn collect_type_cleanup_machines(
         for (_, field) in declaration.shape.fields_with_case() {
             if !field.relevance.is_erased()
                 && let StructuralFieldType::Structural(child) = field.field_type
+                && !schedule_cleanup_type(slots, child, stamp, &mut pending)
             {
-                stack.push(child);
+                return false;
             }
         }
-        if let StructuralTypeShape::FixedArray { element, .. } = declaration.shape {
-            stack.push(element);
+        if let StructuralTypeShape::FixedArray { element, .. } = declaration.shape
+            && !schedule_cleanup_type(slots, element, stamp, &mut pending)
+        {
+            return false;
         }
     }
     true
@@ -95,55 +148,16 @@ fn collect_type_cleanup_machines(
 
 /// Build the static transitive callee/cleanup closure that
 /// `MachineAffine::plan_claims` can read from `module` for each machine.
-/// Returns `None` for a machine only when it (or a transitive callee) invokes
-/// an unresolved/dynamic callable or names a target outside `module.machines`.
+/// An incomplete row falls back to reading the whole module. This includes
+/// unresolved calls and missing or ambiguous cleanup dependencies.
 fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>> {
     let count = module.machines.len();
     let Some(ordinals) = machine_ordinal_index(module) else {
         return vec![None; count];
     };
-    let has_nominal_cleanup = module
-        .types
-        .structural_types
-        .iter()
-        .any(|ty| ty.nominal_cleanup.is_some());
-    let (type_index, type_index_valid) = if has_nominal_cleanup {
-        let mut index: Vec<(StructuralTypeId, usize)> =
-            Vec::with_capacity(module.types.structural_types.len());
-        let mut strictly_sorted = true;
-        let mut prev: Option<StructuralTypeId> = None;
-        for (slot, ty) in module.types.structural_types.iter().enumerate() {
-            if let Some(last) = prev
-                && ty.id <= last
-            {
-                strictly_sorted = false;
-            }
-            prev = Some(ty.id);
-            index.push((ty.id, slot));
-        }
-        let valid = if strictly_sorted {
-            true
-        } else {
-            index.sort_unstable_by_key(|(id, _)| *id);
-            !index.windows(2).any(|pair| pair[0].0 == pair[1].0)
-        };
-        if valid {
-            (index, true)
-        } else {
-            (Vec::new(), false)
-        }
-    } else {
-        (Vec::new(), true)
-    };
-    let mut visited_types = if has_nominal_cleanup && type_index_valid {
-        vec![0u32; module.types.structural_types.len()]
-    } else {
-        Vec::new()
-    };
-    let mut type_stamp = 0u32;
-    let mut type_stack = Vec::new();
+    let mut cleanup_types = cleanup_slots(&module.types.structural_types);
     let mut direct: Vec<Option<Vec<usize>>> = Vec::with_capacity(count);
-    for machine in &module.machines {
+    for (machine_index, machine) in module.machines.iter().enumerate() {
         let mut callees = Vec::new();
         let mut complete = true;
         'blocks: for block in &machine.blocks {
@@ -179,35 +193,22 @@ fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>
                 }
             }
         }
-        if complete && has_nominal_cleanup && !machine.structural_places.is_empty() {
-            if !type_index_valid {
-                complete = false;
-            } else {
-                type_stamp = type_stamp.wrapping_add(1);
-                if type_stamp == 0 {
-                    visited_types.fill(0);
-                    type_stamp = 1;
-                }
-                for place in &machine.structural_places {
-                    let Some(root_type) = machine.structural_place_type(place.id) else {
-                        complete = false;
-                        break;
-                    };
-                    if !collect_type_cleanup_machines(
-                        module,
-                        &ordinals,
-                        &type_index,
-                        root_type,
-                        &mut visited_types,
-                        type_stamp,
-                        &mut type_stack,
-                        &mut callees,
-                    ) {
-                        complete = false;
-                        break;
-                    }
-                }
-            }
+        if complete && !machine.structural_places.is_empty() {
+            complete = match cleanup_types.as_deref_mut() {
+                None => false,
+                Some([]) => true,
+                Some(slots) => machine.structural_places.iter().all(|place| {
+                    machine.structural_place_type(place.id).is_some_and(|root| {
+                        collect_type_cleanup_machines(
+                            slots,
+                            &ordinals,
+                            root,
+                            machine_index + 1,
+                            &mut callees,
+                        )
+                    })
+                }),
+            };
         }
         if complete {
             if callees.len() > 1 {
@@ -794,7 +795,11 @@ mod tests {
     use super::*;
     use arena::NumericId;
     use semantic_vocabulary::{BlockId, CallableContractId, EdgeId, OperationId, ValueId};
-    use terminal_psi::{Block, MachineContract, Operation, OperationResult, TerminalMachine};
+    use terminal_psi::{
+        Block, MachineContract, Operation, OperationResult, StructuralFieldDeclaration,
+        StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
+        TerminalMachine,
+    };
 
     fn id<T: NumericId>(raw: u64) -> T {
         T::new(raw).unwrap()
@@ -944,36 +949,129 @@ mod tests {
         assert!(claim_transfers.is_empty());
     }
 
+    fn structural_type(
+        raw_id: u64,
+        multiplicity: StructuralMultiplicity,
+        no_code_affine_cleanup: bool,
+        descriptor_cleanup: bool,
+        owns_linear_claim: bool,
+        shape: StructuralTypeShape,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+            quotient_carrier: None,
+            id: id(raw_id),
+            identity: terminal_psi::TerminalIdentityIndex::default(),
+            owns_linear_claim,
+            multiplicity,
+            no_code_affine_cleanup,
+            descriptor_cleanup,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn cleanup_slots_coalesce_repeated_fields_across_place_roots() {
+        let fields = [2, 2, 2, 7]
+            .into_iter()
+            .enumerate()
+            .map(|(index, child)| StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: id(index as u64 + 1),
+                identity: Default::default(),
+                field_type: StructuralFieldType::Structural(id(child)),
+                relevance: language_core::BindingRelevance::Relevant,
+                storage: None,
+            })
+            .collect();
+        let record = structural_type(
+            1,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+            false,
+            StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let array = structural_type(
+            2,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+            false,
+            StructuralTypeShape::FixedArray {
+                element: id(7),
+                length: terminal_psi::ArrayExtent::Literal(4),
+            },
+        );
+        let mut leaf = structural_type(
+            7,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+            true,
+            StructuralTypeShape::Opaque,
+        );
+        leaf.nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
+            declaration: terminal_psi::NominalDeclarationIdentity::new(leaf.identity),
+            cleanup_machine: id(9),
+        });
+        assert!(
+            cleanup_slots(std::slice::from_ref(&array))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(cleanup_slots(&[leaf.clone(), leaf.clone()]).is_none());
+        let declarations = [leaf, record, array];
+        let mut slots = cleanup_slots(&declarations).unwrap();
+        let ordinals = [(id(9), 0)];
+        let mut targets = Vec::new();
+        for root in [1, 2, 7] {
+            assert!(collect_type_cleanup_machines(
+                &mut slots,
+                &ordinals,
+                id(root),
+                1,
+                &mut targets
+            ));
+        }
+        assert_eq!(targets, [0]);
+        assert!(slots.iter().all(|slot| slot.stamp == 1));
+        assert!(collect_type_cleanup_machines(
+            &mut slots,
+            &ordinals,
+            id(2),
+            2,
+            &mut targets
+        ));
+        assert_eq!(targets, [0, 0]);
+        assert!(!collect_type_cleanup_machines(
+            &mut slots,
+            &ordinals,
+            id(3),
+            3,
+            &mut targets
+        ));
+        assert!(!collect_type_cleanup_machines(
+            &mut slots,
+            &[],
+            id(1),
+            4,
+            &mut targets
+        ));
+    }
+
     #[test]
     fn machine_needs_claim_walk_distinguishes_claim_free_from_claim_bearing_machines() {
         use semantic_vocabulary::StructuralFieldId;
-        use terminal_psi::{
-            StructuralFieldDeclaration, StructuralMultiplicity, StructuralRecordStorage,
-            StructuralTypeDeclaration,
-        };
-
-        let make_ty =
-            |raw_id: u64,
-             multiplicity: StructuralMultiplicity,
-             no_code_affine_cleanup: bool,
-             descriptor_cleanup: bool,
-             owns_linear_claim: bool,
-             shape: StructuralTypeShape| StructuralTypeDeclaration {
-                declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
-                quotient_carrier: None,
-                id: id(raw_id),
-                identity: terminal_psi::TerminalIdentityIndex::default(),
-                owns_linear_claim,
-                multiplicity,
-                no_code_affine_cleanup,
-                descriptor_cleanup,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape,
-                scalar_restriction: None,
-                requires: Vec::new(),
-            };
-        let plain_ty = make_ty(
+        let plain_ty = structural_type(
             1,
             StructuralMultiplicity::Unrestricted,
             true,
@@ -984,7 +1082,7 @@ mod tests {
                 storage: StructuralRecordStorage::Packed,
             },
         );
-        let claimed_leaf = make_ty(
+        let claimed_leaf = structural_type(
             2,
             StructuralMultiplicity::Linear,
             false,
@@ -992,7 +1090,7 @@ mod tests {
             true,
             StructuralTypeShape::Opaque,
         );
-        let wrapper = make_ty(
+        let wrapper = structural_type(
             3,
             StructuralMultiplicity::Linear,
             false,

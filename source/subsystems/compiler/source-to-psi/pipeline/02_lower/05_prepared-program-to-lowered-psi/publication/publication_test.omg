@@ -479,6 +479,183 @@ public machine test_service_reach_fixed_point_propagation()
     fail_if(rows[0u64] != 3u64 || rows[1u64] != 5u64 || rows[2u64] != 8u64);
 }
 
+public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let types: [|clm|::StructuralTypeNode; 3] = [
+        |clm|::StructuralTypeNode {
+            type_id: 1u64,
+            has_nominal_cleanup: false,
+            cleanup_machine_id: 0u64,
+            child_start: 0u64,
+            child_count: 4u64
+        },
+        |clm|::StructuralTypeNode {
+            type_id: 2u64,
+            has_nominal_cleanup: false,
+            cleanup_machine_id: 0u64,
+            child_start: 0u64,
+            child_count: 0u64
+        },
+        |clm|::StructuralTypeNode {
+            type_id: 3u64,
+            has_nominal_cleanup: true,
+            cleanup_machine_id: 9u64,
+            child_start: 0u64,
+            child_count: 0u64
+        }
+    ];
+    let children: [u64; 4] = [2u64, 2u64, 2u64, 3u64];
+    let ordinals: [|clm|::MachineOrdinalPair; 1] = [|clm|::MachineOrdinalPair { machine_id: 9u64, ordinal: 0u64 }];
+    mutable slots: [|clm|::CleanupSlot; 3];
+    mutable targets: [u64; 1] = [99u64];
+    let result: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        1u64,
+        @mutable slots[..],
+        1u64,
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(!result.ok || result.written != 1u64 || targets[0] != 0u64);
+    let repeated: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        3u64,
+        @mutable slots[..],
+        1u64,
+        @mutable targets[..],
+        1u64
+    );
+    fail_if(!repeated.ok || repeated.written != 1u64);
+    let short_output: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        1u64,
+        @mutable slots[..],
+        2u64,
+        @mutable targets[..],
+        1u64
+    );
+    fail_if(short_output.ok);
+    let short_children: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[0u64..3u64],
+        @ordinals[..],
+        1u64,
+        1u64,
+        @mutable slots[..],
+        3u64,
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(short_children.ok);
+    let short_slots: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        1u64,
+        @mutable slots[0u64..2u64],
+        4u64,
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(short_slots.ok);
+}
+
+public machine test_cleanup_sparse_cycle_and_missing_references()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let types: [|clm|::StructuralTypeNode; 2] = [
+        |clm|::StructuralTypeNode {
+            type_id: 7u64,
+            has_nominal_cleanup: false,
+            cleanup_machine_id: 0u64,
+            child_start: 0u64,
+            child_count: 1u64
+        },
+        |clm|::StructuralTypeNode {
+            type_id: 4u64,
+            has_nominal_cleanup: true,
+            cleanup_machine_id: 9u64,
+            child_start: 1u64,
+            child_count: 1u64
+        }
+    ];
+    mutable children: [u64; 2] = [4u64, 7u64];
+    let ordinals: [|clm|::MachineOrdinalPair; 1] = [|clm|::MachineOrdinalPair { machine_id: 9u64, ordinal: 0u64 }];
+    mutable slots: [|clm|::CleanupSlot; 2];
+    mutable targets: [u64; 1] = [99u64];
+    let invalid_stamp: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        2u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        7u64,
+        @mutable slots[..],
+        0u64,
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(invalid_stamp.ok);
+    let cycle: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        2u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        7u64,
+        @mutable slots[..],
+        1u64,
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(!cycle.ok || cycle.written != 1u64 || targets[0] != 0u64);
+    let missing_target: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        2u64,
+        @children[..],
+        @ordinals[..],
+        0u64,
+        7u64,
+        @mutable slots[..],
+        2u64,
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(missing_target.ok);
+    children[0] = 8u64;
+    let missing_child: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        2u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        7u64,
+        @mutable slots[..],
+        3u64,
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(missing_child.ok);
+}
+
 public machine test_static_claim_read_sets_with_generation_stamps()
     satisfies Stage05PublicationTests::run
     crashes? Trap
