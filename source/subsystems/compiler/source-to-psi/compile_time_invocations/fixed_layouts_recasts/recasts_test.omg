@@ -1,0 +1,300 @@
+use recasts.omg as rc;
+
+public trait CompileTimeFixedLayoutsRecastsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_recast_storage_nested_erased_and_lifo_order()
+    satisfies CompileTimeFixedLayoutsRecastsTests::run
+    crashes? Trap
+{
+    // Graph:
+    // 0: Constrained -> 1
+    // 1: LayoutStorage (plannable, id=100, semantic_type=2)
+    // 2: FixedArray -> 3
+    // 3: Data with members [4 (non-erased), 5 (erased!), 6 (non-erased)]
+    // 4: LayoutStorage (plannable, id=200, semantic_type=7)
+    // 5: LayoutStorage (plannable, id=999, semantic_type=7)  -- MUST BE SKIPPED (erased)
+    // 6: LayoutStorage (plannable, id=300, semantic_type=7)
+    // 7: Other (scalar leaf)
+    let nodes: [|rc|::TypeRefNode; 8] = [
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_CONSTRAINED,
+            inner: 1u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: false,
+            can_be_planned: false,
+            semantic_type: 0u32,
+            storage_id: 0u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: true,
+            can_be_planned: true,
+            semantic_type: 2u32,
+            storage_id: 100u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_FIXED_ARRAY,
+            inner: 3u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: false,
+            can_be_planned: false,
+            semantic_type: 0u32,
+            storage_id: 0u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_DATA,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 3u32,
+            has_layout_storage: false,
+            can_be_planned: false,
+            semantic_type: 0u32,
+            storage_id: 0u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: true,
+            can_be_planned: true,
+            semantic_type: 7u32,
+            storage_id: 200u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: true,
+            can_be_planned: true,
+            semantic_type: 7u32,
+            storage_id: 999u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: true,
+            can_be_planned: true,
+            semantic_type: 7u32,
+            storage_id: 300u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: false,
+            can_be_planned: false,
+            semantic_type: 0u32,
+            storage_id: 0u32
+        }
+    ];
+    let members: [|rc|::MemberField; 3] = [
+        |rc|::MemberField { type_ref: 4u32, is_erased: false },
+        |rc|::MemberField { type_ref: 5u32, is_erased: true },
+        |rc|::MemberField { type_ref: 6u32, is_erased: false }
+    ];
+    mutable visited: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable pending: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable out_storage: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let res: |rc|::RecastOutcome = |rc|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u32,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable out_storage[..]
+    );
+    assert_eq_u8(res.status, |rc|::RECAST_OK);
+    // LIFO member order: 100 -> 300 (last non-erased) -> 200 (first non-erased). 999 skipped.
+    assert_eq_u64(res.count, 3u64);
+    assert_eq_u32(out_storage[0u64], 100u32);
+    assert_eq_u32(out_storage[1u64], 300u32);
+    assert_eq_u32(out_storage[2u64], 200u32);
+}
+
+public machine test_recast_storage_cycles_and_unplannable_stop()
+    satisfies CompileTimeFixedLayoutsRecastsTests::run
+    crashes? Trap
+{
+    // Graph:
+    // 0: Data with members [1 (unplannable storage -> 2), 3 (cyclic back to 0), 4 (plannable id=50 -> 0)]
+    // 1: LayoutStorage (NOT plannable, id=11, semantic_type=2) -- must stop before visiting 2!
+    // 2: LayoutStorage (plannable, id=22, semantic_type=5)      -- unreachable!
+    // 3: Constrained -> 0 (cycle back to root)
+    // 4: LayoutStorage (plannable, id=50, semantic_type=0)     -- visits once, cycle back to 0 ignored!
+    // 5: Other
+    let nodes: [|rc|::TypeRefNode; 6] = [
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_DATA,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 3u32,
+            has_layout_storage: false,
+            can_be_planned: false,
+            semantic_type: 0u32,
+            storage_id: 0u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: true,
+            can_be_planned: false,
+            semantic_type: 2u32,
+            storage_id: 11u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: true,
+            can_be_planned: true,
+            semantic_type: 5u32,
+            storage_id: 22u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_CONSTRAINED,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: false,
+            can_be_planned: false,
+            semantic_type: 0u32,
+            storage_id: 0u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: true,
+            can_be_planned: true,
+            semantic_type: 0u32,
+            storage_id: 50u32
+        },
+        |rc|::TypeRefNode {
+            kind: |rc|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: false,
+            can_be_planned: false,
+            semantic_type: 0u32,
+            storage_id: 0u32
+        }
+    ];
+    let members: [|rc|::MemberField; 3] = [
+        |rc|::MemberField { type_ref: 1u32, is_erased: false },
+        |rc|::MemberField { type_ref: 3u32, is_erased: false },
+        |rc|::MemberField { type_ref: 4u32, is_erased: false }
+    ];
+    mutable visited: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable pending: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable out_storage: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let res: |rc|::RecastOutcome = |rc|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u32,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable out_storage[..]
+    );
+    assert_eq_u8(res.status, |rc|::RECAST_OK);
+    assert_eq_u64(res.count, 1u64);
+    assert_eq_u32(out_storage[0u64], 50u32);
+}

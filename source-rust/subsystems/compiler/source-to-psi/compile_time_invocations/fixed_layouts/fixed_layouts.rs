@@ -426,19 +426,28 @@ impl<'scope> Layouts<'scope> {
         // because the template itself checks view geometry.
         let mut checked_storage = Vec::new();
         let mut reached_invariant_recasts = Vec::new();
+        let mut recast_scratch = recasts::RecastStorageScratch::default();
         for occurrence in recasts {
             let owner = typed.refusal_declaration(occurrence.lexical_owner);
             let in_selection = selections.iter().any(|scope| scope.contains(owner));
             if checked.contains(owner) && !in_selection {
-                for storage in recasts::storage(typed, occurrence.reference) {
-                    checked_storage.push((occurrence, storage));
-                }
+                recasts::for_each_storage(
+                    typed,
+                    occurrence.reference,
+                    &mut recast_scratch,
+                    |storage| checked_storage.push((occurrence, storage)),
+                );
             } else if in_selection {
-                for storage in recasts::storage(typed, occurrence.reference) {
-                    if !storage_is_closed(typed, storage) {
-                        reached_invariant_recasts.push((occurrence, storage));
-                    }
-                }
+                recasts::for_each_storage(
+                    typed,
+                    occurrence.reference,
+                    &mut recast_scratch,
+                    |storage| {
+                        if !storage_is_closed(typed, storage) {
+                            reached_invariant_recasts.push((occurrence, storage));
+                        }
+                    },
+                );
             }
         }
         // A checked declaration outside all deployment closures that names a
