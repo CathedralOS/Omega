@@ -3286,8 +3286,17 @@ public machine check_cmp_inst(
         let hi1: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
         let is_sl: bool = ir.vals[a0].type_id == |psi|::TY_SLICE || ir.vals[a1].type_id == |psi|::TY_SLICE;
         let is_flt: bool = |psi|::is_float_type(ir.vals[a0].type_id) || |psi|::is_float_type(ir.vals[a1].type_id);
-        let same: bool = !is_sl && !is_flt && (|crel|::same_val_source(ir, cs, a0, a1) || (ir.vals[a0].type_id == ir.vals[a1].type_id && |psi|::int_bit_width(ir.vals[a0].type_id) > 1
-            && (cs.val_alias[a0] != 0 || cs.val_alias[a1] != 0) && |crel|::same_leaf_source(
+        // The embed checker records the exact operand identity. Only
+        // compare matching erased carriers with two live integer origins.
+        let same_embedding: bool = (ir.vals[a0].type_id == |psi|::TY_INT || ir.vals[a0].type_id == |psi|::TY_NAT) && ir.vals[a0].type_id == ir.vals[a1].type_id
+            && cs.val_erased[a0] == 1 && cs.val_erased[a1] == 1 && cs.val_alias[a0] != 0 && cs.val_alias[a1] != 0 && same_integer_value(
+            ir,
+            cs,
+            |crel|::value_alias_origin(cs, a0),
+            |crel|::value_alias_origin(cs, a1)
+        );
+        let same: bool = !is_sl && !is_flt && (same_embedding || |crel|::same_val_source(ir, cs, a0, a1) || (ir.vals[a0].type_id == ir.vals[a1].type_id
+            && |psi|::int_bit_width(ir.vals[a0].type_id) > 1 && (cs.val_alias[a0] != 0 || cs.val_alias[a1] != 0) && |crel|::same_leaf_source(
             ir,
             cs,
             |crel|::value_alias_origin(cs, a0),
