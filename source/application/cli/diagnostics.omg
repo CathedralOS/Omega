@@ -53,9 +53,7 @@ public data DiagBuffer {
 public machine resolve_line_col(
     src: @[u8],
     byte_pos: u64
-) -> LineSpan
-    terminates?
-{
+) -> LineSpan {
     let tgt: u64 = match byte_pos <= src.length {
         true -> byte_pos,
         _ -> src.length
@@ -70,39 +68,28 @@ public machine resolve_line_col(
         lstart: u64,
         tgt: u64
     ) -> LineSpan
-        requires tgt <= src.length
-        terminates?
+        requires tgt <= src.length, p <= tgt
+        terminates by tgt - p
     {
         transition p < tgt {
-            true -> step(src, p, ln, cl, lstart, tgt),
+            true -> {
+                let b: u8 = src[p];
+                let next_ln: u32 = match ln < 4294967295 {
+                    true -> ln + 1,
+                    _ -> ln
+                };
+                let next_cl: u16 = match cl < 65535 {
+                    true -> cl + 1,
+                    _ -> cl
+                };
+                transition {
+                    b == 10 -> walk(src, p + 1, next_ln, 1, p + 1, tgt),
+                    b == 13 && p + 1 < tgt && src[p + 1] == 10 -> walk(src, p + 2, next_ln, 1, p + 2, tgt),
+                    b == 13 -> walk(src, p + 1, next_ln, 1, p + 1, tgt),
+                    _ -> walk(src, p + 1, ln, next_cl, lstart, tgt)
+                }
+            },
             _ -> find_end(src, p, ln, cl, lstart)
-        }
-    }
-    machine step(
-        src: @[u8],
-        p: u64,
-        ln: u32,
-        cl: u16,
-        lstart: u64,
-        tgt: u64
-    ) -> LineSpan
-        requires tgt <= src.length, p < tgt
-        terminates?
-    {
-        let b: u8 = src[p];
-        let next_ln: u32 = match ln < 4294967295 {
-            true -> ln + 1,
-            _ -> ln
-        };
-        let next_cl: u16 = match cl < 65535 {
-            true -> cl + 1,
-            _ -> cl
-        };
-        transition {
-            b == 10 -> walk(src, p + 1, next_ln, 1, p + 1, tgt),
-            b == 13 && p + 1 < tgt && src[p + 1] == 10 -> walk(src, p + 2, next_ln, 1, p + 2, tgt),
-            b == 13 -> walk(src, p + 1, next_ln, 1, p + 1, tgt),
-            _ -> walk(src, p + 1, ln, next_cl, lstart, tgt)
         }
     }
     machine find_end(
@@ -112,7 +99,7 @@ public machine resolve_line_col(
         cl: u16,
         lstart: u64
     ) -> LineSpan
-        terminates?
+        requires p <= src.length
     {
         scan_eol(src, p, ln, cl, lstart)
     }
@@ -123,27 +110,18 @@ public machine resolve_line_col(
         cl: u16,
         lstart: u64
     ) -> LineSpan
-        terminates?
+        requires p <= src.length
+        terminates by src.length - p
     {
         transition p < src.length {
-            true -> chk_eol(src, p, ln, cl, lstart),
+            true -> {
+                let b: u8 = src[p];
+                transition b == 10 || b == 13 {
+                    true -> make_span(ln, cl, lstart, p),
+                    _ -> scan_eol(src, p + 1, ln, cl, lstart)
+                }
+            },
             _ -> make_span(ln, cl, lstart, p)
-        }
-    }
-    machine chk_eol(
-        src: @[u8],
-        p: u64,
-        ln: u32,
-        cl: u16,
-        lstart: u64
-    ) -> LineSpan
-        requires p < src.length
-        terminates?
-    {
-        let b: u8 = src[p];
-        transition b == 10 || b == 13 {
-            true -> make_span(ln, cl, lstart, p),
-            _ -> scan_eol(src, p + 1, ln, cl, lstart)
         }
     }
     machine make_span(
@@ -151,9 +129,7 @@ public machine resolve_line_col(
         cl: u16,
         lstart: u64,
         lend: u64
-    ) -> LineSpan
-        terminates?
-    {
+    ) -> LineSpan {
         let llen: u64 = match lend >= lstart {
             true -> (lend - lstart),
             _ -> 0
@@ -166,9 +142,7 @@ public machine resolve_line_col(
 
 public machine chk_message(
     code: u8
-) -> @[u8]
-    terminates?
-{
+) -> @[u8] {
     transition {
         code <= 30 -> msg_1(code),
         code <= 60 -> msg_2(code),
@@ -180,9 +154,7 @@ public machine chk_message(
     }
     machine msg_1(
         code: u8
-    ) -> @[u8]
-        terminates?
-    {
+    ) -> @[u8] {
         transition code {
             0 -> "no error",
             1 -> "read of uninitialized place",
@@ -219,9 +191,7 @@ public machine chk_message(
     }
     machine msg_2(
         code: u8
-    ) -> @[u8]
-        terminates?
-    {
+    ) -> @[u8] {
         transition code {
             31 -> "cannot infer generic type argument",
             32 -> "type equality proof failed",
@@ -257,9 +227,7 @@ public machine chk_message(
     }
     machine msg_3(
         code: u8
-    ) -> @[u8]
-        terminates?
-    {
+    ) -> @[u8] {
         transition code {
             61 -> "induction step proof failed",
             62 -> "quantifier instantiation or proof failed",
@@ -295,9 +263,7 @@ public machine chk_message(
     }
     machine msg_4(
         code: u8
-    ) -> @[u8]
-        terminates?
-    {
+    ) -> @[u8] {
         transition code {
             91 -> "callable contract refinement violation",
             92 -> "callable capture not closed",
@@ -333,9 +299,7 @@ public machine chk_message(
     }
     machine msg_5(
         code: u8
-    ) -> @[u8]
-        terminates?
-    {
+    ) -> @[u8] {
         transition code {
             121 -> "content extent conservation violated",
             122 -> "storage growth not proved bounded",
@@ -371,9 +335,7 @@ public machine chk_message(
     }
     machine msg_6(
         code: u8
-    ) -> @[u8]
-        terminates?
-    {
+    ) -> @[u8] {
         transition code {
             151 -> "lockfile contains assumed binding",
             152 -> "invalid lockfile control state",
@@ -409,9 +371,7 @@ public machine chk_message(
     }
     machine msg_7(
         code: u8
-    ) -> @[u8]
-        terminates?
-    {
+    ) -> @[u8] {
         transition code {
             181 -> "invalid host filesystem path",
             182 -> "invalid exact-file import path or missing alias",
@@ -459,9 +419,7 @@ public machine chk_message(
 machine diag_push_u8(
     buf: @mutable DiagBuffer,
     b: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition buf.len < 1024 {
         true -> wr(buf, b),
         _ -> false
@@ -471,7 +429,6 @@ machine diag_push_u8(
         b: u8
     ) -> bool
         requires buf.len < 1024
-        terminates?
     {
         buf.bytes[buf.len] = b;
         buf.len = buf.len + 1;
@@ -482,33 +439,24 @@ machine diag_push_u8(
 machine diag_push_slice(
     buf: @mutable DiagBuffer,
     s: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(buf, s, 0)
     machine walk(
         buf: @mutable DiagBuffer,
         s: @[u8],
         i: u64
     ) -> bool
-        terminates?
+        requires i <= s.length
+        terminates by s.length - i
     {
         transition i < s.length {
-            true -> step(buf, s, i),
+            true -> {
+                transition diag_push_u8(buf, s[i]) {
+                    true -> walk(buf, s, i + 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(
-        buf: @mutable DiagBuffer,
-        s: @[u8],
-        i: u64
-    ) -> bool
-        requires i < s.length
-        terminates?
-    {
-        transition diag_push_u8(buf, s[i]) {
-            true -> walk(buf, s, i + 1),
-            _ -> false
         }
     }
 }
@@ -518,37 +466,36 @@ machine diag_push_subslice(
     s: @[u8],
     start: u64,
     len: u64
-) -> bool
-    terminates?
-{
-    walk(buf, s, start, len, 0)
+) -> bool {
+    transition start <= s.length {
+        true -> {
+            let rem: u64 = s.length - start;
+            let limit: u64 = match len <= rem {
+                true -> len,
+                _ -> rem
+            };
+            walk(buf, s, start, limit, 0)
+        },
+        _ -> true
+    }
     machine walk(
         buf: @mutable DiagBuffer,
         s: @[u8],
         start: u64,
-        len: u64,
+        limit: u64,
         i: u64
     ) -> bool
-        terminates?
+        requires start <= s.length, limit <= s.length - start, i <= limit
+        terminates by limit - i
     {
-        transition i < len && start <= s.length && i < s.length - start {
-            true -> step(buf, s, start, len, i),
+        transition i < limit {
+            true -> {
+                transition diag_push_u8(buf, s[start + i]) {
+                    true -> walk(buf, s, start, limit, i + 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(
-        buf: @mutable DiagBuffer,
-        s: @[u8],
-        start: u64,
-        len: u64,
-        i: u64
-    ) -> bool
-        requires start <= s.length, i < s.length - start
-        terminates?
-    {
-        transition diag_push_u8(buf, s[start + i]) {
-            true -> walk(buf, s, start, len, i + 1),
-            _ -> false
         }
     }
 }
@@ -556,19 +503,21 @@ machine diag_push_subslice(
 machine diag_push_u64(
     buf: @mutable DiagBuffer,
     v: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable digits: [u8; 20];
     let n: u64 = extract(v, @mutable digits, 0);
-    emit_rev(buf, @digits, n)
+    transition n <= 20 {
+        true -> emit_rev(buf, @digits, n),
+        _ -> false
+    }
 
     machine extract(
         rem: u64,
         d: @mutable [u8; 20],
         n: u64
     ) -> u64
-        terminates?
+        requires n <= 20
+        terminates by ((20u64 - n) * 2u64 + 1u64)
     {
         transition n < 20 {
             true -> step_e(rem, d, n),
@@ -581,7 +530,7 @@ machine diag_push_u64(
         n: u64
     ) -> u64
         requires n < 20
-        terminates?
+        terminates by ((20u64 - n) * 2u64)
     {
         d[n] = (48 + (rem % 10)) as u8;
         let q: u64 = rem / 10;
@@ -595,9 +544,10 @@ machine diag_push_u64(
         d: @[u8; 20],
         rem: u64
     ) -> bool
-        terminates?
+        requires rem <= 20
+        terminates by (rem * 2u64 + 1u64)
     {
-        transition rem > 0 && rem <= 20 {
+        transition rem > 0 {
             true -> step_r(buf, d, rem - 1),
             _ -> true
         }
@@ -608,7 +558,7 @@ machine diag_push_u64(
         idx: u64
     ) -> bool
         requires idx < 20
-        terminates?
+        terminates by (idx * 2u64 + 2u64)
     {
         transition diag_push_u8(buf, d[idx]) {
             true -> emit_rev(buf, d, idx),
@@ -621,33 +571,23 @@ machine diag_push_repeat(
     buf: @mutable DiagBuffer,
     b: u8,
     count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(buf, b, count)
     machine walk(
         buf: @mutable DiagBuffer,
         b: u8,
         left: u64
     ) -> bool
-        terminates?
+        terminates by left
     {
         transition left > 0 {
-            true -> step(buf, b, left),
+            true -> {
+                transition diag_push_u8(buf, b) {
+                    true -> walk(buf, b, left - 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(
-        buf: @mutable DiagBuffer,
-        b: u8,
-        left: u64
-    ) -> bool
-        requires left > 0
-        terminates?
-    {
-        transition diag_push_u8(buf, b) {
-            true -> walk(buf, b, left - 1),
-            _ -> false
         }
     }
 }
@@ -658,9 +598,7 @@ public machine check_error_carrier(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
-) -> u16
-    terminates?
-{
+) -> u16 {
     let inst: u64 = cs.err_inst;
     transition inst > 0 && inst < |psi|::MAX_INSTS && inst <= ir.inst_count {
         true -> {
@@ -679,9 +617,7 @@ public machine format_check_message(
     code: u8,
     carrier: u16,
     out: @mutable DiagBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     out.len = 0;
     append_check_message(code, carrier, out)
 }
@@ -690,9 +626,7 @@ machine append_check_message(
     code: u8,
     carrier: u16,
     out: @mutable DiagBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     let width: u64 = |psi|::int_bit_width(carrier);
     transition width > 0 && (code == |cst|::CHK_SHIFT_RESULT_RANGE || code == |cst|::CHK_SUB_UNDERFLOW) {
         true -> {
@@ -722,9 +656,7 @@ public machine format_diagnostic(
     span_len: u64,
     err_code: u8,
     out: @mutable DiagBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     format_checked_diagnostic(file_name, src, byte_pos, span_len, err_code, |psi|::TY_NONE, out)
 }
 
@@ -736,9 +668,7 @@ public machine format_checked_diagnostic(
     err_code: u8,
     carrier: u16,
     out: @mutable DiagBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     out.len = 0;
     out.ok = false;
     let sp: LineSpan = resolve_line_col(src, byte_pos);
@@ -778,7 +708,6 @@ public machine print_diagnostic(
     err_code: u8
 )
     reaches |process_authority|::StandardOutput
-    terminates?
 {
     mutable buf: DiagBuffer;
     let ok: bool = format_diagnostic(file_name, src, byte_pos, span_len, err_code, @mutable buf);
@@ -792,7 +721,6 @@ public machine print_diagnostic(
     )
         requires b.len <= 1024
         reaches |process_authority|::StandardOutput
-        terminates?
     {
         |console|::Console::write_line(@b.bytes[0..b.len]);
     }
@@ -806,7 +734,6 @@ machine refusal_kind_seen_before(
     code: u8
 ) -> bool
     requires limit <= |cst|::MAX_REFUSALS
-    terminates?
 {
     walk(log, 0, limit, code)
     machine walk(
@@ -815,8 +742,8 @@ machine refusal_kind_seen_before(
         limit: u64,
         code: u8
     ) -> bool
-        requires limit <= |cst|::MAX_REFUSALS
-        terminates?
+        requires limit <= |cst|::MAX_REFUSALS, idx <= limit
+        terminates by ((limit - idx) * 2u64 + 1u64)
     {
         transition idx < limit {
             true -> step(log, idx, limit, code),
@@ -830,7 +757,7 @@ machine refusal_kind_seen_before(
         code: u8
     ) -> bool
         requires limit <= |cst|::MAX_REFUSALS, idx < limit
-        terminates?
+        terminates by ((limit - idx) * 2u64)
     {
         transition log.err_kinds[idx] == code {
             true -> true,
@@ -845,8 +772,7 @@ machine refusal_kind_count_from(
     cap: u64,
     code: u8
 ) -> u64
-    requires cap <= |cst|::MAX_REFUSALS
-    terminates?
+    requires cap <= |cst|::MAX_REFUSALS, start <= cap
 {
     walk(log, start, cap, code, 0)
     machine walk(
@@ -856,8 +782,8 @@ machine refusal_kind_count_from(
         code: u8,
         acc: u64
     ) -> u64
-        requires cap <= |cst|::MAX_REFUSALS
-        terminates?
+        requires cap <= |cst|::MAX_REFUSALS, idx <= cap
+        terminates by ((cap - idx) * 2u64 + 1u64)
     {
         transition idx < cap {
             true -> step(log, idx, cap, code, acc),
@@ -872,7 +798,7 @@ machine refusal_kind_count_from(
         acc: u64
     ) -> u64
         requires cap <= |cst|::MAX_REFUSALS, idx < cap
-        terminates?
+        terminates by ((cap - idx) * 2u64)
     {
         let next_acc: u64 = match log.err_kinds[idx] == code && acc < |cst|::MAX_REFUSALS {
             true -> acc + 1,
@@ -887,7 +813,6 @@ machine print_grouped_tail(
     err_code: u8
 )
     reaches |process_authority|::StandardOutput
-    terminates?
 {
     mutable buf: DiagBuffer;
     buf.len = 0;
@@ -905,7 +830,6 @@ machine print_grouped_tail(
     )
         requires b.len <= 1024
         reaches |process_authority|::StandardOutput
-        terminates?
     {
         |console|::Console::write_line(@b.bytes[0..b.len]);
     }
@@ -915,7 +839,6 @@ machine print_overflow_tail(
     overflow: u64
 )
     reaches |process_authority|::StandardOutput
-    terminates?
 {
     mutable buf: DiagBuffer;
     buf.len = 0;
@@ -935,7 +858,6 @@ machine print_overflow_tail(
     )
         requires b.len <= 1024
         reaches |process_authority|::StandardOutput
-        terminates?
     {
         |console|::Console::write_line(@b.bytes[0..b.len]);
     }
@@ -948,7 +870,6 @@ public machine print_refusal_log(
     verbose: bool
 )
     reaches |process_authority|::StandardOutput
-    terminates?
 {
     let cap: u64 = match log.count <= |cst|::MAX_REFUSALS {
         true -> log.count,
@@ -968,9 +889,9 @@ public machine print_refusal_log(
         cap: u64,
         verbose: bool
     )
-        requires cap <= |cst|::MAX_REFUSALS
+        requires cap <= |cst|::MAX_REFUSALS, idx <= cap
         reaches |process_authority|::StandardOutput
-        terminates?
+        terminates by ((cap - idx) * 2u64 + 1u64)
     {
         transition idx < cap {
             true -> step(file_name, src, log, idx, cap, verbose),
@@ -988,7 +909,7 @@ public machine print_refusal_log(
     )
         requires cap <= |cst|::MAX_REFUSALS, idx < cap
         reaches |process_authority|::StandardOutput
-        terminates?
+        terminates by ((cap - idx) * 2u64)
     {
         let code: u8 = log.err_kinds[idx];
         let pos: u64 = log.err_pos[idx];

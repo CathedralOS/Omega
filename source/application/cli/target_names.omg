@@ -6,42 +6,57 @@ argument parsing in `command_spec.omg` does not pull in compiler lowering,
 checking, codegen, or filesystem modules from `standalone.omg`.
 */
 
-public const TGT_NONE: u8                 = 0;
-public const TGT_LINUX_X86_64: u8         = 1;
-public const TGT_LINUX_ARM64: u8          = 2;
-public const TGT_MACOS_ARM64: u8          = 3;
-public const TGT_WINDOWS_X86_64: u8       = 4;
-public const TGT_WINDOWS_ARM64: u8        = 5;
-public const TGT_MACOS_X86_64: u8         = 6;
-public const TGT_WASM32_WASI: u8          = 7;
-public const TGT_WASM32_FREESTANDING: u8  = 8;
-public const TGT_WASM32_WASI_P2: u8       = 9;
-public const TGT_WASM64_WASI: u8          = 10;
-public const TGT_WASM64_FREESTANDING: u8  = 11;
-public const TGT_UEFI_X86_64: u8          = 12;
+public const TGT_NONE: u8 = 0;
+public const TGT_LINUX_X86_64: u8 = 1;
+public const TGT_LINUX_ARM64: u8 = 2;
+public const TGT_MACOS_ARM64: u8 = 3;
+public const TGT_WINDOWS_X86_64: u8 = 4;
+public const TGT_WINDOWS_ARM64: u8 = 5;
+public const TGT_MACOS_X86_64: u8 = 6;
+public const TGT_WASM32_WASI: u8 = 7;
+public const TGT_WASM32_FREESTANDING: u8 = 8;
+public const TGT_WASM32_WASI_P2: u8 = 9;
+public const TGT_WASM64_WASI: u8 = 10;
+public const TGT_WASM64_FREESTANDING: u8 = 11;
+public const TGT_UEFI_X86_64: u8 = 12;
 
-machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
+machine span_eq(
+    src: @[u8],
+    start: u64,
+    len: u64,
+    lit: @[u8]
+) -> bool {
     transition len == lit.length && start <= src.length && len <= src.length - start {
         true -> walk(src, start, len, lit, 0),
         _ -> false
     }
-    machine walk(src: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
-    requires start <= src.length, len <= src.length - start, len == lit.length terminates? {
+    machine walk(
+        src: @[u8],
+        start: u64,
+        len: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires start <= src.length, len <= src.length - start, len == lit.length, i <= len
+        terminates by len - i
+    {
         transition i < len {
-            true -> step(src, start, len, lit, i),
+            true -> {
+                transition src[start + i] == lit[i] {
+                    true -> walk(src, start, len, lit, i + 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(src: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
-    requires start <= src.length, len <= src.length - start, len == lit.length, i < len terminates? {
-        transition src[start + i] == lit[i] {
-            true -> walk(src, start, len, lit, i + 1),
-            _ -> false
         }
     }
 }
 
-public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 terminates? {
+public machine parse_target_name(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u8 {
     let t1: [u8; 12] = "linux_x86_64";
     let t2: [u8; 11] = "linux_arm64";
     let t3: [u8; 11] = "macos_arm64";
@@ -71,7 +86,11 @@ public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 termina
     }
 }
 
-public machine parse_build_target_or_mode(src: @[u8], start: u64, len: u64) -> u8 terminates? {
+public machine parse_build_target_or_mode(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u8 {
     let t: u8 = parse_target_name(src, start, len);
     transition {
         t != TGT_NONE -> t,
@@ -83,7 +102,9 @@ public machine parse_build_target_or_mode(src: @[u8], start: u64, len: u64) -> u
     }
 }
 
-public machine target_bit(tgt: u8) -> u8 terminates? {
+public machine target_bit(
+    tgt: u8
+) -> u8 {
     transition tgt {
         1 -> 2,
         2 -> 4,
@@ -95,7 +116,9 @@ public machine target_bit(tgt: u8) -> u8 terminates? {
     }
 }
 
-public machine target_bit16(tgt: u8) -> u16 terminates? {
+public machine target_bit16(
+    tgt: u8
+) -> u16 {
     transition tgt {
         1 -> 2,
         2 -> 4,
@@ -113,11 +136,15 @@ public machine target_bit16(tgt: u8) -> u16 terminates? {
     }
 }
 
-public machine target_is_wasm(tgt: u8) -> bool terminates? {
+public machine target_is_wasm(
+    tgt: u8
+) -> bool {
     tgt >= TGT_WASM32_WASI && tgt <= TGT_WASM64_FREESTANDING
 }
 
-public machine target_addr_bytes(tgt: u8) -> u8 terminates? {
+public machine target_addr_bytes(
+    tgt: u8
+) -> u8 {
     transition {
         tgt == TGT_WASM32_WASI || tgt == TGT_WASM32_FREESTANDING || tgt == TGT_WASM32_WASI_P2 -> 4,
         _ -> 8
