@@ -883,3 +883,351 @@ public machine row_matches_sorted_foreign_sites(
         }
     }
 }
+
+// Mirrors `post_alloc_opt.rs::solve_x86_64_liveness_worklist`: O(B + E) CSR
+// predecessor-indexed reverse-CFG worklist liveness solver.
+public machine solve_block_liveness_worklist(
+    rows: @[BlockLivenessRow],
+    succ_targets: @[u64],
+    live_in_out: @mutable [u32],
+    live_out_out: @mutable [u32],
+    pred_counts: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
+) -> u64
+    requires rows.length <= 1024u64
+    requires live_in_out.length >= rows.length
+    requires live_out_out.length >= rows.length
+    requires pred_counts.length == rows.length
+    requires pred_offsets.length == rows.length + 1u64
+    requires pred_targets.length >= succ_targets.length
+    requires worklist.length >= rows.length
+    requires in_worklist.length == rows.length
+    reaches none
+{
+    let n: u64 = rows.length;
+    init_liveness_state(n, live_in_out, live_out_out, pred_counts, worklist, in_worklist, 0u64);
+    pred_offsets[0u64] = 0u64;
+    count_pred_edges(rows, succ_targets, pred_counts, 0u64);
+    prefix_sum_pred_offsets(pred_counts, pred_offsets, 0u64);
+    copy_pred_write_cursors(pred_offsets, pred_counts, 0u64);
+    scatter_pred_edges(rows, succ_targets, pred_counts, pred_targets, 0u64);
+    let budget: u64 = n * 20u64 + 1u64;
+    drain_worklist(rows, succ_targets, @pred_offsets[..], @pred_targets[..], live_in_out, live_out_out, worklist, in_worklist, n, 0u64, budget)
+
+    machine init_liveness_state(
+        n: u64,
+        in_masks: @mutable [u32],
+        out_masks: @mutable [u32],
+        p_counts: @mutable [u64],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        blk: u64
+    )
+        requires n <= in_masks.length && n <= out_masks.length && n <= p_counts.length && n <= wl.length && n <= in_wl.length
+        requires blk <= n
+        reaches none
+        terminates by n - blk
+    {
+        transition blk < n {
+            false -> {},
+            true -> {
+                in_masks[blk] = 0u32;
+                out_masks[blk] = 0u32;
+                p_counts[blk] = 0u64;
+                wl[blk] = blk;
+                in_wl[blk] = true;
+                init_liveness_state(n, in_masks, out_masks, p_counts, wl, in_wl, blk + 1u64)
+            }
+        }
+    }
+
+    machine count_row_succs(
+        targets: @[u64],
+        p_counts: @mutable [u64],
+        edge_index: u64,
+        edge_end: u64
+    )
+        requires edge_index <= edge_end && edge_end <= targets.length
+        reaches none
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> {},
+            true -> {
+                let dst: u64 = targets[edge_index];
+                transition dst < p_counts.length {
+                    true -> {
+                        let existing: u64 = p_counts[dst];
+                        transition existing < 1073741824u64 {
+                            true -> {
+                                p_counts[dst] = existing + 1u64;
+                                count_row_succs(targets, p_counts, edge_index + 1u64, edge_end)
+                            },
+                            false -> count_row_succs(targets, p_counts, edge_index + 1u64, edge_end)
+                        }
+                    },
+                    false -> count_row_succs(targets, p_counts, edge_index + 1u64, edge_end)
+                }
+            }
+        }
+    }
+
+    machine count_pred_edges(
+        rows: @[BlockLivenessRow],
+        targets: @[u64],
+        p_counts: @mutable [u64],
+        blk: u64
+    )
+        requires blk <= rows.length
+        reaches none
+        terminates by rows.length - blk
+    {
+        transition blk < rows.length {
+            false -> {},
+            true -> {
+                let row: BlockLivenessRow = rows[blk];
+                transition row.edge_start <= targets.length && row.edge_count <= targets.length - row.edge_start {
+                    true -> {
+                        count_row_succs(targets, p_counts, row.edge_start, row.edge_start + row.edge_count);
+                        count_pred_edges(rows, targets, p_counts, blk + 1u64)
+                    },
+                    false -> count_pred_edges(rows, targets, p_counts, blk + 1u64)
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_pred_offsets(
+        p_counts: @[u64],
+        p_offsets: @mutable [u64],
+        blk: u64
+    )
+        requires p_counts.length <= 1024u64 && p_offsets.length == p_counts.length + 1u64 && blk <= p_counts.length
+        reaches none
+        terminates by p_counts.length - blk
+    {
+        transition blk < p_counts.length {
+            false -> {},
+            true -> {
+                let prev_off: u64 = p_offsets[blk];
+                let cnt: u64 = p_counts[blk];
+                transition prev_off <= 1073741824u64 && cnt <= 1073741824u64 {
+                    true -> {
+                        p_offsets[blk + 1u64] = prev_off + cnt;
+                        prefix_sum_pred_offsets(p_counts, p_offsets, blk + 1u64)
+                    },
+                    false -> {
+                        p_offsets[blk + 1u64] = 1073741824u64;
+                        prefix_sum_pred_offsets(p_counts, p_offsets, blk + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_pred_write_cursors(
+        p_offsets: @[u64],
+        cursors: @mutable [u64],
+        blk: u64
+    )
+        requires cursors.length <= 1024u64 && p_offsets.length == cursors.length + 1u64 && blk <= cursors.length
+        reaches none
+        terminates by cursors.length - blk
+    {
+        transition blk < cursors.length {
+            false -> {},
+            true -> {
+                cursors[blk] = p_offsets[blk];
+                copy_pred_write_cursors(p_offsets, cursors, blk + 1u64)
+            }
+        }
+    }
+
+    machine scatter_row_succs(
+        targets: @[u64],
+        src_blk: u64,
+        cursors: @mutable [u64],
+        p_targets: @mutable [u64],
+        edge_index: u64,
+        edge_end: u64
+    )
+        requires edge_index <= edge_end && edge_end <= targets.length
+        reaches none
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> {},
+            true -> {
+                let dst: u64 = targets[edge_index];
+                transition dst < cursors.length {
+                    true -> {
+                        let write_pos: u64 = cursors[dst];
+                        transition write_pos < p_targets.length {
+                            true -> {
+                                p_targets[write_pos] = src_blk;
+                                cursors[dst] = write_pos + 1u64;
+                                scatter_row_succs(targets, src_blk, cursors, p_targets, edge_index + 1u64, edge_end)
+                            },
+                            false -> scatter_row_succs(targets, src_blk, cursors, p_targets, edge_index + 1u64, edge_end)
+                        }
+                    },
+                    false -> scatter_row_succs(targets, src_blk, cursors, p_targets, edge_index + 1u64, edge_end)
+                }
+            }
+        }
+    }
+
+    machine scatter_pred_edges(
+        rows: @[BlockLivenessRow],
+        targets: @[u64],
+        cursors: @mutable [u64],
+        p_targets: @mutable [u64],
+        blk: u64
+    )
+        requires blk <= rows.length
+        reaches none
+        terminates by rows.length - blk
+    {
+        transition blk < rows.length {
+            false -> {},
+            true -> {
+                let row: BlockLivenessRow = rows[blk];
+                transition row.edge_start <= targets.length && row.edge_count <= targets.length - row.edge_start {
+                    true -> {
+                        scatter_row_succs(targets, blk, cursors, p_targets, row.edge_start, row.edge_start + row.edge_count);
+                        scatter_pred_edges(rows, targets, cursors, p_targets, blk + 1u64)
+                    },
+                    false -> scatter_pred_edges(rows, targets, cursors, p_targets, blk + 1u64)
+                }
+            }
+        }
+    }
+
+    machine union_succ_masks(
+        targets: @[u64],
+        in_masks: @[u32],
+        n: u64,
+        edge_index: u64,
+        edge_end: u64,
+        acc: u32
+    ) -> u32
+        requires edge_index <= edge_end && edge_end <= targets.length && n <= in_masks.length
+        reaches none
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> acc,
+            true -> {
+                let dst: u64 = targets[edge_index];
+                let next_acc: u32 = match dst < n && dst < in_masks.length {
+                    true -> acc | in_masks[dst],
+                    false -> acc
+                };
+                union_succ_masks(targets, in_masks, n, edge_index + 1u64, edge_end, next_acc)
+            }
+        }
+    }
+
+    machine push_preds_to_worklist(
+        p_targets: @[u64],
+        cursor: u64,
+        end_pos: u64,
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        stack_len: u64
+    ) -> u64
+        requires cursor <= end_pos && end_pos <= p_targets.length && stack_len <= wl.length
+        reaches none
+        terminates by end_pos - cursor
+    {
+        transition cursor < end_pos {
+            false -> stack_len,
+            true -> {
+                let pred: u64 = p_targets[cursor];
+                transition pred < in_wl.length && !in_wl[pred] && stack_len < wl.length {
+                    true -> {
+                        in_wl[pred] = true;
+                        wl[stack_len] = pred;
+                        push_preds_to_worklist(p_targets, cursor + 1u64, end_pos, wl, in_wl, stack_len + 1u64)
+                    },
+                    false -> push_preds_to_worklist(p_targets, cursor + 1u64, end_pos, wl, in_wl, stack_len)
+                }
+            }
+        }
+    }
+
+    machine drain_worklist(
+        rows: @[BlockLivenessRow],
+        s_targets: @[u64],
+        p_offsets: @[u64],
+        p_targets: @[u64],
+        in_masks: @mutable [u32],
+        out_masks: @mutable [u32],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        stack_len: u64,
+        pops_done: u64,
+        budget: u64
+    ) -> u64
+        requires rows.length <= 1024u64 && in_masks.length >= rows.length && out_masks.length >= rows.length
+        requires p_offsets.length == rows.length + 1u64 && in_wl.length == rows.length && stack_len <= wl.length
+        requires pops_done <= 1073741824u64
+        reaches none
+        terminates by budget
+    {
+        transition stack_len == 0u64 || budget == 0u64 || pops_done >= 1073741824u64 {
+            true -> pops_done,
+            false -> {
+                let top: u64 = stack_len - 1u64;
+                let blk: u64 = wl[top];
+                transition blk < rows.length {
+                    false -> drain_worklist(rows, s_targets, p_offsets, p_targets, in_masks, out_masks, wl, in_wl, top, pops_done + 1u64, budget - 1u64),
+                    true -> {
+                        in_wl[blk] = false;
+                        let row: BlockLivenessRow = rows[blk];
+                        let out_mask: u32 = match row.edge_start <= s_targets.length && row.edge_count <= s_targets.length - row.edge_start {
+                            true -> union_succ_masks(s_targets, @in_masks[..], rows.length, row.edge_start, row.edge_start + row.edge_count, row.exit_live),
+                            false -> row.exit_live
+                        };
+                        out_masks[blk] = out_mask;
+                        let next_in: u32 = (out_mask & row.pass_mask) | row.gen_mask;
+                        match next_in == in_masks[blk] {
+                            true -> drain_worklist(rows, s_targets, p_offsets, p_targets, in_masks, out_masks, wl, in_wl, top, pops_done + 1u64, budget - 1u64),
+                            false -> {
+                                in_masks[blk] = next_in;
+                                let p_start: u64 = p_offsets[blk];
+                                let p_end: u64 = p_offsets[blk + 1u64];
+                                let next_len: u64 = match p_start <= p_end && p_end <= p_targets.length {
+                                    true -> push_preds_to_worklist(p_targets, p_start, p_end, wl, in_wl, top),
+                                    false -> top
+                                };
+                                transition next_len <= wl.length {
+                                    true ->
+                                        drain_worklist(
+                                            rows,
+                                            s_targets,
+                                            p_offsets,
+                                            p_targets,
+                                            in_masks,
+                                            out_masks,
+                                            wl,
+                                            in_wl,
+                                            next_len,
+                                            pops_done + 1u64,
+                                            budget - 1u64
+                                        ),
+                                    false -> {
+                                        pops_done + 1u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

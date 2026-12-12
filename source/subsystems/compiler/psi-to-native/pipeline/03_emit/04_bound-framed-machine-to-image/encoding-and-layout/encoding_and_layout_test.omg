@@ -1309,3 +1309,68 @@ public machine test_publication_and_control_encoding()
     require_true(out_bytes[0u64] == 0x75u8 && out_bytes[1u64] == 0x02u8 && out_bytes[2u64] == 0x90u8 && out_bytes[3u64] == 0x90u8 && out_bytes[4u64] == 0xebu8
         && out_bytes[5u64] == 0xfeu8 && out_bytes[6u64] == 0xc3u8);
 }
+
+public machine test_post_alloc_liveness_worklist_matches_fixpoint()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // B0 -> B1; B1 -> {B2, B3}; B2 -> B1; B3 exits with bit 0 live.
+    let rows: [|pdl|::BlockLivenessRow; 4] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: 4294967295u32,
+            gen_mask: 0u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 1u64,
+            edge_count: 2u64,
+            exit_live: 0u32,
+            pass_mask: 4294967293u32,
+            gen_mask: 4u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 3u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: 4294967295u32,
+            gen_mask: 8u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 4u64,
+            edge_count: 0u64,
+            exit_live: 1u32,
+            pass_mask: 4294967295u32,
+            gen_mask: 16u32
+        }
+    ];
+    let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
+    mutable ref_in: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable ref_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let ref_iters: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@rows[..], @succ_targets[..], @mutable ref_in[..], @mutable ref_out[..], 16u64);
+    require_true(ref_iters >= 1u64);
+
+    mutable wl_in: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable wl_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable pred_counts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable pred_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pred_targets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable in_worklist: [bool; 4] = [false, false, false, false];
+    let pops: u64 = |pdl|::solve_block_liveness_worklist(
+        @rows[..],
+        @succ_targets[..],
+        @mutable wl_in[..],
+        @mutable wl_out[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(pops >= 4u64);
+    require_true(wl_out[0u64] == ref_out[0u64] && wl_out[1u64] == ref_out[1u64] && wl_out[2u64] == ref_out[2u64] && wl_out[3u64] == ref_out[3u64]);
+    require_true(wl_in[0u64] == ref_in[0u64] && wl_in[1u64] == ref_in[1u64] && wl_in[2u64] == ref_in[2u64] && wl_in[3u64] == ref_in[3u64]);
+    require_true(wl_out[0u64] == 29u32 && wl_out[3u64] == 1u32);
+}
