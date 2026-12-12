@@ -39,6 +39,9 @@ pub(crate) fn re_home_bound_references(
     if bindings.len() != parameters.len() {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
+    if bindings.is_empty() {
+        return Ok(());
+    }
     let borrowed_sources =
         references::capture_borrowed_arrivals(function, live, types, bindings, parameters)?;
     let mut captured = Vec::new();

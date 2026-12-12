@@ -162,10 +162,12 @@ pub(crate) fn plain_home_cleanup(
                         reason: "home retirement has no owned home or materialized view carrier",
                     });
                 }
-                live.references.retain(|(carrier, path), _| {
-                    carrier != place
-                        || path.contains(&terminal_psi::StructuralPathSegment::Referent)
-                });
+                if !live.references.is_empty() {
+                    live.references.retain(|(carrier, path), _| {
+                        carrier != place
+                            || path.contains(&terminal_psi::StructuralPathSegment::Referent)
+                    });
+                }
             }
             TerminalAffineCleanupAction::DiscardRoot(place) => {
                 if live.views.contains_key(place) || live.block_views.contains(*place) {
@@ -842,14 +844,56 @@ pub(crate) fn lower_terminator(
             provenance
                 .edges
                 .extend([when_true.psi_edge, when_false.psi_edge]);
-            let mut true_exit = live.clone();
-            let mut false_exit = live.clone();
-            let lowered_true = successor(&mut true_exit, when_true)?;
-            let lowered_false = successor(&mut false_exit, when_false)?;
-            live.finish_reference_edges(vec![
-                true_exit.reference_edge_exit(when_true.target),
-                false_exit.reference_edge_exit(when_false.target),
-            ]);
+            let true_is_trivial =
+                when_true.structural_bindings.is_empty() && when_true.cleanup_actions.is_empty();
+            let false_is_trivial =
+                when_false.structural_bindings.is_empty() && when_false.cleanup_actions.is_empty();
+            let trivial_successor = |edge: &abstract_operations::AbstractSuccessor| {
+                let destination = function
+                    .block(edge.target)
+                    .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+                if !destination.structural_parameters.is_empty() {
+                    return Err(LoweringError::unsupported_control_flow(function.machine));
+                }
+                Ok(TargetControlSuccessor {
+                    psi_edge: edge.psi_edge,
+                    target: edge.target,
+                    bindings: edge.bindings.clone(),
+                    structural_bindings: Vec::new(),
+                    structural_indices: Vec::new(),
+                    work: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                })
+            };
+            let (lowered_true, lowered_false) = if true_is_trivial && false_is_trivial {
+                (
+                    trivial_successor(when_true)?,
+                    trivial_successor(when_false)?,
+                )
+            } else {
+                let (lowered_true, true_edge_exit) = if true_is_trivial {
+                    (
+                        trivial_successor(when_true)?,
+                        live.reference_edge_exit(when_true.target),
+                    )
+                } else {
+                    let mut true_exit = live.clone();
+                    let lowered = successor(&mut true_exit, when_true)?;
+                    (lowered, true_exit.reference_edge_exit(when_true.target))
+                };
+                let (lowered_false, false_edge_exit) = if false_is_trivial {
+                    (
+                        trivial_successor(when_false)?,
+                        live.reference_edge_exit(when_false.target),
+                    )
+                } else {
+                    let mut false_exit = live.clone();
+                    let lowered = successor(&mut false_exit, when_false)?;
+                    (lowered, false_exit.reference_edge_exit(when_false.target))
+                };
+                live.finish_reference_edges(vec![true_edge_exit, false_edge_exit]);
+                (lowered_true, lowered_false)
+            };
             Ok(TargetControlTerminator::Conditional {
                 condition_source: *condition,
                 condition: expression,
