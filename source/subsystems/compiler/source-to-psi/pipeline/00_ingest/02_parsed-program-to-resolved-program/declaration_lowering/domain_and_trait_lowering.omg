@@ -1,0 +1,182 @@
+// Stage 02 domain and trait declaration lowering: domain semantic-identity
+// scheme classification, proof-fact exclusion filtering with authored
+// membership custody tracking, and trait requirement head validation.
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_TOOLCHAIN: u8 = 1u8;
+public const ORIGIN_TOOLCHAIN_LIBRARY: u8 = 2u8;
+public const ORIGIN_TOOLCHAIN_CONTRACT: u8 = 3u8;
+
+public const ID_SCHEME_UNQUALIFIED: u8 = 0u8;
+public const ID_SCHEME_PACKAGE: u8 = 1u8;
+public const ID_SCHEME_TOOLCHAIN: u8 = 2u8;
+public const ID_SCHEME_TOOLCHAIN_LIBRARY: u8 = 3u8;
+public const ID_SCHEME_TOOLCHAIN_CONTRACT: u8 = 4u8;
+public const ID_SCHEME_UNMANAGED: u8 = 5u8;
+
+public const FACT_KIND_EXPRESSION: u8 = 0u8;
+public const FACT_KIND_MEMBERSHIP: u8 = 1u8;
+
+public const TRAIT_HEAD_NAMED: u8 = 0u8;
+public const TRAIT_HEAD_GENERIC: u8 = 1u8;
+public const TRAIT_HEAD_OTHER: u8 = 2u8;
+
+public data DomainIdentityPlan [copy] {
+    scheme: u8;
+    uses_directory_namespace: bool;
+}
+
+public data ProofFactLoweringSummary [copy] {
+    retained_expression_count: u32;
+    retained_membership_count: u32;
+    pending_authored_membership_count: u32;
+    skipped_obligation_count: u32;
+}
+
+public machine classify_domain_identity_plan(
+    has_owner: bool,
+    has_package_identity: bool,
+    origin: u8,
+    is_build_prelude_path: bool
+) -> DomainIdentityPlan {
+    match has_owner {
+        false -> DomainIdentityPlan {
+                scheme: ID_SCHEME_UNQUALIFIED,
+                uses_directory_namespace: false
+            },
+        true ->
+            match has_package_identity {
+                true -> DomainIdentityPlan { scheme: ID_SCHEME_PACKAGE, uses_directory_namespace: true },
+                false ->
+                    match origin {
+                        1u8 -> DomainIdentityPlan {
+                                scheme: ID_SCHEME_TOOLCHAIN,
+                                uses_directory_namespace: is_build_prelude_path
+                            },
+                        2u8 -> DomainIdentityPlan {
+                                scheme: ID_SCHEME_TOOLCHAIN_LIBRARY,
+                                uses_directory_namespace: false
+                            },
+                        3u8 -> DomainIdentityPlan {
+                                scheme: ID_SCHEME_TOOLCHAIN_CONTRACT,
+                                uses_directory_namespace: true
+                            },
+                        _ -> DomainIdentityPlan { scheme: ID_SCHEME_UNMANAGED, uses_directory_namespace: true }
+                    }
+            }
+    }
+}
+
+machine offset_is_excluded(
+    excluded: @[u32],
+    index: u64,
+    offset: u32
+) -> bool
+    requires index <= excluded.length
+    terminates by excluded.length - index
+{
+    match index < excluded.length {
+        false -> false,
+        true ->
+            match excluded[index] == offset {
+                true -> true,
+                false -> offset_is_excluded(excluded, index + 1u64, offset)
+            }
+    }
+}
+
+machine plan_proof_facts_loop(
+    fact_kinds: @[u8],
+    excluded_offsets: @[u32],
+    has_authored_exposure: bool,
+    index: u64,
+    offset: u32,
+    expr_count: u32,
+    mem_count: u32,
+    pending_mem_count: u32,
+    skipped_count: u32
+) -> ProofFactLoweringSummary
+    requires index <= fact_kinds.length
+    terminates by fact_kinds.length - index
+{
+    match index < fact_kinds.length {
+        false ->
+            ProofFactLoweringSummary {
+                retained_expression_count: expr_count,
+                retained_membership_count: mem_count,
+                pending_authored_membership_count: pending_mem_count,
+                skipped_obligation_count: skipped_count
+            },
+        true ->
+            match offset_is_excluded(excluded_offsets, 0u64, offset) {
+                true ->
+                    plan_proof_facts_loop(
+                        fact_kinds,
+                        excluded_offsets,
+                        has_authored_exposure,
+                        index + 1u64,
+                        offset +% 1u32,
+                        expr_count,
+                        mem_count,
+                        pending_mem_count,
+                        skipped_count +% 1u32
+                    ),
+                false -> {
+                    let is_mem: bool = fact_kinds[index] == FACT_KIND_MEMBERSHIP;
+                    let next_expr: u32 = match is_mem {
+                        true -> expr_count,
+                        false -> expr_count +% 1u32
+                    };
+                    let next_mem: u32 = match is_mem {
+                        true -> mem_count +% 1u32,
+                        false -> mem_count
+                    };
+                    let next_pending: u32 = match is_mem && has_authored_exposure {
+                        true -> pending_mem_count +% 1u32,
+                        false -> pending_mem_count
+                    };
+                    plan_proof_facts_loop(
+                        fact_kinds,
+                        excluded_offsets,
+                        has_authored_exposure,
+                        index + 1u64,
+                        offset +% 1u32,
+                        next_expr,
+                        next_mem,
+                        next_pending,
+                        skipped_count
+                    )
+                }
+            }
+    }
+}
+
+public machine plan_proof_fact_lowering(
+    fact_kinds: @[u8],
+    excluded_offsets: @[u32],
+    has_authored_exposure: bool
+) -> ProofFactLoweringSummary {
+    match fact_kinds.length == 0u64 {
+        true ->
+            ProofFactLoweringSummary {
+                retained_expression_count: 0u32,
+                retained_membership_count: 0u32,
+                pending_authored_membership_count: 0u32,
+                skipped_obligation_count: 0u32
+            },
+        false -> plan_proof_facts_loop(fact_kinds, excluded_offsets, has_authored_exposure, 0u64, 0u32, 0u32, 0u32, 0u32, 0u32)
+    }
+}
+
+public machine validate_trait_requirement_head(
+    type_ref_kind: u8
+) -> bool {
+    type_ref_kind == TRAIT_HEAD_NAMED || type_ref_kind == TRAIT_HEAD_GENERIC
+}
+
+public machine trait_requirements_is_empty(
+    parent_count: u32,
+    required_trait_count: u32
+) -> bool {
+    parent_count == 0u32 && required_trait_count == 0u32
+}

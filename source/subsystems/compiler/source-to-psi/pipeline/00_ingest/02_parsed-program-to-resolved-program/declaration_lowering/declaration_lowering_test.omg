@@ -1,4 +1,5 @@
 use data_lowering.omg as dl;
+use domain_and_trait_lowering.omg as dtl;
 use item_lowering.omg as il;
 
 public trait Stage02DeclarationLoweringTests {
@@ -328,4 +329,78 @@ public machine test_conformance_row_lowering_and_span_merge()
 
     let merged_cross_file: |il|::MergedSourceSpan = |il|::merge_selection_path_span(true, 5u32, 10u32, 6u32, 28u32);
     assert_equal_bool(merged_cross_file.valid, false);
+}
+
+// 8. Domain semantic-identity scheme selection and lazy directory-namespace eligibility.
+public machine test_domain_semantic_identity_plan()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let pkg: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(true, true, |dtl|::ORIGIN_USER, false);
+    assert_equal_u8(pkg.scheme, |dtl|::ID_SCHEME_PACKAGE);
+    assert_equal_bool(pkg.uses_directory_namespace, true);
+
+    let core_non_prelude: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(true, false, |dtl|::ORIGIN_TOOLCHAIN, false);
+    assert_equal_u8(core_non_prelude.scheme, |dtl|::ID_SCHEME_TOOLCHAIN);
+    assert_equal_bool(core_non_prelude.uses_directory_namespace, false);
+
+    let core_prelude: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(true, false, |dtl|::ORIGIN_TOOLCHAIN, true);
+    assert_equal_u8(core_prelude.scheme, |dtl|::ID_SCHEME_TOOLCHAIN);
+    assert_equal_bool(core_prelude.uses_directory_namespace, true);
+
+    let tc_lib: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(true, false, |dtl|::ORIGIN_TOOLCHAIN_LIBRARY, false);
+    assert_equal_u8(tc_lib.scheme, |dtl|::ID_SCHEME_TOOLCHAIN_LIBRARY);
+    assert_equal_bool(tc_lib.uses_directory_namespace, false);
+
+    let no_owner: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(false, false, |dtl|::ORIGIN_USER, false);
+    assert_equal_u8(no_owner.scheme, |dtl|::ID_SCHEME_UNQUALIFIED);
+    assert_equal_bool(no_owner.uses_directory_namespace, false);
+}
+
+// 9. Proof-fact exclusion skips instantiation obligation offsets and tracks authored membership custody.
+public machine test_proof_fact_exclusion_and_membership_custody()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable facts: [u8; 5];
+    facts[0u64] = |dtl|::FACT_KIND_EXPRESSION;
+    facts[1u64] = |dtl|::FACT_KIND_MEMBERSHIP;
+    facts[2u64] = |dtl|::FACT_KIND_EXPRESSION;
+    facts[3u64] = |dtl|::FACT_KIND_MEMBERSHIP;
+    facts[4u64] = |dtl|::FACT_KIND_MEMBERSHIP;
+
+    mutable excluded: [u32; 2];
+    excluded[0u64] = 1u32;
+    excluded[1u64] = 2u32;
+
+    let with_exp: |dtl|::ProofFactLoweringSummary = |dtl|::plan_proof_fact_lowering(@facts[..], @excluded[..], true);
+    assert_equal_u32(with_exp.retained_expression_count, 1u32);
+    assert_equal_u32(with_exp.retained_membership_count, 2u32);
+    assert_equal_u32(with_exp.pending_authored_membership_count, 2u32);
+    assert_equal_u32(with_exp.skipped_obligation_count, 2u32);
+
+    let no_exp: |dtl|::ProofFactLoweringSummary = |dtl|::plan_proof_fact_lowering(@facts[..], @excluded[..], false);
+    assert_equal_u32(no_exp.retained_membership_count, 2u32);
+    assert_equal_u32(no_exp.pending_authored_membership_count, 0u32);
+
+    let empty: |dtl|::ProofFactLoweringSummary = |dtl|::plan_proof_fact_lowering(@facts[0u64..0u64], @excluded[..], true);
+    assert_equal_u32(empty.retained_expression_count, 0u32);
+    assert_equal_u32(empty.skipped_obligation_count, 0u32);
+}
+
+// 10. Trait requirement head validation and empty requirements fast path.
+public machine test_trait_requirement_head_validation()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|dtl|::validate_trait_requirement_head(|dtl|::TRAIT_HEAD_NAMED), true);
+    assert_equal_bool(|dtl|::validate_trait_requirement_head(|dtl|::TRAIT_HEAD_GENERIC), true);
+    assert_equal_bool(|dtl|::validate_trait_requirement_head(|dtl|::TRAIT_HEAD_OTHER), false);
+
+    assert_equal_bool(|dtl|::trait_requirements_is_empty(0u32, 0u32), true);
+    assert_equal_bool(|dtl|::trait_requirements_is_empty(1u32, 0u32), false);
+    assert_equal_bool(|dtl|::trait_requirements_is_empty(0u32, 2u32), false);
 }
