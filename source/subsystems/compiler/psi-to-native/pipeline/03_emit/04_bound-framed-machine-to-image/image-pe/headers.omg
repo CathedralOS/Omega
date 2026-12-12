@@ -76,23 +76,77 @@ public machine pe_dll_characteristics(
     }
 }
 
-machine write_zeros(
+machine zero_range_8(
     buf: @mutable [u8],
-    pos: u64,
-    remaining: u64
-) -> |cb|::WriteResult
-    terminates by remaining
+    i: u64,
+    end: u64
+)
+    requires i <= end && end <= buf.length
+    terminates by end - i
 {
-    transition remaining == 0u64 {
-        true -> |cb|::WriteResult { ok: true, next_pos: pos },
-        _ -> {
-            let r: |cb|::WriteResult = |cb|::write_byte(buf, pos, 0u8);
-            transition r.ok {
-                false -> r,
-                _ -> write_zeros(buf, r.next_pos, remaining - 1u64)
+    match end >= 8u64 && i <= end - 8u64 {
+        true -> {
+            buf[i] = 0u8;
+            buf[i + 1u64] = 0u8;
+            buf[i + 2u64] = 0u8;
+            buf[i + 3u64] = 0u8;
+            buf[i + 4u64] = 0u8;
+            buf[i + 5u64] = 0u8;
+            buf[i + 6u64] = 0u8;
+            buf[i + 7u64] = 0u8;
+            zero_range_8(buf, i + 8u64, end)
+        },
+        false ->
+            match i < end {
+                true -> {
+                    buf[i] = 0u8;
+                    zero_range_8(buf, i + 1u64, end)
+                },
+                false -> {
+                }
             }
-        }
     }
+}
+
+machine put_u16_le(
+    buf: @mutable [u8],
+    off: u64,
+    v: u16
+)
+    requires buf.length >= 2u64 && off <= buf.length - 2u64
+{
+    buf[off] = (v & 0xffu16) as u8;
+    buf[off + 1u64] = ((v >> 8u16) & 0xffu16) as u8;
+}
+
+machine put_u32_le(
+    buf: @mutable [u8],
+    off: u64,
+    v: u32
+)
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
+{
+    buf[off] = (v & 0xffu32) as u8;
+    buf[off + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
+    buf[off + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
+    buf[off + 3u64] = ((v >> 24u32) & 0xffu32) as u8;
+}
+
+machine put_u64_le(
+    buf: @mutable [u8],
+    off: u64,
+    v: u64
+)
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
+{
+    buf[off] = (v & 0xffu64) as u8;
+    buf[off + 1u64] = ((v >> 8u64) & 0xffu64) as u8;
+    buf[off + 2u64] = ((v >> 16u64) & 0xffu64) as u8;
+    buf[off + 3u64] = ((v >> 24u64) & 0xffu64) as u8;
+    buf[off + 4u64] = ((v >> 32u64) & 0xffu64) as u8;
+    buf[off + 5u64] = ((v >> 40u64) & 0xffu64) as u8;
+    buf[off + 6u64] = ((v >> 48u64) & 0xffu64) as u8;
+    buf[off + 7u64] = ((v >> 56u64) & 0xffu64) as u8;
 }
 
 // Mirrors `write_dos_header` (exact 128-byte DOS stub).
@@ -100,22 +154,15 @@ public machine write_dos_header(
     buf: @mutable [u8],
     pos: u64
 ) -> |cb|::WriteResult {
-    let mz: [u8; 2] = [77u8, 90u8];
-    let r0: |cb|::WriteResult = |cb|::write_bytes(buf, pos, @mz[..]);
-    transition r0.ok {
-        false -> r0,
-        _ -> {
-            let r1: |cb|::WriteResult = write_zeros(buf, r0.next_pos, 58u64);
-            transition r1.ok {
-                false -> r1,
-                _ -> {
-                    let r2: |cb|::WriteResult = |cb|::write_u32(buf, r1.next_pos, DOS_HEADER_SIZE as u32);
-                    transition r2.ok {
-                        false -> r2,
-                        _ -> write_zeros(buf, r2.next_pos, 64u64)
-                    }
-                }
-            }
+    match pos > 18446744073709551487u64 || buf.length < DOS_HEADER_SIZE || pos > buf.length - DOS_HEADER_SIZE {
+        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+        false -> {
+            let end_pos: u64 = pos + DOS_HEADER_SIZE;
+            zero_range_8(buf, pos, end_pos);
+            buf[pos] = 77u8;
+            buf[pos + 1u64] = 90u8;
+            put_u32_le(buf, pos + 60u64, DOS_HEADER_SIZE as u32);
+            |cb|::WriteResult { ok: true, next_pos: end_pos }
         }
     }
 }
@@ -127,24 +174,12 @@ public machine write_pe_headers(
     input: PeHeaderInput
 ) -> |cb|::WriteResult {
     let total: u64 = 264u64;
-    transition pos > 18446744073709551351u64 {
+    match pos > 18446744073709551351u64 || buf.length < total || pos > buf.length - total {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
-        _ -> {
-            transition pos > buf.length {
-                true -> |cb|::WriteResult { ok: false, next_pos: pos },
-                _ -> {
-                    transition buf.length - pos < total {
-                        true -> |cb|::WriteResult { ok: false, next_pos: pos },
-                        _ -> {
-                            let rz: |cb|::WriteResult = write_zeros(buf, pos, total);
-                            transition rz.ok {
-                                false -> rz,
-                                _ -> write_fields(buf, pos, input, rz.next_pos)
-                            }
-                        }
-                    }
-                }
-            }
+        false -> {
+            let end_pos: u64 = pos + total;
+            zero_range_8(buf, pos, end_pos);
+            write_fields(buf, pos, input, end_pos)
         }
     }
 
@@ -154,48 +189,48 @@ public machine write_pe_headers(
         input: PeHeaderInput,
         end_pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= 18446744073709551351u64
+        requires pos <= 18446744073709551351u64 && buf.length >= 264u64 && pos <= buf.length - 264u64
     {
-        let sig: [u8; 4] = [80u8, 69u8, 0u8, 0u8];
-        let _sig: |cb|::WriteResult = |cb|::write_bytes(buf, pos, @sig[..]);
+        buf[pos] = 80u8;
+        buf[pos + 1u64] = 69u8;
         // COFF header (+4..+24)
-        let _m: |cb|::WriteResult = |cb|::write_u16(buf, pos + 4u64, pe_isa_machine(input.isa));
-        let _sc: |cb|::WriteResult = |cb|::write_u16(buf, pos + 6u64, input.section_count);
-        let _oh: |cb|::WriteResult = |cb|::write_u16(buf, pos + 20u64, OPTIONAL_HEADER_SIZE as u16);
-        let _fc: |cb|::WriteResult = |cb|::write_u16(buf, pos + 22u64, input.file_characteristics);
+        put_u16_le(buf, pos + 4u64, pe_isa_machine(input.isa));
+        put_u16_le(buf, pos + 6u64, input.section_count);
+        put_u16_le(buf, pos + 20u64, OPTIONAL_HEADER_SIZE as u16);
+        put_u16_le(buf, pos + 22u64, input.file_characteristics);
         // Optional header (+24..+136)
         let opt: u64 = pos + 24u64;
-        let _mg: |cb|::WriteResult = |cb|::write_u16(buf, opt, PE32_PLUS_MAGIC);
-        let _soc: |cb|::WriteResult = |cb|::write_u32(buf, opt + 4u64, input.size_of_code);
-        let _soi: |cb|::WriteResult = |cb|::write_u32(buf, opt + 8u64, input.size_of_initialized_data);
-        let _ent: |cb|::WriteResult = |cb|::write_u32(buf, opt + 16u64, input.entry_rva);
-        let _boc: |cb|::WriteResult = |cb|::write_u32(buf, opt + 20u64, TEXT_RVA);
-        let _ib: |cb|::WriteResult = |cb|::write_u64(buf, opt + 24u64, IMAGE_BASE);
-        let _sa: |cb|::WriteResult = |cb|::write_u32(buf, opt + 32u64, SECTION_ALIGNMENT as u32);
-        let _fa: |cb|::WriteResult = |cb|::write_u32(buf, opt + 36u64, FILE_ALIGNMENT as u32);
-        let _osv: |cb|::WriteResult = |cb|::write_u16(buf, opt + 40u64, 6u16);
-        let _ssv: |cb|::WriteResult = |cb|::write_u16(buf, opt + 48u64, 6u16);
-        let _img: |cb|::WriteResult = |cb|::write_u32(buf, opt + 56u64, input.size_of_image);
-        let _hdr: |cb|::WriteResult = |cb|::write_u32(buf, opt + 60u64, input.size_of_headers);
-        let _sub: |cb|::WriteResult = |cb|::write_u16(buf, opt + 68u64, input.subsystem);
-        let _dll: |cb|::WriteResult = |cb|::write_u16(buf, opt + 70u64, pe_dll_characteristics(input.isa, input.has_reloc));
-        let _sr: |cb|::WriteResult = |cb|::write_u64(buf, opt + 72u64, input.stack_reserve);
-        let _scmt: |cb|::WriteResult = |cb|::write_u64(buf, opt + 80u64, 4096u64);
-        let _hr: |cb|::WriteResult = |cb|::write_u64(buf, opt + 88u64, 1048576u64);
-        let _hcmt: |cb|::WriteResult = |cb|::write_u64(buf, opt + 96u64, 4096u64);
-        let _ndd: |cb|::WriteResult = |cb|::write_u32(buf, opt + 108u64, 16u32);
+        put_u16_le(buf, opt, PE32_PLUS_MAGIC);
+        put_u32_le(buf, opt + 4u64, input.size_of_code);
+        put_u32_le(buf, opt + 8u64, input.size_of_initialized_data);
+        put_u32_le(buf, opt + 16u64, input.entry_rva);
+        put_u32_le(buf, opt + 20u64, TEXT_RVA);
+        put_u64_le(buf, opt + 24u64, IMAGE_BASE);
+        put_u32_le(buf, opt + 32u64, SECTION_ALIGNMENT as u32);
+        put_u32_le(buf, opt + 36u64, FILE_ALIGNMENT as u32);
+        put_u16_le(buf, opt + 40u64, 6u16);
+        put_u16_le(buf, opt + 48u64, 6u16);
+        put_u32_le(buf, opt + 56u64, input.size_of_image);
+        put_u32_le(buf, opt + 60u64, input.size_of_headers);
+        put_u16_le(buf, opt + 68u64, input.subsystem);
+        put_u16_le(buf, opt + 70u64, pe_dll_characteristics(input.isa, input.has_reloc));
+        put_u64_le(buf, opt + 72u64, input.stack_reserve);
+        put_u64_le(buf, opt + 80u64, 4096u64);
+        put_u64_le(buf, opt + 88u64, 1048576u64);
+        put_u64_le(buf, opt + 96u64, 4096u64);
+        put_u32_le(buf, opt + 108u64, 16u32);
         // Data directories (16 * 8 = 128 bytes at opt + 112)
         let dd: u64 = opt + 112u64;
-        let _d0a: |cb|::WriteResult = |cb|::write_u32(buf, dd, input.export_directory_rva);
-        let _d0b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 4u64, input.export_directory_size);
-        let _d1a: |cb|::WriteResult = |cb|::write_u32(buf, dd + 8u64, input.import_directory_rva);
-        let _d1b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 12u64, input.import_directory_size);
-        let _d3a: |cb|::WriteResult = |cb|::write_u32(buf, dd + 24u64, input.exception_directory_rva);
-        let _d3b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 28u64, input.exception_directory_size);
-        let _d5a: |cb|::WriteResult = |cb|::write_u32(buf, dd + 40u64, input.reloc_directory_rva);
-        let _d5b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 44u64, input.reloc_directory_size);
-        let _d12a: |cb|::WriteResult = |cb|::write_u32(buf, dd + 96u64, input.iat_rva);
-        let _d12b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 100u64, input.iat_size);
+        put_u32_le(buf, dd, input.export_directory_rva);
+        put_u32_le(buf, dd + 4u64, input.export_directory_size);
+        put_u32_le(buf, dd + 8u64, input.import_directory_rva);
+        put_u32_le(buf, dd + 12u64, input.import_directory_size);
+        put_u32_le(buf, dd + 24u64, input.exception_directory_rva);
+        put_u32_le(buf, dd + 28u64, input.exception_directory_size);
+        put_u32_le(buf, dd + 40u64, input.reloc_directory_rva);
+        put_u32_le(buf, dd + 44u64, input.reloc_directory_size);
+        put_u32_le(buf, dd + 96u64, input.iat_rva);
+        put_u32_le(buf, dd + 100u64, input.iat_size);
         |cb|::WriteResult { ok: true, next_pos: end_pos }
     }
 }
@@ -211,24 +246,12 @@ public machine write_section_header(
     raw_pointer: u32,
     characteristics: u32
 ) -> |cb|::WriteResult {
-    transition pos > 18446744073709551575u64 {
+    match pos > 18446744073709551575u64 || buf.length < SECTION_HEADER_SIZE || pos > buf.length - SECTION_HEADER_SIZE {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
-        _ -> {
-            transition pos > buf.length {
-                true -> |cb|::WriteResult { ok: false, next_pos: pos },
-                _ -> {
-                    transition buf.length - pos < SECTION_HEADER_SIZE {
-                        true -> |cb|::WriteResult { ok: false, next_pos: pos },
-                        _ -> {
-                            let rz: |cb|::WriteResult = write_zeros(buf, pos, SECTION_HEADER_SIZE);
-                            transition rz.ok {
-                                false -> rz,
-                                _ -> write_sec_fields(buf, pos, name, virtual_size, virtual_address, raw_size, raw_pointer, characteristics, rz.next_pos)
-                            }
-                        }
-                    }
-                }
-            }
+        false -> {
+            let end_pos: u64 = pos + SECTION_HEADER_SIZE;
+            zero_range_8(buf, pos, end_pos);
+            write_sec_fields(buf, pos, name, virtual_size, virtual_address, raw_size, raw_pointer, characteristics, end_pos)
         }
     }
 
@@ -243,40 +266,38 @@ public machine write_section_header(
         characteristics: u32,
         end_pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= 18446744073709551575u64
+        requires pos <= 18446744073709551575u64 && buf.length >= SECTION_HEADER_SIZE && pos <= buf.length - SECTION_HEADER_SIZE
     {
         let copy_len: u64 = match name.length < 8u64 {
             true -> name.length,
             _ -> 8u64
         };
-        let _cn: |cb|::WriteResult = copy_prefix(buf, pos, name, 0u64, copy_len);
-        let _vs: |cb|::WriteResult = |cb|::write_u32(buf, pos + 8u64, virtual_size);
-        let _va: |cb|::WriteResult = |cb|::write_u32(buf, pos + 12u64, virtual_address);
-        let _rs: |cb|::WriteResult = |cb|::write_u32(buf, pos + 16u64, raw_size);
-        let _rp: |cb|::WriteResult = |cb|::write_u32(buf, pos + 20u64, raw_pointer);
-        let _ch: |cb|::WriteResult = |cb|::write_u32(buf, pos + 36u64, characteristics);
+        copy_prefix(buf, pos, name, 0u64, copy_len);
+        put_u32_le(buf, pos + 8u64, virtual_size);
+        put_u32_le(buf, pos + 12u64, virtual_address);
+        put_u32_le(buf, pos + 16u64, raw_size);
+        put_u32_le(buf, pos + 20u64, raw_pointer);
+        put_u32_le(buf, pos + 36u64, characteristics);
         |cb|::WriteResult { ok: true, next_pos: end_pos }
     }
 
     machine copy_prefix(
         buf: @mutable [u8],
-        pos: u64,
+        dst_pos: u64,
         name: @[u8],
         byte_index: u64,
         len: u64
-    ) -> |cb|::WriteResult
-        requires byte_index <= len && len <= name.length
+    )
+        requires byte_index <= len && len <= name.length && dst_pos <= buf.length
         terminates by len - byte_index
     {
-        transition byte_index < len {
+        transition byte_index < len && dst_pos < buf.length {
             true -> {
-                let r: |cb|::WriteResult = |cb|::write_byte(buf, pos, name[byte_index]);
-                transition r.ok {
-                    false -> r,
-                    _ -> copy_prefix(buf, r.next_pos, name, byte_index + 1u64, len)
-                }
+                buf[dst_pos] = name[byte_index];
+                copy_prefix(buf, dst_pos + 1u64, name, byte_index + 1u64, len)
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            _ -> {
+            }
         }
     }
 }
