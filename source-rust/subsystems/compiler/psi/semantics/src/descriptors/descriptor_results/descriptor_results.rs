@@ -1,7 +1,7 @@
 pub(crate) use super::replay;
 
 pub(crate) use crate::exactly_one::exactly_one;
-pub(crate) use std::collections::{BTreeMap, BTreeSet};
+pub(crate) use std::collections::BTreeMap;
 
 pub(crate) use semantic_vocabulary::{MachineId, PlaceId, StructuralPlaceKind, StructuralTypeId};
 pub(crate) use terminal_psi::{
@@ -462,6 +462,10 @@ impl<K: Ord, V> FlatIdMap<K, V> {
     pub fn keys(&self) -> impl Iterator<Item = &K> {
         self.0.iter().map(|(key, _)| key)
     }
+
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.0.iter().map(|(_, value)| value)
+    }
 }
 
 impl<K: Ord, V> std::ops::Index<&K> for FlatIdMap<K, V> {
@@ -537,6 +541,119 @@ impl<K: Ord, V, const N: usize> From<[(K, V); N]> for FlatIdMap<K, V> {
     }
 }
 
+/// Flat sorted unique set backed by contiguous storage.
+///
+/// Replaces `BTreeSet<T>` on per-machine descriptor tables while preserving
+/// sorted iteration order and exact set semantics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlatIdSet<T>(Vec<T>);
+
+impl<T> Default for FlatIdSet<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T: Ord> FlatIdSet<T> {
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn contains(&self, item: &T) -> bool {
+        self.0.binary_search(item).is_ok()
+    }
+
+    pub fn insert(&mut self, item: T) -> bool {
+        if self.0.last().is_some_and(|last| *last < item) {
+            self.0.push(item);
+            return true;
+        }
+        match self.0.binary_search(&item) {
+            Ok(_) => false,
+            Err(index) => {
+                self.0.insert(index, item);
+                true
+            }
+        }
+    }
+
+    pub fn remove(&mut self, item: &T) -> bool {
+        let Ok(index) = self.0.binary_search(item) else {
+            return false;
+        };
+        self.0.remove(index);
+        true
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.0.iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a FlatIdSet<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<T> IntoIterator for FlatIdSet<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<T: Ord> FromIterator<T> for FlatIdSet<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut items: Vec<T> = iter.into_iter().collect();
+        if items.len() > 1 {
+            if !items.is_sorted() {
+                items.sort_unstable();
+            }
+            items.dedup();
+        }
+        Self(items)
+    }
+}
+
+impl<T: Ord, const N: usize> From<[T; N]> for FlatIdSet<T> {
+    fn from(items: [T; N]) -> Self {
+        items.into_iter().collect()
+    }
+}
+
+#[cfg(test)]
+mod flat_id_set_tests {
+    use super::FlatIdSet;
+
+    #[test]
+    fn flat_id_set_maintains_sorted_uniqueness_and_removal() {
+        let mut set = FlatIdSet::from([5u32, 2, 5, 1, 3]);
+        assert_eq!(set.len(), 4);
+        assert_eq!(set.iter().copied().collect::<Vec<_>>(), vec![1, 2, 3, 5]);
+        assert!(set.insert(4));
+        assert!(!set.insert(3));
+        assert!(set.insert(9));
+        assert!(set.contains(&4));
+        assert!(set.remove(&2));
+        assert!(!set.remove(&2));
+        assert_eq!(set.into_iter().collect::<Vec<_>>(), vec![1, 3, 4, 5, 9]);
+    }
+}
+
 pub struct DescriptorMachine {
     pub id: MachineId,
     pub returns: Option<Vec<(DescriptorPosition, DescriptorLocation)>>,
@@ -549,14 +666,14 @@ pub struct DescriptorMachine {
     /// `EstablishZeroedStructural` operations whose result type contains at
     /// least one zero-initialized sum. Kept symbolically as `(place, type)`
     /// rather than expanding every fixed-array element into `case_constructors`.
-    pub zeroed_case_roots: BTreeMap<DescriptorPosition, (PlaceId, StructuralTypeId)>,
+    pub zeroed_case_roots: FlatIdMap<DescriptorPosition, (PlaceId, StructuralTypeId)>,
     pub case_successors: BTreeMap<DescriptorPosition, Vec<(DescriptorCasePredicate, bool)>>,
     pub originations: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, DescriptorCallOrigin)>>,
     pub projections:
         BTreeMap<(DescriptorPosition, DescriptorLocation, DescriptorLocation), Projection>,
     pub contents_queries: DescriptorReadQueries,
     pub contents_transfers: BTreeMap<DescriptorPosition, Vec<DescriptorContentsTransfer>>,
-    pub payload_producers: BTreeMap<DescriptorPosition, PlaceId>,
+    pub payload_producers: FlatIdMap<DescriptorPosition, PlaceId>,
     pub payload_entry_predicates: Option<(PropositionContext, Vec<Proposition>)>,
     /// Only literal definitions have rows. Their value IDs are sorted and
     /// unique within this machine. Their ordinals survive calls.
@@ -571,8 +688,9 @@ pub struct DescriptorMachine {
     pub payload_invalidations: BTreeMap<DescriptorPosition, Vec<Option<DescriptorContentsQuery>>>,
     /// Private caller inputs and inline tags that a checked call cannot reach through its arguments.
     pub private_storage: PrivateStorage,
-    pub unresolved_contents_writes: BTreeSet<DescriptorPosition>,
-    pub storage_derivations: BTreeSet<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>,
+    pub unresolved_contents_writes: FlatIdSet<DescriptorPosition>,
+    pub storage_derivations:
+        FlatIdSet<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>,
     /// Missing is not a call; None is a real invocation whose effects
     /// cannot be represented. Known rows retain their exact ordered owners.
     pub calls: BTreeMap<DescriptorPosition, Option<Vec<DescriptorInvocation>>>,

@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 fn location(number: u64) -> DescriptorLocation {
     DescriptorLocation::whole(PlaceId::new(number).unwrap())
@@ -198,13 +199,13 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         entry: positions[0],
         flow: flow.clone(),
         case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
+        zeroed_case_roots: Default::default(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
         contents_queries: BTreeMap::new(),
         contents_transfers: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        payload_producers: Default::default(),
         payload_entry_predicates: None,
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
@@ -216,8 +217,8 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         scalar_payload_writes: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations: BTreeSet::new(),
+        unresolved_contents_writes: Default::default(),
+        storage_derivations: Default::default(),
         calls: BTreeMap::new(),
         normal_exits: vec![positions[2]],
     };
@@ -719,13 +720,13 @@ fn bare_machine(
         entry,
         flow: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
+        zeroed_case_roots: Default::default(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
         contents_queries: BTreeMap::new(),
         contents_transfers: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        payload_producers: Default::default(),
         payload_entry_predicates: None,
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
@@ -737,8 +738,8 @@ fn bare_machine(
         scalar_payload_writes: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations,
+        unresolved_contents_writes: Default::default(),
+        storage_derivations: storage_derivations.into_iter().collect(),
         calls: BTreeMap::new(),
         normal_exits: vec![entry],
     }
@@ -785,7 +786,7 @@ fn replay_joins_diamond_inputs_once_and_keeps_loop_effects() {
             let mut replay = Replay::new(&[], std::slice::from_ref(&machine));
             let states = replay.states(identity, 0).expect("complete control flow");
             assert_eq!(states.len(), machine.flow.len());
-            for (&(_, point), state) in states.iter() {
+            for (&(_, point), state) in &*states {
                 assert_eq!(
                     state.contents_invalidated,
                     point >= 3 || (backedge && point == 2)
@@ -834,7 +835,7 @@ fn an_unresolved_write_only_invalidates_returns_it_can_reach() {
     ]);
     // An unknown write at a normal exit counts, including its cleanup.
     for (site, invalidates_return) in [(write, false), (normal, true), (entry, true)] {
-        machine.unresolved_contents_writes = BTreeSet::from([site]);
+        machine.unresolved_contents_writes = FlatIdSet::from_iter([site]);
         let mut replay = Replay::new(&[], std::slice::from_ref(&machine));
         let summary = replay.summary(identity, 0).expect("valid descriptor graph");
         assert_eq!(summary.invalidates_contents, invalidates_return);

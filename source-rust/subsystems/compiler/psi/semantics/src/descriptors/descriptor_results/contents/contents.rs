@@ -1432,8 +1432,7 @@ pub struct DescriptorStoreFlow<'a> {
         crate::descriptor_lifetimes::DescriptorPosition,
         Vec<DescriptorContentsTransfer>,
     >,
-    pub unresolved:
-        &'a mut std::collections::BTreeSet<crate::descriptor_lifetimes::DescriptorPosition>,
+    pub unresolved: &'a mut super::FlatIdSet<crate::descriptor_lifetimes::DescriptorPosition>,
 }
 
 pub fn descriptor_leaf_store(

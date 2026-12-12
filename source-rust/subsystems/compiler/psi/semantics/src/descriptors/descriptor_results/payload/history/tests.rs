@@ -59,7 +59,7 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         projections: BTreeMap::new(),
         contents_queries: BTreeMap::new(),
         contents_transfers: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        payload_producers: FlatIdMap::new(),
         payload_entry_predicates: Some((
             semantic_vocabulary::PropositionContext::from_value_types([
                 (ValueId::new(1).unwrap(), ScalarType::Boolean),
@@ -78,11 +78,11 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         scalar_payload_writes: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
+        zeroed_case_roots: FlatIdMap::new(),
         case_successors: BTreeMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations: BTreeSet::new(),
+        unresolved_contents_writes: FlatIdSet::new(),
+        storage_derivations: FlatIdSet::new(),
         calls: BTreeMap::new(),
         normal_exits: vec![position(4)],
     };

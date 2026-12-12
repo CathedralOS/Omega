@@ -8,7 +8,7 @@ use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlo
 use crate::descriptors::descriptor_results::*;
 use crate::descriptors::replay::engine::{PreparedStateCache, Replay};
 use semantic_vocabulary::{BlockId, OperationId, PlaceId, StructuralTypeId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::mem::{Discriminant, discriminant};
 use terminal_psi::StructuralTypeShape;
 
@@ -97,13 +97,13 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
             (point(1), DescriptorFlowStep::default()),
         ]),
         case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
+        zeroed_case_roots: Default::default(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
         contents_queries: BTreeMap::new(),
         contents_transfers: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        payload_producers: Default::default(),
         payload_entry_predicates: None,
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
@@ -115,8 +115,8 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
         scalar_payload_writes: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations: BTreeSet::new(),
+        unresolved_contents_writes: Default::default(),
+        storage_derivations: Default::default(),
         calls: BTreeMap::new(),
         normal_exits: vec![point(1)],
     };
