@@ -75,9 +75,7 @@ public data ConstEvalRes [copy] {
 }
 
 public machine empty_subst(
-) -> TypeSubst
-    terminates?
-{
+) -> TypeSubst {
     TypeSubst {
         template_decl: 0,
         arg_count: 0,
@@ -89,9 +87,7 @@ public machine empty_subst(
 
 public machine reset_mono(
     mono: @mutable MonoTable
-)
-    terminates?
-{
+) {
     let dbc: u64 = mono.dirty_bucket_count;
     mono.mono_count = 0;
     mono.work_head = 1;
@@ -110,32 +106,23 @@ public machine reset_mono(
         i: u64,
         lim: u64
     )
-        terminates?
+        requires i <= MAX_MONOS
+        terminates by MAX_MONOS - i
     {
         transition i < lim && i < MAX_MONOS {
-            true -> step_d(mono, i, lim),
-            _ -> {
-            }
-        }
-    }
-    machine step_d(
-        mono: @mutable MonoTable,
-        i: u64,
-        lim: u64
-    )
-        requires i < MAX_MONOS
-        terminates?
-    {
-        let b: u64 = mono.dirty_buckets[i] as u64;
-        match b < MONO_BUCKET_CAP {
             true -> {
-                mono.buckets[b] = 0;
+                let b: u64 = mono.dirty_buckets[i] as u64;
+                match b < MONO_BUCKET_CAP {
+                    true -> {
+                        mono.buckets[b] = 0;
+                    },
+                    _ -> {
+                    }
+                };
+                clear_dirty(mono, i + 1, lim)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> clear_dirty(mono, i + 1, lim)
         }
     }
 }
@@ -162,9 +149,7 @@ public machine fail_mono(
 public machine load_subst(
     mono: @MonoTable,
     mid: u64
-) -> TypeSubst
-    terminates?
-{
+) -> TypeSubst {
     transition mid > 0 && mid <= mono.mono_count && mid < MAX_MONOS {
         true -> read_s(mono, mid, mid * 16),
         _ -> empty_subst()
@@ -175,7 +160,6 @@ public machine load_subst(
         base: u64
     ) -> TypeSubst
         requires mid < MAX_MONOS, base <= 2032
-        terminates?
     {
         mutable out: TypeSubst = empty_subst();
         out.template_decl = mono.template_decl[mid];
@@ -189,29 +173,18 @@ public machine load_subst(
         out: @mutable TypeSubst,
         k: u64
     )
-        requires base <= 2032
-        terminates?
+        requires base <= 2032, k <= 16
+        terminates by 16 - k
     {
         transition k < 16 && base + k < 2048 {
-            true -> step_k(mono, base, out, k),
+            true -> {
+                out.arg_kinds[k] = mono.arg_kinds[base + k];
+                out.arg_types[k] = mono.arg_types[base + k];
+                out.arg_consts[k] = mono.arg_consts[base + k];
+                copy_k(mono, base, out, k + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_k(
-        mono: @MonoTable,
-        base: u64,
-        out: @mutable TypeSubst,
-        k: u64
-    )
-        requires base <= 2032, k < 16, base + k < 2048
-        terminates?
-    {
-        out.arg_kinds[k] = mono.arg_kinds[base + k];
-        out.arg_types[k] = mono.arg_types[base + k];
-        out.arg_consts[k] = mono.arg_consts[base + k];
-        transition {
-            _ -> copy_k(mono, base, out, k + 1)
         }
     }
 }

@@ -18,9 +18,7 @@ use representations/mono_core.omg as mcor;
 // Reset a `MonoTable` for a fresh preparation pass.
 public machine prepare_mono_table(
     mt: @mutable |mcor|::MonoTable
-)
-    terminates?
-{
+) {
     |mono|::reset_mono(mt);
 }
 
@@ -31,9 +29,7 @@ machine parse_int_lit_u64(
     src: @[u8],
     start: u64,
     len: u64
-) -> |mcor|::ConstEvalRes
-    terminates?
-{
+) -> |mcor|::ConstEvalRes {
     transition len > 0 && start <= src.length && len <= src.length - start {
         true -> start_parse(src, start, start + len),
         _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
@@ -45,7 +41,6 @@ machine parse_int_lit_u64(
         e: u64
     ) -> |mcor|::ConstEvalRes
         requires s < e, e <= src.length
-        terminates?
     {
         let b0: u8 = src[s];
         let s1: u64 = s + 1;
@@ -62,7 +57,6 @@ machine parse_int_lit_u64(
         e: u64
     ) -> |mcor|::ConstEvalRes
         requires s < s1, s1 < e, e <= src.length
-        terminates?
     {
         let b1: u8 = src[s1];
         let s2: u64 = s1 + 1;
@@ -75,9 +69,7 @@ machine parse_int_lit_u64(
 
     machine is_suffix_start(
         b: u8
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         b == 117 || b == 105 // 'u' or 'i'
     }
 
@@ -88,37 +80,26 @@ machine parse_int_lit_u64(
         acc: u64,
         got: bool
     ) -> |mcor|::ConstEvalRes
-        requires e <= src.length
-        terminates?
+        requires i <= e, e <= src.length
+        terminates by e - i
     {
         transition i < e {
-            true -> step_dec(src, i, e, acc, got),
-            _ -> |mcor|::ConstEvalRes { ok: got, val: acc }
-        }
-    }
-
-    machine step_dec(
-        src: @[u8],
-        i: u64,
-        e: u64,
-        acc: u64,
-        got: bool
-    ) -> |mcor|::ConstEvalRes
-        requires i < e, e <= src.length
-        terminates?
-    {
-        let b: u8 = src[i];
-        transition {
-            b == 95 -> scan_dec(src, i + 1, e, acc, got),
-            b >= 48 && b <= 57 -> {
-                let d: u64 = (b - 48) as u64;
-                match acc < 1844674407370955161u64 || (acc == 1844674407370955161u64 && d <= 5) {
-                    true -> scan_dec(src, i + 1, e, acc * 10 + d, true),
+            true -> {
+                let b: u8 = src[i];
+                transition {
+                    b == 95 -> scan_dec(src, i + 1, e, acc, got),
+                    b >= 48 && b <= 57 -> {
+                        let d: u64 = (b - 48) as u64;
+                        match acc < 1844674407370955161u64 || (acc == 1844674407370955161u64 && d <= 5) {
+                            true -> scan_dec(src, i + 1, e, acc * 10 + d, true),
+                            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+                        }
+                    },
+                    got && is_suffix_start(b) -> |mcor|::ConstEvalRes { ok: true, val: acc },
                     _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                 }
             },
-            got && is_suffix_start(b) -> |mcor|::ConstEvalRes { ok: true, val: acc },
-            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+            _ -> |mcor|::ConstEvalRes { ok: got, val: acc }
         }
     }
 
@@ -129,47 +110,36 @@ machine parse_int_lit_u64(
         acc: u64,
         got: bool
     ) -> |mcor|::ConstEvalRes
-        requires e <= src.length
-        terminates?
+        requires i <= e, e <= src.length
+        terminates by e - i
     {
         transition i < e {
-            true -> step_hex(src, i, e, acc, got),
-            _ -> |mcor|::ConstEvalRes { ok: got, val: acc }
-        }
-    }
-
-    machine step_hex(
-        src: @[u8],
-        i: u64,
-        e: u64,
-        acc: u64,
-        got: bool
-    ) -> |mcor|::ConstEvalRes
-        requires i < e, e <= src.length
-        terminates?
-    {
-        let b: u8 = src[i];
-        let is_d: bool = b >= 48 && b <= 57;
-        let is_lo: bool = b >= 97 && b <= 102;
-        let is_hi: bool = b >= 65 && b <= 70;
-        transition {
-            b == 95 -> scan_hex(src, i + 1, e, acc, got),
-            is_d || is_lo || is_hi -> {
-                let d: u64 = match is_d {
-                    true -> (b - 48) as u64,
-                    _ ->
-                        match is_lo {
-                            true -> ((b - 97) as u64) + 10,
-                            _ -> ((b - 65) as u64) + 10
+            true -> {
+                let b: u8 = src[i];
+                let is_d: bool = b >= 48 && b <= 57;
+                let is_lo: bool = b >= 97 && b <= 102;
+                let is_hi: bool = b >= 65 && b <= 70;
+                transition {
+                    b == 95 -> scan_hex(src, i + 1, e, acc, got),
+                    is_d || is_lo || is_hi -> {
+                        let d: u64 = match is_d {
+                            true -> (b - 48) as u64,
+                            _ ->
+                                match is_lo {
+                                    true -> ((b - 97) as u64) + 10,
+                                    _ -> ((b - 65) as u64) + 10
+                                }
+                        };
+                        match acc <= 1152921504606846975u64 {
+                            true -> scan_hex(src, i + 1, e, acc * 16 + d, true),
+                            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                         }
-                };
-                match acc <= 1152921504606846975u64 {
-                    true -> scan_hex(src, i + 1, e, acc * 16 + d, true),
+                    },
+                    got && is_suffix_start(b) -> |mcor|::ConstEvalRes { ok: true, val: acc },
                     _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                 }
             },
-            got && is_suffix_start(b) -> |mcor|::ConstEvalRes { ok: true, val: acc },
-            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+            _ -> |mcor|::ConstEvalRes { ok: got, val: acc }
         }
     }
 
@@ -180,37 +150,26 @@ machine parse_int_lit_u64(
         acc: u64,
         got: bool
     ) -> |mcor|::ConstEvalRes
-        requires e <= src.length
-        terminates?
+        requires i <= e, e <= src.length
+        terminates by e - i
     {
         transition i < e {
-            true -> step_bin(src, i, e, acc, got),
-            _ -> |mcor|::ConstEvalRes { ok: got, val: acc }
-        }
-    }
-
-    machine step_bin(
-        src: @[u8],
-        i: u64,
-        e: u64,
-        acc: u64,
-        got: bool
-    ) -> |mcor|::ConstEvalRes
-        requires i < e, e <= src.length
-        terminates?
-    {
-        let b: u8 = src[i];
-        transition {
-            b == 95 -> scan_bin(src, i + 1, e, acc, got),
-            b == 48 || b == 49 -> {
-                let d: u64 = (b - 48) as u64;
-                match acc <= 9223372036854775807u64 {
-                    true -> scan_bin(src, i + 1, e, acc * 2 + d, true),
+            true -> {
+                let b: u8 = src[i];
+                transition {
+                    b == 95 -> scan_bin(src, i + 1, e, acc, got),
+                    b == 48 || b == 49 -> {
+                        let d: u64 = (b - 48) as u64;
+                        match acc <= 9223372036854775807u64 {
+                            true -> scan_bin(src, i + 1, e, acc * 2 + d, true),
+                            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+                        }
+                    },
+                    got && is_suffix_start(b) -> |mcor|::ConstEvalRes { ok: true, val: acc },
                     _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                 }
             },
-            got && is_suffix_start(b) -> |mcor|::ConstEvalRes { ok: true, val: acc },
-            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+            _ -> |mcor|::ConstEvalRes { ok: got, val: acc }
         }
     }
 }
@@ -227,9 +186,7 @@ public machine prepare_body_spec(
     spec: |pir|::SpecId,
     mt: @|mcor|::MonoTable,
     prep: @mutable |pir|::BodyPrepared
-) -> |an|::PreparedBodySummary
-    terminates?
-{
+) -> |an|::PreparedBodySummary {
     |pir|::body_prepared_reset(prep, spec, ast.decl_id, ast.expr_count);
     transition !prog.ok || !ast.ok || !syms.ok || !tys.ok || !mt.ok {
         true -> {
@@ -255,10 +212,51 @@ public machine prepare_body_spec(
         i: u32,
         prepared: u32
     ) -> |an|::PreparedBodySummary
-        terminates?
+        requires i <= 1024u32
+        terminates by 1024u32 - i
     {
-        transition prep.ok && i <= ast.expr_count && i < 1024 {
-            true -> step(src, ast, syms, tys, spec, prep, i, prepared),
+        transition prep.ok && i <= ast.expr_count && i < 1024u32 {
+            true -> {
+                let idx: u64 = i as u64;
+                let eid: |pir|::ExprId = |pir|::ExprId { raw: i };
+                let node: |pir|::AstExprNode = ast.exprs[idx];
+                let sp: |pir|::ByteSpan = ast.expr_spans[idx];
+                let ty: |pir|::TypeId = tys.expr_types[idx];
+                let sym: |pir|::SymbolId = syms.expr_syms[idx];
+                let set_ok: bool = |pir|::body_prepared_set_expr(prep, eid, ty, sym);
+                let const_ok: bool = match node.kind == |ing|::AST_EXPR_INT {
+                    true -> {
+                        let cv: |mcor|::ConstEvalRes = parse_int_lit_u64(src, sp.start_byte as u64, sp.len as u64);
+                        match cv.ok {
+                            true -> {
+                                _ = |pir|::body_prepared_push_const(prep, eid, cv.val);
+                                true
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ ->
+                        match node.kind == |ing|::AST_EXPR_BOOL {
+                            true -> {
+                                _ = |pir|::body_prepared_push_const(prep, eid, node.b as u64);
+                                true
+                            },
+                            _ -> true
+                        }
+                };
+                match !set_ok || ty.raw == 0 || !const_ok {
+                    true -> {
+                        prep.ok = false;
+                    },
+                    _ -> {
+                    }
+                };
+                let n_prep: u32 = match set_ok && ty.raw > 0 && const_ok && prepared < 4294967295u32 {
+                    true -> prepared + 1,
+                    _ -> prepared
+                };
+                walk(src, ast, syms, tys, spec, prep, i + 1, n_prep)
+            },
             _ ->
                 |an|::PreparedBodySummary {
                     ok: prep.ok,
@@ -272,60 +270,6 @@ public machine prepare_body_spec(
                 }
         }
     }
-
-    machine step(
-        src: @[u8],
-        ast: @|pir|::BodyAst,
-        syms: @|pir|::BodySymbols,
-        tys: @|pir|::BodyTypes,
-        spec: |pir|::SpecId,
-        prep: @mutable |pir|::BodyPrepared,
-        i: u32,
-        prepared: u32
-    ) -> |an|::PreparedBodySummary
-        requires i < 1024
-        terminates?
-    {
-        let idx: u64 = i as u64;
-        let eid: |pir|::ExprId = |pir|::ExprId { raw: i };
-        let node: |pir|::AstExprNode = ast.exprs[idx];
-        let sp: |pir|::ByteSpan = ast.expr_spans[idx];
-        let ty: |pir|::TypeId = tys.expr_types[idx];
-        let sym: |pir|::SymbolId = syms.expr_syms[idx];
-        let set_ok: bool = |pir|::body_prepared_set_expr(prep, eid, ty, sym);
-        let const_ok: bool = match node.kind == |ing|::AST_EXPR_INT {
-            true -> {
-                let cv: |mcor|::ConstEvalRes = parse_int_lit_u64(src, sp.start_byte as u64, sp.len as u64);
-                match cv.ok {
-                    true -> {
-                        _ = |pir|::body_prepared_push_const(prep, eid, cv.val);
-                        true
-                    },
-                    _ -> false
-                }
-            },
-            _ ->
-                match node.kind == |ing|::AST_EXPR_BOOL {
-                    true -> {
-                        _ = |pir|::body_prepared_push_const(prep, eid, node.b as u64);
-                        true
-                    },
-                    _ -> true
-                }
-        };
-        match !set_ok || ty.raw == 0 || !const_ok {
-            true -> {
-                prep.ok = false;
-            },
-            _ -> {
-            }
-        };
-        let n_prep: u32 = match set_ok && ty.raw > 0 && const_ok && prepared < 4294967295u32 {
-            true -> prepared + 1,
-            _ -> prepared
-        };
-        walk(src, ast, syms, tys, spec, prep, i + 1, n_prep)
-    }
 }
 
 // Contract substitutions are valid only for the declaration that owns the
@@ -334,9 +278,7 @@ public machine machine_contract_substitution(
     program: @|pops|::ProgramArena,
     specializations: @|mcor|::MonoTable,
     declaration: u64
-) -> |mcor|::TypeSubst
-    terminates?
-{
+) -> |mcor|::TypeSubst {
     transition declaration > 0 && declaration <= program.decl_count && declaration < |arena|::MAX_DECLS {
         true -> read_specialization(program, specializations, declaration),
         _ -> |mono|::empty_subst()
@@ -348,7 +290,6 @@ public machine machine_contract_substitution(
         declaration: u64
     ) -> |mcor|::TypeSubst
         requires declaration < |arena|::MAX_DECLS
-        terminates?
     {
         let machine_decl: |ptab|::Decl = program.decls[declaration];
         let specialization: u64 = machine_decl.mono_id;
@@ -364,9 +305,7 @@ public machine machine_contract_substitution(
 // identifies a value for a contract observation.
 public machine static_contract_substitution(
     substitution: |mcor|::TypeSubst
-) -> |mcor|::TypeSubst
-    terminates?
-{
+) -> |mcor|::TypeSubst {
     mutable bindings: |mcor|::TypeSubst = substitution;
     clear_runtime_keys(@mutable bindings, 0);
     bindings
@@ -375,7 +314,8 @@ public machine static_contract_substitution(
         bindings: @mutable |mcor|::TypeSubst,
         slot: u64
     )
-        terminates?
+        requires slot <= 16
+        terminates by 16 - slot
     {
         transition slot < 16 {
             true -> {

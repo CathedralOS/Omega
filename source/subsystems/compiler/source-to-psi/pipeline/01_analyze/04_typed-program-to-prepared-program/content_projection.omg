@@ -8,9 +8,7 @@ public machine has_core_content_edge(
     source: @[u8],
     program: @|pops|::ProgramArena,
     machine_declaration: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition machine_declaration > 0 && machine_declaration < |arena|::MAX_DECLS && machine_declaration <= program.decl_count {
         true -> inspect_machine(source, program, program.decls[machine_declaration]),
         _ -> false
@@ -20,9 +18,7 @@ public machine has_core_content_edge(
         source: @[u8],
         program: @|pops|::ProgramArena,
         declaration: |tables|::Decl
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let origin: u64 = declaration.mono_origin_decl;
         let authored: |tables|::Decl = match origin > 0 && origin < |arena|::MAX_DECLS && origin <= program.decl_count {
             true -> program.decls[origin],
@@ -40,9 +36,7 @@ public machine has_core_content_edge(
         source: @[u8],
         program: @|pops|::ProgramArena,
         requirement: |tables|::Decl
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let trait_declaration: u64 = requirement.parent_decl;
         transition requirement.kind == |arena|::DECL_MACHINE && trait_declaration > 0 && trait_declaration < |arena|::MAX_DECLS && trait_declaration <= program.decl_count
                 && |tables|::canon_span_eq_lit(source, requirement.name_start, requirement.name_len, "project") {
@@ -55,9 +49,7 @@ public machine has_core_content_edge(
         source: @[u8],
         program: @|pops|::ProgramArena,
         declaration: |tables|::Decl
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         declaration.kind == |arena|::DECL_TRAIT && |tables|::canon_span_eq_lit(source, declaration.name_start, declaration.name_len, "Content")
             && is_core_content_file(source, program, declaration.file_id)
     }
@@ -67,9 +59,7 @@ public machine core_content_algebra(
     source: @[u8],
     program: @|pops|::ProgramArena,
     result_declaration: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition result_declaration > 0 && result_declaration < |arena|::MAX_DECLS && result_declaration <= program.decl_count {
         true -> {
             let result: |tables|::Decl = program.decls[result_declaration];
@@ -93,9 +83,7 @@ machine is_core_content_file(
     source: @[u8],
     program: @|pops|::ProgramArena,
     file: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition file > 0 && file < |arena|::MAX_FILES && program.mods.file_pkg_id[file] == |arena|::PKG_OMEGA {
         true -> {
             let module_file: |tables|::SourceFile = program.files[file];

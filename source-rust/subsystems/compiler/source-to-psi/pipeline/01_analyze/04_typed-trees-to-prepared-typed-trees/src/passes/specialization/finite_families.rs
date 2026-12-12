@@ -166,7 +166,6 @@ pub(super) fn specialize_machine_value(
     Ok(true)
 }
 
-#[derive(Clone)]
 struct LoweredFamily {
     record_symbol: SymbolHandle,
     record_name: Identifier,
@@ -436,8 +435,8 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     // Phase 2: rewrite each specialized finite-family `MachineValue` into a
     // `StructLiteral` constructing its descriptor record from closed row
     // `MachineValue`s.
-    let machine_value_entries = program.finite_family_tables.machine_values.clone();
-    for entry in machine_value_entries {
+    let machine_value_entries = std::mem::take(&mut program.finite_family_tables.machine_values);
+    for entry in &machine_value_entries {
         let ExpressionNode::MachineValue(value) = program
             .expression_table
             .expression(entry.expression)
@@ -445,7 +444,9 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         else {
             continue;
         };
-        let Some(contract) = callable_contract_of(program, value.type_reference) else {
+        let Some(contract) =
+            callable_contract_of(&program.type_reference_table, value.type_reference)
+        else {
             continue;
         };
         let Some(info) = lowered.get(contract) else {
@@ -497,6 +498,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 ..Default::default()
             });
     }
+    program.finite_family_tables.machine_values = machine_value_entries;
 
     // Phase 3: replace every `TypeReferenceNode::Callable { contract }` for a
     // lowered finite family with a reference pointing to its synthetic `[copy]`
@@ -543,28 +545,38 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         if machine.body_status == MachineBodyStatus::Deferred {
             continue;
         }
-        let enclosing_static_params: Vec<SymbolHandle> = program
-            .machine_callable_parameters(machine)
-            .iter()
-            .filter(|param| {
-                matches!(
-                    param.kind,
-                    crate::source_state::data::TypeParameterKind::Const { .. }
-                        | crate::source_state::data::TypeParameterKind::Value { .. }
-                )
-            })
-            .map(|param| param.symbol)
-            .collect();
-        let states = program.machine_states(machine).to_vec();
-        for state in states {
+        let mut enclosing_static_params: Option<Vec<SymbolHandle>> = None;
+        let get_enclosing_static_params =
+            |slot: &mut Option<Vec<SymbolHandle>>| -> Vec<SymbolHandle> {
+                slot.get_or_insert_with(|| {
+                    program
+                        .machine_callable_parameters(machine)
+                        .iter()
+                        .filter(|param| {
+                            matches!(
+                                param.kind,
+                                crate::source_state::data::TypeParameterKind::Const { .. }
+                                    | crate::source_state::data::TypeParameterKind::Value { .. }
+                            )
+                        })
+                        .map(|param| param.symbol)
+                        .collect()
+                })
+                .clone()
+            };
+        for state in program.machine_states(machine) {
             for stmt_handle in state.statement_nodes.handles() {
-                if let StatementNode::Call(call) = program.statement_table.statement(stmt_handle)
+                let statement = program.statement_table.statement(stmt_handle);
+                if let StatementNode::Call(call) = statement
                     && let Some(binding) = call.runtime_call
                     && lowered.contains(binding.contract)
                 {
-                    stmt_calls.push((stmt_handle, binding, enclosing_static_params.clone()));
+                    stmt_calls.push((
+                        stmt_handle,
+                        binding,
+                        get_enclosing_static_params(&mut enclosing_static_params),
+                    ));
                 }
-                let statement = program.statement_table.statement(stmt_handle);
                 for (_, root) in program.tables.expression_roots(statement) {
                     if !root.is_valid() {
                         continue;
@@ -577,7 +589,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                             expr_calls.push((
                                 expr_handle,
                                 binding,
-                                enclosing_static_params.clone(),
+                                get_enclosing_static_params(&mut enclosing_static_params),
                             ));
                         }
                     });
@@ -587,7 +599,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     }
 
     for (expr_handle, binding, enclosing_static_params) in expr_calls {
-        let Some(info) = lowered.get(binding.contract).cloned() else {
+        let Some(info) = lowered.get(binding.contract) else {
             continue;
         };
         let (machine_arguments, orig_arguments) = {
@@ -634,7 +646,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 let (dispatch_symbol, dispatch_name) = ensure_dispatch_machine(
                     program,
                     binding.contract,
-                    &info,
+                    info,
                     &mut dispatch_machines,
                 )?;
                 let mut new_args = Vec::with_capacity(1 + index_exprs.len() + orig_arguments.len());
@@ -669,7 +681,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     }
 
     for (stmt_handle, binding, enclosing_static_params) in stmt_calls {
-        let Some(info) = lowered.get(binding.contract).cloned() else {
+        let Some(info) = lowered.get(binding.contract) else {
             continue;
         };
         let (machine_arguments, orig_arguments) = {
@@ -713,7 +725,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 let (dispatch_symbol, dispatch_name) = ensure_dispatch_machine(
                     program,
                     binding.contract,
-                    &info,
+                    info,
                     &mut dispatch_machines,
                 )?;
                 let mut new_args = Vec::with_capacity(1 + index_exprs.len() + orig_arguments.len());
@@ -1100,17 +1112,23 @@ fn ensure_dispatch_machine(
 }
 
 fn callable_contract_of(
-    program: &TypedTrees,
+    type_references: &crate::source_state::types::TypeReferenceTable,
     mut carrier: TypeReferenceHandle,
 ) -> Option<RuntimeCallableContractHandle> {
-    let mut seen = Vec::new();
-    while program
-        .type_reference_table
-        .contains_type_reference(carrier)
-        && !seen.contains(&carrier)
-    {
-        seen.push(carrier);
-        match program.type_reference_table.type_reference(carrier) {
+    let mut inline = [TypeReferenceHandle::invalid(); 8];
+    let mut inline_len = 0usize;
+    let mut spill: Vec<TypeReferenceHandle> = Vec::new();
+    while type_references.contains_type_reference(carrier) {
+        if inline[..inline_len].contains(&carrier) || spill.contains(&carrier) {
+            return None;
+        }
+        if inline_len < inline.len() {
+            inline[inline_len] = carrier;
+            inline_len += 1;
+        } else {
+            spill.push(carrier);
+        }
+        match type_references.type_reference(carrier) {
             TypeReferenceNode::Constrained { base_type, .. } => carrier = *base_type,
             TypeReferenceNode::Callable { contract } => return Some(*contract),
             _ => return None,

@@ -7438,9 +7438,7 @@ public machine count_non_lt_gparams(
 }
 
 public machine empty_subst(
-) -> |mcor|::TypeSubst
-    terminates?
-{
+) -> |mcor|::TypeSubst {
     |mcor|::empty_subst()
 }
 
@@ -7580,9 +7578,7 @@ public const MONO_NONE: u8 = |mcor|::MONO_NONE;
 public const MONO_PENDING: u8 = |mcor|::MONO_PENDING;
 public machine reset_mono(
     mono: @mutable |mcor|::MonoTable
-)
-    terminates?
-{
+) {
     |mcor|::reset_mono(mono)
 }
 

@@ -1,0 +1,217 @@
+use finite_families.omg as ff;
+
+public trait Stage04FiniteFamiliesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_contract_table_and_callable_peeling()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    // 1. ContractTable insert/get/overwrite preserves occupied_count.
+    mutable slots: [|ff|::ContractSlot; 8];
+    let c1: u64 = |ff|::contract_table_insert(@mutable slots[..], 0u64, 3u32, 100u32, 2u32);
+    let c2: u64 = |ff|::contract_table_insert(@mutable slots[..], c1, 3u32, 101u32, 4u32);
+    let c3: u64 = |ff|::contract_table_insert(@mutable slots[..], c2, 6u32, 200u32, 3u32);
+    let hit3: |ff|::ContractLookupResult = |ff|::contract_table_get(@slots[..], 3u32);
+    let miss2: |ff|::ContractLookupResult = |ff|::contract_table_get(@slots[..], 2u32);
+    assert_true(c1 == 1u64 && c2 == 1u64 && c3 == 2u64);
+    assert_true(hit3.found && hit3.record_symbol == 101u32 && hit3.row_count == 4u32);
+    assert_true(!miss2.found);
+
+    // 2. callable_contract_of peels Constrained chains and rejects cycles & non-callable leaves.
+    let type_refs: [|ff|::TypeRefEntry; 6] = [
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 1u32 },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 2u32 },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CALLABLE, payload: 42u32 },
+        // Cycle: 3 -> 4 -> 3
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 4u32 },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 3u32 },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32 }
+    ];
+    let peeled: |ff|::CallableContractResult = |ff|::callable_contract_of(@type_refs[..], 0u32);
+    let cyclic: |ff|::CallableContractResult = |ff|::callable_contract_of(@type_refs[..], 3u32);
+    let non_call: |ff|::CallableContractResult = |ff|::callable_contract_of(@type_refs[..], 5u32);
+    assert_true(peeled.found && peeled.contract == 42u32);
+    assert_true(!cyclic.found);
+    assert_true(!non_call.found);
+
+    // 3. Sorted identity binary search hits and reports exact insertion slot on miss.
+    let entries: [|ff|::IdentityEntry; 3] = [
+        |ff|::IdentityEntry { identity_hash: 10u64, record_symbol: 1u32 },
+        |ff|::IdentityEntry { identity_hash: 30u64, record_symbol: 2u32 },
+        |ff|::IdentityEntry { identity_hash: 50u64, record_symbol: 3u32 }
+    ];
+    let hit_id: |ff|::IdentityLookupResult = |ff|::lookup_identity_slot(@entries[..], 3u64, 30u64);
+    let miss_id: |ff|::IdentityLookupResult = |ff|::lookup_identity_slot(@entries[..], 3u64, 40u64);
+    assert_true(hit_id.found && hit_id.slot == 1u64 && hit_id.record_symbol == 2u32);
+    assert_true(!miss_id.found && miss_id.slot == 2u64);
+}
+
+public machine test_classify_call_arguments_static_runtime_and_refusals()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let type_refs: [|ff|::TypeRefEntry; 2] = [
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32 }
+    ];
+    let params: [|ff|::FamilyParamSpec; 2] = [
+        |ff|::FamilyParamSpec { is_const: true, carrier_kind: 0u8 },
+        |ff|::FamilyParamSpec { is_const: false, carrier_kind: 0u8 }
+    ];
+    // Roster rows: (16, 1), (32, 2), (64, 4)
+    let roster: [u64; 6] = [16u64, 1u64, 32u64, 2u64, 64u64, 4u64];
+    let enclosing: [u32; 1] = [900u32];
+    mutable plans: [|ff|::RuntimeArgPlan; 4];
+
+    // 1. All-static call hits row 1 ((32, 2)).
+    let static_args: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg {
+            has_static_value: true,
+            static_value: 32u64,
+            symbol_valid: false,
+            symbol_id: 0u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        },
+        |ff|::FamilyCallArg {
+            has_static_value: true,
+            static_value: 2u64,
+            symbol_valid: false,
+            symbol_id: 0u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        }
+    ];
+    let r_static: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_refs[..],
+        @params[..],
+        @roster[..],
+        3u64,
+        @static_args[..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(r_static.kind == |ff|::DISPATCH_STATIC_ROW && r_static.row_index == 1u64);
+
+    // 2. All-static tuple outside roster is rejected.
+    let bad_tuple: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg {
+            has_static_value: true,
+            static_value: 32u64,
+            symbol_valid: false,
+            symbol_id: 0u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        },
+        |ff|::FamilyCallArg {
+            has_static_value: true,
+            static_value: 9u64,
+            symbol_valid: false,
+            symbol_id: 0u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        }
+    ];
+    let r_oob: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_refs[..],
+        @params[..],
+        @roster[..],
+        3u64,
+        @bad_tuple[..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(r_oob.kind == |ff|::DISPATCH_ERR_NOT_IN_ROSTER);
+
+    // 3. Runtime value for non-enclosing `const` param is refused.
+    let bad_const: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg {
+            has_static_value: false,
+            static_value: 0u64,
+            symbol_valid: true,
+            symbol_id: 500u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        },
+        |ff|::FamilyCallArg {
+            has_static_value: true,
+            static_value: 1u64,
+            symbol_valid: false,
+            symbol_id: 0u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        }
+    ];
+    let r_const: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_refs[..],
+        @params[..],
+        @roster[..],
+        3u64,
+        @bad_const[..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(r_const.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
+
+    // 4. Enclosing static param for `const` + ConstExpression for non-const lowers to runtime dispatch.
+    let runtime_args: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg {
+            has_static_value: false,
+            static_value: 0u64,
+            symbol_valid: true,
+            symbol_id: 900u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        },
+        |ff|::FamilyCallArg {
+            has_static_value: false,
+            static_value: 0u64,
+            symbol_valid: false,
+            symbol_id: 0u32,
+            type_ref_valid: true,
+            type_ref_id: 0u32
+        }
+    ];
+    let r_rt: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_refs[..],
+        @params[..],
+        @roster[..],
+        3u64,
+        @runtime_args[..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(r_rt.kind == |ff|::DISPATCH_RUNTIME_VALUES && r_rt.runtime_arg_count == 2u64);
+    assert_true(plans[0].source_kind == |ff|::ARG_SOURCE_SYMBOL && plans[0].value_or_id == 900u64);
+    assert_true(plans[1].source_kind == |ff|::ARG_SOURCE_CONST_EXPR && plans[1].value_or_id == 77u64);
+
+    // 5. Arity mismatch is rejected.
+    let short_args: [|ff|::FamilyCallArg; 1] = [static_args[0]];
+    let r_arity: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_refs[..],
+        @params[..],
+        @roster[..],
+        3u64,
+        @short_args[..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(r_arity.kind == |ff|::DISPATCH_ERR_ARITY);
+}

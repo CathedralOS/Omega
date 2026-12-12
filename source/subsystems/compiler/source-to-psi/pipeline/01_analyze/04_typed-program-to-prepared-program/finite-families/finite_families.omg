@@ -1,0 +1,464 @@
+// 1:1 port of Stage 04 `passes/specialization/finite_families.rs`:
+// - `ContractTable` dense indexed lookup by `RuntimeCallableContractHandle`
+// - `callable_contract_of` cycle-safe peeling through `Constrained` wrappers
+// - `classify_call_arguments` static-row vs runtime-dispatch classification
+// - `lookup_identity_slot` sorted identity deduplication for descriptor records
+
+public const TY_NODE_OTHER: u8 = 0u8;
+public const TY_NODE_CONSTRAINED: u8 = 1u8;
+public const TY_NODE_CALLABLE: u8 = 2u8;
+public const TY_NODE_CONST_EXPR: u8 = 3u8;
+
+public const DISPATCH_STATIC_ROW: u8 = 0u8;
+public const DISPATCH_RUNTIME_VALUES: u8 = 1u8;
+public const DISPATCH_ERR_ARITY: u8 = 2u8;
+public const DISPATCH_ERR_CONST_RUNTIME: u8 = 3u8;
+public const DISPATCH_ERR_NOT_IN_ROSTER: u8 = 4u8;
+public const DISPATCH_ERR_INVALID_RUNTIME_ARG: u8 = 5u8;
+
+public const ARG_SOURCE_STATIC_LIT: u8 = 1u8;
+public const ARG_SOURCE_SYMBOL: u8 = 2u8;
+public const ARG_SOURCE_CONST_EXPR: u8 = 3u8;
+
+public data TypeRefEntry [copy] {
+    kind: u8;
+    // For TY_NODE_CONSTRAINED: base_type handle index.
+    // For TY_NODE_CALLABLE: contract handle index.
+    // For TY_NODE_CONST_EXPR: expression handle index.
+    payload: u32;
+}
+
+public data ContractSlot [copy] {
+    occupied: bool;
+    record_symbol: u32;
+    row_count: u32;
+}
+
+public data ContractLookupResult [copy] {
+    found: bool;
+    record_symbol: u32;
+    row_count: u32;
+}
+
+public data CallableContractResult [copy] {
+    found: bool;
+    contract: u32;
+}
+
+public data FamilyParamSpec [copy] {
+    is_const: bool;
+    carrier_kind: u8;
+}
+
+public data FamilyCallArg [copy] {
+    has_static_value: bool;
+    static_value: u64;
+    symbol_valid: bool;
+    symbol_id: u32;
+    type_ref_valid: bool;
+    type_ref_id: u32;
+}
+
+public data DispatchClassification [copy] {
+    kind: u8;
+    row_index: u64;
+    runtime_arg_count: u64;
+}
+
+public data RuntimeArgPlan [copy] {
+    source_kind: u8;
+    value_or_id: u64;
+}
+
+public data IdentityEntry [copy] {
+    identity_hash: u64;
+    record_symbol: u32;
+}
+
+public data IdentityLookupResult [copy] {
+    found: bool;
+    slot: u64;
+    record_symbol: u32;
+}
+
+// 1:1 port of `ContractTable::get`.
+public machine contract_table_get(
+    slots: @[ContractSlot],
+    contract_index: u32
+) -> ContractLookupResult {
+    let idx: u64 = contract_index as u64;
+    transition idx < slots.length {
+        true -> {
+            let slot: ContractSlot = slots[idx];
+            match slot.occupied {
+                true -> ContractLookupResult {
+                        found: true,
+                        record_symbol: slot.record_symbol,
+                        row_count: slot.row_count
+                    },
+                _ -> ContractLookupResult { found: false, record_symbol: 0u32, row_count: 0u32 }
+            }
+        },
+        _ -> ContractLookupResult { found: false, record_symbol: 0u32, row_count: 0u32 }
+    }
+}
+
+// 1:1 port of `ContractTable::insert`; returns updated occupied count.
+public machine contract_table_insert(
+    slots: @mutable [ContractSlot],
+    occupied_count: u64,
+    contract_index: u32,
+    record_symbol: u32,
+    row_count: u32
+) -> u64 {
+    let idx: u64 = contract_index as u64;
+    transition idx < slots.length {
+        true -> {
+            let was_occupied: bool = slots[idx].occupied;
+            slots[idx] = ContractSlot {
+                occupied: true,
+                record_symbol: record_symbol,
+                row_count: row_count
+            };
+            match !was_occupied && occupied_count < 0xffffffffffffffffu64 {
+                true -> occupied_count + 1u64,
+                _ -> occupied_count
+            }
+        },
+        _ -> occupied_count
+    }
+}
+
+machine seen_contains(
+    seen: @[u32],
+    seen_len: u64,
+    target: u32,
+    i: u64
+) -> bool
+    requires i <= seen_len, seen_len <= seen.length
+    terminates by seen_len - i
+{
+    transition i < seen_len {
+        true -> {
+            transition seen[i] == target {
+                true -> true,
+                _ -> seen_contains(seen, seen_len, target, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine peel_callable_loop(
+    type_refs: @[TypeRefEntry],
+    seen: @mutable [u32],
+    seen_len: u64,
+    carrier: u32,
+    rem: u64
+) -> CallableContractResult
+    requires seen_len <= seen.length
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> CallableContractResult { found: false, contract: 0u32 },
+        _ -> {
+            let idx: u64 = carrier as u64;
+            transition idx < type_refs.length {
+                true -> {
+                    transition seen_contains(@seen[..], seen_len, carrier, 0u64) {
+                        true -> CallableContractResult { found: false, contract: 0u32 },
+                        _ -> {
+                            let next_len: u64 = match seen_len < seen.length {
+                                true -> {
+                                    seen[seen_len] = carrier;
+                                    seen_len + 1u64
+                                },
+                                _ -> seen_len
+                            };
+                            let node: TypeRefEntry = type_refs[idx];
+                            transition {
+                                node.kind == TY_NODE_CONSTRAINED -> peel_callable_loop(type_refs, seen, next_len, node.payload, rem - 1u64),
+                                node.kind == TY_NODE_CALLABLE -> CallableContractResult { found: true, contract: node.payload },
+                                _ -> CallableContractResult { found: false, contract: 0u32 }
+                            }
+                        }
+                    }
+                },
+                _ -> CallableContractResult { found: false, contract: 0u32 }
+            }
+        }
+    }
+}
+
+// 1:1 port of `callable_contract_of` with stack-allocated cycle guard.
+public machine callable_contract_of(
+    type_refs: @[TypeRefEntry],
+    carrier: u32
+) -> CallableContractResult {
+    mutable seen: [u32; 16];
+    let limit: u64 = match type_refs.length < 16u64 {
+        true -> type_refs.length,
+        _ -> 16u64
+    };
+    peel_callable_loop(type_refs, @mutable seen[..], 0u64, carrier, limit)
+}
+
+machine slice_contains_u32(
+    items: @[u32],
+    target: u32,
+    i: u64
+) -> bool
+    requires i <= items.length
+    terminates by items.length - i
+{
+    transition i < items.length {
+        true -> {
+            transition items[i] == target {
+                true -> true,
+                _ -> slice_contains_u32(items, target, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_const_gating(
+    params: @[FamilyParamSpec],
+    args: @[FamilyCallArg],
+    enclosing_static_params: @[u32],
+    i: u64,
+    all_static: bool
+) -> u8
+    requires i <= args.length, args.length == params.length
+    terminates by args.length - i
+{
+    transition i < args.length {
+        true -> {
+            let arg: FamilyCallArg = args[i];
+            let p: FamilyParamSpec = params[i];
+            let is_enclosing: bool = arg.symbol_valid && slice_contains_u32(enclosing_static_params, arg.symbol_id, 0u64);
+            transition !arg.has_static_value && p.is_const && !is_enclosing {
+                true -> DISPATCH_ERR_CONST_RUNTIME,
+                _ -> check_const_gating(params, args, enclosing_static_params, i + 1u64, all_static && arg.has_static_value)
+            }
+        },
+        _ ->
+            match all_static {
+                true -> DISPATCH_STATIC_ROW,
+                _ -> DISPATCH_RUNTIME_VALUES
+            }
+    }
+}
+
+machine row_matches_tuple(
+    roster_values: @[u64],
+    row_base: u64,
+    args: @[FamilyCallArg],
+    j: u64
+) -> bool
+    requires j <= args.length, row_base <= roster_values.length
+    terminates by args.length - j
+{
+    transition j < args.length {
+        true -> {
+            transition j < roster_values.length - row_base {
+                true -> {
+                    let pos: u64 = row_base + j;
+                    transition roster_values[pos] == args[j].static_value {
+                        true -> row_matches_tuple(roster_values, row_base, args, j + 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine find_roster_row(
+    roster_values: @[u64],
+    row_count: u64,
+    param_count: u64,
+    args: @[FamilyCallArg],
+    row_idx: u64,
+    row_base: u64
+) -> u64
+    requires row_idx <= row_count, args.length == param_count
+    terminates by row_count - row_idx
+{
+    transition row_idx < row_count && row_base <= roster_values.length && param_count <= roster_values.length - row_base {
+        true -> {
+            transition row_matches_tuple(roster_values, row_base, args, 0u64) {
+                true -> row_idx,
+                _ -> find_roster_row(roster_values, row_count, param_count, args, row_idx + 1u64, row_base + param_count)
+            }
+        },
+        _ -> row_count
+    }
+}
+
+machine build_runtime_plans(
+    type_refs: @[TypeRefEntry],
+    args: @[FamilyCallArg],
+    out_plans: @mutable [RuntimeArgPlan],
+    i: u64
+) -> bool
+    requires i <= args.length, args.length <= out_plans.length
+    terminates by args.length - i
+{
+    transition i < args.length {
+        true -> {
+            let arg: FamilyCallArg = args[i];
+            transition {
+                arg.has_static_value -> {
+                    out_plans[i] = RuntimeArgPlan {
+                        source_kind: ARG_SOURCE_STATIC_LIT,
+                        value_or_id: arg.static_value
+                    };
+                    build_runtime_plans(type_refs, args, out_plans, i + 1u64)
+                },
+                arg.symbol_valid -> {
+                    out_plans[i] = RuntimeArgPlan {
+                        source_kind: ARG_SOURCE_SYMBOL,
+                        value_or_id: arg.symbol_id as u64
+                    };
+                    build_runtime_plans(type_refs, args, out_plans, i + 1u64)
+                },
+                arg.type_ref_valid -> {
+                    let tidx: u64 = arg.type_ref_id as u64;
+                    transition tidx < type_refs.length {
+                        true -> {
+                            let node: TypeRefEntry = type_refs[tidx];
+                            transition node.kind == TY_NODE_CONST_EXPR {
+                                true -> {
+                                    out_plans[i] = RuntimeArgPlan {
+                                        source_kind: ARG_SOURCE_CONST_EXPR,
+                                        value_or_id: node.payload as u64
+                                    };
+                                    build_runtime_plans(type_refs, args, out_plans, i + 1u64)
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// 1:1 port of `classify_call_arguments`:
+// checks arity, enforces `const` parameter gating (allowing enclosing static
+// parameters), resolves all-static tuples against `roster_values` (row-major
+// `row_count * params.length`), or emits runtime argument plans.
+public machine classify_call_arguments(
+    type_refs: @[TypeRefEntry],
+    params: @[FamilyParamSpec],
+    roster_values: @[u64],
+    row_count: u64,
+    args: @[FamilyCallArg],
+    enclosing_static_params: @[u32],
+    out_plans: @mutable [RuntimeArgPlan]
+) -> DispatchClassification {
+    transition args.length != params.length {
+        true -> DispatchClassification {
+                kind: DISPATCH_ERR_ARITY,
+                row_index: 0u64,
+                runtime_arg_count: 0u64
+            },
+        _ -> {
+            let mode: u8 = check_const_gating(params, args, enclosing_static_params, 0u64, true);
+            transition {
+                mode == DISPATCH_ERR_CONST_RUNTIME -> DispatchClassification {
+                        kind: DISPATCH_ERR_CONST_RUNTIME,
+                        row_index: 0u64,
+                        runtime_arg_count: 0u64
+                    },
+                mode == DISPATCH_STATIC_ROW -> {
+                    let row_idx: u64 = find_roster_row(roster_values, row_count, params.length, args, 0u64, 0u64);
+                    transition row_idx < row_count {
+                        true -> DispatchClassification {
+                                kind: DISPATCH_STATIC_ROW,
+                                row_index: row_idx,
+                                runtime_arg_count: 0u64
+                            },
+                        _ -> DispatchClassification {
+                                kind: DISPATCH_ERR_NOT_IN_ROSTER,
+                                row_index: 0u64,
+                                runtime_arg_count: 0u64
+                            }
+                    }
+                },
+                _ -> {
+                    transition args.length <= out_plans.length {
+                        true -> {
+                            transition build_runtime_plans(type_refs, args, out_plans, 0u64) {
+                                true -> DispatchClassification {
+                                        kind: DISPATCH_RUNTIME_VALUES,
+                                        row_index: 0u64,
+                                        runtime_arg_count: args.length
+                                    },
+                                _ -> DispatchClassification {
+                                        kind: DISPATCH_ERR_INVALID_RUNTIME_ARG,
+                                        row_index: 0u64,
+                                        runtime_arg_count: 0u64
+                                    }
+                            }
+                        },
+                        _ -> DispatchClassification {
+                                kind: DISPATCH_ERR_INVALID_RUNTIME_ARG,
+                                row_index: 0u64,
+                                runtime_arg_count: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Phase 1 `by_identity.binary_search_by(...)`.
+machine bsearch_identity(
+    entries: @[IdentityEntry],
+    lo: u64,
+    hi: u64,
+    target_hash: u64,
+    rem: u64
+) -> IdentityLookupResult
+    requires lo <= hi, hi <= entries.length
+    terminates by rem
+{
+    transition rem == 0u64 || lo == hi {
+        true -> IdentityLookupResult { found: false, slot: lo, record_symbol: 0u32 },
+        _ -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition mid >= lo && mid < hi {
+                true -> {
+                    let cur: IdentityEntry = entries[mid];
+                    transition {
+                        cur.identity_hash == target_hash -> IdentityLookupResult { found: true, slot: mid, record_symbol: cur.record_symbol },
+                        cur.identity_hash < target_hash -> bsearch_identity(entries, mid + 1u64, hi, target_hash, rem - 1u64),
+                        _ -> bsearch_identity(entries, lo, mid, target_hash, rem - 1u64)
+                    }
+                },
+                _ -> IdentityLookupResult { found: false, slot: lo, record_symbol: 0u32 }
+            }
+        }
+    }
+}
+
+public machine lookup_identity_slot(
+    entries: @[IdentityEntry],
+    count: u64,
+    target_hash: u64
+) -> IdentityLookupResult {
+    let lim: u64 = match count <= entries.length {
+        true -> count,
+        _ -> entries.length
+    };
+    bsearch_identity(entries, 0u64, lim, target_hash, 64u64)
+}
