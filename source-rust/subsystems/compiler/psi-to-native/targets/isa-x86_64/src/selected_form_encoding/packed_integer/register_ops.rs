@@ -417,7 +417,7 @@ pub(super) fn spec(
             let tmp = (0..4)
                 .find(|&cand| cand != s && cand != d && cand != bias)
                 .expect("four candidates minus at most three registers");
-            let mut insns = Vec::with_capacity(6);
+            let mut insns = Vec::with_capacity(if count <= 1 { 5 } else { 6 });
             insns.push(Insn::Vpcmpeqw {
                 destination_xmm: bias,
                 left_xmm: bias,
@@ -593,7 +593,9 @@ pub(super) fn spec(
             if result == table || result == indices {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut instructions = Vec::from(table_selectors(result, indices));
+            let selectors = table_selectors(result, indices);
+            let mut instructions = Vec::with_capacity(selectors.len() + 1);
+            instructions.extend(selectors);
             instructions.push(Insn::Vpshufb {
                 destination_xmm: result,
                 left_xmm: table,
@@ -1120,6 +1122,9 @@ pub(super) fn spec(
             let &[lhs_id, rhs_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
+            if matches!(kind, Kind::PackedAlignRightBytesU8x16Reg { count } if count >= 16) {
+                return Err(Error::EncodedFormMismatch);
+            }
             let (l, r, d) = (
                 resolve_xmm(physical, lhs_id)?,
                 resolve_xmm(physical, rhs_id)?,
@@ -1457,17 +1462,12 @@ pub(super) fn spec(
                     left_xmm: l,
                     right_xmm: r,
                 },
-                Kind::PackedAlignRightBytesU8x16Reg { count } => {
-                    if count >= 16 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    Insn::Vpalignr {
-                        destination_xmm: d,
-                        left_xmm: l,
-                        right_xmm: r,
-                        count,
-                    }
-                }
+                Kind::PackedAlignRightBytesU8x16Reg { count } => Insn::Vpalignr {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    count,
+                },
                 _ => Insn::Vpandn {
                     destination_xmm: d,
                     left_xmm: l,
@@ -1701,7 +1701,7 @@ pub(super) fn spec(
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(12);
+            let mut insns = Vec::with_capacity(if s != 0 { 12 } else { 11 });
             if s != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
@@ -1769,56 +1769,8 @@ pub(super) fn spec(
                 resolve_xmm(physical, right_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(13);
-            if l == 1 && r == 0 {
-                insns.push(Insn::VmovapsReg {
-                    destination_xmm: 2,
-                    source_xmm: 0,
-                });
-                insns.push(Insn::VmovapsReg {
-                    destination_xmm: 0,
-                    source_xmm: 1,
-                });
-                insns.push(Insn::VmovapsReg {
-                    destination_xmm: 1,
-                    source_xmm: 2,
-                });
-            } else if l == 1 {
-                insns.push(Insn::VmovapsReg {
-                    destination_xmm: 0,
-                    source_xmm: 1,
-                });
-                if r != 1 {
-                    insns.push(Insn::VmovapsReg {
-                        destination_xmm: 1,
-                        source_xmm: r,
-                    });
-                }
-            } else if r == 0 {
-                insns.push(Insn::VmovapsReg {
-                    destination_xmm: 1,
-                    source_xmm: 0,
-                });
-                if l != 0 {
-                    insns.push(Insn::VmovapsReg {
-                        destination_xmm: 0,
-                        source_xmm: l,
-                    });
-                }
-            } else {
-                if l != 0 {
-                    insns.push(Insn::VmovapsReg {
-                        destination_xmm: 0,
-                        source_xmm: l,
-                    });
-                }
-                if r != 1 {
-                    insns.push(Insn::VmovapsReg {
-                        destination_xmm: 1,
-                        source_xmm: r,
-                    });
-                }
-            }
+            let mut insns = Vec::with_capacity(pair_to_xmm01_len(l, r) + 10);
+            push_pair_to_xmm01(&mut insns, l, r);
             insns.extend(float_minmax_num_insns(is_max, is_f64, d));
             let mut spec = pure_spec(insns, operands, 2);
             spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
@@ -1840,7 +1792,14 @@ pub(super) fn spec(
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(9);
+            let body_len = if count == 0 {
+                1
+            } else if count == 1 {
+                7
+            } else {
+                8
+            };
+            let mut insns = Vec::with_capacity(usize::from(s != 0) + body_len);
             if s != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
@@ -1917,7 +1876,13 @@ pub(super) fn spec(
                 resolve_xmm(physical, right_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(11);
+            let body_len = match kind {
+                Kind::PackedCmpGeU16x8Reg => 3,
+                Kind::PackedCmpGtU16x8Reg => 5,
+                Kind::PackedSubHalvingU16x8Reg => 7,
+                _ => unreachable!(),
+            };
+            let mut insns = Vec::with_capacity(pair_to_xmm01_len(l, r) + body_len);
             push_pair_to_xmm01(&mut insns, l, r);
             match kind {
                 Kind::PackedCmpGeU16x8Reg => {
@@ -2023,7 +1988,8 @@ pub(super) fn spec(
                 resolve_xmm(physical, right_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(68);
+            let mut insns =
+                Vec::with_capacity(pair_to_xmm01_len(l, r) + if signed { 64 } else { 65 });
             push_pair_to_xmm01(&mut insns, l, r);
             // Sign-extend low byte of shift lanes (matches AArch64 sshl/ushl).
             insns.push(Insn::VpsllwImm {
@@ -2212,7 +2178,7 @@ pub(super) fn spec(
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(4);
+            let mut insns = Vec::with_capacity(if s != 0 { 4 } else { 3 });
             if s != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
@@ -2275,7 +2241,15 @@ pub(super) fn spec(
             };
             let s = resolve_xmm(physical, src_id)?;
             let d = resolve_gpr(physical, dst_id)?;
-            let mut insns = Vec::with_capacity(24);
+            let body_len = match op {
+                R::AddU8x16 | R::MinU8x16 | R::MaxU8x16 => 13,
+                R::AddI16x8 | R::MinI16x8 | R::MaxI16x8 => 10,
+                R::MinU16x8 | R::MaxU16x8 => 13,
+                R::AddI32x4 => 7,
+                R::MinI32x4 | R::MaxI32x4 => 13,
+                R::MinU32x4 | R::MaxU32x4 => 17,
+            };
+            let mut insns = Vec::with_capacity(usize::from(s != 0) + body_len);
             if s != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
@@ -2511,7 +2485,13 @@ pub(super) fn spec(
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(28);
+            let body_len = match op {
+                R::SumF32x4 => 4,
+                R::MinF32x4 | R::MaxF32x4 => 22,
+                R::SumF64x2 => 2,
+                R::MinF64x2 | R::MaxF64x2 => 11,
+            };
+            let mut insns = Vec::with_capacity(usize::from(s != 0) + body_len);
             if s != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
@@ -2602,6 +2582,18 @@ pub(super) fn spec(
             Ok(pure_spec(insns, operands, 1))
         }
         _ => Err(Error::EncodedFormMismatch),
+    }
+}
+
+fn pair_to_xmm01_len(l: u8, r: u8) -> usize {
+    if l == 1 && r == 0 {
+        3
+    } else if l == 1 {
+        1 + usize::from(r != 1)
+    } else if r == 0 {
+        1 + usize::from(l != 0)
+    } else {
+        usize::from(l != 0) + usize::from(r != 1)
     }
 }
 
