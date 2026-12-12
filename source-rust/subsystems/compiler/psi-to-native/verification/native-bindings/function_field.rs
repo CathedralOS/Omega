@@ -35,21 +35,7 @@ pub fn resolve_function_field(
     {
         return Err("function field owner differs from the borrowed table".into());
     }
-    let mut fields = fields.iter().filter(|field| {
-        module
-            .identities
-            .text(field.declaration_identity)
-            .is_some_and(|identity| identity.as_bytes() == selector.field.member_identity)
-    });
-    let field = fields
-        .next()
-        .ok_or("function field has no declared member in the borrowed table")?;
-    if fields.next().is_some()
-        || !matches!(field.field_type, StructuralFieldType::Scalar(ScalarType::Integer(integer)) if integer.is_address())
-        || field.relevance.is_erased()
-    {
-        return Err("function field must be one live non-atomic address".into());
-    }
+    let field = resolve_unique_live_address_field(module, fields, &selector.field.member_identity)?;
     let target = evaluated.target();
     let mut geometry = terminal_semantics::ReferenceStorageGeometry::new(
         module.types.structural_types.iter(),
@@ -86,6 +72,40 @@ pub fn resolve_function_field(
         formal,
         byte_offset,
     })
+}
+
+fn resolve_unique_live_address_field<'module>(
+    module: &TerminalModule,
+    fields: &'module [terminal_psi::StructuralFieldDeclaration],
+    member_identity: &[u8],
+) -> Result<&'module terminal_psi::StructuralFieldDeclaration, String> {
+    let mut matching_fields = fields.iter().filter(|field| {
+        module
+            .identities
+            .text(field.declaration_identity)
+            .is_some_and(|identity| identity.as_bytes() == member_identity)
+    });
+    let field = matching_fields
+        .next()
+        .ok_or("function field has no declared member in the borrowed table")?;
+    if matching_fields.next().is_some()
+        || !matches!(field.field_type, StructuralFieldType::Scalar(ScalarType::Integer(integer)) if integer.is_address())
+        || field.relevance.is_erased()
+    {
+        return Err("function field must be one live non-atomic address".into());
+    }
+    Ok(field)
+}
+
+fn parameter_has_root_qualification(
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    domain: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    parameter.qualifications.contains(&domain)
+        || parameter
+            .additional_input_qualifications
+            .iter()
+            .any(|qualification| qualification.path.is_empty() && qualification.domain == domain)
 }
 
 /// Resolve a function-pointer field through a placed `AccessView` carrier
@@ -127,21 +147,7 @@ fn resolve_access_view_function_field(
     let StructuralTypeShape::Record { fields, .. } = &schema.shape else {
         return Err("function table formal does not borrow a record".into());
     };
-    let mut fields = fields.iter().filter(|field| {
-        module
-            .identities
-            .text(field.declaration_identity)
-            .is_some_and(|identity| identity.as_bytes() == selector.field.member_identity)
-    });
-    let field = fields
-        .next()
-        .ok_or("function field has no declared member in the borrowed table")?;
-    if fields.next().is_some()
-        || !matches!(field.field_type, StructuralFieldType::Scalar(ScalarType::Integer(integer)) if integer.is_address())
-        || field.relevance.is_erased()
-    {
-        return Err("function field must be one live non-atomic address".into());
-    }
+    let field = resolve_unique_live_address_field(module, fields, &selector.field.member_identity)?;
     let mut matching_view_fields = view_plan
         .fields
         .iter()
@@ -597,23 +603,14 @@ fn admits_view_extent_wrapper_machine(
         .iter()
         .find(|plan| plan.carrier == carrier)
         .map(|plan| plan.schema);
-    let matching_plans: Vec<_> = module
-        .access
-        .access_lifecycle_plans
-        .iter()
-        .filter(|plan| {
-            plan.target
-                .as_ref()
-                .is_none_or(|target| target.target == profile.target_name())
-                && view_lifecycle_produces_carrier(module, plan, carrier)
-        })
-        .collect();
-    if matching_plans.is_empty() {
-        return false;
-    }
     let mut extent_carrier_and_granted = None;
-    let mut allowed_view_boundaries = Vec::with_capacity(matching_plans.len());
-    for plan in &matching_plans {
+    let mut allowed_view_boundaries = Vec::new();
+    for plan in module.access.access_lifecycle_plans.iter().filter(|plan| {
+        plan.target
+            .as_ref()
+            .is_none_or(|target| target.target == profile.target_name())
+            && view_lifecycle_produces_carrier(module, plan, carrier)
+    }) {
         if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::View
             || !matches!(
                 plan.execution,
@@ -637,31 +634,25 @@ fn admits_view_extent_wrapper_machine(
         return false;
     };
 
-    let issuers: Vec<_> = module
-        .machines
-        .iter()
-        .filter(|machine| {
-            machine.declaration.as_ref().is_some_and(|contract| {
-                machine_matches_route(module, contract, declaration, machine_identity)
-            })
+    let mut saw_issuer = false;
+    let mut seen = Vec::new();
+    for issuer in module.machines.iter().filter(|machine| {
+        machine.declaration.as_ref().is_some_and(|contract| {
+            machine_matches_route(module, contract, declaration, machine_identity)
         })
-        .collect();
-    if issuers.is_empty() {
-        return false;
-    }
-    issuers.into_iter().all(|issuer| {
-        let mut seen = Vec::new();
+    }) {
+        saw_issuer = true;
         // Prevent laundering an existing unsealed AccessView or schema record.
         for parameter in &issuer.structural_parameters {
             seen.clear();
             if structural_type_contains(module, parameter.structural_type, carrier, &mut seen) {
                 return false;
             }
-            seen.clear();
-            if let Some(schema) = view_schema
-                && structural_type_contains(module, parameter.structural_type, schema, &mut seen)
-            {
-                return false;
+            if let Some(schema) = view_schema {
+                seen.clear();
+                if structural_type_contains(module, parameter.structural_type, schema, &mut seen) {
+                    return false;
+                }
             }
         }
         // Every Extent-bearing parameter must carry Granted + an admitted Extent domain,
@@ -686,12 +677,7 @@ fn admits_view_extent_wrapper_machine(
             {
                 return false;
             }
-            let has_granted = parameter.qualifications.contains(&granted)
-                || parameter
-                    .additional_input_qualifications
-                    .iter()
-                    .any(|q| q.path.is_empty() && q.domain == granted);
-            if !has_granted {
+            if !parameter_has_root_qualification(parameter, granted) {
                 return false;
             }
             let has_admitted_extent = parameter
@@ -720,17 +706,19 @@ fn admits_view_extent_wrapper_machine(
             }
             saw_admitted_extent = true;
         }
-        if !saw_admitted_extent {
+        if !saw_admitted_extent
+            || !wrapper_closure_only_views_input_extent(
+                module,
+                issuer.id,
+                carrier,
+                extent_carrier,
+                &allowed_view_boundaries,
+            )
+        {
             return false;
         }
-        wrapper_closure_only_views_input_extent(
-            module,
-            issuer.id,
-            carrier,
-            extent_carrier,
-            &allowed_view_boundaries,
-        )
-    })
+    }
+    saw_issuer
 }
 
 fn wrapper_closure_only_views_input_extent(
@@ -768,7 +756,9 @@ fn wrapper_closure_only_views_input_extent(
                         callee,
                         ..
                     } => {
-                        stack.push(*callee);
+                        if !visited.contains(callee) {
+                            stack.push(*callee);
+                        }
                     }
                     terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
                         let Some(decl) = module.boundary_machine(*boundary) else {
@@ -824,7 +814,9 @@ fn wrapper_closure_only_views_input_extent(
                     _ => {}
                 }
             }
-            if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
+            if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator
+                && !visited.contains(callee)
+            {
                 stack.push(*callee);
             }
         }
@@ -1011,12 +1003,7 @@ fn admits_view_extent_plan(
     {
         return false;
     }
-    let has_granted = storage.qualifications.contains(&plan.storage.granted)
-        || storage
-            .additional_input_qualifications
-            .iter()
-            .any(|q| q.path.is_empty() && q.domain == plan.storage.granted);
-    if !has_granted {
+    if !parameter_has_root_qualification(storage, plan.storage.granted) {
         return false;
     }
     storage
@@ -1298,9 +1285,10 @@ fn admits_external_entry_table_supplier(
     profile: target::TargetProfile,
     domain: semantic_vocabulary::StructuralDomainId,
 ) -> bool {
+    let entry_contract = module.program_entry_contract(profile.target_name()).ok();
     // 1. Target physical entry contract recorded directly in `TerminalModule`
     // (survives saved Psi with no extra metadata).
-    if let Ok(contract) = module.program_entry_contract(profile.target_name())
+    if let Some(contract) = entry_contract
         && module
             .machine(contract.entry)
             .is_some_and(|machine| machine_supplies_domain(machine, domain))
@@ -1339,7 +1327,7 @@ fn admits_external_entry_table_supplier(
                 }
                 match boundary {
                     Some(boundary_id) => {
-                        module.program_entry_contract(profile.target_name()).is_ok()
+                        entry_contract.is_some()
                             && module
                                 .boundary_machine(boundary_id)
                                 .is_some_and(|decl| boundary_supplies_domain(decl, domain))
@@ -1352,9 +1340,7 @@ fn admits_external_entry_table_supplier(
                                         && candidate.candidate == machine
                                 })
                     }
-                    None => module
-                        .program_entry_contract(profile.target_name())
-                        .is_ok_and(|contract| contract.entry == machine),
+                    None => entry_contract.is_some_and(|contract| contract.entry == machine),
                 }
             }
             super::EntryTableSupplier::ForeignExport { machine } => module

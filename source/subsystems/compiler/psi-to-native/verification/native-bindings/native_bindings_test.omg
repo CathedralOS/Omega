@@ -4,6 +4,7 @@
 
 use bindings.omg as bd;
 use function_field.omg as ff;
+use provenance.omg as prov;
 
 public trait NativeBindingsTests {
     machine run()
@@ -369,4 +370,183 @@ public machine test_function_field_dispatch_and_issuer_provenance()
     let handoff_hijacked: [|ff|::SealedIssuerRoute; 1] = [|ff|::SealedIssuerRoute { kind: |ff|::ROUTE_BOUNDARY_HANDOFF_ENTRY, authorizes_checked_body: true, external_entry_supplies: true, native_binding_admitted: false, extent_provenance_admitted: false, wrapper_closure_valid: false }];
     require_true(|ff|::admits_sealed_table_domain(true, true, false, @handoff_clean[..]));
     require_true(!|ff|::admits_sealed_table_domain(true, true, false, @handoff_hijacked[..]));
+}
+
+public machine test_provenance_graphs_and_supplier_canonicalization()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+{
+    // 1. EntryTableSupplier canonical sort + dedup and result geometry dispatch.
+    mutable suppliers: [|bd|::EntryTableSupplier; 4] = [
+        |bd|::EntryTableSupplier {
+            kind: |bd|::SUPPLIER_FOREIGN_EXPORT,
+            machine_id: 9u64,
+            boundary_id: 0u64
+        },
+        |bd|::EntryTableSupplier {
+            kind: |bd|::SUPPLIER_PHYSICAL_ENTRY,
+            machine_id: 5u64,
+            boundary_id: 2u64
+        },
+        |bd|::EntryTableSupplier {
+            kind: |bd|::SUPPLIER_FOREIGN_EXPORT,
+            machine_id: 9u64,
+            boundary_id: 0u64
+        },
+        |bd|::EntryTableSupplier {
+            kind: |bd|::SUPPLIER_PHYSICAL_ENTRY,
+            machine_id: 5u64,
+            boundary_id: 0u64
+        }
+    ];
+    let unique_count: u64 = |bd|::sort_and_dedup_entry_table_suppliers(@mutable suppliers[..]);
+    require_true(unique_count == 3u64);
+    require_true(suppliers[0u64].kind == |bd|::SUPPLIER_PHYSICAL_ENTRY && suppliers[0u64].boundary_id == 0u64);
+    require_true(suppliers[1u64].kind == |bd|::SUPPLIER_PHYSICAL_ENTRY && suppliers[1u64].boundary_id == 2u64);
+    require_true(suppliers[2u64].kind == |bd|::SUPPLIER_FOREIGN_EXPORT && suppliers[2u64].machine_id == 9u64);
+
+    require_true(|bd|::validate_native_geometry_result(|bd|::RESULT_KIND_UNIT, false, false, false, false, false) == |bd|::RESULT_GEOM_OK);
+    require_true(|bd|::validate_native_geometry_result(|bd|::RESULT_KIND_SCALAR, true, true, false, false, false) == |bd|::RESULT_GEOM_OK);
+    require_true(|bd|::validate_native_geometry_result(|bd|::RESULT_KIND_STRUCTURAL, false, false, false, true, false) == |bd|::RESULT_GEOM_OK);
+    require_true(|bd|::validate_native_geometry_result(|bd|::RESULT_KIND_STRUCTURAL, false, false, false, false, false) == |bd|::RESULT_GEOM_ERR_UNERASED_STRUCTURAL);
+
+    // 2. Cycle-safe structural type containment graph: 0 -> 1 -> 2 -> 0 (cycle), 2 -> 3, 4 isolated.
+    let type_edges: [|prov|::StructuralTypeEdge; 4] = [
+        |prov|::StructuralTypeEdge { parent_type_id: 0u32, child_type_id: 1u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 1u32, child_type_id: 2u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 2u32, child_type_id: 0u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 2u32, child_type_id: 3u32 }
+    ];
+    require_true(|prov|::structural_type_contains_in_graph(5u64, @type_edges[..], 0u32, 3u32));
+    require_true(!|prov|::structural_type_contains_in_graph(5u64, @type_edges[..], 0u32, 4u32));
+    require_true(|prov|::structural_type_contains_in_graph(5u64, @type_edges[..], 4u32, 4u32));
+
+    // 3. Multi-machine cyclic call closure: machine 0 <-> 1 calls allowed view boundary 7
+    // producing carrier type 3; unreachable machine 2 has BorrowAt (ignored).
+    let call_edges: [|prov|::MachineCallEdge; 2] = [
+        |prov|::MachineCallEdge { caller_machine_id: 0u32, callee_machine_id: 1u32 },
+        |prov|::MachineCallEdge { caller_machine_id: 1u32, callee_machine_id: 0u32 }
+    ];
+    let allowed_views: [u32; 1] = [7u32];
+    let safe_closure_ops: [|prov|::WrapperMachineOperation; 2] = [
+        |prov|::WrapperMachineOperation {
+            owner_machine_id: 1u32,
+            operation_kind: |prov|::WRAPPER_OP_BOUNDARY_CALL,
+            boundary_id: 7u32,
+            result_type_id: 3u32,
+            has_structural_result: true
+        },
+        |prov|::WrapperMachineOperation {
+            owner_machine_id: 2u32,
+            operation_kind: |prov|::WRAPPER_OP_INDIRECT_OR_BORROW_AT,
+            boundary_id: 0u32,
+            result_type_id: 0u32,
+            has_structural_result: false
+        }
+    ];
+    require_true(|prov|::wrapper_closure_only_views_input_extent_graph(
+        3u64,
+        0u32,
+        @call_edges[..],
+        @safe_closure_ops[..],
+        5u64,
+        @type_edges[..],
+        3u32,
+        4u32,
+        @allowed_views[..]
+    ));
+
+    // Reject if a reachable machine establishes an Extent-bearing structural value (type 4).
+    let bad_establish_ops: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_ops[0u64],
+        |prov|::WrapperMachineOperation {
+            owner_machine_id: 0u32,
+            operation_kind: |prov|::WRAPPER_OP_ESTABLISH_STRUCTURAL,
+            boundary_id: 0u32,
+            result_type_id: 4u32,
+            has_structural_result: true
+        }
+    ];
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+        3u64,
+        0u32,
+        @call_edges[..],
+        @bad_establish_ops[..],
+        5u64,
+        @type_edges[..],
+        3u32,
+        4u32,
+        @allowed_views[..]
+    ));
+
+    // 4. Wrapper lifecycle plans & anti-laundering parameter checks.
+    let plans: [|prov|::AccessLifecyclePlanRow; 2] = [
+        |prov|::AccessLifecyclePlanRow {
+            matches_target_profile: true,
+            produces_carrier: true,
+            operation_kind: |prov|::LIFECYCLE_OP_VIEW,
+            is_compiler_primitive: true,
+            storage_owner: |prov|::ACCESS_OWNER_EXTENT,
+            extent_carrier_type_id: 4u32,
+            granted_domain_id: 12u32,
+            boundary_id: 7u32
+        },
+        |prov|::AccessLifecyclePlanRow {
+            matches_target_profile: false,
+            produces_carrier: true,
+            operation_kind: |prov|::LIFECYCLE_OP_OTHER,
+            is_compiler_primitive: false,
+            storage_owner: |prov|::ACCESS_OWNER_OTHER,
+            extent_carrier_type_id: 99u32,
+            granted_domain_id: 99u32,
+            boundary_id: 8u32
+        }
+    ];
+    let plan_result: |prov|::WrapperLifecycleCheckResult = |prov|::validate_wrapper_lifecycle_plans(true, false, @plans[..]);
+    require_true(plan_result.status == |prov|::WRAPPER_PLAN_OK && plan_result.extent_carrier_type_id == 4u32 && plan_result.granted_domain_id == 12u32);
+    require_true(|prov|::validate_wrapper_lifecycle_plans(true, true, @plans[..]).status == |prov|::WRAPPER_PLAN_NOT_ACCESS_VIEW_OR_LOCAL);
+
+    let good_params: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: true, has_admitted_extent_domain: true }];
+    require_true(|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @good_params[..]));
+
+    // Anti-laundering: parameter type 0 contains schema type 1 and carrier type 3 -> rejected!
+    let launder_params: [|prov|::WrapperIssuerParameter; 2] = [
+        good_params[0u64],
+        |prov|::WrapperIssuerParameter {
+            structural_type_id: 0u32,
+            access_kind: |prov|::ACCESS_READING_BORROW,
+            has_granted_domain: false,
+            has_admitted_extent_domain: false
+        }
+    ];
+    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @launder_params[..]));
+
+    // 5. View-extent plan, boundary qualification, checked-body authorization, and 3-tier external suppliers.
+    let view_plan: |prov|::ViewExtentPlanCheck = |prov|::ViewExtentPlanCheck {
+        operation_kind: |prov|::LIFECYCLE_OP_VIEW,
+        is_compiler_primitive: true,
+        storage_owner: |prov|::ACCESS_OWNER_EXTENT,
+        has_first_structural_param: true,
+        first_param_type_id: 4u32,
+        storage_carrier_type_id: 4u32,
+        first_param_access_kind: |prov|::ACCESS_READING_BORROW,
+        has_granted_domain: true,
+        has_admitted_extent_domain: true
+    };
+    require_true(|prov|::admits_view_extent_plan(view_plan));
+    require_true(|prov|::boundary_returns_or_qualifies_domain(|prov|::BoundaryDomainQualification {
+        result_has_domain: false,
+        result_projected_has_domain: false,
+        membership_ensures_domain: true,
+        normal_qualification_has_domain: false
+    }));
+
+    let no_candidates: [|prov|::CheckedBodyCandidateRow; 0] = [];
+    let conformances: [|prov|::ClosedConformanceRow; 1] = [|prov|::ClosedConformanceRow { public_requirement_matches: true, declaration_matches: true, has_realization_callable: true }];
+    require_true(|prov|::route_authorizes_any_checked_body(@no_candidates[..], @conformances[..]));
+
+    let empty_exports: [|prov|::ProviderExportMemberRow; 0] = [];
+    let supplier_facts: [|prov|::ExternalSupplierFact; 1] = [|prov|::ExternalSupplierFact { supplier: |bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11u64, boundary_id: 7u64 }, machine_exists: true, machine_supplies_domain: true, boundary_supplies_domain: true, provider_candidate_matches: true }];
+    require_true(|prov|::admits_external_entry_table_supplier(true, 99u64, false, @empty_exports[..], @supplier_facts[..]));
+    require_true(!|prov|::admits_external_entry_table_supplier(false, 99u64, false, @empty_exports[..], @supplier_facts[..]));
 }
