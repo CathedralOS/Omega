@@ -29,20 +29,42 @@ fn family_position(family: &[SymbolHandle], symbol: SymbolHandle) -> Option<usiz
         .ok()
 }
 pub(super) fn insert(family: &mut Vec<SymbolHandle>, symbol: SymbolHandle) -> bool {
-    match family.binary_search_by_key(&key(symbol), |symbol| key(*symbol)) {
+    let target_key = key(symbol);
+    if let Some(&last_symbol) = family.last() {
+        match key(last_symbol).cmp(&target_key) {
+            std::cmp::Ordering::Less => {
+                family.push(symbol);
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+    match family.binary_search_by_key(&target_key, |existing| key(*existing)) {
         Ok(_) => false,
-        Err(index) => {
-            family.insert(index, symbol);
+        Err(insert_at) => {
+            family.insert(insert_at, symbol);
             true
         }
     }
 }
 fn insert_expression(family: &mut Vec<ExpressionHandle>, expression: ExpressionHandle) -> bool {
-    let key = |expression: ExpressionHandle| (expression.arena_index(), expression.generation());
-    match family.binary_search_by_key(&key(expression), |expression| key(*expression)) {
+    let expression_key = |handle: ExpressionHandle| (handle.arena_index(), handle.generation());
+    let target_key = expression_key(expression);
+    if let Some(&last_expression) = family.last() {
+        match expression_key(last_expression).cmp(&target_key) {
+            std::cmp::Ordering::Less => {
+                family.push(expression);
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+    match family.binary_search_by_key(&target_key, |existing| expression_key(*existing)) {
         Ok(_) => false,
-        Err(index) => {
-            family.insert(index, expression);
+        Err(insert_at) => {
+            family.insert(insert_at, expression);
             true
         }
     }

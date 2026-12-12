@@ -6,6 +6,8 @@
 //! Signature-only mentions of record domains and unreferenced default provider
 //! bodies never trigger compile-time `AccessPolicy::plan` evaluation.
 
+use std::collections::BTreeSet;
+
 use arena::Handle;
 use language_core::core_vocabulary::CoreVocabulary;
 use language_core::sealed_intrinsics::SealedIntrinsic;
@@ -60,17 +62,15 @@ fn is_scalar_domain(
     type_aliases: &[(SymbolHandle, TypeReferenceHandle)],
     target_type: TypeReferenceHandle,
 ) -> bool {
-    let mut visited = Vec::new();
+    let mut visited = BTreeSet::new();
     let mut pending = vec![target_type];
     while let Some(ty) = pending.pop() {
         if !ty.is_valid() {
             continue;
         }
-        let k = type_key(ty);
-        if visited.binary_search(&k).is_ok() {
+        if !visited.insert(type_key(ty)) {
             continue;
         }
-        visited.insert(visited.partition_point(|x| *x < k), k);
 
         for alias_app in program.type_reference_table.type_alias_applications(ty) {
             if let Ok(pos) = type_aliases
@@ -256,17 +256,15 @@ impl<'a> DomainDemandCollector<'a> {
         only_scalar_or_layout_storage: bool,
         unwrap_reference: bool,
     ) {
-        let mut visited = Vec::new();
+        let mut visited = BTreeSet::new();
         let mut pending = vec![root_ty];
         while let Some(ty) = pending.pop() {
             if !ty.is_valid() {
                 continue;
             }
-            let k = type_key(ty);
-            if visited.binary_search(&k).is_ok() {
+            if !visited.insert(type_key(ty)) {
                 continue;
             }
-            visited.insert(visited.partition_point(|x| *x < k), k);
 
             for alias_app in self
                 .program
@@ -428,18 +426,16 @@ impl<'a> DomainDemandCollector<'a> {
     /// nested `DataDefinition` / `FixedArray` / `Slice` fields checked by
     /// `Psi 05`'s `zero_needs_field_construction`.
     fn scan_zeroed_type_domains(&mut self, root_ty: TypeReferenceHandle) {
-        let mut visited_types = Vec::new();
-        let mut visited_data = Vec::new();
+        let mut visited_types = BTreeSet::new();
+        let mut visited_data = BTreeSet::new();
         let mut pending = vec![root_ty];
         while let Some(ty) = pending.pop() {
             if !ty.is_valid() {
                 continue;
             }
-            let k = type_key(ty);
-            if visited_types.binary_search(&k).is_ok() {
+            if !visited_types.insert(type_key(ty)) {
                 continue;
             }
-            visited_types.insert(visited_types.partition_point(|x| *x < k), k);
             self.scan_type_domains(ty, false, true);
             for alias_app in self
                 .program
@@ -471,21 +467,17 @@ impl<'a> DomainDemandCollector<'a> {
                     {
                         pending.push(self.type_aliases[pos].1);
                     }
-                    if let Some(data) = self.program.data_definition_by_symbol(*symbol) {
-                        let dk = symbol_key(data.symbol);
-                        if visited_data.binary_search(&dk).is_err() {
-                            visited_data.insert(visited_data.partition_point(|x| *x < dk), dk);
-                            for member in self.program.data_members(data).iter() {
-                                match member {
-                                    crate::source_state::data::DataMember::Field(field) => {
+                    if let Some(data) = self.program.data_definition_by_symbol(*symbol)
+                        && visited_data.insert(symbol_key(data.symbol))
+                    {
+                        for member in self.program.data_members(data).iter() {
+                            match member {
+                                crate::source_state::data::DataMember::Field(field) => {
+                                    pending.push(field.type_reference);
+                                }
+                                crate::source_state::data::DataMember::Variant(variant) => {
+                                    for field in self.program.data_payload_fields(variant).iter() {
                                         pending.push(field.type_reference);
-                                    }
-                                    crate::source_state::data::DataMember::Variant(variant) => {
-                                        for field in
-                                            self.program.data_payload_fields(variant).iter()
-                                        {
-                                            pending.push(field.type_reference);
-                                        }
                                     }
                                 }
                             }
@@ -609,16 +601,14 @@ impl<'a> DomainDemandCollector<'a> {
         expr: ExpressionHandle,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut Vec<(u32, u32)>,
+        seen_exprs: &mut BTreeSet<(u32, u32)>,
     ) {
         if !expr.is_valid() {
             return;
         }
-        let ek = expr_key(expr);
-        if seen_exprs.binary_search(&ek).is_ok() {
+        if !seen_exprs.insert(expr_key(expr)) {
             return;
         }
-        seen_exprs.insert(seen_exprs.partition_point(|x| *x < ek), ek);
 
         if let Some(resolved_cast) = self.program.expression_table.resolved_domain_cast(expr) {
             for entry in &resolved_cast.added_domains {
@@ -777,7 +767,7 @@ impl<'a> DomainDemandCollector<'a> {
         destructure: &TableDestructurePattern,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut Vec<(u32, u32)>,
+        seen_exprs: &mut BTreeSet<(u32, u32)>,
     ) {
         let fields = self
             .program
@@ -806,7 +796,7 @@ impl<'a> DomainDemandCollector<'a> {
         match_expr: &TableMatchExpression,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut Vec<(u32, u32)>,
+        seen_exprs: &mut BTreeSet<(u32, u32)>,
     ) {
         for subject in self
             .program
@@ -839,7 +829,7 @@ impl<'a> DomainDemandCollector<'a> {
         stmt: &StatementNode,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut Vec<(u32, u32)>,
+        seen_exprs: &mut BTreeSet<(u32, u32)>,
     ) {
         match stmt {
             StatementNode::LocalData(local) => {
@@ -931,7 +921,7 @@ impl<'a> DomainDemandCollector<'a> {
         local: &TableLocalData,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut Vec<(u32, u32)>,
+        seen_exprs: &mut BTreeSet<(u32, u32)>,
     ) {
         if local.symbol.is_valid() && local.type_reference.is_valid() {
             locals.push((local.symbol, local.type_reference));
@@ -967,7 +957,7 @@ impl<'a> DomainDemandCollector<'a> {
                 self.demand_proof_facts(contract.facts);
             }
             let mut locals = Vec::new();
-            let mut seen_exprs = Vec::new();
+            let mut seen_exprs = BTreeSet::new();
             for state in self.program.machine_states(machine) {
                 let params = self.program.state_parameters(state);
                 for param in params.iter() {
@@ -995,7 +985,7 @@ impl<'a> DomainDemandCollector<'a> {
         if let Some(constant) = self.program.const_declaration_by_symbol(decl) {
             self.scan_type_domains(constant.declared_type, true, false);
             let mut locals = Vec::new();
-            let mut seen_exprs = Vec::new();
+            let mut seen_exprs = BTreeSet::new();
             for expr in [
                 constant.authored_initializer,
                 constant.materialized_initializer,
@@ -1062,7 +1052,7 @@ impl<'a> DomainDemandCollector<'a> {
             }
             self.scan_type_domains(measure.return_type, true, false);
             let mut locals = Vec::new();
-            let mut seen_exprs = Vec::new();
+            let mut seen_exprs = BTreeSet::new();
             for &expr in self
                 .program
                 .expression_table
@@ -1115,18 +1105,16 @@ impl<'a> DomainDemandCollector<'a> {
     /// does: every domain constraint on the parameter type, unwrapped references,
     /// and checked-shape data fields triggers `DomainIssuance::Planned` checks.
     fn scan_logical_input_type(&mut self, root_ty: TypeReferenceHandle) {
-        let mut visited_types = Vec::new();
-        let mut visited_data = Vec::new();
+        let mut visited_types = BTreeSet::new();
+        let mut visited_data = BTreeSet::new();
         let mut pending = vec![root_ty];
         while let Some(ty) = pending.pop() {
             if !ty.is_valid() {
                 continue;
             }
-            let k = type_key(ty);
-            if visited_types.binary_search(&k).is_ok() {
+            if !visited_types.insert(type_key(ty)) {
                 continue;
             }
-            visited_types.insert(visited_types.partition_point(|x| *x < k), k);
             self.scan_type_domains(ty, false, true);
             match self.program.type_reference_table.type_reference(ty) {
                 TypeReferenceNode::Constrained { base_type, .. } => pending.push(*base_type),
@@ -1138,16 +1126,12 @@ impl<'a> DomainDemandCollector<'a> {
                 } => {
                     if let Some(data) = self.program.data_definition_by_symbol(*symbol)
                         && data.supply_mode == language_core::DataSupplyMode::CheckedShape
+                        && visited_data.insert(symbol_key(data.symbol))
                     {
-                        let dk = symbol_key(data.symbol);
-                        if visited_data.binary_search(&dk).is_err() {
-                            visited_data.insert(visited_data.partition_point(|x| *x < dk), dk);
-                            self.demand_proof_facts(data.requires_facts);
-                            for member in self.program.data_members(data).iter() {
-                                if let crate::source_state::data::DataMember::Field(field) = member
-                                {
-                                    pending.push(field.type_reference);
-                                }
+                        self.demand_proof_facts(data.requires_facts);
+                        for member in self.program.data_members(data).iter() {
+                            if let crate::source_state::data::DataMember::Field(field) = member {
+                                pending.push(field.type_reference);
                             }
                         }
                     }
@@ -1262,15 +1246,13 @@ pub(super) fn demanded_policy_domains(
     // Explicit metadata includes the effective issuance of inherited and alias
     // constituents, even when no executable access uses their policies.
     let mut described = request.declaration_metadata.to_vec();
-    let mut seen = Vec::new();
+    let mut seen = BTreeSet::new();
     while let Some(symbol) = described.pop() {
         let Some(domain) = program.domain_definition(symbol) else {
             continue;
         };
-        let key = symbol_key(symbol);
-        match seen.binary_search(&key) {
-            Ok(_) => continue,
-            Err(position) => seen.insert(position, key),
+        if !seen.insert(symbol_key(symbol)) {
+            continue;
         }
         collector.demand_domain(symbol);
         if domain.alias.is_some() {
@@ -1429,7 +1411,7 @@ pub(super) fn demanded_policy_domains(
     }
 
     let mut visited = vec![false; dependencies.len()];
-    let mut seen_unindexed: Vec<SymbolHandle> = Vec::new();
+    let mut seen_unindexed = BTreeSet::new();
     collector.pending_roots = initial;
 
     while let Some(symbol) = collector.pending_roots.pop() {
@@ -1456,17 +1438,8 @@ pub(super) fn demanded_policy_domains(
                     collector.pending_roots.push(edge);
                 }
             }
-        } else {
-            let target_symbol_key = symbol_key(symbol);
-            if seen_unindexed
-                .binary_search_by_key(&target_symbol_key, |item| symbol_key(*item))
-                .is_ok()
-            {
-                continue;
-            }
-            let insertion_index =
-                seen_unindexed.partition_point(|item| symbol_key(*item) < target_symbol_key);
-            seen_unindexed.insert(insertion_index, symbol);
+        } else if !seen_unindexed.insert(symbol_key(symbol)) {
+            continue;
         }
 
         // Follow lazily activated selected providers when `symbol` is a reached

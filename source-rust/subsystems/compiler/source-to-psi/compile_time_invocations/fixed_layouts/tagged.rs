@@ -36,22 +36,53 @@ pub(super) fn placement(
                     return Err("layout cases specify different tag locations or widths".into());
                 }
                 let tag_value = count(tag, "tag value")?;
-                match tags.binary_search_by_key(&key, |&(existing_key, _)| existing_key) {
-                    Ok(_) => {
-                        return Err(format!(
-                            "layout specifies more than one tag for case key {key}"
-                        ));
+                if let Some(&(last_key, _)) = tags.last() {
+                    match last_key.cmp(&key) {
+                        std::cmp::Ordering::Less => tags.push((key, tag_value)),
+                        std::cmp::Ordering::Equal => {
+                            return Err(format!(
+                                "layout specifies more than one tag for case key {key}"
+                            ));
+                        }
+                        std::cmp::Ordering::Greater => {
+                            match tags.binary_search_by_key(&key, |&(existing_key, _)| existing_key)
+                            {
+                                Ok(_) => {
+                                    return Err(format!(
+                                        "layout specifies more than one tag for case key {key}"
+                                    ));
+                                }
+                                Err(slot) => tags.insert(slot, (key, tag_value)),
+                            }
+                        }
                     }
-                    Err(slot) => tags.insert(slot, (key, tag_value)),
+                } else {
+                    tags.push((key, tag_value));
                 }
             }
             ("At", [(name, offset)]) if name == "offset" => {
                 let offset_value = count(offset, "field offset")?;
-                match offsets.binary_search_by_key(&key, |&(existing_key, _)| existing_key) {
-                    Ok(_) => {
-                        return Err(format!("layout places field key {key} more than once"));
+                if let Some(&(last_key, _)) = offsets.last() {
+                    match last_key.cmp(&key) {
+                        std::cmp::Ordering::Less => offsets.push((key, offset_value)),
+                        std::cmp::Ordering::Equal => {
+                            return Err(format!("layout places field key {key} more than once"));
+                        }
+                        std::cmp::Ordering::Greater => {
+                            match offsets
+                                .binary_search_by_key(&key, |&(existing_key, _)| existing_key)
+                            {
+                                Ok(_) => {
+                                    return Err(format!(
+                                        "layout places field key {key} more than once"
+                                    ));
+                                }
+                                Err(slot) => offsets.insert(slot, (key, offset_value)),
+                            }
+                        }
                     }
-                    Err(slot) => offsets.insert(slot, (key, offset_value)),
+                } else {
+                    offsets.push((key, offset_value));
                 }
             }
             _ => {
