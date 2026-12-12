@@ -81,14 +81,22 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
                 semantic_vocabulary::TargetMachineCallable::Machine(machine) => roots.push(machine),
                 semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
                     boundaries.push(boundary);
-                    let matched = if implementations_sorted {
-                        implementations
-                            .binary_search_by_key(&boundary, |row| row.boundary)
-                            .ok()
-                            .map(|position| &implementations[position])
-                    } else {
-                        implementations.iter().find(|row| row.boundary == boundary)
-                    };
+                    let matched = boundary
+                        .get()
+                        .checked_sub(1)
+                        .and_then(|slot| usize::try_from(slot).ok())
+                        .and_then(|slot| implementations.get(slot))
+                        .filter(|row| row.boundary == boundary)
+                        .or_else(|| {
+                            if implementations_sorted {
+                                implementations
+                                    .binary_search_by_key(&boundary, |row| row.boundary)
+                                    .ok()
+                                    .map(|position| &implementations[position])
+                            } else {
+                                implementations.iter().find(|row| row.boundary == boundary)
+                            }
+                        });
                     if let Some(row) = matched {
                         roots.push(row.machine);
                     }
@@ -422,9 +430,17 @@ fn close_roots_with_analyses(
             let mut selected_bindings: Vec<(bool, &CallableBoundaryImplementation)> = bindings
                 .iter()
                 .filter(|binding| {
-                    selected_requirements
-                        .binary_search(&binding.boundary)
-                        .is_ok()
+                    binding
+                        .boundary
+                        .get()
+                        .checked_sub(1)
+                        .and_then(|slot| usize::try_from(slot).ok())
+                        .is_some_and(|slot| {
+                            selected_requirements.get(slot) == Some(&binding.boundary)
+                        })
+                        || selected_requirements
+                            .binary_search(&binding.boundary)
+                            .is_ok()
                 })
                 .map(|binding| {
                     let has_callable_formal =
@@ -566,10 +582,7 @@ fn close_roots_with_analyses(
                 bindings,
             });
         }
-        if bindings
-            .iter()
-            .any(|previous| next.binary_search(previous).is_err())
-        {
+        if !sorted_subset_of(&bindings, &next) {
             return Err(vec![
                 Diagnostic::error(
                     "provider demand changed an already selected exact boundary body",
@@ -579,6 +592,23 @@ fn close_roots_with_analyses(
         }
         bindings = next;
     }
+}
+
+fn sorted_subset_of<T: Ord>(previous: &[T], next: &[T]) -> bool {
+    if previous.len() > next.len() {
+        return false;
+    }
+    let mut next_idx = 0usize;
+    for item in previous {
+        while next_idx < next.len() && &next[next_idx] < item {
+            next_idx += 1;
+        }
+        if next.get(next_idx) != Some(item) {
+            return false;
+        }
+        next_idx += 1;
+    }
+    true
 }
 
 /// Install the checked bodies the source chose for this interpreter invocation.

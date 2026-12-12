@@ -46,6 +46,15 @@ struct AdmittedProviderSelection {
 
 impl AdmittedProviderSelections {
     fn provider_entry(&self, boundary: BoundaryMachineId) -> Option<&AdmittedProviderSelection> {
+        if let Some(slot) = boundary
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && let Some((id, selected)) = self.providers.get(slot)
+            && *id == boundary
+        {
+            return Some(selected);
+        }
         self.providers
             .binary_search_by_key(&boundary, |&(id, _)| id)
             .ok()
@@ -54,6 +63,7 @@ impl AdmittedProviderSelections {
 
     pub fn is_subset_of(&self, complete: &Self) -> bool {
         self.code_identity == complete.code_identity
+            && self.providers.len() <= complete.providers.len()
             && self
                 .providers
                 .iter()

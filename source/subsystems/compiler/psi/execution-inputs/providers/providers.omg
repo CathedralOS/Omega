@@ -374,7 +374,21 @@ public machine find_boundary_in_module(
     boundary: u32
 ) -> u64 {
     match module.boundary_count <= MAX_BOUNDARIES {
-        true -> scan(module, module.boundary_count, boundary, 0u64),
+        true ->
+            match boundary > 0u32 {
+                true -> {
+                    let probe: u64 = (boundary - 1u32) as u64;
+                    transition probe < module.boundary_count {
+                        true ->
+                            match module.boundaries[probe].id == boundary {
+                                true -> probe,
+                                _ -> scan(module, module.boundary_count, boundary, 0u64)
+                            },
+                        _ -> scan(module, module.boundary_count, boundary, 0u64)
+                    }
+                },
+                _ -> scan(module, module.boundary_count, boundary, 0u64)
+            },
         _ -> MAX_BOUNDARIES
     }
 
@@ -403,7 +417,21 @@ public machine find_machine_in_module(
     machine_id: u32
 ) -> u64 {
     match module.machine_count <= MAX_MACHINES {
-        true -> scan(module, module.machine_count, machine_id, 0u64),
+        true ->
+            match machine_id > 0u32 {
+                true -> {
+                    let probe: u64 = (machine_id - 1u32) as u64;
+                    transition probe < module.machine_count {
+                        true ->
+                            match module.machines[probe].id == machine_id {
+                                true -> probe,
+                                _ -> scan(module, module.machine_count, machine_id, 0u64)
+                            },
+                        _ -> scan(module, module.machine_count, machine_id, 0u64)
+                    }
+                },
+                _ -> scan(module, module.machine_count, machine_id, 0u64)
+            },
         _ -> MAX_MACHINES
     }
 
@@ -483,16 +511,42 @@ public machine admitted_provider_entry(
     };
     match admitted.provider_count <= MAX_SELECTIONS {
         false -> OptProviderSelection { found: false, index: 0u64, selection: empty },
-        _ -> {
-            let slot: u64 = bsearch_provider_slot(@admitted.providers[..], admitted.provider_count, boundary);
-            match slot < admitted.provider_count && admitted.providers[slot].boundary == boundary {
-                true -> OptProviderSelection {
-                        found: true,
-                        index: slot,
-                        selection: admitted.providers[slot]
-                    },
-                _ -> OptProviderSelection { found: false, index: slot, selection: empty }
+        _ ->
+            match boundary > 0u32 {
+                true -> {
+                    let probe: u64 = (boundary - 1u32) as u64;
+                    transition probe < admitted.provider_count {
+                        true ->
+                            match admitted.providers[probe].boundary == boundary {
+                                true -> OptProviderSelection {
+                                        found: true,
+                                        index: probe,
+                                        selection: admitted.providers[probe]
+                                    },
+                                _ -> lookup_bsearch(admitted, boundary, empty)
+                            },
+                        _ -> lookup_bsearch(admitted, boundary, empty)
+                    }
+                },
+                _ -> lookup_bsearch(admitted, boundary, empty)
             }
+    }
+
+    machine lookup_bsearch(
+        admitted: @AdmittedProviderSelections,
+        boundary: u32,
+        empty: AdmittedProviderSelection
+    ) -> OptProviderSelection
+        requires admitted.provider_count <= MAX_SELECTIONS
+    {
+        let slot: u64 = bsearch_provider_slot(@admitted.providers[..], admitted.provider_count, boundary);
+        match slot < admitted.provider_count && admitted.providers[slot].boundary == boundary {
+            true -> OptProviderSelection {
+                    found: true,
+                    index: slot,
+                    selection: admitted.providers[slot]
+                },
+            _ -> OptProviderSelection { found: false, index: slot, selection: empty }
         }
     }
 }
@@ -555,7 +609,7 @@ public machine admitted_is_subset_of(
                 complete.folded_constant_target_len
             )
     };
-    match id_ok && folded_ok && sub.provider_count <= MAX_SELECTIONS {
+    match id_ok && folded_ok && sub.provider_count <= MAX_SELECTIONS && sub.provider_count <= complete.provider_count {
         true -> check_all(sub, complete, sub.provider_count, 0u64),
         _ -> false
     }
