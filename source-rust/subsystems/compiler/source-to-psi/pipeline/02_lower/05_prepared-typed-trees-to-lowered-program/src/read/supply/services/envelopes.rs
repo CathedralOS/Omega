@@ -150,46 +150,25 @@ impl Program<'_> {
                 || ((is_binder || nested_in_generic_machine(self.typed, *symbol))
                     && enclosing_authored_terminates(self.typed, *symbol))
         });
-        let mut downgraded = self.symbols.map(|_, _| false);
-        if any_binder {
-            loop {
-                let mut changed = false;
-                for (id, uses) in calls.iter() {
-                    if downgraded.get(id) == Some(&true) {
-                        continue;
-                    }
-                    if has_binder_instance.get(id) != Some(&true) {
-                        continue;
-                    }
-                    let mut silent_binder = false;
-                    for invocation in &uses.sites {
-                        let CallTarget::Machine(callee) = invocation.target else {
-                            continue;
+        let downgraded =
+            compute_callback_downgrades(&has_binder_instance, &authored_terminates, |caller| {
+                calls
+                    .get(caller)
+                    .into_iter()
+                    .flat_map(|uses| &uses.sites)
+                    .filter_map(|site| {
+                        let CallTarget::Machine(callee) = *site.target else {
+                            return None;
                         };
-                        if invocation.static_binding.is_some() {
-                            if authored_terminates.get(*callee) != Some(&true)
-                                || downgraded.get(*callee) == Some(&true)
-                            {
-                                silent_binder = true;
-                                break;
-                            }
-                        } else if !invocation.forwarded_binders.is_empty()
-                            && downgraded.get(*callee) == Some(&true)
-                        {
-                            silent_binder = true;
-                            break;
-                        }
-                    }
-                    if silent_binder {
-                        *downgraded.get_mut(id).expect("downgraded termination row") = true;
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
-        }
+                        let is_static_binding = site.static_binding.is_some();
+                        (is_static_binding || !site.forwarded_binders.is_empty()).then_some(
+                            CallbackDependency {
+                                callee,
+                                is_static_binding,
+                            },
+                        )
+                    })
+            });
         (has_binder_instance, authored_terminates, downgraded)
     }
 
@@ -912,6 +891,99 @@ impl Program<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct CallbackDependency {
+    callee: MachineId,
+    is_static_binding: bool,
+}
+
+struct CallbackCaller {
+    caller: MachineId,
+    previous: usize,
+}
+
+/// Static calls need a published guarantee. Forwarded binders only carry
+/// a downgrade from a callee. If no static call loses its guarantee, skip
+/// building reverse links entirely.
+fn compute_callback_downgrades<Dependencies: Iterator<Item = CallbackDependency>>(
+    binders: &IdTable<MachineId, bool>,
+    authored_terminates: &IdTable<MachineId, bool>,
+    dependencies: impl Fn(MachineId) -> Dependencies,
+) -> IdTable<MachineId, bool> {
+    let mut seed_count = 0;
+    let mut link_count = 0;
+    let mut downgraded = binders.map(|caller, &is_binder| {
+        if !is_binder {
+            return false;
+        }
+        let mut caller_links = 0;
+        for dependency in dependencies(caller) {
+            if dependency.is_static_binding
+                && authored_terminates.get(dependency.callee) != Some(&true)
+            {
+                seed_count += 1;
+                return true;
+            }
+            if binders.get(dependency.callee) == Some(&true) {
+                caller_links += 1;
+            }
+        }
+        link_count += caller_links;
+        false
+    });
+    if seed_count == 0 || link_count == 0 {
+        return downgraded;
+    }
+
+    // Every additional queued machine needs a distinct incoming link.
+    // Handles are one-based, so a zero-filled row has no callers.
+    let mut pending = Vec::with_capacity(binders.len().min(seed_count + link_count));
+    let mut first_caller = binders.map(|_, _| 0usize);
+    let mut links = Vec::with_capacity(link_count);
+    for (caller, &is_binder) in binders.iter() {
+        if !is_binder {
+            continue;
+        }
+        if downgraded.get(caller) == Some(&true) {
+            pending.push(caller);
+            continue;
+        }
+        for dependency in dependencies(caller) {
+            if binders.get(dependency.callee) == Some(&true) {
+                let first = first_caller
+                    .get_mut(dependency.callee)
+                    .expect("binder has a caller row");
+                links.push(CallbackCaller {
+                    caller,
+                    previous: *first,
+                });
+                *first = links.len();
+            }
+        }
+    }
+
+    let mut head = 0;
+    while head < pending.len() {
+        let callee = pending[head];
+        head += 1;
+        let mut link = *first_caller
+            .get(callee)
+            .expect("queued binder has a caller row");
+        while let Some(index) = link.checked_sub(1) {
+            let edge = &links[index];
+            let marked = downgraded
+                .get_mut(edge.caller)
+                .expect("binder has a termination row");
+            if !*marked {
+                *marked = true;
+                pending.push(edge.caller);
+            }
+            link = edge.previous;
+        }
+    }
+    downgraded
+}
+
 /// Return whether each machine can reach any unranked machine that lies on a
 /// call cycle. A callback-instantiated wrapper that enters an unranked loop
 /// helper must not be promoted to `terminates` via `callback_only_opt_out`.
@@ -1096,6 +1168,97 @@ mod tests {
 
     fn machine(raw: u64) -> MachineId {
         MachineId::new(raw).unwrap()
+    }
+
+    #[test]
+    fn callback_downgrades_propagate_through_a_cycle_with_a_missing_selection() {
+        let ids = [41, 42, 43, 44, 45, 46, 47].map(machine);
+        let binders = IdTable::from_rows(
+            ids.into_iter()
+                .zip([true, true, true, true, true, false, true]),
+        )
+        .unwrap();
+        let authored = IdTable::from_rows(
+            ids.into_iter()
+                .zip([true, true, true, true, true, true, false]),
+        )
+        .unwrap();
+        let selected = |callee| CallbackDependency {
+            callee,
+            is_static_binding: true,
+        };
+        let forwarded = |callee| CallbackDependency {
+            callee,
+            is_static_binding: false,
+        };
+        let missing = machine(48);
+        let edges: [&[CallbackDependency]; 7] = [
+            &[forwarded(ids[1]), forwarded(ids[1])],
+            &[forwarded(ids[0]), selected(ids[2])],
+            &[selected(missing)],
+            &[forwarded(missing), forwarded(ids[4])],
+            &[forwarded(ids[3]), forwarded(ids[6])],
+            &[selected(ids[2])],
+            &[],
+        ];
+        let downgraded = compute_callback_downgrades(&binders, &authored, |id| {
+            edges[(id.get() - ids[0].get()) as usize].iter().copied()
+        });
+        assert_eq!(
+            downgraded.values().as_slice(),
+            [true, true, true, false, false, false, false]
+        );
+    }
+
+    #[test]
+    fn callback_downgrades_match_repeated_scans() {
+        // Each of the four arcs can be absent, forwarded, or statically bound.
+        let ids = [1, 2, 3].map(machine);
+        let arcs = [(0, 1), (1, 2), (2, 0), (0, 2)];
+        for graph in 0..81usize {
+            let kinds: [usize; 4] =
+                std::array::from_fn(|index| graph / 3usize.pow(index as u32) % 3);
+            for mask in 0..64usize {
+                let flags = |shift| {
+                    IdTable::from_rows(
+                        ids.into_iter()
+                            .enumerate()
+                            .map(|(index, id)| (id, mask & (1usize << (shift + index)) != 0)),
+                    )
+                    .unwrap()
+                };
+                let binders = flags(0usize);
+                let authored = flags(3usize);
+                let mut expected = [false; 3];
+                loop {
+                    let before = expected;
+                    for ((caller, callee), kind) in arcs.into_iter().zip(kinds) {
+                        if kind != 0 && binders.get(ids[caller]) == Some(&true) {
+                            expected[caller] |= before[callee]
+                                || (kind == 2 && authored.get(ids[callee]) == Some(&false));
+                        }
+                    }
+                    if before == expected {
+                        break;
+                    }
+                }
+                let result = compute_callback_downgrades(&binders, &authored, |id| {
+                    arcs.into_iter()
+                        .zip(kinds)
+                        .filter_map(move |((caller, callee), kind)| {
+                            (id == ids[caller] && kind != 0).then_some(CallbackDependency {
+                                callee: ids[callee],
+                                is_static_binding: kind == 2,
+                            })
+                        })
+                });
+                assert_eq!(
+                    result.values().as_slice(),
+                    expected,
+                    "graph {graph}, mask {mask}"
+                );
+            }
+        }
     }
 
     #[test]

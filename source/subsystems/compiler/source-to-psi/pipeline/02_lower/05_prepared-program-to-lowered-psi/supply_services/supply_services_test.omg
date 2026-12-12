@@ -176,6 +176,55 @@ public machine test_cycle_reach_reuses_scratch_and_reads_settled_callees()
     expect_true(output[3] == 0u8 && output[4] == 0u8 && output[5] == 7u8);
 }
 
+machine static_call(
+    caller: u64,
+    callee: u64
+) -> |env|::CallbackCallEdge {
+    |env|::CallbackCallEdge {
+        caller: caller,
+        callee: callee,
+        is_static_binding: true,
+        has_forwarded_binders: false
+    }
+}
+
+machine forward_binder(
+    caller: u64,
+    callee: u64
+) -> |env|::CallbackCallEdge {
+    |env|::CallbackCallEdge {
+        caller: caller,
+        callee: callee,
+        is_static_binding: false,
+        has_forwarded_binders: true
+    }
+}
+
+public machine test_absent_static_callback_downgrades_its_binder()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    let binders: [u8; 2] = [1u8, 1u8];
+    let authored: [u8; 2] = [1u8, 1u8];
+    let edges: [|env|::CallbackCallEdge; 2] = [forward_binder(0u64, 1u64), static_call(1u64, 2u64)];
+    mutable first_edge: [u64; 2] = [99u64, 99u64];
+    mutable previous: [u64; 2] = [99u64, 99u64];
+    mutable pending: [u64; 2] = [99u64, 99u64];
+    mutable downgraded: [u8; 2] = [0u8, 0u8];
+    |env|::compute_callback_downgrades(
+        2u64,
+        @binders[..],
+        @authored[..],
+        @edges[..],
+        2u64,
+        @mutable first_edge[..],
+        @mutable previous[..],
+        @mutable pending[..],
+        @mutable downgraded[..]
+    );
+    expect_true(downgraded[0] == 1u8 && downgraded[1] == 1u8);
+}
+
 public machine test_callback_termination_downgrade_propagation()
     satisfies Stage05SupplyServicesTests::run
     crashes? Trap
@@ -185,30 +234,105 @@ public machine test_callback_termination_downgrade_propagation()
     let has_binder: [u8; 5] = [1u8, 1u8, 0u8, 1u8, 0u8];
     let authored_term: [u8; 5] = [1u8, 1u8, 0u8, 1u8, 1u8];
     let edges: [|env|::CallbackCallEdge; 3] = [
-        |env|::CallbackCallEdge {
-            caller: 0u64,
-            callee: 1u64,
-            is_static_binding: false,
-            has_forwarded_binders: true
-        },
-        |env|::CallbackCallEdge {
-            caller: 1u64,
-            callee: 2u64,
-            is_static_binding: true,
-            has_forwarded_binders: false
-        },
-        |env|::CallbackCallEdge {
-            caller: 3u64,
-            callee: 4u64,
-            is_static_binding: true,
-            has_forwarded_binders: false
-        }
+        forward_binder(0u64, 1u64),
+        static_call(1u64, 2u64),
+        static_call(3u64, 4u64)
     ];
+    mutable first_edge: [u64; 5] = [99u64, 99u64, 99u64, 99u64, 99u64];
+    mutable previous: [u64; 3] = [99u64, 99u64, 99u64];
+    mutable pending: [u64; 5] = [99u64, 99u64, 99u64, 99u64, 99u64];
     mutable downgraded: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
-    |env|::compute_callback_downgrades(5u64, @has_binder[..], @authored_term[..], @edges[..], 3u64, @mutable downgraded[..]);
+    |env|::compute_callback_downgrades(
+        5u64,
+        @has_binder[..],
+        @authored_term[..],
+        @edges[..],
+        3u64,
+        @mutable first_edge[..],
+        @mutable previous[..],
+        @mutable pending[..],
+        @mutable downgraded[..]
+    );
     expect_true(downgraded[0u64] == 1u8);
     expect_true(downgraded[1u64] == 1u8);
     expect_true(downgraded[2u64] == 0u8);
     expect_true(downgraded[3u64] == 0u8);
     expect_true(downgraded[4u64] == 0u8);
+}
+
+public machine test_callback_downgrades_propagate_only_through_dependent_binders()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // 0 and 1 form a cycle. A missing selection on 2 reaches both of them.
+    // 3 and 4 only forward, 5 has no binder, and 6 makes an ordinary call.
+    let binders: [u8; 7] = [1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 1u8];
+    let authored: [u8; 7] = [1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8];
+    let edges: [|env|::CallbackCallEdge; 12] = [
+        forward_binder(0u64, 1u64),
+        forward_binder(0u64, 1u64),
+        forward_binder(1u64, 0u64),
+        static_call(1u64, 2u64),
+        static_call(2u64, 7u64),
+        forward_binder(3u64, 7u64),
+        forward_binder(3u64, 4u64),
+        forward_binder(4u64, 3u64),
+        forward_binder(4u64, 6u64),
+        static_call(5u64, 2u64),
+        |env|::CallbackCallEdge {
+            caller: 6u64,
+            callee: 2u64,
+            is_static_binding: false,
+            has_forwarded_binders: false
+        },
+        static_call(3u64, 7u64)
+    ];
+    mutable first_edge: [u64; 7] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
+    mutable previous: [u64; 11] = [
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64,
+        99u64
+    ];
+    mutable pending: [u64; 7] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
+    mutable downgraded: [u8; 8] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
+
+    // The last edge falls outside the active prefix.
+    |env|::compute_callback_downgrades(
+        7u64,
+        @binders[..],
+        @authored[..],
+        @edges[..],
+        11u64,
+        @mutable first_edge[..],
+        @mutable previous[..],
+        @mutable pending[..],
+        @mutable downgraded[..]
+    );
+    expect_true(downgraded[0] == 1u8 && downgraded[1] == 1u8 && downgraded[2] == 1u8);
+    expect_true(downgraded[3] == 0u8 && downgraded[4] == 0u8);
+    expect_true(downgraded[5] == 0u8 && downgraded[6] == 0u8 && downgraded[7] == 7u8);
+
+    // Reuse the scratch without the missing selection.
+    |env|::compute_callback_downgrades(
+        7u64,
+        @binders[..],
+        @authored[..],
+        @edges[..],
+        4u64,
+        @mutable first_edge[..],
+        @mutable previous[..],
+        @mutable pending[..],
+        @mutable downgraded[..]
+    );
+    expect_true(downgraded[0] == 0u8 && downgraded[1] == 0u8 && downgraded[2] == 0u8);
+    expect_true(downgraded[3] == 0u8 && downgraded[4] == 0u8);
+    expect_true(downgraded[5] == 0u8 && downgraded[6] == 0u8 && downgraded[7] == 7u8);
 }
