@@ -404,3 +404,31 @@ public machine test_iterative_declared_type_argument_inference()
     // Stack pops LIFO (index 1 first -> node 7), and first-write-wins preserves node 7.
     assert_equal_u32(substs[0u64], 7u32);
 }
+
+// 7. Boundary-slot SymbolKind dispatch and static conformance requirement leaf-trait planning.
+public machine test_boundary_slot_probe_and_conformance_requirement_plan()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+{
+    assert_equal_u32(|result_types|::classify_boundary_slot_symbol_probe(false, |result_types|::RC_SYM_TRAIT), |result_types|::SLOT_PROBE_NONE);
+    assert_equal_u32(|result_types|::classify_boundary_slot_symbol_probe(true, |result_types|::RC_SYM_TRAIT), |result_types|::SLOT_PROBE_TRAIT);
+    assert_equal_u32(|result_types|::classify_boundary_slot_symbol_probe(true, |result_types|::RC_SYM_CONST), |result_types|::SLOT_PROBE_CONST);
+    assert_equal_u32(|result_types|::classify_boundary_slot_symbol_probe(true, |result_types|::RC_SYM_OTHER), |result_types|::SLOT_PROBE_NONE);
+
+    assert_equal_u32(
+        |result_types|::plan_static_conformance_requirement_lookup(true, |result_types|::RC_SYM_OTHER, true, |result_types|::RC_SYM_STATE, false),
+        |result_types|::CONF_REQ_SKIP
+    );
+    assert_equal_u32(
+        |result_types|::plan_static_conformance_requirement_lookup(true, |result_types|::RC_SYM_CONFORMANCE_PARAM, true, |result_types|::RC_SYM_OTHER, false),
+        |result_types|::CONF_REQ_SKIP
+    );
+    assert_equal_u32(
+        |result_types|::plan_static_conformance_requirement_lookup(true, |result_types|::RC_SYM_CONFORMANCE_PARAM, true, |result_types|::RC_SYM_STATE, false),
+        |result_types|::CONF_REQ_LEAF_SCAN
+    );
+    assert_equal_u32(
+        |result_types|::plan_static_conformance_requirement_lookup(true, |result_types|::RC_SYM_CONFORMANCE_PARAM, true, |result_types|::RC_SYM_STATE, true),
+        |result_types|::CONF_REQ_GRAPH_SCAN
+    );
+}

@@ -359,6 +359,8 @@ pub(crate) fn named_value_needs_destination(
             typed::expression::ExpressionNode::Name(path) => {
                 named_value_source(program, path).is_ok_and(|source| source.is_some())
                     || (path.symbol.is_valid()
+                        && program.symbols.symbols().nodes().is_valid(path.symbol)
+                        && program.symbols.get(path.symbol).kind == symbols::SymbolKind::Const
                         && program.const_declaration_by_symbol(path.symbol).is_some()
                         && program
                             .named_bound_callable_selection(path.symbol)
@@ -409,35 +411,27 @@ pub(crate) fn reject_runtime_boundary_slot_view(
     else {
         return Ok(());
     };
-    let slot = if path.symbol.is_valid()
-        && program
-            .trait_definition_by_symbol(path.symbol)
-            .is_some_and(|trait_| trait_.is_boundary)
-    {
-        Some(path.symbol)
-    } else if path.symbol.is_valid()
-        && program.const_declaration_by_symbol(path.symbol).is_some()
-        && let Ok(selected) = program.named_record_selection(path.symbol)
-    {
-        selected.target.boundary_slot()
-    } else if path.head_symbol.is_valid()
-        && path.head_symbol != path.symbol
-        && program
-            .trait_definition_by_symbol(path.head_symbol)
-            .is_some_and(|trait_| trait_.is_boundary)
-    {
-        Some(path.head_symbol)
-    } else if path.head_symbol.is_valid()
-        && path.head_symbol != path.symbol
-        && program
-            .const_declaration_by_symbol(path.head_symbol)
-            .is_some()
-        && let Ok(selected) = program.named_record_selection(path.head_symbol)
-    {
-        selected.target.boundary_slot()
-    } else {
-        None
+    let boundary_slot_for = |symbol: symbols::SymbolHandle| {
+        if !symbol.is_valid() || !program.symbols.symbols().nodes().is_valid(symbol) {
+            return None;
+        }
+        match program.symbols.get(symbol).kind {
+            symbols::SymbolKind::Trait => program
+                .trait_definition_by_symbol(symbol)
+                .is_some_and(|trait_| trait_.is_boundary)
+                .then_some(symbol),
+            symbols::SymbolKind::Const => program
+                .const_declaration_by_symbol(symbol)
+                .and_then(|_| program.named_record_selection(symbol).ok())
+                .and_then(|selected| selected.target.boundary_slot()),
+            _ => None,
+        }
     };
+    let slot = boundary_slot_for(path.symbol).or_else(|| {
+        (path.head_symbol != path.symbol)
+            .then(|| boundary_slot_for(path.head_symbol))
+            .flatten()
+    });
     if let Some(slot) = slot {
         return Err(Diagnostic::error(format!(
             "cannot use boundary-slot view `{}` as a runtime value; write a local proxy machine that calls it instead",
@@ -470,7 +464,7 @@ pub(crate) fn prepare_named_value(
     let expected = program.runtime_callable_contract(contract).signature.symbol;
     let path = match program.expression_table.expression(value) {
         ExpressionNode::MachineValue(bound) => {
-            if program.trait_machine_signature(expected).is_some() && bound.requirement != expected
+            if bound.requirement != expected && program.trait_machine_signature(expected).is_some()
             {
                 return Err(Diagnostic::error(
                     "a named callable type requires a selection bound to that exact requirement",
@@ -495,6 +489,8 @@ pub(crate) fn prepare_named_value(
         _ => return Ok(false),
     };
     if path.symbol.is_valid()
+        && program.symbols.symbols().nodes().is_valid(path.symbol)
+        && program.symbols.get(path.symbol).kind == symbols::SymbolKind::Const
         && program.const_declaration_by_symbol(path.symbol).is_some()
         && let Some(mut bound) = program
             .named_bound_callable_selection(path.symbol)
@@ -504,7 +500,7 @@ pub(crate) fn prepare_named_value(
                     .with_source_span(program.expression_table.source_span(value))
             })?
     {
-        if program.trait_machine_signature(expected).is_some() && bound.requirement != expected {
+        if bound.requirement != expected && program.trait_machine_signature(expected).is_some() {
             return Err(Diagnostic::error(
                 "a named callable type requires a selection bound to that exact requirement",
             )
@@ -706,14 +702,27 @@ pub(crate) fn prepare_named_value(
     } else {
         (Vec::new(), Vec::new())
     };
-    let family = program.finite_callable_family(contract).map_err(|reason| {
-        Diagnostic::error(reason)
-            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
-            .with_source_span(program.expression_table.source_span(value))
-    })?;
+    let family = if program
+        .runtime_callable_contract(contract)
+        .signature
+        .type_parameters
+        .is_empty()
+    {
+        None
+    } else {
+        program.finite_callable_family(contract).map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                .with_source_span(program.expression_table.source_span(value))
+        })?
+    };
     let family_params = family.as_ref().map_or(0, |family| family.parameters.len());
-    let machine_params = program.machine_callable_parameters(machine);
-    if machine_params.len() != static_arguments.len() + family_params {
+    let machine_params_owned = (!machine.conformance_bounds.is_empty())
+        .then(|| program.machine_callable_parameters(machine));
+    let machine_param_count = machine_params_owned
+        .as_ref()
+        .map_or_else(|| program.machine_type_parameters(machine).len(), Vec::len);
+    if machine_param_count != static_arguments.len() + family_params {
         return Err(Diagnostic::error(
             "runtime machine value requires every static argument closed before construction",
         )
@@ -721,10 +730,9 @@ pub(crate) fn prepare_named_value(
         .with_source_span(program.expression_table.source_span(value)));
     }
     if let Some(family) = &family {
-        for (machine_param, family_param) in machine_params[static_arguments.len()..]
-            .iter()
-            .zip(&family.parameters)
-        {
+        let check_param = |machine_param: &typed::data::TypeParameter,
+                           family_param: &typed::finite_family::FiniteFamilyParameter|
+         -> Result<(), Diagnostic> {
             let (machine_is_const, machine_ty) = match machine_param.kind {
                 typed::data::TypeParameterKind::Const { type_reference } => (true, type_reference),
                 typed::data::TypeParameterKind::Value { type_reference } => (false, type_reference),
@@ -749,6 +757,24 @@ pub(crate) fn prepare_named_value(
                 )
                 .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value)));
+            }
+            Ok(())
+        };
+        if let Some(machine_params) = &machine_params_owned {
+            for (machine_param, family_param) in machine_params[static_arguments.len()..]
+                .iter()
+                .zip(&family.parameters)
+            {
+                check_param(machine_param, family_param)?;
+            }
+        } else {
+            for (machine_param, family_param) in program
+                .machine_type_parameters(machine)
+                .iter()
+                .skip(static_arguments.len())
+                .zip(&family.parameters)
+            {
+                check_param(machine_param, family_param)?;
             }
         }
     }
@@ -787,7 +813,7 @@ pub(crate) fn prepare_named_value(
     } else {
         (conformance, requirement, None)
     };
-    if program.trait_machine_signature(expected).is_some() && requirement != expected {
+    if requirement != expected && program.trait_machine_signature(expected).is_some() {
         return Err(Diagnostic::error(
             "a named callable type requires a selection bound to that exact requirement",
         )
@@ -1698,41 +1724,40 @@ pub(crate) fn bind_calls_in_cohort(
     retained_unchanged: bool,
     mut owners: Option<&mut crate::expressions::operand_owners::CohortOperandOwners>,
 ) -> Result<RuntimeCallableAdmission, Diagnostic> {
-    let has_new_callable_type = program
+    let has_new_work = program
         .type_reference_table
         .type_reference_rows_from(type_frontier)
-        .any(|(_, node)| matches!(node, typed::types::TypeReferenceNode::Callable { .. }));
-    let has_new_runtime_expr = program
-        .expression_table
-        .iter_expressions_from(expression_frontier + 1)
-        .any(|(_, node)| {
-            matches!(
-                node,
-                typed::expression::ExpressionNode::Call(call) if call.runtime_call.is_some()
-            )
-        });
-    let is_initial_cohort_bind = expression_frontier == cohort.typed_expressions
-        && type_frontier == cohort.typed_type_references;
-    let has_new_runtime_stmt = is_initial_cohort_bind
-        && program
-            .machines()
-            .iter()
-            .enumerate()
-            .filter(|(ordinal, machine)| cohort.owns_machine(*ordinal, machine.symbol))
-            .any(|(_, machine)| {
-                program.machine_states(machine).iter().any(|state| {
-                    program
-                        .statement_table
-                        .statements(state.statement_nodes)
-                        .iter()
-                        .any(|statement| {
-                            statement
-                                .as_call()
-                                .is_some_and(|call| call.runtime_call.is_some())
-                        })
-                })
-            });
-    if !has_new_callable_type && !has_new_runtime_expr && !has_new_runtime_stmt {
+        .any(|(_, node)| matches!(node, typed::types::TypeReferenceNode::Callable { .. }))
+        || program
+            .expression_table
+            .iter_expressions_from(expression_frontier + 1)
+            .any(|(_, node)| {
+                matches!(
+                    node,
+                    typed::expression::ExpressionNode::Call(call) if call.runtime_call.is_some()
+                )
+            })
+        || (expression_frontier == cohort.typed_expressions
+            && type_frontier == cohort.typed_type_references
+            && program
+                .machines()
+                .iter()
+                .enumerate()
+                .filter(|(ordinal, machine)| cohort.owns_machine(*ordinal, machine.symbol))
+                .any(|(_, machine)| {
+                    program.machine_states(machine).iter().any(|state| {
+                        program
+                            .statement_table
+                            .statements(state.statement_nodes)
+                            .iter()
+                            .any(|statement| {
+                                statement
+                                    .as_call()
+                                    .is_some_and(|call| call.runtime_call.is_some())
+                            })
+                    })
+                }));
+    if !has_new_work {
         return Ok(RuntimeCallableAdmission::default());
     }
     // A continuing cohort walks only its own declarations. Retained
@@ -2041,9 +2066,13 @@ pub(crate) fn admit_types(
             let value_parameters = exact_signature
                 .map(|(parameters, _)| program.state_parameters.span_or_empty(parameters))
                 .or_else(|| {
-                    program
-                        .state_by_symbol(owner)
-                        .map(|state| program.state_parameters(state))
+                    (program.symbols.get(owner).kind == symbols::SymbolKind::State)
+                        .then(|| {
+                            program
+                                .state_by_symbol(owner)
+                                .map(|state| program.state_parameters(state))
+                        })
+                        .flatten()
                 });
             if let Some(parameters) = value_parameters {
                 for (ordinal, parameter) in parameters.iter().enumerate() {
