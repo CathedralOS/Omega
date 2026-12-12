@@ -43,8 +43,7 @@ machine assert_check(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -116,8 +115,7 @@ public machine test_compact_literal_ranges(
         assert_check(|w|::write_u8(@mutable writer, @mutable scratch.wire_a[..], kind) == |err|::CODEC_OK);
         match kind <= 3 {
             true -> assert_check(|w|::write_u16(@mutable writer, @mutable scratch.wire_a[..], width) == |err|::CODEC_OK),
-            false -> {
-            }
+            false -> {}
         };
         assert_check(|w|::write_u8(@mutable writer, @mutable scratch.wire_a[..], sign) == |err|::CODEC_OK);
         assert_check(|w|::write_u64(@mutable writer, @mutable scratch.wire_a[..], low) == |err|::CODEC_OK);
@@ -127,8 +125,7 @@ public machine test_compact_literal_ranges(
         assert_check(|leaf|::decode_integer_leaf(@mutable reader, @scratch.wire_a[..], @mutable scratch.field_out.segments[..], @mutable term) == expected);
         match expected == |err|::CODEC_OK {
             true -> assert_check(term.low == low && term.high == high && term.integer.width_bits == width && reader.offset == writer.offset),
-            false -> {
-            }
+            false -> {}
         };
     }
 }
@@ -219,6 +216,85 @@ public machine test_requirement_connectives_and_membership(
     }
 }
 
+public machine test_domain_guards(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    // Rust floor domain propositions. ValidUtf8(subject) == true, then
+    // Extent::Granted's two projected integers summed and compared to 2^64.
+    check_guard(bufs, "\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x01");
+    check_guard(
+        bufs,
+        "\x01\0\0\0\x10\x03\0\0\0\x07\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x40\0\x07\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    );
+    // IntegerMathLessThan with a negative literal and an unsigned MathValue.
+    check_guard(bufs, "\x01\0\0\0\x0f\x01\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0");
+
+    machine check_guard(
+        scratch: @mutable FinalCodecsTestBufs,
+        bytes: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable reader: |w|::WireReader = |w|::reader_new();
+        assert_check(|clauses|::decode_proposition(@mutable reader, bytes, @mutable scratch.field_out.segments[..]) == |err|::CODEC_OK);
+        assert_check(reader.offset == bytes.length);
+        assert_check(reject_prefixes(scratch, bytes, bytes.length));
+    }
+
+    machine reject_prefixes(
+        scratch: @mutable FinalCodecsTestBufs,
+        bytes: @[u8],
+        length: u64
+    ) -> bool
+        requires length <= bytes.length
+        terminates by length
+    {
+        match length > 0 {
+            false -> true,
+            true -> {
+                mutable reader: |w|::WireReader = |w|::reader_new();
+                let status: u8 = |clauses|::decode_proposition(@mutable reader, @bytes[..length - 1], @mutable scratch.field_out.segments[..]);
+                match status == |err|::CODEC_OK {
+                    true -> false,
+                    false -> reject_prefixes(scratch, bytes, length - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine test_domain_guard_refusals(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    // Byte predicates are required single bits. Reject absent and combined masks.
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\0", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\x03", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x02", |err|::CODEC_ERR_INVALID_BOOLEAN);
+    // Mathematical sign and magnitude reject a bad sign and negative zero.
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x02", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+    // An embedding cannot borrow the surrounding table's handles.
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x10\x03\0\0\0\x07\x02\0\0\0\x01\x01", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    // Reversed arguments to Add, a forward handle and two leftover math roots.
+    reject(
+        bufs,
+        "\x01\0\0\0\x01\0\0\0\x10\x03\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0",
+        |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
+    );
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x10\x01\0\0\0\x09\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    reject(
+        bufs,
+        "\x01\0\0\0\x01\0\0\0\x10\x02\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0",
+        |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
+    );
+}
+
 public machine test_requirement_table_refusals(
     bufs: @mutable FinalCodecsTestBufs
 )
@@ -239,18 +315,18 @@ public machine test_requirement_table_refusals(
     reject(bufs, "\x01\0\0\0\x01\0\0\0\x06\0\0\0\0", noncanonical);
     reject(bufs, "\x01\0\0\0\x01\0\0\0\x07\x01\0\0\0", |err|::CODEC_ERR_UNEXPECTED_END);
     reject(bufs, "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+}
 
-    machine reject(
-        scratch: @mutable FinalCodecsTestBufs,
-        bytes: @[u8],
-        expected: u8
-    )
-        crashes? Trap
-    {
-        mutable reader: |w|::WireReader = |w|::reader_new();
-        let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
-        assert_check(span.status == expected && span.clause_count == 0 && span.start == 0 && span.end == 0);
-    }
+machine reject(
+    scratch: @mutable FinalCodecsTestBufs,
+    bytes: @[u8],
+    expected: u8
+)
+    crashes? Trap
+{
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
+    assert_check(span.status == expected && span.clause_count == 0 && span.start == 0 && span.end == 0);
 }
 
 machine slices_equal(

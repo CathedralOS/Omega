@@ -29,19 +29,36 @@ public machine decode_integer_leaf(
     segments: @mutable [|sf|::CanonicalStructuralSegment],
     out: @mutable IntegerLeaf
 ) -> u8 {
+    let tag: |w|::ReadU8Result = read_leaf_tag(reader, bytes);
+    match tag.status == |err|::CODEC_OK {
+        true -> decode_integer_row(reader, bytes, segments, tag.value, out),
+        false -> tag.status
+    }
+}
+
+public machine read_leaf_tag(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8]
+) -> |w|::ReadU8Result {
     let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1);
     transition {
-        count.status != |err|::CODEC_OK -> count.status,
-        count.value != 1 -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-        _ -> {
-            let tag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-            transition {
-                tag.status != |err|::CODEC_OK -> tag.status,
-                tag.value == LITERAL -> literal(reader, bytes, out),
-                tag.value == CURRENT_FIELD || tag.value == ENTRY_FIELD || tag.value == VIEW_EXTENT -> field(reader, bytes, segments, tag.value, out),
-                _ -> |err|::CODEC_ERR_INVALID_TAG
-            }
-        }
+        count.status != |err|::CODEC_OK -> |w|::ReadU8Result { status: count.status, value: 0 },
+        count.value != 1 -> |w|::ReadU8Result { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, value: 0 },
+        _ -> |w|::read_u8(reader, bytes)
+    }
+}
+
+public machine decode_integer_row(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    segments: @mutable [|sf|::CanonicalStructuralSegment],
+    tag: u8,
+    out: @mutable IntegerLeaf
+) -> u8 {
+    transition {
+        tag == LITERAL -> literal(reader, bytes, out),
+        tag == CURRENT_FIELD || tag == ENTRY_FIELD || tag == VIEW_EXTENT -> field(reader, bytes, segments, tag, out),
+        _ -> |err|::CODEC_ERR_INVALID_TAG
     }
 }
 
@@ -70,8 +87,7 @@ machine field(
                             out.low = 0;
                             out.high = 0;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     integer.status
                 }
@@ -147,8 +163,7 @@ machine admits(
             };
             transition {
                 bits < 64 -> (hi == 0 && (lo >>(bits as u32)) == 0),
-                bits < 128 -> ((hi >>((bits - 64) as u32)) == 0),
-                _ -> false
+                _ -> ((hi >>((bits - 64) as u32)) == 0)
             }
         }
     }
