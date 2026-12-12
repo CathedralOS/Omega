@@ -451,17 +451,31 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
             );
         }
     }
+    enum MaterializationIndex<'a> {
+        Linear,
+        SortedDirect,
+        SortedIndirect(Vec<(&'a Destination, usize)>),
+    }
+
     let materializations_by_destination = if callbacks.materializations.len() > 8 {
-        let mut entries: Vec<(&Destination, usize)> = callbacks
+        if callbacks
             .materializations
-            .iter()
-            .enumerate()
-            .map(|(row_index, row)| (&row.destination, row_index))
-            .collect();
-        entries.sort_unstable();
-        Some(entries)
+            .windows(2)
+            .all(|pair| pair[0].destination <= pair[1].destination)
+        {
+            MaterializationIndex::SortedDirect
+        } else {
+            let mut entries: Vec<(&Destination, usize)> = callbacks
+                .materializations
+                .iter()
+                .enumerate()
+                .map(|(row_index, row)| (&row.destination, row_index))
+                .collect();
+            entries.sort_unstable();
+            MaterializationIndex::SortedIndirect(entries)
+        }
     } else {
-        None
+        MaterializationIndex::Linear
     };
     let mut param_demand_counts = [0u16; 256];
     let mut layout_demand_counts = vec![0u16; callbacks.layouts.len()];
@@ -517,25 +531,40 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
             Ok(())
         };
         let mut count = 0usize;
-        if let Some(indexed) = &materializations_by_destination {
-            let start = first_sorted_index_by(indexed, |(destination, _)| {
-                *destination < &demand.destination
-            });
-            for (destination, row_index) in &indexed[start..] {
-                if *destination != &demand.destination {
-                    break;
+        match &materializations_by_destination {
+            MaterializationIndex::SortedDirect => {
+                let start = first_sorted_index_by(&callbacks.materializations, |row| {
+                    row.destination < demand.destination
+                });
+                for row in &callbacks.materializations[start..] {
+                    if row.destination != demand.destination {
+                        break;
+                    }
+                    check_row(row)?;
+                    count += 1;
                 }
-                check_row(&callbacks.materializations[*row_index])?;
-                count += 1;
             }
-        } else {
-            for row in callbacks
-                .materializations
-                .iter()
-                .filter(|row| row.destination == demand.destination)
-            {
-                check_row(row)?;
-                count += 1;
+            MaterializationIndex::SortedIndirect(indexed) => {
+                let start = first_sorted_index_by(indexed, |(destination, _)| {
+                    *destination < &demand.destination
+                });
+                for (destination, row_index) in &indexed[start..] {
+                    if *destination != &demand.destination {
+                        break;
+                    }
+                    check_row(&callbacks.materializations[*row_index])?;
+                    count += 1;
+                }
+            }
+            MaterializationIndex::Linear => {
+                for row in callbacks
+                    .materializations
+                    .iter()
+                    .filter(|row| row.destination == demand.destination)
+                {
+                    check_row(row)?;
+                    count += 1;
+                }
             }
         }
         if count != 1 {
@@ -555,6 +584,8 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
         }
     }
     let mut all_ranges: Vec<(u32, u64, u64)> = Vec::new();
+    let mut all_ranges_in_order = true;
+    let mut previous_range: Option<(u32, u64)> = None;
     for (index, layout) in callbacks.layouts.iter().enumerate() {
         self::validate_application_lifetimes(policy, &layout.terminal_slot)?;
         if let Some(policy) = &layout.root_layout.policy {
@@ -628,16 +659,25 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
         }
         for (start, end) in callback_ranges(layout)? {
             if start < end {
+                if let Some((previous_ordinal, previous_end)) = previous_range
+                    && (layout.native_ordinal < previous_ordinal
+                        || (layout.native_ordinal == previous_ordinal && start < previous_end))
+                {
+                    all_ranges_in_order = false;
+                }
+                previous_range = Some((layout.native_ordinal, end));
                 all_ranges.push((layout.native_ordinal, start, end));
             }
         }
     }
-    all_ranges.sort_unstable();
-    if all_ranges
-        .windows(2)
-        .any(|pair| pair[0].0 == pair[1].0 && pair[1].1 < pair[0].2)
-    {
-        return Err("calling callback destinations overlap within one native parameter");
+    if !all_ranges_in_order && all_ranges.len() > 1 {
+        all_ranges.sort_unstable();
+        if all_ranges
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0 && pair[1].1 < pair[0].2)
+        {
+            return Err("calling callback destinations overlap within one native parameter");
+        }
     }
     Ok(())
 }

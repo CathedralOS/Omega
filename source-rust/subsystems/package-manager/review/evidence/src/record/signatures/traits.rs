@@ -61,8 +61,10 @@ impl PackageReviewReturnedBorrowOrigin {
                 });
             }
         }
-        origins.sort_unstable();
-        origins.dedup();
+        if origins.len() > 1 && !origins.windows(2).all(|pair| pair[0] < pair[1]) {
+            origins.sort_unstable();
+            origins.dedup();
+        }
         origins
     }
 

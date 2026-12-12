@@ -134,12 +134,15 @@ impl TerminalPermissionAcceptance {
         if rows == self.rows {
             return Ok(());
         }
-        if rows.len() <= 1 || (self_is_sorted && rows.is_sorted()) {
+        let rows_is_sorted = rows.is_sorted();
+        if rows.len() <= 1 || (self_is_sorted && rows_is_sorted) {
             return Err(vec![Diagnostic::error(
                 "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",
             ).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)]);
         }
-        rows.sort_unstable();
+        if !rows_is_sorted {
+            rows.sort_unstable();
+        }
         if self_is_sorted {
             if rows != self.rows {
                 return Err(vec![Diagnostic::error(
