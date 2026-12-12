@@ -69,14 +69,22 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
         owners,
         cast_destinations,
     )?;
-    let mut updates = Vec::with_capacity(sites.len());
+    if sites.is_empty() {
+        owners.sync_applications(program);
+        return Ok(());
+    }
+    let mut updates = Vec::new();
     let mut types = crate::types::typing_queries::DeclaredExpressionTypes::default();
     let mut mutated_casts = Vec::new();
+    let mut owners_ensured = false;
 
     for handle in sites {
         let cast = *program.expression_table.cast_node(handle).unwrap();
         if cast.form == language_core::CastForm::Value && cast.semantic_domain.is_empty() {
-            owners.ensure(program, cohort);
+            if !owners_ensured {
+                owners.ensure(program, cohort);
+                owners_ensured = true;
+            }
             let mut carriers = owners
                 .expression_owners(handle)
                 .map(|owner| types.get(program, owner, cast.value));

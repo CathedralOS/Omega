@@ -417,3 +417,110 @@ public machine plan_build_selection_protocol(
         }
     }
 }
+
+// --- O(1) attached-method lookup & prelude replacement short-circuit ---
+// Mirrors `call_results::declared_type_method_target` and
+// `call_and_product_selections::names_replaced_prelude_operation`.
+
+public data AttachedMachinePosition [copy] {
+    present: bool;
+    machine_index: u32;
+    has_duplicate: bool;
+}
+
+public data AttachedMachineRow [copy] {
+    machine_symbol: u32;
+    attached_data_symbol: u32;
+}
+
+public data AttachedMachineLookup [copy] {
+    found: bool;
+    machine_index: u32;
+    used_unique_index_fast_path: bool;
+}
+
+machine fallback_find_attached_machine(
+    machines: @[AttachedMachineRow],
+    target_machine_symbol: u32,
+    owner_data_symbol: u32,
+    machine_cursor: u64
+) -> AttachedMachineLookup
+    requires machines.length <= 4294967295u64
+    requires machine_cursor <= machines.length
+    terminates by machines.length - machine_cursor
+{
+    transition machine_cursor < machines.length {
+        true -> {
+            let machine_row: AttachedMachineRow = machines[machine_cursor];
+            match machine_row.machine_symbol == target_machine_symbol && machine_row.attached_data_symbol == owner_data_symbol {
+                true -> AttachedMachineLookup {
+                        found: true,
+                        machine_index: machine_cursor as u32,
+                        used_unique_index_fast_path: false
+                    },
+                false -> fallback_find_attached_machine(machines, target_machine_symbol, owner_data_symbol, machine_cursor + 1u64)
+            }
+        },
+        false -> AttachedMachineLookup {
+                found: false,
+                machine_index: 0u32,
+                used_unique_index_fast_path: false
+            }
+    }
+}
+
+// Checks the O(1) unique machine-symbol index first, falling back to linear
+// scan only when duplicate machine symbols exist.
+public machine lookup_attached_method_machine_indexed(
+    symbol_positions: @[AttachedMachinePosition],
+    machines: @[AttachedMachineRow],
+    target_machine_symbol: u32,
+    owner_data_symbol: u32
+) -> AttachedMachineLookup
+    requires machines.length <= 4294967295u64
+{
+    let symbol_slot: u64 = target_machine_symbol as u64;
+    match symbol_slot < symbol_positions.length {
+        true -> {
+            let entry: AttachedMachinePosition = symbol_positions[symbol_slot];
+            let machine_slot: u64 = entry.machine_index as u64;
+            match entry.present && !entry.has_duplicate && machine_slot < machines.length {
+                true ->
+                    match machines[machine_slot].attached_data_symbol == owner_data_symbol {
+                        true -> AttachedMachineLookup {
+                                found: true,
+                                machine_index: entry.machine_index,
+                                used_unique_index_fast_path: true
+                            },
+                        false -> AttachedMachineLookup {
+                                found: false,
+                                machine_index: 0u32,
+                                used_unique_index_fast_path: true
+                            }
+                    },
+                false -> fallback_find_attached_machine(machines, target_machine_symbol, owner_data_symbol, 0u64)
+            }
+        },
+        false -> fallback_find_attached_machine(machines, target_machine_symbol, owner_data_symbol, 0u64)
+    }
+}
+
+// Mirrors `names_replaced_prelude_operation` with early short-circuit on
+// identical targets, non-prelude targets, or non-trait target parents.
+public machine check_replaced_prelude_operation(
+    selected_symbol: u32,
+    target_symbol: u32,
+    target_is_prelude: bool,
+    target_parent_is_trait: bool,
+    selected_is_prelude: bool,
+    matches_core_reflection_protocol: bool
+) -> bool {
+    match selected_symbol == target_symbol || !target_is_prelude || !target_parent_is_trait {
+        true -> false,
+        false ->
+            match selected_is_prelude {
+                true -> true,
+                false -> matches_core_reflection_protocol
+            }
+    }
+}

@@ -136,18 +136,29 @@ pub(crate) fn computed_receiver_method_target(
     target: &resolved::name::DiagnosticName,
 ) -> SymbolHandle {
     let mut resolve = || {
-        // Pre-check that the projection chain bottoms out at a Call before
-        // allocating a projections Vec (most dot-calls root at a Name).
-        let mut probe = receiver;
-        let mut depth = 0usize;
+        // Walk the projection chain in one pass, keeping up to 4 projections on
+        // the stack and spilling to the heap only for deeper chains.
+        let mut inline_projections = [None; 4];
+        let mut inline_count = 0usize;
+        let mut spilled_projections = Vec::new();
         let call = loop {
-            probe = match expressions.expression(probe) {
-                ExpressionNode::Member(member) => {
-                    depth += 1;
+            receiver = match expressions.expression(receiver) {
+                node @ ExpressionNode::Member(member) => {
+                    if inline_count < inline_projections.len() {
+                        inline_projections[inline_count] = Some(node);
+                        inline_count += 1;
+                    } else {
+                        spilled_projections.push(node);
+                    }
                     member.receiver
                 }
-                ExpressionNode::Indexed(indexed) => {
-                    depth += 1;
+                node @ ExpressionNode::Indexed(indexed) => {
+                    if inline_count < inline_projections.len() {
+                        inline_projections[inline_count] = Some(node);
+                        inline_count += 1;
+                    } else {
+                        spilled_projections.push(node);
+                    }
                     indexed.collection
                 }
                 ExpressionNode::Borrow(borrow) => borrow.target,
@@ -155,24 +166,6 @@ pub(crate) fn computed_receiver_method_target(
                 _ => return None,
             };
         };
-        let mut projections = Vec::with_capacity(depth);
-        if depth > 0 {
-            loop {
-                receiver = match expressions.expression(receiver) {
-                    node @ ExpressionNode::Member(member) => {
-                        projections.push(node);
-                        member.receiver
-                    }
-                    node @ ExpressionNode::Indexed(indexed) => {
-                        projections.push(node);
-                        indexed.collection
-                    }
-                    ExpressionNode::Borrow(borrow) => borrow.target,
-                    ExpressionNode::Call(_) => break,
-                    _ => return None,
-                };
-            }
-        }
         let state = declared_call_state(program, call.target_symbol)?;
         let owner = program.symbols.get(state.symbol).parent;
         let producer = program.machine(owner)?;
@@ -180,7 +173,14 @@ pub(crate) fn computed_receiver_method_target(
             return None;
         }
         let mut reference = state.return_type.as_ref()?;
-        for projection in projections.into_iter().rev() {
+        let projections = spilled_projections.into_iter().rev().chain(
+            inline_projections[..inline_count]
+                .iter()
+                .rev()
+                .flatten()
+                .copied(),
+        );
+        for projection in projections {
             reference = match projection {
                 ExpressionNode::Indexed(_) => {
                     let element = match peel(program, reference) {
@@ -197,10 +197,7 @@ pub(crate) fn computed_receiver_method_target(
                     let TypeReference::Named { symbol, .. } = peel(program, reference) else {
                         return None;
                     };
-                    let definition = program
-                        .data_definitions
-                        .iter()
-                        .find(|definition| definition.symbol == *symbol && symbol.is_valid())?;
+                    let definition = program.data_definitions.by_symbol(*symbol)?;
                     let mut fields = program
                         .data_members(definition.storage.members)
                         .iter()
@@ -248,6 +245,9 @@ pub(crate) fn declared_type_method_target(
             &[SymbolKind::Machine],
             target.source_span(),
             |candidate| {
+                if let Some(machine) = program.machines.unique_by_symbol(candidate) {
+                    return machine.attached_data_symbol == *owner;
+                }
                 program.machines.iter().any(|machine| {
                     machine.symbol == candidate && machine.attached_data_symbol == *owner
                 })
@@ -258,8 +258,13 @@ pub(crate) fn declared_type_method_target(
     };
     let Some(machine) = program
         .machines
-        .iter()
-        .find(|machine| machine.symbol == machine_symbol && machine.attached_data_symbol == *owner)
+        .unique_by_symbol(machine_symbol)
+        .filter(|machine| machine.attached_data_symbol == *owner)
+        .or_else(|| {
+            program.machines.iter().find(|machine| {
+                machine.symbol == machine_symbol && machine.attached_data_symbol == *owner
+            })
+        })
     else {
         return SymbolHandle::invalid();
     };
