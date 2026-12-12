@@ -190,10 +190,112 @@ pub struct DependencyCallOrigin {
     pub alias: String,
 }
 
-pub type DependencyCallOrigins = std::collections::BTreeMap<
-    (crate::MachineId, crate::CallableInvocationSite),
-    std::collections::BTreeSet<DependencyCallOrigin>,
->;
+pub type DependencyCallSite = (crate::MachineId, crate::CallableInvocationSite);
+
+/// Flat sorted, deduplicated table mapping direct call sites to their dependency origins.
+///
+/// Storing `(site, origin)` pairs in a single contiguous `Vec` avoids per-site B-tree nodes
+/// and inner `BTreeSet` heap allocations while preserving deterministic sorted order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DependencyCallOrigins {
+    entries: Vec<(DependencyCallSite, DependencyCallOrigin)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct DependencyCallOriginList<'a> {
+    entries: &'a [(DependencyCallSite, DependencyCallOrigin)],
+}
+
+impl<'a> DependencyCallOriginList<'a> {
+    pub fn len(self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn contains(self, origin: &DependencyCallOrigin) -> bool {
+        self.entries
+            .binary_search_by(|(_, candidate)| candidate.cmp(origin))
+            .is_ok()
+    }
+
+    pub fn iter(self) -> DependencyCallOriginIter<'a> {
+        DependencyCallOriginIter {
+            entries: self.entries.iter(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DependencyCallOriginIter<'a> {
+    entries: std::slice::Iter<'a, (DependencyCallSite, DependencyCallOrigin)>,
+}
+
+impl<'a> Iterator for DependencyCallOriginIter<'a> {
+    type Item = &'a DependencyCallOrigin;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.entries.next().map(|(_, origin)| origin)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.entries.size_hint()
+    }
+}
+
+impl ExactSizeIterator for DependencyCallOriginIter<'_> {}
+
+impl<'a> IntoIterator for DependencyCallOriginList<'a> {
+    type Item = &'a DependencyCallOrigin;
+    type IntoIter = DependencyCallOriginIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl DependencyCallOrigins {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_entries(mut entries: Vec<(DependencyCallSite, DependencyCallOrigin)>) -> Self {
+        entries.sort();
+        entries.dedup();
+        Self { entries }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Number of distinct call sites recorded in this table.
+    pub fn len(&self) -> usize {
+        self.entries.chunk_by(|a, b| a.0 == b.0).count()
+    }
+
+    pub fn get(&self, key: &DependencyCallSite) -> Option<DependencyCallOriginList<'_>> {
+        let start = self.entries.partition_point(|(site, _)| site < key);
+        if self.entries.get(start).is_none_or(|(site, _)| site != key) {
+            return None;
+        }
+        let mut end = start + 1;
+        while self.entries.get(end).is_some_and(|(site, _)| site == key) {
+            end += 1;
+        }
+        Some(DependencyCallOriginList {
+            entries: &self.entries[start..end],
+        })
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = DependencyCallOriginList<'_>> + '_ {
+        self.entries
+            .chunk_by(|a, b| a.0 == b.0)
+            .map(|entries| DependencyCallOriginList { entries })
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -250,5 +352,65 @@ mod tests {
         assert!(large.is_subset_of(&large));
         assert!(!large.is_subset_of(&small));
         assert!(!disjoint.is_subset_of(&large));
+    }
+
+    #[test]
+    fn dependency_call_origins_groups_sorts_and_deduplicates_flat_entries() {
+        use super::{DependencyCallOrigin, DependencyCallOrigins};
+        let pkg_a = crate::PackageKeyIdentity::from_digest([0x11; 32]).unwrap();
+        let pkg_b = crate::PackageKeyIdentity::from_digest([0x22; 32]).unwrap();
+        let site_0 = (
+            crate::MachineId::new(1).unwrap(),
+            crate::CallableInvocationSite::Invocation(crate::InvocationSite::Operation(
+                crate::OperationId::new(2).unwrap(),
+            )),
+        );
+        let site_1 = (
+            crate::MachineId::new(1).unwrap(),
+            crate::CallableInvocationSite::Invocation(crate::InvocationSite::Operation(
+                crate::OperationId::new(5).unwrap(),
+            )),
+        );
+        let site_missing = (
+            crate::MachineId::new(2).unwrap(),
+            crate::CallableInvocationSite::Invocation(crate::InvocationSite::Operation(
+                crate::OperationId::new(1).unwrap(),
+            )),
+        );
+        let origin_a = DependencyCallOrigin {
+            package: pkg_a,
+            alias: "alpha".to_owned(),
+        };
+        let origin_b = DependencyCallOrigin {
+            package: pkg_b,
+            alias: "beta".to_owned(),
+        };
+        let origins = DependencyCallOrigins::from_entries(vec![
+            (site_1, origin_b.clone()),
+            (site_0, origin_b.clone()),
+            (site_0, origin_a.clone()),
+            (site_0, origin_a.clone()),
+        ]);
+
+        assert!(!origins.is_empty());
+        assert_eq!(origins.len(), 2);
+        assert!(origins.get(&site_missing).is_none());
+
+        let at_0 = origins.get(&site_0).unwrap();
+        assert_eq!(at_0.len(), 2);
+        assert!(at_0.contains(&origin_a));
+        assert!(at_0.contains(&origin_b));
+        assert_eq!(
+            at_0.into_iter().collect::<Vec<_>>(),
+            vec![&origin_a, &origin_b]
+        );
+
+        let at_1 = origins.get(&site_1).unwrap();
+        assert_eq!(at_1.len(), 1);
+        assert!(at_1.contains(&origin_b));
+        assert!(!at_1.contains(&origin_a));
+
+        let group_sizes: Vec<usize> = origins.values().map(|list| list.len()).collect();
+        assert_eq!(group_sizes, vec![2, 1]);
     }
 }
