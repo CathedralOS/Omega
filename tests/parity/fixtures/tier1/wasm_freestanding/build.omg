@@ -1,0 +1,9 @@
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "wasm_freestanding" };
+    Build::bind(builder, wasm32_freestanding::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, wasm64_freestanding::ProgramEntry, |app|::entry_start);
+}

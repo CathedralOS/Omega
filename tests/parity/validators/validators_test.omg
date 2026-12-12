@@ -1,0 +1,415 @@
+use binary_headers.omg as headers;
+use text_scan.omg as scan;
+
+public trait ValidatorTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_psiart_v4_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    let valid_header: [u8; 12] = [80, 83, 73, 65, 82, 84, 0, 0, 4, 0, 1, 2];
+    require_true(|headers|::is_valid_psiart_v4(@valid_header[..]));
+
+    // Wrong format version (v3 instead of v4).
+    let wrong_version: [u8; 10] = [80, 83, 73, 65, 82, 84, 0, 0, 3, 0];
+    require_true(!|headers|::is_valid_psiart_v4(@wrong_version[..]));
+
+    // Raw PSITERM\0 payload instead of PSIART\0\0 envelope.
+    let raw_psiterm: [u8; 10] = [80, 83, 73, 84, 69, 82, 77, 0, 66, 1];
+    require_true(!|headers|::is_valid_psiart_v4(@raw_psiterm[..]));
+
+    // Truncated header.
+    let truncated: [u8; 8] = [80, 83, 73, 65, 82, 84, 0, 0];
+    require_true(!|headers|::is_valid_psiart_v4(@truncated[..]));
+}
+
+public machine test_elf64_x86_64_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    let valid_exec: [u8; 20] = [
+        127,
+        69,
+        76,
+        70,
+        2,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        62,
+        0
+    ];
+    require_true(|headers|::is_valid_elf64_le(@valid_exec[..], |headers|::ELF_MACHINE_X86_64));
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_LINUX_X86_64, @valid_exec[..]));
+
+    // Valid PIE / ET_DYN.
+    let valid_dyn: [u8; 20] = [
+        127,
+        69,
+        76,
+        70,
+        2,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        62,
+        0
+    ];
+    require_true(|headers|::is_valid_elf64_le(@valid_dyn[..], |headers|::ELF_MACHINE_X86_64));
+
+    // Wrong machine (AArch64 checked as x86_64).
+    require_true(!|headers|::is_valid_elf64_le(@valid_exec[..], |headers|::ELF_MACHINE_AARCH64));
+
+    // ELF32 class instead of ELF64.
+    let elf32_header: [u8; 20] = [
+        127,
+        69,
+        76,
+        70,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        62,
+        0
+    ];
+    require_true(!|headers|::is_valid_elf64_le(@elf32_header[..], |headers|::ELF_MACHINE_X86_64));
+
+    // Truncated ELF header.
+    let short_header: [u8; 16] = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    require_true(!|headers|::is_valid_elf64_le(@short_header[..], |headers|::ELF_MACHINE_X86_64));
+}
+
+public machine test_elf64_arm64_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    let valid_arm64: [u8; 20] = [
+        127,
+        69,
+        76,
+        70,
+        2,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        183,
+        0
+    ];
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_LINUX_ARM64, @valid_arm64[..]));
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_LINUX_X86_64, @valid_arm64[..]));
+
+    // Big-endian rejected.
+    let big_endian: [u8; 20] = [
+        127,
+        69,
+        76,
+        70,
+        2,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        183,
+        0
+    ];
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_LINUX_ARM64, @big_endian[..]));
+}
+
+public machine test_macho64_arm64_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    let valid_arm64: [u8; 16] = [207, 250, 237, 254, 12, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0];
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_MACOS_ARM64, @valid_arm64[..]));
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_MACOS_X86_64, @valid_arm64[..]));
+
+    // Wrong filetype (MH_OBJECT = 1 instead of MH_EXECUTE = 2).
+    let wrong_filetype: [u8; 16] = [207, 250, 237, 254, 12, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0];
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_MACOS_ARM64, @wrong_filetype[..]));
+
+    // Bad magic.
+    let bad_magic: [u8; 16] = [206, 250, 237, 254, 12, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0];
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_MACOS_ARM64, @bad_magic[..]));
+}
+
+public machine test_macho64_x86_64_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    let valid_x64: [u8; 16] = [207, 250, 237, 254, 7, 0, 0, 1, 3, 0, 0, 128, 2, 0, 0, 0];
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_MACOS_X86_64, @valid_x64[..]));
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_MACOS_ARM64, @valid_x64[..]));
+
+    // Truncated header.
+    let truncated: [u8; 12] = [207, 250, 237, 254, 7, 0, 0, 1, 3, 0, 0, 0];
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_MACOS_X86_64, @truncated[..]));
+}
+
+public machine test_pe32_plus_x86_64_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    mutable pe_image: [u8; 160];
+    pe_image[0] = 77; // 'M'
+    pe_image[1] = 90; // 'Z'
+    pe_image[60] = 128; // e_lfanew = 0x80
+    pe_image[128] = 80; // 'P'
+    pe_image[129] = 69; // 'E'
+    pe_image[132] = 100; // 0x64
+    pe_image[133] = 134; // 0x86 => 0x8664 AMD64
+    pe_image[152] = 11; // 0x0b
+    pe_image[153] = 2; // 0x02 => 0x020b PE32+
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_WINDOWS_X86_64, @pe_image[..]));
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WINDOWS_ARM64, @pe_image[..]));
+
+    // Dynamic non-0x80 e_lfanew = 0x40.
+    mutable shifted_pe: [u8; 96];
+    shifted_pe[0] = 77;
+    shifted_pe[1] = 90;
+    shifted_pe[60] = 64;
+    shifted_pe[64] = 80;
+    shifted_pe[65] = 69;
+    shifted_pe[68] = 100;
+    shifted_pe[69] = 134;
+    shifted_pe[88] = 11;
+    shifted_pe[89] = 2;
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_WINDOWS_X86_64, @shifted_pe[..]));
+
+    // Reject PE32 (0x010b) optional header magic.
+    shifted_pe[89] = 1;
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WINDOWS_X86_64, @shifted_pe[..]));
+
+    // Reject out-of-bounds e_lfanew.
+    shifted_pe[60] = 200;
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WINDOWS_X86_64, @shifted_pe[..]));
+}
+
+public machine test_pe32_plus_arm64_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    mutable pe_arm64: [u8; 160];
+    pe_arm64[0] = 77;
+    pe_arm64[1] = 90;
+    pe_arm64[60] = 128;
+    pe_arm64[128] = 80;
+    pe_arm64[129] = 69;
+    pe_arm64[132] = 100; // 0x64
+    pe_arm64[133] = 170; // 0xaa => 0xaa64 ARM64
+    pe_arm64[152] = 11;
+    pe_arm64[153] = 2;
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_WINDOWS_ARM64, @pe_arm64[..]));
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WINDOWS_X86_64, @pe_arm64[..]));
+
+    // Corrupt PE\0\0 signature.
+    pe_arm64[131] = 1;
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WINDOWS_ARM64, @pe_arm64[..]));
+}
+
+public machine test_wasm_core_32_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    // Core Wasm v1 with Memory section (ID=5, size=3, count=1, flags=0x00, min=1).
+    let wasm32_with_mem: [u8; 13] = [0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 0, 1];
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_WASM32_WASI, @wasm32_with_mem[..]));
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_WASM32_FREESTANDING, @wasm32_with_mem[..]));
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WASM64_WASI, @wasm32_with_mem[..]));
+
+    // Minimal Core Wasm v1 with no sections (valid for 32-bit freestanding, invalid for mem64).
+    let minimal_core: [u8; 8] = [0, 97, 115, 109, 1, 0, 0, 0];
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_WASM32_FREESTANDING, @minimal_core[..]));
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WASM64_FREESTANDING, @minimal_core[..]));
+}
+
+public machine test_wasm_core_mem64_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    // Core Wasm v1 with Type section (ID=1, size=1, count=0) followed by Memory section
+    // (ID=5, size=3, count=1, flags=0x04 memory64, min=1).
+    let wasm64_module: [u8; 16] = [0, 97, 115, 109, 1, 0, 0, 0, 1, 1, 0, 5, 3, 1, 4, 1];
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_WASM64_WASI, @wasm64_module[..]));
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_WASM64_FREESTANDING, @wasm64_module[..]));
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WASM32_WASI, @wasm64_module[..]));
+
+    // Truncated section size overruns buffer.
+    let truncated_section: [u8; 12] = [0, 97, 115, 109, 1, 0, 0, 0, 5, 9, 1, 4];
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WASM64_WASI, @truncated_section[..]));
+}
+
+public machine test_wasm_component_valid_and_invalid()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    let valid_component: [u8; 8] = [0, 97, 115, 109, 13, 0, 1, 0];
+    require_true(|headers|::validate_target_binary(|headers|::TARGET_WASM32_WASI_P2, @valid_component[..]));
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WASM32_WASI, @valid_component[..]));
+
+    let core_module: [u8; 8] = [0, 97, 115, 109, 1, 0, 0, 0];
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WASM32_WASI_P2, @core_module[..]));
+
+    let truncated: [u8; 6] = [0, 97, 115, 109, 13, 0];
+    require_true(!|headers|::validate_target_binary(|headers|::TARGET_WASM32_WASI_P2, @truncated[..]));
+}
+
+public machine test_terminates_scanner_positive_and_negative()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    mutable scan_state: |scan|::OmegaTerminatesScanState;
+    let sample_code: @[u8] = "machine loop() terminates? {\n // terminates? comment\n let label: @[u8] = \"terminates?\";\n let my_terminates?: u64 = 0;\n }\nmachine step() terminates? {}";
+    let found_total: u64 = |scan|::count_terminates_question_chunk(sample_code, 0, @mutable scan_state);
+    require_true(found_total == 2);
+
+    // Chunk boundary split test: split right inside `terminates?` with 12-byte overlap.
+    mutable split_state: |scan|::OmegaTerminatesScanState;
+    let first_chunk: @[u8] = "machine a() termin";
+    let second_chunk: @[u8] = "ine a() terminates? {}";
+    let count_one: u64 = |scan|::count_terminates_question_chunk(first_chunk, 0, @mutable split_state);
+    // Reset state to clean prefix boundary before overlap slice starting at non-comment code.
+    mutable fresh_state: |scan|::OmegaTerminatesScanState;
+    let count_two: u64 = |scan|::count_terminates_question_chunk(second_chunk, 6, @mutable fresh_state);
+    require_true(count_one == 0 && count_two == 1);
+}
+
+public machine test_rust_prod_map_scanner_positive_and_negative()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    mutable scan_state: |scan|::RustMapScanState;
+    let line_one: u64 = |scan|::scan_rust_prod_maps_line("use std::collections::{BTreeMap, HashSet};", @mutable scan_state);
+    let line_two: u64 = |scan|::scan_rust_prod_maps_line("// BTreeSet in comment + \"HashMap\"", @mutable scan_state);
+    let line_three: u64 = |scan|::scan_rust_prod_maps_line("let label = \"BTreeMap\"; let my_HashMap_x = 1;", @mutable scan_state);
+    let line_four: u64 = |scan|::scan_rust_prod_maps_line("#[cfg(test)]", @mutable scan_state);
+    let line_five: u64 = |scan|::scan_rust_prod_maps_line("mod tests { fn t() { let m: HashMap<u32, u32> = HashMap::new(); } }", @mutable scan_state);
+    let line_six: u64 = |scan|::scan_rust_prod_maps_line("pub fn prod(set: &BTreeSet<u64>) -> usize { set.len() }", @mutable scan_state);
+    require_true(line_one == 2);
+    require_true(line_two == 0);
+    require_true(line_three == 0);
+    require_true(line_four == 0);
+    require_true(line_five == 0);
+    require_true(line_six == 1);
+}
+
+public machine test_rust_test_path_classifier()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    require_true(|scan|::is_rust_test_path("source-rust/application/tests/foo.rs"));
+    require_true(|scan|::is_rust_test_path("source-rust/foo/bar_test.rs"));
+    require_true(|scan|::is_rust_test_path("source-rust/foo/tests.rs"));
+    require_true(!|scan|::is_rust_test_path("source-rust/subsystems/compiler/build/src/lib.rs"));
+    require_true(|scan|::is_omega_test_path("source/subsystems/compiler/foo_test.omg"));
+    require_true(!|scan|::is_omega_test_path("source/subsystems/compiler/foo.omg"));
+}
+
+public machine test_extract_published_native_path()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    mutable extracted: [u8; 256];
+    let compiler_stdout: @[u8] = "compiling...\npublished native output to /tmp/parity/hello_stdout\n";
+    let extracted_len: u64 = |scan|::extract_published_native_path(compiler_stdout, @mutable extracted[..]);
+    require_true(extracted_len == 24);
+    require_true(|scan|::bytes_equal(@extracted[0..24], "/tmp/parity/hello_stdout"));
+
+    let missing_stdout: @[u8] = "build complete\n";
+    require_true(|scan|::extract_published_native_path(missing_stdout, @mutable extracted[..]) == 0);
+}
+
+public machine test_psi_fingerprint_validator()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    let valid_output: @[u8] = "terminal_summary machines=1\npsi program_fingerprint=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+    require_true(|scan|::has_valid_psi_fingerprint(valid_output));
+
+    // 63 hex chars (too short).
+    let short_hex: @[u8] = "psi program_fingerprint=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n";
+    require_true(!|scan|::has_valid_psi_fingerprint(short_hex));
+
+    // Non-hex character 'g'.
+    let bad_hex: @[u8] = "psi program_fingerprint=g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+    require_true(!|scan|::has_valid_psi_fingerprint(bad_hex));
+}
+
+public machine test_byte_helpers()
+    satisfies ValidatorTests::run
+    crashes? Trap
+{
+    require_true(|scan|::bytes_equal("omega", "omega"));
+    require_true(!|scan|::bytes_equal("omega", "psi"));
+    require_true(|scan|::starts_with("omega_parity", "omega"));
+    require_true(|scan|::ends_with("omega_parity", "parity"));
+    require_true(|scan|::contains_bytes("hello omega parity world", "omega parity"));
+    require_true(!|scan|::contains_bytes("hello world", "omega"));
+}

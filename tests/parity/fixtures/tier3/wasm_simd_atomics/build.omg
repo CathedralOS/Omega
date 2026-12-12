@@ -1,0 +1,15 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "wasm_simd_atomics" };
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|core_wait|::WaitWake>(builder)];
+    _ = |dependency|::add(builder, system_dep, @allowed[..]);
+    Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, wasm32_wasi_p2::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+}

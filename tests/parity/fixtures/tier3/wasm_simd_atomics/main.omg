@@ -1,0 +1,55 @@
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/simd/i16x8.omg;
+use {system}/simd/simd.omg;
+
+machine expect_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        false -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine entry_start()
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+{
+    let left_lanes: [i16; 8] = [32767i16, -32768i16, 1i16, 2i16, -3i16, 4i16, 5i16, -6i16];
+    let right_lanes: [i16; 8] = [1i16, -1i16, 10i16, -10i16, 3i16, 0i16, -4i16, 2i16];
+    let first_vector: |simd|::Lanes<i16, 8> = |i16x8|::load(@left_lanes);
+    let second_vector: |simd|::Lanes<i16, 8> = |i16x8|::load(@right_lanes);
+    let summed_vector: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@first_vector, @second_vector);
+    mutable output_lanes: [i16; 8];
+    |i16x8|::store(@mutable output_lanes, @summed_vector);
+    expect_true(output_lanes[0] == -32768i16 && output_lanes[1] == 32767i16 && output_lanes[2] == 11i16 && output_lanes[7] == -4i16);
+
+    mutable atomic_cell: AtomicU32;
+    atomic_cell.store(10u32, Publish);
+    let previous_value: u32 = atomic_cell.fetch_add(32u32, ReceivePublish);
+    expect_true(previous_value == 10u32 && atomic_cell.load(Receive) == 42u32);
+
+    let wait_word: u64 = 9u64;
+    let outcome: |core_wait|::WaitOutcome = blocks? |core_wait|::WaitWake::wait(@wait_word, 7u64);
+    expect_true(
+        match outcome {
+            |core_wait|::WaitOutcome::Mismatched -> true,
+            |core_wait|::WaitOutcome::Woken -> false
+        }
+    );
+    let woken_count: u64 = |core_wait|::WaitWake::wake_one(@wait_word);
+    expect_true(woken_count == 0u64);
+}

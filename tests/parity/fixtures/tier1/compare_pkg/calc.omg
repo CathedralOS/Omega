@@ -1,0 +1,46 @@
+public data RangeBound [copy]
+    requires lower <= upper
+{
+    lower: u64;
+    upper: u64;
+}
+
+public machine clamp_to_range(
+    value: u64,
+    bounds: RangeBound
+) -> u64
+    ensures result >= bounds.lower && result <= bounds.upper
+    reaches none
+{
+    transition value < bounds.lower {
+        true -> bounds.lower,
+        false -> {
+            transition value > bounds.upper {
+                true -> bounds.upper,
+                false -> value
+            }
+        }
+    }
+}
+
+public machine sum_slice_wrapping(
+    values: @[u64]
+) -> u64
+    reaches none
+{
+    walk(values, 0, 0)
+    machine walk(
+        items: @[u64],
+        entry_index: u64,
+        total: u64
+    ) -> u64
+        requires entry_index <= items.length
+        terminates by items.length - entry_index
+        reaches none
+    {
+        transition entry_index < items.length {
+            true -> walk(items, entry_index + 1, total +% items[entry_index]),
+            false -> total
+        }
+    }
+}

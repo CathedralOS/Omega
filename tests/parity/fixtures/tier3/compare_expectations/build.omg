@@ -1,0 +1,20 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "compare_expectations" };
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|proc_auth|::StandardOutput>(builder)];
+    _ = |dependency|::add(builder, system_dep, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
+    let test_group: TestGroup = builder.tests.group::<|app|::OutputChecks::run>();
+    TestGroup::expect(test_group, TestOutput::Stdout, "parity-expect-ok");
+}

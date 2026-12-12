@@ -1,0 +1,568 @@
+// Tier 4 (Real-World Application Workloads): 6 opaque-box E2E scenarios.
+// 1. t4_workload_floor
+// 2. t4_workload_generics_heavy
+// 3. t4_workload_codegen_heavy
+// 4. t4_workload_interpreter_multi_target
+// 5. t4_workload_lexer_ws_loop
+// 6. t4_workload_selfhost_stage1_stage2
+
+use runner/filesystem.omg as runner_fs;
+use runner/helpers.omg as runner_helpers;
+use runner/process.omg as runner_proc;
+use runner/report.omg as runner_report;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega_parity_validators}/binary_headers.omg as headers;
+use {omega_parity_validators}/text_scan.omg as scan;
+use {system}/time_host.omg;
+
+public machine run_tier4(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    blocks? run_bench_workload(config, scratch, summary, "t4_workload_floor", "tools/bench/workloads/floor/build.omg", "bench_floor", "", true);
+    blocks? run_bench_workload(
+        config,
+        scratch,
+        summary,
+        "t4_workload_generics_heavy",
+        "tools/bench/workloads/generics_heavy/build.omg",
+        "bench_generics_heavy",
+        "",
+        true
+    );
+    blocks? run_bench_workload(
+        config,
+        scratch,
+        summary,
+        "t4_workload_codegen_heavy",
+        "tools/bench/workloads/codegen_heavy/build.omg",
+        "fixed_limb_bignum",
+        "PASS: fixed_limb_bignum compare, add, sub, schoolbook mul, divmod, and decimal render verified\n",
+        true
+    );
+    blocks? run_t4_interpreter_multi_target(config, scratch, summary);
+    blocks? run_t4_lexer_ws_loop(config, scratch, summary);
+    blocks? run_t4_selfhost_stage1_stage2(config, scratch, summary);
+}
+
+// Run a benchmark workload end-to-end: native build + Psi run parity + PSIART v4 emit & inspect.
+machine run_bench_workload(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary,
+    test_id: @[u8],
+    entry_rel_path: @[u8],
+    product_name: @[u8],
+    expected_stdout: @[u8],
+    check_stdout: bool
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable rust_out_dir: |runner_fs|::PathBuffer;
+            mutable rust_exe: |runner_fs|::PathBuffer;
+            mutable rust_psi: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            let dir_ok: bool = blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable rust_out_dir, |runner_fs|::path_slice(@run_dir), "rust_native");
+            _ = |runner_fs|::path_join(@mutable rust_psi, |runner_fs|::path_slice(@run_dir), "rust.psi");
+
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            blocks? |runner_helpers|::run_psi_entry(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                entry_rel_path,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let rust_psi_ok: bool = dir_ok && scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited
+                && scratch.first_capture.exit_code == 0 && scratch.first_capture.stderr_len == 0 && (!check_stdout || |scan|::bytes_equal(
+                |runner_proc|::stdout_slice(@scratch.first_capture),
+                expected_stdout
+            ));
+
+            let rust_built: bool = rust_psi_ok && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                |runner_fs|::path_slice(@rust_out_dir),
+                entry_rel_path,
+                product_name,
+                false,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.third_capture,
+                @mutable rust_exe
+            );
+            let rust_native_ok: bool = match rust_built {
+                true -> {
+                    blocks? |runner_helpers|::run_native_binary(
+                        config,
+                        |runner_fs|::path_slice(@rust_exe),
+                        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                        @mutable scratch.second_capture
+                    );
+                    scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited && scratch.second_capture.exit_code == 0
+                        && |scan|::bytes_equal(|runner_proc|::stdout_slice(@scratch.first_capture), |runner_proc|::stdout_slice(@scratch.second_capture))
+                        && |scan|::bytes_equal(|runner_proc|::stderr_slice(@scratch.first_capture), |runner_proc|::stderr_slice(@scratch.second_capture))
+                },
+                false -> false
+            };
+
+            let rust_psiart_ok: bool = rust_native_ok && blocks? |runner_helpers|::emit_psi_artifact(
+                config,
+                rust_bin,
+                |runner_fs|::path_slice(@rust_psi),
+                "linux_x86_64",
+                entry_rel_path,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.third_capture
+            ) && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@rust_psi), @mutable scratch.file_buffer) && |headers|::is_valid_psiart_v4(|runner_fs|::file_slice(@scratch.file_buffer))
+                && blocks? |runner_helpers|::inspect_psi_artifact_stream(config, rust_bin, |runner_fs|::path_slice(@rust_psi), @mutable scratch.first_capture)
+                && (|scan|::has_valid_psi_fingerprint(|runner_proc|::stdout_slice(@scratch.first_capture)) || |scan|::has_valid_psi_fingerprint(|runner_proc|::stdout_tail_slice(@scratch.first_capture)));
+
+            match rust_psiart_ok {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust workload native/Psi or PSIART v4 check failed");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "rust native+Psi agree and PSIART v4 + psi inspect valid");
+                        },
+                        true -> {
+                            mutable omega_psi: |runner_fs|::PathBuffer;
+                            mutable omega_out_dir: |runner_fs|::PathBuffer;
+                            mutable omega_exe: |runner_fs|::PathBuffer;
+                            _ = |runner_fs|::path_join(@mutable omega_psi, |runner_fs|::path_slice(@run_dir), "omega.psi");
+                            _ = |runner_fs|::path_join(@mutable omega_out_dir, |runner_fs|::path_slice(@run_dir), "omega_native");
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+
+                            let omega_emitted: bool = blocks? |runner_helpers|::emit_psi_artifact(
+                                config,
+                                omega_bin,
+                                |runner_fs|::path_slice(@omega_psi),
+                                "linux_x86_64",
+                                entry_rel_path,
+                                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                @mutable scratch.third_capture
+                            ) && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@omega_psi), @mutable scratch.file_buffer) && |headers|::is_valid_psiart_v4(|runner_fs|::file_slice(@scratch.file_buffer));
+
+                            let reciprocal_ok: bool = omega_emitted && blocks? |runner_helpers|::inspect_psi_artifact_stream(
+                                config,
+                                rust_bin,
+                                |runner_fs|::path_slice(@omega_psi),
+                                @mutable scratch.second_capture
+                            ) && blocks? |runner_helpers|::inspect_psi_artifact_stream(
+                                config,
+                                omega_bin,
+                                |runner_fs|::path_slice(@rust_psi),
+                                @mutable scratch.third_capture
+                            ) && |runner_proc|::stream_outputs_equal(@scratch.first_capture, @scratch.second_capture) && |runner_proc|::stream_outputs_equal(
+                                @scratch.first_capture,
+                                @scratch.third_capture
+                            );
+
+                            let omega_built: bool = reciprocal_ok && blocks? |runner_helpers|::build_target_binary(
+                                config,
+                                omega_bin,
+                                "linux_x86_64",
+                                |runner_fs|::path_slice(@omega_out_dir),
+                                entry_rel_path,
+                                product_name,
+                                false,
+                                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                @mutable scratch.third_capture,
+                                @mutable omega_exe
+                            );
+                            let omega_ran: bool = match omega_built {
+                                true -> {
+                                    blocks? |runner_helpers|::run_native_binary(
+                                        config,
+                                        |runner_fs|::path_slice(@omega_exe),
+                                        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                        @mutable scratch.second_capture
+                                    );
+                                    scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited && scratch.second_capture.exit_code == 0
+                                        && (!check_stdout || |scan|::bytes_equal(|runner_proc|::stdout_slice(@scratch.second_capture), expected_stdout))
+                                },
+                                false -> false
+                            };
+                            match omega_ran {
+                                true -> {
+                                    |runner_report|::record_pass(summary, test_id, "rust and source-omega native/Psi/PSIART reciprocal parity verified");
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega workload PSIART v4, reciprocal inspect, or native run failed");
+                                }
+                            };
+                        }
+                    }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+}
+
+machine run_t4_interpreter_multi_target(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let test_id: @[u8] = "t4_workload_interpreter_multi_target";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable cmp_dir: |runner_fs|::PathBuffer;
+            mutable smoke_dir: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable cmp_dir, |runner_fs|::path_slice(@run_dir), "cmp");
+            _ = |runner_fs|::path_join(@mutable smoke_dir, |runner_fs|::path_slice(@run_dir), "smoke");
+            let dir_ok: bool = blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@cmp_dir)) && blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@smoke_dir));
+
+            let entry: @[u8] = "source/subsystems/interpreter/build.omg";
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            let repo_cwd: @[u8] = |runner_fs|::path_slice(@config.repo_root);
+
+            let cmp_ok: bool = dir_ok && blocks? run_interp_compare(
+                config,
+                rust_bin,
+                |runner_fs|::path_slice(@cmp_dir),
+                entry,
+                repo_cwd,
+                @mutable scratch.first_capture
+            );
+
+            let targets_ok: bool = cmp_ok && blocks? check_build_smoke(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                |runner_fs|::path_slice(@smoke_dir),
+                entry,
+                repo_cwd,
+                @mutable scratch.second_capture
+            ) && blocks? check_build_smoke(
+                config,
+                rust_bin,
+                "windows_x86_64",
+                |runner_fs|::path_slice(@smoke_dir),
+                entry,
+                repo_cwd,
+                @mutable scratch.second_capture
+            ) && blocks? check_build_smoke(
+                config,
+                rust_bin,
+                "macos_arm64",
+                |runner_fs|::path_slice(@smoke_dir),
+                entry,
+                repo_cwd,
+                @mutable scratch.second_capture
+            ) && blocks? check_build_smoke(
+                config,
+                rust_bin,
+                "wasm32_wasi",
+                |runner_fs|::path_slice(@smoke_dir),
+                entry,
+                repo_cwd,
+                @mutable scratch.second_capture
+            );
+
+            match targets_ok {
+                true -> {
+                    |runner_report|::record_pass(summary, test_id, "interpreter --compare-tests and 4-target build smoke passed");
+                },
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "interpreter --compare-tests or multi-target build smoke failed");
+                }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+
+    machine run_interp_compare<'a>(
+        runner_config: @|runner_proc|::RunnerConfig,
+        compiler_bin: @[u8],
+        build_dir: @'a[u8],
+        entry_path: @'a[u8],
+        cwd: @[u8],
+        capture: @mutable |runner_proc|::ProcessCapture
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    {
+        let args: [@'a[u8]; 5] = [
+            "build",
+            "--compare-tests",
+            "--build-dir",
+            build_dir,
+            entry_path
+        ];
+        blocks? |runner_proc|::run_status_bounded(runner_config, compiler_bin, @args[..], cwd, |runner_helpers|::HEAVY_CMD_TIMEOUT_MS, capture);
+        capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0
+    }
+
+    machine check_build_smoke<'a>(
+        runner_config: @|runner_proc|::RunnerConfig,
+        compiler_bin: @[u8],
+        target_name: @'a[u8],
+        build_dir: @'a[u8],
+        entry_path: @'a[u8],
+        cwd: @[u8],
+        capture: @mutable |runner_proc|::ProcessCapture
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    {
+        let args: [@'a[u8]; 6] = [
+            "build",
+            "--target",
+            target_name,
+            "--build-dir",
+            build_dir,
+            entry_path
+        ];
+        blocks? |runner_proc|::run_status_bounded(runner_config, compiler_bin, @args[..], cwd, |runner_helpers|::HEAVY_CMD_TIMEOUT_MS, capture);
+        capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0
+    }
+}
+
+machine run_t4_lexer_ws_loop(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+{
+    let test_id: @[u8] = "t4_workload_lexer_ws_loop";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            let lexer_path: @[u8] = "source/subsystems/source/lexer.omg";
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            blocks? |runner_helpers|::run_check_command(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                lexer_path,
+                |runner_helpers|::HEAVY_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let rust_ok: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0;
+            match rust_ok {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust --check on source/subsystems/source/lexer.omg failed");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "rust --check proved source/subsystems/source/lexer.omg (ws_loop)");
+                        },
+                        true -> {
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            blocks? |runner_helpers|::run_check_command(
+                                config,
+                                omega_bin,
+                                "linux_x86_64",
+                                lexer_path,
+                                |runner_helpers|::HEAVY_CMD_TIMEOUT_MS,
+                                @mutable scratch.second_capture
+                            );
+                            let omega_ok: bool = scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited
+                                && scratch.second_capture.exit_code == 0;
+                            match omega_ok {
+                                true -> {
+                                    |runner_report|::record_pass(summary, test_id, "rust and source-omega both proved source/subsystems/source/lexer.omg");
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega refused source/subsystems/source/lexer.omg (ws_loop blocker)");
+                                }
+                            };
+                        }
+                    }
+            };
+        },
+        false -> {
+        }
+    };
+}
+
+machine run_t4_selfhost_stage1_stage2(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let test_id: @[u8] = "t4_workload_selfhost_stage1_stage2";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            let repo_cwd: @[u8] = |runner_fs|::path_slice(@config.repo_root);
+            // Check source/application/build.omg with Rust oracle (status-bounded to avoid verbose pipe fills).
+            let check_args: [@[u8]; 4] = [
+                "--check",
+                "--target",
+                "linux_x86_64",
+                "source/application/build.omg"
+            ];
+            blocks? |runner_proc|::run_status_bounded(
+                config,
+                rust_bin,
+                @check_args[..],
+                repo_cwd,
+                |runner_helpers|::HEAVY_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let rust_check_ok: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0;
+            match rust_check_ok {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust --check on source/application/build.omg failed");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(
+                                summary,
+                                test_id,
+                                "rust --check source/application/build.omg passed (Stage 1/2 skipped without --source-omega)"
+                            );
+                        },
+                        true -> {
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            let version_args: [@[u8]; 1] = ["--version"];
+                            blocks? |runner_proc|::run_captured(
+                                config,
+                                omega_bin,
+                                @version_args[..],
+                                repo_cwd,
+                                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                @mutable scratch.second_capture
+                            );
+                            let stage1_version_ok: bool = scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited
+                                && scratch.second_capture.exit_code == 0 && |scan|::contains_bytes(
+                                |runner_proc|::stdout_slice(@scratch.second_capture),
+                                "omega 0.1.0"
+                            );
+                            match stage1_version_ok {
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega --version did not report omega 0.1.0");
+                                },
+                                true ->
+                                    match config.enable_stage2_build {
+                                        false -> {
+                                            |runner_report|::record_pass(
+                                                summary,
+                                                test_id,
+                                                "rust check + source-omega --version passed (pass --enable-stage2-build for full Stage 2)"
+                                            );
+                                        },
+                                        true -> {
+                                            mutable stage2_dir: |runner_fs|::PathBuffer;
+                                            mutable stage2_exe: |runner_fs|::PathBuffer;
+                                            _ = |runner_fs|::path_join(@mutable stage2_dir, |runner_fs|::path_slice(@config.work_dir), "stage2_build");
+                                            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@stage2_dir));
+                                            let dir_ok: bool = blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@stage2_dir));
+                                            let built_stage2: bool = dir_ok && blocks? run_stage2_build(
+                                                config,
+                                                omega_bin,
+                                                |runner_fs|::path_slice(@stage2_dir),
+                                                repo_cwd,
+                                                @mutable scratch.third_capture
+                                            );
+                                            let found_stage2: bool = built_stage2 && blocks? |runner_helpers|::locate_built_binary(
+                                                |runner_fs|::path_slice(@stage2_dir),
+                                                "omega",
+                                                "",
+                                                @mutable stage2_exe
+                                            );
+                                            let stage2_version_ok: bool = match found_stage2 {
+                                                true -> {
+                                                    blocks? |runner_proc|::run_captured(
+                                                        config,
+                                                        |runner_fs|::path_slice(@stage2_exe),
+                                                        @version_args[..],
+                                                        repo_cwd,
+                                                        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                                        @mutable scratch.second_capture
+                                                    );
+                                                    scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited
+                                                        && scratch.second_capture.exit_code == 0 && |scan|::contains_bytes(
+                                                        |runner_proc|::stdout_slice(@scratch.second_capture),
+                                                        "omega 0.1.0"
+                                                    )
+                                                },
+                                                false -> false
+                                            };
+                                            match stage2_version_ok {
+                                                true -> {
+                                                    |runner_report|::record_pass(
+                                                        summary,
+                                                        test_id,
+                                                        "Stage 1 -> Stage 2 self-host build and Stage 2 --version passed"
+                                                    );
+                                                },
+                                                false -> {
+                                                    |runner_report|::record_fail(summary, test_id, "Stage 1 -> Stage 2 self-host build failed");
+                                                }
+                                            };
+                                            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@stage2_dir));
+                                        }
+                                    }
+                            };
+                        }
+                    }
+            };
+        },
+        false -> {
+        }
+    };
+
+    machine run_stage2_build<'a>(
+        runner_config: @|runner_proc|::RunnerConfig,
+        stage1_bin: @[u8],
+        out_dir: @'a[u8],
+        cwd: @[u8],
+        capture: @mutable |runner_proc|::ProcessCapture
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    {
+        let args: [@'a[u8]; 6] = [
+            "build",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            out_dir,
+            "source/application/build.omg"
+        ];
+        blocks? |runner_proc|::run_status_bounded(runner_config, stage1_bin, @args[..], cwd, 600000, capture);
+        capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0
+    }
+}

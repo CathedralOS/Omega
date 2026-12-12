@@ -1,0 +1,10 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+public machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    |console|::Console::write_line("hello from omega parity");
+    |process_exit|::ProcessExit::exit_process(0);
+}

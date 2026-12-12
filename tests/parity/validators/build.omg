@@ -1,0 +1,8 @@
+use validators_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "omega_parity_validators" };
+    _ = builder.tests.group::<|validators_test|::ValidatorTests::run>();
+}

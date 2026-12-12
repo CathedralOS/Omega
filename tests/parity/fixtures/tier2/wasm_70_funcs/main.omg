@@ -1,0 +1,364 @@
+// 70 distinct chained machines exceeding the 64-entry WasmProgramTable ceiling.
+machine stage_00(
+    input: u64
+) -> u64 {
+    input +% 1
+}
+machine stage_01(
+    input: u64
+) -> u64 {
+    stage_00(input) +% 1
+}
+machine stage_02(
+    input: u64
+) -> u64 {
+    stage_01(input) +% 1
+}
+machine stage_03(
+    input: u64
+) -> u64 {
+    stage_02(input) +% 1
+}
+machine stage_04(
+    input: u64
+) -> u64 {
+    stage_03(input) +% 1
+}
+machine stage_05(
+    input: u64
+) -> u64 {
+    stage_04(input) +% 1
+}
+machine stage_06(
+    input: u64
+) -> u64 {
+    stage_05(input) +% 1
+}
+machine stage_07(
+    input: u64
+) -> u64 {
+    stage_06(input) +% 1
+}
+machine stage_08(
+    input: u64
+) -> u64 {
+    stage_07(input) +% 1
+}
+machine stage_09(
+    input: u64
+) -> u64 {
+    stage_08(input) +% 1
+}
+machine stage_10(
+    input: u64
+) -> u64 {
+    stage_09(input) +% 1
+}
+machine stage_11(
+    input: u64
+) -> u64 {
+    stage_10(input) +% 1
+}
+machine stage_12(
+    input: u64
+) -> u64 {
+    stage_11(input) +% 1
+}
+machine stage_13(
+    input: u64
+) -> u64 {
+    stage_12(input) +% 1
+}
+machine stage_14(
+    input: u64
+) -> u64 {
+    stage_13(input) +% 1
+}
+machine stage_15(
+    input: u64
+) -> u64 {
+    stage_14(input) +% 1
+}
+machine stage_16(
+    input: u64
+) -> u64 {
+    stage_15(input) +% 1
+}
+machine stage_17(
+    input: u64
+) -> u64 {
+    stage_16(input) +% 1
+}
+machine stage_18(
+    input: u64
+) -> u64 {
+    stage_17(input) +% 1
+}
+machine stage_19(
+    input: u64
+) -> u64 {
+    stage_18(input) +% 1
+}
+machine stage_20(
+    input: u64
+) -> u64 {
+    stage_19(input) +% 1
+}
+machine stage_21(
+    input: u64
+) -> u64 {
+    stage_20(input) +% 1
+}
+machine stage_22(
+    input: u64
+) -> u64 {
+    stage_21(input) +% 1
+}
+machine stage_23(
+    input: u64
+) -> u64 {
+    stage_22(input) +% 1
+}
+machine stage_24(
+    input: u64
+) -> u64 {
+    stage_23(input) +% 1
+}
+machine stage_25(
+    input: u64
+) -> u64 {
+    stage_24(input) +% 1
+}
+machine stage_26(
+    input: u64
+) -> u64 {
+    stage_25(input) +% 1
+}
+machine stage_27(
+    input: u64
+) -> u64 {
+    stage_26(input) +% 1
+}
+machine stage_28(
+    input: u64
+) -> u64 {
+    stage_27(input) +% 1
+}
+machine stage_29(
+    input: u64
+) -> u64 {
+    stage_28(input) +% 1
+}
+machine stage_30(
+    input: u64
+) -> u64 {
+    stage_29(input) +% 1
+}
+machine stage_31(
+    input: u64
+) -> u64 {
+    stage_30(input) +% 1
+}
+machine stage_32(
+    input: u64
+) -> u64 {
+    stage_31(input) +% 1
+}
+machine stage_33(
+    input: u64
+) -> u64 {
+    stage_32(input) +% 1
+}
+machine stage_34(
+    input: u64
+) -> u64 {
+    stage_33(input) +% 1
+}
+machine stage_35(
+    input: u64
+) -> u64 {
+    stage_34(input) +% 1
+}
+machine stage_36(
+    input: u64
+) -> u64 {
+    stage_35(input) +% 1
+}
+machine stage_37(
+    input: u64
+) -> u64 {
+    stage_36(input) +% 1
+}
+machine stage_38(
+    input: u64
+) -> u64 {
+    stage_37(input) +% 1
+}
+machine stage_39(
+    input: u64
+) -> u64 {
+    stage_38(input) +% 1
+}
+machine stage_40(
+    input: u64
+) -> u64 {
+    stage_39(input) +% 1
+}
+machine stage_41(
+    input: u64
+) -> u64 {
+    stage_40(input) +% 1
+}
+machine stage_42(
+    input: u64
+) -> u64 {
+    stage_41(input) +% 1
+}
+machine stage_43(
+    input: u64
+) -> u64 {
+    stage_42(input) +% 1
+}
+machine stage_44(
+    input: u64
+) -> u64 {
+    stage_43(input) +% 1
+}
+machine stage_45(
+    input: u64
+) -> u64 {
+    stage_44(input) +% 1
+}
+machine stage_46(
+    input: u64
+) -> u64 {
+    stage_45(input) +% 1
+}
+machine stage_47(
+    input: u64
+) -> u64 {
+    stage_46(input) +% 1
+}
+machine stage_48(
+    input: u64
+) -> u64 {
+    stage_47(input) +% 1
+}
+machine stage_49(
+    input: u64
+) -> u64 {
+    stage_48(input) +% 1
+}
+machine stage_50(
+    input: u64
+) -> u64 {
+    stage_49(input) +% 1
+}
+machine stage_51(
+    input: u64
+) -> u64 {
+    stage_50(input) +% 1
+}
+machine stage_52(
+    input: u64
+) -> u64 {
+    stage_51(input) +% 1
+}
+machine stage_53(
+    input: u64
+) -> u64 {
+    stage_52(input) +% 1
+}
+machine stage_54(
+    input: u64
+) -> u64 {
+    stage_53(input) +% 1
+}
+machine stage_55(
+    input: u64
+) -> u64 {
+    stage_54(input) +% 1
+}
+machine stage_56(
+    input: u64
+) -> u64 {
+    stage_55(input) +% 1
+}
+machine stage_57(
+    input: u64
+) -> u64 {
+    stage_56(input) +% 1
+}
+machine stage_58(
+    input: u64
+) -> u64 {
+    stage_57(input) +% 1
+}
+machine stage_59(
+    input: u64
+) -> u64 {
+    stage_58(input) +% 1
+}
+machine stage_60(
+    input: u64
+) -> u64 {
+    stage_59(input) +% 1
+}
+machine stage_61(
+    input: u64
+) -> u64 {
+    stage_60(input) +% 1
+}
+machine stage_62(
+    input: u64
+) -> u64 {
+    stage_61(input) +% 1
+}
+machine stage_63(
+    input: u64
+) -> u64 {
+    stage_62(input) +% 1
+}
+machine stage_64(
+    input: u64
+) -> u64 {
+    stage_63(input) +% 1
+}
+machine stage_65(
+    input: u64
+) -> u64 {
+    stage_64(input) +% 1
+}
+machine stage_66(
+    input: u64
+) -> u64 {
+    stage_65(input) +% 1
+}
+machine stage_67(
+    input: u64
+) -> u64 {
+    stage_66(input) +% 1
+}
+machine stage_68(
+    input: u64
+) -> u64 {
+    stage_67(input) +% 1
+}
+machine stage_69(
+    input: u64
+) -> u64 {
+    stage_68(input) +% 1
+}
+
+public machine entry_start()
+    crashes? Trap
+{
+    let total: u64 = stage_69(0);
+    match total == 70 {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}

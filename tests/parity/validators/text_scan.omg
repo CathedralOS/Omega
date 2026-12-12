@@ -1,0 +1,788 @@
+// Pure chunk-safe text scanners and CLI output parsers for the Omega E2E parity suite.
+// Structured as small flat machines with fuel/linear termination so proof checking stays fast.
+
+public machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+{
+    transition left.length == right.length {
+        true -> compare_bytes(left, right, 0),
+        false -> false
+    }
+    machine compare_bytes(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+        reaches none
+    {
+        transition byte_index < first_slice.length {
+            true ->
+                match first_slice[byte_index] == second_slice[byte_index] {
+                    true -> compare_bytes(first_slice, second_slice, byte_index + 1),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+public machine starts_with(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool
+    reaches none
+{
+    transition prefix.length <= haystack.length {
+        true -> bytes_equal(@haystack[0..prefix.length], prefix),
+        false -> false
+    }
+}
+
+public machine ends_with(
+    haystack: @[u8],
+    suffix: @[u8]
+) -> bool
+    reaches none
+{
+    transition suffix.length <= haystack.length {
+        true -> bytes_equal(@haystack[haystack.length - suffix.length..haystack.length], suffix),
+        false -> false
+    }
+}
+
+public machine matches_at(
+    haystack: @[u8],
+    offset: u64,
+    needle: @[u8]
+) -> bool
+    requires offset <= haystack.length
+    reaches none
+{
+    transition needle.length <= haystack.length - offset {
+        true -> bytes_equal(@haystack[offset..offset + needle.length], needle),
+        false -> false
+    }
+}
+
+public machine contains_bytes(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool
+    reaches none
+{
+    transition needle.length == 0 {
+        true -> true,
+        false -> search_loop(haystack, needle, 0)
+    }
+    machine search_loop(
+        text: @[u8],
+        pattern: @[u8],
+        offset: u64
+    ) -> bool
+        requires pattern.length > 0 && offset <= text.length
+        terminates by text.length - offset
+        reaches none
+    {
+        transition offset < text.length && pattern.length <= text.length - offset {
+            true ->
+                match bytes_equal(@text[offset..offset + pattern.length], pattern) {
+                    true -> true,
+                    false -> search_loop(text, pattern, offset + 1)
+                },
+            false -> false
+        }
+    }
+}
+
+public machine is_ident_byte(
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    let is_lower: bool = byte_value >= 97 && byte_value <= 122;
+    let is_upper: bool = byte_value >= 65 && byte_value <= 90;
+    let is_digit: bool = byte_value >= 48 && byte_value <= 57;
+    is_lower || is_upper || is_digit || byte_value == 95
+}
+
+public machine is_hex_byte(
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    let is_digit: bool = byte_value >= 48 && byte_value <= 57;
+    let is_lower_hex: bool = byte_value >= 97 && byte_value <= 102;
+    let is_upper_hex: bool = byte_value >= 65 && byte_value <= 70;
+    is_digit || is_lower_hex || is_upper_hex
+}
+
+// Persistent state across chunks when scanning an Omega file for `terminates?` clauses.
+public data OmegaTerminatesScanState [copy] {
+    in_line_comment: bool;
+    in_string: bool;
+    escape_next: bool;
+    prev_was_ident: bool;
+    pending_slash: bool;
+}
+
+machine step_omega_comment(
+    current_byte: u8,
+    scan_state: @mutable OmegaTerminatesScanState
+)
+    reaches none
+{
+    match current_byte == 10 {
+        true -> {
+            scan_state.in_line_comment = false;
+            scan_state.prev_was_ident = false;
+            scan_state.pending_slash = false;
+        },
+        false -> {
+        }
+    };
+}
+
+machine step_omega_string(
+    current_byte: u8,
+    scan_state: @mutable OmegaTerminatesScanState
+)
+    reaches none
+{
+    match scan_state.escape_next {
+        true -> {
+            scan_state.escape_next = false;
+        },
+        false ->
+            match current_byte {
+                92 -> {
+                    scan_state.escape_next = true;
+                },
+                34 -> {
+                    scan_state.in_string = false;
+                    scan_state.prev_was_ident = false;
+                },
+                _ -> {
+                }
+            }
+    };
+}
+
+machine step_omega_code(
+    text: @[u8],
+    offset: u64,
+    start_count_offset: u64,
+    scan_state: @mutable OmegaTerminatesScanState
+) -> u64
+    requires offset < text.length
+    reaches none
+{
+    let current_byte: u8 = text[offset];
+    let next_is_slash: bool = match offset + 1 < text.length {
+        true -> text[offset + 1] == 47,
+        false -> false
+    };
+    let starts_comment: bool = current_byte == 47 && (next_is_slash || scan_state.pending_slash);
+    transition starts_comment {
+        true -> {
+            scan_state.in_line_comment = true;
+            scan_state.pending_slash = false;
+            scan_state.prev_was_ident = false;
+            0
+        },
+        false -> {
+            transition current_byte == 34 {
+                true -> {
+                    scan_state.in_string = true;
+                    scan_state.escape_next = false;
+                    scan_state.pending_slash = false;
+                    scan_state.prev_was_ident = false;
+                    0
+                },
+                false -> {
+                    let before_is_ident: bool = match offset > 0 {
+                        true -> is_ident_byte(text[offset - 1]),
+                        false -> scan_state.prev_was_ident
+                    };
+                    let matched: bool = offset >= start_count_offset && !before_is_ident && current_byte == 116 && matches_at(text, offset, "terminates?");
+                    scan_state.pending_slash = (current_byte == 47 && offset + 1 == text.length);
+                    scan_state.prev_was_ident = is_ident_byte(current_byte);
+                    match matched {
+                        true -> 1,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Count `terminates?` occurrences in `chunk`, skipping `//` comments and string literals.
+public machine count_terminates_question_chunk(
+    chunk: @[u8],
+    overlap_prefix_len: u64,
+    state: @mutable OmegaTerminatesScanState
+) -> u64
+    requires overlap_prefix_len <= chunk.length
+    reaches none
+{
+    scan_bytes(chunk, overlap_prefix_len, 0, state, 0)
+    machine scan_bytes(
+        text: @[u8],
+        start_count_offset: u64,
+        offset: u64,
+        scan_state: @mutable OmegaTerminatesScanState,
+        total_found: u64
+    ) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+        reaches none
+    {
+        transition offset < text.length {
+            true -> {
+                let current_byte: u8 = text[offset];
+                let delta: u64 = match scan_state.in_line_comment {
+                    true -> {
+                        step_omega_comment(current_byte, scan_state);
+                        0
+                    },
+                    false ->
+                        match scan_state.in_string {
+                            true -> {
+                                step_omega_string(current_byte, scan_state);
+                                0
+                            },
+                            false -> step_omega_code(text, offset, start_count_offset, scan_state)
+                        }
+                };
+                scan_bytes(text, start_count_offset, offset + 1, scan_state, total_found +% delta)
+            },
+            false -> total_found
+        }
+    }
+}
+
+// Classify Rust paths that belong exclusively to test/bench/example suites.
+public machine is_rust_test_path(
+    path: @[u8]
+) -> bool
+    reaches none
+{
+    contains_bytes(path, "/tests/") || contains_bytes(path, "/benches/") || contains_bytes(path, "/examples/") || ends_with(path, "_test.rs")
+        || ends_with(path, "_tests.rs") || ends_with(path, "/tests.rs") || ends_with(path, "/test.rs")
+}
+
+// Classify Omega paths that belong to test files (`*_test.omg` or `*_tests.omg`).
+public machine is_omega_test_path(
+    path: @[u8]
+) -> bool
+    reaches none
+{
+    ends_with(path, "_test.omg") || ends_with(path, "_tests.omg") || contains_bytes(path, "/tests/")
+}
+
+// Line-oriented scanner state for Rust production map/set occurrences.
+public data RustMapScanState [copy] {
+    block_comment_depth: u64;
+    pending_cfg_test: bool;
+    in_cfg_test_block: bool;
+    cfg_test_brace_depth: u64;
+}
+
+data RustStepOutcome [copy] {
+    advance: u64;
+    found: u64;
+    stop_line: bool;
+    in_string: bool;
+    escape_next: bool;
+}
+
+machine is_rust_map_ident_at(
+    line: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= line.length
+    reaches none
+{
+    let before_ok: bool = match offset == 0 {
+        true -> true,
+        false -> !is_ident_byte(line[offset - 1])
+    };
+    transition before_ok {
+        true -> check_names(line, offset),
+        false -> 0
+    }
+    machine check_names(
+        text: @[u8],
+        start: u64
+    ) -> u64
+        requires start <= text.length
+        reaches none
+    {
+        let matched_len: u64 = match matches_at(text, start, "BTreeMap") || matches_at(text, start, "BTreeSet") {
+            true -> 8,
+            false ->
+                match matches_at(text, start, "HashMap") || matches_at(text, start, "HashSet") {
+                    true -> 7,
+                    false -> 0
+                }
+        };
+        transition matched_len > 0 && matched_len <= text.length - start {
+            true -> {
+                let after_offset: u64 = start + matched_len;
+                let after_ok: bool = match after_offset < text.length {
+                    true -> !is_ident_byte(text[after_offset]),
+                    false -> true
+                };
+                match after_ok {
+                    true -> matched_len,
+                    false -> 0
+                }
+            },
+            false -> 0
+        }
+    }
+}
+
+machine step_rust_block_comment(
+    text: @[u8],
+    offset: u64,
+    scan_state: @mutable RustMapScanState
+) -> RustStepOutcome
+    requires offset < text.length
+    reaches none
+{
+    let current_byte: u8 = text[offset];
+    let has_next: bool = offset + 1 < text.length;
+    let next_byte: u8 = match has_next {
+        true -> text[offset + 1],
+        false -> 0
+    };
+    match current_byte == 47 && has_next && next_byte == 42 {
+        true -> {
+            scan_state.block_comment_depth = scan_state.block_comment_depth +% 1;
+            RustStepOutcome {
+                advance: 2,
+                found: 0,
+                stop_line: false,
+                in_string: false,
+                escape_next: false
+            }
+        },
+        false ->
+            match current_byte == 42 && has_next && next_byte == 47 && scan_state.block_comment_depth > 0 {
+                true -> {
+                    scan_state.block_comment_depth = scan_state.block_comment_depth - 1;
+                    RustStepOutcome {
+                        advance: 2,
+                        found: 0,
+                        stop_line: false,
+                        in_string: false,
+                        escape_next: false
+                    }
+                },
+                false -> RustStepOutcome {
+                        advance: 1,
+                        found: 0,
+                        stop_line: false,
+                        in_string: false,
+                        escape_next: false
+                    }
+            }
+    }
+}
+
+machine step_rust_string(
+    current_byte: u8,
+    escape_next: bool
+) -> RustStepOutcome
+    reaches none
+{
+    match escape_next {
+        true -> RustStepOutcome {
+                advance: 1,
+                found: 0,
+                stop_line: false,
+                in_string: true,
+                escape_next: false
+            },
+        false ->
+            match current_byte {
+                92 -> RustStepOutcome {
+                        advance: 1,
+                        found: 0,
+                        stop_line: false,
+                        in_string: true,
+                        escape_next: true
+                    },
+                34 -> RustStepOutcome {
+                        advance: 1,
+                        found: 0,
+                        stop_line: false,
+                        in_string: false,
+                        escape_next: false
+                    },
+                _ -> RustStepOutcome {
+                        advance: 1,
+                        found: 0,
+                        stop_line: false,
+                        in_string: true,
+                        escape_next: false
+                    }
+            }
+    }
+}
+
+machine update_cfg_test_braces(
+    current_byte: u8,
+    scan_state: @mutable RustMapScanState
+)
+    reaches none
+{
+    match current_byte {
+        123 -> {
+            match scan_state.pending_cfg_test {
+                true -> {
+                    scan_state.pending_cfg_test = false;
+                    scan_state.in_cfg_test_block = true;
+                    scan_state.cfg_test_brace_depth = 1;
+                },
+                false ->
+                    match scan_state.in_cfg_test_block {
+                        true -> {
+                            scan_state.cfg_test_brace_depth = scan_state.cfg_test_brace_depth +% 1;
+                        },
+                        false -> {
+                        }
+                    }
+            };
+        },
+        125 -> {
+            match scan_state.in_cfg_test_block && scan_state.cfg_test_brace_depth > 0 {
+                true -> {
+                    scan_state.cfg_test_brace_depth = scan_state.cfg_test_brace_depth - 1;
+                    match scan_state.cfg_test_brace_depth == 0 {
+                        true -> {
+                            scan_state.in_cfg_test_block = false;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+        },
+        59 -> {
+            match scan_state.pending_cfg_test {
+                true -> {
+                    scan_state.pending_cfg_test = false;
+                },
+                false -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+}
+
+machine step_rust_code(
+    text: @[u8],
+    offset: u64,
+    scan_state: @mutable RustMapScanState
+) -> RustStepOutcome
+    requires offset < text.length
+    reaches none
+{
+    let current_byte: u8 = text[offset];
+    let has_next: bool = offset + 1 < text.length;
+    let next_byte: u8 = match has_next {
+        true -> text[offset + 1],
+        false -> 0
+    };
+    match current_byte == 47 && has_next && next_byte == 47 {
+        true -> RustStepOutcome {
+                advance: 1,
+                found: 0,
+                stop_line: true,
+                in_string: false,
+                escape_next: false
+            },
+        false ->
+            match current_byte == 47 && has_next && next_byte == 42 {
+                true -> {
+                    scan_state.block_comment_depth = scan_state.block_comment_depth +% 1;
+                    RustStepOutcome {
+                        advance: 2,
+                        found: 0,
+                        stop_line: false,
+                        in_string: false,
+                        escape_next: false
+                    }
+                },
+                false ->
+                    match current_byte == 34 {
+                        true -> RustStepOutcome {
+                                advance: 1,
+                                found: 0,
+                                stop_line: false,
+                                in_string: true,
+                                escape_next: false
+                            },
+                        false -> {
+                            match current_byte == 35 && matches_at(text, offset, "#[cfg(test)]") {
+                                true -> {
+                                    scan_state.pending_cfg_test = true;
+                                },
+                                false -> {
+                                }
+                            };
+                            update_cfg_test_braces(current_byte, scan_state);
+                            let skip_code: bool = scan_state.in_cfg_test_block || scan_state.pending_cfg_test;
+                            let map_len: u64 = match skip_code {
+                                true -> 0,
+                                false -> is_rust_map_ident_at(text, offset)
+                            };
+                            match map_len > 0 {
+                                true -> RustStepOutcome {
+                                        advance: map_len,
+                                        found: 1,
+                                        stop_line: false,
+                                        in_string: false,
+                                        escape_next: false
+                                    },
+                                false -> RustStepOutcome {
+                                        advance: 1,
+                                        found: 0,
+                                        stop_line: false,
+                                        in_string: false,
+                                        escape_next: false
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Scan one line of a Rust source file for production BTreeMap/BTreeSet/HashMap/HashSet uses.
+public machine scan_rust_prod_maps_line(
+    line: @[u8],
+    state: @mutable RustMapScanState
+) -> u64
+    reaches none
+{
+    scan_loop(line, 0, line.length, state, false, false, 0)
+    machine scan_loop(
+        text: @[u8],
+        offset: u64,
+        fuel: u64,
+        scan_state: @mutable RustMapScanState,
+        in_string: bool,
+        escape_next: bool,
+        total_found: u64
+    ) -> u64
+        requires offset <= text.length
+        terminates by fuel
+        reaches none
+    {
+        transition offset < text.length && fuel > 0 {
+            true -> {
+                let outcome: RustStepOutcome = match scan_state.block_comment_depth > 0 {
+                    true -> step_rust_block_comment(text, offset, scan_state),
+                    false ->
+                        match in_string {
+                            true -> step_rust_string(text[offset], escape_next),
+                            false -> step_rust_code(text, offset, scan_state)
+                        }
+                };
+                let updated_total: u64 = total_found +% outcome.found;
+                let step_len: u64 = match outcome.advance > 0 && outcome.advance <= text.length - offset {
+                    true -> outcome.advance,
+                    false -> 1
+                };
+                transition !outcome.stop_line && step_len <= text.length - offset {
+                    true -> scan_loop(text, offset + step_len, fuel - 1, scan_state, outcome.in_string, outcome.escape_next, updated_total),
+                    false -> updated_total
+                }
+            },
+            false -> total_found
+        }
+    }
+}
+
+machine find_newline_index(
+    text: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= text.length
+    ensures result >= offset && result <= text.length
+    terminates by text.length - offset
+    reaches none
+{
+    transition offset < text.length {
+        true ->
+            match text[offset] == 10 {
+                true -> offset,
+                false -> find_newline_index(text, offset + 1)
+            },
+        false -> offset
+    }
+}
+
+machine trim_trailing_cr(
+    line: @[u8]
+) -> u64
+    ensures result <= line.length
+    reaches none
+{
+    transition line.length > 0 && line[line.length - 1] == 13 {
+        true -> (line.length - 1),
+        false -> line.length
+    }
+}
+
+machine copy_slice_bytes(
+    source: @[u8],
+    destination: @mutable [u8]
+) -> u64
+    reaches none
+{
+    transition source.length <= destination.length {
+        true -> {
+            copy_step(source, destination, 0);
+            source.length
+        },
+        false -> 0
+    }
+    machine copy_step(
+        input_bytes: @[u8],
+        output_bytes: @mutable [u8],
+        byte_index: u64
+    )
+        requires input_bytes.length <= output_bytes.length && byte_index <= input_bytes.length
+        terminates by input_bytes.length - byte_index
+        reaches none
+    {
+        transition byte_index < input_bytes.length {
+            true -> {
+                output_bytes[byte_index] = input_bytes[byte_index];
+                copy_step(input_bytes, output_bytes, byte_index + 1)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+// Parse `published native output to <path>` from compiler stdout.
+public machine extract_published_native_path(
+    stdout: @[u8],
+    destination: @mutable [u8]
+) -> u64
+    reaches none
+{
+    scan_lines(stdout, 0, stdout.length, destination)
+    machine scan_lines(
+        text: @[u8],
+        line_start: u64,
+        fuel: u64,
+        out_path: @mutable [u8]
+    ) -> u64
+        requires line_start <= text.length
+        terminates by fuel
+        reaches none
+    {
+        transition line_start < text.length && fuel > 0 {
+            true -> {
+                let line_end: u64 = find_newline_index(text, line_start);
+                let raw_line: @[u8] = @text[line_start..line_end];
+                let clean_len: u64 = trim_trailing_cr(raw_line);
+                let clean_line: @[u8] = @raw_line[0..clean_len];
+                let prefix_len: u64 = 27; // "published native output to "
+                transition starts_with(clean_line, "published native output to ") && clean_line.length > prefix_len {
+                    true -> copy_slice_bytes(@clean_line[prefix_len..clean_line.length], out_path),
+                    false -> {
+                        transition line_end < text.length {
+                            true -> scan_lines(text, line_end + 1, fuel - 1, out_path),
+                            false -> 0
+                        }
+                    }
+                }
+            },
+            false -> 0
+        }
+    }
+}
+
+machine all_hex_digits(
+    hex_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= hex_bytes.length
+    terminates by hex_bytes.length - byte_index
+    reaches none
+{
+    transition byte_index < hex_bytes.length {
+        true ->
+            match is_hex_byte(hex_bytes[byte_index]) {
+                true -> all_hex_digits(hex_bytes, byte_index + 1),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine line_has_valid_fingerprint(
+    line: @[u8]
+) -> bool
+    reaches none
+{
+    let prefix_len: u64 = 24; // "psi program_fingerprint="
+    transition starts_with(line, "psi program_fingerprint=") && line.length == prefix_len + 64 {
+        true -> all_hex_digits(@line[prefix_len..prefix_len + 64], 0),
+        false -> false
+    }
+}
+
+// Validate that `psi inspect` stdout contains a line `psi program_fingerprint=<64-hex>`.
+public machine has_valid_psi_fingerprint(
+    stdout: @[u8]
+) -> bool
+    reaches none
+{
+    scan_lines(stdout, 0, stdout.length)
+    machine scan_lines(
+        text: @[u8],
+        line_start: u64,
+        fuel: u64
+    ) -> bool
+        requires line_start <= text.length
+        terminates by fuel
+        reaches none
+    {
+        transition line_start < text.length && fuel > 0 {
+            true -> {
+                let line_end: u64 = find_newline_index(text, line_start);
+                let raw_line: @[u8] = @text[line_start..line_end];
+                let clean_len: u64 = trim_trailing_cr(raw_line);
+                let clean_line: @[u8] = @raw_line[0..clean_len];
+                transition line_has_valid_fingerprint(clean_line) {
+                    true -> true,
+                    false -> {
+                        transition line_end < text.length {
+                            true -> scan_lines(text, line_end + 1, fuel - 1),
+                            false -> false
+                        }
+                    }
+                }
+            },
+            false -> false
+        }
+    }
+}

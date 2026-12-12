@@ -1,0 +1,640 @@
+// Native ConsoleProcessService wrapper with explicit Linux child environments,
+// TimeHost-bounded timeouts, linear handle cleanup, and pipe-deadlock-safe modes.
+
+use runner/filesystem.omg as runner_fs;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console_process.omg as cp;
+use {system}/time_host.omg;
+
+public const CAPTURE_CAP: u64 = 65536;
+public const TAIL_CAP: u64 = 4096;
+
+public data ProcessCapture {
+    spawn_ok: bool;
+    timed_out: bool;
+    exited: bool;
+    exit_code: u32;
+    stdout: [u8; 65536];
+    stdout_len: u64;
+    stdout_total_bytes: u64;
+    stdout_fnv64: u64;
+    stdout_tail: [u8; 4096];
+    stdout_tail_len: u64;
+    stderr: [u8; 65536];
+    stderr_len: u64;
+}
+
+public data RunnerConfig {
+    repo_root: |runner_fs|::PathBuffer;
+    rust_omega: |runner_fs|::PathBuffer;
+    source_omega: |runner_fs|::PathBuffer;
+    work_dir: |runner_fs|::PathBuffer;
+    mbx_bin: |runner_fs|::PathBuffer;
+    wasmtime_bin: |runner_fs|::PathBuffer;
+    filter: |runner_fs|::PathBuffer;
+    env_library_root: |runner_fs|::PathBuffer;
+    env_path: |runner_fs|::PathBuffer;
+    env_home: |runner_fs|::PathBuffer;
+    env_rayon: |runner_fs|::PathBuffer;
+    selected_tier: u8;
+    require_source_omega: bool;
+    enable_stage2_build: bool;
+}
+
+public data RunnerScratch {
+    first_capture: ProcessCapture;
+    second_capture: ProcessCapture;
+    third_capture: ProcessCapture;
+    file_buffer: |runner_fs|::FileBuffer;
+    detail_buffer: |runner_fs|::PathBuffer;
+}
+
+public machine stdout_slice<'a>(
+    capture: @'a ProcessCapture
+) -> @'a[u8]
+    reaches none
+{
+    @capture.stdout[0..|runner_fs|::clamp_u64(capture.stdout_len, CAPTURE_CAP)]
+}
+
+public machine stdout_tail_slice<'a>(
+    capture: @'a ProcessCapture
+) -> @'a[u8]
+    reaches none
+{
+    @capture.stdout_tail[0..|runner_fs|::clamp_u64(capture.stdout_tail_len, TAIL_CAP)]
+}
+
+public machine stream_outputs_equal(
+    first: @ProcessCapture,
+    second: @ProcessCapture
+) -> bool
+    reaches none
+{
+    first.stdout_total_bytes == second.stdout_total_bytes && first.stdout_fnv64 == second.stdout_fnv64 && first.stdout_len == second.stdout_len
+}
+
+public machine stderr_slice<'a>(
+    capture: @'a ProcessCapture
+) -> @'a[u8]
+    reaches none
+{
+    @capture.stderr[0..|runner_fs|::clamp_u64(capture.stderr_len, CAPTURE_CAP)]
+}
+
+public machine has_source_omega(
+    config: @RunnerConfig
+) -> bool
+    reaches none
+{
+    config.source_omega.length > 0
+}
+
+machine elapsed_ms(
+    start_ticks: u64,
+    ticks_per_second: u64
+) -> u64
+    reaches |time_host|::TimeHost
+{
+    let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+    let delta_ticks: u64 = match now_ticks >= start_ticks {
+        true -> now_ticks - start_ticks,
+        false -> 0
+    };
+    transition ticks_per_second > 0 {
+        true -> (delta_ticks / ticks_per_second) *% 1000 +% (((delta_ticks % ticks_per_second) *% 1000) / ticks_per_second),
+        false -> 0
+    }
+}
+
+machine read_pipe_into(
+    pipe: @|cp|::PipeReader,
+    destination: @mutable [u8]
+) -> u64
+    blocks?
+    reaches none
+    terminates?
+{
+    blocks? read_loop(pipe, destination, 0)
+    machine read_loop(
+        reader: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires written <= buffer.length
+        blocks?
+        reaches none
+        terminates?
+    {
+        transition written < buffer.length {
+            true -> blocks? read_step(reader, buffer, written),
+            false -> written
+        }
+    }
+    machine read_step(
+        reader: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires written < buffer.length
+        blocks?
+        reaches none
+        terminates?
+    {
+        let capacity: u64 = buffer.length;
+        let outcome: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(reader, @mutable buffer[written..capacity], capacity - written);
+        transition outcome {
+            |cp|::PipeTransferOutcome::Ok { count } -> {
+                transition count > 0 && count <= capacity - written {
+                    true -> blocks? read_loop(reader, buffer, written + count),
+                    false -> written
+                }
+            },
+            |cp|::PipeTransferOutcome::Error { .. } -> written
+        }
+    }
+}
+
+machine poll_until_exit_or_timeout(
+    process: |cp|::ChildProcess,
+    start_ticks: u64,
+    ticks_per_second: u64,
+    timeout_ms: u64,
+    output: @mutable ProcessCapture
+)
+    blocks?
+    reaches |time_host|::TimeHost
+    terminates?
+{
+    let poll_result: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(process);
+    transition poll_result {
+        |cp|::WaitPollOutcome::Running { child } -> {
+            let spent_ms: u64 = elapsed_ms(start_ticks, ticks_per_second);
+            transition spent_ms >= timeout_ms {
+                true -> {
+                    output.timed_out = true;
+                    _ = blocks? |cp|::ConsoleProcessService::terminate(child);
+                },
+                false -> {
+                    blocks? |time_host|::TimeHost::sleep(10);
+                    blocks? poll_until_exit_or_timeout(child, start_ticks, ticks_per_second, timeout_ms, output)
+                }
+            }
+        },
+        |cp|::WaitPollOutcome::Exited { status } ->
+            match status {
+                |cp|::ExitStatus::Exited { code } -> {
+                    output.exited = true;
+                    output.exit_code = code;
+                },
+                |cp|::ExitStatus::Signaled { signal } -> {
+                    output.exited = true;
+                    output.exit_code = 128 +% signal;
+                },
+                |cp|::ExitStatus::Unknown -> {
+                }
+            },
+        |cp|::WaitPollOutcome::Error { .. } -> {
+        }
+    }
+}
+
+// Execute a command with piped stdout and stderr, bounded by `timeout_ms`.
+// Suitable for commands whose stdout and stderr each stay under the 64 KiB kernel pipe buffer.
+public machine run_captured(
+    config: @RunnerConfig,
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    timeout_ms: u64,
+    output: @mutable ProcessCapture
+)
+    blocks?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    terminates?
+{
+    blocks? run_captured_with_env(
+        executable,
+        arguments,
+        working_directory,
+        |runner_fs|::path_slice(@config.env_library_root),
+        |runner_fs|::path_slice(@config.env_path),
+        |runner_fs|::path_slice(@config.env_home),
+        |runner_fs|::path_slice(@config.env_rayon),
+        timeout_ms,
+        output
+    );
+
+    machine run_captured_with_env<'a>(
+        exec_path: @[u8],
+        args: @[@[u8]],
+        cwd: @[u8],
+        env_lib: @'a[u8],
+        env_path: @'a[u8],
+        env_home: @'a[u8],
+        env_rayon: @'a[u8],
+        deadline_ms: u64,
+        capture: @mutable ProcessCapture
+    )
+        blocks?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        terminates?
+    {
+        capture.spawn_ok = false;
+        capture.timed_out = false;
+        capture.exited = false;
+        capture.exit_code = 0;
+        capture.stdout_len = 0;
+        capture.stderr_len = 0;
+
+        let env_entries: [@'a[u8]; 4] = [env_lib, env_path, env_home, env_rayon];
+        let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+            stdin: |cp|::StreamMode::Null,
+            stdout: |cp|::StreamMode::Pipe,
+            stderr: |cp|::StreamMode::Pipe
+        };
+        let spawned: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn(exec_path, args, cwd, @env_entries[..], stdio);
+        transition spawned {
+            |cp|::SpawnOutcome::Ok { child } -> {
+                blocks? finish_piped(child, deadline_ms, capture);
+            },
+            |cp|::SpawnOutcome::Error { .. } -> {
+            }
+        }
+    }
+
+    machine finish_piped(
+        child: |cp|::SpawnedChild,
+        deadline_ms: u64,
+        capture: @mutable ProcessCapture
+    )
+        blocks?
+        reaches |time_host|::TimeHost
+        terminates?
+    {
+        capture.spawn_ok = true;
+        _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+        let started_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let ticks_per_sec: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+        blocks? poll_until_exit_or_timeout(child.process, started_ticks, ticks_per_sec, deadline_ms, capture);
+        match capture.timed_out {
+            false -> {
+                capture.stdout_len = |runner_fs|::clamp_u64(blocks? read_pipe_into(@child.stdout, @mutable capture.stdout[..]), CAPTURE_CAP);
+                capture.stderr_len = |runner_fs|::clamp_u64(blocks? read_pipe_into(@child.stderr, @mutable capture.stderr[..]), CAPTURE_CAP);
+            },
+            true -> {
+            }
+        };
+        _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+    }
+}
+
+// Execute a command streaming stdout directly (stderr -> Null) so arbitrarily large stdout
+// (e.g. `psi inspect` on large workloads) never fills a 64 KiB pipe buffer.
+public machine run_stream_stdout(
+    config: @RunnerConfig,
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    output: @mutable ProcessCapture
+)
+    blocks?
+    reaches |launch_auth|::ProgramLaunch
+    terminates?
+{
+    blocks? run_stream_with_env(
+        executable,
+        arguments,
+        working_directory,
+        |runner_fs|::path_slice(@config.env_library_root),
+        |runner_fs|::path_slice(@config.env_path),
+        |runner_fs|::path_slice(@config.env_home),
+        |runner_fs|::path_slice(@config.env_rayon),
+        output
+    );
+
+    machine run_stream_with_env<'a>(
+        exec_path: @[u8],
+        args: @[@[u8]],
+        cwd: @[u8],
+        env_lib: @'a[u8],
+        env_path: @'a[u8],
+        env_home: @'a[u8],
+        env_rayon: @'a[u8],
+        capture: @mutable ProcessCapture
+    )
+        blocks?
+        reaches |launch_auth|::ProgramLaunch
+        terminates?
+    {
+        capture.spawn_ok = false;
+        capture.timed_out = false;
+        capture.exited = false;
+        capture.exit_code = 0;
+        capture.stdout_len = 0;
+        capture.stdout_total_bytes = 0;
+        capture.stdout_fnv64 = 14695981039346656037u64;
+        capture.stdout_tail_len = 0;
+        capture.stderr_len = 0;
+
+        let env_entries: [@'a[u8]; 4] = [env_lib, env_path, env_home, env_rayon];
+        let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+            stdin: |cp|::StreamMode::Null,
+            stdout: |cp|::StreamMode::Pipe,
+            stderr: |cp|::StreamMode::Null
+        };
+        let spawned: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn(exec_path, args, cwd, @env_entries[..], stdio);
+        transition spawned {
+            |cp|::SpawnOutcome::Ok { child } -> {
+                blocks? finish_stream(child, capture);
+            },
+            |cp|::SpawnOutcome::Error { .. } -> {
+            }
+        }
+    }
+
+    machine update_stream_digest(
+        chunk: @[u8],
+        capture: @mutable ProcessCapture
+    )
+        reaches none
+    {
+        append_head(chunk, capture, 0);
+        hash_bytes(chunk, 0, capture);
+        capture.stdout_total_bytes = capture.stdout_total_bytes +% chunk.length;
+        append_tail(chunk, capture);
+
+        machine append_head(
+            data: @[u8],
+            target: @mutable ProcessCapture,
+            byte_index: u64
+        )
+            requires byte_index <= data.length
+            terminates by data.length - byte_index
+            reaches none
+        {
+            transition byte_index < data.length {
+                true -> {
+                    let current_head: u64 = |runner_fs|::clamp_u64(target.stdout_len, CAPTURE_CAP);
+                    transition current_head < CAPTURE_CAP {
+                        true -> {
+                            target.stdout[current_head] = data [byte_index];
+                            target.stdout_len = current_head + 1;
+                            append_head(data, target, byte_index + 1)
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            }
+        }
+
+        machine hash_bytes(
+            data: @[u8],
+            byte_index: u64,
+            target: @mutable ProcessCapture
+        )
+            requires byte_index <= data.length
+            terminates by data.length - byte_index
+            reaches none
+        {
+            transition byte_index < data.length {
+                true -> {
+                    let mixed: u64 = target.stdout_fnv64 ^ (data [byte_index] as u64);
+                    target.stdout_fnv64 = mixed *% 1099511628211u64;
+                    hash_bytes(data, byte_index + 1, target)
+                },
+                false -> {
+                }
+            }
+        }
+
+        machine append_tail(
+            data: @[u8],
+            target: @mutable ProcessCapture
+        )
+            reaches none
+        {
+            transition data.length >= TAIL_CAP {
+                true -> {
+                    let start: u64 = data.length - TAIL_CAP;
+                    copy_tail_range(@data [start..data.length], target, 0);
+                    target.stdout_tail_len = TAIL_CAP;
+                },
+                false -> {
+                    let existing: u64 = |runner_fs|::clamp_u64(target.stdout_tail_len, TAIL_CAP);
+                    let space_left: u64 = TAIL_CAP - existing;
+                    transition data.length <= space_left {
+                        true -> {
+                            copy_tail_range(data, target, existing);
+                            target.stdout_tail_len = existing +% data.length;
+                        },
+                        false -> {
+                            let drop_count: u64 = data.length - space_left;
+                            transition drop_count <= existing {
+                                true -> {
+                                    let keep_count: u64 = existing - drop_count;
+                                    transition keep_count <= TAIL_CAP - data.length && drop_count <= TAIL_CAP && keep_count <= TAIL_CAP - drop_count {
+                                        true -> {
+                                            shift_tail_left(target, drop_count, keep_count, 0);
+                                            copy_tail_range(data, target, keep_count);
+                                            target.stdout_tail_len = TAIL_CAP;
+                                        },
+                                        false -> {
+                                        }
+                                    }
+                                },
+                                false -> {
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine shift_tail_left(
+            target: @mutable ProcessCapture,
+            shift_by: u64,
+            keep_count: u64,
+            write_index: u64
+        )
+            requires shift_by <= TAIL_CAP && keep_count <= TAIL_CAP - shift_by && write_index <= keep_count
+            terminates by keep_count - write_index
+            reaches none
+        {
+            transition write_index < keep_count && write_index < TAIL_CAP && shift_by <= TAIL_CAP - 1 - write_index {
+                true -> {
+                    target.stdout_tail[write_index] = target.stdout_tail[write_index + shift_by];
+                    shift_tail_left(target, shift_by, keep_count, write_index + 1)
+                },
+                false -> {
+                }
+            }
+        }
+
+        machine copy_tail_range(
+            data: @[u8],
+            target: @mutable ProcessCapture,
+            base_offset: u64
+        )
+            requires base_offset <= TAIL_CAP && data.length <= TAIL_CAP - base_offset
+            reaches none
+        {
+            copy_loop(data, target, base_offset, 0)
+            machine copy_loop(
+                source: @[u8],
+                destination: @mutable ProcessCapture,
+                base: u64,
+                byte_index: u64
+            )
+                requires base <= TAIL_CAP && source.length <= TAIL_CAP - base && byte_index <= source.length
+                terminates by source.length - byte_index
+                reaches none
+            {
+                transition byte_index < source.length {
+                    true -> {
+                        destination.stdout_tail[base + byte_index] = source[byte_index];
+                        copy_loop(source, destination, base, byte_index + 1)
+                    },
+                    false -> {
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_stream(
+        child: |cp|::SpawnedChild,
+        capture: @mutable ProcessCapture
+    )
+        blocks?
+        reaches none
+        terminates?
+    {
+        capture.spawn_ok = true;
+        _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+        blocks? stream_chunks(@child.stdout, capture);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+        let waited: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
+        match waited {
+            |cp|::WaitOutcome::Ok { status } ->
+                match status {
+                    |cp|::ExitStatus::Exited { code } -> {
+                        capture.exited = true;
+                        capture.exit_code = code;
+                    },
+                    |cp|::ExitStatus::Signaled { signal } -> {
+                        capture.exited = true;
+                        capture.exit_code = 128 +% signal;
+                    },
+                    |cp|::ExitStatus::Unknown -> {
+                    }
+                },
+            |cp|::WaitOutcome::Error { .. } -> {
+            }
+        };
+    }
+
+    machine stream_chunks(
+        reader: @|cp|::PipeReader,
+        capture: @mutable ProcessCapture
+    )
+        blocks?
+        reaches none
+        terminates?
+    {
+        mutable chunk_buf: [u8; 4096];
+        let outcome: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(reader, @mutable chunk_buf[..], 4096);
+        transition outcome {
+            |cp|::PipeTransferOutcome::Ok { count } -> {
+                transition count > 0 {
+                    true -> {
+                        let accepted: u64 = |runner_fs|::clamp_u64(count, 4096);
+                        update_stream_digest(@chunk_buf[0..accepted], capture);
+                        blocks? stream_chunks(reader, capture)
+                    },
+                    false -> {
+                    }
+                }
+            },
+            |cp|::PipeTransferOutcome::Error { .. } -> {
+            }
+        }
+    }
+}
+
+// Execute a potentially verbose command (`mbx xtask`, Stage 1/2 builds) with both stdout and
+// stderr routed to Null so it can never deadlock on pipe capacity, while enforcing `timeout_ms`.
+public machine run_status_bounded(
+    config: @RunnerConfig,
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    timeout_ms: u64,
+    output: @mutable ProcessCapture
+)
+    blocks?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    terminates?
+{
+    blocks? run_null_with_env(
+        executable,
+        arguments,
+        working_directory,
+        |runner_fs|::path_slice(@config.env_library_root),
+        |runner_fs|::path_slice(@config.env_path),
+        |runner_fs|::path_slice(@config.env_home),
+        |runner_fs|::path_slice(@config.env_rayon),
+        timeout_ms,
+        output
+    );
+
+    machine run_null_with_env<'a>(
+        exec_path: @[u8],
+        args: @[@[u8]],
+        cwd: @[u8],
+        env_lib: @'a[u8],
+        env_path: @'a[u8],
+        env_home: @'a[u8],
+        env_rayon: @'a[u8],
+        deadline_ms: u64,
+        capture: @mutable ProcessCapture
+    )
+        blocks?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        terminates?
+    {
+        capture.spawn_ok = false;
+        capture.timed_out = false;
+        capture.exited = false;
+        capture.exit_code = 0;
+        capture.stdout_len = 0;
+        capture.stderr_len = 0;
+
+        let env_entries: [@'a[u8]; 4] = [env_lib, env_path, env_home, env_rayon];
+        let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+            stdin: |cp|::StreamMode::Null,
+            stdout: |cp|::StreamMode::Null,
+            stderr: |cp|::StreamMode::Null
+        };
+        let spawned: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn(exec_path, args, cwd, @env_entries[..], stdio);
+        transition spawned {
+            |cp|::SpawnOutcome::Ok { child } -> {
+                capture.spawn_ok = true;
+                _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+                _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+                _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+                let started_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                let ticks_per_sec: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+                blocks? poll_until_exit_or_timeout(child.process, started_ticks, ticks_per_sec, deadline_ms, capture);
+            },
+            |cp|::SpawnOutcome::Error { .. } -> {
+            }
+        }
+    }
+}

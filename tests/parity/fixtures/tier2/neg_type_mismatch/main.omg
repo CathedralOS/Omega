@@ -1,0 +1,5 @@
+// Intentional Stage 03 type mismatch negative fixture.
+public machine mismatched_return(
+) -> u64 {
+    true
+}

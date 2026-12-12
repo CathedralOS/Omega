@@ -1,0 +1,1224 @@
+// Single machine containing 150 sequential conditional branches (~450 basic blocks),
+// exceeding the 256-block fixed-array CFG relooper cap.
+machine evaluate_many_blocks(
+    seed: u64
+) -> u64
+    reaches none
+{
+    mutable total: u64 = seed;
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    match (total & 1) == 0 {
+        true -> {
+            total = total +% 1;
+        },
+        false -> {
+            total = total +% 2;
+        }
+    };
+    total
+}
+
+public machine entry_start()
+    crashes? Trap
+{
+    // Starting at 0 (even): first step adds 1 -> 1 (odd), then 149 steps add 2 each -> 1 + 298 = 299.
+    let computed: u64 = evaluate_many_blocks(0);
+    match computed == 299 {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}

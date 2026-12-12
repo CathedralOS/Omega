@@ -1,0 +1,762 @@
+// Tier 1 (Feature Coverage): 34 opaque-box E2E tests spanning T1A-T1E.
+// T1A: 5 differential execution / source parse+format tests
+// T1B: 7 registered package `--compare-tests` suites
+// T1C: 5 PSIART v4 emission & `psi inspect` tests
+// T1D: 11 target binary container header tests (6 hosted + 5 Wasm)
+// T1E: 6 repository parity & mechanical invariant checks
+
+use runner/filesystem.omg as runner_fs;
+use runner/helpers.omg as runner_helpers;
+use runner/invariants.omg as runner_inv;
+use runner/process.omg as runner_proc;
+use runner/report.omg as runner_report;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega_parity_validators}/binary_headers.omg as headers;
+use {omega_parity_validators}/text_scan.omg as scan;
+use {system}/time_host.omg;
+
+public machine run_tier1(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    // --- T1A: Execution & Source Tooling Differential (5 tests) ---
+    blocks? |runner_helpers|::verify_native_and_psi_agreement(
+        config,
+        scratch,
+        summary,
+        "t1_diff_hello_stdout",
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        "hello from omega parity\n",
+        true,
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_native_and_psi_agreement(
+        config,
+        scratch,
+        summary,
+        "t1_diff_arithmetic_loops",
+        "tests/parity/fixtures/tier1/arithmetic_loops/build.omg",
+        "arithmetic_loops",
+        "arith=5050,fib=6765,bits=42\n",
+        true,
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_native_and_psi_agreement(
+        config,
+        scratch,
+        summary,
+        "t1_diff_records_slices",
+        "tests/parity/fixtures/tier1/records_slices/build.omg",
+        "records_slices",
+        "records=360\n",
+        true,
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_native_and_psi_agreement(
+        config,
+        scratch,
+        summary,
+        "t1_diff_sum_types_match",
+        "tests/parity/fixtures/tier1/sum_types_match/build.omg",
+        "sum_types_match",
+        "sum=137\n",
+        true,
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? run_t1_source_parse_format(config, scratch, summary);
+
+    // --- T1B: Registered Package `--compare-tests` (7 tests) ---
+    blocks? |runner_helpers|::verify_compare_tests_package(
+        config,
+        scratch,
+        summary,
+        "t1_compare_fixture_pkg",
+        "tests/parity/fixtures/tier1/compare_pkg/build.omg",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_compare_tests_package(
+        config,
+        scratch,
+        summary,
+        "t1_compare_s2p_literals",
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-bytes-to-token-stream/literals/build.omg",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_compare_tests_package(
+        config,
+        scratch,
+        summary,
+        "t1_compare_psi_codec",
+        "source/subsystems/compiler/psi/artifact/codec/build.omg",
+        |runner_helpers|::HEAVY_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_compare_tests_package(
+        config,
+        scratch,
+        summary,
+        "t1_compare_math_kernel",
+        "source/subsystems/compiler/math-kernel/build.omg",
+        |runner_helpers|::HEAVY_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_compare_tests_package(
+        config,
+        scratch,
+        summary,
+        "t1_compare_p2n_select",
+        "source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/boolean_branch_fusion/build.omg",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_compare_tests_package(
+        config,
+        scratch,
+        summary,
+        "t1_compare_compiler_build",
+        "source/subsystems/compiler/build/inputs/provider_and_native_bindings/build.omg",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_compare_tests_package(
+        config,
+        scratch,
+        summary,
+        "t1_compare_package_manager",
+        "source/subsystems/package-manager/build.omg",
+        |runner_helpers|::HEAVY_CMD_TIMEOUT_MS
+    );
+
+    // --- T1C: PSIART v4 & `psi inspect` (5 tests) ---
+    blocks? run_t1_psiart_tests(config, scratch, summary);
+
+    // --- T1D: 11-Target Binary Container Header Matrix (11 tests) ---
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_linux_x86_64",
+        "linux_x86_64",
+        |headers|::TARGET_LINUX_X86_64,
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_linux_arm64",
+        "linux_arm64",
+        |headers|::TARGET_LINUX_ARM64,
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_macos_arm64",
+        "macos_arm64",
+        |headers|::TARGET_MACOS_ARM64,
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_macos_x86_64",
+        "macos_x86_64",
+        |headers|::TARGET_MACOS_X86_64,
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_windows_x86_64",
+        "windows_x86_64",
+        |headers|::TARGET_WINDOWS_X86_64,
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_windows_arm64",
+        "windows_arm64",
+        |headers|::TARGET_WINDOWS_ARM64,
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_wasm32_wasi",
+        "wasm32_wasi",
+        |headers|::TARGET_WASM32_WASI,
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_wasm32_wasi_p2",
+        "wasm32_wasi_p2",
+        |headers|::TARGET_WASM32_WASI_P2,
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_wasm64_wasi",
+        "wasm64_wasi",
+        |headers|::TARGET_WASM64_WASI,
+        "tests/parity/fixtures/tier1/hello_stdout/build.omg",
+        "hello_stdout",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_wasm32_freestanding",
+        "wasm32_freestanding",
+        |headers|::TARGET_WASM32_FREESTANDING,
+        "tests/parity/fixtures/tier1/wasm_freestanding/build.omg",
+        "wasm_freestanding",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? |runner_helpers|::verify_target_binary_header(
+        config,
+        scratch,
+        summary,
+        "t1_target_wasm64_freestanding",
+        "wasm64_freestanding",
+        |headers|::TARGET_WASM64_FREESTANDING,
+        "tests/parity/fixtures/tier1/wasm_freestanding/build.omg",
+        "wasm_freestanding",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+
+    // --- T1E: Repository Parity & Mechanical Invariants (6 tests) ---
+    blocks? run_t1_invariants(config, scratch, summary);
+}
+
+machine run_t1_source_parse_format(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let test_id: @[u8] = "t1_diff_source_parse_format";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable rust_file: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            let dir_ok: bool = blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable rust_file, |runner_fs|::path_slice(@run_dir), "rust_sample.omg");
+
+            let unformatted_source: @[u8] = "public machine add_pair(first:u64,second:u64)->u64{first+%second}\n";
+            let wrote_rust: bool = dir_ok && blocks? |runner_fs|::write_file_bytes(|runner_fs|::path_slice(@rust_file), unformatted_source);
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            let repo_cwd: @[u8] = |runner_fs|::path_slice(@config.repo_root);
+
+            let rust_ok: bool = wrote_rust && blocks? check_parse_and_format_single(
+                config,
+                rust_bin,
+                |runner_fs|::path_slice(@rust_file),
+                repo_cwd,
+                @mutable scratch.first_capture
+            );
+            match rust_ok {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust source parse/format cycle failed");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "rust source parse, format --check, format, and re-check passed");
+                        },
+                        true -> {
+                            mutable omega_file: |runner_fs|::PathBuffer;
+                            _ = |runner_fs|::path_join(@mutable omega_file, |runner_fs|::path_slice(@run_dir), "omega_sample.omg");
+                            let wrote_omega: bool = blocks? |runner_fs|::write_file_bytes(|runner_fs|::path_slice(@omega_file), unformatted_source);
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            let omega_ok: bool = wrote_omega && blocks? check_parse_and_format_single(
+                                config,
+                                omega_bin,
+                                |runner_fs|::path_slice(@omega_file),
+                                repo_cwd,
+                                @mutable scratch.second_capture
+                            );
+                            let read_rust: bool = omega_ok && blocks? |runner_fs|::read_file_prefix(
+                                |runner_fs|::path_slice(@rust_file),
+                                @mutable scratch.file_buffer
+                            );
+                            mutable omega_content: |runner_fs|::FileBuffer;
+                            let read_omega: bool = read_rust && blocks? |runner_fs|::read_file_prefix(
+                                |runner_fs|::path_slice(@omega_file),
+                                @mutable omega_content
+                            );
+                            let files_equal: bool = read_omega && |scan|::bytes_equal(
+                                |runner_fs|::file_slice(@scratch.file_buffer),
+                                |runner_fs|::file_slice(@omega_content)
+                            );
+                            match files_equal {
+                                true -> {
+                                    |runner_report|::record_pass(summary, test_id, "rust and source-omega formatted output identical");
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega parse/format failed or differed from rust");
+                                }
+                            };
+                        }
+                    }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+
+    machine check_parse_and_format_single<'a>(
+        runner_config: @|runner_proc|::RunnerConfig,
+        compiler_bin: @[u8],
+        file_path: @'a[u8],
+        cwd: @[u8],
+        capture: @mutable |runner_proc|::ProcessCapture
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    {
+        let parse_args: [@'a[u8]; 3] = ["source", "parse", file_path];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @parse_args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        let parsed_ok: bool = capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0;
+
+        let check_before_args: [@'a[u8]; 4] = ["source", "format", "--check", file_path];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @check_before_args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        let flagged_dirty: bool = parsed_ok && capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 1;
+
+        let fmt_args: [@'a[u8]; 3] = ["source", "format", file_path];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @fmt_args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        let formatted_ok: bool = flagged_dirty && capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0;
+
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @check_before_args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        formatted_ok && capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0
+    }
+}
+
+machine run_t1_psiart_tests(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let filter_slice: @[u8] = |runner_fs|::path_slice(@config.filter);
+    let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+    let repo_cwd: @[u8] = |runner_fs|::path_slice(@config.repo_root);
+
+    // 1. t1_psiart_emit_magic_scalar
+    match |runner_report|::test_matches_filter(filter_slice, "t1_psiart_emit_magic_scalar") {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable out_psi: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), "t1_psiart_emit_magic_scalar");
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            let dir_ok: bool = blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable out_psi, |runner_fs|::path_slice(@run_dir), "scalar.psi");
+            let emitted: bool = dir_ok && blocks? |runner_helpers|::emit_psi_artifact(
+                config,
+                rust_bin,
+                |runner_fs|::path_slice(@out_psi),
+                "linux_x86_64",
+                "tests/parity/fixtures/tier1/psi_scalar/build.omg",
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let read_ok: bool = emitted && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@out_psi), @mutable scratch.file_buffer);
+            let magic_ok: bool = read_ok && |headers|::is_valid_psiart_v4(|runner_fs|::file_slice(@scratch.file_buffer));
+            match magic_ok {
+                true -> {
+                    |runner_report|::record_pass(summary, "t1_psiart_emit_magic_scalar", "emitted PSIART v4 header verified");
+                },
+                false -> {
+                    |runner_report|::record_fail(summary, "t1_psiart_emit_magic_scalar", "failed to emit valid PSIART v4 artifact");
+                }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+
+    // 2. t1_psiart_inspect_machine_export
+    match |runner_report|::test_matches_filter(filter_slice, "t1_psiart_inspect_machine_export") {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable out_psi: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), "t1_psiart_inspect_machine_export");
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            let dir_ok: bool = blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable out_psi, |runner_fs|::path_slice(@run_dir), "machine.psi");
+            let ok: bool = dir_ok && blocks? export_named_machine(
+                config,
+                rust_bin,
+                "compute_scalar",
+                |runner_fs|::path_slice(@out_psi),
+                "tests/parity/fixtures/tier1/psi_scalar/main.omg",
+                repo_cwd,
+                @mutable scratch.first_capture
+            );
+            let read_ok: bool = ok && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@out_psi), @mutable scratch.file_buffer);
+            let valid_all: bool = read_ok && |headers|::is_valid_psiart_v4(|runner_fs|::file_slice(@scratch.file_buffer)) && |scan|::has_valid_psi_fingerprint(|runner_proc|::stdout_slice(@scratch.first_capture));
+            match valid_all {
+                true -> {
+                    |runner_report|::record_pass(summary, "t1_psiart_inspect_machine_export", "psi inspect --machine exported valid PSIART v4 with fingerprint");
+                },
+                false -> {
+                    |runner_report|::record_fail(summary, "t1_psiart_inspect_machine_export", "psi inspect --machine export or PSIART v4 verification failed");
+                }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+
+    // 3. t1_psiart_inspect_rust_artifact
+    match |runner_report|::test_matches_filter(filter_slice, "t1_psiart_inspect_rust_artifact") {
+        true -> {
+            _ = blocks? |runner_helpers|::verify_psiart_emit_and_inspect(
+                config,
+                scratch,
+                summary,
+                "t1_psiart_inspect_rust_artifact",
+                "tests/parity/fixtures/tier1/psi_scalar/build.omg",
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+            );
+        },
+        false -> {
+        }
+    };
+
+    // 4. t1_psiart_reciprocal_cross_inspect (requires --source-omega)
+    match |runner_report|::test_matches_filter(filter_slice, "t1_psiart_reciprocal_cross_inspect") {
+        true -> {
+            match |runner_proc|::has_source_omega(config) {
+                false -> {
+                    |runner_report|::record_skip(summary, "t1_psiart_reciprocal_cross_inspect", "requires --source-omega");
+                },
+                true -> {
+                    _ = blocks? |runner_helpers|::verify_psiart_emit_and_inspect(
+                        config,
+                        scratch,
+                        summary,
+                        "t1_psiart_reciprocal_cross_inspect",
+                        "tests/parity/fixtures/tier1/psi_scalar/build.omg",
+                        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+                    );
+                }
+            };
+        },
+        false -> {
+        }
+    };
+
+    // 5. t1_psiart_emit_structural_app
+    match |runner_report|::test_matches_filter(filter_slice, "t1_psiart_emit_structural_app") {
+        true -> {
+            _ = blocks? |runner_helpers|::verify_psiart_emit_and_inspect(
+                config,
+                scratch,
+                summary,
+                "t1_psiart_emit_structural_app",
+                "tests/parity/fixtures/tier1/records_slices/build.omg",
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+            );
+        },
+        false -> {
+        }
+    };
+
+    machine export_named_machine<'a>(
+        runner_config: @|runner_proc|::RunnerConfig,
+        compiler_bin: @[u8],
+        machine_name: @'a[u8],
+        output_file: @'a[u8],
+        source_file: @'a[u8],
+        cwd: @[u8],
+        capture: @mutable |runner_proc|::ProcessCapture
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    {
+        let args: [@'a[u8]; 7] = [
+            "psi",
+            "inspect",
+            "--machine",
+            machine_name,
+            "--output",
+            output_file,
+            source_file
+        ];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0
+    }
+}
+
+machine run_t1_invariants(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let filter_slice: @[u8] = |runner_fs|::path_slice(@config.filter);
+    let repo_cwd: @[u8] = |runner_fs|::path_slice(@config.repo_root);
+
+    // 1. t1_inv_omega_terminates_zero
+    match |runner_report|::test_matches_filter(filter_slice, "t1_inv_omega_terminates_zero") {
+        true -> {
+            let counts: |runner_inv|::ScanCounts = blocks? |runner_inv|::count_omega_compiler_terminates(repo_cwd);
+            |runner_fs|::path_clear(@mutable scratch.detail_buffer);
+            _ = |runner_fs|::path_append(@mutable scratch.detail_buffer, "occurrences=");
+            _ = |runner_fs|::path_append_u64(@mutable scratch.detail_buffer, counts.occurrences);
+            _ = |runner_fs|::path_append(@mutable scratch.detail_buffer, " files_with_hits=");
+            _ = |runner_fs|::path_append_u64(@mutable scratch.detail_buffer, counts.files_with_hits);
+            _ = |runner_fs|::path_append(@mutable scratch.detail_buffer, " files_scanned=");
+            _ = |runner_fs|::path_append_u64(@mutable scratch.detail_buffer, counts.files_scanned);
+            let ok: bool = !counts.overflowed && counts.files_scanned > 0 && counts.occurrences == 0;
+            match ok {
+                true -> {
+                    |runner_report|::record_pass(summary, "t1_inv_omega_terminates_zero", |runner_fs|::path_slice(@scratch.detail_buffer));
+                },
+                false -> {
+                    |runner_report|::record_fail(summary, "t1_inv_omega_terminates_zero", |runner_fs|::path_slice(@scratch.detail_buffer));
+                }
+            };
+        },
+        false -> {
+        }
+    };
+
+    // 2. t1_inv_rust_prod_maps_zero
+    match |runner_report|::test_matches_filter(filter_slice, "t1_inv_rust_prod_maps_zero") {
+        true -> {
+            let counts: |runner_inv|::ScanCounts = blocks? |runner_inv|::count_rust_compiler_prod_maps(repo_cwd);
+            |runner_fs|::path_clear(@mutable scratch.detail_buffer);
+            _ = |runner_fs|::path_append(@mutable scratch.detail_buffer, "occurrences=");
+            _ = |runner_fs|::path_append_u64(@mutable scratch.detail_buffer, counts.occurrences);
+            _ = |runner_fs|::path_append(@mutable scratch.detail_buffer, " files_with_hits=");
+            _ = |runner_fs|::path_append_u64(@mutable scratch.detail_buffer, counts.files_with_hits);
+            _ = |runner_fs|::path_append(@mutable scratch.detail_buffer, " files_scanned=");
+            _ = |runner_fs|::path_append_u64(@mutable scratch.detail_buffer, counts.files_scanned);
+            let ok: bool = !counts.overflowed && counts.files_scanned > 0 && counts.occurrences == 0;
+            match ok {
+                true -> {
+                    |runner_report|::record_pass(summary, "t1_inv_rust_prod_maps_zero", |runner_fs|::path_slice(@scratch.detail_buffer));
+                },
+                false -> {
+                    |runner_report|::record_fail(summary, "t1_inv_rust_prod_maps_zero", |runner_fs|::path_slice(@scratch.detail_buffer));
+                }
+            };
+        },
+        false -> {
+        }
+    };
+
+    // 3. t1_inv_check_boundary
+    match |runner_report|::test_matches_filter(filter_slice, "t1_inv_check_boundary") {
+        true -> {
+            match config.mbx_bin.length == 0 {
+                true -> {
+                    |runner_report|::record_skip(summary, "t1_inv_check_boundary", "mbx binary not available");
+                },
+                false -> {
+                    let args: [@[u8]; 2] = ["xtask", "check-boundary"];
+                    blocks? |runner_proc|::run_status_bounded(
+                        config,
+                        |runner_fs|::path_slice(@config.mbx_bin),
+                        @args[..],
+                        repo_cwd,
+                        |runner_helpers|::HEAVY_CMD_TIMEOUT_MS,
+                        @mutable scratch.first_capture
+                    );
+                    let ok: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0;
+                    match ok {
+                        true -> {
+                            |runner_report|::record_pass(summary, "t1_inv_check_boundary", "mbx xtask check-boundary passed");
+                        },
+                        false -> {
+                            |runner_report|::record_fail(summary, "t1_inv_check_boundary", "mbx xtask check-boundary failed");
+                        }
+                    };
+                }
+            };
+        },
+        false -> {
+        }
+    };
+
+    // 4. t1_inv_check_rules_subset
+    match |runner_report|::test_matches_filter(filter_slice, "t1_inv_check_rules_subset") {
+        true -> {
+            match config.mbx_bin.length == 0 {
+                true -> {
+                    |runner_report|::record_skip(summary, "t1_inv_check_rules_subset", "mbx binary not available");
+                },
+                false -> {
+                    let args: [@[u8]; 4] = ["xtask", "check-rules", "--base", "origin/main"];
+                    blocks? |runner_proc|::run_status_bounded(
+                        config,
+                        |runner_fs|::path_slice(@config.mbx_bin),
+                        @args[..],
+                        repo_cwd,
+                        |runner_helpers|::HEAVY_CMD_TIMEOUT_MS,
+                        @mutable scratch.first_capture
+                    );
+                    let ok: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0;
+                    match ok {
+                        true -> {
+                            |runner_report|::record_pass(summary, "t1_inv_check_rules_subset", "mbx xtask check-rules --base origin/main passed");
+                        },
+                        false -> {
+                            |runner_report|::record_fail(summary, "t1_inv_check_rules_subset", "mbx xtask check-rules failed");
+                        }
+                    };
+                }
+            };
+        },
+        false -> {
+        }
+    };
+
+    // 5. t1_inv_fmt_check
+    match |runner_report|::test_matches_filter(filter_slice, "t1_inv_fmt_check") {
+        true -> {
+            match config.mbx_bin.length == 0 {
+                true -> {
+                    |runner_report|::record_skip(summary, "t1_inv_fmt_check", "mbx binary not available");
+                },
+                false -> {
+                    let args: [@[u8]; 5] = ["xtask", "fmt", "--check", "--base", "origin/main"];
+                    blocks? |runner_proc|::run_status_bounded(
+                        config,
+                        |runner_fs|::path_slice(@config.mbx_bin),
+                        @args[..],
+                        repo_cwd,
+                        |runner_helpers|::HEAVY_CMD_TIMEOUT_MS,
+                        @mutable scratch.first_capture
+                    );
+                    let ok: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0;
+                    match ok {
+                        true -> {
+                            |runner_report|::record_pass(summary, "t1_inv_fmt_check", "mbx xtask fmt --check --base origin/main passed");
+                        },
+                        false -> {
+                            |runner_report|::record_fail(summary, "t1_inv_fmt_check", "mbx xtask fmt --check failed");
+                        }
+                    };
+                }
+            };
+        },
+        false -> {
+        }
+    };
+
+    // 6. t1_inv_source_rewrite_cli
+    match |runner_report|::test_matches_filter(filter_slice, "t1_inv_source_rewrite_cli") {
+        true -> {
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            let rewrite_args: [@[u8]; 5] = [
+                "source",
+                "rewrite",
+                "redundant-terminates",
+                "--check",
+                "tests/parity/fixtures/tier1/psi_scalar/build.omg"
+            ];
+            blocks? |runner_proc|::run_captured(
+                config,
+                rust_bin,
+                @rewrite_args[..],
+                repo_cwd,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let rust_ok: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0;
+            match rust_ok {
+                false -> {
+                    |runner_report|::record_fail(summary, "t1_inv_source_rewrite_cli", "rust omega source rewrite --check failed");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, "t1_inv_source_rewrite_cli", "rust omega source rewrite --check passed");
+                        },
+                        true -> {
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            blocks? |runner_proc|::run_captured(
+                                config,
+                                omega_bin,
+                                @rewrite_args[..],
+                                repo_cwd,
+                                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                @mutable scratch.second_capture
+                            );
+                            let omega_ok: bool = scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited
+                                && scratch.second_capture.exit_code == 0;
+                            match omega_ok {
+                                true -> {
+                                    |runner_report|::record_pass(
+                                        summary,
+                                        "t1_inv_source_rewrite_cli",
+                                        "rust and source-omega source rewrite --check both passed"
+                                    );
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(
+                                        summary,
+                                        "t1_inv_source_rewrite_cli",
+                                        "source-omega source rewrite --check failed (unimplemented or mismatch)"
+                                    );
+                                }
+                            };
+                        }
+                    }
+            };
+        },
+        false -> {
+        }
+    };
+}

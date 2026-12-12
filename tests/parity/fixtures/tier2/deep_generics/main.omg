@@ -1,0 +1,84 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+public trait StepPolicy {
+    machine apply(
+        value: u64
+    ) -> u64
+        requires value <= 100000
+        ensures result <= 200000
+        reaches none;
+}
+
+public DoublePlusThree satisfies StepPolicy {
+    machine apply(
+        value: u64
+    ) -> u64
+        requires value <= 100000
+        ensures result <= 200000
+        reaches none
+    {
+        let doubled: u64 = value *% 2;
+        let combined: u64 = doubled +% 3;
+        match combined <= 200000 {
+            true -> combined,
+            false -> 200000
+        }
+    }
+}
+
+public data Layer<T [copy]> [copy] {
+    inner: T;
+    tag: u64;
+}
+
+public data PairCell<Left [copy], Right [copy]> [copy] {
+    left: Left;
+    right: Right;
+}
+
+machine wrap_layer<T [copy]>(
+    payload: T,
+    tag_value: u64
+) -> Layer<T>
+    reaches none
+{
+    Layer { inner: payload, tag: tag_value }
+}
+
+machine apply_twice<const Policy: StepPolicy>(
+    initial: u64
+) -> u64
+    requires initial <= 40000
+    ensures result <= 200000
+    reaches none
+{
+    let first: u64 = Policy::apply(initial);
+    transition first <= 100000 {
+        true -> Policy::apply(first),
+        false -> first
+    }
+}
+
+public machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let level_one: Layer<u64> = wrap_layer::<u64>(7, 1);
+    let level_two: Layer<Layer<u64>> = wrap_layer::<Layer<u64>>(level_one, 2);
+    let level_three: Layer<Layer<Layer<u64>>> = wrap_layer::<Layer<Layer<u64>>>(level_two, 3);
+    let level_four: Layer<Layer<Layer<Layer<u64>>>> = wrap_layer::<Layer<Layer<Layer<u64>>>>(level_three, 4);
+    let paired: PairCell<Layer<Layer<Layer<Layer<u64>>>>, u64> = PairCell { left: level_four, right: apply_twice::<DoublePlusThree>(10) };
+    let unwrapped_sum: u64 = paired.left.tag +% paired.left.inner.tag +% paired.left.inner.inner.tag +% paired.left.inner.inner.inner.tag +% paired.left.inner.inner.inner.inner +% paired.right;
+    // 4 + 3 + 2 + 1 + 7 + (2*(2*10+3)+3 = 49) = 66
+    match unwrapped_sum == 66 {
+        true -> {
+            |console|::Console::write_line("deep_generics=66");
+            |process_exit|::ProcessExit::exit_process(0);
+        },
+        false -> {
+            |console|::Console::write_line("deep_generics=mismatch");
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    };
+}

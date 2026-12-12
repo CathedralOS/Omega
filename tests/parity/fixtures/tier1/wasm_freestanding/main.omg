@@ -1,0 +1,33 @@
+machine accumulate_freestanding(
+    steps: u64
+) -> u64
+    requires steps <= 64
+    reaches none
+{
+    walk(steps, 0)
+    machine walk(
+        remaining: u64,
+        total: u64
+    ) -> u64
+        terminates by remaining
+        reaches none
+    {
+        transition remaining > 0 {
+            true -> walk(remaining - 1, total +% remaining),
+            false -> total
+        }
+    }
+}
+
+public machine entry_start()
+    crashes? Trap
+{
+    let total: u64 = accumulate_freestanding(10);
+    match total == 55 {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}

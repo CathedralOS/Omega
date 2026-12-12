@@ -1,0 +1,594 @@
+// Tier 2 (Boundary & Corner Cases): 14 opaque-box E2E tests.
+// T2A: 7 negative twin refusal tests (syntax, unresolved, type mismatch, borrow mut,
+//      borrow alias, proof obligation, corrupted PSIART artifact)
+// T2B: 7 boundary/scale tests (empty unit, >64 Wasm funcs, >256 Wasm CFG blocks,
+//      deep generics, >64 KiB source parse/format, CLI usage exit codes, guest crash 203)
+
+use runner/filesystem.omg as runner_fs;
+use runner/helpers.omg as runner_helpers;
+use runner/process.omg as runner_proc;
+use runner/report.omg as runner_report;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega_parity_validators}/binary_headers.omg as headers;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/time_host.omg;
+
+public machine run_tier2(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    // --- T2A: Negative Twins (7 tests) ---
+    blocks? verify_negative_check(config, scratch, summary, "t2_neg_syntax_error", "tests/parity/fixtures/tier2/neg_syntax/main.omg");
+    blocks? verify_negative_check(config, scratch, summary, "t2_neg_unresolved_name", "tests/parity/fixtures/tier2/neg_unresolved/main.omg");
+    blocks? verify_negative_check(config, scratch, summary, "t2_neg_type_mismatch", "tests/parity/fixtures/tier2/neg_type_mismatch/main.omg");
+    blocks? verify_negative_check(config, scratch, summary, "t2_neg_borrow_mut_from_shared", "tests/parity/fixtures/tier2/neg_borrow_mut/main.omg");
+    blocks? verify_negative_check(config, scratch, summary, "t2_neg_borrow_aliasing", "tests/parity/fixtures/tier2/neg_borrow_alias/main.omg");
+    blocks? verify_negative_check(config, scratch, summary, "t2_neg_proof_obligation", "tests/parity/fixtures/tier2/neg_proof_requires/main.omg");
+    blocks? run_t2_invalid_psiart(config, scratch, summary);
+
+    // --- T2B: Boundary & Corner Cases (7 tests) ---
+    blocks? |runner_helpers|::verify_native_and_psi_agreement(
+        config,
+        scratch,
+        summary,
+        "t2_bound_empty_unit_program",
+        "tests/parity/fixtures/tier2/empty_unit/build.omg",
+        "empty_unit",
+        "",
+        true,
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? run_t2_wasm_scale_test(
+        config,
+        scratch,
+        summary,
+        "t2_bound_wasm_over_64_funcs",
+        "tests/parity/fixtures/tier2/wasm_70_funcs/build.omg",
+        "wasm_70_funcs"
+    );
+    blocks? run_t2_wasm_scale_test(
+        config,
+        scratch,
+        summary,
+        "t2_bound_wasm_over_256_cfg_blocks",
+        "tests/parity/fixtures/tier2/wasm_300_blocks/build.omg",
+        "wasm_300_blocks"
+    );
+    blocks? |runner_helpers|::verify_native_and_psi_agreement(
+        config,
+        scratch,
+        summary,
+        "t2_bound_deep_generics",
+        "tests/parity/fixtures/tier2/deep_generics/build.omg",
+        "deep_generics",
+        "deep_generics=66\n",
+        true,
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? run_t2_large_source_over_64k(config, scratch, summary);
+    blocks? run_t2_usage_error_codes(config, scratch, summary);
+    blocks? run_t2_guest_crash_exit_code(config, scratch, summary);
+}
+
+machine verify_negative_check(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary,
+    test_id: @[u8],
+    source_rel_path: @[u8]
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+{
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            blocks? |runner_helpers|::run_check_command(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                source_rel_path,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let rust_rejected: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 1;
+            match rust_rejected {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust omega failed to reject invalid fixture with exit 1");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "rust omega rejected invalid fixture with exit 1");
+                        },
+                        true -> {
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            blocks? |runner_helpers|::run_check_command(
+                                config,
+                                omega_bin,
+                                "linux_x86_64",
+                                source_rel_path,
+                                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                @mutable scratch.second_capture
+                            );
+                            let omega_rejected: bool = scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited
+                                && scratch.second_capture.exit_code == 1;
+                            match omega_rejected {
+                                true -> {
+                                    |runner_report|::record_pass(summary, test_id, "rust and source-omega both rejected invalid fixture with exit 1");
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega did not reject invalid fixture with exit 1");
+                                }
+                            };
+                        }
+                    }
+            };
+        },
+        false -> {
+        }
+    };
+}
+
+machine run_t2_invalid_psiart(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let test_id: @[u8] = "t2_neg_invalid_psiart";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable bad_psi: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            let dir_ok: bool = blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable bad_psi, |runner_fs|::path_slice(@run_dir), "corrupt.psi");
+            let corrupt_payload: [u8; 16] = [80, 83, 73, 65, 82, 84, 0, 0, 4, 0, 255, 255, 255, 255, 0, 0];
+            let wrote_ok: bool = dir_ok && blocks? |runner_fs|::write_file_bytes(|runner_fs|::path_slice(@bad_psi), @corrupt_payload[..]);
+
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            let repo_cwd: @[u8] = |runner_fs|::path_slice(@config.repo_root);
+            let rust_rejected: bool = wrote_ok && blocks? inspect_expect_reject(
+                config,
+                rust_bin,
+                |runner_fs|::path_slice(@bad_psi),
+                repo_cwd,
+                @mutable scratch.first_capture
+            );
+            match rust_rejected {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust psi inspect did not reject corrupt PSIART with exit 1 + empty stdout");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "rust psi inspect rejected corrupt PSIART with exit 1 and empty stdout");
+                        },
+                        true -> {
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            let omega_rejected: bool = blocks? inspect_expect_reject(
+                                config,
+                                omega_bin,
+                                |runner_fs|::path_slice(@bad_psi),
+                                repo_cwd,
+                                @mutable scratch.second_capture
+                            );
+                            match omega_rejected {
+                                true -> {
+                                    |runner_report|::record_pass(
+                                        summary,
+                                        test_id,
+                                        "rust and source-omega both rejected corrupt PSIART with exit 1 + empty stdout"
+                                    );
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega did not reject corrupt PSIART cleanly");
+                                }
+                            };
+                        }
+                    }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+
+    machine inspect_expect_reject<'a>(
+        runner_config: @|runner_proc|::RunnerConfig,
+        compiler_bin: @[u8],
+        artifact_path: @'a[u8],
+        cwd: @[u8],
+        capture: @mutable |runner_proc|::ProcessCapture
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    {
+        let args: [@'a[u8]; 4] = ["psi", "inspect", "--artifact", artifact_path];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 1 && capture.stdout_len == 0
+    }
+}
+
+machine run_t2_wasm_scale_test(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary,
+    test_id: @[u8],
+    entry_rel_path: @[u8],
+    product_name: @[u8]
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable rust_out_dir: |runner_fs|::PathBuffer;
+            mutable rust_wasm: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable rust_out_dir, |runner_fs|::path_slice(@run_dir), "rust_wasm");
+
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            blocks? |runner_helpers|::run_psi_entry(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                entry_rel_path,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let psi_ok: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0;
+            let rust_built: bool = psi_ok && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "wasm32_freestanding",
+                |runner_fs|::path_slice(@rust_out_dir),
+                entry_rel_path,
+                product_name,
+                true,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.second_capture,
+                @mutable rust_wasm
+            );
+            let rust_read: bool = rust_built && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@rust_wasm), @mutable scratch.file_buffer);
+            let rust_wasm_valid: bool = rust_read && |headers|::is_valid_wasm_core(|runner_fs|::file_slice(@scratch.file_buffer), false);
+            match rust_wasm_valid {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust Psi run or wasm32_freestanding scale emit failed");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "rust Psi run and wasm32_freestanding scale binary valid");
+                        },
+                        true -> {
+                            mutable omega_out_dir: |runner_fs|::PathBuffer;
+                            mutable omega_wasm: |runner_fs|::PathBuffer;
+                            _ = |runner_fs|::path_join(@mutable omega_out_dir, |runner_fs|::path_slice(@run_dir), "omega_wasm");
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            let omega_built: bool = blocks? |runner_helpers|::build_target_binary(
+                                config,
+                                omega_bin,
+                                "wasm32_freestanding",
+                                |runner_fs|::path_slice(@omega_out_dir),
+                                entry_rel_path,
+                                product_name,
+                                true,
+                                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                @mutable scratch.third_capture,
+                                @mutable omega_wasm
+                            );
+                            let omega_read: bool = omega_built && blocks? |runner_fs|::read_file_prefix(
+                                |runner_fs|::path_slice(@omega_wasm),
+                                @mutable scratch.file_buffer
+                            );
+                            let omega_valid: bool = omega_read && |headers|::is_valid_wasm_core(|runner_fs|::file_slice(@scratch.file_buffer), false);
+                            match omega_valid {
+                                true -> {
+                                    |runner_report|::record_pass(summary, test_id, "rust and source-omega wasm32_freestanding scale binaries valid");
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega wasm32_freestanding scale emit failed (fixed table cap)");
+                                }
+                            };
+                        }
+                    }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+}
+
+// Dynamically write a valid >68 KiB `.omg` source file under `--work-dir` and run
+// `omega source parse` + `omega source format --check` to test beyond the 64 KiB buffer cap.
+machine run_t2_large_source_over_64k(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let test_id: @[u8] = "t2_bound_large_source_over_64k";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable big_file: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            let dir_ok: bool = blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable big_file, |runner_fs|::path_slice(@run_dir), "over_64k.omg");
+
+            let wrote_big: bool = dir_ok && blocks? write_large_omega_file(|runner_fs|::path_slice(@big_file));
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            let repo_cwd: @[u8] = |runner_fs|::path_slice(@config.repo_root);
+            let rust_ok: bool = wrote_big && blocks? check_parse_and_fmt_check(
+                config,
+                rust_bin,
+                |runner_fs|::path_slice(@big_file),
+                repo_cwd,
+                @mutable scratch.first_capture
+            );
+            match rust_ok {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust omega failed to parse/format-check >64 KiB file");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "rust omega parsed and format-checked >68 KiB source file");
+                        },
+                        true -> {
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            let omega_ok: bool = blocks? check_parse_and_fmt_check(
+                                config,
+                                omega_bin,
+                                |runner_fs|::path_slice(@big_file),
+                                repo_cwd,
+                                @mutable scratch.second_capture
+                            );
+                            match omega_ok {
+                                true -> {
+                                    |runner_report|::record_pass(summary, test_id, "rust and source-omega both handled >68 KiB source file");
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega failed on >68 KiB source file (64 KiB cap)");
+                                }
+                            };
+                        }
+                    }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+
+    machine write_large_omega_file(
+        file_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    {
+        transition |byte_obs|::no_nul(file_path) {
+            true -> blocks? create_and_fill(file_path),
+            false -> false
+        }
+    }
+
+    machine create_and_fill(
+        clean_path: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(clean_path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(clean_path as + |paths|::Path);
+        transition opened {
+            |fs|::OpenResult::Ok { file } -> {
+                // Write 1400 lines of ~52 bytes (~72 KiB total, > 65536 bytes).
+                let ok_lines: bool = blocks? write_comment_lines(file, 1400);
+                let tail_src: @[u8] = "public machine over_64k_entry() -> u64 {\n    42\n}\n";
+                let tail_res: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, tail_src);
+                _ = blocks? |fs|::Filesystem::close(file);
+                match tail_res {
+                    |fs|::IoResult::Ok { .. } -> ok_lines,
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine write_comment_lines(
+        file: |fs|::File,
+        remaining_lines: u64
+    ) -> bool
+        blocks?
+        terminates by remaining_lines
+        reaches |fs_auth|::FilesystemContentWrite
+    {
+        transition remaining_lines > 0 {
+            true -> {
+                let line: @[u8] = "// parity scale line padding for 64 KiB threshold!!\n";
+                let outcome: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, line);
+                match outcome {
+                    |fs|::IoResult::Ok { .. } -> blocks? write_comment_lines(file, remaining_lines - 1),
+                    _ -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine check_parse_and_fmt_check<'a>(
+        runner_config: @|runner_proc|::RunnerConfig,
+        compiler_bin: @[u8],
+        file_path: @'a[u8],
+        cwd: @[u8],
+        capture: @mutable |runner_proc|::ProcessCapture
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    {
+        let parse_args: [@'a[u8]; 3] = ["source", "parse", file_path];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @parse_args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        let parsed: bool = capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0;
+        let fmt_write_args: [@'a[u8]; 3] = ["source", "format", file_path];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @fmt_write_args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        let formatted: bool = parsed && capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0;
+        let fmt_check_args: [@'a[u8]; 4] = ["source", "format", "--check", file_path];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @fmt_check_args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        formatted && capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 0
+    }
+}
+
+machine run_t2_usage_error_codes(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+{
+    let test_id: @[u8] = "t2_bound_usage_error_codes";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            let repo_cwd: @[u8] = |runner_fs|::path_slice(@config.repo_root);
+            let rust_ok: bool = blocks? check_usage_pair(config, rust_bin, repo_cwd, @mutable scratch.first_capture);
+            match rust_ok {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust CLI usage exit codes did not match 64 and 2");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "rust CLI returned exit 64 for unknown flag and exit 2 for source parse missing arg");
+                        },
+                        true -> {
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            let omega_ok: bool = blocks? check_usage_pair(config, omega_bin, repo_cwd, @mutable scratch.second_capture);
+                            match omega_ok {
+                                true -> {
+                                    |runner_report|::record_pass(summary, test_id, "rust and source-omega CLI usage exit codes match (64 and 2)");
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega CLI usage exit codes diverged from 64 / 2");
+                                }
+                            };
+                        }
+                    }
+            };
+        },
+        false -> {
+        }
+    };
+
+    machine check_usage_pair(
+        runner_config: @|runner_proc|::RunnerConfig,
+        compiler_bin: @[u8],
+        cwd: @[u8],
+        capture: @mutable |runner_proc|::ProcessCapture
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    {
+        let unknown_args: [@[u8]; 1] = ["--unknown-parity-flag"];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @unknown_args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        let code_64_ok: bool = capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 64;
+
+        let parse_missing_args: [@[u8]; 2] = ["source", "parse"];
+        blocks? |runner_proc|::run_captured(runner_config, compiler_bin, @parse_missing_args[..], cwd, |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS, capture);
+        let code_2_ok: bool = capture.spawn_ok && !capture.timed_out && capture.exited && capture.exit_code == 2;
+        code_64_ok && code_2_ok
+    }
+}
+
+machine run_t2_guest_crash_exit_code(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+{
+    let test_id: @[u8] = "t2_bound_guest_crash_exit_code";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            blocks? |runner_helpers|::run_psi_entry(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                "tests/parity/fixtures/tier2/guest_crash/build.omg",
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let rust_crashed_203: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 203
+                && scratch.first_capture.stderr_len > 0;
+            match rust_crashed_203 {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust omega run did not exit 203 on guest Trap");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "rust omega run exited 203 with crash diagnostic on Trap");
+                        },
+                        true -> {
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            blocks? |runner_helpers|::run_psi_entry(
+                                config,
+                                omega_bin,
+                                "linux_x86_64",
+                                "tests/parity/fixtures/tier2/guest_crash/build.omg",
+                                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                @mutable scratch.second_capture
+                            );
+                            let omega_crashed_203: bool = scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited
+                                && scratch.second_capture.exit_code == 203;
+                            match omega_crashed_203 {
+                                true -> {
+                                    |runner_report|::record_pass(summary, test_id, "rust and source-omega both exited 203 on guest Trap");
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega did not exit 203 on guest Trap");
+                                }
+                            };
+                        }
+                    }
+            };
+        },
+        false -> {
+        }
+    };
+}

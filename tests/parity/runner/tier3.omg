@@ -1,0 +1,471 @@
+// Tier 3 (Pairwise Cross-Feature Combinations): 6 opaque-box E2E tests.
+// 1. t3_pair_generics_proofs_psiart
+// 2. t3_pair_comptime_clayout_native
+// 3. t3_pair_pkg_provider_crosstarget
+// 4. t3_pair_wasm_simd_atomics_mem64_wasip2
+// 5. t3_pair_opt_vs_no_opt_equiv
+// 6. t3_pair_compare_tests_with_expectations
+
+use runner/filesystem.omg as runner_fs;
+use runner/helpers.omg as runner_helpers;
+use runner/process.omg as runner_proc;
+use runner/report.omg as runner_report;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega_parity_validators}/binary_headers.omg as headers;
+use {omega_parity_validators}/text_scan.omg as scan;
+use {system}/time_host.omg;
+
+public machine run_tier3(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    blocks? run_t3_generics_proofs_psiart(config, scratch, summary);
+    blocks? |runner_helpers|::verify_native_and_psi_agreement(
+        config,
+        scratch,
+        summary,
+        "t3_pair_comptime_clayout_native",
+        "tests/parity/fixtures/tier3/comptime_clayout/build.omg",
+        "comptime_clayout",
+        "clayout=24,8,2\n",
+        true,
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+    blocks? run_t3_pkg_provider_crosstarget(config, scratch, summary);
+    blocks? run_t3_wasm_simd_atomics_mem64_wasip2(config, scratch, summary);
+    blocks? run_t3_opt_vs_no_opt_equiv(config, scratch, summary);
+    blocks? |runner_helpers|::verify_compare_tests_package(
+        config,
+        scratch,
+        summary,
+        "t3_pair_compare_tests_with_expectations",
+        "tests/parity/fixtures/tier3/compare_expectations/build.omg",
+        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS
+    );
+}
+
+machine run_t3_generics_proofs_psiart(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let test_id: @[u8] = "t3_pair_generics_proofs_psiart";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable rust_out_dir: |runner_fs|::PathBuffer;
+            mutable rust_exe: |runner_fs|::PathBuffer;
+            mutable rust_psi: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            let dir_ok: bool = blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable rust_out_dir, |runner_fs|::path_slice(@run_dir), "rust_native");
+            _ = |runner_fs|::path_join(@mutable rust_psi, |runner_fs|::path_slice(@run_dir), "generics.psi");
+
+            let entry: @[u8] = "tests/parity/fixtures/tier3/generics_proofs/build.omg";
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+            blocks? |runner_helpers|::run_psi_entry(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                entry,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let psi_ok: bool = dir_ok && scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0
+                && |scan|::bytes_equal(|runner_proc|::stdout_slice(@scratch.first_capture), "generics_proofs=165\n");
+
+            let built_ok: bool = psi_ok && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                |runner_fs|::path_slice(@rust_out_dir),
+                entry,
+                "generics_proofs",
+                false,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.third_capture,
+                @mutable rust_exe
+            );
+            let native_ok: bool = match built_ok {
+                true -> {
+                    blocks? |runner_helpers|::run_native_binary(
+                        config,
+                        |runner_fs|::path_slice(@rust_exe),
+                        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                        @mutable scratch.second_capture
+                    );
+                    scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited && scratch.second_capture.exit_code == 0
+                        && |scan|::bytes_equal(|runner_proc|::stdout_slice(@scratch.second_capture), "generics_proofs=165\n")
+                },
+                false -> false
+            };
+            let psiart_ok: bool = native_ok && blocks? |runner_helpers|::emit_psi_artifact(
+                config,
+                rust_bin,
+                |runner_fs|::path_slice(@rust_psi),
+                "linux_x86_64",
+                entry,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.third_capture
+            ) && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@rust_psi), @mutable scratch.file_buffer) && |headers|::is_valid_psiart_v4(|runner_fs|::file_slice(@scratch.file_buffer))
+                && blocks? |runner_helpers|::inspect_psi_artifact_stream(config, rust_bin, |runner_fs|::path_slice(@rust_psi), @mutable scratch.first_capture)
+                && (|scan|::has_valid_psi_fingerprint(|runner_proc|::stdout_slice(@scratch.first_capture)) || |scan|::has_valid_psi_fingerprint(|runner_proc|::stdout_tail_slice(@scratch.first_capture)));
+
+            match psiart_ok {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "rust generics+proofs native/Psi/PSIART pipeline failed");
+                },
+                true ->
+                    match |runner_proc|::has_source_omega(config) {
+                        false -> {
+                            |runner_report|::record_pass(summary, test_id, "generics+proofs native/Psi agree and PSIART v4 verified");
+                        },
+                        true -> {
+                            mutable omega_psi: |runner_fs|::PathBuffer;
+                            _ = |runner_fs|::path_join(@mutable omega_psi, |runner_fs|::path_slice(@run_dir), "omega_generics.psi");
+                            let omega_bin: @[u8] = |runner_fs|::path_slice(@config.source_omega);
+                            let omega_ok: bool = blocks? |runner_helpers|::emit_psi_artifact(
+                                config,
+                                omega_bin,
+                                |runner_fs|::path_slice(@omega_psi),
+                                "linux_x86_64",
+                                entry,
+                                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                                @mutable scratch.third_capture
+                            ) && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@omega_psi), @mutable scratch.file_buffer) && |headers|::is_valid_psiart_v4(|runner_fs|::file_slice(@scratch.file_buffer))
+                                && blocks? |runner_helpers|::inspect_psi_artifact_stream(
+                                config,
+                                omega_bin,
+                                |runner_fs|::path_slice(@rust_psi),
+                                @mutable scratch.second_capture
+                            ) && |runner_proc|::stream_outputs_equal(@scratch.first_capture, @scratch.second_capture);
+                            match omega_ok {
+                                true -> {
+                                    |runner_report|::record_pass(summary, test_id, "rust and source-omega generics+proofs+PSIART all agree");
+                                },
+                                false -> {
+                                    |runner_report|::record_fail(summary, test_id, "source-omega generics+proofs PSIART emission or inspection failed");
+                                }
+                            };
+                        }
+                    }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+}
+
+machine run_t3_pkg_provider_crosstarget(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let test_id: @[u8] = "t3_pair_pkg_provider_crosstarget";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable linux_dir: |runner_fs|::PathBuffer;
+            mutable win_dir: |runner_fs|::PathBuffer;
+            mutable wasm_dir: |runner_fs|::PathBuffer;
+            mutable out_bin: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable linux_dir, |runner_fs|::path_slice(@run_dir), "linux");
+            _ = |runner_fs|::path_join(@mutable win_dir, |runner_fs|::path_slice(@run_dir), "win64");
+            _ = |runner_fs|::path_join(@mutable wasm_dir, |runner_fs|::path_slice(@run_dir), "wasm32");
+
+            let entry: @[u8] = "tests/parity/fixtures/tier3/multi_pkg/app/build.omg";
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+
+            blocks? |runner_helpers|::run_psi_entry(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                entry,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let psi_ok: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0
+                && |scan|::bytes_equal(|runner_proc|::stdout_slice(@scratch.first_capture), "multipkg=144\n");
+
+            let linux_built: bool = psi_ok && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                |runner_fs|::path_slice(@linux_dir),
+                entry,
+                "multi_pkg_app",
+                false,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.third_capture,
+                @mutable out_bin
+            );
+            let linux_ran: bool = match linux_built {
+                true -> {
+                    blocks? |runner_helpers|::run_native_binary(
+                        config,
+                        |runner_fs|::path_slice(@out_bin),
+                        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                        @mutable scratch.second_capture
+                    );
+                    scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited && scratch.second_capture.exit_code == 0
+                        && |scan|::bytes_equal(|runner_proc|::stdout_slice(@scratch.second_capture), "multipkg=144\n")
+                },
+                false -> false
+            };
+
+            let win_ok: bool = linux_ran && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "windows_x86_64",
+                |runner_fs|::path_slice(@win_dir),
+                entry,
+                "multi_pkg_app",
+                false,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.third_capture,
+                @mutable out_bin
+            ) && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@out_bin), @mutable scratch.file_buffer) && |headers|::validate_target_binary(
+                |headers|::TARGET_WINDOWS_X86_64,
+                |runner_fs|::file_slice(@scratch.file_buffer)
+            );
+
+            let wasm_ok: bool = win_ok && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "wasm32_wasi",
+                |runner_fs|::path_slice(@wasm_dir),
+                entry,
+                "multi_pkg_app",
+                false,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.third_capture,
+                @mutable out_bin
+            ) && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@out_bin), @mutable scratch.file_buffer) && |headers|::validate_target_binary(
+                |headers|::TARGET_WASM32_WASI,
+                |runner_fs|::file_slice(@scratch.file_buffer)
+            );
+
+            match wasm_ok {
+                true -> {
+                    |runner_report|::record_pass(summary, test_id, "multi-pkg app passed linux native+Psi, PE32+ win64, and Wasm32 WASI");
+                },
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "multi-pkg cross-target pipeline failed");
+                }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+}
+
+machine run_t3_wasm_simd_atomics_mem64_wasip2(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let test_id: @[u8] = "t3_pair_wasm_simd_atomics_mem64_wasip2";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable dir_wasi: |runner_fs|::PathBuffer;
+            mutable dir_p2: |runner_fs|::PathBuffer;
+            mutable dir_mem64: |runner_fs|::PathBuffer;
+            mutable out_bin: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable dir_wasi, |runner_fs|::path_slice(@run_dir), "wasi");
+            _ = |runner_fs|::path_join(@mutable dir_p2, |runner_fs|::path_slice(@run_dir), "wasip2");
+            _ = |runner_fs|::path_join(@mutable dir_mem64, |runner_fs|::path_slice(@run_dir), "mem64");
+
+            let simd_entry: @[u8] = "tests/parity/fixtures/tier3/wasm_simd_atomics/build.omg";
+            let mem64_entry: @[u8] = "tests/parity/fixtures/tier3/wasm_mem64/build.omg";
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+
+            // Run SIMD+atomics on Psi interpreter under wasm32_wasi host.
+            blocks? |runner_helpers|::run_psi_entry(
+                config,
+                rust_bin,
+                "wasm32_wasi",
+                simd_entry,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.first_capture
+            );
+            let psi_ok: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0;
+
+            // Emit wasm32_wasi (Core v1).
+            let wasi_ok: bool = psi_ok && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "wasm32_wasi",
+                |runner_fs|::path_slice(@dir_wasi),
+                simd_entry,
+                "wasm_simd_atomics",
+                false,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.second_capture,
+                @mutable out_bin
+            ) && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@out_bin), @mutable scratch.file_buffer) && |headers|::validate_target_binary(
+                |headers|::TARGET_WASM32_WASI,
+                |runner_fs|::file_slice(@scratch.file_buffer)
+            );
+
+            // Emit wasm32_wasi_p2 (Component Model).
+            let p2_ok: bool = wasi_ok && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "wasm32_wasi_p2",
+                |runner_fs|::path_slice(@dir_p2),
+                simd_entry,
+                "wasm_simd_atomics",
+                false,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.second_capture,
+                @mutable out_bin
+            ) && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@out_bin), @mutable scratch.file_buffer) && |headers|::validate_target_binary(
+                |headers|::TARGET_WASM32_WASI_P2,
+                |runner_fs|::file_slice(@scratch.file_buffer)
+            );
+
+            // Emit wasm64_wasi (Core v1 with memory64 flag).
+            let mem64_ok: bool = p2_ok && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "wasm64_wasi",
+                |runner_fs|::path_slice(@dir_mem64),
+                mem64_entry,
+                "wasm_mem64",
+                false,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.second_capture,
+                @mutable out_bin
+            ) && blocks? |runner_fs|::read_file_prefix(|runner_fs|::path_slice(@out_bin), @mutable scratch.file_buffer) && |headers|::validate_target_binary(
+                |headers|::TARGET_WASM64_WASI,
+                |runner_fs|::file_slice(@scratch.file_buffer)
+            );
+
+            match mem64_ok {
+                true -> {
+                    |runner_report|::record_pass(summary, test_id, "SIMD+atomics Psi/WASI/WASI-P2 and memory64 Wasm64 binaries verified");
+                },
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "Wasm SIMD/atomics/WASI-P2/memory64 pairwise check failed");
+                }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+}
+
+machine run_t3_opt_vs_no_opt_equiv(
+    config: @|runner_proc|::RunnerConfig,
+    scratch: @mutable |runner_proc|::RunnerScratch,
+    summary: @mutable |runner_report|::ReportSummary
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    let test_id: @[u8] = "t3_pair_opt_vs_no_opt_equiv";
+    match |runner_report|::test_matches_filter(|runner_fs|::path_slice(@config.filter), test_id) {
+        true -> {
+            mutable run_dir: |runner_fs|::PathBuffer;
+            mutable opt_dir: |runner_fs|::PathBuffer;
+            mutable no_opt_dir: |runner_fs|::PathBuffer;
+            mutable opt_exe: |runner_fs|::PathBuffer;
+            mutable no_opt_exe: |runner_fs|::PathBuffer;
+            _ = |runner_fs|::path_join(@mutable run_dir, |runner_fs|::path_slice(@config.work_dir), test_id);
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+            _ = |runner_fs|::path_join(@mutable opt_dir, |runner_fs|::path_slice(@run_dir), "opt");
+            _ = |runner_fs|::path_join(@mutable no_opt_dir, |runner_fs|::path_slice(@run_dir), "no_opt");
+
+            let entry: @[u8] = "tests/parity/fixtures/tier1/arithmetic_loops/build.omg";
+            let rust_bin: @[u8] = |runner_fs|::path_slice(@config.rust_omega);
+
+            let built_opt: bool = blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                |runner_fs|::path_slice(@opt_dir),
+                entry,
+                "arithmetic_loops",
+                false,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.third_capture,
+                @mutable opt_exe
+            );
+            let built_no_opt: bool = built_opt && blocks? |runner_helpers|::build_target_binary(
+                config,
+                rust_bin,
+                "linux_x86_64",
+                |runner_fs|::path_slice(@no_opt_dir),
+                entry,
+                "arithmetic_loops",
+                true,
+                |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                @mutable scratch.third_capture,
+                @mutable no_opt_exe
+            );
+            match built_no_opt {
+                false -> {
+                    |runner_report|::record_fail(summary, test_id, "failed to build opt and --no-opt native binaries");
+                },
+                true -> {
+                    blocks? |runner_helpers|::run_native_binary(
+                        config,
+                        |runner_fs|::path_slice(@opt_exe),
+                        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                        @mutable scratch.first_capture
+                    );
+                    blocks? |runner_helpers|::run_native_binary(
+                        config,
+                        |runner_fs|::path_slice(@no_opt_exe),
+                        |runner_helpers|::DEFAULT_CMD_TIMEOUT_MS,
+                        @mutable scratch.second_capture
+                    );
+                    let agree: bool = scratch.first_capture.spawn_ok && !scratch.first_capture.timed_out && scratch.first_capture.exited && scratch.first_capture.exit_code == 0
+                        && scratch.second_capture.spawn_ok && !scratch.second_capture.timed_out && scratch.second_capture.exited && scratch.second_capture.exit_code == 0
+                        && |scan|::bytes_equal(|runner_proc|::stdout_slice(@scratch.first_capture), |runner_proc|::stdout_slice(@scratch.second_capture))
+                        && |scan|::bytes_equal(|runner_proc|::stderr_slice(@scratch.first_capture), |runner_proc|::stderr_slice(@scratch.second_capture));
+                    match agree {
+                        true -> {
+                            |runner_report|::record_pass(summary, test_id, "default-opt and --no-opt native binaries agree byte-for-byte");
+                        },
+                        false -> {
+                            |runner_report|::record_fail(summary, test_id, "default-opt vs --no-opt native output mismatch");
+                        }
+                    };
+                }
+            };
+            blocks? |runner_fs|::remove_dir_recursive(|runner_fs|::path_slice(@run_dir));
+        },
+        false -> {
+        }
+    };
+}

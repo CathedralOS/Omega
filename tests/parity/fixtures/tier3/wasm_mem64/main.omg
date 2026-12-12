@@ -1,0 +1,36 @@
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {system}/console.omg;
+use {system}/virtual_memory.omg as vm;
+
+machine verify_high_offset(
+    base: u64,
+    delta: u64
+) -> u64
+    reaches none
+{
+    base +% delta
+}
+
+public machine entry_start()
+    reaches |proc_auth|::StandardOutput, |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let high_offset: u64 = verify_high_offset(4294967296u64, 99u64);
+    transition high_offset == 4294967395u64 {
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    |vm|::VirtualMemoryHost::deallocate(move extent);
+                    |console|::Console::write("w64-mem");
+                },
+                |vm|::VirtualMemoryResult::Failed { .. } -> {
+                    crash Trap;
+                }
+            }
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}

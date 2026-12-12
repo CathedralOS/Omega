@@ -1,0 +1,125 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+machine triangular_sum(
+    limit: u64
+) -> u64
+    requires limit <= 1000
+    reaches none
+{
+    sum_step(0, 0, limit)
+    machine sum_step(
+        current: u64,
+        accumulator: u64,
+        bound: u64
+    ) -> u64
+        requires bound <= 1000 && current <= bound
+        terminates by bound - current
+        reaches none
+    {
+        transition current < bound {
+            true -> {
+                let next_value: u64 = current + 1;
+                sum_step(next_value, accumulator +% next_value, bound)
+            },
+            false -> accumulator
+        }
+    }
+}
+
+machine fibonacci(
+    steps: u64
+) -> u64
+    requires steps <= 40
+    reaches none
+{
+    fib_step(steps, 0, 1)
+    machine fib_step(
+        remaining: u64,
+        previous: u64,
+        current: u64
+    ) -> u64
+        terminates by remaining
+        reaches none
+    {
+        transition remaining > 0 {
+            true -> fib_step(remaining - 1, current, previous +% current),
+            false -> previous
+        }
+    }
+}
+
+machine write_u64(
+    value: u64
+)
+    reaches |process_authority|::StandardOutput
+{
+    mutable digits: [u8; 20];
+    let digit_count: u64 = format_digits(value, @mutable digits, 0);
+    emit_reverse(@digits, digit_count);
+
+    machine format_digits(
+        number: u64,
+        output: @mutable [u8; 20],
+        written: u64
+    ) -> u64
+        requires written <= 20
+        ensures result <= 20
+        terminates by 20 - written
+        reaches none
+    {
+        transition number == 0 && written > 0 {
+            true -> written,
+            false -> {
+                transition written < 20 {
+                    true -> {
+                        let digit: u8 = ((number % 10) as u8) +% 48;
+                        output[written] = digit;
+                        let quotient: u64 = number / 10;
+                        transition quotient == 0 {
+                            true -> (written + 1),
+                            false -> format_digits(quotient, output, written + 1)
+                        }
+                    },
+                    false -> written
+                }
+            }
+        }
+    }
+
+    machine emit_reverse(
+        buffer: @[u8; 20],
+        remaining: u64
+    )
+        requires remaining <= 20
+        terminates by remaining
+        reaches |process_authority|::StandardOutput
+    {
+        transition remaining > 0 {
+            true -> {
+                let digit_index: u64 = remaining - 1;
+                |console|::Console::write_byte(buffer[digit_index] as i32);
+                emit_reverse(buffer, digit_index)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+public machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let triangle: u64 = triangular_sum(100);
+    let fib_twenty: u64 = fibonacci(20);
+    let bit_check: u64 = ((170u64 ^ 128u64) & 63u64);
+    |console|::Console::write("arith=");
+    write_u64(triangle);
+    |console|::Console::write(",fib=");
+    write_u64(fib_twenty);
+    |console|::Console::write(",bits=");
+    write_u64(bit_check);
+    |console|::Console::write_line("");
+    |process_exit|::ProcessExit::exit_process(0);
+}

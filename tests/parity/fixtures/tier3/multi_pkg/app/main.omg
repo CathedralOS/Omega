@@ -1,0 +1,20 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {parity_multi_lib}/math_ops.omg;
+use {system}/console.omg;
+
+public machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let squared: u64 = |math_ops|::square_wrapping(12);
+    match squared == 144 {
+        true -> {
+            |console|::Console::write_line("multipkg=144");
+            |process_exit|::ProcessExit::exit_process(0);
+        },
+        false -> {
+            |console|::Console::write_line("multipkg=mismatch");
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    };
+}

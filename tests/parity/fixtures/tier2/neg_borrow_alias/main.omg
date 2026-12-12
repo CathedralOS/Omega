@@ -1,0 +1,15 @@
+// Intentional overlapping mutable + shared slice borrow aliasing negative fixture.
+data RoomExit [copy] {
+    target_room: u64;
+}
+
+data RoomState [copy] {
+    exits: [RoomExit; 2];
+}
+
+public machine entry_start() {
+    mutable room: RoomState;
+    let writable_exits: @mutable [RoomExit] = @mutable room.exits[..];
+    let readable_exits: @[RoomExit] = @room.exits[..];
+    writable_exits[0] = readable_exits[0];
+}

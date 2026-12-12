@@ -1,0 +1,417 @@
+// Safe Path-domain filesystem helpers, fixed-capacity path/file buffers,
+// and decimal formatting utilities for the native omega_parity runner.
+
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+
+public const PATH_CAP: u64 = 4096;
+public const FILE_CAP: u64 = 65536;
+
+public data PathBuffer {
+    bytes: [u8; 4096];
+    length: u64;
+}
+
+public data FileBuffer {
+    bytes: [u8; 65536];
+    length: u64;
+}
+
+public machine clamp_u64(
+    value: u64,
+    limit: u64
+) -> u64
+    reaches none
+    ensures result <= value && result <= limit
+{
+    transition value <= limit {
+        true -> value,
+        false -> limit
+    }
+}
+
+public machine path_slice<'a>(
+    buffer: @'a PathBuffer
+) -> @'a[u8]
+    reaches none
+{
+    @buffer.bytes[0..clamp_u64(buffer.length, PATH_CAP)]
+}
+
+public machine file_slice<'a>(
+    buffer: @'a FileBuffer
+) -> @'a[u8]
+    reaches none
+{
+    @buffer.bytes[0..clamp_u64(buffer.length, FILE_CAP)]
+}
+
+public machine path_clear(
+    buffer: @mutable PathBuffer
+)
+    reaches none
+{
+    buffer.length = 0;
+}
+
+public machine path_append_byte(
+    buffer: @mutable PathBuffer,
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    let current_len: u64 = clamp_u64(buffer.length, PATH_CAP);
+    transition current_len < PATH_CAP {
+        true -> {
+            buffer.bytes[current_len] = byte_value;
+            buffer.length = current_len + 1;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine path_append(
+    buffer: @mutable PathBuffer,
+    suffix: @[u8]
+) -> bool
+    reaches none
+{
+    append_loop(buffer, suffix, 0)
+    machine append_loop(
+        destination: @mutable PathBuffer,
+        source: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= source.length
+        terminates by source.length - byte_index
+        reaches none
+    {
+        transition byte_index < source.length {
+            true -> {
+                let current_len: u64 = clamp_u64(destination.length, PATH_CAP);
+                transition current_len < PATH_CAP {
+                    true -> {
+                        destination.bytes[current_len] = source[byte_index];
+                        destination.length = current_len + 1;
+                        append_loop(destination, source, byte_index + 1)
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+public machine path_append_u64(
+    buffer: @mutable PathBuffer,
+    value: u64
+) -> bool
+    reaches none
+{
+    mutable digits: [u8; 20];
+    let digit_count: u64 = encode_digits(value, @mutable digits, 0);
+    emit_reverse(buffer, @digits, digit_count)
+
+    machine encode_digits(
+        number: u64,
+        output: @mutable [u8; 20],
+        written: u64
+    ) -> u64
+        requires written <= 20
+        ensures result <= 20
+        terminates by 20 - written
+        reaches none
+    {
+        transition written < 20 {
+            true -> {
+                let digit_byte: u8 = ((number % 10) as u8) +% 48;
+                output[written] = digit_byte;
+                let quotient: u64 = number / 10;
+                transition quotient == 0 {
+                    true -> (written + 1),
+                    false -> encode_digits(quotient, output, written + 1)
+                }
+            },
+            false -> written
+        }
+    }
+
+    machine emit_reverse(
+        destination: @mutable PathBuffer,
+        digits_buf: @[u8; 20],
+        remaining: u64
+    ) -> bool
+        requires remaining <= 20
+        terminates by remaining
+        reaches none
+    {
+        transition remaining > 0 {
+            true -> {
+                let digit_index: u64 = remaining - 1;
+                match path_append_byte(destination, digits_buf[digit_index]) {
+                    true -> emit_reverse(destination, digits_buf, digit_index),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+public machine path_set(
+    destination: @mutable PathBuffer,
+    text: @[u8]
+) -> bool
+    reaches none
+{
+    destination.length = 0;
+    path_append(destination, text)
+}
+
+public machine path_join(
+    destination: @mutable PathBuffer,
+    directory: @[u8],
+    leaf: @[u8]
+) -> bool
+    reaches none
+{
+    destination.length = 0;
+    let base_ok: bool = path_append(destination, directory);
+    let current_len: u64 = clamp_u64(destination.length, PATH_CAP);
+    let need_separator: bool = match current_len > 0 {
+        true -> destination.bytes[current_len - 1] != 47 && destination.bytes[current_len - 1] != 92,
+        false -> false
+    };
+    let sep_ok: bool = match base_ok {
+        true ->
+            match need_separator {
+                true -> path_append_byte(destination, 47),
+                false -> true
+            },
+        false -> false
+    };
+    match sep_ok {
+        true -> path_append(destination, leaf),
+        false -> false
+    }
+}
+
+public machine path_prefixed(
+    destination: @mutable PathBuffer,
+    prefix: @[u8],
+    value: @[u8]
+) -> bool
+    reaches none
+{
+    destination.length = 0;
+    path_append(destination, prefix) && path_append(destination, value)
+}
+
+public machine file_exists(
+    path: @[u8]
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataQuery
+{
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? check_path(path),
+        false -> false
+    }
+    machine check_path(
+        clean_path: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(clean_path)
+        blocks?
+        reaches |fs_auth|::FilesystemMetadataQuery
+    {
+        blocks? |fs|::Filesystem::exists(clean_path as + |paths|::Path)
+    }
+}
+
+public machine ensure_dir_all(
+    path: @[u8]
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
+{
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? create_dir(path),
+        false -> false
+    }
+    machine create_dir(
+        clean_path: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(clean_path)
+        blocks?
+        reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
+    {
+        let outcome: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir_all(clean_path as + |paths|::Path);
+        match outcome {
+            |fs|::UnitResult::Ok -> true,
+            _ -> blocks? |fs|::Filesystem::exists(clean_path as + |paths|::Path)
+        }
+    }
+}
+
+public machine remove_dir_recursive(
+    path: @[u8]
+)
+    blocks?
+    terminates?
+    reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    transition |byte_obs|::no_nul(path) {
+        true -> {
+            blocks? do_remove(path);
+        },
+        false -> {
+        }
+    }
+    machine do_remove(
+        clean_path: @[u8]
+    )
+        requires |byte_obs|::no_nul(clean_path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+    {
+        _ = blocks? |fs|::Filesystem::remove_dir_all(clean_path as + |paths|::Path);
+    }
+}
+
+public machine remove_file_if_present(
+    path: @[u8]
+)
+    blocks?
+    reaches |fs_auth|::FilesystemNamespaceMutation
+{
+    transition |byte_obs|::no_nul(path) {
+        true -> {
+            blocks? do_remove(path);
+        },
+        false -> {
+        }
+    }
+    machine do_remove(
+        clean_path: @[u8]
+    )
+        requires |byte_obs|::no_nul(clean_path)
+        blocks?
+        reaches |fs_auth|::FilesystemNamespaceMutation
+    {
+        _ = blocks? |fs|::Filesystem::remove(clean_path as + |paths|::Path);
+    }
+}
+
+public machine write_file_bytes(
+    path: @[u8],
+    content: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+{
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? do_write(path, content),
+        false -> false
+    }
+    machine do_write(
+        clean_path: @[u8],
+        payload: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(clean_path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    {
+        let outcome: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all(clean_path as + |paths|::Path, payload);
+        match outcome {
+            |fs|::UnitResult::Ok -> true,
+            _ -> false
+        }
+    }
+}
+
+// Read up to FILE_CAP bytes from `path` into `output`.
+public machine read_file_prefix(
+    path: @[u8],
+    output: @mutable FileBuffer
+) -> bool
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+{
+    output.length = 0;
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? open_and_read(path, output),
+        false -> false
+    }
+    machine open_and_read(
+        clean_path: @[u8],
+        destination: @mutable FileBuffer
+    ) -> bool
+        requires |byte_obs|::no_nul(clean_path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(clean_path as + |paths|::Path);
+        transition opened {
+            |fs|::OpenResult::Ok { file } -> blocks? read_loop(file, destination),
+            _ -> false
+        }
+    }
+    machine read_loop(
+        file: |fs|::File,
+        destination: @mutable FileBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+    {
+        let write_offset: u64 = clamp_u64(destination.length, FILE_CAP);
+        transition write_offset < FILE_CAP {
+            true -> blocks? read_chunk(file, destination, write_offset),
+            false -> {
+                _ = blocks? |fs|::Filesystem::close(file);
+                true
+            }
+        }
+    }
+    machine read_chunk(
+        file: |fs|::File,
+        destination: @mutable FileBuffer,
+        write_offset: u64
+    ) -> bool
+        requires write_offset < FILE_CAP
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+    {
+        let remaining_cap: u64 = FILE_CAP - write_offset;
+        let read_result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable destination.bytes[write_offset..FILE_CAP], remaining_cap);
+        transition read_result {
+            |fs|::IoResult::Ok { count } -> {
+                transition count == 0 {
+                    true -> {
+                        _ = blocks? |fs|::Filesystem::close(file);
+                        true
+                    },
+                    false -> {
+                        let accepted: u64 = clamp_u64(count, remaining_cap);
+                        destination.length = write_offset + accepted;
+                        blocks? read_loop(file, destination)
+                    }
+                }
+            },
+            _ -> {
+                _ = blocks? |fs|::Filesystem::close(file);
+                false
+            }
+        }
+    }
+}

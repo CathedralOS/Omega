@@ -1,0 +1,9 @@
+use calc.omg;
+use calc_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "parity_compare_pkg" };
+    _ = builder.tests.group::<|calc_test|::CalcTests::run>();
+}

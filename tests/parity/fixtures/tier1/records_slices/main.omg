@@ -1,0 +1,92 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+data SamplePoint [copy] {
+    weight: u64;
+    scale: u64;
+}
+
+data SampleBatch [copy] {
+    points: [SamplePoint; 4];
+    count: u64;
+}
+
+machine weighted_total(
+    slice: @[SamplePoint]
+) -> u64
+    reaches none
+{
+    walk_points(slice, 0, 0)
+    machine walk_points(
+        entries: @[SamplePoint],
+        entry_index: u64,
+        running_total: u64
+    ) -> u64
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+        reaches none
+    {
+        transition entry_index < entries.length {
+            true -> {
+                let item: SamplePoint = entries[entry_index];
+                let product: u64 = item.weight *% item.scale;
+                walk_points(entries, entry_index + 1, running_total +% product)
+            },
+            false -> running_total
+        }
+    }
+}
+
+machine scale_batch(
+    batch: @mutable SampleBatch,
+    factor: u64
+)
+    reaches none
+{
+    update_point(batch, 0, factor)
+    machine update_point(
+        target_batch: @mutable SampleBatch,
+        entry_index: u64,
+        multiplier: u64
+    )
+        requires entry_index <= 4
+        terminates by 4 - entry_index
+        reaches none
+    {
+        transition entry_index < 4 {
+            true -> {
+                target_batch.points[entry_index].scale = target_batch.points[entry_index].scale *% multiplier;
+                update_point(target_batch, entry_index + 1, multiplier)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+public machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    mutable batch: SampleBatch = SampleBatch {
+        points: [
+            SamplePoint { weight: 10, scale: 2 },
+            SamplePoint { weight: 20, scale: 3 },
+            SamplePoint { weight: 15, scale: 4 },
+            SamplePoint { weight: 5, scale: 8 }
+        ],
+        count: 4
+    };
+    scale_batch(@mutable batch, 2);
+    let total: u64 = weighted_total(@batch.points[0..4]);
+    match total == 360 {
+        true -> {
+            |console|::Console::write_line("records=360");
+            |process_exit|::ProcessExit::exit_process(0);
+        },
+        false -> {
+            |console|::Console::write_line("records=mismatch");
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    };
+}

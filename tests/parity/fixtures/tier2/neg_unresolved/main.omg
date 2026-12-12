@@ -1,0 +1,5 @@
+// Intentional Stage 02 unresolved name negative fixture.
+public machine entry_start(
+) -> u64 {
+    undefined_parity_symbol
+}

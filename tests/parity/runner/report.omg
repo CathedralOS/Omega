@@ -1,0 +1,96 @@
+// Structured per-test verdict reporting and filter matching for omega_parity.
+
+use runner/filesystem.omg as runner_fs;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega_parity_validators}/text_scan.omg as scan;
+use {system}/console.omg;
+
+public data ReportSummary [copy] {
+    total: u64;
+    passed: u64;
+    failed: u64;
+    skipped: u64;
+}
+
+public machine test_matches_filter(
+    filter: @[u8],
+    test_id: @[u8]
+) -> bool
+    reaches none
+{
+    match filter.length == 0 {
+        true -> true,
+        false -> |scan|::contains_bytes(test_id, filter)
+    }
+}
+
+public machine write_u64_stdout(
+    value: u64
+)
+    reaches |proc_auth|::StandardOutput
+{
+    mutable formatted: |runner_fs|::PathBuffer;
+    _ = |runner_fs|::path_append_u64(@mutable formatted, value);
+    |console|::Console::write(|runner_fs|::path_slice(@formatted));
+}
+
+public machine record_pass(
+    summary: @mutable ReportSummary,
+    test_id: @[u8],
+    detail: @[u8]
+)
+    reaches |proc_auth|::StandardOutput
+{
+    summary.total = summary.total +% 1;
+    summary.passed = summary.passed +% 1;
+    |console|::Console::write("[PASS] ");
+    |console|::Console::write(test_id);
+    |console|::Console::write(" | ");
+    |console|::Console::write_line(detail);
+}
+
+public machine record_fail(
+    summary: @mutable ReportSummary,
+    test_id: @[u8],
+    detail: @[u8]
+)
+    reaches |proc_auth|::StandardOutput
+{
+    summary.total = summary.total +% 1;
+    summary.failed = summary.failed +% 1;
+    |console|::Console::write("[FAIL] ");
+    |console|::Console::write(test_id);
+    |console|::Console::write(" | ");
+    |console|::Console::write_line(detail);
+}
+
+public machine record_skip(
+    summary: @mutable ReportSummary,
+    test_id: @[u8],
+    detail: @[u8]
+)
+    reaches |proc_auth|::StandardOutput
+{
+    summary.total = summary.total +% 1;
+    summary.skipped = summary.skipped +% 1;
+    |console|::Console::write("[SKIP] ");
+    |console|::Console::write(test_id);
+    |console|::Console::write(" | ");
+    |console|::Console::write_line(detail);
+}
+
+public machine print_summary(
+    summary: @ReportSummary
+)
+    reaches |proc_auth|::StandardOutput
+{
+    |console|::Console::write("SUMMARY: total=");
+    write_u64_stdout(summary.total);
+    |console|::Console::write(" passed=");
+    write_u64_stdout(summary.passed);
+    |console|::Console::write(" failed=");
+    write_u64_stdout(summary.failed);
+    |console|::Console::write(" skipped=");
+    write_u64_stdout(summary.skipped);
+    |console|::Console::write_line("");
+}

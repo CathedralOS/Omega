@@ -1,0 +1,57 @@
+use calc.omg;
+
+public trait CalcTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_condition(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_clamp_within_range()
+    satisfies CalcTests::run
+    crashes? Trap
+{
+    let bounds: |calc|::RangeBound = |calc|::RangeBound { lower: 10, upper: 50 };
+    assert_condition(|calc|::clamp_to_range(25, bounds) == 25);
+    assert_condition(|calc|::clamp_to_range(3, bounds) == 10);
+    assert_condition(|calc|::clamp_to_range(99, bounds) == 50);
+}
+
+public machine test_sum_slice_values()
+    satisfies CalcTests::run
+    crashes? Trap
+{
+    let numbers: [u64; 5] = [10, 20, 30, 40, 50];
+    assert_condition(|calc|::sum_slice_wrapping(@numbers[..]) == 150);
+}
+
+public machine test_empty_slice_sum()
+    satisfies CalcTests::run
+    crashes? Trap
+{
+    let numbers: [u64; 1] = [7];
+    assert_condition(|calc|::sum_slice_wrapping(@numbers[0..0]) == 0);
+}
+
+public machine test_exact_boundary_clamp()
+    satisfies CalcTests::run
+    crashes? Trap
+{
+    let tight_bounds: |calc|::RangeBound = |calc|::RangeBound { lower: 42, upper: 42 };
+    assert_condition(|calc|::clamp_to_range(0, tight_bounds) == 42);
+    assert_condition(|calc|::clamp_to_range(42, tight_bounds) == 42);
+    assert_condition(|calc|::clamp_to_range(100, tight_bounds) == 42);
+}

@@ -1,0 +1,31 @@
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {system}/console.omg;
+
+public trait OutputChecks {
+    machine run()
+        reaches |proc_auth|::StandardOutput
+        crashes? Trap;
+}
+
+public machine verify_stdout_expectation()
+    satisfies OutputChecks::run
+    reaches |proc_auth|::StandardOutput
+    crashes? Trap
+{
+    let computed: u64 = (7u64 *% 6u64) +% 100u64;
+    match computed == 142u64 {
+        true -> {
+            |console|::Console::write("parity-expect-ok");
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine entry_start()
+    reaches |proc_auth|::StandardOutput
+    crashes? Trap
+{
+    verify_stdout_expectation();
+}

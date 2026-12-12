@@ -1,0 +1,5 @@
+public machine entry_start()
+    crashes? Trap
+{
+    crash Trap;
+}

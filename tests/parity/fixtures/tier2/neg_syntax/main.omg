@@ -1,0 +1,4 @@
+// Intentional Stage 01 syntax error negative fixture.
+machine broken_syntax( {
+    let invalid_value: u64 = ;
+}

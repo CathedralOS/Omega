@@ -1,0 +1,17 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {system}/virtual_memory.omg as vm;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "wasm_mem64" };
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder)
+    ];
+    _ = |dependency|::add(builder, system_dep, @allowed[..]);
+    Build::bind(builder, wasm64_wasi::ProgramEntry, |app|::entry_start);
+}

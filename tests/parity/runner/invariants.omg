@@ -1,0 +1,535 @@
+// Pure-Omega iterative directory tree walkers for repository parity invariants:
+// 1. Count `terminates?` occurrences across non-test `.omg` files under
+//    `source/subsystems/compiler/`.
+// 2. Count production `BTreeMap`/`BTreeSet`/`HashMap`/`HashSet` occurrences across
+//    non-test `.rs` files under `source-rust/subsystems/compiler/`.
+
+use runner/filesystem.omg as runner_fs;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega_parity_validators}/text_scan.omg as scan;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+
+const DIR_STACK_MAX_ITEMS: u64 = 4096;
+const DIR_STACK_POOL_CAP: u64 = 524288; // 512 KiB flat path pool
+const LINE_CAP: u64 = 16384;
+const READ_CHUNK_CAP: u64 = 32768;
+
+public data ScanCounts [copy] {
+    files_scanned: u64;
+    occurrences: u64;
+    files_with_hits: u64;
+    overflowed: bool;
+}
+
+data DirStack {
+    pool: [u8; 524288];
+    pool_used: u64;
+    starts: [u64; 4096];
+    lengths: [u64; 4096];
+    depth: u64;
+    overflowed: bool;
+}
+
+data LineAccumulator {
+    bytes: [u8; 16384];
+    length: u64;
+}
+
+machine push_dir_path(
+    stack: @mutable DirStack,
+    path: @[u8]
+)
+    reaches none
+{
+    let current_depth: u64 = stack.depth;
+    let current_used: u64 = stack.pool_used;
+    transition current_depth < DIR_STACK_MAX_ITEMS && current_used <= DIR_STACK_POOL_CAP && path.length <= DIR_STACK_POOL_CAP - current_used {
+        true -> {
+            copy_to_pool(stack, path, current_used, 0);
+            stack.starts[current_depth] = current_used;
+            stack.lengths[current_depth] = path.length;
+            stack.pool_used = current_used + path.length;
+            stack.depth = current_depth + 1;
+        },
+        false -> {
+            stack.overflowed = true;
+        }
+    }
+
+    machine copy_to_pool(
+        target_stack: @mutable DirStack,
+        source: @[u8],
+        base_offset: u64,
+        byte_index: u64
+    )
+        requires base_offset <= DIR_STACK_POOL_CAP && source.length <= DIR_STACK_POOL_CAP - base_offset && byte_index <= source.length
+        terminates by source.length - byte_index
+        reaches none
+    {
+        transition byte_index < source.length {
+            true -> {
+                target_stack.pool[base_offset + byte_index] = source[byte_index];
+                copy_to_pool(target_stack, source, base_offset, byte_index + 1)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+machine pop_dir_path(
+    stack: @mutable DirStack,
+    destination: @mutable |runner_fs|::PathBuffer
+) -> bool
+    reaches none
+{
+    destination.length = 0;
+    let current_depth: u64 = stack.depth;
+    transition current_depth > 0 && current_depth <= DIR_STACK_MAX_ITEMS {
+        true -> {
+            let slot_index: u64 = current_depth - 1;
+            let start_offset: u64 = stack.starts[slot_index];
+            let entry_len: u64 = stack.lengths[slot_index];
+            stack.depth = slot_index;
+            stack.pool_used = start_offset;
+            let end_offset: u64 = start_offset +% entry_len;
+            transition start_offset <= DIR_STACK_POOL_CAP && entry_len <= DIR_STACK_POOL_CAP - start_offset && start_offset <= end_offset && end_offset <= DIR_STACK_POOL_CAP {
+                true -> |runner_fs|::path_append(destination, @stack.pool[start_offset..end_offset]),
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine should_skip_dir_name(
+    name: @[u8]
+) -> bool
+    reaches none
+{
+    |scan|::bytes_equal(name, ".") || |scan|::bytes_equal(name, "..") || |scan|::bytes_equal(name, "target") || |scan|::bytes_equal(name, ".git")
+}
+
+// Stream an `.omg` file line by line and count `terminates?` occurrences outside comments/strings.
+machine scan_omega_file_terminates(
+    path: @[u8]
+) -> u64
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+{
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? open_and_scan(path),
+        false -> 0
+    }
+    machine open_and_scan(
+        clean_path: @[u8]
+    ) -> u64
+        requires |byte_obs|::no_nul(clean_path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(clean_path as + |paths|::Path);
+        transition opened {
+            |fs|::OpenResult::Ok { file } -> {
+                mutable line_acc: LineAccumulator;
+                mutable read_buf: [u8; 32768];
+                blocks? stream_chunks(file, @mutable read_buf, @mutable line_acc, 0)
+            },
+            _ -> 0
+        }
+    }
+    machine flush_omega_line(
+        line_acc: @mutable LineAccumulator
+    ) -> u64
+        reaches none
+    {
+        let line_len: u64 = |runner_fs|::clamp_u64(line_acc.length, LINE_CAP);
+        line_acc.length = 0;
+        mutable line_state: |scan|::OmegaTerminatesScanState;
+        |scan|::count_terminates_question_chunk(@line_acc.bytes[0..line_len], 0, @mutable line_state)
+    }
+    machine process_chunk_bytes(
+        chunk: @[u8],
+        byte_index: u64,
+        line_acc: @mutable LineAccumulator,
+        running_total: u64
+    ) -> u64
+        requires byte_index <= chunk.length
+        terminates by chunk.length - byte_index
+        reaches none
+    {
+        transition byte_index < chunk.length {
+            true -> {
+                let current_byte: u8 = chunk[byte_index];
+                transition current_byte == 10 {
+                    true -> {
+                        let line_hits: u64 = flush_omega_line(line_acc);
+                        process_chunk_bytes(chunk, byte_index + 1, line_acc, running_total +% line_hits)
+                    },
+                    false -> {
+                        let current_length: u64 = |runner_fs|::clamp_u64(line_acc.length, LINE_CAP);
+                        match current_length < LINE_CAP {
+                            true -> {
+                                line_acc.bytes[current_length] = current_byte;
+                                line_acc.length = current_length + 1;
+                            },
+                            false -> {
+                            }
+                        };
+                        process_chunk_bytes(chunk, byte_index + 1, line_acc, running_total)
+                    }
+                }
+            },
+            false -> running_total
+        }
+    }
+    machine stream_chunks(
+        file: |fs|::File,
+        read_buf: @mutable [u8; 32768],
+        line_acc: @mutable LineAccumulator,
+        running_total: u64
+    ) -> u64
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+    {
+        let read_outcome: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable read_buf[..], READ_CHUNK_CAP);
+        transition read_outcome {
+            |fs|::IoResult::Ok { count } -> {
+                transition count == 0 {
+                    true -> {
+                        _ = blocks? |fs|::Filesystem::close(file);
+                        let tail_hits: u64 = flush_omega_line(line_acc);
+                        running_total +% tail_hits
+                    },
+                    false -> {
+                        let accepted: u64 = |runner_fs|::clamp_u64(count, READ_CHUNK_CAP);
+                        let chunk_hits: u64 = process_chunk_bytes(@read_buf[0..accepted], 0, line_acc, 0);
+                        blocks? stream_chunks(file, read_buf, line_acc, running_total +% chunk_hits)
+                    }
+                }
+            },
+            _ -> {
+                _ = blocks? |fs|::Filesystem::close(file);
+                running_total
+            }
+        }
+    }
+}
+
+// Stream a `.rs` file line by line and count production BTreeMap/BTreeSet/HashMap/HashSet uses.
+machine scan_rust_file_prod_maps(
+    path: @[u8]
+) -> u64
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+{
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? open_and_scan(path),
+        false -> 0
+    }
+    machine open_and_scan(
+        clean_path: @[u8]
+    ) -> u64
+        requires |byte_obs|::no_nul(clean_path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(clean_path as + |paths|::Path);
+        transition opened {
+            |fs|::OpenResult::Ok { file } -> {
+                mutable line_acc: LineAccumulator;
+                mutable read_buf: [u8; 32768];
+                mutable rust_state: |scan|::RustMapScanState;
+                blocks? stream_chunks(file, @mutable read_buf, @mutable line_acc, @mutable rust_state, 0)
+            },
+            _ -> 0
+        }
+    }
+    machine flush_rust_line(
+        line_acc: @mutable LineAccumulator,
+        rust_state: @mutable |scan|::RustMapScanState
+    ) -> u64
+        reaches none
+    {
+        let line_len: u64 = |runner_fs|::clamp_u64(line_acc.length, LINE_CAP);
+        line_acc.length = 0;
+        |scan|::scan_rust_prod_maps_line(@line_acc.bytes[0..line_len], rust_state)
+    }
+    machine process_chunk_bytes(
+        chunk: @[u8],
+        byte_index: u64,
+        line_acc: @mutable LineAccumulator,
+        rust_state: @mutable |scan|::RustMapScanState,
+        running_total: u64
+    ) -> u64
+        requires byte_index <= chunk.length
+        terminates by chunk.length - byte_index
+        reaches none
+    {
+        transition byte_index < chunk.length {
+            true -> {
+                let current_byte: u8 = chunk[byte_index];
+                transition current_byte == 10 {
+                    true -> {
+                        let line_hits: u64 = flush_rust_line(line_acc, rust_state);
+                        process_chunk_bytes(chunk, byte_index + 1, line_acc, rust_state, running_total +% line_hits)
+                    },
+                    false -> {
+                        let current_length: u64 = |runner_fs|::clamp_u64(line_acc.length, LINE_CAP);
+                        match current_length < LINE_CAP {
+                            true -> {
+                                line_acc.bytes[current_length] = current_byte;
+                                line_acc.length = current_length + 1;
+                            },
+                            false -> {
+                            }
+                        };
+                        process_chunk_bytes(chunk, byte_index + 1, line_acc, rust_state, running_total)
+                    }
+                }
+            },
+            false -> running_total
+        }
+    }
+    machine stream_chunks(
+        file: |fs|::File,
+        read_buf: @mutable [u8; 32768],
+        line_acc: @mutable LineAccumulator,
+        rust_state: @mutable |scan|::RustMapScanState,
+        running_total: u64
+    ) -> u64
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+    {
+        let read_outcome: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable read_buf[..], READ_CHUNK_CAP);
+        transition read_outcome {
+            |fs|::IoResult::Ok { count } -> {
+                transition count == 0 {
+                    true -> {
+                        _ = blocks? |fs|::Filesystem::close(file);
+                        let tail_hits: u64 = flush_rust_line(line_acc, rust_state);
+                        running_total +% tail_hits
+                    },
+                    false -> {
+                        let accepted: u64 = |runner_fs|::clamp_u64(count, READ_CHUNK_CAP);
+                        let chunk_hits: u64 = process_chunk_bytes(@read_buf[0..accepted], 0, line_acc, rust_state, 0);
+                        blocks? stream_chunks(file, read_buf, line_acc, rust_state, running_total +% chunk_hits)
+                    }
+                }
+            },
+            _ -> {
+                _ = blocks? |fs|::Filesystem::close(file);
+                running_total
+            }
+        }
+    }
+}
+
+// Generic tree walker mode: 0 = Omega `terminates?`, 1 = Rust prod maps/sets.
+machine walk_tree_invariant(
+    root_path: @[u8],
+    scan_mode: u8
+) -> ScanCounts
+    blocks?
+    terminates?
+    reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    mutable stack: DirStack;
+    mutable counts: ScanCounts;
+    push_dir_path(@mutable stack, root_path);
+    blocks? walk_stack(@mutable stack, @mutable counts, scan_mode);
+    counts.overflowed = stack.overflowed;
+    counts
+
+    machine walk_stack(
+        dir_stack: @mutable DirStack,
+        totals: @mutable ScanCounts,
+        mode: u8
+    )
+        blocks?
+        terminates?
+        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+    {
+        mutable current_dir: |runner_fs|::PathBuffer;
+        let has_next: bool = pop_dir_path(dir_stack, @mutable current_dir);
+        transition has_next {
+            true -> {
+                blocks? scan_single_dir(|runner_fs|::path_slice(@current_dir), dir_stack, totals, mode);
+                blocks? walk_stack(dir_stack, totals, mode)
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine scan_single_dir(
+        dir_path: @[u8],
+        dir_stack: @mutable DirStack,
+        totals: @mutable ScanCounts,
+        mode: u8
+    )
+        blocks?
+        terminates?
+        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+    {
+        transition |byte_obs|::no_nul(dir_path) {
+            true -> {
+                blocks? open_dir_checked(dir_path, dir_stack, totals, mode);
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine open_dir_checked(
+        dir_path: @[u8],
+        dir_stack: @mutable DirStack,
+        totals: @mutable ScanCounts,
+        mode: u8
+    )
+        requires |byte_obs|::no_nul(dir_path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+    {
+        let opened: |fs|::OpenDirResult = blocks? |fs|::Filesystem::open_dir(dir_path as + |paths|::Path);
+        transition opened {
+            |fs|::OpenDirResult::Ok { directory } -> {
+                blocks? enumerate_entries(move directory, dir_path, dir_stack, totals, mode);
+            },
+            |fs|::OpenDirResult::Error { .. } -> {
+            }
+        }
+    }
+
+    machine enumerate_entries(
+        directory: |fs|::ReadDir,
+        dir_path: @[u8],
+        dir_stack: @mutable DirStack,
+        totals: @mutable ScanCounts,
+        mode: u8
+    )
+        blocks?
+        terminates?
+        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+    {
+        mutable handle: |fs|::ReadDir = move directory;
+        let next_entry: |fs|::DirEntryResult = blocks? |fs|::Filesystem::read_dir_next(@mutable handle);
+        transition next_entry {
+            |fs|::DirEntryResult::Ok { entry } -> {
+                let name_len: u64 = |runner_fs|::clamp_u64(entry.name_len, 765);
+                let entry_name: @[u8] = @entry.name[0..name_len];
+                mutable child_path: |runner_fs|::PathBuffer;
+                let joined: bool = |runner_fs|::path_join(@mutable child_path, dir_path, entry_name);
+                match joined {
+                    true -> {
+                        let full_child: @[u8] = |runner_fs|::path_slice(@child_path);
+                        match entry.is_dir {
+                            true ->
+                                match !should_skip_dir_name(entry_name) {
+                                    true -> {
+                                        push_dir_path(dir_stack, full_child);
+                                    },
+                                    false -> {
+                                    }
+                                },
+                            false ->
+                                match entry.is_file {
+                                    true -> {
+                                        blocks? maybe_scan_file(full_child, totals, mode);
+                                    },
+                                    false -> {
+                                    }
+                                }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                blocks? enumerate_entries(move handle, dir_path, dir_stack, totals, mode)
+            },
+            _ -> {
+                _ = blocks? |fs|::Filesystem::close_dir(move handle);
+            }
+        }
+    }
+
+    machine maybe_scan_file(
+        file_path: @[u8],
+        totals: @mutable ScanCounts,
+        mode: u8
+    )
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    {
+        match mode == 0 {
+            true ->
+                match |scan|::ends_with(file_path, ".omg") && !|scan|::is_omega_test_path(file_path) {
+                    true -> {
+                        totals.files_scanned = totals.files_scanned +% 1;
+                        let hits: u64 = blocks? scan_omega_file_terminates(file_path);
+                        totals.occurrences = totals.occurrences +% hits;
+                        match hits > 0 {
+                            true -> {
+                                totals.files_with_hits = totals.files_with_hits +% 1;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                },
+            false ->
+                match |scan|::ends_with(file_path, ".rs") && !|scan|::is_rust_test_path(file_path) {
+                    true -> {
+                        totals.files_scanned = totals.files_scanned +% 1;
+                        let hits: u64 = blocks? scan_rust_file_prod_maps(file_path);
+                        totals.occurrences = totals.occurrences +% hits;
+                        match hits > 0 {
+                            true -> {
+                                totals.files_with_hits = totals.files_with_hits +% 1;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                }
+        };
+    }
+}
+
+public machine count_omega_compiler_terminates(
+    repo_root: @[u8]
+) -> ScanCounts
+    blocks?
+    terminates?
+    reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    mutable compiler_root: |runner_fs|::PathBuffer;
+    _ = |runner_fs|::path_join(@mutable compiler_root, repo_root, "source/subsystems/compiler");
+    blocks? walk_tree_invariant(|runner_fs|::path_slice(@compiler_root), 0)
+}
+
+public machine count_rust_compiler_prod_maps(
+    repo_root: @[u8]
+) -> ScanCounts
+    blocks?
+    terminates?
+    reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
+{
+    mutable compiler_root: |runner_fs|::PathBuffer;
+    _ = |runner_fs|::path_join(@mutable compiler_root, repo_root, "source-rust/subsystems/compiler");
+    blocks? walk_tree_invariant(|runner_fs|::path_slice(@compiler_root), 1)
+}

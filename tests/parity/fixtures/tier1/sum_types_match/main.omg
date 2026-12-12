@@ -1,0 +1,40 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+data Operation [copy] {
+    case Constant(value: u64);
+    case AddPair(left: u64, right: u64);
+    case MultiplyAdd(factor_left: u64, factor_right: u64, offset: u64);
+}
+
+machine evaluate_operation(
+    operation: Operation
+) -> u64
+    reaches none
+{
+    transition operation {
+        Operation::Constant { value } -> value,
+        Operation::AddPair { left, right } -> (left +% right),
+        Operation::MultiplyAdd { factor_left, factor_right, offset } -> ((factor_left *% factor_right) +% offset)
+    }
+}
+
+public machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let first: u64 = evaluate_operation(Operation::Constant { value: 19 });
+    let second: u64 = evaluate_operation(Operation::AddPair { left: 23, right: 41 });
+    let third: u64 = evaluate_operation(Operation::MultiplyAdd { factor_left: 6, factor_right: 8, offset: 6 });
+    let combined: u64 = first +% second +% third;
+    match combined == 137 {
+        true -> {
+            |console|::Console::write_line("sum=137");
+            |process_exit|::ProcessExit::exit_process(0);
+        },
+        false -> {
+            |console|::Console::write_line("sum=mismatch");
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    };
+}

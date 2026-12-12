@@ -1,0 +1,14 @@
+// Intentional mutable-borrow-from-shared negative fixture.
+machine mutate_slot(
+    slot: @mutable u8
+) -> u8 {
+    $slot = 99;
+    $slot
+}
+
+public machine entry_start(
+) -> u8 {
+    let values: [u8; 4] = [1, 2, 3, 4];
+    let shared_view: @[u8] = @values[..];
+    mutate_slot(@shared_view[0])
+}

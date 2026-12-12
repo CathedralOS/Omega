@@ -1,0 +1,360 @@
+// Pure byte-slice binary container header validators for the Omega E2E parity suite.
+// Validates PSIART v4, ELF64 LE, Mach-O 64 LE, PE32+, Wasm Core (32-bit and memory64),
+// and Wasm Component Model headers with zero external dependencies and proved termination.
+
+public const TARGET_LINUX_X86_64: u8 = 1;
+public const TARGET_LINUX_ARM64: u8 = 2;
+public const TARGET_MACOS_ARM64: u8 = 3;
+public const TARGET_MACOS_X86_64: u8 = 4;
+public const TARGET_WINDOWS_X86_64: u8 = 5;
+public const TARGET_WINDOWS_ARM64: u8 = 6;
+public const TARGET_WASM32_WASI: u8 = 7;
+public const TARGET_WASM32_WASI_P2: u8 = 8;
+public const TARGET_WASM64_WASI: u8 = 9;
+public const TARGET_WASM32_FREESTANDING: u8 = 10;
+public const TARGET_WASM64_FREESTANDING: u8 = 11;
+
+public const ELF_MACHINE_X86_64: u16 = 62; // 0x003e
+public const ELF_MACHINE_AARCH64: u16 = 183; // 0x00b7
+public const MACHO_CPU_ARM64: u32 = 16777228; // 0x0100_000c
+public const MACHO_CPU_X86_64: u32 = 16777223; // 0x0100_0007
+public const PE_MACHINE_AMD64: u16 = 34404; // 0x8664
+public const PE_MACHINE_ARM64: u16 = 43620; // 0xaa64
+
+machine read_u16_le(
+    bytes: @[u8],
+    offset: u64
+) -> u16
+    requires bytes.length >= 2 && offset <= bytes.length - 2
+    reaches none
+{
+    let low_byte: u16 = bytes[offset] as u16;
+    let high_byte: u16 = bytes[offset + 1] as u16;
+    low_byte | (high_byte << 8)
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4 && offset <= bytes.length - 4
+    reaches none
+{
+    let byte_zero: u32 = bytes[offset] as u32;
+    let byte_one: u32 = bytes[offset + 1] as u32;
+    let byte_two: u32 = bytes[offset + 2] as u32;
+    let byte_three: u32 = bytes[offset + 3] as u32;
+    byte_zero | (byte_one << 8) | (byte_two << 16) | (byte_three << 24)
+}
+
+// Validate canonical PSIART v4 envelope header:
+// bytes 0..8 = "PSIART\0\0", bytes 8..10 = LE u16 format version 4.
+public machine is_valid_psiart_v4(
+    bytes: @[u8]
+) -> bool
+    reaches none
+{
+    transition bytes.length >= 10 {
+        true -> check_header(bytes),
+        false -> false
+    }
+    machine check_header(
+        header_bytes: @[u8]
+    ) -> bool
+        requires header_bytes.length >= 10
+        reaches none
+    {
+        let magic_matches: bool = header_bytes[0] == 80 && // 'P'
+            header_bytes[1] == 83 && // 'S'
+            header_bytes[2] == 73 && // 'I'
+            header_bytes[3] == 65 && // 'A'
+            header_bytes[4] == 82 && // 'R'
+            header_bytes[5] == 84 && // 'T'
+            header_bytes[6] == 0 && header_bytes[7] == 0;
+        let version: u16 = read_u16_le(header_bytes, 8);
+        magic_matches && version == 4
+    }
+}
+
+// Validate ELF64 little-endian executable/shared image header and e_machine.
+public machine is_valid_elf64_le(
+    bytes: @[u8],
+    expected_machine: u16
+) -> bool
+    reaches none
+{
+    transition bytes.length >= 20 {
+        true -> check_elf(bytes, expected_machine),
+        false -> false
+    }
+    machine check_elf(
+        header_bytes: @[u8],
+        machine_code: u16
+    ) -> bool
+        requires header_bytes.length >= 20
+        reaches none
+    {
+        let ident_ok: bool = header_bytes[0] == 127 && // 0x7f
+            header_bytes[1] == 69 && // 'E'
+            header_bytes[2] == 76 && // 'L'
+            header_bytes[3] == 70 && // 'F'
+            header_bytes[4] == 2 && // ELFCLASS64
+            header_bytes[5] == 1 && // ELFDATA2LSB
+            header_bytes[6] == 1; // EV_CURRENT
+        let object_type: u16 = read_u16_le(header_bytes, 16);
+        let file_machine: u16 = read_u16_le(header_bytes, 18);
+        let type_ok: bool = object_type == 2 || object_type == 3;
+        ident_ok && type_ok && file_machine == machine_code
+    }
+}
+
+// Validate Mach-O 64-bit little-endian executable header and cputype.
+public machine is_valid_macho64_le(
+    bytes: @[u8],
+    expected_cputype: u32
+) -> bool
+    reaches none
+{
+    transition bytes.length >= 16 {
+        true -> check_macho(bytes, expected_cputype),
+        false -> false
+    }
+    machine check_macho(
+        header_bytes: @[u8],
+        cputype_code: u32
+    ) -> bool
+        requires header_bytes.length >= 16
+        reaches none
+    {
+        let magic_ok: bool = header_bytes[0] == 207 && // 0xcf
+            header_bytes[1] == 250 && // 0xfa
+            header_bytes[2] == 237 && // 0xed
+            header_bytes[3] == 254; // 0xfe
+        let cputype: u32 = read_u32_le(header_bytes, 4);
+        let filetype: u32 = read_u32_le(header_bytes, 12);
+        magic_ok && cputype == cputype_code && filetype == 2
+    }
+}
+
+// Validate PE32+ (COFF little-endian) executable using dynamic e_lfanew at 0x3c.
+public machine is_valid_pe32_plus(
+    bytes: @[u8],
+    expected_machine: u16
+) -> bool
+    reaches none
+{
+    transition bytes.length >= 64 {
+        true -> check_dos_and_pe(bytes, expected_machine),
+        false -> false
+    }
+    machine check_dos_and_pe(
+        header_bytes: @[u8],
+        machine_code: u16
+    ) -> bool
+        requires header_bytes.length >= 64
+        reaches none
+    {
+        let dos_magic_ok: bool = header_bytes[0] == 77 && header_bytes[1] == 90; // 'M', 'Z'
+        let pe_offset: u64 = read_u32_le(header_bytes, 60) as u64;
+        transition dos_magic_ok && pe_offset <= header_bytes.length - 26 {
+            true -> check_pe_header(header_bytes, pe_offset, machine_code),
+            false -> false
+        }
+    }
+    machine check_pe_header(
+        header_bytes: @[u8],
+        pe_offset: u64,
+        machine_code: u16
+    ) -> bool
+        requires header_bytes.length >= 26 && pe_offset <= header_bytes.length - 26
+        reaches none
+    {
+        let pe_signature_ok: bool = header_bytes[pe_offset] == 80 && // 'P'
+            header_bytes[pe_offset + 1] == 69 && // 'E'
+            header_bytes[pe_offset + 2] == 0 && header_bytes[pe_offset + 3] == 0;
+        let coff_machine: u16 = read_u16_le(header_bytes, pe_offset + 4);
+        let optional_magic: u16 = read_u16_le(header_bytes, pe_offset + 24);
+        pe_signature_ok && coff_machine == machine_code && optional_magic == 523 // 0x020b
+    }
+}
+
+data LebDecode [copy] {
+    valid: bool;
+    value: u64;
+    next_offset: u64;
+}
+
+// Decode an unsigned LEB128 integer (up to 5 bytes / 32-bit Wasm section sizes).
+machine decode_uleb128_u32(
+    bytes: @[u8],
+    start_offset: u64
+) -> LebDecode
+    requires start_offset <= bytes.length
+    reaches none
+{
+    decode_step(bytes, start_offset, 0, 0, 5)
+    machine decode_step(
+        input_bytes: @[u8],
+        offset: u64,
+        shift_bits: u64,
+        accumulator: u64,
+        remaining_bytes: u64
+    ) -> LebDecode
+        requires offset <= input_bytes.length && shift_bits <= 35 && remaining_bytes <= 5
+        terminates by remaining_bytes
+        reaches none
+    {
+        transition remaining_bytes > 0 && offset < input_bytes.length {
+            true -> {
+                let raw_byte: u8 = input_bytes[offset];
+                let payload_bits: u64 = (raw_byte & 127) as u64;
+                let updated: u64 = accumulator | (payload_bits << shift_bits);
+                let has_continuation: bool = (raw_byte & 128) != 0;
+                transition has_continuation {
+                    true -> {
+                        transition shift_bits <= 28 {
+                            true -> decode_step(input_bytes, offset + 1, shift_bits + 7, updated, remaining_bytes - 1),
+                            false -> (LebDecode { valid: false, value: 0, next_offset: offset })
+                        }
+                    },
+                    false -> (LebDecode { valid: true, value: updated, next_offset: offset + 1 })
+                }
+            },
+            false -> (LebDecode { valid: false, value: 0, next_offset: offset })
+        }
+    }
+}
+
+// Validate Wasm Core Module header (`\0asm\x01\0\0\0`), section framing, and Memory section
+// (section ID 5) limits flags (bit 2 == 0x04 indicates memory64).
+public machine is_valid_wasm_core(
+    bytes: @[u8],
+    expect_memory64: bool
+) -> bool
+    reaches none
+{
+    transition bytes.length >= 8 {
+        true -> check_core_header(bytes, expect_memory64),
+        false -> false
+    }
+    machine check_core_header(
+        module_bytes: @[u8],
+        want_mem64: bool
+    ) -> bool
+        requires module_bytes.length >= 8
+        reaches none
+    {
+        let magic_ok: bool = module_bytes[0] == 0 && module_bytes[1] == 97 && // 'a'
+            module_bytes[2] == 115 && // 's'
+            module_bytes[3] == 109 && // 'm'
+            module_bytes[4] == 1 && module_bytes[5] == 0 && module_bytes[6] == 0 && module_bytes[7] == 0;
+        transition magic_ok {
+            true -> walk_sections(module_bytes, 8, module_bytes.length, want_mem64, false, false),
+            false -> false
+        }
+    }
+    machine walk_sections(
+        module_bytes: @[u8],
+        offset: u64,
+        fuel: u64,
+        want_mem64: bool,
+        saw_memory_section: bool,
+        saw_memory64_flag: bool
+    ) -> bool
+        requires offset <= module_bytes.length
+        terminates by fuel
+        reaches none
+    {
+        transition offset < module_bytes.length && fuel > 0 {
+            true -> {
+                let section_id: u8 = module_bytes[offset];
+                let decoded_size: LebDecode = decode_uleb128_u32(module_bytes, offset + 1);
+                let payload_start: u64 = decoded_size.next_offset;
+                let section_size: u64 = decoded_size.value;
+                transition decoded_size.valid && payload_start > offset && payload_start <= module_bytes.length && section_size <= module_bytes.length - payload_start {
+                    true -> {
+                        let section_end: u64 = payload_start + section_size;
+                        transition section_id == 5 {
+                            true -> {
+                                let decoded_count: LebDecode = decode_uleb128_u32(module_bytes, payload_start);
+                                let flags_offset: u64 = decoded_count.next_offset;
+                                transition decoded_count.valid && decoded_count.value >= 1 && flags_offset < section_end && flags_offset < module_bytes.length {
+                                    true -> {
+                                        let limits_flags: u8 = module_bytes[flags_offset];
+                                        let is_mem64: bool = (limits_flags & 4) != 0;
+                                        walk_sections(module_bytes, section_end, fuel - 1, want_mem64, true, is_mem64)
+                                    },
+                                    false -> {
+                                        transition decoded_count.valid && decoded_count.value == 0 {
+                                            true -> walk_sections(module_bytes, section_end, fuel - 1, want_mem64, false, false),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            false -> walk_sections(module_bytes, section_end, fuel - 1, want_mem64, saw_memory_section, saw_memory64_flag)
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false ->
+                match offset == module_bytes.length {
+                    true ->
+                        match want_mem64 {
+                            true -> saw_memory_section && saw_memory64_flag,
+                            false -> !saw_memory64_flag
+                        },
+                    false -> false
+                }
+        }
+    }
+}
+
+// Validate Wasm Component Model binary header (`\0asm\x0d\0\x01\0`).
+public machine is_valid_wasm_component(
+    bytes: @[u8]
+) -> bool
+    reaches none
+{
+    transition bytes.length >= 8 {
+        true -> check_component_header(bytes),
+        false -> false
+    }
+    machine check_component_header(
+        component_bytes: @[u8]
+    ) -> bool
+        requires component_bytes.length >= 8
+        reaches none
+    {
+        component_bytes[0] == 0 && component_bytes[1] == 97 && // 'a'
+            component_bytes[2] == 115 && // 's'
+            component_bytes[3] == 109 && // 'm'
+            component_bytes[4] == 13 && // 0x0d
+            component_bytes[5] == 0 && component_bytes[6] == 1 && // 0x01
+            component_bytes[7] == 0
+    }
+}
+
+// Dispatch binary container validation for any of the 11 supported Omega targets.
+public machine validate_target_binary(
+    target_kind: u8,
+    bytes: @[u8]
+) -> bool
+    reaches none
+{
+    match target_kind {
+        1 -> is_valid_elf64_le(bytes, ELF_MACHINE_X86_64),
+        2 -> is_valid_elf64_le(bytes, ELF_MACHINE_AARCH64),
+        3 -> is_valid_macho64_le(bytes, MACHO_CPU_ARM64),
+        4 -> is_valid_macho64_le(bytes, MACHO_CPU_X86_64),
+        5 -> is_valid_pe32_plus(bytes, PE_MACHINE_AMD64),
+        6 -> is_valid_pe32_plus(bytes, PE_MACHINE_ARM64),
+        7 -> is_valid_wasm_core(bytes, false),
+        8 -> is_valid_wasm_component(bytes),
+        9 -> is_valid_wasm_core(bytes, true),
+        10 -> is_valid_wasm_core(bytes, false),
+        11 -> is_valid_wasm_core(bytes, true),
+        _ -> false
+    }
+}

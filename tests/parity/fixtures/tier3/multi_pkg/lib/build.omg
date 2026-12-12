@@ -1,0 +1,7 @@
+use math_ops.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "parity_multi_lib" };
+}

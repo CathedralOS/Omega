@@ -1,0 +1,15 @@
+// Intentional Stage 06 unprovable requires contract negative fixture.
+machine verify_bounded(
+    shifted_value: u64
+) -> u64
+    requires shifted_value >= 40 && shifted_value <= 80
+{
+    shifted_value
+}
+
+public machine entry_start(
+) -> u64 {
+    let raw_value: u64 = 21;
+    let shifted_value: u64 = raw_value << 2;
+    verify_bounded(shifted_value)
+}

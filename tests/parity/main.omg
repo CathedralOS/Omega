@@ -1,0 +1,308 @@
+// Pure-Omega native E2E compiler parity runner (`omega_parity`).
+// Dispatches Tiers 1-4 (60 E2E tests) against Rust `omega` (`--rust-omega`) and optionally
+// Omega-written `omega` (`--source-omega`), prints structured `[PASS]`/`[FAIL]`/`[SKIP]` lines
+// and `SUMMARY: total=... passed=... failed=... skipped=...`, and exits 0 / 1 / 2.
+
+use runner/filesystem.omg as runner_fs;
+use runner/process.omg as runner_proc;
+use runner/report.omg as runner_report;
+use runner/tier1.omg;
+use runner/tier2.omg;
+use runner/tier3.omg;
+use runner/tier4.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega_parity_validators}/text_scan.omg as scan;
+use {system}/arguments.omg as args_svc;
+use {system}/stderr.omg as stderr_svc;
+use {system}/time_host.omg;
+
+const ARG_READ_END: u8 = 0;
+const ARG_READ_OK: u8 = 1;
+const ARG_READ_ERROR: u8 = 2;
+
+machine read_argument_status(
+    argument_index: u64,
+    destination: @mutable |runner_fs|::PathBuffer
+) -> u8
+    reaches |proc_auth|::ProcessArguments
+{
+    destination.length = 0;
+    let outcome: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(argument_index, @mutable destination.bytes[..]);
+    transition outcome {
+        |args_svc|::ArgumentRead::Ok { length } -> {
+            destination.length = |runner_fs|::clamp_u64(length, |runner_fs|::PATH_CAP);
+            ARG_READ_OK
+        },
+        |args_svc|::ArgumentRead::End -> ARG_READ_END,
+        _ -> ARG_READ_ERROR
+    }
+}
+
+machine print_usage()
+    reaches |proc_auth|::StandardError
+{
+    |stderr_svc|::ErrorConsole::write_line("usage: omega_parity --repo <dir> --rust-omega <bin> --work-dir <dir> [options]");
+    |stderr_svc|::ErrorConsole::write_line("  [--source-omega <bin>] [--require-source-omega] [--tier <1|2|3|4|all>]");
+    |stderr_svc|::ErrorConsole::write_line("  [--filter <substring>] [--mbx <bin>] [--wasmtime <bin>] [--enable-stage2-build]");
+}
+
+machine parse_cli_arguments(
+    config: @mutable |runner_proc|::RunnerConfig
+) -> bool
+    reaches |proc_auth|::ProcessArguments
+    terminates?
+{
+    mutable flag_buf: |runner_fs|::PathBuffer;
+    mutable value_buf: |runner_fs|::PathBuffer;
+    parse_step(config, @mutable flag_buf, @mutable value_buf, 1)
+
+    machine parse_step(
+        runner_config: @mutable |runner_proc|::RunnerConfig,
+        flag_storage: @mutable |runner_fs|::PathBuffer,
+        value_storage: @mutable |runner_fs|::PathBuffer,
+        argument_index: u64
+    ) -> bool
+        reaches |proc_auth|::ProcessArguments
+        terminates?
+    {
+        let status: u8 = read_argument_status(argument_index, flag_storage);
+        transition status {
+            0 -> true,
+            2 -> false,
+            _ -> {
+                let flag: @[u8] = |runner_fs|::path_slice(flag_storage);
+                let is_req_source: bool = |scan|::bytes_equal(flag, "--require-source-omega");
+                let is_stage2: bool = |scan|::bytes_equal(flag, "--enable-stage2-build");
+                transition is_req_source {
+                    true -> {
+                        runner_config.require_source_omega = true;
+                        parse_step(runner_config, flag_storage, value_storage, argument_index +% 1)
+                    },
+                    false -> {
+                        transition is_stage2 {
+                            true -> {
+                                runner_config.enable_stage2_build = true;
+                                parse_step(runner_config, flag_storage, value_storage, argument_index +% 1)
+                            },
+                            false -> {
+                                let next_status: u8 = read_argument_status(argument_index +% 1, value_storage);
+                                let applied: bool = match next_status == 1 {
+                                    true -> apply_value_flag(runner_config, |runner_fs|::path_slice(flag_storage), |runner_fs|::path_slice(value_storage)),
+                                    false -> false
+                                };
+                                transition applied {
+                                    true -> parse_step(runner_config, flag_storage, value_storage, argument_index +% 2),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_value_flag(
+        runner_config: @mutable |runner_proc|::RunnerConfig,
+        flag: @[u8],
+        value: @[u8]
+    ) -> bool
+        reaches none
+    {
+        match |scan|::bytes_equal(flag, "--repo") {
+            true -> |runner_fs|::path_set(@mutable runner_config.repo_root, value),
+            false ->
+                match |scan|::bytes_equal(flag, "--rust-omega") {
+                    true -> |runner_fs|::path_set(@mutable runner_config.rust_omega, value),
+                    false ->
+                        match |scan|::bytes_equal(flag, "--source-omega") {
+                            true -> |runner_fs|::path_set(@mutable runner_config.source_omega, value),
+                            false ->
+                                match |scan|::bytes_equal(flag, "--work-dir") {
+                                    true -> |runner_fs|::path_set(@mutable runner_config.work_dir, value),
+                                    false ->
+                                        match |scan|::bytes_equal(flag, "--mbx") {
+                                            true -> |runner_fs|::path_set(@mutable runner_config.mbx_bin, value),
+                                            false ->
+                                                match |scan|::bytes_equal(flag, "--wasmtime") {
+                                                    true -> |runner_fs|::path_set(@mutable runner_config.wasmtime_bin, value),
+                                                    false ->
+                                                        match |scan|::bytes_equal(flag, "--filter") {
+                                                            true -> |runner_fs|::path_set(@mutable runner_config.filter, value),
+                                                            false ->
+                                                                match |scan|::bytes_equal(flag, "--tier") {
+                                                                    true -> set_tier_value(runner_config, value),
+                                                                    false -> false
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine set_tier_value(
+        runner_config: @mutable |runner_proc|::RunnerConfig,
+        tier_text: @[u8]
+    ) -> bool
+        reaches none
+    {
+        match |scan|::bytes_equal(tier_text, "all") {
+            true -> {
+                runner_config.selected_tier = 0;
+                true
+            },
+            false ->
+                match |scan|::bytes_equal(tier_text, "1") {
+                    true -> {
+                        runner_config.selected_tier = 1;
+                        true
+                    },
+                    false ->
+                        match |scan|::bytes_equal(tier_text, "2") {
+                            true -> {
+                                runner_config.selected_tier = 2;
+                                true
+                            },
+                            false ->
+                                match |scan|::bytes_equal(tier_text, "3") {
+                                    true -> {
+                                        runner_config.selected_tier = 3;
+                                        true
+                                    },
+                                    false ->
+                                        match |scan|::bytes_equal(tier_text, "4") {
+                                            true -> {
+                                                runner_config.selected_tier = 4;
+                                                true
+                                            },
+                                            false -> false
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+machine initialize_environment(
+    config: @mutable |runner_proc|::RunnerConfig
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataQuery
+{
+    mutable lib_root: |runner_fs|::PathBuffer;
+    let joined_lib: bool = |runner_fs|::path_join(@mutable lib_root, |runner_fs|::path_slice(@config.repo_root), "source/library");
+    let env_ok: bool = joined_lib && |runner_fs|::path_prefixed(@mutable config.env_library_root, "OMEGA_LIBRARY_ROOT=", |runner_fs|::path_slice(@lib_root))
+        && |runner_fs|::path_set(@mutable config.env_path, "PATH=/home/antigravity/.cargo/bin:/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin") && |runner_fs|::path_set(
+        @mutable config.env_home,
+        "HOME=/home/antigravity"
+    ) && |runner_fs|::path_set(@mutable config.env_rayon, "RAYON_NUM_THREADS=4");
+
+    // Auto-discover mbx if caller did not pass --mbx explicitly.
+    match config.mbx_bin.length == 0 {
+        true ->
+            match blocks? |runner_fs|::file_exists("/home/antigravity/.cargo/bin/mbx") {
+                true -> {
+                    _ = |runner_fs|::path_set(@mutable config.mbx_bin, "/home/antigravity/.cargo/bin/mbx");
+                },
+                false ->
+                    match blocks? |runner_fs|::file_exists("/opt/cargo/bin/mbx") {
+                        true -> {
+                            _ = |runner_fs|::path_set(@mutable config.mbx_bin, "/opt/cargo/bin/mbx");
+                        },
+                        false -> {
+                        }
+                    }
+            },
+        false -> {
+        }
+    };
+    env_ok
+}
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+{
+    mutable config: |runner_proc|::RunnerConfig;
+    let parsed_ok: bool = parse_cli_arguments(@mutable config);
+    let required_present: bool = parsed_ok && config.repo_root.length > 0 && config.rust_omega.length > 0 && config.work_dir.length > 0;
+
+    let exit_code: i32 = match required_present {
+        false -> {
+            print_usage();
+            2
+        },
+        true ->
+            match config.require_source_omega && config.source_omega.length == 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write_line("error: --require-source-omega set but --source-omega was omitted");
+                    2
+                },
+                false -> blocks? execute_suite(@mutable config)
+            }
+    };
+    |proc_exit|::ProcessExit::exit_process(exit_code);
+
+    machine execute_suite(
+        runner_config: @mutable |runner_proc|::RunnerConfig
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+    {
+        let env_ready: bool = blocks? initialize_environment(runner_config);
+        let work_ready: bool = env_ready && blocks? |runner_fs|::ensure_dir_all(|runner_fs|::path_slice(@runner_config.work_dir));
+        transition work_ready {
+            false -> {
+                |stderr_svc|::ErrorConsole::write_line("error: failed to initialize environment or --work-dir");
+                2
+            },
+            true -> {
+                mutable scratch: |runner_proc|::RunnerScratch;
+                mutable summary: |runner_report|::ReportSummary;
+                match runner_config.selected_tier == 0 || runner_config.selected_tier == 1 {
+                    true -> {
+                        blocks? |tier1|::run_tier1(runner_config, @mutable scratch, @mutable summary);
+                    },
+                    false -> {
+                    }
+                };
+                match runner_config.selected_tier == 0 || runner_config.selected_tier == 2 {
+                    true -> {
+                        blocks? |tier2|::run_tier2(runner_config, @mutable scratch, @mutable summary);
+                    },
+                    false -> {
+                    }
+                };
+                match runner_config.selected_tier == 0 || runner_config.selected_tier == 3 {
+                    true -> {
+                        blocks? |tier3|::run_tier3(runner_config, @mutable scratch, @mutable summary);
+                    },
+                    false -> {
+                    }
+                };
+                match runner_config.selected_tier == 0 || runner_config.selected_tier == 4 {
+                    true -> {
+                        blocks? |tier4|::run_tier4(runner_config, @mutable scratch, @mutable summary);
+                    },
+                    false -> {
+                    }
+                };
+                |runner_report|::print_summary(@summary);
+                let clean: bool = summary.failed == 0 && (!runner_config.require_source_omega || summary.skipped == 0);
+                match clean {
+                    true -> 0,
+                    false -> 1
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,45 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/memory/c_layout.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+const SLOT_COUNT: u64 = compute_extent();
+
+machine compute_extent(
+) -> u64 {
+    2u64
+}
+
+data HeaderRecord [copy] {
+    first_tag: u8;
+    pointer_slot: address;
+    trailing_word: u16;
+}
+
+machine read_second(
+    values: @[u8; 2]
+) -> u8 {
+    values[1u64]
+}
+
+public machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    mutable slots: [u8; SLOT_COUNT];
+    slots[0u64] = 7u8;
+    slots[1u64] = 9u8;
+    let second_byte: u8 = read_second(@slots);
+    let record_size: u64 = size_of::<|c_layout|::CLayout<HeaderRecord>>();
+    let record_align: u64 = align_of::<|c_layout|::CLayout<HeaderRecord>>();
+    let ok: bool = record_size == 24u64 && record_align == 8u64 && slots.length == 2u64 && second_byte == 9u8;
+    match ok {
+        true -> {
+            |console|::Console::write_line("clayout=24,8,2");
+            |process_exit|::ProcessExit::exit_process(0);
+        },
+        false -> {
+            |console|::Console::write_line("clayout=mismatch");
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    };
+}

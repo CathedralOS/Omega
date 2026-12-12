@@ -1,0 +1,15 @@
+public machine compute_scalar(
+    input_value: u64
+) -> u64
+    reaches none
+{
+    let doubled: u64 = input_value *% 2;
+    let shifted: u64 = doubled +% 17;
+    shifted ^ 5
+}
+
+public machine entry_start()
+    reaches none
+{
+    _ = compute_scalar(21);
+}
