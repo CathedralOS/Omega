@@ -284,8 +284,18 @@ machine sort_key_ords(
         false -> {
         },
         true -> {
-            let val: KeyOrdinal = buf[pos];
-            insert_key_ord(buf, pos, val);
+            match pos > 0u64 {
+                true -> {
+                    let val: KeyOrdinal = buf[pos];
+                    match key_ord_less(val, buf[pos - 1u64]) {
+                        true -> insert_key_ord(buf, pos, val),
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
             sort_key_ords(buf, pos + 1u64, len)
         }
     }
@@ -415,7 +425,11 @@ public machine build_implication_conclusions(
     ensures result <= out.length
 {
     let n: u64 = fill_implications(nodes, fact_nodes, fact_count, 0u64, out, 0u64);
-    sort_key_ords(out, 0u64, n);
+    match n > 1u64 {
+        true -> sort_key_ords(out, 1u64, n),
+        false -> {
+        }
+    };
     n
 }
 
@@ -492,7 +506,11 @@ public machine build_exact_facts(
     ensures result == fact_count
 {
     fill_exact_facts(nodes, fact_nodes, fact_count, 0u64, out);
-    sort_key_ords(out, 0u64, fact_count);
+    match fact_count > 1u64 {
+        true -> sort_key_ords(out, 1u64, fact_count),
+        false -> {
+        }
+    };
     fact_count
 }
 

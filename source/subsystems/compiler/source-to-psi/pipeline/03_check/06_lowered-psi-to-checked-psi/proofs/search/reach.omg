@@ -669,18 +669,22 @@ public machine beyond_rules(
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
 {
-    match tstack.length <= 1048576u64 && pending.length <= 1048576u64 {
-        false -> false,
-        true -> {
-            compute_within_rules(terms, term_count, within_ok);
-            zero_seen(seen, 0u64, values.length);
-            copy_u64_slice(goal_values, pending, 0u64, goal_value_count);
-            let init_rem: u64 = match values.length <= 1048576u64 {
-                true -> values.length,
-                false -> 1048576u64
-            };
-            beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, goal_value_count, init_rem)
-        }
+    match goal_value_count == 0u64 {
+        true -> false,
+        false ->
+            match tstack.length <= 1048576u64 && pending.length <= 1048576u64 {
+                false -> false,
+                true -> {
+                    compute_within_rules(terms, term_count, within_ok);
+                    zero_seen(seen, 0u64, values.length);
+                    copy_u64_slice(goal_values, pending, 0u64, goal_value_count);
+                    let init_rem: u64 = match values.length <= 1048576u64 {
+                        true -> values.length,
+                        false -> 1048576u64
+                    };
+                    beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, goal_value_count, init_rem)
+                }
+            }
     }
 }
 

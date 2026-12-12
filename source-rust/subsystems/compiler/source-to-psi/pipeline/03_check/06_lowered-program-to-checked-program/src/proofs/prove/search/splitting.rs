@@ -457,44 +457,46 @@ impl<'a> Prover<'a> {
             Some(value) => (true, value),
             None => (false, goal_left.integer_value()?),
         };
-        let mut bounded = Vec::new();
+        let mut bounded = self.definitions.like(false);
+        let mut any_bounded = false;
         for fact in &self.facts {
             let relation = fact.proposition();
             if math_order_with_closed_endpoint(relation).is_some() {
                 relation.visit_value_ids(|id| {
-                    bounded.push(id);
+                    if let Some(slot) = bounded.get_mut(id) {
+                        *slot = true;
+                        any_bounded = true;
+                    }
                 });
             }
         }
-        if bounded.is_empty() {
+        if !any_bounded {
             return None;
         }
-        bounded.sort_unstable();
-        bounded.dedup();
-        let mut operands = Vec::new();
+        let mut operands = self.definitions.like(false);
         for subject in self.definition_closure(proposition_subjects(goal)) {
             subject.visit_value_ids(|id| {
-                operands.push(id);
+                if let Some(slot) = operands.get_mut(id) {
+                    *slot = true;
+                }
                 true
             });
         }
-        operands.sort_unstable();
-        operands.dedup();
         // A call's published result equality names its operands even when its
         // result has no executable arithmetic definition in the caller.
         let mut related = operands.clone();
         for fact in &self.facts {
             let equation = fact.proposition();
             if matches!(equation, Proposition::IntegerMathEqual(..))
-                && equation.any_value_id(|id| operands.binary_search(&id).is_ok())
+                && equation.any_value_id(|id| operands.get(id).copied().unwrap_or(false))
             {
                 equation.visit_value_ids(|id| {
-                    related.push(id);
+                    if let Some(slot) = related.get_mut(id) {
+                        *slot = true;
+                    }
                 });
             }
         }
-        related.sort_unstable();
-        related.dedup();
         let candidates = self.facts.iter().filter_map(|fact| {
             let Proposition::LessOrEqual(left, right) = fact.proposition() else {
                 return None;
@@ -508,8 +510,9 @@ impl<'a> Prover<'a> {
                 return None;
             };
             let endpoint = endpoint.integer_value()?;
-            (bounded.binary_search(id).is_ok() && related.binary_search(id).is_ok())
-                .then_some((integer, left, right, endpoint))
+            (bounded.get(*id).copied().unwrap_or(false)
+                && related.get(*id).copied().unwrap_or(false))
+            .then_some((integer, left, right, endpoint))
         });
         // Spend at most one pair of branches. Prefer the requested limit when
         // more than one known endpoint is connected to the goal.
@@ -535,7 +538,9 @@ impl<'a> Prover<'a> {
         if opposite.is_empty() {
             return None;
         }
-        opposite.sort_unstable();
+        if opposite.len() > 1 && !opposite.is_sorted() {
+            opposite.sort_unstable();
+        }
         let id = boolean_tests(left).find_map(|(id, polarity)| {
             if opposite.binary_search(&(id, !polarity)).is_err() {
                 return None;
@@ -845,7 +850,9 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        choice_owner.sort_unstable_by_key(|(id, _)| *id);
+        if choice_owner.len() > 1 && !choice_owner.is_sorted_by_key(|(id, _)| *id) {
+            choice_owner.sort_unstable_by_key(|(id, _)| *id);
+        }
         let mut unique_owner: Vec<(ValueId, Option<usize>)> =
             Vec::with_capacity(choice_owner.len());
         for (id, owner) in choice_owner {
@@ -879,8 +886,12 @@ impl<'a> Prover<'a> {
             }
             collect_proposition_values(proposition, &mut connected);
         }
-        connected.sort_unstable();
-        connected.dedup();
+        if connected.len() > 1 {
+            if !connected.is_sorted() {
+                connected.sort_unstable();
+            }
+            connected.dedup();
+        }
         connected
     }
 
