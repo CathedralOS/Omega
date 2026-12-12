@@ -34,8 +34,12 @@ impl Coverage {
                 },
             ) if Rc::ptr_eq(fork, &incoming) => {
                 for arm in more {
-                    if let Err(at) = returned.binary_search(&arm) {
-                        returned.insert(at, arm);
+                    if let Err(at) = find_sorted_slot(returned, &arm) {
+                        if at == returned.len() {
+                            returned.push(arm);
+                        } else {
+                            returned.insert(at, arm);
+                        }
                     }
                 }
                 if returned.len() == fork.1 {
@@ -221,14 +225,12 @@ impl<'m> Frontier<'m> {
             });
         }
         let key = Coordinate(coordinates, path.memory.step_alternatives.clone());
-        if self.visited.binary_search(&key).is_ok() {
+        if find_sorted_slot(&self.visited, &key).is_ok() {
             return Err(path);
         }
-        match self
-            .pending
-            .binary_search_by(|(existing, _)| key.cmp(existing))
-        {
+        match find_sorted_slot_by(&self.pending, |(existing, _)| key.cmp(existing)) {
             Ok(index) => self.pending[index].1.join(path),
+            Err(index) if index == self.pending.len() => self.pending.push((key, path)),
             Err(index) => self.pending.insert(index, (key, path)),
         }
         Ok(())
@@ -239,9 +241,44 @@ impl<'m> Frontier<'m> {
             return self.linear.take();
         }
         let (key, path) = self.pending.pop()?;
-        if let Err(index) = self.visited.binary_search(&key) {
-            self.visited.insert(index, key);
+        if let Err(index) = find_sorted_slot(&self.visited, &key) {
+            if index == self.visited.len() {
+                self.visited.push(key);
+            } else {
+                self.visited.insert(index, key);
+            }
         }
         Some(path)
+    }
+}
+
+fn find_sorted_slot<T: Ord>(sorted: &[T], target: &T) -> Result<usize, usize> {
+    find_sorted_slot_by(sorted, |existing| existing.cmp(target))
+}
+
+fn find_sorted_slot_by<T>(
+    sorted: &[T],
+    cmp: impl Fn(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(last) = sorted.last() else {
+        return Err(0);
+    };
+    let last_index = sorted.len() - 1;
+    match cmp(last) {
+        std::cmp::Ordering::Less => return Err(sorted.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    match cmp(&sorted[0]) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match sorted[1..last_index].binary_search_by(cmp) {
+        Ok(offset) => Ok(1 + offset),
+        Err(offset) => Err(1 + offset),
     }
 }

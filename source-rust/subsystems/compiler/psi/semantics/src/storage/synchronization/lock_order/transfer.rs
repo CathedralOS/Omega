@@ -513,9 +513,25 @@ fn apply_atomic_store(
         def_stores.push((target.clone(), scalar));
         return;
     }
-    match def_stores.binary_search_by(|(r, _)| r.cmp(target)) {
-        Ok(existing_index) => def_stores[existing_index].1 = scalar,
-        Err(insert_index) => def_stores.insert(insert_index, (target.clone(), scalar)),
+    match target.cmp(&def_stores[0].0) {
+        std::cmp::Ordering::Less => {
+            def_stores.insert(0, (target.clone(), scalar));
+            return;
+        }
+        std::cmp::Ordering::Equal => {
+            def_stores[0].1 = scalar;
+            return;
+        }
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = def_stores.len() - 1;
+    if last_index <= 1 {
+        def_stores.insert(1, (target.clone(), scalar));
+        return;
+    }
+    match def_stores[1..last_index].binary_search_by(|(r, _)| r.cmp(target)) {
+        Ok(existing_index) => def_stores[1 + existing_index].1 = scalar,
+        Err(insert_index) => def_stores.insert(1 + insert_index, (target.clone(), scalar)),
     }
 }
 
@@ -537,10 +553,23 @@ pub(super) fn insert_held(
         held.push((resource, condition));
         return true;
     }
-    match held.binary_search_by(|(r, _)| r.cmp(&resource)) {
+    match resource.cmp(&held[0].0) {
+        std::cmp::Ordering::Less => {
+            held.insert(0, (resource, condition));
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = held.len() - 1;
+    if last_index <= 1 {
+        held.insert(1, (resource, condition));
+        return true;
+    }
+    match held[1..last_index].binary_search_by(|(r, _)| r.cmp(&resource)) {
         Ok(_) => false,
         Err(insert_index) => {
-            held.insert(insert_index, (resource, condition));
+            held.insert(1 + insert_index, (resource, condition));
             true
         }
     }
@@ -639,9 +668,13 @@ pub(super) fn intersect_stores(
                 return changed;
             }
             let before = existing.len();
+            let mut src_cursor = 0usize;
             existing.retain(|entry| {
-                src.binary_search_by(|(r, _)| r.cmp(&entry.0))
-                    .is_ok_and(|idx| src[idx].1 == entry.1)
+                while src_cursor < src.len() && src[src_cursor].0 < entry.0 {
+                    src_cursor += 1;
+                }
+                src.get(src_cursor)
+                    .is_some_and(|(r, val)| *r == entry.0 && *val == entry.1)
             });
             existing.len() != before
         }

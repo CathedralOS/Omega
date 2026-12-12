@@ -194,7 +194,8 @@ impl<'a> DefaultRequirements<'a> {
             if !closure.contains(&id) {
                 closure.push(id);
             }
-            if let Ok(position) = self.domains.binary_search_by_key(&id, |row| row.id)
+            if let Some(position) =
+                super::sorted_index_by_u64_id(self.domains, id.get(), |row| row.id.get())
                 && let Some(rows) = self.domains[position].required_domain_closure(self.domains)
             {
                 for row in rows {
@@ -219,7 +220,9 @@ impl<'a> DefaultRequirements<'a> {
         let required_ids = self.domain_closure_ids(required);
         let mut delivered_ids: Option<Vec<StructuralDomainId>> = None;
         for id in required_ids {
-            let Ok(position) = self.domains.binary_search_by_key(&id, |row| row.id) else {
+            let Some(position) =
+                super::sorted_index_by_u64_id(self.domains, id.get(), |row| row.id.get())
+            else {
                 continue;
             };
             let Some(routes) = self.domains[position].establishment_routes.as_deref() else {
@@ -556,11 +559,10 @@ impl<'a> DefaultRequirements<'a> {
                 DefaultDemand::Restoration,
                 &delivered_elem,
             )? {
-                let row = self
-                    .domains
-                    .binary_search_by_key(&domain_id, |row| row.id)
-                    .ok()
-                    .map(|pos| &self.domains[pos]);
+                let row = super::sorted_index_by_u64_id(self.domains, domain_id.get(), |row| {
+                    row.id.get()
+                })
+                .map(|pos| &self.domains[pos]);
                 if row.is_some_and(|row| {
                     row.byte_predicate.is_some()
                         || row

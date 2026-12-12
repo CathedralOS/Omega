@@ -156,19 +156,111 @@ pub fn formal_domains_cover_requirements(
         }
         let declared = &memberships[position];
         if requirement.path.is_empty() {
-            declared.whole.binary_search(&requirement.domain).is_ok()
+            sorted_index_by_u64_id(&declared.whole, requirement.domain.get(), |id| id.get())
+                .is_some()
         } else {
-            declared
-                .projected
-                .binary_search_by(|membership| {
-                    membership
-                        .path
-                        .cmp(&requirement.path)
-                        .then_with(|| membership.domain.cmp(&requirement.domain))
-                })
-                .is_ok()
+            contains_projected_membership(
+                &declared.projected,
+                &requirement.path,
+                requirement.domain,
+            )
         }
     })
+}
+
+pub(super) fn sorted_index_by_u64_id<T>(
+    sorted: &[T],
+    target: u64,
+    key: impl Fn(&T) -> u64,
+) -> Option<usize> {
+    let first = key(sorted.first()?);
+    if target <= first {
+        return (target == first).then_some(0);
+    }
+    let last_index = sorted.len() - 1;
+    let last = key(&sorted[last_index]);
+    if target >= last {
+        return (target == last).then_some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    if let Some(slot) = target
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(slot)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(slot);
+    }
+    if let Some(offset) = target
+        .checked_sub(first)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(offset)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(offset);
+    }
+    sorted[1..last_index]
+        .binary_search_by_key(&target, key)
+        .ok()
+        .map(|slot| 1 + slot)
+}
+
+fn contains_projected_membership(
+    projected: &[StructuralPathQualification],
+    path: &[StructuralPathSegment],
+    domain: StructuralDomainId,
+) -> bool {
+    let cmp = |membership: &StructuralPathQualification| {
+        membership
+            .path
+            .as_slice()
+            .cmp(path)
+            .then_with(|| membership.domain.cmp(&domain))
+    };
+    let Some(first) = projected.first() else {
+        return false;
+    };
+    match cmp(first) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = projected.len() - 1;
+    match cmp(&projected[last_index]) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    projected[1..last_index].binary_search_by(cmp).is_ok()
+}
+
+fn find_change_index<K: Ord, V>(changes: &[(K, V)], target: K) -> Option<usize> {
+    let first = &changes.first()?.0;
+    match target.cmp(first) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = changes.len() - 1;
+    match target.cmp(&changes[last_index].0) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    changes[1..last_index]
+        .binary_search_by(|(k, _)| k.cmp(&target))
+        .ok()
+        .map(|slot| 1 + slot)
 }
 
 struct Declared<'a> {
@@ -279,16 +371,11 @@ impl<'a> Declared<'a> {
     /// What `place` declares. A root no declaration covers (a literal, an
     /// attachment, a trivial local) holds no membership.
     fn root(&self, place: PlaceId) -> Memberships {
-        self.declared
-            .binary_search_by_key(&place, |(id, _, _)| *id)
-            .map(|index| self.declared[index].2.clone())
-            .unwrap_or_default()
+        self.row(place).map(|row| row.2.clone()).unwrap_or_default()
     }
 
     fn row(&self, place: PlaceId) -> Option<&(PlaceId, StructuralTypeId, Memberships)> {
-        self.declared
-            .binary_search_by_key(&place, |(id, _, _)| *id)
-            .ok()
+        sorted_index_by_u64_id(&self.declared, place.get(), |(id, _, _)| id.get())
             .map(|index| &self.declared[index])
     }
 
@@ -648,8 +735,7 @@ pub fn byte_qualification_change_judgments_in(
                     machine: Some(machine.id),
                     detail: "byte qualification argument ordinal overflow",
                 })?;
-                let Ok(change_idx) = changes.binary_search_by_key(&(edge, ordinal), |(k, _)| *k)
-                else {
+                let Some(change_idx) = find_change_index(&changes, (edge, ordinal)) else {
                     continue;
                 };
                 let change = changes[change_idx].1;

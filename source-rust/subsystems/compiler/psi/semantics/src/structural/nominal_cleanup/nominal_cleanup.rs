@@ -27,15 +27,56 @@ impl<'a> MachineIndex<'a> {
 
     fn slot(&self, id: semantic_vocabulary::MachineId) -> Option<usize> {
         match self {
-            Self::Sorted(machines) => machines
-                .binary_search_by_key(&id, |machine| machine.id)
-                .ok(),
-            Self::Indexed(positions) => positions
-                .binary_search_by_key(&id, |&(machine_id, _)| machine_id)
-                .ok()
-                .map(|idx| positions[idx].1),
+            Self::Sorted(machines) => find_machine_by_id(machines, id, |machine| machine.id),
+            Self::Indexed(positions) => {
+                find_machine_by_id(positions, id, |&(machine_id, _)| machine_id)
+                    .map(|idx| positions[idx].1)
+            }
         }
     }
+}
+
+fn find_machine_by_id<T>(
+    sorted: &[T],
+    target: semantic_vocabulary::MachineId,
+    key: impl Fn(&T) -> semantic_vocabulary::MachineId,
+) -> Option<usize> {
+    let first = key(sorted.first()?);
+    if target <= first {
+        return (target == first).then_some(0);
+    }
+    let last_index = sorted.len() - 1;
+    let last = key(&sorted[last_index]);
+    if target >= last {
+        return (target == last).then_some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(slot)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(slot);
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(offset)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(offset);
+    }
+    sorted[1..last_index]
+        .binary_search_by_key(&target, key)
+        .ok()
+        .map(|slot| 1 + slot)
 }
 
 /// Authenticate declaration selections once before replaying operations.

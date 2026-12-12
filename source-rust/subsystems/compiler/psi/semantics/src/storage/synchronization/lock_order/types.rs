@@ -315,21 +315,42 @@ fn merge_sorted_lock_resources(target: &mut Vec<LockResource>, incoming: &[LockR
 
 impl BranchTargets {
     fn add(&mut self, edge: IncomingEdge, locks: &[LockResource]) -> bool {
-        let arm = if self
-            .arms
-            .last()
-            .is_none_or(|(last_edge, _)| *last_edge < edge)
-        {
-            self.arms.push((edge, Vec::new()));
-            &mut self.arms.last_mut().unwrap().1
-        } else {
-            match self.arms.binary_search_by_key(&edge, |arm| arm.0) {
-                Ok(arm_index) => &mut self.arms[arm_index].1,
-                Err(arm_index) => {
-                    self.arms.insert(arm_index, (edge, Vec::new()));
-                    &mut self.arms[arm_index].1
-                }
+        let arm = match self.arms.last() {
+            None => {
+                self.arms.push((edge, Vec::new()));
+                &mut self.arms[0].1
             }
+            Some(&(last_edge, _)) => match last_edge.cmp(&edge) {
+                std::cmp::Ordering::Less => {
+                    self.arms.push((edge, Vec::new()));
+                    &mut self.arms.last_mut().unwrap().1
+                }
+                std::cmp::Ordering::Equal => &mut self.arms.last_mut().unwrap().1,
+                std::cmp::Ordering::Greater => match edge.cmp(&self.arms[0].0) {
+                    std::cmp::Ordering::Less => {
+                        self.arms.insert(0, (edge, Vec::new()));
+                        &mut self.arms[0].1
+                    }
+                    std::cmp::Ordering::Equal => &mut self.arms[0].1,
+                    std::cmp::Ordering::Greater => {
+                        let last_index = self.arms.len() - 1;
+                        if last_index <= 1 {
+                            self.arms.insert(1, (edge, Vec::new()));
+                            &mut self.arms[1].1
+                        } else {
+                            match self.arms[1..last_index].binary_search_by_key(&edge, |arm| arm.0)
+                            {
+                                Ok(offset) => &mut self.arms[1 + offset].1,
+                                Err(offset) => {
+                                    let arm_index = 1 + offset;
+                                    self.arms.insert(arm_index, (edge, Vec::new()));
+                                    &mut self.arms[arm_index].1
+                                }
+                            }
+                        }
+                    }
+                },
+            },
         };
         let changed = merge_sorted_lock_resources(arm, locks);
         merge_sorted_lock_resources(&mut self.targets, locks);
@@ -345,6 +366,27 @@ pub(super) enum LockTargets {
     One(LockResource),
     Several(Vec<LockResource>),
     ByEdge(Box<BranchTargets>),
+}
+
+fn sorted_contains_lock_resource(sorted: &[LockResource], target: &LockResource) -> bool {
+    let Some(first) = sorted.first() else {
+        return false;
+    };
+    match target.cmp(first) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    match target.cmp(&sorted[last_index]) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    sorted[1..last_index].binary_search(target).is_ok()
 }
 
 impl LockTargets {
@@ -411,8 +453,8 @@ impl LockTargets {
                     std::cmp::Ordering::Less => left_index += 1,
                     std::cmp::Ordering::Greater => right_index += 1,
                     std::cmp::Ordering::Equal => {
-                        if a.arms[left_index].1.binary_search(left).is_ok()
-                            && b.arms[right_index].1.binary_search(right).is_ok()
+                        if sorted_contains_lock_resource(&a.arms[left_index].1, left)
+                            && sorted_contains_lock_resource(&b.arms[right_index].1, right)
                         {
                             return true;
                         }
