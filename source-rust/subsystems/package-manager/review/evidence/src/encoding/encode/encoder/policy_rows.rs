@@ -9,7 +9,7 @@ impl Encoder<'_> {
         depth: usize,
     ) -> Self {
         Self {
-            measure_only: true,
+            write_binary: false,
             policy_elements: Some(elements),
             maximum_policy_depth: depth,
             text: maximum_text.map(Writer::measured),
@@ -26,7 +26,7 @@ impl Encoder<'_> {
         let mut encoder = Self {
             policy_elements: Some(elements),
             maximum_policy_depth: depth,
-            retain_binary_with_text: text.is_some(),
+            write_binary: true,
             text: text.map(Writer::preallocated).transpose()?,
             ..Self::bounded(bytes)
         };

@@ -20,8 +20,7 @@ pub(crate) struct Encoder<'text> {
     encoded_bytes: usize,
     maximum_bytes: usize,
     exceeded: bool,
-    measure_only: bool,
-    retain_binary_with_text: bool,
+    write_binary: bool,
     policy_elements: Option<usize>,
     policy_depth: usize,
     maximum_policy_depth: usize,
@@ -41,8 +40,7 @@ impl<'text> Encoder<'text> {
             encoded_bytes: 0,
             maximum_bytes,
             exceeded: false,
-            measure_only: false,
-            retain_binary_with_text: false,
+            write_binary: true,
             policy_elements: None,
             policy_depth: 0,
             maximum_policy_depth: 0,
@@ -76,6 +74,7 @@ impl<'text> Encoder<'text> {
         policy: impl Fn(&mut Self, &T) -> Result<(), PackageReviewEncodingError>,
     ) -> Result<Vec<u8>, PackageReviewEncodingError> {
         let mut encoder = Self::policy_bounded(4 * 1024 * 1024);
+        let _ = encoder.output.try_reserve(256);
         encoder.fixed_bytes(magic);
         encoder.u16(nominal_version);
         policy(&mut encoder, row)?;
@@ -164,10 +163,7 @@ impl<'text> Encoder<'text> {
             return;
         }
         self.encoded_bytes = required;
-        if self.measure_only
-            || (self.text.is_some() && !self.retain_binary_with_text)
-            || self.membership.is_some()
-        {
+        if !self.write_binary {
             return;
         }
         if self.output.capacity() - self.output.len() < bytes.len()
@@ -196,10 +192,7 @@ impl<'text> Encoder<'text> {
             return;
         }
         self.encoded_bytes = required;
-        if self.measure_only
-            || (self.text.is_some() && !self.retain_binary_with_text)
-            || self.membership.is_some()
-        {
+        if !self.write_binary {
             return;
         }
         if self.output.capacity() - self.output.len() < total

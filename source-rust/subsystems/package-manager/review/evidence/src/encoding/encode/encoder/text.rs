@@ -45,6 +45,7 @@ impl<'text> Encoder<'text> {
     pub(in crate::encoding) fn policy_text(writer: Writer<'text>) -> Self {
         Self {
             text: Some(writer),
+            write_binary: false,
             ..Self::policy_bounded(4 * 1024 * 1024)
         }
     }

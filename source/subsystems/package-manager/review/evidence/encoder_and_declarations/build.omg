@@ -1,0 +1,8 @@
+use encoder_and_declarations_test.omg as ead_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoder_and_declarations" };
+    _ = builder.tests.group::<|ead_test|::EncoderAndDeclarationsTests::run>();
+}
