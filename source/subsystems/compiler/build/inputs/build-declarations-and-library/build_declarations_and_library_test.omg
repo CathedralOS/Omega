@@ -1,0 +1,397 @@
+use build_declarations.omg as bd;
+use build_library.omg as bl;
+
+public trait BuildDeclarationsAndLibraryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// Mirrors `declarations/tests.rs::successor_entry_selects_one_package_relative_omega_file`,
+// `build_declaration.rs::ProjectName` / `WorkspaceMemberPath`, and `entry.rs::StageRoots`.
+public machine test_declarations_and_entry_validation()
+    satisfies BuildDeclarationsAndLibraryTests::run
+    crashes? Trap
+{
+    // Canonical tags.
+    require_true(|bd|::build_declaration_canonical_tag(0u8) == |bd|::BUILD_DECL_PACKAGE);
+    require_true(|bd|::build_declaration_canonical_tag(1u8) == |bd|::BUILD_DECL_APPLICATION);
+    require_true(|bd|::build_declaration_canonical_tag(2u8) == |bd|::BUILD_DECL_WORKSPACE);
+    require_true(|bd|::build_declaration_canonical_tag(3u8) == |bd|::BUILD_DECL_SHARED_LIBRARY);
+    require_true(|bd|::dependency_purpose_canonical_tag(0u8) == 0u8);
+    require_true(|bd|::dependency_purpose_canonical_tag(1u8) == 1u8);
+    require_true(|bd|::dependency_purpose_is_product(|bd|::PURPOSE_PRODUCT));
+    require_true(!|bd|::dependency_purpose_is_product(|bd|::PURPOSE_BUILD));
+
+    // ProjectName::is_valid.
+    let pn_ok1: [u8; 9] = "my_pkg_01";
+    let pn_ok2: [u8; 1] = "a";
+    let pn_bad_upper: [u8; 5] = "MyPkg";
+    let pn_bad_lead_digit: [u8; 4] = "1pkg";
+    let pn_bad_trail_sep: [u8; 4] = "pkg_";
+    let pn_bad_double_sep: [u8; 5] = "a__b1";
+    require_true(!|bd|::project_name_is_valid(@pn_ok1[0..0]));
+    require_true(|bd|::project_name_is_valid(@pn_ok1[..]));
+    require_true(|bd|::project_name_is_valid(@pn_ok2[..]));
+    require_true(!|bd|::project_name_is_valid(@pn_bad_upper[..]));
+    require_true(!|bd|::project_name_is_valid(@pn_bad_lead_digit[..]));
+    require_true(!|bd|::project_name_is_valid(@pn_bad_trail_sep[..]));
+    require_true(!|bd|::project_name_is_valid(@pn_bad_double_sep[..]));
+
+    // WorkspaceMemberPath::is_valid.
+    let wm_ok1: [u8; 13] = "sub/pkg-1_a.2";
+    let wm_bad_abs: [u8; 4] = "/sub";
+    let wm_bad_trail: [u8; 4] = "sub/";
+    let wm_bad_bs: [u8; 3] = "a\\b";
+    let wm_bad_dot: [u8; 5] = "a/./b";
+    let wm_bad_dotdot: [u8; 6] = "a/../b";
+    let wm_bad_empty_seg: [u8; 4] = "a//b";
+    let wm_bad_space: [u8; 5] = "a b/c";
+    require_true(!|bd|::workspace_member_is_valid(@wm_ok1[0..0]));
+    require_true(|bd|::workspace_member_is_valid(@wm_ok1[..]));
+    require_true(!|bd|::workspace_member_is_valid(@wm_bad_abs[..]));
+    require_true(!|bd|::workspace_member_is_valid(@wm_bad_trail[..]));
+    require_true(!|bd|::workspace_member_is_valid(@wm_bad_bs[..]));
+    require_true(!|bd|::workspace_member_is_valid(@wm_bad_dot[..]));
+    require_true(!|bd|::workspace_member_is_valid(@wm_bad_dotdot[..]));
+    require_true(!|bd|::workspace_member_is_valid(@wm_bad_empty_seg[..]));
+    require_true(!|bd|::workspace_member_is_valid(@wm_bad_space[..]));
+
+    // BuildEntryPath::validate (all cases from declarations/tests.rs).
+    let be_ok1: [u8; 13] = "configure.omg";
+    let be_ok2: [u8; 18] = "stages/compile.omg";
+    let be_ok3: [u8; 14] = "build.lock.omg";
+    require_true(|bd|::build_entry_is_valid(@be_ok1[..]));
+    require_true(|bd|::build_entry_is_valid(@be_ok2[..]));
+    require_true(|bd|::build_entry_is_valid(@be_ok3[..]));
+
+    let be_bad_no_ext: [u8; 5] = "build";
+    let be_bad_dot_omg: [u8; 4] = ".omg";
+    let be_bad_nested_dot_omg: [u8; 6] = "a/.omg";
+    let be_bad_dir: [u8; 6] = "stage/";
+    let be_bad_up: [u8; 14] = "../outside.omg";
+    let be_bad_cur: [u8; 10] = "./main.omg";
+    let be_bad_abs: [u8; 9] = "/main.omg";
+    let be_bad_double_slash: [u8; 11] = "a//main.omg";
+    let be_bad_win_drive: [u8; 11] = "C:\\main.omg";
+    let be_bad_nested_drive: [u8; 13] = "a/C:/main.omg";
+    let be_bad_mid_up: [u8; 21] = "build.omg/../main.omg";
+    require_true(!|bd|::build_entry_is_valid(@be_ok1[0..0]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_no_ext[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_dot_omg[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_nested_dot_omg[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_dir[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_up[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_cur[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_abs[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_double_slash[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_win_drive[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_nested_drive[..]));
+    require_true(!|bd|::build_entry_is_valid(@be_bad_mid_up[..]));
+
+    // UTF-8 validation rejects invalid UTF-8 bytes in snapshot relative paths.
+    let bad_utf8: [u8; 6] = [255u8, 97u8, 46u8, 111u8, 109u8, 103u8];
+    let ok_utf8: [u8; 6] = [195u8, 169u8, 46u8, 111u8, 109u8, 103u8]; // "é.omg"
+    let bad_surrogate: [u8; 7] = [237u8, 160u8, 128u8, 46u8, 111u8, 109u8, 103u8];
+    require_true(!|bd|::build_entry_is_valid(@bad_utf8[..]));
+    require_true(|bd|::build_entry_is_valid(@ok_utf8[..]));
+    require_true(!|bd|::build_entry_is_valid(@bad_surrogate[..]));
+
+    // same_file_spelling normalizes host separator only.
+    let p_fwd: [u8; 10] = "a/main.omg";
+    let p_bs: [u8; 10] = "a\\main.omg";
+    require_true(|bd|::same_file_spelling(@p_fwd[..], @p_bs[..], 92u8));
+    require_true(!|bd|::same_file_spelling(@p_fwd[..], @p_bs[..], 47u8));
+
+    // StageRoots::prepare decision table.
+    let init_dir_build: |bd|::StageSelectionOutcome = |bd|::select_stage_roots(|bd|::StageSelectionInput {
+        is_successor: false,
+        root_is_dir: true,
+        dir_has_build_omg: true,
+        same_canonical_spelling: true,
+        selected_is_regular_file: true,
+        free_build_machine_count: 1u64,
+        has_free_main_machine: false,
+        candidate_main_differs_from_entry: true,
+        candidate_main_is_file: true
+    });
+    require_true(init_dir_build.status == |bd|::STAGE_STATUS_OK);
+    require_true(init_dir_build.resolved_entry_kind == |bd|::STAGE_ROOT_KIND_DIR_BUILD_OMG);
+    require_true(init_dir_build.has_build_root);
+    require_true(init_dir_build.product_root_kind == |bd|::PRODUCT_ROOT_SIBLING_MAIN_OMG);
+
+    let succ_ok: |bd|::StageSelectionOutcome = |bd|::select_stage_roots(|bd|::StageSelectionInput {
+        is_successor: true,
+        root_is_dir: false,
+        dir_has_build_omg: false,
+        same_canonical_spelling: true,
+        selected_is_regular_file: true,
+        free_build_machine_count: 1u64,
+        has_free_main_machine: false,
+        candidate_main_differs_from_entry: true,
+        candidate_main_is_file: true
+    });
+    require_true(succ_ok.status == |bd|::STAGE_STATUS_OK);
+    require_true(succ_ok.product_root_kind == |bd|::PRODUCT_ROOT_PACKAGE_ROOT_MAIN_OMG);
+
+    let succ_bad_spelling: |bd|::StageSelectionOutcome = |bd|::select_stage_roots(|bd|::StageSelectionInput {
+        is_successor: true,
+        root_is_dir: false,
+        dir_has_build_omg: false,
+        same_canonical_spelling: false,
+        selected_is_regular_file: true,
+        free_build_machine_count: 1u64,
+        has_free_main_machine: false,
+        candidate_main_differs_from_entry: false,
+        candidate_main_is_file: false
+    });
+    require_true(succ_bad_spelling.status == |bd|::STAGE_STATUS_ERR_SUCCESSOR_NOT_DIRECT_FILE);
+
+    let succ_no_build: |bd|::StageSelectionOutcome = |bd|::select_stage_roots(|bd|::StageSelectionInput {
+        is_successor: true,
+        root_is_dir: false,
+        dir_has_build_omg: false,
+        same_canonical_spelling: true,
+        selected_is_regular_file: true,
+        free_build_machine_count: 0u64,
+        has_free_main_machine: true,
+        candidate_main_differs_from_entry: false,
+        candidate_main_is_file: false
+    });
+    require_true(succ_no_build.status == |bd|::STAGE_STATUS_ERR_SUCCESSOR_NO_BUILD_MACHINE);
+
+    let dup_build: |bd|::StageSelectionOutcome = |bd|::select_stage_roots(|bd|::StageSelectionInput {
+        is_successor: false,
+        root_is_dir: false,
+        dir_has_build_omg: false,
+        same_canonical_spelling: true,
+        selected_is_regular_file: true,
+        free_build_machine_count: 2u64,
+        has_free_main_machine: false,
+        candidate_main_differs_from_entry: false,
+        candidate_main_is_file: false
+    });
+    require_true(dup_build.status == |bd|::STAGE_STATUS_ERR_MULTIPLE_BUILD_MACHINES);
+}
+
+// Mirrors `build_prelude.rs` and `supplied_library.rs`.
+public machine test_build_prelude_and_supplied_library()
+    satisfies BuildDeclarationsAndLibraryTests::run
+    crashes? Trap
+{
+    // Build prelude injection + scoped BuildPlan alias when another file defines BuildPlan.
+    let roots_alias: [|bl|::SourceRootSummary; 2] = [
+        |bl|::SourceRootSummary {
+            source_id: 10u64,
+            has_build_machine: true,
+            declares_build_data: false
+        },
+        |bl|::SourceRootSummary {
+            source_id: 20u64,
+            has_build_machine: false,
+            declares_build_data: true
+        }
+    ];
+    let d1: |bl|::BuildPreludeDecision = |bl|::prepare_build_prelude(@roots_alias[..], true, 10u64);
+    require_true(d1.inject && d1.has_alias_for && d1.alias_source_id == 10u64);
+
+    // No injection when build.omg declares its own BuildPlan.
+    let roots_own: [|bl|::SourceRootSummary; 1] = [|bl|::SourceRootSummary { source_id: 10u64, has_build_machine: true, declares_build_data: true }];
+    let d2: |bl|::BuildPreludeDecision = |bl|::prepare_build_prelude(@roots_own[..], true, 10u64);
+    require_true(!d2.inject && !d2.has_alias_for);
+
+    // Injection without alias when no other file declares BuildPlan.
+    let roots_clean: [|bl|::SourceRootSummary; 2] = [
+        |bl|::SourceRootSummary {
+            source_id: 10u64,
+            has_build_machine: true,
+            declares_build_data: false
+        },
+        |bl|::SourceRootSummary {
+            source_id: 20u64,
+            has_build_machine: false,
+            declares_build_data: false
+        }
+    ];
+    let d3: |bl|::BuildPreludeDecision = |bl|::prepare_build_prelude(@roots_clean[..], true, 10u64);
+    require_true(d3.inject && !d3.has_alias_for);
+
+    // SuppliedBuildLibrary validation.
+    let valid_spec: |bl|::SuppliedLibrarySpec = |bl|::SuppliedLibrarySpec {
+        root_role: |bd|::BUILD_DECL_PACKAGE,
+        purpose: |bd|::PURPOSE_BUILD,
+        root_package: 7u64,
+        closure_digest: 99u64,
+        all_closure_sources_captured: true,
+        has_handoff: true,
+        handoff_package: 7u64,
+        handoff_purpose: |bd|::PURPOSE_BUILD,
+        handoff_closure_digest: 99u64,
+        handoff_target_profile: 3u64,
+        has_handoff_exec_profile: true,
+        handoff_exec_profile: 3u64,
+        max_reach_mask: 13u64
+    };
+    let good_alias: [u8; 7] = "helpers";
+    let bad_alias: [u8; 7] = "Helpers";
+    require_true(|bl|::validate_supplied_build_library(valid_spec, @good_alias[..]) == |bl|::SUPPLIED_OK);
+    require_true(|bl|::validate_supplied_build_library(valid_spec, @bad_alias[..]) == |bl|::SUPPLIED_ERR_INVALID_ALIAS);
+
+    let wrong_purpose: |bl|::SuppliedLibrarySpec = |bl|::SuppliedLibrarySpec {
+        root_role: |bd|::BUILD_DECL_PACKAGE,
+        purpose: |bd|::PURPOSE_PRODUCT,
+        root_package: 7u64,
+        closure_digest: 99u64,
+        all_closure_sources_captured: true,
+        has_handoff: true,
+        handoff_package: 7u64,
+        handoff_purpose: |bd|::PURPOSE_BUILD,
+        handoff_closure_digest: 99u64,
+        handoff_target_profile: 3u64,
+        has_handoff_exec_profile: true,
+        handoff_exec_profile: 3u64,
+        max_reach_mask: 13u64
+    };
+    require_true(|bl|::validate_supplied_build_library(wrong_purpose, @good_alias[..]) == |bl|::SUPPLIED_ERR_NOT_BUILD_PACKAGE);
+
+    // Execution profile & reach attenuation.
+    require_true(|bl|::supplied_library_require_execution_profile(valid_spec, 3u64) == |bl|::SUPPLIED_OK);
+    require_true(|bl|::supplied_library_require_execution_profile(valid_spec, 4u64) == |bl|::SUPPLIED_ERR_PROFILE_MISMATCH);
+    require_true(|bl|::supplied_library_attenuate_reach(valid_spec, 9u64) == |bl|::SUPPLIED_OK);
+    require_true(|bl|::supplied_library_attenuate_reach(valid_spec, 15u64) == |bl|::SUPPLIED_ERR_REACH_EXCEEDED);
+
+    // Provider handoff lookup (root vs Product dependency vs Build dependency ignored).
+    let deps: [|bl|::ProviderHandoffRow; 2] = [
+        |bl|::ProviderHandoffRow {
+            purpose: |bd|::PURPOSE_BUILD,
+            package_id: 8u64,
+            handoff_id: 800u64
+        },
+        |bl|::ProviderHandoffRow {
+            purpose: |bd|::PURPOSE_PRODUCT,
+            package_id: 9u64,
+            handoff_id: 900u64
+        }
+    ];
+    let h_root: |bl|::ProviderHandoffLookup = |bl|::supplied_library_provider_handoff(7u64, 700u64, @deps[..], 7u64);
+    require_true(h_root.found && h_root.handoff_id == 700u64);
+    let h_prod: |bl|::ProviderHandoffLookup = |bl|::supplied_library_provider_handoff(7u64, 700u64, @deps[..], 9u64);
+    require_true(h_prod.found && h_prod.handoff_id == 900u64);
+    let h_build: |bl|::ProviderHandoffLookup = |bl|::supplied_library_provider_handoff(7u64, 700u64, @deps[..], 8u64);
+    require_true(!h_build.found);
+    require_true(|bl|::supplied_library_validate_handoff(800u64, @deps[..]) == |bl|::SUPPLIED_OK);
+    require_true(|bl|::supplied_library_validate_handoff(900u64, @deps[..]) == |bl|::SUPPLIED_ERR_HANDOFF_NOT_IN_JOIN);
+
+    // Declaration scope collection with check_owner grants.
+    let lib_roots: [u64; 1] = [7u64];
+    let closure_pkgs: [u64; 2] = [7u64, 9u64];
+    let closure_edges: [|bl|::ClosureEdge; 1] = [|bl|::ClosureEdge { requester: 7u64, target: 9u64 }];
+    mutable out_pkgs: [u64; 4];
+    mutable out_edges: [|bl|::ClosureEdge; 4];
+    let scope_res: |bl|::ScopeCollectResult = |bl|::collect_supplied_library_declaration_scope(
+        @lib_roots[..],
+        @closure_pkgs[..],
+        @closure_edges[..],
+        true,
+        1u64,
+        @mutable out_pkgs[..],
+        @mutable out_edges[..]
+    );
+    require_true(scope_res.has_scope && !scope_res.overflow && scope_res.packages_len == 3u64 && scope_res.edges_len == 2u64);
+    require_true(out_pkgs[0u64] == 1u64 && out_pkgs[1u64] == 7u64 && out_pkgs[2u64] == 9u64);
+    require_true(out_edges[0u64].requester == 7u64 && out_edges[0u64].target == 9u64);
+    require_true(out_edges[1u64].requester == 1u64 && out_edges[1u64].target == 7u64);
+
+    // SuppliedLibraryConsent::allows_supplied_library.
+    let bindings: [|bl|::SuppliedLibraryBinding; 1] = [|bl|::SuppliedLibraryBinding { root_package: 7u64, has_package_root: true, package_root_id: 42u64 }];
+    let ok_file: |bl|::SuppliedLibraryFileInfo = |bl|::SuppliedLibraryFileInfo {
+        exists: true,
+        is_selected: true,
+        origin: |bl|::SOURCE_ORIGIN_USER,
+        dependency_scope: |bd|::PURPOSE_BUILD,
+        span_start: 10u64,
+        span_end: 25u64,
+        source_len: 40u64,
+        has_package_identity: true,
+        package_identity: 7u64,
+        package_root_id: 42u64
+    };
+    let wrong_root_file: |bl|::SuppliedLibraryFileInfo = |bl|::SuppliedLibraryFileInfo {
+        exists: true,
+        is_selected: true,
+        origin: |bl|::SOURCE_ORIGIN_USER,
+        dependency_scope: |bd|::PURPOSE_BUILD,
+        span_start: 10u64,
+        span_end: 25u64,
+        source_len: 40u64,
+        has_package_identity: true,
+        package_identity: 7u64,
+        package_root_id: 99u64
+    };
+    require_true(|bl|::supplied_library_allows_selection(true, ok_file, @bindings[..]));
+    require_true(!|bl|::supplied_library_allows_selection(false, ok_file, @bindings[..]));
+    require_true(!|bl|::supplied_library_allows_selection(true, wrong_root_file, @bindings[..]));
+}
+
+// Mirrors all 4 unit tests in `toolchain_library.rs::tests`.
+public machine test_toolchain_library_discovery_and_once_select()
+    satisfies BuildDeclarationsAndLibraryTests::run
+    crashes? Trap
+{
+    // Root selection: explicit relative refused, explicit absolute accepted, installed/manifest preferred over dev.
+    let s_rel: |bl|::ToolchainRootSelection = |bl|::toolchain_select_root(true, false, true, false, false, true);
+    require_true(s_rel.status == |bl|::TOOLCHAIN_ERR_RELATIVE_ROOT);
+    let s_abs: |bl|::ToolchainRootSelection = |bl|::toolchain_select_root(true, true, false, false, false, false);
+    require_true(s_abs.status == |bl|::TOOLCHAIN_OK && s_abs.source_kind == |bl|::TOOLCHAIN_ROOT_EXPLICIT);
+    let s_inst: |bl|::ToolchainRootSelection = |bl|::toolchain_select_root(false, false, true, false, true, true);
+    require_true(s_inst.status == |bl|::TOOLCHAIN_OK && s_inst.source_kind == |bl|::TOOLCHAIN_ROOT_INSTALLED);
+    let s_dev: |bl|::ToolchainRootSelection = |bl|::toolchain_select_root(false, false, true, false, false, true);
+    require_true(s_dev.status == |bl|::TOOLCHAIN_OK && s_dev.source_kind == |bl|::TOOLCHAIN_ROOT_DEVELOPMENT);
+
+    // Development root recovery prefers recorded with core/, then walks ancestors, else falls back to recorded.
+    let anc: [bool; 3] = [false, true, false];
+    let r1: |bl|::DevRootRecovery = |bl|::toolchain_recover_development_root(true, true, @anc[..]);
+    require_true(r1.kind == |bl|::DEV_ROOT_RECORDED);
+    let r2: |bl|::DevRootRecovery = |bl|::toolchain_recover_development_root(true, false, @anc[..]);
+    require_true(r2.kind == |bl|::DEV_ROOT_ANCESTOR && r2.ancestor_index == 1u64);
+    let no_anc: [bool; 2] = [false, false];
+    let r3: |bl|::DevRootRecovery = |bl|::toolchain_recover_development_root(true, false, @no_anc[..]);
+    require_true(r3.kind == |bl|::DEV_ROOT_RECORDED);
+    let r4: |bl|::DevRootRecovery = |bl|::toolchain_recover_development_root(false, false, @no_anc[..]);
+    require_true(r4.kind == |bl|::DEV_ROOT_NONE);
+
+    // Validation requires core/, rejects symlinks, and checks release digest.
+    let d_a: [u8; 4] = "abcd";
+    let d_b: [u8; 4] = "abce";
+    require_true(|bl|::toolchain_validate_library(true, false, false, false, @d_a[..], @d_a[..]) == |bl|::TOOLCHAIN_ERR_MISSING_CORE);
+    require_true(|bl|::toolchain_validate_library(true, true, false, false, @d_a[..], @d_b[..]) == |bl|::TOOLCHAIN_OK);
+    require_true(|bl|::toolchain_validate_library(true, true, false, true, @d_a[..], @d_a[..]) == |bl|::TOOLCHAIN_OK);
+    require_true(|bl|::toolchain_validate_library(true, true, false, true, @d_a[..], @d_b[..]) == |bl|::TOOLCHAIN_ERR_DIGEST_MISMATCH);
+    require_true(|bl|::toolchain_validate_library(true, true, true, true, @d_a[..], @d_a[..]) == |bl|::TOOLCHAIN_ERR_CONTAINS_SYMLINK);
+
+    // Once-select: same root succeeds twice, different root refused, failed cell refused.
+    mutable cell: |bl|::ToolchainOnceCell = |bl|::ToolchainOnceCell { state: |bl|::LOCK_UNSET, selected_root_id: 0u64 };
+    require_true(|bl|::toolchain_once_select(@mutable cell, 100u64) == |bl|::TOOLCHAIN_OK);
+    require_true(|bl|::toolchain_once_select(@mutable cell, 100u64) == |bl|::TOOLCHAIN_OK);
+    require_true(|bl|::toolchain_once_select(@mutable cell, 200u64) == |bl|::TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT);
+
+    mutable failed_cell: |bl|::ToolchainOnceCell = |bl|::ToolchainOnceCell { state: |bl|::LOCK_FAILED, selected_root_id: 0u64 };
+    require_true(|bl|::toolchain_once_select(@mutable failed_cell, 100u64) == |bl|::TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED);
+}

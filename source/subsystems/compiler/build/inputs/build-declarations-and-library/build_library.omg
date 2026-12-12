@@ -1,0 +1,661 @@
+// Conditional toolchain `<build-prelude>` selection, supplied Build library
+// validation/scope/consent, and toolchain library discovery/validation.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/build/inputs/source/source_imports/build_library/build_prelude.rs`
+// - `source-rust/subsystems/compiler/build/inputs/source/source_imports/build_library/supplied_library.rs`
+// - `source-rust/subsystems/compiler/build/inputs/source/toolchain_library.rs`
+
+use build_declarations.omg as bd;
+
+public const SUPPLIED_OK: u8 = 0u8;
+public const SUPPLIED_ERR_NOT_BUILD_PACKAGE: u8 = 1u8;
+public const SUPPLIED_ERR_MISSING_CAPTURED_SOURCE: u8 = 2u8;
+public const SUPPLIED_ERR_MISSING_HANDOFF: u8 = 3u8;
+public const SUPPLIED_ERR_HANDOFF_MISMATCH: u8 = 4u8;
+public const SUPPLIED_ERR_INVALID_ALIAS: u8 = 5u8;
+public const SUPPLIED_ERR_PROFILE_MISMATCH: u8 = 6u8;
+public const SUPPLIED_ERR_REACH_EXCEEDED: u8 = 7u8;
+public const SUPPLIED_ERR_JOIN_MISMATCH: u8 = 8u8;
+public const SUPPLIED_ERR_HANDOFF_NOT_IN_JOIN: u8 = 9u8;
+
+public const SOURCE_ORIGIN_USER: u8 = 0u8;
+public const SOURCE_ORIGIN_TOOLCHAIN: u8 = 1u8;
+
+public const TOOLCHAIN_OK: u8 = 0u8;
+public const TOOLCHAIN_ERR_RELATIVE_ROOT: u8 = 1u8;
+public const TOOLCHAIN_ERR_NO_INSTALLATION: u8 = 2u8;
+public const TOOLCHAIN_ERR_MISSING_CORE: u8 = 3u8;
+public const TOOLCHAIN_ERR_CONTAINS_SYMLINK: u8 = 4u8;
+public const TOOLCHAIN_ERR_DIGEST_MISMATCH: u8 = 5u8;
+public const TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT: u8 = 6u8;
+public const TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED: u8 = 7u8;
+
+public const TOOLCHAIN_ROOT_EXPLICIT: u8 = 0u8;
+public const TOOLCHAIN_ROOT_INSTALLED: u8 = 1u8;
+public const TOOLCHAIN_ROOT_DEVELOPMENT: u8 = 2u8;
+
+public const DEV_ROOT_NONE: u8 = 0u8;
+public const DEV_ROOT_RECORDED: u8 = 1u8;
+public const DEV_ROOT_ANCESTOR: u8 = 2u8;
+
+public const LOCK_UNSET: u8 = 0u8;
+public const LOCK_SELECTED: u8 = 1u8;
+public const LOCK_FAILED: u8 = 2u8;
+
+public data SourceRootSummary [copy] {
+    source_id: u64;
+    has_build_machine: bool;
+    declares_build_data: bool;
+}
+
+public data BuildPreludeDecision [copy] {
+    inject: bool;
+    has_alias_for: bool;
+    alias_source_id: u64;
+}
+
+public data ClosureEdge [copy] {
+    requester: u64;
+    target: u64;
+}
+
+public data SuppliedLibrarySpec [copy] {
+    root_role: u8;
+    purpose: u8;
+    root_package: u64;
+    closure_digest: u64;
+    all_closure_sources_captured: bool;
+    has_handoff: bool;
+    handoff_package: u64;
+    handoff_purpose: u8;
+    handoff_closure_digest: u64;
+    handoff_target_profile: u64;
+    has_handoff_exec_profile: bool;
+    handoff_exec_profile: u64;
+    max_reach_mask: u64;
+}
+
+public data ProviderHandoffRow [copy] {
+    purpose: u8;
+    package_id: u64;
+    handoff_id: u64;
+}
+
+public data ProviderHandoffLookup [copy] {
+    found: bool;
+    handoff_id: u64;
+}
+
+public data ScopeCollectResult [copy] {
+    has_scope: bool;
+    packages_len: u64;
+    edges_len: u64;
+    overflow: bool;
+}
+
+public data SuppliedLibraryFileInfo [copy] {
+    exists: bool;
+    is_selected: bool;
+    origin: u8;
+    dependency_scope: u8;
+    span_start: u64;
+    span_end: u64;
+    source_len: u64;
+    has_package_identity: bool;
+    package_identity: u64;
+    package_root_id: u64;
+}
+
+public data SuppliedLibraryBinding [copy] {
+    root_package: u64;
+    has_package_root: bool;
+    package_root_id: u64;
+}
+
+public data ToolchainRootSelection [copy] {
+    status: u8;
+    source_kind: u8;
+}
+
+public data DevRootRecovery [copy] {
+    kind: u8;
+    ancestor_index: u64;
+}
+
+public data ToolchainOnceCell [copy] {
+    state: u8;
+    selected_root_id: u64;
+}
+
+// Mirrors `build_prelude.rs::prepare_build_prelude`.
+public machine prepare_build_prelude(
+    roots: @[SourceRootSummary],
+    has_build_source_id: bool,
+    build_source_id: u64
+) -> BuildPreludeDecision {
+    walk(roots, has_build_source_id, build_source_id, 0u64, false, false, false)
+    machine walk(
+        roots: @[SourceRootSummary],
+        has_build_source_id: bool,
+        build_source_id: u64,
+        idx: u64,
+        has_build_machine: bool,
+        build_declares_data: bool,
+        program_declares_data: bool
+    ) -> BuildPreludeDecision
+        requires idx <= roots.length
+        terminates by roots.length - idx
+    {
+        transition idx == roots.length {
+            true -> {
+                let inject: bool = has_build_machine && !build_declares_data;
+                transition !inject {
+                    true -> BuildPreludeDecision { inject: false, has_alias_for: false, alias_source_id: 0u64 },
+                    _ ->
+                        BuildPreludeDecision {
+                            inject: true,
+                            has_alias_for: has_build_source_id && program_declares_data,
+                            alias_source_id: match has_build_source_id && program_declares_data {
+                                true -> build_source_id,
+                                _ -> 0u64
+                            }
+                        }
+                }
+            },
+            _ -> {
+                let row: SourceRootSummary = roots[idx];
+                let is_build_file: bool = has_build_source_id && row.source_id == build_source_id;
+                let next_has_build: bool = has_build_machine || (is_build_file && row.has_build_machine);
+                let next_build_data: bool = build_declares_data || (row.declares_build_data && is_build_file);
+                let next_prog_data: bool = program_declares_data || (row.declares_build_data && !is_build_file);
+                walk(roots, has_build_source_id, build_source_id, idx + 1u64, next_has_build, next_build_data, next_prog_data)
+            }
+        }
+    }
+}
+
+// Mirrors `supplied_library.rs::SuppliedBuildLibrary::new`.
+public machine validate_supplied_build_library(
+    spec: SuppliedLibrarySpec,
+    alias: @[u8]
+) -> u8 {
+    transition spec.root_role != |bd|::BUILD_DECL_PACKAGE || spec.purpose != |bd|::PURPOSE_BUILD {
+        true -> SUPPLIED_ERR_NOT_BUILD_PACKAGE,
+        _ -> {
+            transition !spec.all_closure_sources_captured {
+                true -> SUPPLIED_ERR_MISSING_CAPTURED_SOURCE,
+                _ -> {
+                    transition !spec.has_handoff {
+                        true -> SUPPLIED_ERR_MISSING_HANDOFF,
+                        _ -> {
+                            let ok_handoff: bool = spec.handoff_package == spec.root_package && spec.handoff_purpose == |bd|::PURPOSE_BUILD && spec.handoff_closure_digest == spec.closure_digest;
+                            transition !ok_handoff {
+                                true -> SUPPLIED_ERR_HANDOFF_MISMATCH,
+                                _ -> {
+                                    transition !|bd|::project_name_is_valid(alias) {
+                                        true -> SUPPLIED_ERR_INVALID_ALIAS,
+                                        _ -> SUPPLIED_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `supplied_library.rs::SuppliedBuildLibrary::require_execution_profile`.
+public machine supplied_library_require_execution_profile(
+    spec: SuppliedLibrarySpec,
+    profile: u64
+) -> u8 {
+    let ok: bool = spec.handoff_target_profile == profile && spec.has_handoff_exec_profile && spec.handoff_exec_profile == profile;
+    match ok {
+        true -> SUPPLIED_OK,
+        _ -> SUPPLIED_ERR_PROFILE_MISMATCH
+    }
+}
+
+// Mirrors `supplied_library.rs::SuppliedBuildLibrary::attenuated`.
+public machine supplied_library_attenuate_reach(
+    spec: SuppliedLibrarySpec,
+    requested_mask: u64
+) -> u8 {
+    // requested_mask is a subset of max_reach_mask iff (requested_mask & !max_reach_mask) == 0.
+    let allowed: bool = (requested_mask & spec.max_reach_mask) == requested_mask;
+    match allowed {
+        true -> SUPPLIED_OK,
+        _ -> SUPPLIED_ERR_REACH_EXCEEDED
+    }
+}
+
+// Mirrors `supplied_library.rs::SuppliedBuildLibrary::validate_handoff`.
+public machine supplied_library_validate_handoff(
+    expected_handoff_id: u64,
+    joined_handoffs: @[ProviderHandoffRow]
+) -> u8 {
+    walk(expected_handoff_id, joined_handoffs, 0u64)
+    machine walk(
+        expected_handoff_id: u64,
+        joined_handoffs: @[ProviderHandoffRow],
+        idx: u64
+    ) -> u8
+        requires idx <= joined_handoffs.length
+        terminates by joined_handoffs.length - idx
+    {
+        transition idx == joined_handoffs.length {
+            true -> SUPPLIED_ERR_HANDOFF_NOT_IN_JOIN,
+            _ -> {
+                let row: ProviderHandoffRow = joined_handoffs[idx];
+                transition row.purpose == |bd|::PURPOSE_BUILD && row.handoff_id == expected_handoff_id {
+                    true -> SUPPLIED_OK,
+                    _ -> walk(expected_handoff_id, joined_handoffs, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `supplied_library.rs::SuppliedBuildLibrary::provider_handoff`.
+public machine supplied_library_provider_handoff(
+    root_package: u64,
+    root_handoff_id: u64,
+    dep_handoffs: @[ProviderHandoffRow],
+    owner: u64
+) -> ProviderHandoffLookup {
+    transition root_package == owner {
+        true -> ProviderHandoffLookup { found: true, handoff_id: root_handoff_id },
+        _ -> walk(dep_handoffs, owner, 0u64)
+    }
+    machine walk(
+        dep_handoffs: @[ProviderHandoffRow],
+        owner: u64,
+        idx: u64
+    ) -> ProviderHandoffLookup
+        requires idx <= dep_handoffs.length
+        terminates by dep_handoffs.length - idx
+    {
+        transition idx == dep_handoffs.length {
+            true -> ProviderHandoffLookup { found: false, handoff_id: 0u64 },
+            _ -> {
+                let row: ProviderHandoffRow = dep_handoffs[idx];
+                transition row.purpose == |bd|::PURPOSE_PRODUCT && row.package_id == owner {
+                    true -> ProviderHandoffLookup { found: true, handoff_id: row.handoff_id },
+                    _ -> walk(dep_handoffs, owner, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `supplied_library.rs::SuppliedBuildLibrary::matches_settled_source`.
+public machine supplied_library_matches_settled_source(
+    frozen_root: u64,
+    frozen_closure_digest: u64,
+    other_root: u64,
+    other_closure_digest: u64,
+    same_shared_product_sources: bool
+) -> bool {
+    frozen_root == other_root && frozen_closure_digest == other_closure_digest && same_shared_product_sources
+}
+
+// Mirrors `supplied_library.rs::SuppliedBuildLibrary::validate_join_for`.
+public machine supplied_library_validate_join(
+    library_root: u64,
+    library_closure_digest: u64,
+    has_joined_target: bool,
+    joined_target: u64,
+    joined_closure_digest: u64,
+    same_shared_product_sources: bool
+) -> u8 {
+    let ok: bool = has_joined_target && joined_target == library_root && joined_closure_digest == library_closure_digest && same_shared_product_sources;
+    match ok {
+        true -> SUPPLIED_OK,
+        _ -> SUPPLIED_ERR_JOIN_MISMATCH
+    }
+}
+
+// Mirrors `supplied_library.rs::SuppliedBuildLibrary::declaration_scope`.
+// Collects package identities and direct dependency edges from each supplied
+// library's closure plus optional `(check_owner, library_root)` edges.
+public machine collect_supplied_library_declaration_scope(
+    library_roots: @[u64],
+    closure_packages: @[u64],
+    closure_edges: @[ClosureEdge],
+    has_check_owner: bool,
+    check_owner: u64,
+    out_packages: @mutable [u64],
+    out_edges: @mutable [ClosureEdge]
+) -> ScopeCollectResult {
+    transition library_roots.length == 0u64 {
+        true -> ScopeCollectResult {
+                has_scope: false,
+                packages_len: 0u64,
+                edges_len: 0u64,
+                overflow: false
+            },
+        _ -> {
+            transition has_check_owner {
+                true -> {
+                    transition out_packages.length == 0u64 {
+                        true -> ScopeCollectResult {
+                                has_scope: true,
+                                packages_len: 0u64,
+                                edges_len: 0u64,
+                                overflow: true
+                            },
+                        _ -> {
+                            out_packages[0u64] = check_owner;
+                            copy_packages(library_roots, closure_packages, closure_edges, has_check_owner, check_owner, out_packages, out_edges, 0u64, 1u64)
+                        }
+                    }
+                },
+                _ -> copy_packages(library_roots, closure_packages, closure_edges, has_check_owner, check_owner, out_packages, out_edges, 0u64, 0u64)
+            }
+        }
+    }
+    machine copy_packages(
+        library_roots: @[u64],
+        closure_packages: @[u64],
+        closure_edges: @[ClosureEdge],
+        has_check_owner: bool,
+        check_owner: u64,
+        out_packages: @mutable [u64],
+        out_edges: @mutable [ClosureEdge],
+        src_idx: u64,
+        dst_len: u64
+    ) -> ScopeCollectResult
+        requires src_idx <= closure_packages.length
+        requires dst_len <= out_packages.length
+        terminates by closure_packages.length - src_idx
+    {
+        transition src_idx == closure_packages.length {
+            true -> copy_edges(library_roots, closure_edges, has_check_owner, check_owner, out_edges, 0u64, dst_len, 0u64),
+            _ -> {
+                transition dst_len == out_packages.length {
+                    true -> ScopeCollectResult {
+                            has_scope: true,
+                            packages_len: dst_len,
+                            edges_len: 0u64,
+                            overflow: true
+                        },
+                    _ -> {
+                        out_packages[dst_len] = closure_packages[src_idx];
+                        copy_packages(
+                            library_roots,
+                            closure_packages,
+                            closure_edges,
+                            has_check_owner,
+                            check_owner,
+                            out_packages,
+                            out_edges,
+                            src_idx + 1u64,
+                            dst_len + 1u64
+                        )
+                    }
+                }
+            }
+        }
+    }
+    machine copy_edges(
+        library_roots: @[u64],
+        closure_edges: @[ClosureEdge],
+        has_check_owner: bool,
+        check_owner: u64,
+        out_edges: @mutable [ClosureEdge],
+        src_idx: u64,
+        pkgs_len: u64,
+        dst_len: u64
+    ) -> ScopeCollectResult
+        requires src_idx <= closure_edges.length
+        requires dst_len <= out_edges.length
+        terminates by closure_edges.length - src_idx
+    {
+        transition src_idx == closure_edges.length {
+            true -> append_owner_edges(library_roots, has_check_owner, check_owner, out_edges, 0u64, pkgs_len, dst_len),
+            _ -> {
+                transition dst_len == out_edges.length {
+                    true -> ScopeCollectResult {
+                            has_scope: true,
+                            packages_len: pkgs_len,
+                            edges_len: dst_len,
+                            overflow: true
+                        },
+                    _ -> {
+                        out_edges[dst_len] = closure_edges[src_idx];
+                        copy_edges(library_roots, closure_edges, has_check_owner, check_owner, out_edges, src_idx + 1u64, pkgs_len, dst_len + 1u64)
+                    }
+                }
+            }
+        }
+    }
+    machine append_owner_edges(
+        library_roots: @[u64],
+        has_check_owner: bool,
+        check_owner: u64,
+        out_edges: @mutable [ClosureEdge],
+        lib_idx: u64,
+        pkgs_len: u64,
+        dst_len: u64
+    ) -> ScopeCollectResult
+        requires lib_idx <= library_roots.length
+        requires dst_len <= out_edges.length
+        terminates by library_roots.length - lib_idx
+    {
+        transition !has_check_owner || lib_idx == library_roots.length {
+            true -> ScopeCollectResult {
+                    has_scope: true,
+                    packages_len: pkgs_len,
+                    edges_len: dst_len,
+                    overflow: false
+                },
+            _ -> {
+                transition dst_len == out_edges.length {
+                    true -> ScopeCollectResult {
+                            has_scope: true,
+                            packages_len: pkgs_len,
+                            edges_len: dst_len,
+                            overflow: true
+                        },
+                    _ -> {
+                        out_edges[dst_len] = ClosureEdge { requester: check_owner, target: library_roots[lib_idx] };
+                        append_owner_edges(library_roots, has_check_owner, check_owner, out_edges, lib_idx + 1u64, pkgs_len, dst_len + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `supplied_library.rs::SuppliedLibraryConsent::allows_supplied_library`.
+public machine supplied_library_allows_selection(
+    capture_allows_requester_build: bool,
+    file: SuppliedLibraryFileInfo,
+    libraries: @[SuppliedLibraryBinding]
+) -> bool {
+    let basic_ok: bool = capture_allows_requester_build && file.exists && file.is_selected && file.origin == SOURCE_ORIGIN_USER && file.dependency_scope == |bd|::PURPOSE_BUILD
+        && file.span_start <= file.span_end && file.span_end <= file.source_len && file.has_package_identity;
+    transition !basic_ok {
+        true -> false,
+        _ -> walk(file, libraries, 0u64)
+    }
+    machine walk(
+        file: SuppliedLibraryFileInfo,
+        libraries: @[SuppliedLibraryBinding],
+        idx: u64
+    ) -> bool
+        requires idx <= libraries.length
+        terminates by libraries.length - idx
+    {
+        transition idx == libraries.length {
+            true -> false,
+            _ -> {
+                let lib: SuppliedLibraryBinding = libraries[idx];
+                transition lib.root_package == file.package_identity && lib.has_package_root && lib.package_root_id == file.package_root_id {
+                    true -> true,
+                    _ -> walk(file, libraries, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `toolchain_library.rs::select_root`.
+public machine toolchain_select_root(
+    has_explicit: bool,
+    explicit_is_absolute: bool,
+    has_installation: bool,
+    installed_exists: bool,
+    manifest_exists: bool,
+    has_development: bool
+) -> ToolchainRootSelection {
+    transition has_explicit {
+        true -> {
+            transition !explicit_is_absolute {
+                true -> ToolchainRootSelection {
+                        status: TOOLCHAIN_ERR_RELATIVE_ROOT,
+                        source_kind: TOOLCHAIN_ROOT_EXPLICIT
+                    },
+                _ -> ToolchainRootSelection { status: TOOLCHAIN_OK, source_kind: TOOLCHAIN_ROOT_EXPLICIT }
+            }
+        },
+        _ -> {
+            transition !has_installation {
+                true -> ToolchainRootSelection {
+                        status: TOOLCHAIN_ERR_NO_INSTALLATION,
+                        source_kind: TOOLCHAIN_ROOT_INSTALLED
+                    },
+                _ -> {
+                    transition installed_exists || manifest_exists {
+                        true -> ToolchainRootSelection { status: TOOLCHAIN_OK, source_kind: TOOLCHAIN_ROOT_INSTALLED },
+                        _ ->
+                            ToolchainRootSelection {
+                                status: TOOLCHAIN_OK,
+                                source_kind: match has_development {
+                                    true -> TOOLCHAIN_ROOT_DEVELOPMENT,
+                                    _ -> TOOLCHAIN_ROOT_INSTALLED
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `toolchain_library.rs::recover_development_root`.
+public machine toolchain_recover_development_root(
+    has_recorded: bool,
+    recorded_has_core_dir: bool,
+    ancestors_have_core_dir: @[bool]
+) -> DevRootRecovery {
+    transition has_recorded && recorded_has_core_dir {
+        true -> DevRootRecovery { kind: DEV_ROOT_RECORDED, ancestor_index: 0u64 },
+        _ -> walk(has_recorded, ancestors_have_core_dir, 0u64)
+    }
+    machine walk(
+        has_recorded: bool,
+        ancestors_have_core_dir: @[bool],
+        idx: u64
+    ) -> DevRootRecovery
+        requires idx <= ancestors_have_core_dir.length
+        terminates by ancestors_have_core_dir.length - idx
+    {
+        transition idx == ancestors_have_core_dir.length {
+            true -> {
+                transition has_recorded {
+                    true -> DevRootRecovery { kind: DEV_ROOT_RECORDED, ancestor_index: 0u64 },
+                    _ -> DevRootRecovery { kind: DEV_ROOT_NONE, ancestor_index: 0u64 }
+                }
+            },
+            _ -> {
+                transition ancestors_have_core_dir[idx] {
+                    true -> DevRootRecovery { kind: DEV_ROOT_ANCESTOR, ancestor_index: idx },
+                    _ -> walk(has_recorded, ancestors_have_core_dir, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `toolchain_library.rs::validate` + `capture` symlink & release digest checks.
+public machine toolchain_validate_library(
+    root_is_absolute: bool,
+    has_core_dir: bool,
+    contains_symlink: bool,
+    has_expected_digest: bool,
+    expected_digest: @[u8],
+    actual_digest: @[u8]
+) -> u8 {
+    transition !root_is_absolute {
+        true -> TOOLCHAIN_ERR_RELATIVE_ROOT,
+        _ -> {
+            transition !has_core_dir {
+                true -> TOOLCHAIN_ERR_MISSING_CORE,
+                _ -> {
+                    transition !has_expected_digest {
+                        true -> TOOLCHAIN_OK,
+                        _ -> {
+                            transition contains_symlink {
+                                true -> TOOLCHAIN_ERR_CONTAINS_SYMLINK,
+                                _ -> {
+                                    transition expected_digest.length != actual_digest.length {
+                                        true -> TOOLCHAIN_ERR_DIGEST_MISMATCH,
+                                        _ -> cmp(expected_digest, actual_digest, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine cmp(
+        expected_digest: @[u8],
+        actual_digest: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx <= expected_digest.length
+        requires expected_digest.length == actual_digest.length
+        terminates by expected_digest.length - idx
+    {
+        transition idx == expected_digest.length {
+            true -> TOOLCHAIN_OK,
+            _ -> {
+                transition expected_digest[idx] != actual_digest[idx] {
+                    true -> TOOLCHAIN_ERR_DIGEST_MISMATCH,
+                    _ -> cmp(expected_digest, actual_digest, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `toolchain_library.rs::select` (`OnceLock` idempotence and refusal rules).
+public machine toolchain_once_select(
+    cell: @mutable ToolchainOnceCell,
+    root_id: u64
+) -> u8 {
+    transition cell.state == LOCK_UNSET {
+        true -> {
+            cell.state = LOCK_SELECTED;
+            cell.selected_root_id = root_id;
+            TOOLCHAIN_OK
+        },
+        _ -> {
+            transition cell.state == LOCK_FAILED {
+                true -> TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED,
+                _ -> {
+                    transition cell.selected_root_id == root_id {
+                        true -> TOOLCHAIN_OK,
+                        _ -> TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT
+                    }
+                }
+            }
+        }
+    }
+}
