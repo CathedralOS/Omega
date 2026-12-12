@@ -221,3 +221,124 @@ public machine test_returns_application_subjects_and_citations()
     assert_true(|thm|::weaken_assumption_indices(@mutable indices[..], 2u64));
     assert_true(indices[0u64] == 2u64 && indices[1u64] == 5u64);
 }
+
+public machine test_block_lookup_dense_sparse_and_unsorted()
+    satisfies TheoremsTests::run
+    crashes? Trap
+{
+    let empty_ops: [u8; 0] = [];
+    // Dense 1-based blocks [1, 2, 3]: forward jumps 1 -> 2 -> 3 pass via O(1) dense probe.
+    let dense_blocks: [|thm|::BlockSpec; 3] = [
+        |thm|::BlockSpec {
+            id: 1u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |thm|::TERM_JUMP,
+            jump_edge: 1u64,
+            jump_target: 2u64,
+            jump_args_empty: true,
+            cleanup_invokes_owned: false,
+            cleanup_empty: true,
+            extra_target_present: false,
+            extra_target_edge: 0u64,
+            extra_target_block: 0u64
+        },
+        |thm|::BlockSpec {
+            id: 2u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |thm|::TERM_JUMP,
+            jump_edge: 2u64,
+            jump_target: 3u64,
+            jump_args_empty: true,
+            cleanup_invokes_owned: false,
+            cleanup_empty: true,
+            extra_target_present: false,
+            extra_target_edge: 0u64,
+            extra_target_block: 0u64
+        },
+        |thm|::BlockSpec {
+            id: 3u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |thm|::TERM_RETURN_UNIT,
+            jump_edge: 0u64,
+            jump_target: 0u64,
+            jump_args_empty: true,
+            cleanup_invokes_owned: false,
+            cleanup_empty: true,
+            extra_target_present: false,
+            extra_target_edge: 0u64,
+            extra_target_block: 0u64
+        }
+    ];
+    assert_true(|thm|::machine_returns_with_operations(@dense_blocks[..], @empty_ops[..], 1u64, false));
+    assert_true(!|thm|::machine_returns_with_operations(@dense_blocks[..], @empty_ops[..], 9u64, false));
+
+    // Unsorted block IDs [10, 30, 20]: forward jumps 10 -> 30 -> 20 pass; backward jump 20 -> 30 rejected.
+    let unsorted_ok: [|thm|::BlockSpec; 3] = [
+        |thm|::BlockSpec {
+            id: 10u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |thm|::TERM_JUMP,
+            jump_edge: 1u64,
+            jump_target: 30u64,
+            jump_args_empty: true,
+            cleanup_invokes_owned: false,
+            cleanup_empty: true,
+            extra_target_present: false,
+            extra_target_edge: 0u64,
+            extra_target_block: 0u64
+        },
+        |thm|::BlockSpec {
+            id: 30u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |thm|::TERM_JUMP,
+            jump_edge: 2u64,
+            jump_target: 20u64,
+            jump_args_empty: true,
+            cleanup_invokes_owned: false,
+            cleanup_empty: true,
+            extra_target_present: false,
+            extra_target_edge: 0u64,
+            extra_target_block: 0u64
+        },
+        |thm|::BlockSpec {
+            id: 20u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |thm|::TERM_RETURN_UNIT,
+            jump_edge: 0u64,
+            jump_target: 0u64,
+            jump_args_empty: true,
+            cleanup_invokes_owned: false,
+            cleanup_empty: true,
+            extra_target_present: false,
+            extra_target_edge: 0u64,
+            extra_target_block: 0u64
+        }
+    ];
+    assert_true(|thm|::machine_returns_with_operations(@unsorted_ok[..], @empty_ops[..], 10u64, false));
+
+    let unsorted_back: [|thm|::BlockSpec; 3] = [
+        unsorted_ok[0u64],
+        unsorted_ok[1u64],
+        |thm|::BlockSpec {
+            id: 20u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |thm|::TERM_JUMP,
+            jump_edge: 3u64,
+            jump_target: 30u64,
+            jump_args_empty: true,
+            cleanup_invokes_owned: false,
+            cleanup_empty: true,
+            extra_target_present: false,
+            extra_target_edge: 0u64,
+            extra_target_block: 0u64
+        }
+    ];
+    assert_true(!|thm|::machine_returns_with_operations(@unsorted_back[..], @empty_ops[..], 10u64, false));
+}
