@@ -210,18 +210,27 @@ pub(crate) fn overlap(
         let mut left_index = left_range.start;
         let mut right_index = right_range.start;
         while left_index < left_range.end && right_index < right_range.end {
-            let a = left.address(left_index).segments[depth];
-            let b = right.address(right_index).segments[depth];
-            let left_end = partition(left, left_index..left_range.end, |place, _| {
-                place.segments[depth] == a
-            });
-            let right_end = partition(right, right_index..right_range.end, |place, _| {
-                place.segments[depth] == b
-            });
-            match a.cmp(&b) {
-                std::cmp::Ordering::Less => left_index = left_end,
-                std::cmp::Ordering::Greater => right_index = right_end,
+            let left_segment = left.address(left_index).segments[depth];
+            let right_segment = right.address(right_index).segments[depth];
+            match left_segment.cmp(&right_segment) {
+                std::cmp::Ordering::Less => {
+                    left_index = partition(left, left_index + 1..left_range.end, |place, _| {
+                        place.segments[depth] < right_segment
+                    });
+                }
+                std::cmp::Ordering::Greater => {
+                    right_index = partition(right, right_index + 1..right_range.end, |place, _| {
+                        place.segments[depth] < left_segment
+                    });
+                }
                 std::cmp::Ordering::Equal => {
+                    let left_end = partition(left, left_index + 1..left_range.end, |place, _| {
+                        place.segments[depth] == left_segment
+                    });
+                    let right_end =
+                        partition(right, right_index + 1..right_range.end, |place, _| {
+                            place.segments[depth] == right_segment
+                        });
                     if paths(
                         left,
                         left_index..left_end,
@@ -254,25 +263,44 @@ pub(crate) fn overlap(
 
     let mut left_index = 0;
     let mut right_index = 0;
-    while left_index < left.address_count() && right_index < right.address_count() {
-        let a = (
+    let left_count = left.address_count();
+    let right_count = right.address_count();
+    while left_index < left_count && right_index < right_count {
+        let left_key = (
             left.address(left_index).root,
             left.native_storage(left_index),
         );
-        let b = (
+        let right_key = (
             right.address(right_index).root,
             right.native_storage(right_index),
         );
-        let left_end = partition(left, left_index..left.address_count(), |place, i| {
-            (place.root, left.native_storage(i)) == a
-        });
-        let right_end = partition(right, right_index..right.address_count(), |place, i| {
-            (place.root, right.native_storage(i)) == b
-        });
-        match a.cmp(&b) {
-            std::cmp::Ordering::Less => left_index = left_end,
-            std::cmp::Ordering::Greater => right_index = right_end,
+        match left_key.cmp(&right_key) {
+            std::cmp::Ordering::Less => {
+                left_index = partition(left, left_index + 1..left_count, |place, address_index| {
+                    (place.root, left.native_storage(address_index)) < right_key
+                });
+            }
+            std::cmp::Ordering::Greater => {
+                right_index = partition(
+                    right,
+                    right_index + 1..right_count,
+                    |place, address_index| {
+                        (place.root, right.native_storage(address_index)) < left_key
+                    },
+                );
+            }
             std::cmp::Ordering::Equal => {
+                let left_end =
+                    partition(left, left_index + 1..left_count, |place, address_index| {
+                        (place.root, left.native_storage(address_index)) == left_key
+                    });
+                let right_end = partition(
+                    right,
+                    right_index + 1..right_count,
+                    |place, address_index| {
+                        (place.root, right.native_storage(address_index)) == right_key
+                    },
+                );
                 if paths(
                     left,
                     left_index..left_end,
@@ -536,5 +564,31 @@ mod tests {
         ]);
         assert!(overlap(&empty, &ancestor, &right_disjoint));
         assert!(overlap(&empty, &right_disjoint, &ancestor));
+
+        // Multi-root and multi-segment galloping skips across disjoint prefixes to a late hit or miss.
+        let multi_root_left = Family(vec![
+            (place(1, &[field(1)]), false),
+            (place(2, &[field(1)]), false),
+            (place(3, &[field(1)]), false),
+            (place(10, &[field(1), field(2)]), false),
+            (place(10, &[field(1), field(5)]), false),
+            (place(10, &[field(1), field(9)]), false),
+        ]);
+        let multi_root_miss = Family(vec![
+            (place(4, &[field(1)]), false),
+            (place(7, &[field(1)]), false),
+            (place(10, &[field(1), field(3)]), false),
+            (place(10, &[field(1), field(8)]), false),
+            (place(10, &[field(1), field(12)]), false),
+        ]);
+        let multi_root_hit = Family(vec![
+            (place(5, &[field(1)]), false),
+            (place(10, &[field(1), field(3)]), false),
+            (place(10, &[field(1), field(9)]), false),
+        ]);
+        assert!(!overlap(&empty, &multi_root_left, &multi_root_miss));
+        assert!(!overlap(&empty, &multi_root_miss, &multi_root_left));
+        assert!(overlap(&empty, &multi_root_left, &multi_root_hit));
+        assert!(overlap(&empty, &multi_root_hit, &multi_root_left));
     }
 }
