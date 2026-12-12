@@ -1,4 +1,5 @@
 use control_flow_and_calls.omg as cfc;
+use terminator.omg as term;
 
 public trait ControlFlowAndCallsTests {
     machine run()
@@ -260,4 +261,102 @@ public machine test_single_pass_topological_and_arrival_relower()
     require_true(!|cfc|::should_relower_block_after_arrival(true, true, false, false, false));
     require_true(!|cfc|::should_relower_block_after_arrival(false, true, true, true, true));
     require_true(|cfc|::should_relower_block_after_arrival(false, true, true, false, true));
+}
+
+public machine test_terminator_cleanup_return_and_conditional_fast_paths()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+{
+    // RetireHome admits owned root, retired root, disposable view, or retirable reference arrival.
+    require_true(|term|::validate_plain_home_cleanup_action(|term|::CleanupActionRequest {
+        action_kind: |term|::CLEANUP_RETIRE_HOME,
+        has_owned_root_type: false,
+        is_retired_reference_root: false,
+        has_disposable_view_carrier: true,
+        disposable_view_is_affine: false,
+        is_retirable_reference_arrival: false,
+        is_live_view_or_block_view: true,
+        has_live_reference_entry: false,
+        subtree_matches_expected: false
+    }));
+    require_true(!|term|::validate_plain_home_cleanup_action(|term|::CleanupActionRequest {
+        action_kind: |term|::CLEANUP_RETIRE_HOME,
+        has_owned_root_type: false,
+        is_retired_reference_root: false,
+        has_disposable_view_carrier: false,
+        disposable_view_is_affine: false,
+        is_retirable_reference_arrival: false,
+        is_live_view_or_block_view: false,
+        has_live_reference_entry: false,
+        subtree_matches_expected: false
+    }));
+
+    // DiscardRoot on live view requires affine disposable carrier; non-view admits live reference or owned root.
+    require_true(|term|::validate_plain_home_cleanup_action(|term|::CleanupActionRequest {
+        action_kind: |term|::CLEANUP_DISCARD_ROOT,
+        has_owned_root_type: false,
+        is_retired_reference_root: false,
+        has_disposable_view_carrier: true,
+        disposable_view_is_affine: true,
+        is_retirable_reference_arrival: false,
+        is_live_view_or_block_view: true,
+        has_live_reference_entry: false,
+        subtree_matches_expected: false
+    }));
+    require_true(!|term|::validate_plain_home_cleanup_action(|term|::CleanupActionRequest {
+        action_kind: |term|::CLEANUP_DISCARD_ROOT,
+        has_owned_root_type: false,
+        is_retired_reference_root: false,
+        has_disposable_view_carrier: true,
+        disposable_view_is_affine: false,
+        is_retirable_reference_arrival: false,
+        is_live_view_or_block_view: true,
+        has_live_reference_entry: false,
+        subtree_matches_expected: false
+    }));
+
+    // Descriptor return arrival: unrestricted mutable borrow can satisfy affine result; shared borrow cannot.
+    require_true(|term|::validate_descriptor_return_arrival(|term|::DescriptorReturnArrivalRequest {
+        is_entry_or_block_view: true,
+        parameter_access: |cfc|::ACCESS_MUTABLE_BORROW,
+        parameter_multiplicity: |cfc|::MULT_UNRESTRICTED,
+        result_multiplicity: |cfc|::MULT_AFFINE,
+        projected_qualifications_valid: true,
+        source_type_matches: true,
+        has_returned_claims: false,
+        has_trivial_affine_locals: false,
+        result_has_two_word_abi: true
+    }));
+    require_true(!|term|::validate_descriptor_return_arrival(|term|::DescriptorReturnArrivalRequest {
+        is_entry_or_block_view: true,
+        parameter_access: |cfc|::ACCESS_SHARED_BORROW,
+        parameter_multiplicity: |cfc|::MULT_UNRESTRICTED,
+        result_multiplicity: |cfc|::MULT_AFFINE,
+        projected_qualifications_valid: true,
+        source_type_matches: true,
+        has_returned_claims: false,
+        has_trivial_affine_locals: false,
+        result_has_two_word_abi: true
+    }));
+
+    // Jump residual discard overlap checks bidirectional path prefix.
+    let parent_path: [u64; 1] = [3u64];
+    let child_path: [u64; 2] = [3u64, 7u64];
+    let sibling_path: [u64; 2] = [4u64, 7u64];
+    require_true(|term|::jump_residual_overlaps_binding(10u64, 10u64, @parent_path[..], @child_path[..]));
+    require_true(|term|::jump_residual_overlaps_binding(10u64, 10u64, @child_path[..], @parent_path[..]));
+    require_true(!|term|::jump_residual_overlaps_binding(10u64, 10u64, @child_path[..], @sibling_path[..]));
+    require_true(!|term|::jump_residual_overlaps_binding(10u64, 11u64, @parent_path[..], @child_path[..]));
+
+    // Conditional boolean source precedence & branch clone planning.
+    require_true(|term|::select_conditional_boolean_source(true, true, true, true) == |term|::BOOL_SRC_PARAMETER);
+    require_true(|term|::select_conditional_boolean_source(false, true, true, true) == |term|::BOOL_SRC_IMMEDIATE);
+    require_true(|term|::select_conditional_boolean_source(false, false, true, true) == |term|::BOOL_SRC_SCALAR_HOME);
+    require_true(|term|::select_conditional_boolean_source(false, false, false, true) == |term|::BOOL_SRC_BLOCK_PARAMETER);
+    require_true(|term|::select_conditional_boolean_source(false, false, false, false) == |term|::BOOL_SRC_NONE);
+
+    require_true(|term|::conditional_branch_clone_plan(false, false, false, false) == |term|::BRANCH_CLONE_NONE);
+    require_true(|term|::conditional_branch_clone_plan(true, false, false, false) == |term|::BRANCH_CLONE_TRUE_ONLY);
+    require_true(|term|::conditional_branch_clone_plan(false, false, false, true) == |term|::BRANCH_CLONE_FALSE_ONLY);
+    require_true(|term|::conditional_branch_clone_plan(false, true, true, false) == |term|::BRANCH_CLONE_BOTH);
 }
