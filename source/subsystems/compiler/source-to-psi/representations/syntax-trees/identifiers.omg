@@ -41,15 +41,15 @@ machine copy_u8_1024(
     dst: @mutable [u8; 1024],
     base: u64,
     src: @[u8],
-    i: u64
+    byte_index: u64
 )
-    requires i <= src.length && base <= 1024u64 && src.length <= 1024u64 - base
-    terminates?
+    requires byte_index <= src.length && base <= 1024u64 && src.length <= 1024u64 - base
+    terminates by src.length - byte_index
 {
-    transition i < src.length {
+    transition byte_index < src.length {
         true -> {
-            dst[base + i] = src[i];
-            copy_u8_1024(dst, base, src, i + 1u64)
+            dst[base + byte_index] = src[byte_index];
+            copy_u8_1024(dst, base, src, byte_index + 1u64)
         },
         _ -> {
         }
@@ -62,15 +62,15 @@ machine copy_u8_slice_1024(
     src: @[u8; 1024],
     src_base: u64,
     len: u64,
-    i: u64
+    byte_index: u64
 )
-    requires i <= len && dst_base <= 1024u64 && len <= 1024u64 - dst_base && src_base <= 1024u64 && len <= 1024u64 - src_base
-    terminates?
+    requires byte_index <= len && dst_base <= 1024u64 && len <= 1024u64 - dst_base && src_base <= 1024u64 && len <= 1024u64 - src_base
+    terminates by len - byte_index
 {
-    transition i < len {
+    transition byte_index < len {
         true -> {
-            dst[dst_base + i] = src[src_base + i];
-            copy_u8_slice_1024(dst, dst_base, src, src_base, len, i + 1u64)
+            dst[dst_base + byte_index] = src[src_base + byte_index];
+            copy_u8_slice_1024(dst, dst_base, src, src_base, len, byte_index + 1u64)
         },
         _ -> {
         }
@@ -80,9 +80,7 @@ machine copy_u8_slice_1024(
 public machine ident_arena_set_source(
     a: @mutable IdentifierTextArena,
     text: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match text.length <= IDENT_TEXT_CAP {
         true -> {
             copy_u8_1024(@mutable a.source_bytes, 0u64, text, 0u64);
@@ -124,9 +122,7 @@ public machine ident_new_owned(
     a: @mutable IdentifierTextArena,
     text: @[u8],
     source_span: |rel|::SyntaxSourceSpan
-) -> Identifier
-    terminates?
-{
+) -> Identifier {
     let base: u64 = a.owned_len;
     match base <= IDENT_TEXT_CAP && text.length <= IDENT_TEXT_CAP - base {
         true -> {
@@ -181,9 +177,7 @@ machine append_ident_bytes(
     a: @IdentifierTextArena,
     id: Identifier,
     out: @mutable JoinedBytes
-)
-    terminates?
-{
+) {
     let cur: u64 = out.len;
     match id.kind == IDENT_KIND_OWNED {
         true -> {
@@ -230,9 +224,7 @@ public machine ident_join_path_with(
     members: @[Identifier],
     sep: @[u8],
     out: @mutable JoinedBytes
-)
-    terminates?
-{
+) {
     out.len = 0u64;
     match members.length == 0u64 {
         true -> {
@@ -248,15 +240,15 @@ public machine ident_join_path_with(
         a: @IdentifierTextArena,
         members: @[Identifier],
         sep: @[u8],
-        i: u64,
+        member_index: u64,
         out: @mutable JoinedBytes
     )
-        requires i <= members.length
-        terminates?
+        requires member_index <= members.length
+        terminates by members.length - member_index
     {
-        transition i < members.length {
+        transition member_index < members.length {
             true -> {
-                match i > 0u64 {
+                match member_index > 0u64 {
                     true -> {
                         let cur: u64 = out.len;
                         match cur <= IDENT_TEXT_CAP && sep.length <= IDENT_TEXT_CAP - cur {
@@ -271,8 +263,8 @@ public machine ident_join_path_with(
                     _ -> {
                     }
                 };
-                append_ident_bytes(a, members[i], out);
-                emit_members(a, members, sep, i + 1u64, out)
+                append_ident_bytes(a, members[member_index], out);
+                emit_members(a, members, sep, member_index + 1u64, out)
             },
             _ -> {
             }
@@ -286,7 +278,6 @@ public machine ident_from_path(
     scratch: @mutable JoinedBytes
 ) -> Identifier
     requires members.length >= 1u64
-    terminates?
 {
     match members.length == 1u64 {
         true -> members[0],

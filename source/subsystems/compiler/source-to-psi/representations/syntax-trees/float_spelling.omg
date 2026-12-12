@@ -106,9 +106,7 @@ public machine float_spelling_resolve_bytes(
     sp: @FloatSpelling,
     owner: @|own|::SyntaxTextOwner,
     slab: @[u8; 256]
-) -> ResolvedFloatBytes
-    terminates?
-{
+) -> ResolvedFloatBytes {
     mutable out: [u8; 32];
     transition sp.kind == FLOAT_KIND_SOURCE_BACKED {
         false -> {
@@ -151,15 +149,15 @@ public machine float_spelling_resolve_bytes(
         offset: u64,
         len: u64,
         dst: @mutable [u8; 32],
-        i: u64
+        byte_index: u64
     )
-        requires offset <= FLOAT_TEXT_SLAB_BYTES && len <= FLOAT_TEXT_SLAB_BYTES - offset && len <= FLOAT_SPELLING_MAX_BYTES
-        terminates?
+        requires byte_index <= len && offset <= FLOAT_TEXT_SLAB_BYTES && len <= FLOAT_TEXT_SLAB_BYTES - offset && len <= FLOAT_SPELLING_MAX_BYTES
+        terminates by len - byte_index
     {
-        transition i < len {
+        transition byte_index < len {
             true -> {
-                dst[i] = slab[offset + i];
-                copy_slice(slab, offset, len, dst, i + 1u64)
+                dst[byte_index] = slab[offset + byte_index];
+                copy_slice(slab, offset, len, dst, byte_index + 1u64)
             },
             _ -> {
             }
@@ -172,9 +170,7 @@ machine bytes_eq_32(
     a_len: u64,
     b: @[u8; 32],
     b_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a_len == b_len && a_len <= FLOAT_SPELLING_MAX_BYTES {
         true -> step(a, b, a_len, 0u64),
         _ -> false
@@ -184,15 +180,15 @@ machine bytes_eq_32(
         a: @[u8; 32],
         b: @[u8; 32],
         len: u64,
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires len <= FLOAT_SPELLING_MAX_BYTES
-        terminates?
+        requires byte_index <= len && len <= FLOAT_SPELLING_MAX_BYTES
+        terminates by len - byte_index
     {
-        transition i < len {
+        transition byte_index < len {
             true -> {
-                transition a[i] == b[i] {
-                    true -> step(a, b, len, i + 1u64),
+                transition a[byte_index] == b[byte_index] {
+                    true -> step(a, b, len, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -210,9 +206,7 @@ public machine float_spelling_negated(
     source_id: u32,
     span_start: u32,
     span_end: u32
-) -> FloatSpelling
-    terminates?
-{
+) -> FloatSpelling {
     transition sp.kind == FLOAT_KIND_MATERIALIZED {
         true -> {
             let flipped: u64 = match sp.format == FLOAT_FMT_F32 {
@@ -276,15 +270,15 @@ public machine float_spelling_negated(
         src_off: u64,
         len: u64,
         dst: @mutable [u8; 32],
-        i: u64
+        byte_index: u64
     )
-        requires src_off <= FLOAT_SPELLING_MAX_BYTES && len <= FLOAT_SPELLING_MAX_BYTES - src_off
-        terminates?
+        requires byte_index <= len && src_off <= FLOAT_SPELLING_MAX_BYTES && len <= FLOAT_SPELLING_MAX_BYTES - src_off
+        terminates by len - byte_index
     {
-        transition i < len {
+        transition byte_index < len {
             true -> {
-                dst[i] = src[src_off + i];
-                copy_shifted(src, src_off, len, dst, i + 1u64)
+                dst[byte_index] = src[src_off + byte_index];
+                copy_shifted(src, src_off, len, dst, byte_index + 1u64)
             },
             _ -> {
             }
@@ -295,15 +289,15 @@ public machine float_spelling_negated(
         src: @[u8; 32],
         len: u64,
         dst: @mutable [u8; 32],
-        i: u64
+        byte_index: u64
     )
-        requires len <= FLOAT_SPELLING_MAX_BYTES
-        terminates?
+        requires byte_index <= len && len <= FLOAT_SPELLING_MAX_BYTES
+        terminates by len - byte_index
     {
-        transition i < len {
+        transition byte_index < len {
             true -> {
-                dst[i] = src[i];
-                copy_tail(src, len, dst, i + 1u64)
+                dst[byte_index] = src[byte_index];
+                copy_tail(src, len, dst, byte_index + 1u64)
             },
             _ -> {
             }
@@ -314,15 +308,15 @@ public machine float_spelling_negated(
         src: @[u8; 32],
         len: u64,
         dst: @mutable [u8; 32],
-        i: u64
+        byte_index: u64
     )
-        requires len < FLOAT_SPELLING_MAX_BYTES
-        terminates?
+        requires byte_index <= len && len < FLOAT_SPELLING_MAX_BYTES
+        terminates by len - byte_index
     {
-        transition i < len {
+        transition byte_index < len {
             true -> {
-                dst[i + 1u64] = src[i];
-                prepend_copy(src, len, dst, i + 1u64)
+                dst[byte_index + 1u64] = src[byte_index];
+                prepend_copy(src, len, dst, byte_index + 1u64)
             },
             _ -> {
             }
@@ -340,9 +334,7 @@ public machine float_spelling_same_syntax(
     left_slab: @[u8; 256],
     right_owner: @|own|::SyntaxTextOwner,
     right_slab: @[u8; 256]
-) -> bool
-    terminates?
-{
+) -> bool {
     let l_mat: bool = left.kind == FLOAT_KIND_MATERIALIZED;
     let r_mat: bool = right.kind == FLOAT_KIND_MATERIALIZED;
     transition l_mat || r_mat {

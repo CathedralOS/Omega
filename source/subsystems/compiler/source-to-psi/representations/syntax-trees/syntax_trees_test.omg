@@ -12,15 +12,13 @@ public trait SyntaxTreesTests {
     machine run(
         bufs: @mutable SyntaxTreesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SyntaxTreesTestFn = machine(bufs: @mutable SyntaxTreesTestBufs) crashes? Trap terminates?;
+public data SyntaxTreesTestFn = machine(bufs: @mutable SyntaxTreesTestBufs) crashes? Trap;
 
 public machine with_syntax_trees_bufs<const Test: SyntaxTreesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SyntaxTreesTestBufs;
     Test(@mutable bufs);
@@ -49,7 +47,6 @@ public machine test_relocation_and_identifier_paths(
 )
     satisfies SyntaxTreesTests::run
     crashes? Trap
-    terminates?
 {
     // PageRelocation handle, span, and source-id relocation
     let reloc: |rel|::PageRelocation = |rel|::PageRelocation {
