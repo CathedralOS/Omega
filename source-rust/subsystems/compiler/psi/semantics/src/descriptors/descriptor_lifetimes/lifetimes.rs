@@ -200,8 +200,8 @@ const STEP_INDEX_THRESHOLD: usize = 8;
 /// Sorted prefix/target indices for large flow steps (`>= 8` rows), avoiding
 /// O(N) scans over every field/array slot of large aggregates like `AccessPlan`.
 pub(super) struct StepIndex<'a> {
-    observed: Option<Box<[&'a DescriptorLocation]>>,
-    definitions: Option<Box<[&'a DescriptorLocation]>>,
+    observed: Option<LocationCoverage<'a>>,
+    definitions: Option<LocationCoverage<'a>>,
     derivations_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>,
     auth_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>,
     auth_by_dst: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>,
@@ -217,21 +217,41 @@ fn loc_key(
     (loc.root, loc.path.as_slice())
 }
 
-fn sorted_locs<'a>(
-    locs: impl Iterator<Item = &'a DescriptorLocation>,
-) -> Box<[&'a DescriptorLocation]> {
-    let mut rows: Vec<&'a DescriptorLocation> = locs.collect();
-    if rows.len() > 1
-        && !rows
-            .windows(2)
-            .all(|pair| loc_key(pair[0]) < loc_key(pair[1]))
-    {
-        if !rows.is_sorted_by(|a, b| loc_key(a) <= loc_key(b)) {
-            rows.sort_unstable_by(|a, b| loc_key(a).cmp(&loc_key(b)));
+/// A sorted parent precedes its entire subtree. Observations and definitions
+/// need only the outermost locations. Derivations must keep every pair.
+struct LocationCoverage<'a> {
+    locations: Box<[&'a DescriptorLocation]>,
+}
+
+impl<'a> LocationCoverage<'a> {
+    fn new(locations: impl Iterator<Item = &'a DescriptorLocation>) -> Self {
+        let mut rows = Vec::with_capacity(locations.size_hint().1.unwrap_or_default());
+        rows.extend(locations);
+        if !rows.is_sorted() {
+            rows.sort_unstable();
         }
-        rows.dedup();
+        rows.dedup_by(|current, previous| previous.contains(current));
+        Self {
+            locations: rows.into_boxed_slice(),
+        }
     }
-    rows.into_boxed_slice()
+
+    #[inline]
+    fn covers(&self, target: &DescriptorLocation, include_descendants: bool) -> bool {
+        // With nested rows removed, only the predecessor can contain the
+        // target. If any descendant remains, the first greater row is one.
+        let boundary = self
+            .locations
+            .partition_point(|location| *location <= target);
+        let (before, after) = self.locations.split_at(boundary);
+        before
+            .last()
+            .is_some_and(|location| location.contains(target))
+            || (include_descendants
+                && after
+                    .first()
+                    .is_some_and(|location| target.contains(location)))
+    }
 }
 
 fn sorted_pairs_by_src<'a>(
@@ -254,26 +274,6 @@ fn sorted_pairs_by_dst<'a>(
         rows.sort_unstable_by(|(_, a), (_, b)| loc_key(a).cmp(&loc_key(b)));
     }
     rows.into_boxed_slice()
-}
-
-#[inline]
-fn any_sorted_contains(sorted: &[&DescriptorLocation], loc: &DescriptorLocation) -> bool {
-    let root = loc.root;
-    let path = loc.path.as_slice();
-    for prefix_len in 0..=path.len() {
-        let key = (root, &path[..prefix_len]);
-        if sorted.binary_search_by(|d| loc_key(d).cmp(&key)).is_ok() {
-            return true;
-        }
-    }
-    false
-}
-
-#[inline]
-fn any_sorted_contained_by(sorted: &[&DescriptorLocation], loc: &DescriptorLocation) -> bool {
-    let key = loc_key(loc);
-    let pos = sorted.partition_point(|d| loc_key(d) < key);
-    sorted.get(pos).is_some_and(|d| loc.contains(d))
 }
 
 #[inline]
@@ -301,19 +301,18 @@ fn for_each_sorted_pair_containing<'a>(
 
 impl<'a> StepIndex<'a> {
     fn build(step: &'a DescriptorFlowStep) -> Option<Box<Self>> {
-        let obs_count = step.inputs.len();
-        let need_obs = obs_count >= STEP_INDEX_THRESHOLD;
-        let need_defs = step.definitions.len() >= STEP_INDEX_THRESHOLD;
-        let need_derivs = step.derivations.len() >= STEP_INDEX_THRESHOLD;
-        let need_auth = step.authority_derivations.len() >= STEP_INDEX_THRESHOLD;
-        if !need_obs && !need_defs && !need_derivs && !need_auth {
+        let index_observations = step.inputs.len() >= STEP_INDEX_THRESHOLD;
+        let index_definitions = step.definitions.len() >= STEP_INDEX_THRESHOLD;
+        let index_derivations = step.derivations.len() >= STEP_INDEX_THRESHOLD;
+        let index_authority = step.authority_derivations.len() >= STEP_INDEX_THRESHOLD;
+        if !index_observations && !index_definitions && !index_derivations && !index_authority {
             return None;
         }
-        let observed = need_obs.then(|| sorted_locs(step.observed_inputs()));
-        let definitions = need_defs.then(|| sorted_locs(step.definitions.iter()));
-        let derivations_by_src = need_derivs.then(|| sorted_pairs_by_src(&step.derivations));
-        let auth_by_src = need_auth.then(|| sorted_pairs_by_src(&step.authority_derivations));
-        let auth_by_dst = need_auth.then(|| sorted_pairs_by_dst(&step.authority_derivations));
+        let observed = index_observations.then(|| LocationCoverage::new(step.observed_inputs()));
+        let definitions = index_definitions.then(|| LocationCoverage::new(step.definitions.iter()));
+        let derivations_by_src = index_derivations.then(|| sorted_pairs_by_src(&step.derivations));
+        let auth_by_src = index_authority.then(|| sorted_pairs_by_src(&step.authority_derivations));
+        let auth_by_dst = index_authority.then(|| sorted_pairs_by_dst(&step.authority_derivations));
         Some(Box::new(Self {
             observed,
             definitions,
@@ -448,45 +447,45 @@ impl<'a> FlowPredecessors<'a> {
     }
 
     #[inline]
-    pub(super) fn step_observes_location(&self, pos_idx: usize, loc: &DescriptorLocation) -> bool {
-        if let Some(index) = self.step_indices[pos_idx].as_deref()
-            && let Some(obs) = index.observed.as_deref()
+    pub(super) fn step_observes_location(
+        &self,
+        position: usize,
+        location: &DescriptorLocation,
+    ) -> bool {
+        if let Some(index) = self.step_indices[position].as_deref()
+            && let Some(observed) = &index.observed
         {
-            return any_sorted_contains(obs, loc) || any_sorted_contained_by(obs, loc);
+            return observed.covers(location, true);
         }
-        self.steps[pos_idx]
+        self.steps[position]
             .observed_inputs()
-            .any(|input| input.contains(loc) || loc.contains(input))
+            .any(|input| input.contains(location) || location.contains(input))
     }
 
     #[inline]
-    pub(super) fn step_any_def_contains(&self, pos_idx: usize, loc: &DescriptorLocation) -> bool {
-        if let Some(index) = self.step_indices[pos_idx].as_deref()
-            && let Some(defs) = index.definitions.as_deref()
-        {
-            return any_sorted_contains(defs, loc);
-        }
-        self.steps[pos_idx]
-            .definitions
-            .iter()
-            .any(|definition| definition.contains(loc))
+    pub(super) fn step_any_def_contains(
+        &self,
+        position: usize,
+        location: &DescriptorLocation,
+    ) -> bool {
+        self.step_any_def_conflicts(position, location, false)
     }
 
     #[inline]
     pub(super) fn step_any_def_conflicts(
         &self,
-        pos_idx: usize,
-        loc: &DescriptorLocation,
+        position: usize,
+        location: &DescriptorLocation,
         invalidate_containers: bool,
     ) -> bool {
-        if let Some(index) = self.step_indices[pos_idx].as_deref()
-            && let Some(defs) = index.definitions.as_deref()
+        if let Some(index) = self.step_indices[position].as_deref()
+            && let Some(definitions) = &index.definitions
         {
-            return any_sorted_contains(defs, loc)
-                || (invalidate_containers && any_sorted_contained_by(defs, loc));
+            return definitions.covers(location, invalidate_containers);
         }
-        self.steps[pos_idx].definitions.iter().any(|definition| {
-            definition.contains(loc) || (invalidate_containers && loc.contains(definition))
+        self.steps[position].definitions.iter().any(|definition| {
+            definition.contains(location)
+                || (invalidate_containers && location.contains(definition))
         })
     }
 
@@ -1171,4 +1170,59 @@ pub(crate) fn value_locations(
         DescriptorStart::AfterDefinition
     };
     transported_locations(steps, establishment, value, start, true, None)
+}
+
+#[test]
+fn compact_location_coverage_matches_every_subset_of_nested_locations() {
+    use super::DescriptorPathSegment::FixedIndex;
+    use semantic_vocabulary::PlaceId;
+
+    let location = |root, path: &[u64]| DescriptorLocation {
+        root: PlaceId::new(root).unwrap(),
+        path: path.iter().copied().map(FixedIndex).collect(),
+    };
+    let candidates = [
+        location(2, &[1, 3, 7, 2]),
+        location(1, &[]),
+        location(2, &[1, 3, 7]),
+        location(2, &[1, 3, 9]),
+        location(2, &[1, 3]),
+        location(2, &[1, 3, 7]),
+        location(2, &[1, 4]),
+        location(1, &[1]),
+        location(4, &[]),
+        location(2, &[]),
+    ];
+    let probes = [
+        location(2, &[1]),
+        location(2, &[1, 3, 7, 2, 5]),
+        location(2, &[1, 3, 8]),
+        location(3, &[]),
+        location(5, &[0]),
+    ];
+    for subset in 0..1usize << candidates.len() {
+        let selected = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(position, location)| (subset & (1 << position) != 0).then_some(location));
+        let coverage = LocationCoverage::new(selected.clone());
+        assert!(
+            coverage
+                .locations
+                .windows(2)
+                .all(|pair| { pair[0] < pair[1] && !pair[0].contains(pair[1]) })
+        );
+        for target in candidates.iter().chain(&probes) {
+            for include_descendants in [false, true] {
+                let expected = selected.clone().any(|location| {
+                    location.contains(target) || (include_descendants && target.contains(location))
+                });
+                assert_eq!(
+                    coverage.covers(target, include_descendants),
+                    expected,
+                    "subset {subset}, target {target:?}, include_descendants {include_descendants}"
+                );
+            }
+        }
+    }
 }
