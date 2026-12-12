@@ -10,23 +10,32 @@ use terminal_psi::{ContractClause, MachineContract};
 
 impl Lowering<'_> {
     pub(super) fn qualify_content_equations(&self, contract: &mut MachineContract) -> Checked<()> {
-        if !self.signature.content_ensures.is_empty()
-            && contract
-                .ensures
-                .iter()
-                .any(|clause| matches!(clause.proposition, Proposition::ContentConservation(_)))
+        if self.signature.content_ensures.is_empty() {
+            return Ok(());
+        }
+        if contract
+            .ensures
+            .iter()
+            .any(|clause| matches!(clause.proposition, Proposition::ContentConservation(_)))
         {
             return Err(foreign(
                 self.id,
                 "content equations require one authored source per guarantee",
             ));
         }
-        let mut last = contract
+        let mut last = if self.published.is_empty() {
+            contract
+                .ensures
+                .iter()
+                .map(|clause| clause.obligation.get())
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        contract
             .ensures
-            .iter()
-            .map(|clause| clause.obligation.get())
-            .max()
-            .unwrap_or(0);
+            .reserve(self.signature.content_ensures.len());
         for equation in &self.signature.content_ensures {
             let left = self.content_term(&equation.algebra, &equation.left)?;
             let right = self.content_term(&equation.algebra, &equation.right)?;
