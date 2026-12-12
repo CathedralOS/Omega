@@ -79,7 +79,7 @@ machine copy_phase_to_body(
     n: u64
 )
     requires i <= n && n <= MK_MAX_ROWS
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -95,9 +95,7 @@ machine copy_phase_to_body(
 // Returns `false` if the body was already published (fail closed).
 public machine mk_share_body(
     mk: @mutable MachineKnowledge
-) -> bool
-    terminates?
-{
+) -> bool {
     let p: u64 = mk.phase_len;
     transition mk.has_shared_body || p > MK_MAX_ROWS {
         true -> false,

@@ -150,7 +150,7 @@ machine copy_to_slab(
 )
     requires src_i <= src.length
     requires dst_i <= NAMES_MAX_TEXT
-    terminates?
+    terminates by src.length - src_i
 {
     transition src_i < src.length && dst_i < NAMES_MAX_TEXT {
         true -> {
@@ -166,9 +166,7 @@ machine copy_to_slab(
 public machine names_intern_text(
     names: @mutable MachineNames,
     value: @[u8]
-) -> NameSpan
-    terminates?
-{
+) -> NameSpan {
     let n: u64 = value.length;
     let cur: u64 = names.text_len;
     transition n == 0u64 || cur > NAMES_MAX_TEXT || n > NAMES_MAX_TEXT - cur {
@@ -184,9 +182,7 @@ public machine names_intern_text(
 public machine names_push_formal(
     names: @mutable MachineNames,
     name: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = names.formal_count;
     transition n < NAMES_MAX_ENTRIES {
         true -> {
@@ -265,9 +261,7 @@ public machine names_push_binding(
 public machine names_lookup_binder(
     names: @MachineNames,
     site: SourceSpanKey
-) -> BinderRef
-    terminates?
-{
+) -> BinderRef {
     let n: u64 = names.binding_count;
     transition n <= NAMES_MAX_ENTRIES {
         true -> find_binding(names, site, 0u64, n),
@@ -281,7 +275,7 @@ public machine names_lookup_binder(
         n: u64
     ) -> BinderRef
         requires i <= n && n <= NAMES_MAX_ENTRIES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -300,9 +294,7 @@ public machine names_push_callee(
     names: @mutable MachineNames,
     site: SourceSpanKey,
     name: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = names.callee_count;
     transition n < NAMES_MAX_ENTRIES {
         true -> {
@@ -318,9 +310,7 @@ public machine names_push_callee(
 public machine names_lookup_callee(
     names: @MachineNames,
     site: SourceSpanKey
-) -> LookupNameResult
-    terminates?
-{
+) -> LookupNameResult {
     let n: u64 = names.callee_count;
     transition n <= NAMES_MAX_ENTRIES {
         true -> find_span_name(@names.callees, site, 0u64, n),
@@ -332,9 +322,7 @@ public machine names_push_arm(
     names: @mutable MachineNames,
     site: SourceSpanKey,
     label: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = names.arm_count;
     transition n < NAMES_MAX_ENTRIES {
         true -> {
@@ -350,9 +338,7 @@ public machine names_push_arm(
 public machine names_lookup_arm(
     names: @MachineNames,
     site: SourceSpanKey
-) -> LookupNameResult
-    terminates?
-{
+) -> LookupNameResult {
     let n: u64 = names.arm_count;
     transition n <= NAMES_MAX_ENTRIES {
         true -> find_span_name(@names.arms, site, 0u64, n),
@@ -367,7 +353,7 @@ machine find_span_name(
     n: u64
 ) -> LookupNameResult
     requires i <= n && n <= NAMES_MAX_ENTRIES
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -386,9 +372,7 @@ public machine names_push_loan(
     site: SourceSpanKey,
     position: u32,
     lender: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = names.loan_count;
     transition n < NAMES_MAX_ENTRIES {
         true -> {
@@ -405,9 +389,7 @@ public machine names_lookup_lender(
     names: @MachineNames,
     site: SourceSpanKey,
     position: u32
-) -> LookupNameResult
-    terminates?
-{
+) -> LookupNameResult {
     let n: u64 = names.loan_count;
     transition n <= NAMES_MAX_ENTRIES {
         true -> find_loan(names, site, position, 0u64, n),
@@ -422,7 +404,7 @@ public machine names_lookup_lender(
         n: u64
     ) -> LookupNameResult
         requires i <= n && n <= NAMES_MAX_ENTRIES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -457,9 +439,7 @@ public machine names_exit_statement(
     names: @MachineNames,
     origin_kind: u8,
     site: SourceSpanKey
-) -> LookupU32Result
-    terminates?
-{
+) -> LookupU32Result {
     transition origin_kind == EXIT_ORIGIN_IMPLICIT_RETURN {
         true -> LookupU32Result { found: true, value: names.fall_off },
         _ -> {
@@ -483,7 +463,7 @@ public machine names_exit_statement(
         n: u64
     ) -> LookupU32Result
         requires i <= n && n <= NAMES_MAX_ENTRIES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -503,9 +483,7 @@ public machine clause_push_text(
     names: @mutable MachineNames,
     clause: @mutable ClauseText,
     value: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let span: NameSpan = names_intern_text(names, value);
     let n: u64 = clause.piece_count;
     transition n > 0u64 && n <= NAMES_MAX_PIECES {
@@ -577,9 +555,7 @@ machine render_push_span(
     names: @MachineNames,
     span: NameSpan,
     out: @mutable RenderedClause
-)
-    terminates?
-{
+) {
     let start: u64 = span.start as u64;
     let len: u64 = span.len as u64;
     transition start <= NAMES_MAX_TEXT && len <= NAMES_MAX_TEXT - start {
@@ -596,7 +572,7 @@ machine render_push_span(
         out: @mutable RenderedClause
     )
         requires i <= len && start <= NAMES_MAX_TEXT && len <= NAMES_MAX_TEXT - start
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -614,9 +590,7 @@ public machine names_render_authored(
     names: @MachineNames,
     clause: @ClauseText,
     out: @mutable RenderedClause
-)
-    terminates?
-{
+) {
     out.len = 0u64;
     let n: u64 = clause.piece_count;
     transition n <= NAMES_MAX_PIECES {
@@ -633,7 +607,7 @@ public machine names_render_authored(
         out: @mutable RenderedClause
     )
         requires i <= n && n <= NAMES_MAX_PIECES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {

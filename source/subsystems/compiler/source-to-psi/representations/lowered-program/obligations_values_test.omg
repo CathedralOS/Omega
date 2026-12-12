@@ -17,15 +17,13 @@ public trait ObligationsValuesTests {
     machine run(
         bufs: @mutable ObligationsValuesBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ObligationsValuesTestFn = machine(bufs: @mutable ObligationsValuesBufs) crashes? Trap terminates?;
+public data ObligationsValuesTestFn = machine(bufs: @mutable ObligationsValuesBufs) crashes? Trap;
 
 public machine with_obligations_values_bufs<const Test: ObligationsValuesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ObligationsValuesBufs;
     Test(@mutable bufs);
@@ -55,7 +53,7 @@ machine push_all_kinds(
     point: |obl|::ProgramPoint
 ) -> bool
     requires k <= |obl|::OBL_KIND_COUNT
-    terminates?
+    terminates by |obl|::OBL_KIND_COUNT - k
 {
     transition k < |obl|::OBL_KIND_COUNT {
         true -> {
@@ -82,7 +80,7 @@ machine count_incomplete_causes(
     acc: u64
 ) -> u64
     requires k <= |rf|::UNPROVED_CAUSE_COUNT && acc <= 7u64
-    terminates?
+    terminates by |rf|::UNPROVED_CAUSE_COUNT - k
 {
     transition k < |rf|::UNPROVED_CAUSE_COUNT {
         true -> {
@@ -104,7 +102,6 @@ public machine test_obligations_classification(
 )
     satisfies ObligationsValuesTests::run
     crashes? Trap
-    terminates?
 {
     |obl|::obligation_table_init(@mutable bufs.obligations);
     let pt: |obl|::ProgramPoint = |obl|::ProgramPoint {
@@ -143,7 +140,6 @@ public machine test_values_and_knowledge(
 )
     satisfies ObligationsValuesTests::run
     crashes? Trap
-    terminates?
 {
     let mp: |val|::ValueOrigin = |val|::ValueOrigin {
         kind: |val|::ORIGIN_MACHINE_PARAMETER,
@@ -199,7 +195,6 @@ public machine test_formal_value_columns(
 )
     satisfies ObligationsValuesTests::run
     crashes? Trap
-    terminates?
 {
     bufs.shapes[0u64] = |val|::formal_scalars_new(true, false, false, 0u64);
     bufs.shapes[1u64] = |val|::formal_scalars_new(false, true, true, 2u64);
@@ -231,7 +226,6 @@ public machine test_refusals_and_crash_summaries(
 )
     satisfies ObligationsValuesTests::run
     crashes? Trap
-    terminates?
 {
     require_true(count_incomplete_causes(0u8, 0u64) == 4u64);
     let direct: |rf|::Refusal = |rf|::Refusal {

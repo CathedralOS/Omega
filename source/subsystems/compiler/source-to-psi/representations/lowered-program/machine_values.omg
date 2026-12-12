@@ -170,7 +170,7 @@ machine copy_section_rows(
 )
     requires src_id < MV_MAX_POOL_SECTIONS && dst_id < MV_MAX_POOL_SECTIONS
     requires i <= n && n <= MV_MAX_SECTION_ROWS
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -190,7 +190,6 @@ machine detach_section(
     sec_id: u64
 ) -> u64
     ensures result <= MV_MAX_POOL_SECTIONS
-    terminates?
 {
     transition sec_id >= MV_MAX_POOL_SECTIONS {
         true -> MV_MAX_POOL_SECTIONS,
@@ -223,9 +222,7 @@ public machine mv_push(
     pool: @mutable ValueSectionPool,
     mv: @mutable MachineValues,
     row: ValueRow
-) -> u64
-    terminates?
-{
+) -> u64 {
     let mv_copy: MachineValues = MachineValues {
         produced_section: mv.produced_section,
         observation_tail_section: mv.observation_tail_section
@@ -269,9 +266,7 @@ public machine mv_set(
     mv: @mutable MachineValues,
     value_id: u64,
     row: ValueRow
-) -> bool
-    terminates?
-{
+) -> bool {
     transition value_id == 0u64 || mv.produced_section >= MV_MAX_POOL_SECTIONS || mv.observation_tail_section >= MV_MAX_POOL_SECTIONS {
         true -> false,
         _ -> {
@@ -323,7 +318,6 @@ machine sections_equal(
     b_id: u64
 ) -> bool
     requires a_id < MV_MAX_POOL_SECTIONS && b_id < MV_MAX_POOL_SECTIONS
-    terminates?
 {
     let alen: u64 = pool.sections[a_id].len;
     let blen: u64 = pool.sections[b_id].len;
@@ -341,7 +335,7 @@ machine sections_equal(
     ) -> bool
         requires a_id < MV_MAX_POOL_SECTIONS && b_id < MV_MAX_POOL_SECTIONS
         requires i <= n && n <= MV_MAX_SECTION_ROWS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -358,9 +352,7 @@ machine sections_equal(
 machine share_one_section(
     pool: @mutable ValueSectionPool,
     sec_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition sec_id >= MV_MAX_POOL_SECTIONS {
         true -> MV_EMPTY_SECTION_ID,
         _ -> {
@@ -406,7 +398,7 @@ machine share_one_section(
         requires target_id < MV_MAX_POOL_SECTIONS
         requires i <= n && n <= MV_MAX_POOL_SECTIONS
         ensures result <= MV_MAX_POOL_SECTIONS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -425,9 +417,7 @@ machine share_one_section(
 public machine mv_share(
     pool: @mutable ValueSectionPool,
     mv: @mutable MachineValues
-)
-    terminates?
-{
+) {
     mv.produced_section = share_one_section(pool, mv.produced_section);
     mv.observation_tail_section = share_one_section(pool, mv.observation_tail_section);
 }

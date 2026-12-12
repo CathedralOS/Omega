@@ -12,15 +12,13 @@ public trait NamesTests {
     machine run(
         bufs: @mutable NamesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data NamesTestFn = machine(bufs: @mutable NamesTestBufs) crashes? Trap terminates?;
+public data NamesTestFn = machine(bufs: @mutable NamesTestBufs) crashes? Trap;
 
 public machine with_names_bufs<const Test: NamesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: NamesTestBufs;
     Test(@mutable bufs);
@@ -49,7 +47,6 @@ public machine test_slab_lookups_formal_projection_and_authored_rendering(
 )
     satisfies NamesTests::run
     crashes? Trap
-    terminates?
 {
     |nm|::names_init(@mutable bufs.names);
     bufs.names.fall_off = 5u32;

@@ -113,7 +113,6 @@ machine find_child_position(
 ) -> ChildPosResult
     requires parent_idx < BINDINGS_MAX_PLACES
     ensures result.position <= BINDINGS_MAX_CHILDREN
-    terminates?
 {
     let n: u64 = tbl.rows[parent_idx].child_count;
     transition n == 0u64 || n > BINDINGS_MAX_CHILDREN {
@@ -137,30 +136,45 @@ machine find_child_position(
         tbl: @PlaceTable,
         parent_idx: u64,
         lo: u64,
-        hi: u64,
+        span: u64,
         segment: PlaceSegment
     ) -> ChildPosResult
         requires parent_idx < BINDINGS_MAX_PLACES
-        requires lo <= hi && hi <= BINDINGS_MAX_CHILDREN
+        requires lo <= BINDINGS_MAX_CHILDREN
+        requires span <= BINDINGS_MAX_CHILDREN - lo
         ensures result.position <= BINDINGS_MAX_CHILDREN
-        terminates?
+        terminates by span
     {
-        transition lo < hi {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let mid_seg: PlaceSegment = child_segment_of(tbl, tbl.rows[parent_idx].children[mid]);
-                let ord: u8 = segment_cmp(mid_seg, segment);
-                transition ord == 1u8 {
-                    true -> ChildPosResult { found: true, position: mid },
-                    _ -> {
-                        transition ord == 0u8 {
-                            true -> bsearch_child(tbl, parent_idx, mid + 1u64, hi, segment),
-                            _ -> bsearch_child(tbl, parent_idx, lo, mid, segment)
+        match span == 0u64 {
+            true -> ChildPosResult { found: false, position: lo },
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < BINDINGS_MAX_CHILDREN - lo {
+                    false -> ChildPosResult { found: false, position: lo },
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let mid_seg: PlaceSegment = child_segment_of(tbl, tbl.rows[parent_idx].children[mid]);
+                        let ord: u8 = segment_cmp(mid_seg, segment);
+                        transition ord == 1u8 {
+                            true -> ChildPosResult { found: true, position: mid },
+                            _ -> {
+                                transition ord == 0u8 {
+                                    true -> {
+                                        let next_lo: u64 = mid + 1u64;
+                                        let rem: u64 = span_m1 - half;
+                                        match next_lo <= BINDINGS_MAX_CHILDREN && rem <= BINDINGS_MAX_CHILDREN - next_lo {
+                                            true -> bsearch_child(tbl, parent_idx, next_lo, rem, segment),
+                                            false -> ChildPosResult { found: false, position: lo }
+                                        }
+                                    },
+                                    _ -> bsearch_child(tbl, parent_idx, lo, half, segment)
+                                }
+                            }
                         }
                     }
                 }
-            },
-            _ -> ChildPosResult { found: false, position: lo }
+            }
         }
     }
 }
@@ -173,7 +187,7 @@ machine shift_children_right(
 )
     requires parent_idx < BINDINGS_MAX_PLACES
     requires pos <= cur && cur < BINDINGS_MAX_CHILDREN
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -192,9 +206,7 @@ public machine place_child(
     tbl: @PlaceTable,
     parent_id: u64,
     segment: PlaceSegment
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition parent_id == 0u64 || parent_id > tbl.len || tbl.len > BINDINGS_MAX_PLACES {
         true -> 0u64,
         _ -> {
@@ -215,9 +227,7 @@ public machine intern_projection(
     tbl: @mutable PlaceTable,
     parent_id: u64,
     segment: PlaceSegment
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n: u64 = tbl.len;
     transition parent_id == 0u64 || parent_id > n || n > BINDINGS_MAX_PLACES {
         true -> 0u64,

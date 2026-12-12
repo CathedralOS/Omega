@@ -4,8 +4,7 @@ use contracts_and_math.omg as cm;
 
 public trait ContractsAndMathTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_formal_columns_boundary_lanes_and_record_instances()
     satisfies ContractsAndMathTests::run
     crashes? Trap
-    terminates?
 {
     // Exact mirror of `formal_value_columns_assigns_runtime_then_result_then_erased_in_single_pass`.
     let shapes: [|cm|::FormalShape; 6] = [
@@ -109,7 +107,6 @@ machine test_formal_columns_boundary_lanes_and_record_instances()
 machine test_operand_law_classification()
     satisfies ContractsAndMathTests::run
     crashes? Trap
-    terminates?
 {
     // Commutativity: forall x: T, y: T. op(x, y) = op(y, x)
     // Indices: 0=T(const 1), 1=op(const 5), 2=var(1), 3=var(0),

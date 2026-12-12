@@ -174,7 +174,7 @@ machine assign_formal_scan(
     dst: @mutable FormalColumnTable
 ) -> bool
     requires i <= lim && lim <= FORMAL_MAX_COLUMNS
-    terminates?
+    terminates by lim - i
 {
     match i < lim {
         true -> {
@@ -229,7 +229,7 @@ machine assign_formal_patch(
     dst: @mutable FormalColumnTable
 ) -> bool
     requires k <= lim && lim <= FORMAL_MAX_COLUMNS
-    terminates?
+    terminates by lim - k
 {
     match k < lim {
         true -> {
@@ -255,9 +255,7 @@ public machine assign_formal_value_columns(
     count: u64,
     value_result: bool,
     out: @mutable FormalColumnTable
-) -> bool
-    terminates?
-{
+) -> bool {
     match count > FORMAL_MAX_COLUMNS {
         true -> {
             out.len = 0u64;

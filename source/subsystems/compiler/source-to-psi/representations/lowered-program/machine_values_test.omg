@@ -10,15 +10,13 @@ public trait MachineValuesTests {
     machine run(
         bufs: @mutable MachineValuesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data MachineValuesTestFn = machine(bufs: @mutable MachineValuesTestBufs) crashes? Trap terminates?;
+public data MachineValuesTestFn = machine(bufs: @mutable MachineValuesTestBufs) crashes? Trap;
 
 public machine with_machine_values_bufs<const Test: MachineValuesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: MachineValuesTestBufs;
     Test(@mutable bufs);
@@ -47,7 +45,6 @@ public machine test_equal_observations_share_tail_and_isolate_writes(
 )
     satisfies MachineValuesTests::run
     crashes? Trap
-    terminates?
 {
     |mv|::mv_pool_init(@mutable bufs.pool);
 

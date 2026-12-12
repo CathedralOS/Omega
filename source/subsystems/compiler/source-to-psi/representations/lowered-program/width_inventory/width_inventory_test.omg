@@ -4,8 +4,7 @@ use width_inventory.omg as wi;
 
 public trait WidthInventoryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_dense_and_sparse_catalog_lookups()
     satisfies WidthInventoryTests::run
     crashes? Trap
-    terminates?
 {
     let dense: [u64; 3] = [1u64, 2u64, 3u64];
     let sparse: [u64; 3] = [1000000u64, 2000000u64, 3000000u64];
@@ -48,7 +46,6 @@ machine test_dense_and_sparse_catalog_lookups()
 machine test_symbolic_propagation_owner_check_and_carriers()
     satisfies WidthInventoryTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors `zero_array_headers_retain_the_width_owner_through_shared_types`:
     // type 0 (id 1_000_000) holds symbolic width owned by machine 1, value 1.

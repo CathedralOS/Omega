@@ -12,15 +12,13 @@ public trait TablesTests {
     machine run(
         bufs: @mutable TablesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TablesTestFn = machine(bufs: @mutable TablesTestBufs) crashes? Trap terminates?;
+public data TablesTestFn = machine(bufs: @mutable TablesTestBufs) crashes? Trap;
 
 public machine with_tables_bufs<const Test: TablesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TablesTestBufs;
     Test(@mutable bufs);
@@ -49,7 +47,6 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
 )
     satisfies TablesTests::run
     crashes? Trap
-    terminates?
 {
     |kn|::mk_init(@mutable bufs.mk);
     require_true(|kn|::mk_is_empty(@bufs.mk));
@@ -85,7 +82,6 @@ public machine test_place_projection_interning_order_and_snapshot_rules(
 )
     satisfies TablesTests::run
     crashes? Trap
-    terminates?
 {
     |bnd|::place_table_init(@mutable bufs.places);
     let root: u64 = |bnd|::place_push_root(@mutable bufs.places, 1u64);

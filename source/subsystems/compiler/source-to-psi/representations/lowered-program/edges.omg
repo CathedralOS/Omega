@@ -94,9 +94,7 @@ public machine edge_push_disposition(
 public machine edge_contains_obligation(
     row: @EdgeRow,
     obligation: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
         true -> row.disposition_len,
         _ -> EDGE_MAX_DISPOSITIONS
@@ -109,8 +107,8 @@ public machine edge_contains_obligation(
         limit: u64,
         obligation: u64
     ) -> bool
-        requires limit <= EDGE_MAX_DISPOSITIONS
-        terminates?
+        requires i <= limit && limit <= EDGE_MAX_DISPOSITIONS
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -126,9 +124,7 @@ public machine edge_contains_obligation(
 
 public machine edge_has_duplicate_obligation(
     row: @EdgeRow
-) -> bool
-    terminates?
-{
+) -> bool {
     let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
         true -> row.disposition_len,
         _ -> EDGE_MAX_DISPOSITIONS
@@ -140,8 +136,8 @@ public machine edge_has_duplicate_obligation(
         i: u64,
         limit: u64
     ) -> bool
-        requires limit <= EDGE_MAX_DISPOSITIONS
-        terminates?
+        requires i <= limit && limit <= EDGE_MAX_DISPOSITIONS
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -161,8 +157,8 @@ public machine edge_has_duplicate_obligation(
         limit: u64,
         target: u64
     ) -> bool
-        requires limit <= EDGE_MAX_DISPOSITIONS
-        terminates?
+        requires j <= limit && limit <= EDGE_MAX_DISPOSITIONS
+        terminates by limit - j
     {
         transition j < limit {
             true -> {
@@ -180,9 +176,7 @@ public machine edge_has_duplicate_obligation(
 // `Abandoned` is only valid on `NoNormal` exits, and `Continues` cannot cross `NoNormal`.
 public machine edge_dispositions_match_destination(
     row: @EdgeRow
-) -> bool
-    terminates?
-{
+) -> bool {
     let is_no_normal: bool = row.destination.kind == DEST_NO_NORMAL;
     let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
         true -> row.disposition_len,
@@ -196,8 +190,8 @@ public machine edge_dispositions_match_destination(
         limit: u64,
         is_no_normal: bool
     ) -> bool
-        requires limit <= EDGE_MAX_DISPOSITIONS
-        terminates?
+        requires i <= limit && limit <= EDGE_MAX_DISPOSITIONS
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
