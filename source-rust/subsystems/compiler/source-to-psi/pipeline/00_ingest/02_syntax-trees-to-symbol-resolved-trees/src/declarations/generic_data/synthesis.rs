@@ -193,13 +193,16 @@ pub(super) fn desugar_generic_data_instances_in(
                 .map_err(|diagnostic| vec![diagnostic])?;
         }
         round += 1;
-        let storage_positions: crate::tables::HandleSet<syntax_trees::types::TypeReferenceNode> =
-            work.type_positions(syntax, TypePositionPurpose::Materialization, false)
-                .into_iter()
-                .collect();
+        let identity_positions = work.type_positions(syntax, TypePositionPurpose::Identity, false);
+        if identity_positions.is_empty() {
+            break;
+        }
+        let mut storage_positions: Option<
+            crate::tables::HandleSet<syntax_trees::types::TypeReferenceNode>,
+        > = None;
         let mut rewrites: Vec<PendingRewrite> = Vec::new();
         let mut instantiations: Vec<Instantiation> = Vec::new();
-        for position in work.type_positions(syntax, TypePositionPurpose::Identity, false) {
+        for position in identity_positions {
             let Some(application) =
                 prepare_closed_application(syntax, &generic_data, selection, position, warnings)
                     .map_err(|diagnostic| vec![diagnostic])?
@@ -213,9 +216,18 @@ pub(super) fn desugar_generic_data_instances_in(
                     instance.template == application.template
                         && instance.argument_identity == application.argument_identity
                 });
-            if prior.is_none() && !storage_positions.contains(&position) {
+            if prior.is_none()
+                && !storage_positions
+                    .get_or_insert_with(|| {
+                        work.type_positions(syntax, TypePositionPurpose::Materialization, false)
+                            .into_iter()
+                            .collect()
+                    })
+                    .contains(&position)
+            {
                 continue;
             }
+            let is_new = prior.is_none();
             let synthetic_name = if let Some(prior) = prior {
                 prior.synthetic_name.clone()
             } else {
@@ -234,24 +246,35 @@ pub(super) fn desugar_generic_data_instances_in(
                     display
                 }
             };
-            let lookup_name = if let Some(selection) = selection {
+            let lookup_prefix = if let Some(selection) = selection {
                 let Some(path) = selection.data_lookup_path(syntax, &application.base_name) else {
                     continue;
                 };
-                if let Some((prefix, _)) = path.rsplit_once("::") {
+                path.rsplit_once("::").map(|(prefix, _)| prefix.to_owned())
+            } else {
+                None
+            };
+            let (lookup_name, synthetic_for_instance) = if is_new {
+                let lookup_name = if let Some(prefix) = lookup_prefix {
                     format!("{prefix}::{synthetic_name}")
                 } else {
                     synthetic_name.clone()
-                }
+                };
+                (lookup_name, Some(synthetic_name))
             } else {
-                synthetic_name.clone()
+                let lookup_name = if let Some(prefix) = lookup_prefix {
+                    format!("{prefix}::{synthetic_name}")
+                } else {
+                    synthetic_name
+                };
+                (lookup_name, None)
             };
             rewrites.push(PendingRewrite {
                 type_reference: position,
                 synthetic_name: lookup_name,
                 lifetime_arguments: application.lifetime_arguments,
             });
-            if prior.is_none() {
+            if let Some(synthetic_name) = synthetic_for_instance {
                 instantiations.push(Instantiation {
                     synthetic_name,
                     declaration: Handle::invalid(),
@@ -267,7 +290,7 @@ pub(super) fn desugar_generic_data_instances_in(
         if !instantiations.is_empty() {
             syntax.share_pages();
             let snapshot = syntax.clone();
-            for instance in &instantiations {
+            for instance in instantiations {
                 synthesize_instance(
                     syntax,
                     &snapshot,
@@ -342,7 +365,7 @@ fn synthesize_instance(
     synthesized: &mut Vec<Instantiation>,
     generic_data: &crate::tables::HandleMap<syntax_trees::item::Item, GenericData>,
     selection: Option<&ConstantSelection>,
-    instance: &Instantiation,
+    mut instance: Instantiation,
 ) -> Result<(), Vec<Diagnostic>> {
     if synthesized.iter().any(|prior| {
         prior.template == instance.template && prior.argument_identity == instance.argument_identity
@@ -357,147 +380,87 @@ fn synthesize_instance(
         .zip(instance.argument_handles.iter().copied())
         .collect();
     let has_const_params = base_info.const_parameter_types.iter().any(Option::is_some);
-    let (const_parameter_values, const_parameter_types, const_expressions, const_parameter_scalars) =
-        if has_const_params {
-            let const_parameter_values: SortedMap<String, BigInt> = base_info
-                .parameter_names
-                .iter()
-                .zip(&base_info.const_parameter_types)
-                .filter_map(|(name, parameter_type)| {
-                    parameter_type.as_ref()?;
-                    let argument = substitution.get(name)?;
-                    let value = syntax_type_references(syntax)
-                        .type_reference(*argument)
-                        .as_named()?;
-                    Some((name.clone(), value.as_str(syntax).parse().ok()?))
-                })
-                .collect();
-            let const_parameter_types = base_info
-                .parameter_names
-                .iter()
-                .zip(&base_info.const_parameter_types)
-                .filter_map(|(name, parameter_type)| {
-                    let carrier = crate::declarations::generic_data::const_integer_type(
-                        syntax,
-                        (*parameter_type)?,
-                        selection,
-                    )?;
-                    Some((name.clone(), carrier))
-                })
-                .collect::<SortedMap<_, _>>();
-            let mut const_expressions: SortedMap<String, ExpressionNode> = const_parameter_values
-                .iter()
-                .map(|(name, value)| {
-                    use numeric_literals::IntegerLanding;
-                    let Some(landed_type) = const_parameter_types.get(name).copied() else {
-                        return Err(vec![
-                            Diagnostic::error(format!(
-                                "const parameter `{name}` must have a supported integer type"
-                            ))
-                            .with_refusal_kind(
-                                diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
-                            ),
-                        ]);
-                    };
-                    let literal = IntegerLiteral::from_parts(
-                        value.is_negative(),
-                        IntegerRadix::Decimal,
-                        value.abs().to_string().as_str(),
-                    )
-                    .expect("a concrete const argument is a valid decimal integer literal")
-                    .with_landing(IntegerLanding {
-                        landed_type,
-                        domain: numerics::arithmetic::ArithmeticDomain::Exact,
-                    });
-                    Ok((name.clone(), ExpressionNode::Integer(literal)))
-                })
-                .collect::<Result<_, Vec<Diagnostic>>>()?;
-            let mut const_parameter_scalars = const_parameter_values
-                .iter()
-                .map(|(name, value)| {
-                    let integer_type =
-                        const_parameter_types.get(name).copied().ok_or_else(|| {
-                            vec![
-                                Diagnostic::error(
-                                    "const binding lost its selected integer carrier",
-                                )
-                                .with_refusal_kind(
-                                    diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
-                                ),
-                            ]
-                        })?;
-                    Ok((
+    let has_requires_facts = !base_info.requires_facts.is_empty();
+    let mut const_parameter_values: SortedMap<String, BigInt> = SortedMap::new();
+    let mut const_parameter_types = SortedMap::new();
+    let mut const_expressions: SortedMap<String, ExpressionNode> = SortedMap::new();
+    let mut const_parameter_scalars: SortedMap<String, ConstScalarValue> = SortedMap::new();
+    if has_const_params {
+        for ((name, parameter_type), &argument) in base_info
+            .parameter_names
+            .iter()
+            .zip(&base_info.const_parameter_types)
+            .zip(&instance.argument_handles)
+        {
+            let Some(parameter_type) = *parameter_type else {
+                continue;
+            };
+            let carrier = crate::declarations::generic_data::const_integer_type(
+                syntax,
+                parameter_type,
+                selection,
+            );
+            if has_requires_facts && let Some(carrier) = carrier {
+                const_parameter_types.insert(name.clone(), carrier);
+            }
+            let Some(named) = syntax_type_references(syntax)
+                .type_reference(argument)
+                .as_named()
+            else {
+                continue;
+            };
+            let raw = named.as_str(syntax);
+            if let Ok(value) = raw.parse::<BigInt>() {
+                use numeric_literals::IntegerLanding;
+                let Some(landed_type) = carrier else {
+                    return Err(vec![
+                        Diagnostic::error(format!(
+                            "const parameter `{name}` must have a supported integer type"
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                        ),
+                    ]);
+                };
+                let literal = IntegerLiteral::from_parts(
+                    value.is_negative(),
+                    IntegerRadix::Decimal,
+                    value.abs().to_string().as_str(),
+                )
+                .expect("a concrete const argument is a valid decimal integer literal")
+                .with_landing(IntegerLanding {
+                    landed_type,
+                    domain: numerics::arithmetic::ArithmeticDomain::Exact,
+                });
+                const_expressions.insert(name.clone(), ExpressionNode::Integer(literal));
+                if has_requires_facts {
+                    const_parameter_scalars.insert(
                         name.clone(),
                         ConstScalarValue::DeclaredInteger {
                             value: value.clone(),
-                            integer_type,
+                            integer_type: landed_type,
                         },
-                    ))
-                })
-                .collect::<Result<SortedMap<_, _>, Vec<Diagnostic>>>()?;
-            for (name, parameter_type) in base_info
-                .parameter_names
-                .iter()
-                .zip(&base_info.const_parameter_types)
-            {
-                if parameter_type.is_none() {
-                    continue;
+                    );
+                    const_parameter_values.insert(name.clone(), value);
                 }
-                let Some(argument) = substitution.get(name) else {
-                    continue;
-                };
-                let Some(value) = syntax.type_references.type_reference(*argument).as_named()
-                else {
-                    continue;
-                };
-                if let Some(value) = normalized_boolean_argument(value.as_str(syntax)) {
-                    const_parameter_scalars.insert(name.clone(), ConstScalarValue::Boolean(value));
-                    const_expressions.insert(name.clone(), ExpressionNode::Boolean(value));
+            } else if let Some(boolean) = normalized_boolean_argument(raw) {
+                const_expressions.insert(name.clone(), ExpressionNode::Boolean(boolean));
+                if has_requires_facts {
+                    const_parameter_scalars
+                        .insert(name.clone(), ConstScalarValue::Boolean(boolean));
                 }
             }
-            (
-                const_parameter_values,
-                const_parameter_types,
-                const_expressions,
-                const_parameter_scalars,
-            )
-        } else {
-            (
-                SortedMap::new(),
-                SortedMap::new(),
-                SortedMap::new(),
-                SortedMap::new(),
-            )
-        };
+        }
+    }
 
     let type_watermark = syntax.type_references.node_count();
     let fact_expression_watermark = syntax.expressions.frontier();
     let mut impossible_variants: SortedSet<String> = SortedSet::new();
     let mut first_fact = Handle::invalid();
     let mut fact_count = 0u32;
-    if !base_info.requires_facts.is_empty() {
-        let type_identities: SortedMap<String, ClosedArgumentIdentity> = {
-            let Some(template) = snapshot.root_item(instance.template).as_data() else {
-                unreachable!("a discovered template is a data item");
-            };
-            syntax_items(snapshot)
-                .type_parameters(template.type_parameters)
-                .iter()
-                .zip(instance.argument_identity.iter())
-                .filter(|(parameter, _)| matches!(parameter.kind, TypeParameterKind::Type))
-                .map(|(parameter, identity)| {
-                    (parameter.name.as_str(syntax).to_owned(), identity.clone())
-                })
-                .collect()
-        };
-        let template_variant_names: Vec<String> = syntax_items(snapshot)
-            .data_members(base_info.members)
-            .iter()
-            .filter_map(|member| match member {
-                DataMember::Variant(variant) => Some(variant.name.as_str(snapshot).to_owned()),
-                _ => None,
-            })
-            .collect();
+    if has_requires_facts {
+        let mut type_identities: Option<SortedMap<String, ClosedArgumentIdentity>> = None;
+        let mut template_variant_names: Option<Vec<&str>> = None;
         let mut copied_fact_roots: Vec<ExpressionHandle> = Vec::new();
         for (offset, fact) in syntax_items(snapshot)
             .proof_facts(base_info.requires_facts)
@@ -563,24 +526,47 @@ fn synthesize_instance(
                 _ => None,
             };
             if let Some(copied_root) = copied_root {
+                let identities = type_identities.get_or_insert_with(|| {
+                    let Some(template) = snapshot.root_item(instance.template).as_data() else {
+                        unreachable!("a discovered template is a data item");
+                    };
+                    syntax_items(snapshot)
+                        .type_parameters(template.type_parameters)
+                        .iter()
+                        .zip(instance.argument_identity.iter())
+                        .filter(|(parameter, _)| matches!(parameter.kind, TypeParameterKind::Type))
+                        .map(|(parameter, identity)| {
+                            (parameter.name.as_str(snapshot).to_owned(), identity.clone())
+                        })
+                        .collect()
+                });
                 super::substitution::decide_instance_type_equalities(
                     syntax,
                     copied_root,
-                    &type_identities,
+                    identities,
                     selection,
                     &instance.synthetic_name,
                 )?;
                 copied_fact_roots.push(copied_root);
-                let type_name = base_info.origin_name.as_str(syntax);
-                for variant_name in &template_variant_names {
-                    if impossible_variants.contains(variant_name.as_str()) {
+                let variant_names = template_variant_names.get_or_insert_with(|| {
+                    syntax_items(snapshot)
+                        .data_members(base_info.members)
+                        .iter()
+                        .filter_map(|member| match member {
+                            DataMember::Variant(variant) => Some(variant.name.as_str(snapshot)),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                for &variant_name in variant_names.iter() {
+                    if impossible_variants.contains(variant_name) {
                         continue;
                     }
                     if matches!(
-                        variant_fact_verdict(syntax, copied_root, type_name, variant_name),
+                        variant_fact_verdict(syntax, copied_root, &base_info.name, variant_name),
                         super::substitution::VariantFactVerdict::Refuted
                     ) {
-                        impossible_variants.insert(variant_name.clone());
+                        impossible_variants.insert(variant_name.to_owned());
                     }
                 }
             }
@@ -590,12 +576,11 @@ fn synthesize_instance(
             fact_count += 1;
         }
         if !impossible_variants.is_empty() {
-            let type_name = base_info.origin_name.as_str(syntax).to_owned();
             for copied_root in copied_fact_roots {
                 fold_impossible_case_memberships(
                     syntax,
                     copied_root,
-                    &type_name,
+                    &base_info.name,
                     &impossible_variants,
                 );
             }
@@ -616,15 +601,14 @@ fn synthesize_instance(
             arguments: origin_arguments,
         });
 
-    let members: Vec<DataMember> = syntax.tables.items.data_members(base_info.members).to_vec();
     let properties = base_info.properties;
     let mut first: Handle<DataMember> = Handle::invalid();
     let mut count = 0u32;
-    for member in members {
+    for member in snapshot.tables.items.data_members(base_info.members) {
         let substituted = substitute_member(
             syntax,
             snapshot,
-            member,
+            member.clone(),
             &substitution,
             &impossible_variants,
             selection,
@@ -671,10 +655,11 @@ fn synthesize_instance(
                 if span.is_empty() {
                     return span;
                 }
-                let handles = syntax.type_references.type_reference_handles(span).to_vec();
-                let substituted = handles
-                    .into_iter()
-                    .map(|handle| substitute(syntax, handle))
+                let substituted = snapshot
+                    .type_references
+                    .type_reference_handles(span)
+                    .iter()
+                    .map(|&handle| substitute(syntax, handle))
                     .collect::<Vec<_>>();
                 syntax
                     .tables
@@ -708,9 +693,8 @@ fn synthesize_instance(
         quotient,
     }));
 
-    let mut materialized = instance.clone();
-    materialized.declaration = declaration;
-    synthesized.push(materialized);
+    instance.declaration = declaration;
+    synthesized.push(instance);
 
     Ok(())
 }
