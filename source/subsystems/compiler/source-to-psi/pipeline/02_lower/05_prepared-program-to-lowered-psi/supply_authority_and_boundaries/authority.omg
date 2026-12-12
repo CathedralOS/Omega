@@ -221,7 +221,8 @@ machine authorized_domains_loop(
     access: u64,
     domain_table: @[DomainInfo; 8]
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -252,9 +253,7 @@ public machine authorized_domains(
     count: u64,
     access: u64,
     domain_table: @[DomainInfo; 8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match count == 0u64 {
         true -> auth_ok(),
         false -> authorized_domains_loop(domains, count, 0u64, access, domain_table)
@@ -267,7 +266,8 @@ machine u64_in_visited_loop(
     idx: u64,
     target: u64
 ) -> bool
-    terminates?
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
     match idx < count && idx < 16u64 {
         true ->
@@ -286,7 +286,8 @@ machine push_fields_rep_loop(
     pending: @mutable [ValueDesc; 16],
     sp: @mutable u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -313,9 +314,7 @@ machine step_rep_read(
     sp: @mutable u64,
     visited: @mutable [u64; 16],
     visited_count: @mutable u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let ast: u64 = authorized_domains(@v.domains, v.domain_count, access_read(), domain_table);
     match ast != auth_ok() {
         true -> ast,
@@ -392,7 +391,7 @@ machine rep_read_loop(
     visited_count: @mutable u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     let cur: u64 = $sp;
     match cur == 0u64 || fuel == 0u64 {
@@ -416,9 +415,7 @@ public machine representation_read_authorized(
     root: ValueDesc,
     domain_table: @[DomainInfo; 8],
     records: @[RecordShapeDesc; 16]
-) -> u64
-    terminates?
-{
+) -> u64 {
     // Fast path for non-record values: zero worklist setup.
     match !root.is_record {
         true -> authorized_domains(@root.domains, root.domain_count, access_read(), domain_table),
@@ -441,7 +438,8 @@ machine check_zero_domains_loop(
     is_establishment: bool,
     domain_table: @[DomainInfo; 8]
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -482,7 +480,8 @@ machine any_field_fails_empty_bytes_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -500,7 +499,8 @@ machine any_domain_fails_empty_bytes_loop(
     idx: u64,
     domain_table: @[DomainInfo; 8]
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -525,7 +525,8 @@ machine push_zero_fields_loop(
     pending: @mutable [ZeroItem; 16],
     sp: @mutable u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -551,9 +552,7 @@ machine step_missing_zero(
     records: @[RecordShapeDesc; 16],
     pending: @mutable [ZeroItem; 16],
     sp: @mutable u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let v: ValueDesc = item.value;
     let dst: u64 = check_zero_domains_loop(@v.domains, v.domain_count, 0u64, item.contained, is_establishment, domain_table);
     match dst != auth_ok() {
@@ -655,7 +654,7 @@ machine missing_zero_loop(
     sp: @mutable u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     let cur: u64 = $sp;
     match cur == 0u64 || fuel == 0u64 {
@@ -680,9 +679,7 @@ public machine check_zero_established(
     is_establishment: bool,
     domain_table: @[DomainInfo; 8],
     records: @[RecordShapeDesc; 16]
-) -> u64
-    terminates?
-{
+) -> u64 {
     // Fast path for non-record values: no worklist required.
     match !root.is_record {
         true -> {
@@ -713,7 +710,8 @@ machine domain_needs_field_construction_loop(
     is_scalar: bool,
     domain_table: @[DomainInfo; 8]
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -738,9 +736,7 @@ public machine zero_needs_field_construction(
     root: ValueDesc,
     domain_table: @[DomainInfo; 8],
     records: @[RecordShapeDesc; 16]
-) -> bool
-    terminates?
-{
+) -> bool {
     match domain_needs_field_construction_loop(@root.domains, root.domain_count, 0u64, false, !root.is_record, domain_table) {
         true -> true,
         false ->
@@ -776,7 +772,8 @@ machine any_field_needs_construction_loop(
     idx: u64,
     domain_table: @[DomainInfo; 8]
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {

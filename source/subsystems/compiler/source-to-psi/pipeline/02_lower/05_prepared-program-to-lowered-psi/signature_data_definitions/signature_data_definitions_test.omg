@@ -4,8 +4,7 @@ use value_types.omg as vt;
 
 public trait Stage05SignatureDataDefsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -26,7 +25,6 @@ machine assert_true(
 public machine test_record_blocks_and_data_fields()
     satisfies Stage05SignatureDataDefsTests::run
     crashes? Trap
-    terminates?
 {
     mutable graph: [|dt|::RecordGraphNode; 8];
     // 0: Nat (self-recursive only)
@@ -85,7 +83,6 @@ public machine test_record_blocks_and_data_fields()
 public machine test_generic_application_validation()
     satisfies Stage05SignatureDataDefsTests::run
     crashes? Trap
-    terminates?
 {
     mutable fields: [|dt|::GenericAppField; 8];
     fields[0u64] = |dt|::GenericAppField {
@@ -132,7 +129,6 @@ public machine test_generic_application_validation()
 public machine test_named_data_constructors_and_matches()
     satisfies Stage05SignatureDataDefsTests::run
     crashes? Trap
-    terminates?
 {
     let rec_in: |nd|::NamedDataInput = |nd|::NamedDataInput {
         supply_checked_shape: true,
@@ -221,7 +217,6 @@ public machine test_named_data_constructors_and_matches()
 public machine test_product_records_formals_and_machine_states()
     satisfies Stage05SignatureDataDefsTests::run
     crashes? Trap
-    terminates?
 {
     mutable pfields: [|vt|::ProductFieldInput; 8];
     // Field 0: Universe(1) -> level 2; Field 1: Witness referencing Field 0 -> level 1.

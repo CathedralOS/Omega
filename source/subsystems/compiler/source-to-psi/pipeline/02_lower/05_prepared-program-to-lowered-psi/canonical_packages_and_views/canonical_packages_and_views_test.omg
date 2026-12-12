@@ -4,15 +4,13 @@ use source_views.omg as sv;
 
 public trait Stage05CanonicalPackagesAndViewsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 public machine test_canonical_index_literals_and_associated_clauses()
     satisfies Stage05CanonicalPackagesAndViewsTests::run
     crashes? Trap
-    terminates?
 {
     let b_lit: |can|::ScalarTermVal = |can|::index_literal(|can|::DecodedConst {
         kind: 0u64,
@@ -142,7 +139,6 @@ public machine test_canonical_index_literals_and_associated_clauses()
 public machine test_canonical_float_meaning_and_equality_reordering()
     satisfies Stage05CanonicalPackagesAndViewsTests::run
     crashes? Trap
-    terminates?
 {
     let param_row: |can|::ValueRow = |can|::ValueRow { scalar_type: 64u64, origin: 0u64, is_rigid: false };
     let res_row: |can|::ValueRow = |can|::ValueRow { scalar_type: 64u64, origin: 3u64, is_rigid: false };
@@ -187,7 +183,6 @@ public machine test_canonical_float_meaning_and_equality_reordering()
 public machine test_package_opening_cache_and_sites()
     satisfies Stage05CanonicalPackagesAndViewsTests::run
     crashes? Trap
-    terminates?
 {
     mutable st: |pkg|::PackageState = |pkg|::empty_package_state(7u64, 12u64);
     let open0: |pkg|::FieldOpening = |pkg|::FieldOpening { slot: 2u64, handle_id: 500u64, witness_hash: 99u64 };
@@ -219,7 +214,6 @@ public machine test_package_opening_cache_and_sites()
 public machine test_source_view_resolution_priority_and_refusals()
     satisfies Stage05CanonicalPackagesAndViewsTests::run
     crashes? Trap
-    terminates?
 {
     // Invalid reference refuses as ForeignIdentity (3), mirroring source_views.rs unit test.
     let bad_ref: |sv|::SourceViewOutcome = |sv|::resolve_source_view(|sv|::SourceViewInput {

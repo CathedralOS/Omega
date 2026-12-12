@@ -80,7 +80,8 @@ machine walk_lexical_scope_loop(
     known_owner: u64,
     steps: u64
 ) -> u64
-    terminates?
+    requires steps <= 8u64
+    terminates by 8u64 - steps
 {
     match cur == known_owner {
         true -> rp_ok(),
@@ -96,9 +97,7 @@ public machine verify_lexical_visibility(
     nodes: @[ScopeParentNode; 8],
     caller_owner: u64,
     known_owner: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk_lexical_scope_loop(nodes, caller_owner, known_owner, 0u64)
 }
 
@@ -108,7 +107,8 @@ machine find_req_member_loop(
     target: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -128,9 +128,7 @@ machine step_merge_trait_req(
     app_ids: @mutable [u64; 4],
     merged_count: @mutable u64,
     status: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match cur < 4u64 {
         false -> false,
         true -> {
@@ -182,7 +180,8 @@ machine merge_trait_reqs_loop(
     status: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -198,9 +197,7 @@ public machine merge_trait_requirement_members(
     incoming: @[TraitReqEntry; 4],
     count: u64,
     has_property_bounds: bool
-) -> SchemaMergeResult
-    terminates?
-{
+) -> SchemaMergeResult {
     match has_property_bounds {
         true -> SchemaMergeResult { status: rp_err_property_bound(), merged_count: 0u64 },
         false -> {
@@ -223,7 +220,8 @@ machine find_scope_instance_loop(
     scope_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -245,7 +243,8 @@ machine find_header_instance_loop(
     header_hash: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -264,9 +263,7 @@ machine find_header_instance_loop(
 // `type_reference` ONCE outside the enclosing-binder loop.
 public machine lookup_or_reuse_requirement_instance(
     input: @ReqLookupInput
-) -> ReqLookupResult
-    terminates?
-{
+) -> ReqLookupResult {
     match input.has_binding {
         false ->
             ReqLookupResult {
