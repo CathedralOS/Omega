@@ -163,11 +163,20 @@ impl DomainSet {
     }
 
     pub fn contains(&self, domain: DomainInstance) -> bool {
-        self.members[..usize::from(self.len)].contains(&domain.coordinates())
+        self.len != 0
+            && self.members[..usize::from(self.len)]
+                .binary_search(&domain.coordinates())
+                .is_ok()
     }
 
     /// Whether every member of this set is a member of `other`.
     pub fn is_subset_of(&self, other: &Self) -> bool {
+        if self.len > other.len {
+            return false;
+        }
+        if self.len == 0 {
+            return true;
+        }
         self.members().all(|domain| other.contains(domain))
     }
 
@@ -175,11 +184,13 @@ impl DomainSet {
     /// the set is full.
     pub fn with(mut self, domain: DomainInstance) -> Option<Self> {
         let count = usize::from(self.len);
-        if self.contains(domain) || count == Self::CAPACITY {
+        if count == Self::CAPACITY {
             return None;
         }
         let key = domain.coordinates();
-        let position = self.members[..count].partition_point(|member| *member < key);
+        let Err(position) = self.members[..count].binary_search(&key) else {
+            return None;
+        };
         self.members.copy_within(position..count, position + 1);
         self.members[position] = key;
         self.len += 1;
@@ -189,9 +200,12 @@ impl DomainSet {
     /// This set with `domain` removed: `None` when it is not a member.
     pub fn without(mut self, domain: DomainInstance) -> Option<Self> {
         let count = usize::from(self.len);
+        if count == 0 {
+            return None;
+        }
         let position = self.members[..count]
-            .iter()
-            .position(|member| *member == domain.coordinates())?;
+            .binary_search(&domain.coordinates())
+            .ok()?;
         self.members.copy_within(position + 1..count, position);
         self.members[count - 1] = (0, 0, 0);
         self.len -= 1;
