@@ -58,6 +58,21 @@ impl LifetimeSolveScratch {
     }
 }
 
+struct PredecessorCsr {
+    offsets: Vec<usize>,
+    blocks: Vec<usize>,
+}
+
+impl PredecessorCsr {
+    fn block_count(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    fn predecessors_of(&self, block_index: usize) -> &[usize] {
+        &self.blocks[self.offsets[block_index]..self.offsets[block_index + 1]]
+    }
+}
+
 impl Lifetime {
     fn disjoint(&self, other: &Self) -> bool {
         let mut right = other.occupied.iter().peekable();
@@ -74,7 +89,7 @@ impl Lifetime {
 
     fn solve(
         &mut self,
-        predecessors: &[Vec<usize>],
+        predecessors: &PredecessorCsr,
         offsets: &[usize],
         entry: usize,
         scratch: &mut LifetimeSolveScratch,
@@ -101,7 +116,7 @@ impl Lifetime {
             scratch.boundaries.sort_unstable();
         }
         scratch.boundaries.dedup();
-        let block_count = predecessors.len();
+        let block_count = predecessors.block_count();
         // Bound compile-time scratch and work for unusually fragmented homes.
         // Retaining their original private storage preserves all semantics.
         if scratch
@@ -131,7 +146,7 @@ impl Lifetime {
                 }
             }
             while let Some(block_index) = scratch.pending.pop() {
-                for &predecessor_index in &predecessors[block_index] {
+                for &predecessor_index in predecessors.predecessors_of(block_index) {
                     scratch.live_out[predecessor_index] = true;
                     if !scratch.live_in[predecessor_index]
                         && scratch.first_write[predecessor_index].is_none()
@@ -239,8 +254,11 @@ pub fn local_storage_overlays(
     if selected.blocks.len() != function.blocks.len() {
         return Vec::new();
     }
-    let mut predecessors = vec![Vec::new(); function.blocks.len()];
-    let mut offsets = vec![0usize];
+    let block_count = function.blocks.len();
+    let mut pred_counts = vec![0usize; block_count];
+    let mut raw_edges: Vec<(usize, usize)> = Vec::new();
+    let mut offsets = Vec::with_capacity(block_count + 1);
+    offsets.push(0);
     for (block_index, (block, physical)) in selected.blocks.iter().zip(&function.blocks).enumerate()
     {
         if block.id != physical.block
@@ -251,12 +269,32 @@ pub fn local_storage_overlays(
         }
         offsets.push(offsets[block_index] + physical.instructions.len());
         for edge in selected_instructions::terminator_successors(&block.terminator) {
-            let Some(successor_predecessors) = predecessors.get_mut(edge.block.0 as usize) else {
+            let target_slot = edge.block.0 as usize;
+            if target_slot >= block_count {
                 return Vec::new();
-            };
-            successor_predecessors.push(block_index);
+            }
+            pred_counts[target_slot] += 1;
+            raw_edges.push((block_index, target_slot));
         }
     }
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    let mut total_preds = 0usize;
+    pred_offsets.push(0);
+    for &count in &pred_counts {
+        total_preds += count;
+        pred_offsets.push(total_preds);
+    }
+    let mut pred_blocks = vec![0usize; total_preds];
+    pred_counts.copy_from_slice(&pred_offsets[..block_count]);
+    for (source_block, target_block) in raw_edges {
+        let cursor = pred_counts[target_block];
+        pred_blocks[cursor] = source_block;
+        pred_counts[target_block] = cursor + 1;
+    }
+    let predecessors = PredecessorCsr {
+        offsets: pred_offsets,
+        blocks: pred_blocks,
+    };
     let Some(entry) = selected.block_index(selected.entry_block) else {
         return Vec::new();
     };
@@ -341,7 +379,7 @@ pub fn local_storage_overlays(
             }
         }
     }
-    let mut solve_scratch = LifetimeSolveScratch::for_blocks(predecessors.len());
+    let mut solve_scratch = LifetimeSolveScratch::for_blocks(predecessors.block_count());
     for span in &mut spans {
         span.solve(&predecessors, &offsets, entry, &mut solve_scratch);
     }
@@ -349,11 +387,12 @@ pub fn local_storage_overlays(
 }
 
 fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<usize>> {
-    let mut backing = vec![None; slots.len()];
-    let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut candidates: Vec<_> = (0..slots.len())
         .filter(|&slot_index| !spans[slot_index].pinned && !spans[slot_index].occupied.is_empty())
         .collect();
+    if candidates.len() < 2 {
+        return Vec::new();
+    }
     let candidate_key = |&slot_index: &usize| {
         (
             std::cmp::Reverse(slots[slot_index].byte_size),
@@ -364,32 +403,50 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
     if !candidates.is_sorted_by_key(candidate_key) {
         candidates.sort_unstable_by_key(candidate_key);
     }
+    let mut backing: Vec<Option<usize>> = Vec::new();
+    let mut group_homes: Vec<usize> = Vec::with_capacity(candidates.len());
+    let mut group_tails: Vec<usize> = Vec::with_capacity(candidates.len());
+    let mut group_next_slot: Vec<usize> = vec![usize::MAX; slots.len()];
     for candidate_slot_index in candidates {
         let span = &spans[candidate_slot_index];
-        if let Some(group) = groups.iter_mut().find(|members| {
-            let home = &slots[members[0]];
-            home.byte_size >= slots[candidate_slot_index].byte_size
-                && home.alignment >= slots[candidate_slot_index].alignment
-                && members
-                    .iter()
-                    .all(|&member_slot_index| span.disjoint(&spans[member_slot_index]))
-        }) {
-            backing[candidate_slot_index] = Some(group[0]);
-            group.push(candidate_slot_index);
+        let matched_group = group_homes
+            .iter()
+            .enumerate()
+            .find_map(|(group_index, &home_slot)| {
+                let home = &slots[home_slot];
+                if home.byte_size < slots[candidate_slot_index].byte_size
+                    || home.alignment < slots[candidate_slot_index].alignment
+                {
+                    return None;
+                }
+                let mut member_slot = home_slot;
+                while member_slot != usize::MAX {
+                    if !span.disjoint(&spans[member_slot]) {
+                        return None;
+                    }
+                    member_slot = group_next_slot[member_slot];
+                }
+                Some((group_index, home_slot))
+            });
+        if let Some((group_index, home_slot)) = matched_group {
+            if backing.is_empty() {
+                backing.resize(slots.len(), None);
+            }
+            backing[candidate_slot_index] = Some(home_slot);
+            let prev_tail = group_tails[group_index];
+            group_next_slot[prev_tail] = candidate_slot_index;
+            group_tails[group_index] = candidate_slot_index;
         } else {
-            groups.push(vec![candidate_slot_index]);
+            group_homes.push(candidate_slot_index);
+            group_tails.push(candidate_slot_index);
         }
     }
-    if groups.iter().all(|group| group.len() == 1) {
-        Vec::new()
-    } else {
-        backing
-    }
+    backing
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Access, Lifetime, LifetimeSolveScratch};
+    use super::{Access, Lifetime, LifetimeSolveScratch, PredecessorCsr};
 
     fn span(accesses: &[(usize, usize, u32, u32, bool)], predecessors: &[Vec<usize>]) -> Lifetime {
         let mut life = Lifetime::default();
@@ -402,9 +459,20 @@ mod tests {
                 write,
             });
         }
+        let mut pred_offsets = Vec::with_capacity(predecessors.len() + 1);
+        let mut pred_blocks = Vec::new();
+        pred_offsets.push(0);
+        for row in predecessors {
+            pred_blocks.extend_from_slice(row);
+            pred_offsets.push(pred_blocks.len());
+        }
+        let csr = PredecessorCsr {
+            offsets: pred_offsets,
+            blocks: pred_blocks,
+        };
         let offsets: Vec<_> = (0..=predecessors.len()).map(|b| b * 8).collect();
         let mut solve_scratch = LifetimeSolveScratch::for_blocks(predecessors.len());
-        life.solve(predecessors, &offsets, 0, &mut solve_scratch);
+        life.solve(&csr, &offsets, 0, &mut solve_scratch);
         life
     }
 

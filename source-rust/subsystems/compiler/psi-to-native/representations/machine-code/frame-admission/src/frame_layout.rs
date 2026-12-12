@@ -575,8 +575,7 @@ fn reconstruct_storage_functions(
             return Err(NonAuthoritativeCalleeSaveStorageError::NonCanonicalStorage);
         }
     }
-    let mut modified_by_group: Vec<Vec<AllocatedCalleeSavedUnitRequirement>> =
-        vec![Vec::new(); groups.len()];
+    let mut grouped_requirements: Vec<(usize, AllocatedCalleeSavedUnitRequirement)> = Vec::new();
     source
         .functions
         .iter()
@@ -589,10 +588,8 @@ fn reconstruct_storage_functions(
                     slots: Vec::new(),
                 });
             }
-            for bucket in &mut modified_by_group {
-                bucket.clear();
-            }
-            let mut active_group_count = 0usize;
+            grouped_requirements.clear();
+            grouped_requirements.reserve(function.modified_units.len());
             for requirement in &function.modified_units {
                 let unit_group_entry_index = unit_groups
                     .binary_search_by_key(&requirement.unit, |&(unit, _)| unit)
@@ -601,20 +598,33 @@ fn reconstruct_storage_functions(
                             requirement.unit,
                         )
                     })?;
-                let bucket = &mut modified_by_group[unit_groups[unit_group_entry_index].1];
-                if bucket.is_empty() {
-                    active_group_count += 1;
-                }
-                bucket.push(requirement.clone());
+                grouped_requirements
+                    .push((unit_groups[unit_group_entry_index].1, requirement.clone()));
             }
-            let mut slots = Vec::with_capacity(active_group_count);
+            if grouped_requirements.len() > 1
+                && !grouped_requirements.is_sorted_by_key(|(group_index, _)| *group_index)
+            {
+                grouped_requirements.sort_by_key(|(group_index, _)| *group_index);
+            }
+            let mut slots = Vec::new();
             let mut extent = 0_u64;
             let mut max_alignment = 1_u64;
-            for (group, bucket) in groups.iter().zip(&mut modified_by_group) {
-                if bucket.is_empty() {
-                    continue;
+            let mut run_start = 0usize;
+            while run_start < grouped_requirements.len() {
+                let group_index = grouped_requirements[run_start].0;
+                let mut run_end = run_start + 1;
+                while run_end < grouped_requirements.len()
+                    && grouped_requirements[run_end].0 == group_index
+                {
+                    run_end += 1;
                 }
-                let modified_units = std::mem::take(bucket);
+                let group = &groups[group_index];
+                let modified_units: Vec<AllocatedCalleeSavedUnitRequirement> = grouped_requirements
+                    [run_start..run_end]
+                    .iter()
+                    .map(|(_, req)| req.clone())
+                    .collect();
+                run_start = run_end;
                 let alignment = group.alignment_bytes;
                 let mask = alignment
                     .checked_sub(1)

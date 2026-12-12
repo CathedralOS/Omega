@@ -1169,3 +1169,181 @@ public machine color_local_storage_overlays(
         }
     }
 }
+
+machine zero_pred_csr_buf_loop(
+    buf: @mutable [u64],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= buf.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index >= limit {
+        true -> {
+        },
+        false -> {
+            buf[slot_index] = 0u64;
+            zero_pred_csr_buf_loop(buf, limit, slot_index + 1u64)
+        }
+    }
+}
+
+machine count_pred_csr_loop(
+    block_count: u64,
+    edge_targets: @[u64],
+    edge_count: u64,
+    pred_offsets: @mutable [u64],
+    edge_index: u64
+)
+    requires edge_count <= edge_targets.length && block_count < pred_offsets.length && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let target_slot: u64 = edge_targets[edge_index];
+            match target_slot < block_count && target_slot + 1u64 < pred_offsets.length {
+                true -> {
+                    pred_offsets[target_slot + 1u64] = pred_offsets[target_slot + 1u64] +% 1u64;
+                },
+                false -> {
+                }
+            };
+            count_pred_csr_loop(block_count, edge_targets, edge_count, pred_offsets, edge_index + 1u64)
+        }
+    }
+}
+
+machine prefix_sum_pred_csr_loop(
+    block_count: u64,
+    pred_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    block_index: u64,
+    running_total: u64
+) -> u64
+    requires block_count < pred_offsets.length && block_count <= write_cursors.length && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index >= block_count {
+        true -> running_total,
+        false -> {
+            let next_slot: u64 = block_index + 1u64;
+            write_cursors[block_index] = running_total;
+            let next_total: u64 = running_total +% pred_offsets[next_slot];
+            pred_offsets[next_slot] = next_total;
+            prefix_sum_pred_csr_loop(block_count, pred_offsets, write_cursors, next_slot, next_total)
+        }
+    }
+}
+
+machine scatter_pred_csr_loop(
+    block_count: u64,
+    edge_sources: @[u64],
+    edge_targets: @[u64],
+    edge_count: u64,
+    write_cursors: @mutable [u64],
+    pred_blocks: @mutable [u64],
+    edge_index: u64
+)
+    requires edge_count <= edge_sources.length && edge_count <= edge_targets.length
+    requires block_count <= write_cursors.length && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let target_slot: u64 = edge_targets[edge_index];
+            match target_slot < block_count && target_slot < write_cursors.length {
+                true -> {
+                    let write_index: u64 = write_cursors[target_slot];
+                    match write_index < pred_blocks.length {
+                        true -> {
+                            pred_blocks[write_index] = edge_sources[edge_index];
+                            write_cursors[target_slot] = write_index +% 1u64;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            scatter_pred_csr_loop(block_count, edge_sources, edge_targets, edge_count, write_cursors, pred_blocks, edge_index + 1u64)
+        }
+    }
+}
+
+// Mirrors 2-pass flat CSR `PredecessorCsr` construction in `local_lifetimes.rs`.
+public machine build_predecessor_csr(
+    block_count: u64,
+    edge_sources: @[u64],
+    edge_targets: @[u64],
+    edge_count: u64,
+    pred_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    pred_blocks: @mutable [u64]
+) -> u64
+    requires block_count < pred_offsets.length && block_count <= write_cursors.length
+    requires edge_count <= edge_sources.length && edge_count <= edge_targets.length
+{
+    zero_pred_csr_buf_loop(pred_offsets, block_count + 1u64, 0u64);
+    count_pred_csr_loop(block_count, edge_targets, edge_count, pred_offsets, 0u64);
+    let total_preds: u64 = prefix_sum_pred_csr_loop(block_count, pred_offsets, write_cursors, 0u64, 0u64);
+    scatter_pred_csr_loop(block_count, edge_sources, edge_targets, edge_count, write_cursors, pred_blocks, 0u64);
+    total_preds
+}
+
+// Mirrors intrusive per-group slot linking (`group_homes`, `group_tails`, `group_next_slot`)
+// in `local_lifetimes.rs::color`, using 0 as sentinel and 1-based slot links.
+public machine append_intrusive_overlay_member(
+    group_index: u64,
+    member_slot: u64,
+    group_tails: @mutable [u64],
+    group_next_slot: @mutable [u64]
+)
+    requires group_index < group_tails.length && member_slot < group_next_slot.length
+{
+    let prev_tail: u64 = group_tails[group_index];
+    match prev_tail < group_next_slot.length {
+        true -> {
+            group_next_slot[prev_tail] = member_slot +% 1u64;
+            group_tails[group_index] = member_slot;
+        },
+        false -> {
+        }
+    }
+}
+
+machine walk_intrusive_overlay_loop(
+    current_slot: u64,
+    group_next_slot: @[u64],
+    out_members: @mutable [u64],
+    written: u64,
+    remaining_steps: u64
+) -> u64
+    requires written <= out_members.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || current_slot >= group_next_slot.length || written >= out_members.length {
+        true -> written,
+        false -> {
+            out_members[written] = current_slot;
+            let next_encoded: u64 = group_next_slot[current_slot];
+            match next_encoded == 0u64 {
+                true -> written + 1u64,
+                false -> walk_intrusive_overlay_loop(next_encoded - 1u64, group_next_slot, out_members, written + 1u64, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
+public machine collect_intrusive_overlay_group(
+    home_slot: u64,
+    group_next_slot: @[u64],
+    out_members: @mutable [u64]
+) -> u64 {
+    let step_budget: u64 = group_next_slot.length;
+    walk_intrusive_overlay_loop(home_slot, group_next_slot, out_members, 0u64, step_budget)
+}
