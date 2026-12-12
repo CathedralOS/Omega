@@ -334,34 +334,34 @@ public machine validate_callable_catalog_and_envelopes(
         requires len <= bs.length
         ensures result <= len
     {
-        bsearch(bs, len, needle, 0u64, len, 64u64)
+        bsearch(bs, len, needle, 0u64, len)
 
         machine bsearch(
             bs: @[BoundaryDeclSpec],
             len: u64,
             needle: u64,
             lo: u64,
-            hi: u64,
-            fuel: u64
+            hi: u64
         ) -> u64
             requires len <= bs.length
+            requires lo <= hi
             ensures result <= len
-            terminates by fuel
+            terminates by hi - lo
         {
-            match fuel == 0u64 || lo >= hi {
+            match lo >= hi {
                 true -> len,
                 false -> {
-                    let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                    match mid >= len || mid >= bs.length {
-                        true -> len,
-                        false -> {
+                    let mid: u64 = lo + ((hi - lo) / 2u64);
+                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < len && mid < bs.length {
+                        false -> len,
+                        true -> {
                             let cur: u64 = bs[mid].id;
                             match cur == needle {
                                 true -> mid,
                                 false ->
                                     match cur < needle {
-                                        true -> bsearch(bs, len, needle, mid +% 1u64, hi, fuel - 1u64),
-                                        false -> bsearch(bs, len, needle, lo, mid, fuel - 1u64)
+                                        true -> bsearch(bs, len, needle, mid + 1u64, hi),
+                                        false -> bsearch(bs, len, needle, lo, mid)
                                     }
                             }
                         }
@@ -649,33 +649,33 @@ public machine validate_body_decl_contract_disjointness(
     ) -> bool
         requires len <= sorted.length
     {
-        bsearch(sorted, len, needle, 0u64, len, 64u64)
+        bsearch(sorted, len, needle, 0u64, len)
 
         machine bsearch(
             sorted: @[u64],
             len: u64,
             needle: u64,
             lo: u64,
-            hi: u64,
-            fuel: u64
+            hi: u64
         ) -> bool
             requires len <= sorted.length
-            terminates by fuel
+            requires lo <= hi
+            terminates by hi - lo
         {
-            match fuel == 0u64 || lo >= hi {
+            match lo >= hi {
                 true -> false,
                 false -> {
-                    let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                    match mid >= len || mid >= sorted.length {
-                        true -> false,
-                        false -> {
+                    let mid: u64 = lo + ((hi - lo) / 2u64);
+                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < len && mid < sorted.length {
+                        false -> false,
+                        true -> {
                             let cur: u64 = sorted[mid];
                             match cur == needle {
                                 true -> true,
                                 false ->
                                     match cur < needle {
-                                        true -> bsearch(sorted, len, needle, mid +% 1u64, hi, fuel - 1u64),
-                                        false -> bsearch(sorted, len, needle, lo, mid, fuel - 1u64)
+                                        true -> bsearch(sorted, len, needle, mid + 1u64, hi),
+                                        false -> bsearch(sorted, len, needle, lo, mid)
                                     }
                             }
                         }
@@ -747,32 +747,32 @@ public machine validate_entry_claim_formals(
     ) -> u64
         ensures result <= params.length
     {
-        bsearch(params, needle, 0u64, params.length, 64u64)
+        bsearch(params, needle, 0u64, params.length)
 
         machine bsearch(
             params: @[StructuralParamSpec],
             needle: u64,
             lo: u64,
-            hi: u64,
-            fuel: u64
+            hi: u64
         ) -> u64
+            requires lo <= hi
             ensures result <= params.length
-            terminates by fuel
+            terminates by hi - lo
         {
-            match fuel == 0u64 || lo >= hi {
+            match lo >= hi {
                 true -> params.length,
                 false -> {
-                    let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                    match mid >= params.length {
-                        true -> params.length,
-                        false -> {
+                    let mid: u64 = lo + ((hi - lo) / 2u64);
+                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < params.length {
+                        false -> params.length,
+                        true -> {
                             let cur: u64 = params[mid].place_id;
                             match cur == needle {
                                 true -> mid,
                                 false ->
                                     match cur < needle {
-                                        true -> bsearch(params, needle, mid +% 1u64, hi, fuel - 1u64),
-                                        false -> bsearch(params, needle, lo, mid, fuel - 1u64)
+                                        true -> bsearch(params, needle, mid + 1u64, hi),
+                                        false -> bsearch(params, needle, lo, mid)
                                     }
                             }
                         }

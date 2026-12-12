@@ -559,26 +559,26 @@ public machine validate_operation_result_slots(
         ops: @[OpProducerSpec],
         needle: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> u64
+        requires lo <= hi
         ensures result <= ops.length
-        terminates by fuel
+        terminates by hi - lo
     {
-        match fuel == 0u64 || lo >= hi {
+        match lo >= hi {
             true ->
                 match lo > ops.length {
                     true -> ops.length,
                     false -> lo
                 },
             false -> {
-                let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                match mid >= ops.length {
-                    true -> ops.length,
-                    false ->
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < ops.length {
+                    false -> ops.length,
+                    true ->
                         match ops[mid].op_id < needle {
-                            true -> lower_bound(ops, needle, mid +% 1u64, hi, fuel - 1u64),
-                            false -> lower_bound(ops, needle, lo, mid, fuel - 1u64)
+                            true -> lower_bound(ops, needle, mid + 1u64, hi),
+                            false -> lower_bound(ops, needle, lo, mid)
                         }
                 }
             }
@@ -604,7 +604,7 @@ public machine validate_operation_result_slots(
                                 let last: u64 = ops[ops.length - 1u64].op_id;
                                 match needle > last {
                                     true -> ops.length,
-                                    false -> lower_bound(ops, needle, 0u64, ops.length, 64u64)
+                                    false -> lower_bound(ops, needle, 0u64, ops.length)
                                 }
                             }
                         }

@@ -237,26 +237,26 @@ public machine validate_boundary_application_operations(
         sorted: @[u64],
         needle: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> u64
+        requires lo <= hi
         ensures result <= sorted.length
-        terminates by fuel
+        terminates by hi - lo
     {
-        match fuel == 0u64 || lo >= hi {
+        match lo >= hi {
             true -> sorted.length,
             false -> {
-                let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                match mid >= sorted.length {
-                    true -> sorted.length,
-                    false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < sorted.length {
+                    false -> sorted.length,
+                    true -> {
                         let cur: u64 = sorted[mid];
                         match cur == needle {
                             true -> mid,
                             false ->
                                 match cur < needle {
-                                    true -> bsearch_u64(sorted, needle, mid +% 1u64, hi, fuel - 1u64),
-                                    false -> bsearch_u64(sorted, needle, lo, mid, fuel - 1u64)
+                                    true -> bsearch_u64(sorted, needle, mid + 1u64, hi),
+                                    false -> bsearch_u64(sorted, needle, lo, mid)
                                 }
                         }
                     }
@@ -288,7 +288,7 @@ public machine validate_boundary_application_operations(
                                     false ->
                                         match needle == last {
                                             true -> last_idx,
-                                            false -> bsearch_u64(sorted, needle, 0u64, sorted.length, 64u64)
+                                            false -> bsearch_u64(sorted, needle, 0u64, sorted.length)
                                         }
                                 }
                             }
@@ -400,26 +400,26 @@ public machine validate_callback_registrars(
         sorted: @[RegistrarPair],
         target: RegistrarPair,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> u64
+        requires lo <= hi
         ensures result <= sorted.length
-        terminates by fuel
+        terminates by hi - lo
     {
-        match fuel == 0u64 || lo >= hi {
+        match lo >= hi {
             true -> sorted.length,
             false -> {
-                let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                match mid >= sorted.length {
-                    true -> sorted.length,
-                    false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < sorted.length {
+                    false -> sorted.length,
+                    true -> {
                         let cur: RegistrarPair = sorted[mid];
                         match cur.machine_id == target.machine_id && cur.op_id == target.op_id {
                             true -> mid,
                             false ->
                                 match pair_lt(cur, target) {
-                                    true -> bsearch_pair(sorted, target, mid +% 1u64, hi, fuel - 1u64),
-                                    false -> bsearch_pair(sorted, target, lo, mid, fuel - 1u64)
+                                    true -> bsearch_pair(sorted, target, mid + 1u64, hi),
+                                    false -> bsearch_pair(sorted, target, lo, mid)
                                 }
                         }
                     }
@@ -458,7 +458,7 @@ public machine validate_callback_registrars(
                                     false ->
                                         match pair_eq(target, last) {
                                             true -> last_idx,
-                                            false -> bsearch_pair(sorted, target, 0u64, sorted.length, 64u64)
+                                            false -> bsearch_pair(sorted, target, 0u64, sorted.length)
                                         }
                                 }
                             }
@@ -574,26 +574,26 @@ public machine validate_service_parent_graph(
         services: @[ServiceNode],
         id: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> u64
+        requires lo <= hi
         ensures result <= services.length
-        terminates by fuel
+        terminates by hi - lo
     {
-        match fuel == 0u64 || lo >= hi {
+        match lo >= hi {
             true -> services.length,
             false -> {
-                let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                match mid >= services.length {
-                    true -> services.length,
-                    false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < services.length {
+                    false -> services.length,
+                    true -> {
                         let cur: u64 = services[mid].id;
                         match cur == id {
                             true -> mid,
                             false ->
                                 match cur < id {
-                                    true -> find_service(services, id, mid +% 1u64, hi, fuel - 1u64),
-                                    false -> find_service(services, id, lo, mid, fuel - 1u64)
+                                    true -> find_service(services, id, mid + 1u64, hi),
+                                    false -> find_service(services, id, lo, mid)
                                 }
                         }
                     }
@@ -629,7 +629,7 @@ public machine validate_service_parent_graph(
                                                 let probe: u64 = id - 1u64;
                                                 match probe < services.length && services[probe].id == id {
                                                     true -> probe,
-                                                    false -> find_service(services, id, 0u64, services.length, 64u64)
+                                                    false -> find_service(services, id, 0u64, services.length)
                                                 }
                                             }
                                         }
@@ -658,7 +658,67 @@ public machine validate_service_parent_graph(
                 stack_slot[0u64] = start_slot;
                 stack_edge[0u64] = 0u64;
                 states[start_slot] = 1u8;
-                step(services, parents_pool, states, @mutable stack_slot[..], @mutable stack_edge[..], 1u64, 512u64)
+                let init_edges: u64 = count_pending_edges(services, parents_pool, states, 0u64, 0u64);
+                let init_unvisited: u64 = count_unvisited_services(services, states, 0u64, 0u64);
+                match init_edges <= 1000000000u64 && init_unvisited <= 1000000000u64 {
+                    false -> ERR_CAPACITY,
+                    true -> step(services, parents_pool, states, @mutable stack_slot[..], @mutable stack_edge[..], 1u64, init_edges, init_unvisited)
+                }
+            }
+        }
+
+        machine count_pending_edges(
+            services: @[ServiceNode],
+            parents_pool: @[u64],
+            states: @mutable [u8],
+            idx: u64,
+            acc: u64
+        ) -> u64
+            requires services.length <= states.length
+            requires idx <= services.length
+            terminates by services.length - idx
+        {
+            match idx >= services.length {
+                true -> acc,
+                false -> {
+                    let add: u64 = match states[idx] == 2u8 {
+                        true -> 0u64,
+                        false -> {
+                            let node: ServiceNode = services[idx];
+                            match node.parent_start <= parents_pool.length && node.parent_count <= parents_pool.length - node.parent_start {
+                                true -> node.parent_count,
+                                false -> 0u64
+                            }
+                        }
+                    };
+                    let next_acc: u64 = match acc <= 1000000000u64 && add <= 1000000000u64 - acc {
+                        true -> acc + add,
+                        false -> 1000000001u64
+                    };
+                    count_pending_edges(services, parents_pool, states, idx + 1u64, next_acc)
+                }
+            }
+        }
+
+        machine count_unvisited_services(
+            services: @[ServiceNode],
+            states: @mutable [u8],
+            idx: u64,
+            acc: u64
+        ) -> u64
+            requires services.length <= states.length
+            requires idx <= services.length
+            terminates by services.length - idx
+        {
+            match idx >= services.length {
+                true -> acc,
+                false -> {
+                    let next_acc: u64 = match states[idx] == 0u8 && acc <= 1000000000u64 {
+                        true -> acc + 1u64,
+                        false -> acc
+                    };
+                    count_unvisited_services(services, states, idx + 1u64, next_acc)
+                }
             }
         }
 
@@ -669,73 +729,93 @@ public machine validate_service_parent_graph(
             stack_slot: @mutable [u64],
             stack_edge: @mutable [u64],
             sp: u64,
-            fuel: u64
+            rem_edges: u64,
+            rem_unvisited: u64
         ) -> u32
             requires services.length <= states.length
             requires stack_slot.length == stack_edge.length
+            requires stack_slot.length <= 64u64
             requires sp <= stack_slot.length
-            terminates by fuel
+            requires rem_edges <= 1000000000u64
+            requires rem_unvisited <= 1000000000u64
+            terminates by rem_edges + 2u64 * rem_unvisited + sp
         {
             match sp == 0u64 {
                 true -> ERR_OK,
-                false ->
-                    match fuel == 0u64 {
-                        true -> ERR_SERVICE_CYCLE,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let cur_slot: u64 = stack_slot[top];
+                    let edge_idx: u64 = stack_edge[top];
+                    match cur_slot >= services.length {
+                        true -> step(services, parents_pool, states, stack_slot, stack_edge, top, rem_edges, rem_unvisited),
                         false -> {
-                            let top: u64 = sp - 1u64;
-                            let cur_slot: u64 = stack_slot[top];
-                            let edge_idx: u64 = stack_edge[top];
-                            match cur_slot >= services.length {
-                                true -> step(services, parents_pool, states, stack_slot, stack_edge, top, fuel - 1u64),
-                                false -> {
-                                    let node: ServiceNode = services[cur_slot];
-                                    let has_edge: bool = match node.parent_start > parents_pool.length {
+                            let node: ServiceNode = services[cur_slot];
+                            let has_edge: bool = match node.parent_start > parents_pool.length {
+                                true -> false,
+                                false ->
+                                    match node.parent_count > parents_pool.length - node.parent_start {
                                         true -> false,
-                                        false ->
-                                            match node.parent_count > parents_pool.length - node.parent_start {
-                                                true -> false,
-                                                false -> edge_idx < node.parent_count
-                                            }
-                                    };
-                                    match !has_edge {
-                                        true -> {
-                                            states[cur_slot] = 2u8;
-                                            step(services, parents_pool, states, stack_slot, stack_edge, top, fuel - 1u64)
-                                        },
+                                        false -> edge_idx < node.parent_count
+                                    }
+                            };
+                            match !has_edge {
+                                true -> {
+                                    states[cur_slot] = 2u8;
+                                    step(services, parents_pool, states, stack_slot, stack_edge, top, rem_edges, rem_unvisited)
+                                },
+                                false ->
+                                    match rem_edges == 0u64 {
+                                        true -> ERR_SERVICE_CYCLE,
                                         false -> {
+                                            let next_edges: u64 = rem_edges - 1u64;
                                             stack_edge[top] = edge_idx +% 1u64;
                                             let p_pos: u64 = node.parent_start +% edge_idx;
                                             match p_pos >= parents_pool.length {
-                                                true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, fuel - 1u64),
+                                                true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, next_edges, rem_unvisited),
                                                 false -> {
                                                     let parent_id: u64 = parents_pool[p_pos];
                                                     let parent_slot: u64 = lookup_service(services, parent_id);
                                                     match parent_slot >= services.length {
-                                                        true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, fuel - 1u64),
+                                                        true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, next_edges, rem_unvisited),
                                                         false -> {
                                                             let pst: u8 = states[parent_slot];
                                                             match pst == 1u8 {
                                                                 true -> ERR_SERVICE_CYCLE,
                                                                 false ->
                                                                     match pst == 2u8 {
-                                                                        true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, fuel - 1u64),
+                                                                        true ->
+                                                                            step(
+                                                                                services,
+                                                                                parents_pool,
+                                                                                states,
+                                                                                stack_slot,
+                                                                                stack_edge,
+                                                                                sp,
+                                                                                next_edges,
+                                                                                rem_unvisited
+                                                                            ),
                                                                         false ->
                                                                             match sp >= stack_slot.length {
                                                                                 true -> ERR_CAPACITY,
-                                                                                false -> {
-                                                                                    states[parent_slot] = 1u8;
-                                                                                    stack_slot[sp] = parent_slot;
-                                                                                    stack_edge[sp] = 0u64;
-                                                                                    step(
-                                                                                        services,
-                                                                                        parents_pool,
-                                                                                        states,
-                                                                                        stack_slot,
-                                                                                        stack_edge,
-                                                                                        sp + 1u64,
-                                                                                        fuel - 1u64
-                                                                                    )
-                                                                                }
+                                                                                false ->
+                                                                                    match rem_unvisited == 0u64 {
+                                                                                        true -> ERR_SERVICE_CYCLE,
+                                                                                        false -> {
+                                                                                            states[parent_slot] = 1u8;
+                                                                                            stack_slot[sp] = parent_slot;
+                                                                                            stack_edge[sp] = 0u64;
+                                                                                            step(
+                                                                                                services,
+                                                                                                parents_pool,
+                                                                                                states,
+                                                                                                stack_slot,
+                                                                                                stack_edge,
+                                                                                                sp + 1u64,
+                                                                                                next_edges,
+                                                                                                rem_unvisited - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
                                                                             }
                                                                     }
                                                             }
@@ -745,10 +825,10 @@ public machine validate_service_parent_graph(
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                     }
+                }
             }
         }
     }

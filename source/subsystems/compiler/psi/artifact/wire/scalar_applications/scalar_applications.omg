@@ -110,7 +110,7 @@ machine contains_u64_sorted(
                                 false ->
                                     match needle == last {
                                         true -> true,
-                                        false -> bsearch(sorted, len, needle, 0u64, len, 64u64)
+                                        false -> bsearch(sorted, len, needle, 0u64, len)
                                     }
                             }
                         }
@@ -124,26 +124,26 @@ machine contains_u64_sorted(
         len: u64,
         needle: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> bool
         requires len <= sorted.length
-        terminates by fuel
+        requires lo <= hi
+        terminates by hi - lo
     {
-        match fuel == 0u64 || lo >= hi {
+        match lo >= hi {
             true -> false,
             false -> {
-                let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                match mid >= len || mid >= sorted.length {
-                    true -> false,
-                    false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < len && mid < sorted.length {
+                    false -> false,
+                    true -> {
                         let cur: u64 = sorted[mid];
                         match cur == needle {
                             true -> true,
                             false ->
                                 match cur < needle {
-                                    true -> bsearch(sorted, len, needle, mid +% 1u64, hi, fuel - 1u64),
-                                    false -> bsearch(sorted, len, needle, lo, mid, fuel - 1u64)
+                                    true -> bsearch(sorted, len, needle, mid + 1u64, hi),
+                                    false -> bsearch(sorted, len, needle, lo, mid)
                                 }
                         }
                     }
@@ -581,7 +581,7 @@ public machine validate_operator_association(
                                     false ->
                                         match op_id == last {
                                             true -> last_idx,
-                                            false -> bsearch(demands, op_id, 0u64, demands.length, 64u64)
+                                            false -> bsearch(demands, op_id, 0u64, demands.length)
                                         }
                                 }
                             }
@@ -594,26 +594,26 @@ public machine validate_operator_association(
             demands: @[BoundaryDemandSpec],
             op_id: u64,
             lo: u64,
-            hi: u64,
-            fuel: u64
+            hi: u64
         ) -> u64
+            requires lo <= hi
             ensures result <= demands.length
-            terminates by fuel
+            terminates by hi - lo
         {
-            match fuel == 0u64 || lo >= hi {
+            match lo >= hi {
                 true -> demands.length,
                 false -> {
-                    let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                    match mid >= demands.length {
-                        true -> demands.length,
-                        false -> {
+                    let mid: u64 = lo + ((hi - lo) / 2u64);
+                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < demands.length {
+                        false -> demands.length,
+                        true -> {
                             let cur: u64 = demands[mid].op_id;
                             match cur == op_id {
                                 true -> mid,
                                 false ->
                                     match cur < op_id {
-                                        true -> bsearch(demands, op_id, mid +% 1u64, hi, fuel - 1u64),
-                                        false -> bsearch(demands, op_id, lo, mid, fuel - 1u64)
+                                        true -> bsearch(demands, op_id, mid + 1u64, hi),
+                                        false -> bsearch(demands, op_id, lo, mid)
                                     }
                             }
                         }
