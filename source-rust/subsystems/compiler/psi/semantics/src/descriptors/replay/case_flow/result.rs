@@ -33,11 +33,11 @@ impl ResultCases {
         machine: &DescriptorMachine,
         state: &State,
         returned: &DescriptorLocation,
+        root_type: StructuralTypeId,
     ) -> Self {
         let Some(storage) = replay.canonical_storage(machine, state, returned, None) else {
             return Self::default();
         };
-        let root_type = machine.place_types.get(&returned.root).copied();
         let facts: Vec<(Vec<DescriptorPathSegment>, CaseSet)> = state
             .cases
             .facts
@@ -49,10 +49,10 @@ impl ResultCases {
             .collect();
         let mut zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)> = Vec::new();
         if !state.cases.zeroed.is_empty() {
-            for (z_loc, subtree) in state.cases.zeroed.descendants(&storage) {
-                let rel = &z_loc.path[storage.path.len()..];
-                if !rel.contains(&DescriptorPathSegment::Referent) {
-                    zeroed.push((rel.to_vec(), subtree.clone()));
+            for (zeroed_location, subtree) in state.cases.zeroed.descendants(&storage) {
+                let relative_path = &zeroed_location.path[storage.path.len()..];
+                if !relative_path.contains(&DescriptorPathSegment::Referent) {
+                    zeroed.push((relative_path.to_vec(), subtree.clone()));
                 }
             }
             if zeroed.first().is_none_or(|(path, _)| !path.is_empty())
@@ -60,14 +60,14 @@ impl ResultCases {
                     &state.cases.zeroed,
                     &*replay.type_index,
                     &storage,
-                    root_type,
+                    Some(root_type),
                 )
             {
                 zeroed.insert(0, (Vec::new(), sliced));
             }
         }
         Self {
-            root_type,
+            root_type: Some(root_type),
             facts,
             zeroed,
         }
@@ -100,7 +100,7 @@ impl ResultCases {
     }
 
     pub(crate) fn join<'a>(&mut self, types: impl crate::StructuralDeclarations<'a>, other: &Self) {
-        if self.root_type != other.root_type {
+        if self.root_type.is_none() || self.root_type != other.root_type {
             self.root_type = None;
             self.facts.clear();
             self.zeroed.clear();
@@ -214,7 +214,7 @@ impl ResultCases {
         if self.facts.is_empty() && self.zeroed.is_empty() {
             return Some(());
         }
-        if machine.place_types.get(&result.root).copied() != self.root_type {
+        if *machine.place_types.get(&result.root)? != self.root_type? {
             return None;
         }
         let storage = replay.canonical_storage(machine, state, result, None)?;

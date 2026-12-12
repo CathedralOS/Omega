@@ -718,12 +718,17 @@ impl<'a> Replay<'a> {
                     continue;
                 };
                 let structural_type = *machine.place_types.get(&location.root)?;
-                let cases =
-                    super::super::case_flow::ResultCases::capture(self, machine, state, location);
                 if result_type.is_some_and(|previous| previous != structural_type) {
                     return None;
                 }
                 result_type = Some(structural_type);
+                let cases = super::super::case_flow::ResultCases::capture(
+                    self,
+                    machine,
+                    state,
+                    location,
+                    structural_type,
+                );
                 let inventory = self.slot_kind.owned_inventory_indexed(
                     &self.type_index,
                     location.root,

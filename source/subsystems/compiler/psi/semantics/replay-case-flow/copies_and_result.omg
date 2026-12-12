@@ -509,7 +509,7 @@ public machine result_cases_excludes_case(
     root_type: u64,
     case_bit: u64
 ) -> bool {
-    transition (summary.root_type != root_type || summary.active_case_mask == 0u64) {
+    transition (root_type == 0u64 || summary.root_type != root_type || summary.active_case_mask == 0u64) {
         true -> false,
         false -> {
             (summary.active_case_mask & case_bit) == 0u64
