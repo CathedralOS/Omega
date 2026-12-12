@@ -1,0 +1,478 @@
+// Pure Omega port of compile-time invocation discovery helpers:
+// `reflect_callable_targets`, `LayoutStorageCandidates`, and `specialized_scopes`.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/compile_time_invocations.rs`
+
+public const TREF_OTHER: u8 = 0u8;
+public const TREF_CONSTRAINED: u8 = 1u8;
+public const TREF_GENERIC: u8 = 2u8;
+public const TREF_NAMED: u8 = 3u8;
+
+public const SCOPE_OK: u8 = 0u8;
+public const SCOPE_ERR_FOREIGN_ENTRY: u8 = 1u8;
+public const SCOPE_ERR_CAPACITY: u8 = 2u8;
+
+public data MachineDesc [copy] {
+    symbol: u32;
+    is_reflect_callable: bool;
+    state_start: u32;
+    state_count: u32;
+}
+
+public data DataDefDesc [copy] {
+    symbol: u32;
+    is_layout_storage_data: bool;
+    has_generic_instance: bool;
+    instance_is_generic: bool;
+    instance_base_symbol: u32;
+}
+
+public data TypeRefDesc [copy] {
+    kind: u8;
+    inner_ref: u32;
+    symbol: u32;
+    lifetime_arg_count: u32;
+}
+
+public data CandidateCounts [copy] {
+    ok: bool;
+    layout_count: u64;
+    instance_count: u64;
+}
+
+public data SpecializedEntryDesc [copy] {
+    in_source: bool;
+    template_symbol: u32;
+    closed_symbol: u32;
+}
+
+public data ProviderSelectionDesc [copy] {
+    applied: bool;
+    operand_valid: bool;
+    has_impl: bool;
+    impl_decl: u32;
+    impl_encoding: u64;
+    operand_owner: u32;
+}
+
+public data CapturedAppDesc [copy] {
+    conformance_decl: u32;
+    conformance_encoding: u64;
+    lexical_owner: u32;
+    decl_start: u32;
+    decl_count: u32;
+}
+
+public data ScopePropOutcome [copy] {
+    status: u8;
+    entry_count: u64;
+}
+
+machine contains_sym(
+    syms: @[u32],
+    len: u64,
+    needle: u32
+) -> bool
+    requires len <= syms.length
+{
+    match len == 0u64 {
+        true -> false,
+        _ ->
+            match len == 1u64 {
+                true -> syms[0u64] == needle,
+                _ -> scan(syms, len, needle, 0u64)
+            }
+    }
+
+    machine scan(
+        syms: @[u32],
+        len: u64,
+        needle: u32,
+        idx: u64
+    ) -> bool
+        requires len <= syms.length && idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> false,
+            _ ->
+                match syms[idx] == needle {
+                    true -> true,
+                    _ -> scan(syms, len, needle, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `reflect_callable_targets`.
+public machine collect_reflect_callable_targets(
+    machines: @[MachineDesc],
+    state_symbols: @[u32],
+    out_targets: @mutable [u32]
+) -> u64 {
+    walk_machines(machines, state_symbols, out_targets, 0u64, 0u64)
+
+    machine copy_states(
+        state_symbols: @[u32],
+        end_idx: u64,
+        idx: u64,
+        out_targets: @mutable [u32],
+        out_len: u64
+    ) -> u64
+        requires end_idx <= state_symbols.length && idx <= end_idx && out_len <= out_targets.length
+        ensures result <= out_targets.length
+        terminates by end_idx - idx
+    {
+        match idx >= end_idx || out_len >= out_targets.length {
+            true -> out_len,
+            _ -> {
+                out_targets[out_len] = state_symbols[idx];
+                copy_states(state_symbols, end_idx, idx + 1u64, out_targets, out_len + 1u64)
+            }
+        }
+    }
+
+    machine walk_machines(
+        machines: @[MachineDesc],
+        state_symbols: @[u32],
+        out_targets: @mutable [u32],
+        idx: u64,
+        out_len: u64
+    ) -> u64
+        requires idx <= machines.length && out_len <= out_targets.length
+        terminates by machines.length - idx
+    {
+        match idx >= machines.length {
+            true -> out_len,
+            _ -> {
+                let m: MachineDesc = machines[idx];
+                match !m.is_reflect_callable {
+                    true -> walk_machines(machines, state_symbols, out_targets, idx + 1u64, out_len),
+                    _ ->
+                        match out_len >= out_targets.length {
+                            true -> out_len,
+                            _ -> {
+                                out_targets[out_len] = m.symbol;
+                                let after_m: u64 = out_len + 1u64;
+                                let s_start: u64 = m.state_start as u64;
+                                let s_count: u64 = m.state_count as u64;
+                                let after_s: u64 = match s_start <= state_symbols.length && s_count <= state_symbols.length - s_start {
+                                    true -> copy_states(state_symbols, s_start + s_count, s_start, out_targets, after_m),
+                                    _ -> after_m
+                                };
+                                walk_machines(machines, state_symbols, out_targets, idx + 1u64, after_s)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+data CollectSymsOutcome [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// Mirrors `LayoutStorageCandidates::of`.
+public machine build_layout_storage_candidates(
+    defs: @[DataDefDesc],
+    out_layout_syms: @mutable [u32],
+    out_instance_syms: @mutable [u32]
+) -> CandidateCounts
+    ensures result.layout_count <= out_layout_syms.length && result.instance_count <= out_instance_syms.length
+{
+    let layout_res: CollectSymsOutcome = collect_layout_data(defs, out_layout_syms, 0u64, 0u64);
+    match !layout_res.ok {
+        true -> CandidateCounts { ok: false, layout_count: 0u64, instance_count: 0u64 },
+        _ ->
+            match layout_res.count == 0u64 {
+                true -> CandidateCounts { ok: true, layout_count: 0u64, instance_count: 0u64 },
+                _ -> {
+                    let inst_res: CollectSymsOutcome = collect_instances(defs, @out_layout_syms[..], layout_res.count, out_instance_syms, 0u64, 0u64);
+                    match !inst_res.ok {
+                        true -> CandidateCounts {
+                                ok: false,
+                                layout_count: layout_res.count,
+                                instance_count: 0u64
+                            },
+                        _ -> CandidateCounts {
+                                ok: true,
+                                layout_count: layout_res.count,
+                                instance_count: inst_res.count
+                            }
+                    }
+                }
+            }
+    }
+
+    machine collect_layout_data(
+        defs: @[DataDefDesc],
+        out_syms: @mutable [u32],
+        idx: u64,
+        out_len: u64
+    ) -> CollectSymsOutcome
+        requires idx <= defs.length && out_len <= out_syms.length
+        ensures result.count <= out_syms.length
+        terminates by defs.length - idx
+    {
+        match idx >= defs.length {
+            true -> CollectSymsOutcome { ok: true, count: out_len },
+            _ -> {
+                let d: DataDefDesc = defs[idx];
+                match d.is_layout_storage_data {
+                    false -> collect_layout_data(defs, out_syms, idx + 1u64, out_len),
+                    _ ->
+                        match out_len >= out_syms.length {
+                            true -> CollectSymsOutcome { ok: false, count: out_len },
+                            _ -> {
+                                out_syms[out_len] = d.symbol;
+                                collect_layout_data(defs, out_syms, idx + 1u64, out_len + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine collect_instances(
+        defs: @[DataDefDesc],
+        layout_syms: @[u32],
+        layout_count: u64,
+        out_insts: @mutable [u32],
+        idx: u64,
+        out_len: u64
+    ) -> CollectSymsOutcome
+        requires idx <= defs.length && layout_count <= layout_syms.length && out_len <= out_insts.length
+        ensures result.count <= out_insts.length
+        terminates by defs.length - idx
+    {
+        match idx >= defs.length {
+            true -> CollectSymsOutcome { ok: true, count: out_len },
+            _ -> {
+                let d: DataDefDesc = defs[idx];
+                match d.has_generic_instance && d.instance_is_generic && contains_sym(layout_syms, layout_count, d.instance_base_symbol) {
+                    false -> collect_instances(defs, layout_syms, layout_count, out_insts, idx + 1u64, out_len),
+                    _ ->
+                        match out_len >= out_insts.length {
+                            true -> CollectSymsOutcome { ok: false, count: out_len },
+                            _ -> {
+                                out_insts[out_len] = d.symbol;
+                                collect_instances(defs, layout_syms, layout_count, out_insts, idx + 1u64, out_len + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LayoutStorageCandidates::may_match`.
+public machine candidates_may_match(
+    layout_syms: @[u32],
+    layout_count: u64,
+    instance_syms: @[u32],
+    instance_count: u64,
+    nodes: @[TypeRefDesc],
+    start_ref: u32
+) -> bool
+    requires layout_count <= layout_syms.length && instance_count <= instance_syms.length
+{
+    match layout_count == 0u64 {
+        true -> false,
+        _ -> {
+            let cap: u64 = match nodes.length <= 128u64 {
+                true -> nodes.length,
+                _ -> 128u64
+            };
+            let resolved: u32 = unwrap_constrained(nodes, start_ref, cap);
+            let idx: u64 = resolved as u64;
+            match idx >= nodes.length {
+                true -> false,
+                _ -> {
+                    let node: TypeRefDesc = nodes[idx];
+                    match node.kind == TREF_GENERIC {
+                        true -> node.lifetime_arg_count == 0u32 && contains_sym(layout_syms, layout_count, node.symbol),
+                        _ ->
+                            match node.kind == TREF_NAMED {
+                                true -> contains_sym(instance_syms, instance_count, node.symbol),
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine unwrap_constrained(
+        nodes: @[TypeRefDesc],
+        cur: u32,
+        rem_hops: u64
+    ) -> u32
+        requires rem_hops <= 128u64
+        terminates by rem_hops
+    {
+        let idx: u64 = cur as u64;
+        match rem_hops == 0u64 || idx >= nodes.length {
+            true -> cur,
+            _ ->
+                match nodes[idx].kind == TREF_CONSTRAINED {
+                    true -> unwrap_constrained(nodes, nodes[idx].inner_ref, rem_hops - 1u64),
+                    _ -> cur
+                }
+        }
+    }
+}
+
+// Mirrors `specialized_scopes` for a single target scope:
+// validates `entries`, appends closed specializations whose template is already
+// in `scope_entries`, and appends captured instance declarations for applied
+// provider selections (short-circuiting when `captures` is empty).
+public machine propagate_specialized_scope_entries(
+    entries: @[SpecializedEntryDesc],
+    providers: @[ProviderSelectionDesc],
+    captures: @[CapturedAppDesc],
+    captured_instances: @[u32],
+    scope_entries: @mutable [u32],
+    initial_count: u64
+) -> ScopePropOutcome
+    requires initial_count <= scope_entries.length
+{
+    let after_spec: ScopePropOutcome = apply_specialized(entries, scope_entries, initial_count, 0u64);
+    match after_spec.status != SCOPE_OK {
+        true -> after_spec,
+        _ ->
+            match captures.length == 0u64 {
+                true -> after_spec,
+                _ -> apply_providers(providers, captures, captured_instances, scope_entries, after_spec.entry_count, 0u64)
+            }
+    }
+
+    machine apply_specialized(
+        entries: @[SpecializedEntryDesc],
+        scope_entries: @mutable [u32],
+        count: u64,
+        idx: u64
+    ) -> ScopePropOutcome
+        requires count <= scope_entries.length && idx <= entries.length
+        ensures result.entry_count <= scope_entries.length
+        terminates by entries.length - idx
+    {
+        match idx >= entries.length {
+            true -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
+            _ -> {
+                let e: SpecializedEntryDesc = entries[idx];
+                match !e.in_source {
+                    true -> ScopePropOutcome { status: SCOPE_ERR_FOREIGN_ENTRY, entry_count: count },
+                    _ ->
+                        match contains_sym(@scope_entries[..], count, e.template_symbol) && !contains_sym(@scope_entries[..], count, e.closed_symbol) {
+                            true ->
+                                match count >= scope_entries.length {
+                                    true -> ScopePropOutcome { status: SCOPE_ERR_CAPACITY, entry_count: count },
+                                    _ -> {
+                                        scope_entries[count] = e.closed_symbol;
+                                        apply_specialized(entries, scope_entries, count + 1u64, idx + 1u64)
+                                    }
+                                },
+                            _ -> apply_specialized(entries, scope_entries, count, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine append_captured_decls(
+        captured_instances: @[u32],
+        end_idx: u64,
+        idx: u64,
+        scope_entries: @mutable [u32],
+        count: u64
+    ) -> ScopePropOutcome
+        requires end_idx <= captured_instances.length && idx <= end_idx && count <= scope_entries.length
+        ensures result.entry_count <= scope_entries.length
+        terminates by end_idx - idx
+    {
+        match idx >= end_idx {
+            true -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
+            _ -> {
+                let inst: u32 = captured_instances[idx];
+                match contains_sym(@scope_entries[..], count, inst) {
+                    true -> append_captured_decls(captured_instances, end_idx, idx + 1u64, scope_entries, count),
+                    _ ->
+                        match count >= scope_entries.length {
+                            true -> ScopePropOutcome { status: SCOPE_ERR_CAPACITY, entry_count: count },
+                            _ -> {
+                                scope_entries[count] = inst;
+                                append_captured_decls(captured_instances, end_idx, idx + 1u64, scope_entries, count + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine match_captures(
+        p: ProviderSelectionDesc,
+        captures: @[CapturedAppDesc],
+        captured_instances: @[u32],
+        scope_entries: @mutable [u32],
+        count: u64,
+        c_idx: u64
+    ) -> ScopePropOutcome
+        requires count <= scope_entries.length && c_idx <= captures.length
+        ensures result.entry_count <= scope_entries.length
+        terminates by captures.length - c_idx
+    {
+        match c_idx >= captures.length {
+            true -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
+            _ -> {
+                let cap: CapturedAppDesc = captures[c_idx];
+                match cap.conformance_decl == p.impl_decl && cap.conformance_encoding == p.impl_encoding && cap.lexical_owner == p.operand_owner {
+                    false -> match_captures(p, captures, captured_instances, scope_entries, count, c_idx + 1u64),
+                    _ -> {
+                        let start: u64 = cap.decl_start as u64;
+                        let dcount: u64 = cap.decl_count as u64;
+                        match start <= captured_instances.length && dcount <= captured_instances.length - start {
+                            false -> match_captures(p, captures, captured_instances, scope_entries, count, c_idx + 1u64),
+                            _ -> {
+                                let res: ScopePropOutcome = append_captured_decls(captured_instances, start + dcount, start, scope_entries, count);
+                                match res.status != SCOPE_OK {
+                                    true -> res,
+                                    _ -> match_captures(p, captures, captured_instances, scope_entries, res.entry_count, c_idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_providers(
+        providers: @[ProviderSelectionDesc],
+        captures: @[CapturedAppDesc],
+        captured_instances: @[u32],
+        scope_entries: @mutable [u32],
+        count: u64,
+        p_idx: u64
+    ) -> ScopePropOutcome
+        requires count <= scope_entries.length && p_idx <= providers.length
+        terminates by providers.length - p_idx
+    {
+        match p_idx >= providers.length {
+            true -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
+            _ -> {
+                let p: ProviderSelectionDesc = providers[p_idx];
+                match p.applied && p.operand_valid && p.has_impl {
+                    false -> apply_providers(providers, captures, captured_instances, scope_entries, count, p_idx + 1u64),
+                    _ -> {
+                        let res: ScopePropOutcome = match_captures(p, captures, captured_instances, scope_entries, count, 0u64);
+                        match res.status != SCOPE_OK {
+                            true -> res,
+                            _ -> apply_providers(providers, captures, captured_instances, scope_entries, res.entry_count, p_idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
