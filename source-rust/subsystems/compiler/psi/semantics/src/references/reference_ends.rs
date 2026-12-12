@@ -31,7 +31,143 @@ pub struct Candidate {
     pub unproved_case: Option<crate::descriptor_results::DescriptorCasePredicate>,
 }
 
-pub type Candidates = BTreeMap<DescriptorPosition, Vec<Candidate>>;
+/// Flat sorted per-position reference-end candidates table.
+///
+/// Replaces `BTreeMap<DescriptorPosition, Vec<Candidate>>` with contiguous
+/// sorted storage built in ascending position order and queried by binary search.
+#[derive(Debug, Default, PartialEq)]
+pub struct Candidates {
+    entries: Vec<(DescriptorPosition, Vec<Candidate>)>,
+}
+
+impl Candidates {
+    pub const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn get(&self, position: &DescriptorPosition) -> Option<&Vec<Candidate>> {
+        self.entries
+            .binary_search_by_key(position, |(key, _)| *key)
+            .ok()
+            .map(|idx| &self.entries[idx].1)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&DescriptorPosition, &Vec<Candidate>)> {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &DescriptorPosition> {
+        self.entries.iter().map(|(key, _)| key)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &Vec<Candidate>> {
+        self.entries.iter().map(|(_, value)| value)
+    }
+
+    pub fn insert(
+        &mut self,
+        position: DescriptorPosition,
+        candidates: Vec<Candidate>,
+    ) -> Option<Vec<Candidate>> {
+        if let Some((last_key, last_val)) = self.entries.last_mut() {
+            match (*last_key).cmp(&position) {
+                std::cmp::Ordering::Less => {
+                    self.entries.push((position, candidates));
+                    return None;
+                }
+                std::cmp::Ordering::Equal => {
+                    return Some(std::mem::replace(last_val, candidates));
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+        match self
+            .entries
+            .binary_search_by_key(&position, |(key, _)| *key)
+        {
+            Ok(idx) => Some(std::mem::replace(&mut self.entries[idx].1, candidates)),
+            Err(idx) => {
+                self.entries.insert(idx, (position, candidates));
+                None
+            }
+        }
+    }
+
+    fn push_group(&mut self, position: DescriptorPosition, mut group: Vec<Candidate>) {
+        if group.is_empty() {
+            return;
+        }
+        if let Some((last_key, last_val)) = self.entries.last_mut() {
+            match (*last_key).cmp(&position) {
+                std::cmp::Ordering::Less => {
+                    self.entries.push((position, group));
+                    return;
+                }
+                std::cmp::Ordering::Equal => {
+                    last_val.append(&mut group);
+                    return;
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+        match self
+            .entries
+            .binary_search_by_key(&position, |(key, _)| *key)
+        {
+            Ok(idx) => self.entries[idx].1.append(&mut group),
+            Err(idx) => self.entries.insert(idx, (position, group)),
+        }
+    }
+}
+
+impl FromIterator<(DescriptorPosition, Vec<Candidate>)> for Candidates {
+    fn from_iter<T: IntoIterator<Item = (DescriptorPosition, Vec<Candidate>)>>(iter: T) -> Self {
+        let mut table = Self::new();
+        for (position, candidates) in iter {
+            table.insert(position, candidates);
+        }
+        table
+    }
+}
+
+impl<const N: usize> From<[(DescriptorPosition, Vec<Candidate>); N]> for Candidates {
+    fn from(items: [(DescriptorPosition, Vec<Candidate>); N]) -> Self {
+        items.into_iter().collect()
+    }
+}
+
+impl IntoIterator for Candidates {
+    type Item = (DescriptorPosition, Vec<Candidate>);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Candidates {
+    type Item = (&'a DescriptorPosition, &'a Vec<Candidate>);
+    type IntoIter = std::iter::Map<
+        std::slice::Iter<'a, (DescriptorPosition, Vec<Candidate>)>,
+        fn(
+            &'a (DescriptorPosition, Vec<Candidate>),
+        ) -> (&'a DescriptorPosition, &'a Vec<Candidate>),
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+}
 
 pub struct Error {
     pub machine: MachineId,
@@ -2200,10 +2336,11 @@ fn machine_candidates(
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         if at_deps.is_empty() {
-            candidates
-                .entry(at)
-                .or_default()
-                .extend(selected.into_iter().filter_map(|(_, candidate)| candidate));
+            let group: Vec<Candidate> = selected
+                .into_iter()
+                .filter_map(|(_, candidate)| candidate)
+                .collect();
+            candidates.push_group(at, group);
             continue;
         }
         let find_selected = |selected: &[(DescriptorLocation, Option<Candidate>)],
@@ -2253,10 +2390,11 @@ fn machine_candidates(
             .filter(|&idx| selected[idx].1.is_some() && children[idx] == 0)
             .collect();
         let mut remaining = selected.iter().filter(|(_, c)| c.is_some()).count();
+        let mut ordered = Vec::with_capacity(remaining);
         while let Some(next_idx) = ready.pop() {
             let candidate = selected[next_idx].1.take().expect("selected reference end");
             remaining -= 1;
-            candidates.entry(at).or_default().push(candidate);
+            ordered.push(candidate);
             let start = dep_edges.partition_point(|&(child_idx, _)| child_idx < next_idx);
             let end = dep_edges.partition_point(|&(child_idx, _)| child_idx <= next_idx);
             for &(_, parent_idx) in &dep_edges[start..end] {
@@ -2267,6 +2405,7 @@ fn machine_candidates(
                 }
             }
         }
+        candidates.push_group(at, ordered);
         if remaining > 0 {
             let fallback_operation = cyclic_birth_operation(machine, &retained_inputs, &selected);
             return Err(Error::at_position(
@@ -3151,5 +3290,41 @@ mod tests {
             c.argument.place == p_arr
                 && c.argument.path.as_slice() == [StructuralPathSegment::FixedIndex(3)]
         }));
+    }
+
+    #[test]
+    fn flat_candidates_preserves_sorted_keys_overwrite_and_group_appends() {
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let make = |place: u64| Candidate {
+            argument: StructuralArgument {
+                place: PlaceId::new(place).unwrap(),
+                path: Vec::new(),
+                access: StructuralAccess::Owned,
+            },
+            unproved_case: None,
+        };
+        let mut table = Candidates::from([
+            ((b2, 1), vec![make(2)]),
+            ((b1, 3), vec![make(1)]),
+            ((b2, 1), vec![make(3)]),
+        ]);
+        assert_eq!(table.len(), 2);
+        assert_eq!(
+            table.keys().copied().collect::<Vec<_>>(),
+            vec![(b1, 3), (b2, 1)]
+        );
+        assert_eq!(table.get(&(b2, 1)).unwrap().len(), 1);
+        assert_eq!(
+            table.get(&(b2, 1)).unwrap()[0].argument.place,
+            PlaceId::new(3).unwrap()
+        );
+        table.push_group((b2, 1), vec![make(4)]);
+        table.push_group((b1, 0), vec![make(5)]);
+        assert_eq!(
+            table.keys().copied().collect::<Vec<_>>(),
+            vec![(b1, 0), (b1, 3), (b2, 1)]
+        );
+        assert_eq!(table.get(&(b2, 1)).unwrap().len(), 2);
     }
 }
