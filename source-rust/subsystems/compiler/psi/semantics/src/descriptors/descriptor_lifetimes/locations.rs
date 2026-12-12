@@ -94,7 +94,7 @@ const CONTAINS_CONCRETE_REFERENCE_VALUE: u8 = 1 << 5;
 /// Lifetime-free structural type lookup tables detached from a module slice.
 pub(crate) struct ReusableStructuralTypeIndex {
     len: usize,
-    dense: Option<Vec<TypeSlot>>,
+    dense: Option<(u64, Vec<TypeSlot>)>,
     sparse: Vec<(StructuralTypeId, TypeSlot)>,
     leaf_indices: Vec<usize>,
     slot_inventories: Box<[std::sync::OnceLock<Option<SlotInventoryTemplate>>]>,
@@ -106,7 +106,7 @@ pub(crate) struct ReusableStructuralTypeIndex {
 /// views in O(1) instead of scanning the full declaration slice on every step.
 pub struct StructuralTypeIndex<'a> {
     types: &'a [StructuralTypeDeclaration],
-    dense: Option<Vec<TypeSlot>>,
+    dense: Option<(u64, Vec<TypeSlot>)>,
     sparse: Vec<(StructuralTypeId, TypeSlot)>,
     /// Indices of declarations whose shape can match `StructuralFieldType::declares_leaf`.
     leaf_indices: Vec<usize>,
@@ -155,10 +155,13 @@ impl<'a> StructuralTypeIndex<'a> {
     }
 
     pub fn new(types: &'a [StructuralTypeDeclaration]) -> Self {
+        let mut min_id = u64::MAX;
         let mut max_id = 0u64;
         let mut leaf_indices = Vec::new();
         for (index, declaration) in types.iter().enumerate() {
-            max_id = max_id.max(declaration.id.get());
+            let raw_id = declaration.id.get();
+            min_id = min_id.min(raw_id);
+            max_id = max_id.max(raw_id);
             if matches!(
                 declaration.shape,
                 StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_)
@@ -179,14 +182,14 @@ impl<'a> StructuralTypeIndex<'a> {
             .map(|_| std::sync::atomic::AtomicU8::new(0))
             .collect();
         let dense_limit = types.len().saturating_mul(4).saturating_add(64) as u64;
-        if max_id <= dense_limit {
-            let mut dense = vec![TypeSlot::Empty; (max_id as usize) + 1];
+        if !types.is_empty() && max_id - min_id <= dense_limit {
+            let mut dense = vec![TypeSlot::Empty; (max_id - min_id) as usize + 1];
             for (index, declaration) in types.iter().enumerate() {
-                dense[declaration.id.get() as usize].record(index);
+                dense[(declaration.id.get() - min_id) as usize].record(index);
             }
             Self {
                 types,
-                dense: Some(dense),
+                dense: Some((min_id, dense)),
                 sparse: Vec::new(),
                 leaf_indices,
                 slot_inventories,
@@ -200,7 +203,9 @@ impl<'a> StructuralTypeIndex<'a> {
                 .enumerate()
                 .map(|(index, declaration)| (declaration.id, index))
                 .collect();
-            entries.sort_by_key(|(id, _)| *id);
+            if !entries.is_sorted_by_key(|(id, _)| *id) {
+                entries.sort_by_key(|(id, _)| *id);
+            }
             let mut sparse: Vec<(StructuralTypeId, TypeSlot)> = Vec::with_capacity(entries.len());
             for (id, index) in entries {
                 if let Some((last_id, slot)) = sparse.last_mut()
@@ -225,10 +230,11 @@ impl<'a> StructuralTypeIndex<'a> {
     }
 
     fn slot(&self, id: StructuralTypeId) -> TypeSlot {
-        if let Some(dense) = &self.dense {
-            dense
-                .get(id.get() as usize)
-                .copied()
+        if let Some((base_id, dense)) = &self.dense {
+            id.get()
+                .checked_sub(*base_id)
+                .and_then(|offset| usize::try_from(offset).ok())
+                .and_then(|offset| dense.get(offset).copied())
                 .unwrap_or(TypeSlot::Empty)
         } else {
             self.sparse
