@@ -187,19 +187,19 @@ public machine st_register_constructor(
                                     ST_OK
                                 },
                                 _ -> {
-                                    let pos: u64 = st_ctor_lower_bound(sig, 0u64, len, meta.decl_index);
-                                    transition pos < len {
+                                    let first_key: u32 = sig.ctors[0u64].decl_index;
+                                    transition meta.decl_index <= first_key {
                                         true -> {
-                                            transition sig.ctors[pos].decl_index == meta.decl_index {
+                                            transition meta.decl_index == first_key {
                                                 true -> {
-                                                    sig.ctors[pos] = meta;
+                                                    sig.ctors[0u64] = meta;
                                                     ST_OK
                                                 },
                                                 _ -> {
                                                     transition len < ST_MAX_ENTRIES {
                                                         true -> {
-                                                            st_ctor_shift_right(sig, pos, len);
-                                                            sig.ctors[pos] = meta;
+                                                            st_ctor_shift_right(sig, 0u64, len);
+                                                            sig.ctors[0u64] = meta;
                                                             sig.ctors_len = len + 1u64;
                                                             ST_OK
                                                         },
@@ -209,14 +209,41 @@ public machine st_register_constructor(
                                             }
                                         },
                                         _ -> {
-                                            transition len < ST_MAX_ENTRIES && pos <= len {
+                                            let pos: u64 = match len <= 2u64 {
+                                                true -> 1u64,
+                                                _ -> st_ctor_lower_bound(sig, 1u64, len - 2u64, meta.decl_index)
+                                            };
+                                            transition pos < len {
                                                 true -> {
-                                                    st_ctor_shift_right(sig, pos, len);
-                                                    sig.ctors[pos] = meta;
-                                                    sig.ctors_len = len + 1u64;
-                                                    ST_OK
+                                                    transition sig.ctors[pos].decl_index == meta.decl_index {
+                                                        true -> {
+                                                            sig.ctors[pos] = meta;
+                                                            ST_OK
+                                                        },
+                                                        _ -> {
+                                                            transition len < ST_MAX_ENTRIES {
+                                                                true -> {
+                                                                    st_ctor_shift_right(sig, pos, len);
+                                                                    sig.ctors[pos] = meta;
+                                                                    sig.ctors_len = len + 1u64;
+                                                                    ST_OK
+                                                                },
+                                                                _ -> ST_ERR_OVERFLOW
+                                                            }
+                                                        }
+                                                    }
                                                 },
-                                                _ -> ST_ERR_OVERFLOW
+                                                _ -> {
+                                                    transition len < ST_MAX_ENTRIES && pos <= len {
+                                                        true -> {
+                                                            st_ctor_shift_right(sig, pos, len);
+                                                            sig.ctors[pos] = meta;
+                                                            sig.ctors_len = len + 1u64;
+                                                            ST_OK
+                                                        },
+                                                        _ -> ST_ERR_OVERFLOW
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -260,16 +287,21 @@ public machine st_get_constructor(
                                     transition index == last.decl_index {
                                         true -> CtorLookup { found: true, meta: last },
                                         _ -> {
-                                            let pos: u64 = st_ctor_lower_bound(sig, 0u64, len, index);
-                                            transition pos < len {
-                                                true -> {
-                                                    let row: CtorMeta = sig.ctors[pos];
-                                                    transition row.decl_index == index {
-                                                        true -> CtorLookup { found: true, meta: row },
+                                            transition len <= 2u64 {
+                                                true -> CtorLookup { found: false, meta: zero },
+                                                _ -> {
+                                                    let pos: u64 = st_ctor_lower_bound(sig, 1u64, len - 2u64, index);
+                                                    transition pos < len {
+                                                        true -> {
+                                                            let row: CtorMeta = sig.ctors[pos];
+                                                            transition row.decl_index == index {
+                                                                true -> CtorLookup { found: true, meta: row },
+                                                                _ -> CtorLookup { found: false, meta: zero }
+                                                            }
+                                                        },
                                                         _ -> CtorLookup { found: false, meta: zero }
                                                     }
-                                                },
-                                                _ -> CtorLookup { found: false, meta: zero }
+                                                }
                                             }
                                         }
                                     }
@@ -374,19 +406,19 @@ public machine st_register_recursor(
                                     ST_OK
                                 },
                                 _ -> {
-                                    let pos: u64 = st_rec_lower_bound(sig, 0u64, len, meta.decl_index);
-                                    transition pos < len {
+                                    let first_key: u32 = sig.recs[0u64].decl_index;
+                                    transition meta.decl_index <= first_key {
                                         true -> {
-                                            transition sig.recs[pos].decl_index == meta.decl_index {
+                                            transition meta.decl_index == first_key {
                                                 true -> {
-                                                    sig.recs[pos] = meta;
+                                                    sig.recs[0u64] = meta;
                                                     ST_OK
                                                 },
                                                 _ -> {
                                                     transition len < ST_MAX_ENTRIES {
                                                         true -> {
-                                                            st_rec_shift_right(sig, pos, len);
-                                                            sig.recs[pos] = meta;
+                                                            st_rec_shift_right(sig, 0u64, len);
+                                                            sig.recs[0u64] = meta;
                                                             sig.recs_len = len + 1u64;
                                                             ST_OK
                                                         },
@@ -396,14 +428,41 @@ public machine st_register_recursor(
                                             }
                                         },
                                         _ -> {
-                                            transition len < ST_MAX_ENTRIES && pos <= len {
+                                            let pos: u64 = match len <= 2u64 {
+                                                true -> 1u64,
+                                                _ -> st_rec_lower_bound(sig, 1u64, len - 2u64, meta.decl_index)
+                                            };
+                                            transition pos < len {
                                                 true -> {
-                                                    st_rec_shift_right(sig, pos, len);
-                                                    sig.recs[pos] = meta;
-                                                    sig.recs_len = len + 1u64;
-                                                    ST_OK
+                                                    transition sig.recs[pos].decl_index == meta.decl_index {
+                                                        true -> {
+                                                            sig.recs[pos] = meta;
+                                                            ST_OK
+                                                        },
+                                                        _ -> {
+                                                            transition len < ST_MAX_ENTRIES {
+                                                                true -> {
+                                                                    st_rec_shift_right(sig, pos, len);
+                                                                    sig.recs[pos] = meta;
+                                                                    sig.recs_len = len + 1u64;
+                                                                    ST_OK
+                                                                },
+                                                                _ -> ST_ERR_OVERFLOW
+                                                            }
+                                                        }
+                                                    }
                                                 },
-                                                _ -> ST_ERR_OVERFLOW
+                                                _ -> {
+                                                    transition len < ST_MAX_ENTRIES && pos <= len {
+                                                        true -> {
+                                                            st_rec_shift_right(sig, pos, len);
+                                                            sig.recs[pos] = meta;
+                                                            sig.recs_len = len + 1u64;
+                                                            ST_OK
+                                                        },
+                                                        _ -> ST_ERR_OVERFLOW
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -447,16 +506,21 @@ public machine st_get_recursor(
                                     transition index == last.decl_index {
                                         true -> RecLookup { found: true, meta: last },
                                         _ -> {
-                                            let pos: u64 = st_rec_lower_bound(sig, 0u64, len, index);
-                                            transition pos < len {
-                                                true -> {
-                                                    let row: RecMeta = sig.recs[pos];
-                                                    transition row.decl_index == index {
-                                                        true -> RecLookup { found: true, meta: row },
+                                            transition len <= 2u64 {
+                                                true -> RecLookup { found: false, meta: zero },
+                                                _ -> {
+                                                    let pos: u64 = st_rec_lower_bound(sig, 1u64, len - 2u64, index);
+                                                    transition pos < len {
+                                                        true -> {
+                                                            let row: RecMeta = sig.recs[pos];
+                                                            transition row.decl_index == index {
+                                                                true -> RecLookup { found: true, meta: row },
+                                                                _ -> RecLookup { found: false, meta: zero }
+                                                            }
+                                                        },
                                                         _ -> RecLookup { found: false, meta: zero }
                                                     }
-                                                },
-                                                _ -> RecLookup { found: false, meta: zero }
+                                                }
                                             }
                                         }
                                     }
