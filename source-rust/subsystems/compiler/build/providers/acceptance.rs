@@ -115,11 +115,16 @@ impl AcceptedSemanticBinding {
             }
         }
         if permissions.len() > 1 {
-            permissions.sort_unstable_by(|left, right| {
-                permission_identities
-                    .text(left.requirement_identity())
-                    .cmp(&permission_identities.text(right.requirement_identity()))
-            });
+            if !permissions.is_sorted_by(|left, right| {
+                permission_identities.text(left.requirement_identity())
+                    <= permission_identities.text(right.requirement_identity())
+            }) {
+                permissions.sort_unstable_by(|left, right| {
+                    permission_identities
+                        .text(left.requirement_identity())
+                        .cmp(&permission_identities.text(right.requirement_identity()))
+                });
+            }
             if permissions.windows(2).any(|rows| {
                 permission_identities.text(rows[0].requirement_identity())
                     == permission_identities.text(rows[1].requirement_identity())
