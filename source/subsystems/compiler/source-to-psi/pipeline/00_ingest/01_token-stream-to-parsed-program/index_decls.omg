@@ -5750,82 +5750,6 @@ machine check_trait_ops(
     }
 }
 
-data AncParentLink [copy] {
-    child_idx: u64;
-    tp_as: u64;
-    tp_al: u64;
-}
-
-// Find the earliest ancestor slot `j < limit` whose trait directly declares `parent_did` as a parent with type args,
-// returning both the child slot index and the parent-edge type-argument span (preserving parent args even when the child
-// trait itself also has generic/lifetime args).
-machine find_anc_parent_link(
-    prog: @|pops|::ProgramArena,
-    anc: @|ptab|::TraitAncestorList,
-    parent_did: u64,
-    limit: u64
-) -> AncParentLink
-    terminates?
-{
-    walk_pi(prog, anc, parent_did, limit, 1)
-    machine walk_pi(
-        prog: @|pops|::ProgramArena,
-        anc: @|ptab|::TraitAncestorList,
-        parent_did: u64,
-        limit: u64,
-        pi: u64
-    ) -> AncParentLink
-        terminates?
-    {
-        transition pi <= prog.trait_parent_count && pi < |arena|::MAX_TRAIT_PARENTS {
-            true -> step_pi(prog, anc, parent_did, limit, pi),
-            _ -> AncParentLink { child_idx: 255, tp_as: 0, tp_al: 0 }
-        }
-    }
-    machine step_pi(
-        prog: @|pops|::ProgramArena,
-        anc: @|ptab|::TraitAncestorList,
-        parent_did: u64,
-        limit: u64,
-        pi: u64
-    ) -> AncParentLink
-        requires pi < |arena|::MAX_TRAIT_PARENTS
-        terminates?
-    {
-        let tp: |ptab|::TraitParent = prog.trait_parents[pi];
-        let hit: u64 = match tp.parent_trait == parent_did && tp.type_args_len > 0 {
-            true -> find_j(anc, tp.child_trait, limit, 0),
-            _ -> 255
-        };
-        transition hit < 8 {
-            true -> AncParentLink {
-                    child_idx: hit,
-                    tp_as: tp.type_args_start,
-                    tp_al: tp.type_args_len
-                },
-            _ -> walk_pi(prog, anc, parent_did, limit, pi + 1)
-        }
-    }
-    machine find_j(
-        anc: @|ptab|::TraitAncestorList,
-        child_did: u64,
-        limit: u64,
-        j: u64
-    ) -> u64
-        terminates?
-    {
-        transition j < limit && j < anc.count && j < 8 {
-            true ->
-                match anc.did[j] == child_did {
-                    true -> j,
-                    _ -> find_j(anc, child_did, limit, j + 1)
-                },
-            _ -> 255
-        }
-    }
-}
-
-// Validate complete row coverage, duplicate rows, defaults, signatures, and contracts for one DECL_SATISFIES.
 public machine validate_one_conformance(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -5877,36 +5801,6 @@ machine validate_conformance_rows(
         }
     }
 
-    machine span_has_lt(
-        src: @[u8],
-        s: u64,
-        l: u64
-    ) -> bool
-        terminates?
-    {
-        transition l > 0 && s <= src.length && l <= src.length - s {
-            true -> scan_lt(src, s, s + l),
-            _ -> false
-        }
-        machine scan_lt(
-            src: @[u8],
-            i: u64,
-            e: u64
-        ) -> bool
-            requires i <= e, e <= src.length
-            terminates?
-        {
-            transition i < e {
-                true ->
-                    match src[i] == 60 {
-                        true -> true,
-                        _ -> scan_lt(src, i + 1, e)
-                    },
-                _ -> false
-            }
-        }
-    }
-
     machine step_trait(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -5917,29 +5811,19 @@ machine validate_conformance_rows(
         requires head < 8
         terminates?
     {
-        let link: AncParentLink = match head > 0 {
-            true -> find_anc_parent_link(prog, anc, anc.did[head], head),
-            _ -> AncParentLink { child_idx: 255, tp_as: 0, tp_al: 0 }
-        };
-        let use_tp: bool = link.child_idx < 8 && link.tp_al > 0 && (anc.a_l[head] == 0 || span_has_lt(src, link.tp_as, link.tp_al));
-        let tas: u64 = match use_tp {
-            true -> link.tp_as,
-            _ -> anc.a_s[head]
-        };
-        let tal: u64 = match use_tp {
-            true -> link.tp_al,
-            _ -> anc.a_l[head]
-        };
-        let cdid: u64 = match link.child_idx < 8 {
-            true -> anc.did[link.child_idx],
+        let child: u64 = anc.argument_owner[head];
+        let tas: u64 = anc.a_s[head];
+        let tal: u64 = anc.a_l[head];
+        let cdid: u64 = match child < 8 {
+            true -> anc.did[child],
             _ -> 0
         };
-        let cas: u64 = match link.child_idx < 8 {
-            true -> anc.a_s[link.child_idx],
+        let cas: u64 = match child < 8 {
+            true -> anc.a_s[child],
             _ -> 0
         };
-        let cal: u64 = match link.child_idx < 8 {
-            true -> anc.a_l[link.child_idx],
+        let cal: u64 = match child < 8 {
+            true -> anc.a_l[child],
             _ -> 0
         };
         let ok_ops: bool = check_trait_ops(src, prog, sat_did, anc.did[head], tas, tal, cdid, cas, cal);

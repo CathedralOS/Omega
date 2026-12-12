@@ -3350,74 +3350,43 @@ public machine lookup_provider(
     }
 }
 
-machine push_anc(
-    out: @mutable |ptab|::TraitAncestorList,
-    did: u64,
-    tp_as: u64,
-    tp_al: u64,
-    tas: u64,
-    tal: u64
-)
-    requires out.count < 8
-{
-    let tail: u64 = out.count;
-    out.did[tail] = did;
-    out.count = tail + 1;
-    transition tp_al > 0 && tal == 0 {
-        true -> set_tp(out, tail, tp_as, tp_al),
-        _ -> set_tp(out, tail, tas, tal)
-    }
-    machine set_tp(
-        out: @mutable |ptab|::TraitAncestorList,
-        tail: u64,
-        a_s: u64,
-        a_l: u64
-    )
-        requires tail < 8
-    {
-        out.a_s[tail] = a_s;
-        out.a_l[tail] = a_l;
-    }
-}
-
 public machine append_direct_parents(
     prog: @ProgramArena,
-    tdid: u64,
-    tas: u64,
-    tal: u64,
+    head: u64,
     out: @mutable |ptab|::TraitAncestorList
-) {
+)
+    requires head < 8
+{
+    let tdid: u64 = out.did[head];
     transition tdid > 0 && tdid < |ptab|::MAX_DECLS {
-        true -> start_p(prog, tdid, tas, tal, out),
+        true -> start_p(prog, tdid, head, out),
         _ -> {
         }
     }
     machine start_p(
         prog: @ProgramArena,
         tdid: u64,
-        tas: u64,
-        tal: u64,
+        head: u64,
         out: @mutable |ptab|::TraitAncestorList
     )
-        requires tdid < |ptab|::MAX_DECLS
+        requires head < 8, tdid < |ptab|::MAX_DECLS
     {
         let td: |ptab|::Decl = prog.decls[tdid];
-        walk_p(prog, td.first_req, td.req_count, tas, tal, 0, out);
+        walk_p(prog, td.first_req, td.req_count, head, 0, out);
     }
     machine walk_p(
         prog: @ProgramArena,
         fp: u64,
         pc: u64,
-        tas: u64,
-        tal: u64,
+        head: u64,
         k: u64,
         out: @mutable |ptab|::TraitAncestorList
     )
-        requires k <= |ptab|::MAX_TRAIT_PARENTS
+        requires head < 8, k <= |ptab|::MAX_TRAIT_PARENTS
         terminates by 2 * (|ptab|::MAX_TRAIT_PARENTS - k) + 1
     {
         transition k < pc && fp <= |ptab|::MAX_TRAIT_PARENTS && k < |ptab|::MAX_TRAIT_PARENTS && fp + k < |ptab|::MAX_TRAIT_PARENTS && out.count < 8 {
-            true -> step_p(prog, fp, pc, tas, tal, k, fp + k, out),
+            true -> step_p(prog, fp, pc, head, k, fp + k, out),
             _ -> {
             }
         }
@@ -3426,19 +3395,32 @@ public machine append_direct_parents(
         prog: @ProgramArena,
         fp: u64,
         pc: u64,
-        tas: u64,
-        tal: u64,
+        head: u64,
         k: u64,
         slot: u64,
         out: @mutable |ptab|::TraitAncestorList
     )
-        requires k < |ptab|::MAX_TRAIT_PARENTS, slot < |ptab|::MAX_TRAIT_PARENTS, out.count < 8
+        requires head < 8, k < |ptab|::MAX_TRAIT_PARENTS, slot < |ptab|::MAX_TRAIT_PARENTS, out.count < 8
         terminates by 2 * (|ptab|::MAX_TRAIT_PARENTS - k)
     {
         let tp: |ptab|::TraitParent = prog.trait_parents[slot];
-        push_anc(out, tp.parent_trait, tp.type_args_start, tp.type_args_len, tas, tal);
+        let tail: u64 = out.count;
+        out.did[tail] = tp.parent_trait;
+        out.count = tail + 1;
+        match tp.type_args_len > 0 {
+            true -> {
+                out.argument_owner[tail] = head;
+                out.a_s[tail] = tp.type_args_start;
+                out.a_l[tail] = tp.type_args_len;
+            },
+            _ -> {
+                out.argument_owner[tail] = out.argument_owner[head];
+                out.a_s[tail] = out.a_s[head];
+                out.a_l[tail] = out.a_l[head];
+            }
+        };
         transition {
-            _ -> walk_p(prog, fp, pc, tas, tal, k + 1, out)
+            _ -> walk_p(prog, fp, pc, head, k + 1, out)
         }
     }
 }

@@ -1180,6 +1180,8 @@ public data TraitAncestorList [copy] {
     did: [u64; 8];
     a_s: [u64; 8];
     a_l: [u64; 8];
+    // Slot of the child that wrote the argument list, or 8 for the initial application.
+    argument_owner: [u64; 8];
     count: u64;
 }
 

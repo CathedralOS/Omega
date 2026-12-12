@@ -5,8 +5,8 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
 
-// Intern a ProgramArena TypeEntry when a monomorphized struct field is an array or slice so downstream
-// field-array indexing (`Box<u64>.arr[1] = 222`) and `find_data_field` read its element type & length.
+// A generic field's spelling still names the type parameter. Keep its resolved
+// element in the arena so projections recover the concrete pointee and policy.
 
 public machine intern_mono_member_tid(
     prog: @mutable |pops|::ProgramArena,
@@ -18,7 +18,7 @@ public machine intern_mono_member_tid(
 {
     transition {
         rt.type_id == |psi|::TY_ARRAY && rt.elem_type != |psi|::TY_NONE -> do_arr(prog, rt, byte_sz, fal),
-        rt.type_id == |psi|::TY_SLICE -> do_sl(prog, rt),
+        rt.type_id == |psi|::TY_SLICE || |psi|::is_borrow_type(rt.type_id) -> intern_view(prog, rt),
         _ -> rt.type_id
     }
     machine elem_arena_tid(
@@ -30,6 +30,7 @@ public machine intern_mono_member_tid(
         let dd: u64 = |psi|::data_decl_id(et);
         transition {
             et > 0 && et < 31 -> et,
+            et > |psi|::TY_LAYOUT_BASE && |psi|::is_layout_storage_type(et) -> (et - |psi|::TY_LAYOUT_BASE),
             |psi|::is_data_type(et) && dd > 0 && dd < |arena|::MAX_DECLS -> intern_data_et(prog, dd),
             _ -> 0
         }
@@ -120,7 +121,7 @@ public machine intern_mono_member_tid(
             _ -> rt.type_id
         }
     }
-    machine do_sl(
+    machine intern_view(
         prog: @mutable |pops|::ProgramArena,
         rt: |mcor|::ResolvedType
     ) -> u16
@@ -128,11 +129,11 @@ public machine intern_mono_member_tid(
     {
         let et_idx: u16 = elem_arena_tid(prog, rt.elem_type);
         transition et_idx > 0 && (et_idx as u64) < |arena|::MAX_TYPES {
-            true -> mk_sl(prog, rt, et_idx),
+            true -> make_view(prog, rt, et_idx),
             _ -> rt.type_id
         }
     }
-    machine mk_sl(
+    machine make_view(
         prog: @mutable |pops|::ProgramArena,
         rt: |mcor|::ResolvedType,
         et_idx: u16
@@ -140,11 +141,19 @@ public machine intern_mono_member_tid(
         requires (et_idx as u64) < |arena|::MAX_TYPES
         terminates?
     {
+        let slice: bool = rt.type_id == |psi|::TY_SLICE;
         let tid: u16 = |arena|::intern_type(
             prog,
             |ptab|::TypeEntry {
-                kind: |arena|::TYK_SLICE,
-                flags: 0,
+                kind: match slice {
+                    true -> |arena|::TYK_SLICE,
+                    _ -> |arena|::TYK_BORROW
+                },
+                flags: match rt.type_id {
+                    |psi|::TY_BORROW_MUT -> |arena|::TYF_MUT,
+                    |psi|::TY_BORROW_WRITE -> |arena|::TYF_WRITE,
+                    _ -> 0
+                },
                 layout_flags: |arena|::TYF_NO_PADDING,
                 copy_kind: rt.copy_kind,
                 lifetime_id: 0,
@@ -152,7 +161,10 @@ public machine intern_mono_member_tid(
                 decl_id: 0,
                 array_len: 0,
                 bit_width: 0,
-                byte_size: 16,
+                byte_size: match slice {
+                    true -> 16,
+                    _ -> 8
+                },
                 align: 8
             }
         );
