@@ -1,0 +1,8 @@
+use fragment_emission_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "fragment_emission" };
+    _ = builder.tests.group::<|test|::FragmentEmissionTests::run>();
+}
