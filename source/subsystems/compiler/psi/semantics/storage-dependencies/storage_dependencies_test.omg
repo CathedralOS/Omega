@@ -283,3 +283,53 @@ machine storage_operand_and_zero_valid_test()
     expect(!|sl|::scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, true, false));
     expect(!|sl|::scalar_declaration_accepts_zero(|sd|::SHAPE_RECORD, false, true));
 }
+
+machine dense_and_ascending_extent_dependencies_test()
+    satisfies PsiSemanticsStorageDependenciesTests::run
+    crashes? Trap
+{
+    // Sparse type IDs (10 -> 20 -> 30 -> 40) with ascending and duplicate extent apps (5, 10, 10, 25).
+    let fields: [|sd|::FieldChildEdge; 0] = [];
+    let types: [|sd|::StructuralTypeNode; 4] = [
+        |sd|::StructuralTypeNode {
+            id: 10u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 20u64,
+            has_extent_app: true,
+            extent_app_id: 5u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 20u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 30u64,
+            has_extent_app: true,
+            extent_app_id: 10u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 30u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 40u64,
+            has_extent_app: true,
+            extent_app_id: 10u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 40u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 10u64,
+            has_extent_app: true,
+            extent_app_id: 25u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let roots: [u64; 1] = [10u64];
+    mutable apps: [u64; 8];
+    let res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], 1u64, @types[..], 4u64, @fields[..], @mutable apps[..]);
+    expect(res.status == |sd|::EXTENT_OK && res.count == 3u64 && apps[0u64] == 5u64 && apps[1u64] == 10u64 && apps[2u64] == 25u64);
+}

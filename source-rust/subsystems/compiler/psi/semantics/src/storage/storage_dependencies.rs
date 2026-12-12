@@ -97,12 +97,11 @@ pub fn inline_storage_extent_dependencies<'a>(
     declarations: &(impl StructuralDeclarationMap<'a> + ?Sized),
 ) -> Result<Vec<semantic_vocabulary::ScalarApplicationId>, String> {
     let mut pending = roots.into_iter().collect::<Vec<_>>();
-    let mut visited = Vec::new();
+    let mut visited = arena::IdSet::<StructuralTypeId>::new();
     let mut applications = Vec::new();
     while let Some(subject) = pending.pop() {
-        match visited.binary_search(&subject) {
-            Ok(_) => continue,
-            Err(index) => visited.insert(index, subject),
+        if !visited.insert(subject) {
+            continue;
         }
         let declaration = declarations
             .lookup_declaration(subject)
@@ -134,7 +133,7 @@ pub fn inline_storage_extent_dependencies<'a>(
             }
         }
     }
-    if applications.len() > 1 {
+    if applications.len() > 1 && applications.windows(2).any(|pair| pair[0] >= pair[1]) {
         applications.sort_unstable();
         applications.dedup();
     }

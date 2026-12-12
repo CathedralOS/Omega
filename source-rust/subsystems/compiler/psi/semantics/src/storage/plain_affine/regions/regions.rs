@@ -916,7 +916,7 @@ pub(super) fn vacant_region_with(
             .ok_or(Error::malformed("vacancy has an untyped missing child"))?;
         missing.push(storage);
     }
-    if missing.len() > 1 {
+    if missing.len() > 1 && missing.windows(2).any(|pair| pair[0] >= pair[1]) {
         missing.sort_unstable();
         missing.dedup();
     }

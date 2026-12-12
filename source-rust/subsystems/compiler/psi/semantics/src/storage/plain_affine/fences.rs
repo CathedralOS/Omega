@@ -232,7 +232,7 @@ fn boundary_fences(module: &TerminalModule) -> Vec<(BoundaryMachineId, Option<Ca
         .iter()
         .map(|declaration| (declaration.id, requirement(module, declaration)))
         .collect::<Vec<_>>();
-    if fences.len() > 1 {
+    if fences.len() > 1 && fences.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
         fences.sort_unstable_by_key(|(id, _)| *id);
         for pair in 1..fences.len() {
             if fences[pair - 1].0 == fences[pair].0 {
@@ -455,7 +455,7 @@ fn machine_summary(
             }
         }
     }
-    if callees.len() > 1 {
+    if callees.len() > 1 && callees.windows(2).any(|pair| pair[0] >= pair[1]) {
         callees.sort_unstable();
         callees.dedup();
     }

@@ -34,45 +34,89 @@ public data ExtentDepsResult [copy] {
     count: u64;
 }
 
-machine find_type_node_step(
+machine find_type_node(
     types: @[StructuralTypeNode],
-    idx: u64,
-    len: u64,
+    types_len: u64,
     target_id: u64
 ) -> u64
-    requires idx <= len
-    requires len <= types.length
-    terminates by len - idx
+    requires types_len <= types.length
+    ensures result <= types_len
 {
-    transition idx == len {
-        true -> len,
-        false -> {
-            transition types[idx].id == target_id {
-                true -> idx,
-                false -> find_type_node_step(types, idx + 1u64, len, target_id)
+    match target_id >= 1u64 {
+        false -> find_type_node_step(types, 0u64, types_len, target_id),
+        true -> {
+            let dense_slot: u64 = target_id - 1u64;
+            match dense_slot < types_len {
+                false -> find_type_node_step(types, 0u64, types_len, target_id),
+                true ->
+                    match types[dense_slot].id == target_id {
+                        true -> dense_slot,
+                        false -> find_type_node_step(types, 0u64, types_len, target_id)
+                    }
             }
         }
     }
 }
 
-machine contains_u64_step(
-    items: @[u64],
-    idx: u64,
-    len: u64,
-    target: u64
-) -> bool
-    requires idx <= len
-    requires len <= items.length
-    terminates by len - idx
+machine find_type_node_step(
+    types: @[StructuralTypeNode],
+    node_cursor: u64,
+    types_len: u64,
+    target_id: u64
+) -> u64
+    requires node_cursor <= types_len
+    requires types_len <= types.length
+    ensures result <= types_len
+    terminates by types_len - node_cursor
 {
-    transition idx == len {
-        true -> false,
+    transition node_cursor == types_len {
+        true -> types_len,
         false -> {
-            transition items[idx] == target {
-                true -> true,
-                false -> contains_u64_step(items, idx + 1u64, len, target)
+            transition types[node_cursor].id == target_id {
+                true -> node_cursor,
+                false -> find_type_node_step(types, node_cursor + 1u64, types_len, target_id)
             }
         }
+    }
+}
+
+machine lower_bound_u64(
+    items: @[u64],
+    low_bound: u64,
+    high_bound: u64,
+    target: u64
+) -> u64
+    requires low_bound <= high_bound && high_bound <= items.length
+    ensures result <= high_bound
+    terminates by high_bound - low_bound
+{
+    match low_bound == high_bound {
+        true -> low_bound,
+        false -> {
+            let mid_index: u64 = low_bound + ((high_bound - low_bound) / 2u64);
+            match low_bound <= mid_index && mid_index < high_bound && high_bound - (mid_index + 1u64) < high_bound - low_bound && mid_index - low_bound < high_bound - low_bound {
+                false -> low_bound,
+                true ->
+                    match items[mid_index] < target {
+                        true -> lower_bound_u64(items, mid_index + 1u64, high_bound, target),
+                        false -> lower_bound_u64(items, low_bound, mid_index, target)
+                    }
+            }
+        }
+    }
+}
+
+machine contains_sorted_u64(
+    items: @[u64],
+    item_count: u64,
+    target: u64
+) -> bool
+    requires item_count <= items.length
+{
+    let candidate_slot: u64 = lower_bound_u64(items, 0u64, item_count, target);
+    match candidate_slot < item_count {
+        false -> false,
+        true -> items[candidate_slot] == target
     }
 }
 
@@ -97,43 +141,55 @@ machine shift_right_u64(
 
 machine insert_sorted_unique_u64(
     out: @mutable [u64],
-    idx: u64,
     len: u64,
     val: u64
 ) -> u64
-    requires idx <= len
     requires len <= out.length
-    terminates by len - idx
+    ensures result <= out.length
 {
-    transition idx == len {
-        true -> {
-            transition len < out.length {
+    match len == 0u64 {
+        true ->
+            match len < out.length {
                 false -> len,
                 true -> {
-                    out[len] = val;
-                    len + 1u64
+                    out[0u64] = val;
+                    1u64
                 }
-            }
-        },
+            },
         false -> {
-            let cur: u64 = out[idx];
-            transition cur == val {
-                true -> len,
-                false -> {
-                    transition cur > val {
-                        false -> insert_sorted_unique_u64(out, idx + 1u64, len, val),
+            let last_val: u64 = out[len - 1u64];
+            match last_val < val {
+                true ->
+                    match len < out.length {
+                        false -> len,
                         true -> {
-                            transition len < out.length {
+                            out[len] = val;
+                            len + 1u64
+                        }
+                    },
+                false ->
+                    match last_val == val {
+                        true -> len,
+                        false -> {
+                            let insert_at: u64 = lower_bound_u64(@out[..], 0u64, len, val);
+                            match insert_at < len {
                                 false -> len,
-                                true -> {
-                                    _ = shift_right_u64(out, len, idx);
-                                    out[idx] = val;
-                                    len + 1u64
-                                }
+                                true ->
+                                    match out[insert_at] == val {
+                                        true -> len,
+                                        false ->
+                                            match len < out.length {
+                                                false -> len,
+                                                true -> {
+                                                    _ = shift_right_u64(out, len, insert_at);
+                                                    out[insert_at] = val;
+                                                    len + 1u64
+                                                }
+                                            }
+                                    }
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -218,7 +274,7 @@ machine maybe_insert_extent_app(
     requires out_len <= out_apps.length
 {
     transition decl.shape_kind == SHAPE_FIXED_ARRAY && decl.has_extent_app {
-        true -> insert_sorted_unique_u64(out_apps, 0u64, out_len, decl.extent_app_id),
+        true -> insert_sorted_unique_u64(out_apps, out_len, decl.extent_app_id),
         false -> out_len
     }
 }
@@ -247,44 +303,39 @@ machine extent_dfs_loop(
             let next_sp: u64 = sp - 1u64;
             let subject: u64 = pending[next_sp];
             let next_budget: u64 = budget - 1u64;
-            transition contains_u64_step(visited, 0u64, vis_len, subject) {
+            transition contains_sorted_u64(@visited[..], vis_len, subject) {
                 true -> extent_dfs_loop(types, types_len, fields, pending, next_sp, visited, vis_len, out_apps, out_len, next_budget),
                 false -> {
-                    let pos: u64 = find_type_node_step(types, 0u64, types_len, subject);
+                    let pos: u64 = find_type_node(types, types_len, subject);
                     transition pos < types_len {
                         false -> ExtentDepsResult { status: EXTENT_ERR_MISSING_DECL, count: 0u64 },
                         true -> {
-                            let new_vis: u64 = insert_sorted_unique_u64(visited, 0u64, vis_len, subject);
-                            transition new_vis <= visited.length {
+                            let new_vis: u64 = insert_sorted_unique_u64(visited, vis_len, subject);
+                            let decl: StructuralTypeNode = types[pos];
+                            let next_out: u64 = maybe_insert_extent_app(decl, out_apps, out_len);
+                            transition next_out <= out_apps.length {
                                 false -> ExtentDepsResult { status: EXTENT_OK, count: out_len },
                                 true -> {
-                                    let decl: StructuralTypeNode = types[pos];
-                                    let next_out: u64 = maybe_insert_extent_app(decl, out_apps, out_len);
-                                    transition next_out <= out_apps.length {
-                                        false -> ExtentDepsResult { status: EXTENT_OK, count: out_len },
+                                    let sp_after_arr: u64 = push_fixed_array_element(decl, pending, next_sp);
+                                    transition sp_after_arr <= pending.length {
+                                        false -> ExtentDepsResult { status: EXTENT_OK, count: next_out },
                                         true -> {
-                                            let sp_after_arr: u64 = push_fixed_array_element(decl, pending, next_sp);
-                                            transition sp_after_arr <= pending.length {
+                                            let sp_after_fields: u64 = push_fields_checked(decl, fields, pending, sp_after_arr);
+                                            transition sp_after_fields <= pending.length {
                                                 false -> ExtentDepsResult { status: EXTENT_OK, count: next_out },
-                                                true -> {
-                                                    let sp_after_fields: u64 = push_fields_checked(decl, fields, pending, sp_after_arr);
-                                                    transition sp_after_fields <= pending.length {
-                                                        false -> ExtentDepsResult { status: EXTENT_OK, count: next_out },
-                                                        true ->
-                                                            extent_dfs_loop(
-                                                                types,
-                                                                types_len,
-                                                                fields,
-                                                                pending,
-                                                                sp_after_fields,
-                                                                visited,
-                                                                new_vis,
-                                                                out_apps,
-                                                                next_out,
-                                                                next_budget
-                                                            )
-                                                    }
-                                                }
+                                                true ->
+                                                    extent_dfs_loop(
+                                                        types,
+                                                        types_len,
+                                                        fields,
+                                                        pending,
+                                                        sp_after_fields,
+                                                        visited,
+                                                        new_vis,
+                                                        out_apps,
+                                                        next_out,
+                                                        next_budget
+                                                    )
                                             }
                                         }
                                     }
@@ -349,7 +400,7 @@ public machine observed_field_carrier(
 ) -> u64
     requires types_len <= types.length
 {
-    let pos: u64 = find_type_node_step(types, 0u64, types_len, carrier_id);
+    let pos: u64 = find_type_node(types, types_len, carrier_id);
     transition pos < types_len {
         false -> carrier_id,
         true -> {
@@ -375,7 +426,7 @@ public machine element_view_carrier(
 ) -> ElementCarrierLookup
     requires types_len <= types.length
 {
-    let pos: u64 = find_type_node_step(types, 0u64, types_len, descriptor_type);
+    let pos: u64 = find_type_node(types, types_len, descriptor_type);
     transition pos < types_len {
         false -> ElementCarrierLookup { ok: false, element_type: 0u64 },
         true -> {
