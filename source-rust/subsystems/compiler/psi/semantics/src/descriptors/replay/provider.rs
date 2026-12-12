@@ -77,7 +77,7 @@ impl Replay<'_> {
         if stored.is_empty() {
             return Some(Vec::new());
         }
-        let mut dependencies = BTreeSet::new();
+        let mut dependencies = Vec::new();
         for dependency in stored {
             for captured in
                 self.substitute_with_depth(machine, state, call, &dependency.origin, reads)?
@@ -90,7 +90,7 @@ impl Replay<'_> {
                         dependencies.extend(previous.lifetime_dependencies);
                     }
                     ordinary => {
-                        dependencies.insert(DescriptorLifetimeDebt {
+                        dependencies.push(DescriptorLifetimeDebt {
                             origin: ordinary,
                             access: dependency.access,
                         });
@@ -98,7 +98,11 @@ impl Replay<'_> {
                 }
             }
         }
-        Some(dependencies.into_iter().collect())
+        if dependencies.len() > 1 {
+            dependencies.sort();
+            dependencies.dedup();
+        }
+        Some(dependencies)
     }
 
     pub(crate) fn substitute_provider_with_depth(

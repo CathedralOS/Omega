@@ -203,7 +203,7 @@ impl<'a> DescriptorAnalysis<'a> {
                             .any(|source| source.contains(slot) || slot.contains(source))
                     })
                     .cloned()
-                    .collect::<BTreeSet<_>>();
+                    .collect::<Vec<_>>();
                 for source in &demanded {
                     let Some(root) = machine.place_types.get(&source.root) else {
                         continue;
@@ -219,12 +219,16 @@ impl<'a> DescriptorAnalysis<'a> {
                                 matches!(declaration.shape, StructuralTypeShape::Reference { .. })
                             })
                         {
-                            requested.insert(DescriptorLocation {
+                            requested.push(DescriptorLocation {
                                 root: source.root,
                                 path: path.to_vec(),
                             });
                         }
                     }
+                }
+                if requested.len() > 1 {
+                    requested.sort();
+                    requested.dedup();
                 }
                 let current = requested
                     .iter()

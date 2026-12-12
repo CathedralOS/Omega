@@ -132,7 +132,7 @@ pub(super) fn payload_contract_at_cut(
                 };
                 match writes {
                     Some(writes) => {
-                        let restorations = machine.private_storage.call_restorations.get(&current);
+                        let restorations = machine.private_storage.call_restorations_at(current);
                         let pre_call_contracts = restorations.map(|rows| {
                             let mut saved: Vec<(PlaceId, PayloadMembershipContract)> = Vec::new();
                             for row in rows {

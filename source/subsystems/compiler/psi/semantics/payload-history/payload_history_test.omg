@@ -133,3 +133,37 @@ machine replay_cut_dispatch_and_retire_test()
     let after0: |cut|::CutReplayResult = |cut|::replay_payload_to_cut(@steps[..], 0u64, |cut|::CUT_NORMAL_COMPLETION, 7u64, 3u64, 16u64);
     assert_true(after0.error == |cut|::REPLAY_OK && after0.qual_mask == 3u64 && after0.req_mask == 10u64);
 }
+
+machine test_call_restorations_flat_table()
+    satisfies PsiSemanticsPayloadHistoryTests::run
+    crashes? Trap
+{
+    let p10: |cut|::CallRestorationPosition = |cut|::CallRestorationPosition { block_id: 1u64, op_index: 0u32 };
+    let p20: |cut|::CallRestorationPosition = |cut|::CallRestorationPosition { block_id: 2u64, op_index: 0u32 };
+    let p15: |cut|::CallRestorationPosition = |cut|::CallRestorationPosition { block_id: 1u64, op_index: 5u32 };
+    let p99: |cut|::CallRestorationPosition = |cut|::CallRestorationPosition { block_id: 9u64, op_index: 0u32 };
+    let empty_row: |cut|::CallRestorationRow = |cut|::CallRestorationRow { position: p99, restored_qual_mask: 0u64, row_count: 0u64 };
+    mutable rows: [|cut|::CallRestorationRow; 3] = [empty_row, empty_row, empty_row];
+    mutable count: u64 = 0u64;
+
+    // Ascending tail-push, same-tail merge, out-of-order insert, and mid merge.
+    assert_true(|cut|::call_restorations_record(@mutable rows[..], @mutable count, p10, 1u64, 1u64));
+    assert_true(|cut|::call_restorations_record(@mutable rows[..], @mutable count, p20, 2u64, 1u64));
+    assert_true(|cut|::call_restorations_record(@mutable rows[..], @mutable count, p20, 4u64, 2u64));
+    assert_true(|cut|::call_restorations_record(@mutable rows[..], @mutable count, p15, 8u64, 1u64));
+    assert_true(count == 3u64);
+    assert_true(|cut|::call_restorations_record(@mutable rows[..], @mutable count, p15, 16u64, 1u64));
+    assert_true(count == 3u64);
+
+    let h10: |cut|::CallRestorationHit = |cut|::call_restorations_at(@rows[..], count, p10);
+    let h15: |cut|::CallRestorationHit = |cut|::call_restorations_at(@rows[..], count, p15);
+    let h20: |cut|::CallRestorationHit = |cut|::call_restorations_at(@rows[..], count, p20);
+    assert_true(h10.found && h10.restored_qual_mask == 1u64 && h10.row_count == 1u64);
+    assert_true(h15.found && h15.restored_qual_mask == 24u64 && h15.row_count == 2u64);
+    assert_true(h20.found && h20.restored_qual_mask == 6u64 && h20.row_count == 3u64);
+
+    // Negative twins: absent position misses and full-table insert fails closed.
+    assert_true(!|cut|::call_restorations_at(@rows[..], count, p99).found);
+    assert_true(!|cut|::call_restorations_record(@mutable rows[..], @mutable count, p99, 32u64, 1u64));
+    assert_true(count == 3u64);
+}
