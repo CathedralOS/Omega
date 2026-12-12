@@ -22,6 +22,9 @@ pub fn explicit_build_requirements(
     build: &[ProviderSelection],
     target: Option<&str>,
 ) -> Vec<BoundaryMachineId> {
+    if declared.is_empty() || build.is_empty() {
+        return Vec::new();
+    }
     let mut selections = build
         .iter()
         .filter(|selection| {
@@ -31,8 +34,15 @@ pub fn explicit_build_requirements(
         })
         .flat_map(|selection| selection_declarations(&selection.subject))
         .collect::<Vec<_>>();
-    selections.sort_unstable();
-    selections.dedup();
+    if selections.is_empty() {
+        return Vec::new();
+    }
+    if selections.len() > 1 {
+        if !selections.is_sorted() {
+            selections.sort_unstable();
+        }
+        selections.dedup();
+    }
     let mut requirements = declared
         .iter()
         .filter(|requirement| {
@@ -42,8 +52,12 @@ pub fn explicit_build_requirements(
         })
         .map(|requirement| requirement.boundary)
         .collect::<Vec<_>>();
-    requirements.sort_unstable();
-    requirements.dedup();
+    if requirements.len() > 1 {
+        if !requirements.is_sorted() {
+            requirements.sort_unstable();
+        }
+        requirements.dedup();
+    }
     requirements
 }
 
