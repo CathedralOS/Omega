@@ -29,19 +29,21 @@ pub fn final_image_symbol_digest(image: &FinalImage) -> FinalImageSymbolDigest {
         digest_handle(&mut digest, handle);
         digest.u64(symbol.name.len() as u64);
         digest.raw(symbol.name.as_bytes());
-        digest.byte(match symbol.section {
+        let mut meta = [0u8; 18];
+        meta[0] = match symbol.section {
             FinalImageSection::Text => 1,
             FinalImageSection::Data => 2,
             FinalImageSection::Bss => 3,
             FinalImageSection::None => 0,
-        });
-        digest.u64(symbol.offset as u64);
-        digest.u64(symbol.size as u64);
-        digest.byte(match symbol.kind {
+        };
+        meta[1..9].copy_from_slice(&(symbol.offset as u64).to_le_bytes());
+        meta[9..17].copy_from_slice(&(symbol.size as u64).to_le_bytes());
+        meta[17] = match symbol.kind {
             SymbolKind::Function => 1,
             SymbolKind::Import => 2,
             SymbolKind::Object => 3,
-        });
+        };
+        digest.raw(&meta);
     }
     FinalImageSymbolDigest::from_digest(digest.finish())
 }
@@ -50,9 +52,11 @@ fn digest_handle(
     digest: &mut crate::digest_encoder::DomainDigestEncoder,
     handle: FinalImageSymbolHandle,
 ) {
-    digest.byte(u8::from(handle.is_valid()));
-    digest.u64(u64::from(handle.arena_index()));
-    digest.u64(u64::from(handle.generation()));
+    let mut bytes = [0u8; 17];
+    bytes[0] = u8::from(handle.is_valid());
+    bytes[1..9].copy_from_slice(&u64::from(handle.arena_index()).to_le_bytes());
+    bytes[9..17].copy_from_slice(&u64::from(handle.generation()).to_le_bytes());
+    digest.raw(&bytes);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -87,8 +87,33 @@ impl PlacedRegion for PlacedDataRegion {
 
 impl PlacedDataRegionInventory {
     pub fn empty() -> Self {
-        place_data_extent(&[], Vec::new(), 0, "initialized-data")
-            .expect("an empty initialized-data extent places")
+        static EMPTY_DIGESTS: std::sync::OnceLock<(
+            FinalInitializedDataDigest,
+            u64,
+            PlacedDataRegionInventoryDigest,
+            u64,
+        )> = std::sync::OnceLock::new();
+        let &(data_digest, data_report_fingerprint, inventory_digest, inventory_report_fingerprint) =
+            EMPTY_DIGESTS.get_or_init(|| {
+                let empty = place_data_extent(&[], Vec::new(), 0, "initialized-data")
+                    .expect("an empty initialized-data extent places");
+                (
+                    empty.data_digest,
+                    empty.data_report_fingerprint,
+                    empty.inventory_digest,
+                    empty.inventory_report_fingerprint,
+                )
+            });
+        Self {
+            data_address: 0,
+            data_byte_count: 0,
+            data_digest,
+            data_report_fingerprint,
+            inventory_digest,
+            inventory_report_fingerprint,
+            regions: Vec::new(),
+            unclassified_gaps: Vec::new(),
+        }
     }
 }
 
