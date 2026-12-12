@@ -1149,6 +1149,12 @@ pub(super) fn collect_scalar_value_ids(
     term: &semantic_vocabulary::ScalarTerm,
     out: &mut Vec<(semantic_vocabulary::ValueId, ScalarType)>,
 ) {
+    if let semantic_vocabulary::ScalarTerm::Value { id, scalar_type } = *term {
+        if !out.iter().any(|(existing, _)| *existing == id) {
+            out.push((id, scalar_type));
+        }
+        return;
+    }
     let mut pending = vec![term];
     while let Some(current) = pending.pop() {
         if let semantic_vocabulary::ScalarTerm::Value { id, scalar_type } = *current {
@@ -1165,6 +1171,15 @@ pub(super) fn remap_scalar_value_ids(
     term: &mut semantic_vocabulary::ScalarTerm,
     remap: &[(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId)],
 ) {
+    if remap.is_empty() {
+        return;
+    }
+    if let semantic_vocabulary::ScalarTerm::Value { id, .. } = term {
+        if let Some((_, replacement)) = remap.iter().find(|(original, _)| original == id) {
+            *id = *replacement;
+        }
+        return;
+    }
     let mut pending = vec![term];
     while let Some(current) = pending.pop() {
         if let semantic_vocabulary::ScalarTerm::Value { id, .. } = current {
