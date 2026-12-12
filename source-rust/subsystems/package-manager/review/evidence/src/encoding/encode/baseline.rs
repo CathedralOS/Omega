@@ -383,7 +383,9 @@ pub(super) fn request(
         encoder.u64_field("timeout_ms", program.timeout_ms)?;
     }
     if let Some(peer) = request.operation.datagram_peer() {
-        encoder.string_field("peer", &peer.address().to_string())?;
+        let mut peer_buffer = SocketAddressBuffer::new();
+        let peer_address = peer_buffer.format(peer.address())?;
+        encoder.string_field("peer", peer_address)?;
         encoder.u32_field("max_datagram_bytes", u32::from(peer.max_datagram_bytes()))?;
         if schema >= crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY {
             encoder.field("physical_authority", |encoder| {
@@ -499,4 +501,45 @@ pub(in crate::encoding::encode::baseline) fn profile(
     encoder.option(profile.as_ref(), |encoder, profile| {
         encoder.string(profile.identity().as_str())
     })
+}
+
+struct SocketAddressBuffer {
+    bytes: [u8; 64],
+    len: usize,
+}
+
+impl SocketAddressBuffer {
+    const fn new() -> Self {
+        Self {
+            bytes: [0; 64],
+            len: 0,
+        }
+    }
+
+    fn format(
+        &mut self,
+        address: std::net::SocketAddr,
+    ) -> Result<&str, PackageReviewEncodingError> {
+        use std::fmt::Write as _;
+        self.len = 0;
+        write!(self, "{address}").map_err(|_| {
+            PackageReviewEncodingError::new("datagram peer address exceeds stack buffer")
+        })?;
+        std::str::from_utf8(&self.bytes[..self.len]).map_err(|_| {
+            PackageReviewEncodingError::new("datagram peer address is not valid UTF-8")
+        })
+    }
+}
+
+impl std::fmt::Write for SocketAddressBuffer {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let bytes = text.as_bytes();
+        let end = self.len.checked_add(bytes.len()).ok_or(std::fmt::Error)?;
+        if end > self.bytes.len() {
+            return Err(std::fmt::Error);
+        }
+        self.bytes[self.len..end].copy_from_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
 }
