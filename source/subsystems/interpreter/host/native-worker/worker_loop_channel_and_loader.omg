@@ -1,0 +1,350 @@
+// Isolated native provider worker loop dispatch, IPC control channel admission,
+// and native frame value-layout & loader validation policies.
+// Mirrors `source-rust/subsystems/interpreter/host/native-worker/`:
+// - `native_worker.rs`
+// - `src/ipc/channel.rs`
+// - `src/runtime/native_code.rs`
+
+use ipc_wire.omg as wire;
+
+public const MAX_SPONSOR_TIMEOUT_MS: u64 = 3600000u64;
+public const PARAMETER_GEOMETRY_MIN_BYTES: u64 = 17u64;
+public const INLINE_ARGUMENT_POINTER_SLOTS: u64 = 8u64;
+
+public const REQUEST_UNKNOWN: u8 = 0u8;
+public const REQUEST_INSTALL: u8 = 1u8;
+public const REQUEST_ATTACH: u8 = 2u8;
+public const REQUEST_CALL: u8 = 3u8;
+public const REQUEST_RETIRE: u8 = 4u8;
+public const REQUEST_POINTER_LINK_READ: u8 = 5u8;
+public const REQUEST_POINTER_LINK_WRITE: u8 = 6u8;
+public const REQUEST_RETURNED_POINTER_MATCHES: u8 = 7u8;
+public const REQUEST_READ_PROVIDER_REFERENCE: u8 = 8u8;
+public const REQUEST_RELEASE_PROVIDER_REFERENCE: u8 = 9u8;
+
+public const OBJECT_FORMAT_ELF: u8 = 0u8;
+public const OBJECT_FORMAT_MACHO: u8 = 1u8;
+public const OBJECT_FORMAT_COFF: u8 = 2u8;
+public const OBJECT_FORMAT_WASM_MODULE: u8 = 3u8;
+public const OBJECT_FORMAT_WASM_COMPONENT: u8 = 4u8;
+
+public const CARRIER_VALUE: u8 = 0u8;
+public const CARRIER_FIXED_LOAN: u8 = 1u8;
+public const CARRIER_BYTE_VIEW: u8 = 2u8;
+
+public const REFERENT_NONE: u8 = 0u8;
+public const REFERENT_FIXED: u8 = 1u8;
+public const REFERENT_BYTE_VIEW: u8 = 2u8;
+
+public const INSTALL_OK: u8 = 0u8;
+public const INSTALL_ERR_STALE_ORDINAL: u8 = 1u8;
+public const INSTALL_ERR_DIGEST_MISMATCH: u8 = 2u8;
+public const INSTALL_ERR_TRUNCATED_TELESCOPE: u8 = 3u8;
+public const INSTALL_ERR_INVALID_RESULT_MARKER: u8 = 4u8;
+public const INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT: u8 = 5u8;
+
+public const ATTACH_OK: u8 = 0u8;
+public const ATTACH_ERR_STALE_ORDINAL: u8 = 1u8;
+public const ATTACH_ERR_EXTENT_OUT_OF_BUDGET: u8 = 2u8;
+
+public const PROVIDER_READ_OK: u8 = 0u8;
+public const PROVIDER_READ_ERR_NOT_LIVE_OR_WRONG_ADAPTER: u8 = 1u8;
+public const PROVIDER_READ_ERR_INVALID_RANGE: u8 = 2u8;
+
+public const MINIMUM_PRIVATE_FD: i32 = 3i32;
+public const WINDOWS_PIPE_BUFFER_BYTES: u32 = 65536u32;
+public const WINDOWS_PIPE_MAX_TIMEOUT_MS: u64 = 4294967294u64;
+
+public const CHANNEL_FD_OK: u8 = 0u8;
+public const CHANNEL_FD_ERR_NOT_PRIVATE: u8 = 1u8;
+public const CHANNEL_FD_ERR_NOT_STREAM: u8 = 2u8;
+
+public const OVERLAPPED_COMPLETED: u8 = 0u8;
+public const OVERLAPPED_EOF_BROKEN_PIPE: u8 = 1u8;
+public const OVERLAPPED_TIMED_OUT_CANCELLED: u8 = 2u8;
+public const OVERLAPPED_IO_ERROR: u8 = 3u8;
+
+public const LAYOUT_OK: u8 = 0u8;
+public const LAYOUT_ERR_BAD_ALIGNMENT: u8 = 1u8;
+public const LAYOUT_ERR_SIZE_OVERFLOW: u8 = 2u8;
+
+const I64_MAX_U64: u64 = 9223372036854775807u64;
+
+public data NativeValueLayoutResult [copy] {
+    status: u8;
+    allocated_size: u64;
+    logical_extent: u64;
+}
+
+// --- Worker Loop Handshake, Dispatch, and Request Validation (`native_worker.rs`) ---
+
+public machine validate_sponsor_timeout_ms(
+    timeout_millis: u64
+) -> bool {
+    timeout_millis > 0u64 && timeout_millis <= MAX_SPONSOR_TIMEOUT_MS
+}
+
+public machine classify_worker_request_tag(
+    tag: u8
+) -> u8 {
+    match tag {
+        1u8 -> REQUEST_INSTALL,
+        2u8 -> REQUEST_ATTACH,
+        3u8 -> REQUEST_CALL,
+        4u8 -> REQUEST_RETIRE,
+        5u8 -> REQUEST_POINTER_LINK_READ,
+        6u8 -> REQUEST_POINTER_LINK_WRITE,
+        7u8 -> REQUEST_RETURNED_POINTER_MATCHES,
+        8u8 -> REQUEST_READ_PROVIDER_REFERENCE,
+        9u8 -> REQUEST_RELEASE_PROVIDER_REFERENCE,
+        _ -> REQUEST_UNKNOWN
+    }
+}
+
+public machine dynamic_library_extension_for_format(
+    object_format: u8
+) -> @[u8] {
+    match object_format {
+        0u8 -> "so",
+        1u8 -> "dylib",
+        2u8 -> "dll",
+        _ -> "wasm"
+    }
+}
+
+public machine validate_install_request(
+    adapter_ordinal: u64,
+    installed_adapter_count: u64,
+    digest_matches: bool,
+    parameter_count: u64,
+    remaining_packet_bytes: u64,
+    result_marker: u8,
+    result_referent_kind: u8,
+    result_referent_extent: u64
+) -> u8 {
+    match adapter_ordinal != installed_adapter_count {
+        true -> INSTALL_ERR_STALE_ORDINAL,
+        false ->
+            match !digest_matches {
+                true -> INSTALL_ERR_DIGEST_MISMATCH,
+                false ->
+                    match parameter_count > remaining_packet_bytes / PARAMETER_GEOMETRY_MIN_BYTES {
+                        true -> INSTALL_ERR_TRUNCATED_TELESCOPE,
+                        false ->
+                            match result_marker != 0u8 && result_marker != 1u8 {
+                                true -> INSTALL_ERR_INVALID_RESULT_MARKER,
+                                false ->
+                                    match result_marker == 1u8 && (result_referent_kind == REFERENT_BYTE_VIEW || (result_referent_kind == REFERENT_FIXED
+                                            && result_referent_extent == 0u64)) {
+                                        true -> INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT,
+                                        false -> INSTALL_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_attach_request(
+    home_id: u64,
+    attached_home_count: u64,
+    home_extent: u64
+) -> u8 {
+    match attached_home_count == 18446744073709551615u64 || home_id != attached_home_count + 1u64 {
+        true -> ATTACH_ERR_STALE_ORDINAL,
+        false ->
+            match home_extent == 0u64 || home_extent > |wire|::MAXIMUM_PACKET_BYTES {
+                true -> ATTACH_ERR_EXTENT_OUT_OF_BUDGET,
+                false -> ATTACH_OK
+            }
+    }
+}
+
+public machine validate_call_parameter_carrier(
+    carrier_tag: u8,
+    expected_referent_kind: u8
+) -> bool {
+    match carrier_tag {
+        0u8 -> expected_referent_kind == REFERENT_NONE,
+        1u8 -> expected_referent_kind == REFERENT_FIXED,
+        2u8 -> expected_referent_kind == REFERENT_BYTE_VIEW,
+        _ -> false
+    }
+}
+
+public machine validate_provider_reference_address(
+    address: u64,
+    extent: u64,
+    alignment: u64
+) -> bool {
+    match address == 0u64 || alignment == 0u64 {
+        true -> false,
+        false -> (address % alignment == 0u64) && extent <= 18446744073709551615u64 - address
+    }
+}
+
+public machine validate_provider_reference_read(
+    slot_live: bool,
+    slot_adapter_id: u64,
+    requested_adapter_id: u64,
+    byte_offset: u64,
+    byte_length: u64,
+    referent_extent: u64
+) -> u8 {
+    match !slot_live || slot_adapter_id != requested_adapter_id {
+        true -> PROVIDER_READ_ERR_NOT_LIVE_OR_WRONG_ADAPTER,
+        false ->
+            match byte_length == 0u64 || byte_length > |wire|::MAXIMUM_PACKET_BYTES || byte_offset > referent_extent || byte_length > referent_extent - byte_offset {
+                true -> PROVIDER_READ_ERR_INVALID_RANGE,
+                false -> PROVIDER_READ_OK
+            }
+    }
+}
+
+public machine validate_provider_reference_release(
+    slot_live: bool,
+    slot_adapter_id: u64,
+    requested_adapter_id: u64
+) -> bool {
+    slot_live && slot_adapter_id == requested_adapter_id
+}
+
+// --- IPC Control Channel Admission (`ipc/channel.rs`) ---
+
+public machine validate_unix_private_descriptor(
+    raw_fd: i32,
+    socket_is_stream: bool
+) -> u8 {
+    match raw_fd < MINIMUM_PRIVATE_FD {
+        true -> CHANNEL_FD_ERR_NOT_PRIVATE,
+        false ->
+            match !socket_is_stream {
+                true -> CHANNEL_FD_ERR_NOT_STREAM,
+                false -> CHANNEL_FD_OK
+            }
+    }
+}
+
+public machine clamp_windows_pipe_timeout_millis(
+    timeout_millis: u64
+) -> u32 {
+    match timeout_millis == 0u64 {
+        true -> 1u32,
+        false ->
+            match timeout_millis > WINDOWS_PIPE_MAX_TIMEOUT_MS {
+                true -> 4294967294u32,
+                false -> timeout_millis as u32
+            }
+    }
+}
+
+public machine authenticate_windows_pipe_peer(
+    actual_process_id: u32,
+    expected_process_id: u32
+) -> bool {
+    actual_process_id == expected_process_id
+}
+
+public machine classify_overlapped_completion(
+    started_synchronously: bool,
+    error_is_io_pending: bool,
+    wait_signaled: bool,
+    wait_timed_out: bool,
+    result_is_broken_pipe: bool,
+    result_succeeded: bool
+) -> u8 {
+    match !started_synchronously && !error_is_io_pending {
+        true ->
+            match result_is_broken_pipe {
+                true -> OVERLAPPED_EOF_BROKEN_PIPE,
+                false -> OVERLAPPED_IO_ERROR
+            },
+        false ->
+            match !started_synchronously && !wait_signaled {
+                true ->
+                    match wait_timed_out {
+                        true -> OVERLAPPED_TIMED_OUT_CANCELLED,
+                        false -> OVERLAPPED_IO_ERROR
+                    },
+                false ->
+                    match result_succeeded {
+                        true -> OVERLAPPED_COMPLETED,
+                        false ->
+                            match result_is_broken_pipe {
+                                true -> OVERLAPPED_EOF_BROKEN_PIPE,
+                                false -> OVERLAPPED_IO_ERROR
+                            }
+                    }
+            }
+    }
+}
+
+// --- Native Code Value Layout & CString Validation (`runtime/native_code.rs`) ---
+
+machine is_power_of_two_u64(
+    value: u64
+) -> bool {
+    value > 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+public machine validate_native_value_layout(
+    logical_extent: u64,
+    alignment: u64
+) -> NativeValueLayoutResult {
+    let allocated_size: u64 = match logical_extent == 0u64 {
+        true -> 1u64,
+        false -> logical_extent
+    };
+    match alignment == 0u64 || alignment > 4611686018427387904u64 || !is_power_of_two_u64(alignment) {
+        true -> NativeValueLayoutResult {
+                status: LAYOUT_ERR_BAD_ALIGNMENT,
+                allocated_size: 0u64,
+                logical_extent: 0u64
+            },
+        false -> {
+            let max_rounded_size: u64 = I64_MAX_U64 - (alignment - 1u64);
+            match allocated_size > max_rounded_size {
+                true -> NativeValueLayoutResult {
+                        status: LAYOUT_ERR_SIZE_OVERFLOW,
+                        allocated_size: 0u64,
+                        logical_extent: 0u64
+                    },
+                false -> NativeValueLayoutResult {
+                        status: LAYOUT_OK,
+                        allocated_size: allocated_size,
+                        logical_extent: logical_extent
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_native_value_initialize(
+    provided_length: u64,
+    logical_extent: u64
+) -> bool {
+    provided_length == logical_extent
+}
+
+machine scan_no_interior_nul_loop(
+    text_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= text_bytes.length
+    terminates by text_bytes.length - byte_index
+{
+    transition {
+        byte_index >= text_bytes.length -> true,
+        _ ->
+            match text_bytes[byte_index] == 0u8 {
+                true -> false,
+                false -> scan_no_interior_nul_loop(text_bytes, byte_index + 1u64)
+            }
+    }
+}
+
+public machine validate_c_string_has_no_interior_nul(
+    text_bytes: @[u8]
+) -> bool {
+    scan_no_interior_nul_loop(text_bytes, 0u64)
+}

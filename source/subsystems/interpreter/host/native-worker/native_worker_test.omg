@@ -11,6 +11,7 @@ use windows_mapped_filesystem.omg as wmf;
 use provider_runtime.omg as pr;
 use host_filesystem.omg as hfs;
 use host_platform_adapters.omg as hpa;
+use worker_loop_channel_and_loader.omg as wlcl;
 
 public trait NativeWorkerTests {
     machine run()
@@ -869,4 +870,84 @@ public machine test_host_clock_process_and_windows_platform_adapters()
     require_true(|hpa|::validate_winsock_address_length(29i32) == |hpa|::WINSOCK_ERR_EXCEEDS_CAPACITY);
     require_true(|hpa|::validate_winsock_optval_length(4i32) == |hpa|::WINSOCK_OK);
     require_true(|hpa|::validate_winsock_optval_length(5i32) == |hpa|::WINSOCK_ERR_EXCEEDS_CAPACITY);
+}
+
+public machine test_worker_loop_channel_and_native_code_loader()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. Worker timeout & request dispatch tags.
+    require_true(!|wlcl|::validate_sponsor_timeout_ms(0u64));
+    require_true(|wlcl|::validate_sponsor_timeout_ms(1u64));
+    require_true(|wlcl|::validate_sponsor_timeout_ms(|wlcl|::MAX_SPONSOR_TIMEOUT_MS));
+    require_true(!|wlcl|::validate_sponsor_timeout_ms(|wlcl|::MAX_SPONSOR_TIMEOUT_MS + 1u64));
+
+    require_true(|wlcl|::classify_worker_request_tag(1u8) == |wlcl|::REQUEST_INSTALL);
+    require_true(|wlcl|::classify_worker_request_tag(4u8) == |wlcl|::REQUEST_RETIRE);
+    require_true(|wlcl|::classify_worker_request_tag(9u8) == |wlcl|::REQUEST_RELEASE_PROVIDER_REFERENCE);
+    require_true(|wlcl|::classify_worker_request_tag(99u8) == |wlcl|::REQUEST_UNKNOWN);
+
+    require_true(slice_eq(|wlcl|::dynamic_library_extension_for_format(|wlcl|::OBJECT_FORMAT_ELF), "so", 0u64));
+    require_true(slice_eq(|wlcl|::dynamic_library_extension_for_format(|wlcl|::OBJECT_FORMAT_MACHO), "dylib", 0u64));
+    require_true(slice_eq(|wlcl|::dynamic_library_extension_for_format(|wlcl|::OBJECT_FORMAT_COFF), "dll", 0u64));
+    require_true(slice_eq(|wlcl|::dynamic_library_extension_for_format(|wlcl|::OBJECT_FORMAT_WASM_MODULE), "wasm", 0u64));
+
+    // 2. Install, attach, call carriers, and provider-reference validation.
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 2u64, 34u64, 1u8, |wlcl|::REFERENT_FIXED, 16u64) == |wlcl|::INSTALL_OK);
+    require_true(|wlcl|::validate_install_request(1u64, 0u64, true, 0u64, 0u64, 0u8, |wlcl|::REFERENT_NONE, 0u64) == |wlcl|::INSTALL_ERR_STALE_ORDINAL);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, false, 0u64, 0u64, 0u8, |wlcl|::REFERENT_NONE, 0u64) == |wlcl|::INSTALL_ERR_DIGEST_MISMATCH);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 2u64, 33u64, 0u8, |wlcl|::REFERENT_NONE, 0u64) == |wlcl|::INSTALL_ERR_TRUNCATED_TELESCOPE);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 2u8, |wlcl|::REFERENT_NONE, 0u64) == |wlcl|::INSTALL_ERR_INVALID_RESULT_MARKER);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 1u8, |wlcl|::REFERENT_BYTE_VIEW, 8u64) == |wlcl|::INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 1u8, |wlcl|::REFERENT_FIXED, 0u64) == |wlcl|::INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT);
+
+    require_true(|wlcl|::validate_attach_request(1u64, 0u64, 4096u64) == |wlcl|::ATTACH_OK);
+    require_true(|wlcl|::validate_attach_request(2u64, 0u64, 4096u64) == |wlcl|::ATTACH_ERR_STALE_ORDINAL);
+    require_true(|wlcl|::validate_attach_request(1u64, 0u64, 0u64) == |wlcl|::ATTACH_ERR_EXTENT_OUT_OF_BUDGET);
+
+    require_true(|wlcl|::validate_call_parameter_carrier(|wlcl|::CARRIER_VALUE, |wlcl|::REFERENT_NONE));
+    require_true(|wlcl|::validate_call_parameter_carrier(|wlcl|::CARRIER_FIXED_LOAN, |wlcl|::REFERENT_FIXED));
+    require_true(|wlcl|::validate_call_parameter_carrier(|wlcl|::CARRIER_BYTE_VIEW, |wlcl|::REFERENT_BYTE_VIEW));
+    require_true(!|wlcl|::validate_call_parameter_carrier(|wlcl|::CARRIER_VALUE, |wlcl|::REFERENT_FIXED));
+
+    require_true(|wlcl|::validate_provider_reference_address(64u64, 16u64, 8u64));
+    require_true(!|wlcl|::validate_provider_reference_address(0u64, 8u64, 8u64));
+    require_true(!|wlcl|::validate_provider_reference_address(12u64, 8u64, 8u64));
+    require_true(!|wlcl|::validate_provider_reference_address(18446744073709551612u64, 8u64, 1u64));
+
+    require_true(|wlcl|::validate_provider_reference_read(true, 1u64, 1u64, 4u64, 12u64, 16u64) == |wlcl|::PROVIDER_READ_OK);
+    require_true(|wlcl|::validate_provider_reference_read(false, 1u64, 1u64, 0u64, 4u64, 16u64) == |wlcl|::PROVIDER_READ_ERR_NOT_LIVE_OR_WRONG_ADAPTER);
+    require_true(|wlcl|::validate_provider_reference_read(true, 1u64, 2u64, 0u64, 4u64, 16u64) == |wlcl|::PROVIDER_READ_ERR_NOT_LIVE_OR_WRONG_ADAPTER);
+    require_true(|wlcl|::validate_provider_reference_read(true, 1u64, 1u64, 12u64, 5u64, 16u64) == |wlcl|::PROVIDER_READ_ERR_INVALID_RANGE);
+    require_true(|wlcl|::validate_provider_reference_release(true, 1u64, 1u64));
+    require_true(!|wlcl|::validate_provider_reference_release(true, 1u64, 2u64));
+
+    // 3. IPC control channel descriptor, pipe timeout, peer PID, and overlapped I/O states.
+    require_true(|wlcl|::validate_unix_private_descriptor(2i32, true) == |wlcl|::CHANNEL_FD_ERR_NOT_PRIVATE);
+    require_true(|wlcl|::validate_unix_private_descriptor(3i32, false) == |wlcl|::CHANNEL_FD_ERR_NOT_STREAM);
+    require_true(|wlcl|::validate_unix_private_descriptor(5i32, true) == |wlcl|::CHANNEL_FD_OK);
+
+    require_true(|wlcl|::clamp_windows_pipe_timeout_millis(0u64) == 1u32);
+    require_true(|wlcl|::clamp_windows_pipe_timeout_millis(250u64) == 250u32);
+    require_true(|wlcl|::clamp_windows_pipe_timeout_millis(9000000000u64) == 4294967294u32);
+    require_true(|wlcl|::authenticate_windows_pipe_peer(4242u32, 4242u32));
+    require_true(!|wlcl|::authenticate_windows_pipe_peer(4242u32, 4243u32));
+
+    require_true(|wlcl|::classify_overlapped_completion(true, false, false, false, false, true) == |wlcl|::OVERLAPPED_COMPLETED);
+    require_true(|wlcl|::classify_overlapped_completion(false, true, true, false, false, true) == |wlcl|::OVERLAPPED_COMPLETED);
+    require_true(|wlcl|::classify_overlapped_completion(false, true, false, true, false, false) == |wlcl|::OVERLAPPED_TIMED_OUT_CANCELLED);
+    require_true(|wlcl|::classify_overlapped_completion(false, false, false, false, true, false) == |wlcl|::OVERLAPPED_EOF_BROKEN_PIPE);
+
+    // 4. NativeValue layout & CString interior NUL checks.
+    let zero_layout: |wlcl|::NativeValueLayoutResult = |wlcl|::validate_native_value_layout(0u64, 8u64);
+    require_true(zero_layout.status == |wlcl|::LAYOUT_OK && zero_layout.allocated_size == 1u64 && zero_layout.logical_extent == 0u64);
+    require_true(|wlcl|::validate_native_value_layout(16u64, 0u64).status == |wlcl|::LAYOUT_ERR_BAD_ALIGNMENT);
+    require_true(|wlcl|::validate_native_value_layout(16u64, 3u64).status == |wlcl|::LAYOUT_ERR_BAD_ALIGNMENT);
+    require_true(|wlcl|::validate_native_value_initialize(16u64, 16u64));
+    require_true(!|wlcl|::validate_native_value_initialize(12u64, 16u64));
+
+    let clean_export: [u8; 5] = [101u8, 110u8, 116u8, 114u8, 121u8];
+    let dirty_export: [u8; 4] = [101u8, 0u8, 116u8, 114u8];
+    require_true(|wlcl|::validate_c_string_has_no_interior_nul(@clean_export[..]));
+    require_true(!|wlcl|::validate_c_string_has_no_interior_nul(@dirty_export[..]));
 }
