@@ -73,13 +73,6 @@ impl NormalizedComponentLocator {
     pub const fn identity_digest(&self) -> &[u8; 32] {
         &self.identity_digest
     }
-    pub fn non_authoritative_compatibility_fingerprint(&self) -> u64 {
-        u64::from_le_bytes(
-            self.identity_digest[..8]
-                .try_into()
-                .expect("fixed digest width"),
-        )
-    }
 
     pub fn image_filename(&self) -> String {
         let extension = match self.target.native_target().object_format {
@@ -181,16 +174,6 @@ impl NormalizedImportLocator {
             Self::Component(locator) => ImportLocatorIdentityDigest(*locator.identity_digest()),
         }
     }
-    pub fn non_authoritative_compatibility_fingerprint(&self) -> u64 {
-        match self {
-            Self::Foreign(locator) => locator.non_authoritative_compatibility_fingerprint(),
-            Self::Component(locator) => u64::from_le_bytes(
-                locator.identity_digest()[..8]
-                    .try_into()
-                    .expect("fixed digest width"),
-            ),
-        }
-    }
 }
 
 pub fn component_export_slot(
@@ -206,16 +189,32 @@ pub fn component_export_slot(
     digest.finish()
 }
 
+impl std::fmt::LowerHex for ImportLocatorIdentityDigest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let bytes = hexadecimal_bytes(&self.0);
+        formatter.write_str(std::str::from_utf8(&bytes).expect("ASCII digest"))
+    }
+}
+
+impl std::fmt::LowerHex for crate::ForeignLocatorIdentityDigest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        ImportLocatorIdentityDigest(self.as_bytes()).fmt(formatter)
+    }
+}
+
 fn push_hexadecimal(output: &mut String, bytes: &[u8; 32]) {
+    let encoded = hexadecimal_bytes(bytes);
+    output.push_str(std::str::from_utf8(&encoded).expect("ASCII digest"));
+}
+
+fn hexadecimal_bytes(bytes: &[u8; 32]) -> [u8; 64] {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hexadecimal_bytes = [0u8; 64];
     for (digest_byte_index, &byte) in bytes.iter().enumerate() {
         hexadecimal_bytes[digest_byte_index * 2] = HEX[(byte >> 4) as usize];
         hexadecimal_bytes[digest_byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
     }
-    output.push_str(
-        std::str::from_utf8(&hexadecimal_bytes).expect("ASCII hex digits are valid UTF-8"),
-    );
+    hexadecimal_bytes
 }
 
 #[cfg(test)]

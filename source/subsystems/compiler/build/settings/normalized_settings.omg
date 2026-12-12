@@ -61,8 +61,7 @@ machine empty_elf_plan(
         error: |el|::ELF_LOADER_ERR_UNSUPPORTED_TARGET,
         nul_offset: 0u64,
         target: 0u8,
-        path_len: 0u64,
-        non_authoritative_compatibility_fingerprint: 0u64
+        path_len: 0u64
     }
 }
 

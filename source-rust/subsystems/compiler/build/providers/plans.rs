@@ -591,8 +591,8 @@ impl ProviderPlan {
                         let locator = evaluated.locator();
                         let _ = write!(
                             Fnv1aWriter(&mut hash),
-                            "EvaluatedImport:{:016x}/",
-                            locator.non_authoritative_compatibility_fingerprint(),
+                            "EvaluatedImport:{:x}/",
+                            locator.identity_digest(),
                         );
                         write_hex_bytes(&mut hash, &evaluated.receipt().identity_digest());
                     }

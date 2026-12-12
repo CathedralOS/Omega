@@ -65,36 +65,19 @@ pub fn private_function_symbol_name(identity: MachineFunctionIdentity) -> Option
 }
 
 pub fn normalized_foreign_import_symbol_name(locator: &NormalizedForeignLocator) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    const PREFIX: &[u8; 23] = b"__omega_foreign_import_";
-    let mut symbol_name_bytes = [0u8; 39];
-    symbol_name_bytes[..23].copy_from_slice(PREFIX);
-    let fingerprint = locator.non_authoritative_compatibility_fingerprint();
-    for fingerprint_byte_index in 0..8 {
-        let byte = (fingerprint >> ((7 - fingerprint_byte_index) * 8)) as u8;
-        symbol_name_bytes[23 + fingerprint_byte_index * 2] = HEX[(byte >> 4) as usize];
-        symbol_name_bytes[23 + fingerprint_byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
-    }
-    String::from_utf8(symbol_name_bytes.to_vec()).expect("ASCII hex symbol name")
+    normalized_import_symbol_name(target::NormalizedImportLocatorRef::Foreign(locator))
 }
 
 pub fn normalized_import_symbol_name(locator: target::NormalizedImportLocatorRef<'_>) -> String {
-    match locator {
-        target::NormalizedImportLocatorRef::Foreign(locator) => {
-            normalized_foreign_import_symbol_name(locator)
-        }
-        target::NormalizedImportLocatorRef::Component(locator) => {
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            const PREFIX: &[u8; 25] = b"__omega_component_import_";
-            let mut symbol_name_bytes = [0u8; 89];
-            symbol_name_bytes[..25].copy_from_slice(PREFIX);
-            for (digest_byte_index, &byte) in locator.identity_digest().iter().enumerate() {
-                symbol_name_bytes[25 + digest_byte_index * 2] = HEX[(byte >> 4) as usize];
-                symbol_name_bytes[25 + digest_byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
-            }
-            String::from_utf8(symbol_name_bytes.to_vec()).expect("ASCII hex symbol name")
-        }
-    }
+    let prefix = match locator {
+        target::NormalizedImportLocatorRef::Foreign(_) => "__omega_foreign_import_",
+        target::NormalizedImportLocatorRef::Component(_) => "__omega_component_import_",
+    };
+    let mut name = String::with_capacity(prefix.len() + 64);
+    name.push_str(prefix);
+    use std::fmt::Write;
+    write!(name, "{:x}", locator.identity_digest()).expect("write import digest to a String");
+    name
 }
 
 pub fn object_symbol_name(object: &ObjectPlan, symbol: ObjectSymbolHandle) -> &str {
