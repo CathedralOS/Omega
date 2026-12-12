@@ -257,7 +257,7 @@ impl PreparedTargetSupply {
         if declared_by_boundary.len() > 1 && !declared_by_boundary.is_sorted() {
             declared_by_boundary.sort_unstable();
         }
-        let (applicable_checked_selections, applicable_native_bindings) = match target {
+        let (applicable_checked_selections, mut applicable_native_bindings) = match target {
             Some(target_name) => {
                 let checked = build
                     .iter()
@@ -284,6 +284,58 @@ impl PreparedTargetSupply {
                 (checked, native)
             }
             None => (Vec::new(), Vec::new()),
+        };
+        if applicable_native_bindings.len() > 1 {
+            let slot_key = |supply: &&NativeBuildSupply| {
+                (
+                    supply.selection.subject.arena_index(),
+                    supply.selection.subject.generation(),
+                )
+            };
+            if !applicable_native_bindings.is_sorted_by_key(slot_key) {
+                applicable_native_bindings.sort_by_key(slot_key);
+            }
+        }
+        let mut judged_by_pair: Vec<((u32, u32, u32, u32), usize)> = judged
+            .iter()
+            .enumerate()
+            .map(|(judged_index, row)| {
+                (
+                    (
+                        row.provider.arena_index(),
+                        row.provider.generation(),
+                        row.requirement.arena_index(),
+                        row.requirement.generation(),
+                    ),
+                    judged_index,
+                )
+            })
+            .collect();
+        if judged_by_pair.len() > 1 && !judged_by_pair.is_sorted_by_key(|(pair_key, _)| *pair_key) {
+            judged_by_pair.sort_by_key(|(pair_key, _)| *pair_key);
+        }
+        let find_judged_machine = |provider_symbol: symbols::SymbolHandle,
+                                   requirement_symbol: symbols::SymbolHandle,
+                                   boundary: BoundaryMachineId,
+                                   application_identity: Option<&str>|
+         -> Option<MachineId> {
+            let lookup_key = (
+                provider_symbol.arena_index(),
+                provider_symbol.generation(),
+                requirement_symbol.arena_index(),
+                requirement_symbol.generation(),
+            );
+            let start_index =
+                judged_by_pair.partition_point(|(pair_key, _)| *pair_key < lookup_key);
+            judged_by_pair[start_index..]
+                .iter()
+                .take_while(|(pair_key, _)| *pair_key == lookup_key)
+                .find_map(|&(_, judged_index)| {
+                    let row = &judged[judged_index];
+                    application_identity
+                        .is_none_or(|identity| matches_application(boundary, row.machine, identity))
+                        .then_some(row.machine)
+                })
         };
         // Track visited boundaries so each is decided once; `resolved` holds
         // boundaries whose provider bodies the walk continues into.
@@ -339,18 +391,12 @@ impl PreparedTargetSupply {
                                             ));
                                             continue;
                                         };
-                                        let realization = judged
-                                            .iter()
-                                            .find(|row| {
-                                                row.provider == machine_symbol
-                                                    && row.requirement == requirement_symbol
-                                                    && matches_application(
-                                                        boundary,
-                                                        row.machine,
-                                                        expected.machine,
-                                                    )
-                                            })
-                                            .map(|row| row.machine);
+                                        let realization = find_judged_machine(
+                                            machine_symbol,
+                                            requirement_symbol,
+                                            boundary,
+                                            Some(expected.machine),
+                                        );
                                         if let Some(machine) = realization {
                                             resolved.push((boundary, machine));
                                         }
@@ -419,9 +465,19 @@ impl PreparedTargetSupply {
                         selection: SupplySelection::Checked(selection.clone()),
                     })
                     .collect::<Vec<_>>();
-                for &supply in applicable_native_bindings
+                let slot_key = (
+                    requirement.slot.arena_index(),
+                    requirement.slot.generation(),
+                );
+                let native_start = applicable_native_bindings.partition_point(|supply| {
+                    (
+                        supply.selection.subject.arena_index(),
+                        supply.selection.subject.generation(),
+                    ) < slot_key
+                });
+                for &supply in applicable_native_bindings[native_start..]
                     .iter()
-                    .filter(|supply| supply.selection.subject == requirement.slot)
+                    .take_while(|supply| supply.selection.subject == requirement.slot)
                 {
                     match supply
                         .selection
@@ -441,19 +497,12 @@ impl PreparedTargetSupply {
                 }
                 let realization = choose_supply(&supplies).ok().and_then(|supply| {
                     let provider = &supply.checked()?.provider_type;
-                    judged
-                        .iter()
-                        .find(|row| {
-                            row.provider == provider.symbol
-                                && row.requirement == requirement.requirement
-                                && provider
-                                    .application_identity
-                                    .as_ref()
-                                    .is_none_or(|identity| {
-                                        matches_application(boundary, row.machine, identity)
-                                    })
-                        })
-                        .map(|row| row.machine)
+                    find_judged_machine(
+                        provider.symbol,
+                        requirement.requirement,
+                        boundary,
+                        provider.application_identity.as_deref(),
+                    )
                 });
                 if let Some(machine) = realization {
                     resolved.push((boundary, machine));
@@ -511,40 +560,143 @@ pub enum UnchosenSupply<'a> {
     Competing(Vec<&'a ProviderSupply>),
 }
 
-/// Returns the unique supply at the highest precedence level.
+/// Returns the unique supply at the highest precedence level without heap
+/// allocation when a single winner exists.
 pub fn choose_supply(supplies: &[ProviderSupply]) -> Result<&ProviderSupply, UnchosenSupply<'_>> {
     match supplies {
         [] => return Err(UnchosenSupply::Unsupplied),
         [single] => return Ok(single),
         _ => {}
     }
-    let mut best: Option<&ProviderSupply> = None;
-    let mut competing = Vec::new();
-    for supply in supplies {
-        match best {
-            None => best = Some(supply),
-            Some(current) if supply.authority > current.authority => {
-                best = Some(supply);
-                competing.clear();
-            }
-            Some(current) if supply.authority == current.authority => {
-                if competing.is_empty() {
-                    competing.push(current);
-                }
-                competing.push(supply);
-            }
-            Some(_) => {}
+    let mut best_supply = &supplies[0];
+    let mut best_count = 1usize;
+    for supply in &supplies[1..] {
+        if supply.authority > best_supply.authority {
+            best_supply = supply;
+            best_count = 1;
+        } else if supply.authority == best_supply.authority {
+            best_count += 1;
         }
     }
-    if !competing.is_empty() {
-        return Err(UnchosenSupply::Competing(competing));
+    if best_count == 1 {
+        return Ok(best_supply);
     }
-    best.ok_or(UnchosenSupply::Unsupplied)
+    let winning_authority = best_supply.authority;
+    let mut competing = Vec::with_capacity(best_count);
+    for supply in supplies {
+        if supply.authority == winning_authority {
+            competing.push(supply);
+        }
+    }
+    Err(UnchosenSupply::Competing(competing))
 }
 
 impl DemandedRequirement {
     /// Returns the supply that resolution chooses, if unique.
     pub fn chosen(&self) -> Option<&ProviderSupply> {
         choose_supply(&self.supplies).ok()
+    }
+}
+
+#[cfg(test)]
+mod supply_selection_tests {
+    use super::*;
+    use provider_choice_inputs::{
+        ProviderApplicationId, ProviderSelectionIdentity, ProviderSelectionSubject,
+    };
+    use symbols::SymbolHandle;
+
+    fn dummy_checked_supply(authority: SupplyAuthority, provider_index: u32) -> ProviderSupply {
+        let identity = ProviderSelectionIdentity {
+            symbol: SymbolHandle::from_parts(provider_index, 1),
+            application: ProviderApplicationId::from_parts(1, 1),
+            applied: false,
+            application_identity: None,
+            package: None,
+            canonical_path: String::new(),
+            authored_path: format!("Provider{provider_index}"),
+        };
+        let file = source_admission::SourceFile {
+            source_id: source_text::SourceId(0),
+            path: "/pkg/build.omg".into(),
+            package_root: "/pkg".into(),
+            package_identity: None,
+            dependency_scope: source_provenance::DependencyScope::Product,
+            origin: source_admission::SourceOrigin::User,
+            resolution_stratum: source_admission::SourceResolutionStratum::Base,
+            source: "machine build() {}".into(),
+        };
+        let activation = source_admission::RetainedDeclaration::from_retained_parts(
+            file,
+            source_text::Span::new(0, 7),
+            symbols::SymbolKind::Machine,
+        )
+        .expect("retained activation");
+        let origin =
+            source_declarations::declaration_selection::BuildSelectionOrigin::from_retained_parts(
+                activation.clone(),
+                activation,
+                source_text::Span::new(0, 7),
+                None,
+            )
+            .expect("selection origin");
+        ProviderSupply {
+            authority,
+            selection: SupplySelection::Checked(ProviderSelection {
+                subject: ProviderSelectionSubject::BoundaryTrait(identity.clone()),
+                provider_type: identity,
+                target: None,
+                record_constants: Vec::new(),
+                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+                origin,
+            }),
+        }
+    }
+
+    #[test]
+    fn choose_supply_prefers_unique_highest_authority_over_lower_tie() {
+        let supplies = [
+            dummy_checked_supply(SupplyAuthority::TargetDefault, 1),
+            dummy_checked_supply(SupplyAuthority::TargetDefault, 2),
+            dummy_checked_supply(SupplyAuthority::Build, 3),
+        ];
+        let chosen = choose_supply(&supplies).expect("unique Build supply wins over default tie");
+        assert_eq!(chosen.authority, SupplyAuthority::Build);
+        assert_eq!(
+            chosen.checked().expect("checked").provider_type.symbol,
+            SymbolHandle::from_parts(3, 1)
+        );
+    }
+
+    #[test]
+    fn choose_supply_reports_only_highest_authority_competitors() {
+        let supplies = [
+            dummy_checked_supply(SupplyAuthority::TargetDefault, 1),
+            dummy_checked_supply(SupplyAuthority::Build, 2),
+            dummy_checked_supply(SupplyAuthority::NativeBinding, 3),
+            dummy_checked_supply(SupplyAuthority::Build, 4),
+        ];
+        match choose_supply(&supplies) {
+            Err(UnchosenSupply::Competing(competitors)) => {
+                assert_eq!(competitors.len(), 2);
+                assert_eq!(
+                    competitors[0]
+                        .checked()
+                        .expect("checked")
+                        .provider_type
+                        .symbol,
+                    SymbolHandle::from_parts(2, 1)
+                );
+                assert_eq!(
+                    competitors[1]
+                        .checked()
+                        .expect("checked")
+                        .provider_type
+                        .symbol,
+                    SymbolHandle::from_parts(4, 1)
+                );
+            }
+            other => panic!("expected Competing Build supplies, got {other:?}"),
+        }
     }
 }

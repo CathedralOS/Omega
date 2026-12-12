@@ -310,9 +310,7 @@ pub(super) fn locate_checked_float_machine(
         .core_revision_digest()
         .ok_or("checked float machine file has no canonical core revision digest")?;
     let mut matches = source.machines().iter().filter(|machine| {
-        if !machine.body_is_present
-            || source.symbols.display_path(machine.symbol, "::") != expected.machine
-        {
+        if !machine.body_is_present {
             return false;
         }
         let Some(span) = source.symbols.symbol_provenance_source_span(machine.symbol) else {
@@ -321,11 +319,15 @@ pub(super) fn locate_checked_float_machine(
         let Some(file) = source.symbols.source_file(span) else {
             return false;
         };
-        file.origin.is_toolchain()
-            && source
+        if !file.origin.is_toolchain()
+            || !source
                 .symbols
                 .toolchain_source_identity_digest(file.source_id)
                 .is_ok_and(|digest| digest == *expected_digest)
+        {
+            return false;
+        }
+        source.symbols.display_path(machine.symbol, "::") == expected.machine
     });
     match (matches.next(), matches.next()) {
         (Some(machine), None) => Ok(machine.symbol),
