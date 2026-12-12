@@ -16,23 +16,23 @@ pub(in crate::encoding::encode) fn encode_invocation_path(
     encoder.u32_field("position", parameter)?;
     encoder.sequence_field("path", path, |encoder, step| match step {
         Step::Field(name) => {
-            encoder.tag("field", 1);
+            encoder.tag("field", 0);
             encoder.string_field("identity", name)
         }
         Step::FixedIndex(index) => {
-            encoder.tag("fixed_index", 2);
+            encoder.tag("fixed_index", 1);
             encoder.u64_field("index", *index)
         }
         Step::Case(name) => {
-            encoder.tag("case", 3);
+            encoder.tag("case", 2);
             encoder.string_field("identity", name)
         }
         Step::Referent => {
-            encoder.tag("referent", 4);
+            encoder.tag("referent", 3);
             Ok(())
         }
         Step::Element => {
-            encoder.tag("element", 5);
+            encoder.tag("element", 4);
             Ok(())
         }
     })

@@ -17,24 +17,6 @@ pub struct PackagePolicySelectedProviders {
 }
 
 impl PackagePolicySelectedProviders {
-    pub(crate) fn has_application_grants(&self) -> bool {
-        self.plans
-            .iter()
-            .flat_map(|plan| &plan.grants)
-            .any(|grant| {
-                matches!(
-                    grant,
-                    PackageReviewProviderGrantSelectorKind::ProviderApplication(_)
-                )
-            })
-    }
-
-    pub(crate) fn has_applied_providers(&self) -> bool {
-        self.plans
-            .iter()
-            .any(|plan| plan.provider_application.is_some())
-    }
-
     field_projection_accessors!(copied package: PackageKeyIdentity, target: TargetProfile);
     field_projection_accessors!(sliced plans: &[PackagePolicyProviderPlan]);
     field_projection_accessors!(sliced families: &[PackagePolicyProviderFamily]);

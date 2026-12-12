@@ -223,7 +223,7 @@ fn declaration_policy(
         consts: declarations.public_consts(package)?,
         operators: Vec::new(),
         data: declarations.public_data(package)?,
-        type_aliases: Some(declarations.public_type_aliases(package)?),
+        type_aliases: declarations.public_type_aliases(package)?,
     };
     let callables = declarations.callables(package, services, provider_bodies)?;
     let representation = representation_target(target)?;

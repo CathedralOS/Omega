@@ -319,7 +319,7 @@ pub(in crate::encoding::encode::values) fn encode_scalar_node(
             primitive_type,
             operand,
         } => {
-            encoder.tag("representation_view", 14);
+            encoder.tag("representation_view", 11);
             encoder.field_by("primitive_type", *primitive_type, encode_primitive_type)?;
             encoder.field_by("operand", &**operand, encode_scalar_expression)?;
         }
@@ -327,7 +327,7 @@ pub(in crate::encoding::encode::values) fn encode_scalar_node(
             parameter_position,
             path,
         } => {
-            encoder.tag("structural_parameter_byte_length", 15);
+            encoder.tag("structural_parameter_byte_length", 12);
             encoder.u32_field("parameter_position", *parameter_position)?;
             encoder.field("path", |encoder| encode_structural_path(encoder, path))?;
         }
@@ -339,7 +339,7 @@ pub(in crate::encoding::encode::values) fn encode_scalar_node(
             element_path,
             primitive_type,
         } => {
-            encoder.tag("structural_parameter_indexed_read", 16);
+            encoder.tag("structural_parameter_indexed_read", 13);
             encoder.u32_field("parameter_position", *parameter_position)?;
             encoder.field("path", |encoder| encode_structural_path(encoder, path))?;
             encoder.field("index", |encoder| encode_scalar_expression(encoder, index))?;
@@ -376,14 +376,14 @@ pub(crate) fn encode_primitive_type(
             encoder.u64_field("width", carrier.width())?;
         }
         PackageReviewPrimitiveType::UnboundedInteger(sign) => {
-            encoder.tag("unbounded_integer", 13);
+            encoder.tag("unbounded_integer", 5);
             encoder.boolean_field(
                 "signed",
                 sign == numerics::integer_carrier::IntegerSign::Signed,
             )?;
         }
-        PackageReviewPrimitiveType::Addr => encoder.tag("addr", 11),
-        PackageReviewPrimitiveType::Selector => encoder.tag("selector", 12),
+        PackageReviewPrimitiveType::Addr => encoder.tag("addr", 4),
+        PackageReviewPrimitiveType::Selector => encoder.tag("selector", 6),
     }
     Ok(())
 }

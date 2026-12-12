@@ -1,5 +1,4 @@
 // Bounded recovery for selected-provider bindings and table-field storage.
-// Provider-binding tag `0` carried the retired string-backed import bootstrap; recovery rejects it as `RetiredVocabulary` rather than reinterpreting two authored strings as a physical locator.
 
 use super::{Error, Reader, nominal, package};
 use crate::encoding::recovery::policy::external::{locator, producer};
@@ -22,8 +21,7 @@ pub(in crate::encoding::recovery) fn binding(
 ) -> Result<PackagePolicyProviderBinding, Error> {
     use PackagePolicyProviderBinding as Binding;
     Ok(super::super::tag!(reader => {
-        0 => return Err(Error::RetiredVocabulary),
-        1 => Binding::Syscall {
+        0 => Binding::Syscall {
             number: reader.i64()?,
             evaluated: reader.option(|reader| {
                 Ok(PackagePolicyProviderEvaluatedSyscall {
@@ -32,29 +30,34 @@ pub(in crate::encoding::recovery) fn binding(
                 })
             })?,
         },
-        2 => Binding::CompilerIntrinsic {
+        1 => Binding::CompilerIntrinsic {
             machine: reader.string()?,
         },
-        3 => Binding::VtableSlot {
+        2 => Binding::VtableSlot {
             index: reader.i64()?,
         },
-        4 => Binding::VtableField {
+        3 => Binding::VtableField {
             table: reader.string()?,
             field: reader.string()?,
             table_declaration: nominal(reader)?,
             storage: table_field_storage(reader)?,
         },
-        5 => Binding::TableFunction {
+        4 => Binding::TableFunction {
             table: reader.string()?,
             field: reader.string()?,
             table_declaration: nominal(reader)?,
             storage: table_field_storage(reader)?,
         },
-        6 => Binding::CheckedAdapter {
+        5 => Binding::CheckedAdapter {
             machine_identity: reader.string()?,
             machine_package_identity: reader.option(package)?,
         },
-        8 => Binding::FunctionField {
+        6 => Binding::Import {
+            target: reader.string()?,
+            locator: locator(reader)?,
+            producer: producer(reader)?,
+        },
+        7 => Binding::FunctionField {
             target: reader.string()?,
             selector: Box::new(semantic_vocabulary::FunctionFieldBinding {
                 table: semantic_vocabulary::ParameterDescription {
@@ -79,11 +82,6 @@ pub(in crate::encoding::recovery) fn binding(
                     source_revision: reader.bytes()?,
                 },
             }),
-            producer: producer(reader)?,
-        },
-        7 => Binding::Import {
-            target: reader.string()?,
-            locator: locator(reader)?,
             producer: producer(reader)?,
         },
     }))

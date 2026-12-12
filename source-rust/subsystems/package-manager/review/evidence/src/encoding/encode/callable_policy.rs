@@ -1,7 +1,7 @@
 // Canonical encoding for complete callable policy rows without private derivation coordinates.
 
 use super::declarations::encode_type_identity;
-use super::encoder::Encoder;
+use super::encoder::{Encoder, encode_canonical_component};
 use super::public_api::type_parameter as encode_type_parameter;
 use super::values::encode_boolean_expression;
 use super::values::expressions::encode_contract_expression;
@@ -18,9 +18,7 @@ use crate::encoding::encode::values::effects::{
 use crate::encoding::encode::values::identity::{
     encode_service, encode_supply, encode_target_context,
 };
-use crate::encoding::{
-    CALLABLE_POLICY_MAGIC, PACKAGE_CALLABLE_POLICY_VERSION, PackageReviewEncodingError,
-};
+use crate::encoding::{CALLABLE_POLICY_MAGIC, PackageReviewEncodingError};
 use crate::record::{
     PackagePolicyCallable, PackagePolicyCallableConformance, PackagePolicyCallableRole,
     PackagePolicyCallables, PackagePolicyCapabilityFlow, PackagePolicyCrash,
@@ -31,38 +29,16 @@ use crate::record::{
 };
 
 impl PackagePolicyCallables {
-    pub fn canonical_bytes(&self) -> Result<Vec<u8>, PackageReviewEncodingError> {
-        let schema = self.minimum_reach_schema();
-        if schema >= crate::encoding::BASELINE_WITH_REACH_MEMBERS {
-            let version = if schema >= crate::encoding::BASELINE_WITH_STRUCTURAL_CALLBACK_REACH {
-                PACKAGE_CALLABLE_POLICY_VERSION
-            } else {
-                crate::encoding::CALLABLE_POLICY_WITH_REACH_MEMBERS
-            };
-            return Encoder::policy_bytes(CALLABLE_POLICY_MAGIC, version, self, |encoder, rows| {
-                policy(encoder, rows, schema)
-            });
-        }
-        Encoder::versioned_policy_bytes(
-            CALLABLE_POLICY_MAGIC,
-            crate::encoding::CALLABLE_POLICY_WITH_NOMINAL_SERVICES,
-            crate::encoding::CALLABLE_POLICY_WITH_APPLIED_SERVICES,
-            self,
-            |encoder, rows| policy(encoder, rows, schema),
-        )
-    }
+    encode_canonical_component!(CALLABLE_POLICY_MAGIC, policy,);
 }
 
 pub(super) fn policy(
     encoder: &mut Encoder,
     policy: &PackagePolicyCallables,
-    schema: u16,
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.package_identity_field("package", policy.package)?;
     encoder.string_field("target", policy.target.identity().as_str())?;
-    encoder.sequence_field("callables", &policy.callables, |encoder, row| {
-        encode_callable(encoder, row, schema)
-    })
+    encoder.sequence_field("callables", &policy.callables, encode_callable)
 }
 
 pub(super) fn encode_callable_conformance(
@@ -103,13 +79,7 @@ pub(super) fn encode_callable_conformance(
 pub(in crate::encoding) fn encode_callable(
     encoder: &mut Encoder,
     callable: &PackagePolicyCallable,
-    schema: u16,
 ) -> Result<(), PackageReviewEncodingError> {
-    if schema < callable.minimum_reach_schema() {
-        return Err(PackageReviewEncodingError::new(
-            "this policy version cannot record the callable's service reach dependencies",
-        ));
-    }
     encoder.field("role", |encoder| {
         match callable.role {
             PackagePolicyCallableRole::Boundary => encoder.tag("boundary", 0),
@@ -220,9 +190,10 @@ pub(in crate::encoding) fn encode_callable(
                 },
             )
         })?;
-        let members = &callable.service_reach_dependency.members;
-        if schema >= crate::encoding::BASELINE_WITH_REACH_MEMBERS {
-            encoder.sequence_field("members", members, |encoder, member| {
+        encoder.sequence_field(
+            "members",
+            &callable.service_reach_dependency.members,
+            |encoder, member| {
                 encoder.field("parameter", |encoder| {
                     encoder.u32(member.parameter);
                     Ok(())
@@ -234,8 +205,8 @@ pub(in crate::encoding) fn encode_callable(
                 encoder.sequence_field("arguments", &member.arguments, |encoder, argument| {
                     encoder.static_argument(argument)
                 })
-            })?;
-        }
+            },
+        )?;
         Ok(())
     })?;
     encoder.field("checked_service_reach", |encoder| {
@@ -311,10 +282,16 @@ fn capability(
     encoder.field("kind", |encoder| {
         match flow.kind {
             terminal_psi::effect_contracts::CapabilityFlowKind::Uses => encoder.tag("uses", 0),
-            terminal_psi::effect_contracts::CapabilityFlowKind::Returns => encoder.tag("returns", 1),
-            terminal_psi::effect_contracts::CapabilityFlowKind::Acquires => encoder.tag("acquires", 2),
+            terminal_psi::effect_contracts::CapabilityFlowKind::Returns => {
+                encoder.tag("returns", 1)
+            }
+            terminal_psi::effect_contracts::CapabilityFlowKind::Acquires => {
+                encoder.tag("acquires", 2)
+            }
             terminal_psi::effect_contracts::CapabilityFlowKind::Stores => encoder.tag("stores", 3),
-            terminal_psi::effect_contracts::CapabilityFlowKind::Derives => encoder.tag("derives", 4),
+            terminal_psi::effect_contracts::CapabilityFlowKind::Derives => {
+                encoder.tag("derives", 4)
+            }
         }
         Ok(())
     })
@@ -421,7 +398,7 @@ pub(in crate::encoding) fn termination(
                                 })?;
                             }
                             PackageReviewProgressSubject::Parameter(position) => {
-                                encoder.tag("parameter", 2);
+                                encoder.tag("parameter", 1);
                                 encoder.field("position", |encoder| {
                                     encoder.u32(*position);
                                     Ok(())

@@ -7,22 +7,15 @@ use super::{
     reader::Reader,
     selected_providers::service_method,
 };
+use crate::encoding::TERMINAL_PERMISSION_POLICY_MAGIC;
 use crate::encoding::recovery::policy::identity::service;
-use crate::encoding::{
-    PACKAGE_TERMINAL_PERMISSION_POLICY_VERSION, TERMINAL_PERMISSION_POLICY_MAGIC,
-};
 use crate::record::{
     PackagePolicyTerminalPermission, PackagePolicyTerminalPermissions, PackagePolicyTerminalService,
 };
 use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 
 impl PackagePolicyTerminalPermissions {
-    super::recover_canonical_component!(
-        TERMINAL_PERMISSION_POLICY_MAGIC,
-        PACKAGE_TERMINAL_PERMISSION_POLICY_VERSION,
-        policy,
-        validate, also crate::encoding::TERMINAL_POLICY_WITH_NOMINAL_SERVICES, also crate::encoding::TERMINAL_POLICY_WITH_APPLIED_SERVICES,
-    );
+    super::recover_canonical_component!(TERMINAL_PERMISSION_POLICY_MAGIC, policy, validate,);
 }
 
 pub(in crate::encoding::recovery) fn policy(

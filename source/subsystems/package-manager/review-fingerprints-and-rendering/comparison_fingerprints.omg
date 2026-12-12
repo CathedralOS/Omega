@@ -7,7 +7,7 @@
 
 public const TAG_COMPARISON_CONTEXT: u64 = 1u64;
 public const VERSION_COMPARISON_CONTEXT: u64 = 4u64;
-public const PACKAGE_POLICY_ROW_VERSION: u64 = 1u64;
+public const PACKAGE_POLICY_ROW_VERSION: u64 = 80u64;
 
 public const TAG_PACKAGE_CHANGE: u64 = 2u64;
 public const VERSION_PACKAGE_CHANGE: u64 = 3u64;
@@ -109,8 +109,7 @@ public machine hash_u64(
         true -> {
             state.fields = state.fields + 1u64;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -148,8 +147,7 @@ machine hash_optional_field(
         true -> {
             hash_field(state, tag_len, payload);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -164,8 +162,7 @@ public machine hash_checked_context(
             hash_field(state, 8u64, ctx.target_id);
             hash_optional_field(state, ctx.has_profile, 8u64, ctx.profile_id);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -197,8 +194,7 @@ machine hash_row_set_loop(
             hash_row(state, rows[idx]);
             hash_row_set_loop(state, rows, idx + 1u64, count)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -347,8 +343,7 @@ machine hash_optional_row(
         true -> {
             hash_row(state, row);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -376,8 +371,7 @@ machine finish_rows_loop(
             out[idx] = state.acc;
             finish_rows_loop(row_prefix, rows, out, idx + 1u64, count)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

@@ -320,8 +320,6 @@ impl PackageReviewDataProperties {}
 /// Extra domains required alongside a declaration's predicates and issuers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageReviewDomainRequirements {
-    /// Legacy alias records stored without type arguments or inherited issuers.
-    Legacy(Option<Vec<PackageReviewNominalIdentity>>),
     Inherited(Vec<PackageReviewDomainAtom>),
     Alias(Vec<PackageReviewDomainAtom>),
 }

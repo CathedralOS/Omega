@@ -52,7 +52,10 @@ fn reviewed_policy(path: &Path, target: TargetProfile) -> project_build::Checked
 fn try_reviewed_policy(
     path: &Path,
     target: TargetProfile,
-) -> Result<project_build::CheckedPackagePolicy, project_build::build_evaluation_result::CompileFailure> {
+) -> Result<
+    project_build::CheckedPackagePolicy,
+    project_build::build_evaluation_result::CompileFailure,
+> {
     let (returned, inputs) = run_project_build(path, &[target]);
     let settled = returned.settle_dependency(inputs.clone()).unwrap();
     let product = settled.open_product(inputs).unwrap();
@@ -1822,7 +1825,7 @@ data LocalAlias = i64;
         .review_policy(target)
         .unwrap()
         .policy;
-    let aliases = policy.public_api.type_aliases.as_deref().unwrap();
+    let aliases = policy.public_api.type_aliases.as_slice();
     let [hash, renamed, same, word, pair, sibling] = aliases else {
         panic!("expected all six public aliases")
     };
@@ -2157,10 +2160,7 @@ Provider satisfies Reading {{
         .find(|row| &row.identity == domain)
         .unwrap();
     if structural {
-        assert_eq!(
-            declaration.structural_parameter_positions.as_deref(),
-            Some(&[1][..])
-        );
+        assert_eq!(declaration.structural_parameter_positions.as_slice(), &[1]);
         let [qualification] = declaration.parameter_qualification_preconditions.as_slice() else {
             panic!("expected one structural qualification");
         };

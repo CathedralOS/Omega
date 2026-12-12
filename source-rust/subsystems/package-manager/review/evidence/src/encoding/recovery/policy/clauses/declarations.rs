@@ -6,9 +6,9 @@ use super::identity::{nominal, type_identity};
 use super::reader::Reader;
 use crate::record::{
     PackageReviewConstMeaning, PackageReviewConstShape, PackageReviewDataField,
-    PackageReviewDataMember, PackageReviewDomainEstablishmentRoute, PackageReviewNominalIdentity,
-    PackageReviewPropositionShape, PackageReviewPublicPropositionBody,
-    PackageReviewTraitCompositionKind, PackageReviewTraitParent,
+    PackageReviewDataMember, PackageReviewDomainEstablishmentRoute, PackageReviewPropositionShape,
+    PackageReviewPublicPropositionBody, PackageReviewTraitCompositionKind,
+    PackageReviewTraitParent,
 };
 
 // Bounded recovery for data members, variants, and fields in public declarations.
@@ -41,17 +41,8 @@ pub(in crate::encoding::recovery) fn data_field(
     })
 }
 
-// Bounded recovery for domain alias declarations and establishment routes.
+// Bounded recovery for domain establishment routes.
 // `establishment_route` requires at least 42 bytes per route (tag + nominal owner tag/digest + empty path length); requirement variants additionally carry a second nominal.
-
-pub(in crate::encoding::recovery) fn alias_atom(
-    reader: &mut Reader<'_>,
-) -> Result<PackageReviewNominalIdentity, Error> {
-    Ok(super::tag!(reader => {
-        0 => nominal(reader)?,
-        1 => return Err(Error::RetiredVocabulary),
-    }))
-}
 
 pub(in crate::encoding::recovery) fn establishment_route(
     reader: &mut Reader<'_>,
@@ -98,8 +89,6 @@ pub(in crate::encoding::recovery) fn proposition_shape(
         parameter_types: reader.sequence(8, type_identity)?,
         body: super::tag!(reader => {
             0 => PackageReviewPublicPropositionBody::Primitive,
-            1 => return Err(Error::RetiredVocabulary),
-            2 => return Err(Error::RetiredVocabulary),
         }),
     })
 }
@@ -202,10 +191,10 @@ mod proposition_tests {
     use super::*;
     use crate::encoding::PackagePolicyRecoveryLimits;
     use crate::encoding::encode::{encode_proposition_shape, encoder::Encoder};
-    use crate::record::PackageReviewNominalOwner;
+    use crate::record::{PackageReviewNominalIdentity, PackageReviewNominalOwner};
 
     #[test]
-    fn primitive_proposition_bytes_survive_and_retired_bodies_are_refused() {
+    fn primitive_proposition_bytes_survive_and_unknown_bodies_are_refused() {
         let shape = PackageReviewPropositionShape {
             identity: PackageReviewNominalIdentity {
                 owner: PackageReviewNominalOwner::Package(
@@ -224,13 +213,10 @@ mod proposition_tests {
         let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
         assert_eq!(proposition_shape(&mut reader).unwrap(), shape);
         reader.finish().unwrap();
-        for retired in [1, 2] {
-            *bytes.last_mut().unwrap() = retired;
+        for invalid in [1, 2] {
+            *bytes.last_mut().unwrap() = invalid;
             let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
-            assert_eq!(
-                proposition_shape(&mut reader),
-                Err(Error::RetiredVocabulary)
-            );
+            assert_eq!(proposition_shape(&mut reader), Err(Error::InvalidTag));
         }
     }
 }
