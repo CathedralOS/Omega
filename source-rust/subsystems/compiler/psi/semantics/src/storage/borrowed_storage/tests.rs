@@ -693,13 +693,13 @@ fn captured_window_or_storage_address_allows_trailing_windows_only() {
         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
     };
     let (start, end) = (ValueId::new(1).unwrap(), ValueId::new(2).unwrap());
-    let path_before_window = vec![
+    let path_before_window = [
         StructuralPathSegment::Referent,
         field_a.clone(),
         selector,
         field_b.clone(),
     ];
-    let path_without_runtime = vec![
+    let path_without_runtime = [
         StructuralPathSegment::Referent,
         field_a.clone(),
         StructuralPathSegment::FixedIndex(2),
@@ -708,21 +708,28 @@ fn captured_window_or_storage_address_allows_trailing_windows_only() {
     let projection = Projection::new(&path_before_window)
         .at(at)
         .with_window(start, end, at);
-    assert_eq!(
-        projection.captured_window_or_storage_address(|p| p == at),
-        Some(path_before_window)
+    let backing = projection
+        .captured_window_or_storage_address(|position| position == at)
+        .unwrap();
+    assert!(matches!(backing, std::borrow::Cow::Borrowed(_)));
+    assert_eq!(backing.as_ref(), &path_before_window);
+    assert!(
+        Projection::new(&path_before_window)
+            .captured_window_or_storage_address(|_| true)
+            .is_none()
     );
     assert_eq!(
         Projection::new(&path_without_runtime)
             .with_window(start, end, at)
             .without_runtime_coordinates()
-            .captured_window_or_storage_address(|p| p == at),
-        Some(path_without_runtime)
+            .captured_window_or_storage_address(|position| position == at)
+            .as_deref(),
+        Some(path_without_runtime.as_slice())
     );
     assert_eq!(
         projection
             .then(&Projection::new(&[field_a]))
-            .captured_window_or_storage_address(|p| p == at),
+            .captured_window_or_storage_address(|position| position == at),
         None
     );
     assert_eq!(
@@ -739,6 +746,35 @@ fn captured_window_or_storage_address_allows_trailing_windows_only() {
             .captured_window_or_storage_address(|_| true),
         None
     );
+}
+
+#[test]
+fn view_backing_joins_distinct_captures_only_after_validating_trailing_windows() {
+    let block = BlockId::new(1).unwrap();
+    let selector = |index| StructuralPathSegment::RuntimeIndex {
+        index: ValueId::new(index).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let projection = Projection::new(&[selector(1)])
+        .at((block, 1))
+        .then(&Projection::new(&[selector(2)]).at((block, 2)))
+        .with_window(
+            ValueId::new(3).unwrap(),
+            ValueId::new(4).unwrap(),
+            (block, 3),
+        );
+    let backing = projection
+        .captured_window_or_storage_address(|_| true)
+        .unwrap();
+    assert!(matches!(backing, std::borrow::Cow::Owned(_)));
+    assert_eq!(backing.as_ref(), &[selector(1), selector(2)]);
+    for missing in 1..=3 {
+        assert!(
+            projection
+                .captured_window_or_storage_address(|position| position != (block, missing))
+                .is_none()
+        );
+    }
 }
 
 #[test]
@@ -901,7 +937,11 @@ fn captured_window_element_bound_path_bounds_indexed_element_prefix_before_trail
         .then(&Projection::window(start, end, at).without_runtime_coordinates());
     assert_eq!(
         runtime_then_erased_window.captured_window_element_bound_path(|p| p == at),
-        Some(vec![Element, Exact(field_a.clone()), Exact(field_v.clone())])
+        Some(vec![
+            Element,
+            Exact(field_a.clone()),
+            Exact(field_v.clone())
+        ])
     );
 
     // Positive: captured erased element -> nested field -> trailing live window.
@@ -912,7 +952,11 @@ fn captured_window_element_bound_path_bounds_indexed_element_prefix_before_trail
         .then(&Projection::window(start, end, at));
     assert_eq!(
         erased_elem_then_window.captured_window_element_bound_path(|p| p == at),
-        Some(vec![Element, Exact(field_a.clone()), Exact(field_v.clone())])
+        Some(vec![
+            Element,
+            Exact(field_a.clone()),
+            Exact(field_v.clone())
+        ])
     );
 
     // Negative: stale capture position is refused.
@@ -948,4 +992,3 @@ fn captured_window_element_bound_path_bounds_indexed_element_prefix_before_trail
         None
     );
 }
-

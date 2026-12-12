@@ -725,6 +725,15 @@ pub(crate) fn merge_replacement(
     }
 }
 
+// A trailing range selects a window on the backing. Earlier ranges still
+// describe how to reach that backing and must remain in the query.
+fn view_backing_path(path: &[StructuralPathSegment]) -> &[StructuralPathSegment] {
+    match path {
+        [prefix @ .., StructuralPathSegment::FixedRange { .. }] => prefix,
+        _ => path,
+    }
+}
+
 /// Compact an owned capture path in place. A fixed index is relative to the
 /// active subslice. A runtime index retains its selector and obligation and
 /// addresses the whole family. On failure the scratch path is discarded.
@@ -1776,10 +1785,7 @@ impl DescriptorDataflow<'_> {
                 let base_type = query.selected_type_indexed(&self.type_index, root_type)??;
                 let raw_path = projection
                     .captured_window_or_storage_address(|at| machine.flow.contains_key(&at))?;
-                let path = match raw_path.split_last() {
-                    Some((StructuralPathSegment::FixedRange { .. }, prefix)) => prefix,
-                    _ => raw_path.as_slice(),
-                };
+                let path = view_backing_path(&raw_path);
                 let mut backing_steps =
                     crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
                         &self.type_index,
@@ -1822,16 +1828,13 @@ impl DescriptorDataflow<'_> {
                     ))
                 } else {
                     let raw_path = if projection.exact && projection.captured_at.is_none() {
-                        projection.path.clone()
+                        std::borrow::Cow::Borrowed(projection.path.as_slice())
                     } else {
                         projection.captured_window_or_storage_address(|at| {
                             machine.flow.contains_key(&at)
                         })?
                     };
-                    let path = match raw_path.split_last() {
-                        Some((StructuralPathSegment::FixedRange { .. }, prefix)) => prefix,
-                        _ => raw_path.as_slice(),
-                    };
+                    let path = view_backing_path(&raw_path);
                     let mut backing =
                         crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
                             &self.type_index,
@@ -2137,6 +2140,22 @@ impl DescriptorDataflow<'_> {
 mod tests {
     use super::*;
     use semantic_vocabulary::{BlockId, PlaceId};
+
+    #[test]
+    fn view_backing_omits_only_the_last_range() {
+        use StructuralPathSegment::{FixedIndex, FixedRange};
+        let path = [
+            FixedRange { start: 2, end: 8 },
+            FixedIndex(3),
+            FixedRange { start: 0, end: 4 },
+            FixedRange { start: 1, end: 2 },
+        ];
+        assert_eq!(view_backing_path(&[]), &[]);
+        assert_eq!(view_backing_path(&path[..1]), &[]);
+        assert_eq!(view_backing_path(&path[..2]), &path[..2]);
+        assert_eq!(view_backing_path(&path[..3]), &path[..2]);
+        assert_eq!(view_backing_path(&path), &path[..3]);
+    }
 
     #[test]
     fn fixed_ranges_translate_only_the_next_index_and_keep_runtime_evidence() {
