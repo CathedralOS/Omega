@@ -14,9 +14,7 @@ machine tws_step_app_args(
     mono: @mutable |mcor|::MonoTable,
     stk: @mutable |mcor|::TypeWorkStack,
     base_depth: u64
-)
-    terminates?
-{
+) {
     let sp: u64 = stk.sp;
     transition sp > 0 && sp <= 24 {
         true -> do_a(src, prog, mono, stk, sp - 1, base_depth),
@@ -32,7 +30,6 @@ machine tws_step_app_args(
         base_depth: u64
     )
         requires top < 24
-        terminates?
     {
         let f: |mcor|::TypeFrame = stk.frames[top];
         let target_did: u64 = f.u0;
@@ -63,7 +60,6 @@ machine tws_step_app_args(
         base_depth: u64
     )
         requires top < 24, s < end, end <= src.length
-        terminates?
     {
         let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
         let ae: u64 = |mcor|::trim_end(src, s, comma);
@@ -115,7 +111,6 @@ machine tws_step_app_args(
         base_depth: u64
     )
         requires top < 24, idx < 16
-        terminates?
     {
         let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, target_did, idx);
         transition {
@@ -145,7 +140,6 @@ machine tws_step_app_args(
         depth: u64
     )
         requires top < 24, idx < 16
-        terminates?
     {
         mutable cur_out: |mcor|::TypeSubst = stk.app_subs[top];
         cur_out.template_decl = target_did;
@@ -166,7 +160,6 @@ machine tws_step_app_args(
         tag: u16
     )
         requires top < 24, idx < 16
-        terminates?
     {
         mutable sub: |mcor|::TypeSubst = stk.app_subs[top];
         sub.arg_kinds[idx] = k;
@@ -190,7 +183,6 @@ machine tws_step_app_args(
         parent_sub: @|mcor|::TypeSubst
     )
         requires top < 24, idx < 16
-        terminates?
     {
         let argument: ValueArgument = resolve_value_argument(src, prog, gp, a_s, a_l, parent_sub);
         transition argument.kind != 0 {
@@ -211,7 +203,6 @@ machine tws_step_app_args(
         parent_sub: @|mcor|::TypeSubst
     )
         requires top < 24, idx < 16
-        terminates?
     {
         let mdid: u64 = |mcor|::lookup_callable_garg(src, prog, a_s, a_l, parent_sub);
         transition mdid > 0 {
@@ -227,7 +218,6 @@ machine tws_step_app_args(
         v: u64
     )
         requires top < 24, idx < 16
-        terminates?
     {
         mutable sub: |mcor|::TypeSubst = stk.app_subs[top];
         sub.arg_kinds[idx] = |arena|::GPARAM_CALLABLE;
@@ -245,7 +235,6 @@ machine tws_step_app_args(
         v: u64
     )
         requires top < 24, idx < 16
-        terminates?
     {
         mutable sub: |mcor|::TypeSubst = stk.app_subs[top];
         sub.arg_kinds[idx] = kind;
@@ -264,7 +253,6 @@ machine tws_step_app_args(
         base_depth: u64
     )
         requires top < 24
-        terminates?
     {
         let f: |mcor|::TypeFrame = stk.frames[top];
         let target_did: u64 = f.u0;
@@ -320,7 +308,6 @@ machine tws_step_app_args(
             did: u64
         )
             requires did > 0, did < |arena|::MAX_DECLS
-            terminates?
         {
             let is_nev: bool = is_omega_never_decl(src, prog, did);
             let ck: u8 = match is_nev {
@@ -343,7 +330,6 @@ machine tws_step_app_args(
         child_sub: |mcor|::TypeSubst
     )
         requires aid < |arena|::MAX_DECLS
-        terminates?
     {
         let ad: u64 = stk.alias_depth;
         let has_cyc: bool = |mcor|::alias_in_stack(stk, aid) || ad >= 16;
@@ -367,7 +353,6 @@ machine tws_step_app_args(
         child_sub: |mcor|::TypeSubst
     )
         requires aid < |arena|::MAX_DECLS, ad < 16
-        terminates?
     {
         stk.alias_ids[ad] = aid;
         stk.alias_depth = ad + 1;
@@ -410,7 +395,6 @@ machine tws_step_app_args(
         depth: u64
     )
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         let hit: u64 = |mcor|::lookup_applied_mono(src, prog, mono, did, @child_sub, depth);
         transition {
@@ -428,7 +412,6 @@ machine tws_step_app_args(
         hit: u64
     )
         requires hit < |mcor|::MAX_MONOS
-        terminates?
     {
         let cdid: u64 = mono.concrete_decl[hit];
         let ck: u8 = match cdid > 0 && cdid < |arena|::MAX_DECLS {
@@ -445,7 +428,6 @@ machine tws_step_app_args(
             d: u64
         ) -> u8
             requires d < |arena|::MAX_DECLS
-            terminates?
         {
             prog.decls[d].copy_kind
         }
@@ -461,7 +443,6 @@ machine tws_step_app_args(
         depth: u64
     )
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         let is_sum: bool = (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0;
         transition is_sum {
@@ -480,7 +461,6 @@ machine tws_step_app_args(
         depth: u64
     )
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         let td: |ptab|::Decl = prog.decls[did];
         let is_act_box: bool = td.member_count == 0 && (td.flags & |arena|::FLAG_BOUNDARY_OP) != 0 && (|mcor|::span_eq_lit(
@@ -557,7 +537,6 @@ machine tws_step_app_args(
             sub: @|mcor|::TypeSubst
         )
             requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, nfm > 0, nfm < |arena|::MAX_MEMBERS, nfm + 1 < |arena|::MAX_MEMBERS
-            terminates?
         {
             let tid: u16 = synth_act_box_decl(prog, mono, new_did, new_mid, nfm, sub);
             |mcor|::tws_set_val(
@@ -582,7 +561,6 @@ machine tws_step_app_args(
         subst: @|mcor|::TypeSubst
     ) -> u16
         requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, nfm > 0, nfm < |arena|::MAX_MEMBERS, nfm + 1 < |arena|::MAX_MEMBERS
-        terminates?
     {
         let args_ty: u16 = match subst.arg_types[0] != 0 {
             true -> subst.arg_types[0],
@@ -662,7 +640,6 @@ machine tws_step_app_args(
         depth: u64
     )
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         let al: |mcor|::AllocMonoRes = |mcor|::alloc_mono_decl(src, prog, mono, did, @child_sub, depth);
         let vc: u64 = prog.decls[did].member_count;
@@ -722,9 +699,7 @@ machine tws_step_resolve(
     mono: @mutable |mcor|::MonoTable,
     stk: @mutable |mcor|::TypeWorkStack,
     base_depth: u64
-)
-    terminates?
-{
+) {
     let s0: u64 = stk.cur_s;
     let l0: u64 = stk.cur_l;
     let sp: u64 = stk.sp;
@@ -746,7 +721,6 @@ machine tws_step_resolve(
         e0: u64
     )
         requires s0 <= e0, e0 <= src.length
-        terminates?
     {
         let s: u64 = |mcor|::trim_start(src, s0, e0);
         let e: u64 = |mcor|::trim_end(src, s, e0);
@@ -762,7 +736,6 @@ machine tws_step_resolve(
         e0: u64
     ) -> bool
         requires s0 <= e0, e0 <= src.length
-        terminates?
     {
         let e1: u64 = |mcor|::trim_end(src, s0, e0);
         let e: u64 = match e1 >= s0 && e1 <= e0 {
@@ -807,7 +780,6 @@ machine tws_step_resolve(
         l: u64
     )
         requires s < e, e <= src.length, l == e - s
-        terminates?
     {
         let in_pos: u64 = match l < 6 {
             true -> e,
@@ -835,7 +807,6 @@ machine tws_step_resolve(
         e: u64
     )
         requires s <= in_pos, dom_s <= e, e <= src.length
-        terminates?
     {
         let be: u64 = |mcor|::trim_end(src, s, in_pos);
         let bl: u64 = match be >= s {
@@ -877,7 +848,6 @@ machine tws_step_resolve(
         inner_e: u64
     )
         requires inner_s <= inner_e, inner_e <= src.length
-        terminates?
     {
         let semi: u64 = |mcor|::find_top_byte(src, inner_s, inner_e, 59);
         let es: u64 = |mcor|::trim_start(src, inner_s, semi);
@@ -951,7 +921,6 @@ machine tws_step_resolve(
         e: u64
     )
         requires s0 <= e, e <= src.length
-        terminates?
     {
         let s1: u64 = |mcor|::trim_start(src, s0, e);
         let s: u64 = match s1 <= e {
@@ -1087,7 +1056,6 @@ machine tws_step_resolve(
         l: u64
     )
         requires s < e, e <= src.length, l == e - s
-        terminates?
     {
         let sc: |mcor|::ResolvedType = |mcor|::resolve_scalar_or_width(src, prog, mono, s, l);
         let sm: |mcor|::ResolvedType = match !sc.ok && mono.err_code == 0 && l >= 4 {
@@ -1118,7 +1086,6 @@ machine tws_step_resolve(
         l: u64
     )
         requires s < e, e <= src.length, l == e - s
-        terminates?
     {
         let lt_pos: u64 = |mcor|::find_top_byte(src, s, e, 60);
         transition s <= lt_pos && lt_pos < e - 1 && src[e - 1] == 62 {
@@ -1137,7 +1104,6 @@ machine tws_step_resolve(
         gt_pos: u64
     )
         requires s <= lt_pos, lt_pos < gt_pos, gt_pos < src.length
-        terminates?
     {
         let base_e: u64 = |mcor|::trim_end(src, s, lt_pos);
         let base_l: u64 = match base_e > s {
@@ -1206,7 +1172,6 @@ machine tws_step_resolve(
         args_e: u64
     )
         requires args_s <= args_e, args_e <= src.length
-        terminates?
     {
         let s: u64 = |mcor|::trim_start(src, args_s, args_e);
         let e: u64 = |mcor|::trim_end(src, s, args_e);
@@ -1252,7 +1217,6 @@ machine tws_step_resolve(
         args_e: u64
     )
         requires args_s <= args_e, args_e <= src.length
-        terminates?
     {
         let cur_s: |mcor|::TypeSubst = stk.cur_sub;
         let cv: |mcor|::ConstEvalRes = |mcor|::eval_const_u64(src, prog, args_s, args_e - args_s, @cur_s);
@@ -1267,9 +1231,7 @@ machine tws_step_resolve(
             is_sig: bool,
             w: u64,
             pos: u64
-        )
-            terminates?
-        {
+        ) {
             let rt: |mcor|::ResolvedType = |mcor|::intern_width_int(prog, mono, is_sig, w, pos);
             transition rt.ok {
                 true -> |mcor|::tws_set_val(stk, rt),
@@ -1283,9 +1245,7 @@ machine tws_step_resolve(
         prog: @|pops|::ProgramArena,
         start: u64,
         length: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let index: u64 = |pops|::find_file_import(src, prog, prog.mods.active_fid, start, length);
         index > 0 && index < |arena|::MAX_IMPORTS && |ptab|::span_is_omega(src, prog.mods.imp_root_start[index], prog.mods.imp_root_len[index])
             && |ptab|::canon_span_eq_lit(src, prog.mods.imp_rel_start[index], prog.mods.imp_rel_len[index], "language/core/memory/layout.omg")
@@ -1297,9 +1257,7 @@ machine tws_step_resolve(
         stk: @mutable |mcor|::TypeWorkStack,
         start: u64,
         end: u64
-    )
-        terminates?
-    {
+    ) {
         let split: u64 = |mcor|::find_top_byte(src, start, end, 44);
         let first: u64 = |mcor|::trim_start(src, start, split);
         let last: u64 = |mcor|::trim_end(src, first, split);
@@ -1335,9 +1293,7 @@ machine tws_step_resolve(
         nl: u64,
         args_s: u64,
         args_e: u64
-    )
-        terminates?
-    {
+    ) {
         let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, ns, nl);
         let afid: u64 = prog.mods.active_fid;
         let alias_id: u64 = match qn.is_qual {
@@ -1434,9 +1390,7 @@ machine tws_step_resolve(
         stk: @mutable |mcor|::TypeWorkStack,
         s: u64,
         l: u64
-    )
-        terminates?
-    {
+    ) {
         let cur_s: |mcor|::TypeSubst = stk.cur_sub;
         let gp_idx: u64 = |mcor|::find_non_lt_gparam(src, prog, cur_s.template_decl, |arena|::GPARAM_TYPE, s, l);
         transition gp_idx > 0 && gp_idx <= (cur_s.arg_count as u64) && gp_idx <= 16 {
@@ -1452,7 +1406,6 @@ machine tws_step_resolve(
         k: u64
     )
         requires k < 16
-        terminates?
     {
         let tid: u16 = sub.arg_types[k];
         let packed: u64 = sub.arg_consts[k];
@@ -1481,9 +1434,7 @@ machine tws_step_resolve(
         stk: @mutable |mcor|::TypeWorkStack,
         s: u64,
         l: u64
-    )
-        terminates?
-    {
+    ) {
         let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, s, l);
         let afid: u64 = prog.mods.active_fid;
         let aid: u64 = match qn.is_qual {
@@ -1558,9 +1509,7 @@ machine tws_step_resolve(
             src: @[u8],
             s: u64,
             l: u64
-        ) -> u16
-            terminates?
-        {
+        ) -> u16 {
             transition l >= 8 && l <= 10 {
                 true ->
                     match {
@@ -1584,9 +1533,7 @@ machine tws_step_resolve(
             stk: @mutable |mcor|::TypeWorkStack,
             elem_ty: u16,
             pos: u64
-        )
-            terminates?
-        {
+        ) {
             let raw_sz: u64 = |psi|::scalar_byte_size(elem_ty);
             let sz: u64 = match raw_sz == 1 || raw_sz == 2 || raw_sz == 4 || raw_sz == 8 {
                 true -> raw_sz,
@@ -1630,9 +1577,7 @@ machine tws_step_resolve(
         src: @[u8],
         s: u64,
         l: u64
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let k_fi: [u8; 9] = "FieldInfo";
         let k_ci: [u8; 12] = "CallableInfo";
         let k_pi: [u8; 13] = "ParameterInfo";
@@ -1656,7 +1601,6 @@ machine tws_step_resolve(
         pos: u64
     )
         requires aid < |arena|::MAX_DECLS
-        terminates?
     {
         let d: |ptab|::Decl = prog.decls[aid];
         let ad: u64 = stk.alias_depth;
@@ -1679,7 +1623,6 @@ machine tws_step_resolve(
         rhs_l: u64
     )
         requires aid < |arena|::MAX_DECLS, ad < 16
-        terminates?
     {
         stk.alias_ids[ad] = aid;
         stk.alias_depth = ad + 1;
@@ -1721,7 +1664,6 @@ machine tws_step_resolve(
         pos: u64
     )
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
         let is_nev: bool = is_omega_never_decl(src, prog, did);
@@ -1752,9 +1694,7 @@ machine tws_step_deliver(
     mono: @mutable |mcor|::MonoTable,
     stk: @mutable |mcor|::TypeWorkStack,
     base_depth: u64
-)
-    terminates?
-{
+) {
     let sp: u64 = stk.sp;
     transition {
         sp == 0 -> {
@@ -1773,7 +1713,6 @@ machine tws_step_deliver(
         base_depth: u64
     )
         requires top < 24
-        terminates?
     {
         let fk: u8 = stk.frames[top].kind;
         transition {
@@ -1799,7 +1738,6 @@ machine tws_step_deliver(
         top: u64
     )
         requires top < 24
-        terminates?
     {
         let frame: |mcor|::TypeFrame = stk.frames[top];
         let concrete: u64 = |psi|::data_decl_id(stk.val.type_id);
@@ -1844,7 +1782,6 @@ machine tws_step_deliver(
         top: u64
     )
         requires top < 24
-        terminates?
     {
         let frame: |mcor|::TypeFrame = stk.frames[top];
         prog.mods.active_fid = frame.saved_fid;
@@ -1884,7 +1821,6 @@ machine tws_step_deliver(
         top: u64
     )
         requires top < 24
-        terminates?
     {
         let n: u64 = stk.frames[top].u0;
         let ert: |mcor|::ResolvedType = stk.val;
@@ -1897,7 +1833,6 @@ machine tws_step_deliver(
         top: u64
     )
         requires top < 24
-        terminates?
     {
         let raw_ty: u64 = stk.frames[top].u0;
         let raw_ck: u64 = stk.frames[top].u1;
@@ -1920,7 +1855,6 @@ machine tws_step_deliver(
         top: u64
     )
         requires top < 24
-        terminates?
     {
         match stk.alias_depth > 0 {
             true -> {
@@ -1942,7 +1876,6 @@ machine tws_step_deliver(
         top: u64
     )
         requires top < 24
-        terminates?
     {
         let dom_s: u64 = stk.frames[top].u0;
         let dom_e: u64 = stk.frames[top].u1;
@@ -1966,7 +1899,6 @@ machine tws_step_deliver(
         subst: @|mcor|::TypeSubst
     )
         requires dom_s <= dom_e, dom_e <= src.length
-        terminates?
     {
         let qrt: |mcor|::ResolvedType = |mcor|::qualify_type_with_domains(src, prog, mono, base_rt, dom_s, dom_e, subst);
         let ec: u8 = mono.err_code;
@@ -1983,7 +1915,6 @@ machine tws_step_deliver(
         top: u64
     )
         requires top < 24
-        terminates?
     {
         let err_pos: u64 = stk.frames[top].u0;
         let inner: |mcor|::ResolvedType = stk.val;
@@ -2011,7 +1942,6 @@ machine tws_step_deliver(
             err_pos: u64
         )
             requires sz <= 64
-            terminates?
         {
             prog.has_atomic_types = true;
             let eff_al: u64 = match al == 0 {
@@ -2060,7 +1990,6 @@ machine tws_step_deliver(
         base_depth: u64
     )
         requires top < 24
-        terminates?
     {
         let idx: u64 = stk.frames[top].u3;
         match stk.val.ok && idx < 16 {
@@ -2076,7 +2005,6 @@ machine tws_step_deliver(
             idx: u64
         )
             requires top < 24, idx < 16
-            terminates?
         {
             mutable sub: |mcor|::TypeSubst = stk.app_subs[top];
             let btid: u16 = |psi|::strip_domains(prog, stk.val.type_id);
@@ -2110,9 +2038,7 @@ public machine resolve_type_mono(
     len: u64,
     subst: @|mcor|::TypeSubst,
     depth: u64
-) -> |mcor|::ResolvedType
-    terminates?
-{
+) -> |mcor|::ResolvedType {
     let fast_ty: u16 = |mcor|::resolve_fast_builtin(src, start, len);
     let fast_b: |mcor|::ResolvedType = match fast_ty == 0 && subst.arg_count == 0 {
         true -> |mcor|::resolve_fast_borrow(src, prog, start, len),
@@ -2214,7 +2140,6 @@ public machine resolve_type_mono(
         depth: u64
     ) -> |mcor|::ResolvedType
         requires start <= end, end <= src.length
-        terminates?
     {
         let in_pos: u64 = match (end - start) < 6 {
             true -> end,
@@ -2238,7 +2163,6 @@ public machine resolve_type_mono(
         depth: u64
     ) -> |mcor|::ResolvedType
         requires start <= in_pos, dom_s <= end, end <= src.length
-        terminates?
     {
         let be: u64 = |mcor|::trim_end(src, start, in_pos);
         let bl: u64 = match be >= start {
@@ -2270,9 +2194,7 @@ public machine resolve_type_mono(
         len: u64,
         subst: @|mcor|::TypeSubst,
         depth: u64
-    ) -> |mcor|::ResolvedType
-        terminates?
-    {
+    ) -> |mcor|::ResolvedType {
         mutable stk: |mcor|::TypeWorkStack;
         stk.sp = 0;
         stk.alias_depth = 0;
@@ -2288,10 +2210,10 @@ public machine resolve_type_mono(
             ok: false
         };
         let saved_fid: u64 = prog.mods.active_fid;
-        walk(src, prog, mono, @mutable stk, depth, 0, saved_fid)
+        walk_tws(src, prog, mono, @mutable stk, depth, 0, saved_fid)
     }
 
-    machine walk(
+    machine walk_tws(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
@@ -2300,14 +2222,22 @@ public machine resolve_type_mono(
         steps: u64,
         saved_fid: u64
     ) -> |mcor|::ResolvedType
-        terminates?
+        requires steps <= 512
+        terminates by 512u64 - steps
     {
         transition {
             stk.mode == 2 -> {
                 prog.mods.active_fid = saved_fid;
                 stk.val
             },
-            (stk.mode == 0 || stk.mode == 1) && steps < 512 -> step(src, prog, mono, stk, base_depth, steps, saved_fid),
+            stk.mode == 0 && steps < 512 -> {
+                tws_step_resolve(src, prog, mono, stk, base_depth);
+                walk_tws(src, prog, mono, stk, base_depth, steps + 1, saved_fid)
+            },
+            stk.mode == 1 && steps < 512 -> {
+                tws_step_deliver(src, prog, mono, stk, base_depth);
+                walk_tws(src, prog, mono, stk, base_depth, steps + 1, saved_fid)
+            },
             _ -> {
                 prog.mods.active_fid = saved_fid;
                 |mcor|::ResolvedType {
@@ -2319,25 +2249,6 @@ public machine resolve_type_mono(
                 }
             }
         }
-    }
-
-    machine step(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        stk: @mutable |mcor|::TypeWorkStack,
-        base_depth: u64,
-        steps: u64,
-        saved_fid: u64
-    ) -> |mcor|::ResolvedType
-        requires steps < 512
-        terminates?
-    {
-        match stk.mode == 0 {
-            true -> tws_step_resolve(src, prog, mono, stk, base_depth),
-            _ -> tws_step_deliver(src, prog, mono, stk, base_depth)
-        };
-        walk(src, prog, mono, stk, base_depth, steps + 1, saved_fid)
     }
 }
 
@@ -2356,9 +2267,7 @@ machine compare_one_trait_arg(
     a_end: u64,
     asub: @|mcor|::TypeSubst,
     depth: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let nd: u64 = match depth < 64 {
         true -> depth + 1,
         _ -> 64
@@ -2389,9 +2298,7 @@ machine compare_one_trait_arg(
         al: u64,
         asub: @|mcor|::TypeSubst,
         nd: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ert: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, es, el, esub, nd);
         let art: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, a_s, al, asub, nd);
         transition ert.ok && art.ok {
@@ -2408,9 +2315,7 @@ machine compare_one_trait_arg(
         a_s: u64,
         al: u64,
         asub: @|mcor|::TypeSubst
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let expected: u64 = |mcor|::aggregate_binding(src, prog, esub, es, el);
         let actual: u64 = |mcor|::aggregate_binding(src, prog, asub, a_s, al);
         let ec: |mcor|::ConstEvalRes = |mcor|::eval_const_u64(src, prog, es, el, esub);
@@ -2430,9 +2335,7 @@ machine compare_one_trait_arg(
         a_s: u64,
         al: u64,
         asub: @|mcor|::TypeSubst
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ed: u64 = resolve_impl_id(src, prog, es, el, esub);
         let ad: u64 = resolve_impl_id(src, prog, a_s, al, asub);
         ed > 0 && ed == ad
@@ -2443,9 +2346,7 @@ machine compare_one_trait_arg(
         s: u64,
         l: u64,
         sub: @|mcor|::TypeSubst
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let sd: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_SATISFIES, false, s, l);
         let bd: u64 = match sd == 0 {
             true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, s, l),
@@ -2467,7 +2368,6 @@ machine compare_one_trait_arg(
         k: u64
     ) -> u64
         requires k < 16
-        terminates?
     {
         sub.arg_consts[k]
     }
@@ -2484,9 +2384,7 @@ machine compare_trait_arg_lists(
     act_l: u64,
     act_subst: @|mcor|::TypeSubst,
     depth: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         exp_l == 0 && act_l == 0 -> true,
         exp_l == 0 || act_l == 0 -> false,
@@ -2507,48 +2405,33 @@ machine compare_trait_arg_lists(
         asub: @|mcor|::TypeSubst,
         depth: u64
     ) -> bool
-        requires ee <= src.length, ae <= src.length
-        terminates?
+        requires ec <= ee, ee <= src.length, ac <= ae, ae <= src.length
+        terminates by ee - ec
     {
         let es: u64 = |mcor|::trim_start(src, ec, ee);
         let a_s: u64 = |mcor|::trim_start(src, ac, ae);
         transition {
             es >= ee && a_s >= ae -> true,
             es >= ee || a_s >= ae -> false,
-            _ -> step(src, prog, mono, es, ee, esub, a_s, ae, asub, depth)
-        }
-    }
-
-    machine step(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        es: u64,
-        ee: u64,
-        esub: @|mcor|::TypeSubst,
-        a_s: u64,
-        ae: u64,
-        asub: @|mcor|::TypeSubst,
-        depth: u64
-    ) -> bool
-        requires es < ee, ee <= src.length, a_s < ae, ae <= src.length
-        terminates?
-    {
-        let ecom: u64 = |mcor|::find_top_byte(src, es, ee, 44);
-        let acom: u64 = |mcor|::find_top_byte(src, a_s, ae, 44);
-        let e_end: u64 = |mcor|::trim_end(src, es, ecom);
-        let a_end: u64 = |mcor|::trim_end(src, a_s, acom);
-        let next_e: u64 = match ecom < ee {
-            true -> ecom + 1,
-            _ -> ee
-        };
-        let next_a: u64 = match acom < ae {
-            true -> acom + 1,
-            _ -> ae
-        };
-        transition compare_one_trait_arg(src, prog, mono, es, e_end, esub, a_s, a_end, asub, depth) {
-            true -> walk(src, prog, mono, next_e, ee, esub, next_a, ae, asub, depth),
-            _ -> false
+            _ -> {
+                let ecom: u64 = |mcor|::find_top_byte(src, es, ee, 44);
+                let acom: u64 = |mcor|::find_top_byte(src, a_s, ae, 44);
+                let e_end: u64 = |mcor|::trim_end(src, es, ecom);
+                let a_end: u64 = |mcor|::trim_end(src, a_s, acom);
+                let next_e: u64 = match ecom < ee {
+                    true -> ecom + 1,
+                    _ -> ee
+                };
+                let next_a: u64 = match acom < ae {
+                    true -> acom + 1,
+                    _ -> ae
+                };
+                transition compare_one_trait_arg(src, prog, mono, es, e_end, esub, a_s, a_end, asub, depth) && next_e <= ee && (ee - next_e) < (ee - ec)
+                        && next_a <= ae {
+                    true -> walk(src, prog, mono, next_e, ee, esub, next_a, ae, asub, depth),
+                    _ -> false
+                }
+            }
         }
     }
 }
@@ -2566,9 +2449,7 @@ machine trait_matches_or_inherits(
     exp_l: u64,
     exp_subst: @|mcor|::TypeSubst,
     depth: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable anc: |ptab|::TraitAncestorList;
     |arena|::collect_trait_ancestors(prog, start_trait, start_as, start_al, @mutable anc);
     walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, depth, @anc, 0)
@@ -2586,37 +2467,21 @@ machine trait_matches_or_inherits(
         anc: @|ptab|::TraitAncestorList,
         head: u64
     ) -> bool
-        terminates?
+        requires head <= 8
+        terminates by 8u64 - head
     {
         transition head < anc.count && head < 8 {
-            true -> step(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, depth, anc, head),
+            true -> {
+                let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
+                transition {
+                    anc.did[head] == want_trait && head == 0 && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst, depth) ->
+                        true,
+                    anc.did[head] == want_trait && head != 0 && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s, depth) ->
+                        true,
+                    _ -> walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, depth, anc, head + 1)
+                }
+            },
             _ -> false
-        }
-    }
-
-    machine step(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        act_subst: @|mcor|::TypeSubst,
-        want_trait: u64,
-        exp_s: u64,
-        exp_l: u64,
-        exp_subst: @|mcor|::TypeSubst,
-        depth: u64,
-        anc: @|ptab|::TraitAncestorList,
-        head: u64
-    ) -> bool
-        requires head < 8
-        terminates?
-    {
-        let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
-        transition {
-            anc.did[head] == want_trait && head == 0 && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst, depth) ->
-                true,
-            anc.did[head] == want_trait && head != 0 && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s, depth) ->
-                true,
-            _ -> walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, depth, anc, head + 1)
         }
     }
 }
@@ -2631,9 +2496,7 @@ machine compare_trait_arg_lists_tws(
     act_s: u64,
     act_l: u64,
     act_subst: @|mcor|::TypeSubst
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         exp_l == 0 && act_l == 0 -> true,
         exp_l == 0 || act_l == 0 -> false,
@@ -2652,46 +2515,33 @@ machine compare_trait_arg_lists_tws(
         ae: u64,
         asub: @|mcor|::TypeSubst
     ) -> bool
-        requires ee <= src.length, ae <= src.length
-        terminates?
+        requires ec <= ee, ee <= src.length, ac <= ae, ae <= src.length
+        terminates by ee - ec
     {
         let es: u64 = |mcor|::trim_start(src, ec, ee);
         let a_s: u64 = |mcor|::trim_start(src, ac, ae);
         transition {
             es >= ee && a_s >= ae -> true,
             es >= ee || a_s >= ae -> false,
-            _ -> step(src, prog, mono, es, ee, esub, a_s, ae, asub)
-        }
-    }
-    machine step(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @|mcor|::MonoTable,
-        es: u64,
-        ee: u64,
-        esub: @|mcor|::TypeSubst,
-        a_s: u64,
-        ae: u64,
-        asub: @|mcor|::TypeSubst
-    ) -> bool
-        requires es < ee, ee <= src.length, a_s < ae, ae <= src.length
-        terminates?
-    {
-        let ecom: u64 = |mcor|::find_top_byte(src, es, ee, 44);
-        let acom: u64 = |mcor|::find_top_byte(src, a_s, ae, 44);
-        let e_end: u64 = |mcor|::trim_end(src, es, ecom);
-        let a_end: u64 = |mcor|::trim_end(src, a_s, acom);
-        let next_e: u64 = match ecom < ee {
-            true -> ecom + 1,
-            _ -> ee
-        };
-        let next_a: u64 = match acom < ae {
-            true -> acom + 1,
-            _ -> ae
-        };
-        transition |mcor|::compare_one_trait_arg_tws(src, prog, mono, es, e_end, esub, a_s, a_end, asub) {
-            true -> walk(src, prog, mono, next_e, ee, esub, next_a, ae, asub),
-            _ -> false
+            _ -> {
+                let ecom: u64 = |mcor|::find_top_byte(src, es, ee, 44);
+                let acom: u64 = |mcor|::find_top_byte(src, a_s, ae, 44);
+                let e_end: u64 = |mcor|::trim_end(src, es, ecom);
+                let a_end: u64 = |mcor|::trim_end(src, a_s, acom);
+                let next_e: u64 = match ecom < ee {
+                    true -> ecom + 1,
+                    _ -> ee
+                };
+                let next_a: u64 = match acom < ae {
+                    true -> acom + 1,
+                    _ -> ae
+                };
+                transition |mcor|::compare_one_trait_arg_tws(src, prog, mono, es, e_end, esub, a_s, a_end, asub) && next_e <= ee && (ee - next_e) < (ee - ec)
+                        && next_a <= ae {
+                    true -> walk(src, prog, mono, next_e, ee, esub, next_a, ae, asub),
+                    _ -> false
+                }
+            }
         }
     }
 }
@@ -2708,9 +2558,7 @@ machine trait_matches_or_inherits_tws(
     exp_s: u64,
     exp_l: u64,
     exp_subst: @|mcor|::TypeSubst
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable anc: |ptab|::TraitAncestorList;
     |arena|::collect_trait_ancestors(prog, start_trait, start_as, start_al, @mutable anc);
     walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, @anc, 0)
@@ -2726,35 +2574,21 @@ machine trait_matches_or_inherits_tws(
         anc: @|ptab|::TraitAncestorList,
         head: u64
     ) -> bool
-        terminates?
+        requires head <= 8
+        terminates by 8u64 - head
     {
         transition head < anc.count && head < 8 {
-            true -> step(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, anc, head),
+            true -> {
+                let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
+                transition {
+                    anc.did[head] == want_trait && head == 0 && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst) ->
+                        true,
+                    anc.did[head] == want_trait && head != 0 && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s) ->
+                        true,
+                    _ -> walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
+                }
+            },
             _ -> false
-        }
-    }
-    machine step(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @|mcor|::MonoTable,
-        act_subst: @|mcor|::TypeSubst,
-        want_trait: u64,
-        exp_s: u64,
-        exp_l: u64,
-        exp_subst: @|mcor|::TypeSubst,
-        anc: @|ptab|::TraitAncestorList,
-        head: u64
-    ) -> bool
-        requires head < 8
-        terminates?
-    {
-        let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
-        transition {
-            anc.did[head] == want_trait && head == 0 && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst) ->
-                true,
-            anc.did[head] == want_trait && head != 0 && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s) ->
-                true,
-            _ -> walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
         }
     }
 }
@@ -2769,9 +2603,7 @@ machine resolve_trait_impl_arg_tws(
     cur_subst: @|mcor|::TypeSubst,
     out_subst: @|mcor|::TypeSubst,
     depth: u64
-) -> |mcor|::TraitImplArgRes
-    terminates?
-{
+) -> |mcor|::TraitImplArgRes {
     let sp: |mcor|::SatAppSplit = |mcor|::split_and_lookup_trait_impl(src, prog, a_s, a_l);
     let fwd_idx: u64 = match sp.sat_did == 0 && sp.bnd_did == 0 && !sp.has_args {
         true -> |mcor|::find_non_lt_gparam(src, prog, cur_subst.template_decl, |arena|::GPARAM_TRAIT_IMPL, a_s, a_l),
@@ -2787,9 +2619,7 @@ machine resolve_trait_impl_arg_tws(
     machine fail_ti(
         mono: @mutable |mcor|::MonoTable,
         pos: u64
-    ) -> |mcor|::TraitImplArgRes
-        terminates?
-    {
+    ) -> |mcor|::TraitImplArgRes {
         _ = |mcor|::fail_mono(mono, |arena|::CHK_TRAIT_IMPL_MISMATCH, pos);
         |mcor|::TraitImplArgRes { ok: false, kind: 0, decl_id: 0, arg_tag: 0 }
     }
@@ -2807,7 +2637,6 @@ machine resolve_trait_impl_arg_tws(
         out_subst: @|mcor|::TypeSubst
     ) -> |mcor|::TraitImplArgRes
         requires sat_did < |arena|::MAX_DECLS
-        terminates?
     {
         let sd: |ptab|::Decl = prog.decls[sat_did];
         let tag_r: |mcor|::SatArgsTagRes = |mcor|::eval_sat_impl_args_tag(src, prog, sat_did, has_args, args_s, args_e, cur_subst);
@@ -2847,7 +2676,6 @@ machine resolve_trait_impl_arg_tws(
         out_subst: @|mcor|::TypeSubst
     ) -> |mcor|::TraitImplArgRes
         requires sat_did < |arena|::MAX_DECLS
-        terminates?
     {
         let sd: |ptab|::Decl = prog.decls[sat_did];
         let esub: |mcor|::TypeSubst = |mcor|::empty_subst();
@@ -2884,7 +2712,6 @@ machine resolve_trait_impl_arg_tws(
         out_subst: @|mcor|::TypeSubst
     ) -> |mcor|::TraitImplArgRes
         requires bnd_did < |arena|::MAX_DECLS
-        terminates?
     {
         let esub: |mcor|::TypeSubst = |mcor|::empty_subst();
         let ok: bool = trait_matches_or_inherits_tws(src, prog, mono, bnd_did, 0, 0, @esub, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst);
@@ -2909,7 +2736,6 @@ machine resolve_trait_impl_arg_tws(
         out_subst: @|mcor|::TypeSubst
     ) -> |mcor|::TraitImplArgRes
         requires k < 16
-        terminates?
     {
         let sk: u8 = cur_subst.arg_kinds[k];
         let did: u64 = cur_subst.arg_consts[k];
@@ -2932,9 +2758,7 @@ public machine resolve_trait_impl_arg(
     cur_subst: @|mcor|::TypeSubst,
     out_subst: @|mcor|::TypeSubst,
     depth: u64
-) -> |mcor|::TraitImplArgRes
-    terminates?
-{
+) -> |mcor|::TraitImplArgRes {
     let sp: |mcor|::SatAppSplit = |mcor|::split_and_lookup_trait_impl(src, prog, a_s, a_l);
     let fwd_idx: u64 = match sp.sat_did == 0 && sp.bnd_did == 0 && !sp.has_args {
         true -> |mcor|::find_non_lt_gparam(src, prog, cur_subst.template_decl, |arena|::GPARAM_TRAIT_IMPL, a_s, a_l),
@@ -2951,9 +2775,7 @@ public machine resolve_trait_impl_arg(
     machine fail_ti(
         mono: @mutable |mcor|::MonoTable,
         pos: u64
-    ) -> |mcor|::TraitImplArgRes
-        terminates?
-    {
+    ) -> |mcor|::TraitImplArgRes {
         _ = |mcor|::fail_mono(mono, |arena|::CHK_TRAIT_IMPL_MISMATCH, pos);
         |mcor|::TraitImplArgRes { ok: false, kind: 0, decl_id: 0, arg_tag: 0 }
     }
@@ -2973,7 +2795,6 @@ public machine resolve_trait_impl_arg(
         depth: u64
     ) -> |mcor|::TraitImplArgRes
         requires sat_did < |arena|::MAX_DECLS
-        terminates?
     {
         let sd: |ptab|::Decl = prog.decls[sat_did];
         let tag_r: |mcor|::SatArgsTagRes = |mcor|::eval_sat_impl_args_tag(src, prog, sat_did, has_args, args_s, args_e, cur_subst);
@@ -3016,7 +2837,6 @@ public machine resolve_trait_impl_arg(
         depth: u64
     ) -> |mcor|::TraitImplArgRes
         requires sat_did < |arena|::MAX_DECLS
-        terminates?
     {
         let sd: |ptab|::Decl = prog.decls[sat_did];
         let esub: |mcor|::TypeSubst = |mcor|::empty_subst();
@@ -3056,7 +2876,6 @@ public machine resolve_trait_impl_arg(
         depth: u64
     ) -> |mcor|::TraitImplArgRes
         requires bnd_did < |arena|::MAX_DECLS
-        terminates?
     {
         let esub: |mcor|::TypeSubst = |mcor|::empty_subst();
         let ok: bool = trait_matches_or_inherits(
@@ -3096,7 +2915,6 @@ public machine resolve_trait_impl_arg(
         depth: u64
     ) -> |mcor|::TraitImplArgRes
         requires k < 16
-        terminates?
     {
         let sk: u8 = cur_subst.arg_kinds[k];
         let did: u64 = cur_subst.arg_consts[k];
@@ -3114,9 +2932,7 @@ machine find_colon2_top_mono(
     src: @[u8],
     s: u64,
     l: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition l >= 3 && s < 1000000000 && l < 1000000000 && s <= src.length && l <= src.length - s {
         true -> walk(src, s, s + (l - 1), 0),
         _ -> 0
@@ -3127,29 +2943,20 @@ machine find_colon2_top_mono(
         lim: u64,
         depth: u64
     ) -> u64
-        requires lim < src.length
-        terminates?
+        requires i <= lim, lim < src.length
+        terminates by lim - i
     {
         transition i < lim {
-            true -> step(src, i, lim, depth),
+            true -> {
+                let b: u8 = src[i];
+                transition {
+                    depth == 0 && b == 58 && src[i + 1] == 58 -> i,
+                    (b == 60 || b == 91 || b == 40) && depth < 32 -> walk(src, i + 1, lim, depth + 1),
+                    (b == 62 || b == 93 || b == 41) && depth > 0 -> walk(src, i + 1, lim, depth - 1),
+                    _ -> walk(src, i + 1, lim, depth)
+                }
+            },
             _ -> 0
-        }
-    }
-    machine step(
-        src: @[u8],
-        i: u64,
-        lim: u64,
-        depth: u64
-    ) -> u64
-        requires i < lim, lim < src.length
-        terminates?
-    {
-        let b: u8 = src[i];
-        transition {
-            depth == 0 && b == 58 && src[i + 1] == 58 -> i,
-            (b == 60 || b == 91 || b == 40) && depth < 32 -> walk(src, i + 1, lim, depth + 1),
-            (b == 62 || b == 93 || b == 41) && depth > 0 -> walk(src, i + 1, lim, depth - 1),
-            _ -> walk(src, i + 1, lim, depth)
         }
     }
 }
@@ -3169,9 +2976,7 @@ machine resolve_sat_callable(
     gp_al: u64,
     cur_subst: @|mcor|::TypeSubst,
     depth: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let ok_span: bool = rest_s < 1000000000 && rest_l < 1000000000 && rest_s <= src.length && rest_l <= src.length - rest_s;
     let rest_e: u64 = match ok_span {
         true -> rest_s + rest_l,
@@ -3204,7 +3009,6 @@ machine resolve_sat_callable(
         depth: u64
     ) -> u64
         requires rest_s < cc_p, cc_p < rest_e, rest_e - cc_p > 2, cc_p < 1000000000, rest_e <= src.length
-        terminates?
     {
         let sat_raw_e: u64 = |mcor|::trim_end(src, rest_s, cc_p);
         let op_s: u64 = |mcor|::trim_start(src, cc_p + 2, rest_e);
@@ -3266,7 +3070,6 @@ machine resolve_sat_callable(
         depth: u64
     ) -> u64
         requires sat_did < |arena|::MAX_DECLS, args_s <= args_e, args_e <= src.length
-        terminates?
     {
         let req_trait: u64 = match want_req > 0 && want_req < |arena|::MAX_DECLS {
             true -> get_parent(prog, want_req),
@@ -3305,7 +3108,6 @@ machine resolve_sat_callable(
         did: u64
     ) -> u64
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         prog.decls[did].parent_decl
     }
@@ -3321,34 +3123,20 @@ machine resolve_sat_callable(
         direct_match: bool,
         i: u64
     ) -> u64
-        terminates?
+        requires i <= |arena|::MAX_SAT_ROWS
+        terminates by |arena|::MAX_SAT_ROWS - i
     {
         transition i <= prog.sat_row_count && i < |arena|::MAX_SAT_ROWS {
-            true -> step_row(src, prog, sat_did, op_s, op_l, want_req, is_req_trait, direct_match, i),
+            true -> {
+                let r: |ptab|::SatisfiesRow = prog.sat_rows[i];
+                let hit: bool = r.sat_decl == sat_did && |mcor|::spans_eq(src, r.op_name_start, r.op_name_len, op_s, op_l) && (!is_req_trait || !direct_match
+                    || r.trait_op_decl == 0 || r.trait_op_decl == want_req);
+                transition hit {
+                    true -> i,
+                    _ -> walk_rows(src, prog, sat_did, op_s, op_l, want_req, is_req_trait, direct_match, i + 1)
+                }
+            },
             _ -> 0
-        }
-    }
-
-    machine step_row(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        sat_did: u64,
-        op_s: u64,
-        op_l: u64,
-        want_req: u64,
-        is_req_trait: bool,
-        direct_match: bool,
-        i: u64
-    ) -> u64
-        requires i < |arena|::MAX_SAT_ROWS
-        terminates?
-    {
-        let r: |ptab|::SatisfiesRow = prog.sat_rows[i];
-        let hit: bool = r.sat_decl == sat_did && |mcor|::spans_eq(src, r.op_name_start, r.op_name_len, op_s, op_l) && (!is_req_trait || !direct_match
-            || r.trait_op_decl == 0 || r.trait_op_decl == want_req);
-        transition hit {
-            true -> i,
-            _ -> walk_rows(src, prog, sat_did, op_s, op_l, want_req, is_req_trait, direct_match, i + 1)
         }
     }
 
@@ -3365,7 +3153,6 @@ machine resolve_sat_callable(
         depth: u64
     ) -> u64
         requires sat_did < |arena|::MAX_DECLS, r_slot < |arena|::MAX_SAT_ROWS, args_s <= args_e, args_e <= src.length
-        terminates?
     {
         let impl_did: u64 = prog.sat_rows[r_slot].impl_decl;
         let want_sat: u64 = |mcor|::count_non_lt_gparams(prog, sat_did);
@@ -3391,7 +3178,6 @@ machine resolve_sat_callable(
         depth: u64
     ) -> u64
         requires sat_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS, args_s <= args_e, args_e <= src.length, want_sat <= 16
-        terminates?
     {
         mutable sat_sub: |mcor|::TypeSubst = |mcor|::empty_subst();
         sat_sub.template_decl = sat_did;
@@ -3420,45 +3206,33 @@ machine resolve_sat_callable(
         want_cnt: u64,
         out_sub: @mutable |mcor|::TypeSubst
     ) -> bool
-        requires sat_did < |arena|::MAX_DECLS, end <= src.length, want_cnt <= 16
-        terminates?
+        requires sat_did < |arena|::MAX_DECLS, cur <= end, end <= src.length, idx <= 16, want_cnt <= 16
+        terminates by end - cur
     {
         let s: u64 = |mcor|::trim_start(src, cur, end);
         transition {
             s >= end && idx == want_cnt -> true,
             s >= end -> false,
-            _ -> step_sg(src, prog, mono, sat_did, s, end, cur_subst, depth, idx, want_cnt, out_sub)
-        }
-    }
-
-    machine step_sg(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        sat_did: u64,
-        s: u64,
-        end: u64,
-        cur_subst: @|mcor|::TypeSubst,
-        depth: u64,
-        idx: u64,
-        want_cnt: u64,
-        out_sub: @mutable |mcor|::TypeSubst
-    ) -> bool
-        requires sat_did < |arena|::MAX_DECLS, s < end, end <= src.length, want_cnt <= 16
-        terminates?
-    {
-        let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
-        let ae: u64 = |mcor|::trim_end(src, s, comma);
-        let next_c: u64 = match comma < end {
-            true -> comma + 1,
-            _ -> end
-        };
-        let is_lt: bool = ae > s && src[s] == 39;
-        let ok_one: bool = !is_lt && ae > s && idx < want_cnt && idx < 16 && parse_sg_one(src, prog, mono, sat_did, s, ae - s, cur_subst, depth, idx, out_sub);
-        transition {
-            is_lt -> walk_sg(src, prog, mono, sat_did, next_c, end, cur_subst, depth, idx, want_cnt, out_sub),
-            ok_one -> walk_sg(src, prog, mono, sat_did, next_c, end, cur_subst, depth, idx + 1, want_cnt, out_sub),
-            _ -> false
+            _ -> {
+                let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
+                let ae: u64 = |mcor|::trim_end(src, s, comma);
+                let next_c: u64 = match comma < end {
+                    true -> comma + 1,
+                    _ -> end
+                };
+                let is_lt: bool = ae > s && src[s] == 39;
+                transition {
+                    is_lt && next_c <= end && (end - next_c) < (end - cur) ->
+                        walk_sg(src, prog, mono, sat_did, next_c, end, cur_subst, depth, idx, want_cnt, out_sub),
+                    !is_lt && ae > s && idx < want_cnt -> {
+                        transition parse_sg_one(src, prog, mono, sat_did, s, ae - s, cur_subst, depth, idx, out_sub) && next_c <= end && (end - next_c) < (end - cur) {
+                            true -> walk_sg(src, prog, mono, sat_did, next_c, end, cur_subst, depth, idx + 1, want_cnt, out_sub),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
         }
     }
 
@@ -3475,7 +3249,6 @@ machine resolve_sat_callable(
         out_sub: @mutable |mcor|::TypeSubst
     ) -> bool
         requires idx < 16
-        terminates?
     {
         let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, sat_did, idx);
         let next_d: u64 = match depth < 64 {
@@ -3543,9 +3316,7 @@ machine scalar_callable_matches(
     prog: @|pops|::ProgramArena,
     alias: u64,
     did: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition alias > 0 && alias < |arena|::MAX_DECLS && did > 0 && did < |arena|::MAX_DECLS {
         true -> check_signature(src, prog, alias, did),
         _ -> false
@@ -3557,7 +3328,6 @@ machine scalar_callable_matches(
         did: u64
     ) -> bool
         requires alias < |arena|::MAX_DECLS, did < |arena|::MAX_DECLS
-        terminates?
     {
         let expected: |ptab|::Decl = prog.decls[alias];
         let actual: |ptab|::Decl = prog.decls[did];
@@ -3575,9 +3345,7 @@ machine scalar_callable_matches(
     machine scalar_result(
         src: @[u8],
         d: |ptab|::Decl
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let ty: u16 = match d.ret_type_len > 0 {
             true -> |mcor|::resolve_fast_builtin(src, d.ret_type_start, d.ret_type_len),
             _ -> |psi|::TY_UNIT
@@ -3595,32 +3363,21 @@ machine scalar_callable_matches(
         count: u64,
         k: u64
     ) -> bool
-        terminates?
+        requires k <= 32
+        terminates by 32u64 - k
     {
         transition {
             k == count -> true,
-            k < count && k < 32 && want > 0 && want < |arena|::MAX_PARAMS && got > 0 && got < |arena|::MAX_PARAMS && want + k < |arena|::MAX_PARAMS && got + k < |arena|::MAX_PARAMS ->
-                check_param(src, prog, want, got, count, k),
-            _ -> false
-        }
-    }
-    machine check_param(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        want: u64,
-        got: u64,
-        count: u64,
-        k: u64
-    ) -> bool
-        requires want < |arena|::MAX_PARAMS, got < |arena|::MAX_PARAMS, k < 32, want + k < |arena|::MAX_PARAMS, got + k < |arena|::MAX_PARAMS
-        terminates?
-    {
-        let a: |ptab|::Param = prog.params[want + k];
-        let b: |ptab|::Param = prog.params[got + k];
-        let at: u16 = |mcor|::resolve_fast_builtin(src, a.type_start, a.type_len);
-        let bt: u16 = |mcor|::resolve_fast_builtin(src, b.type_start, b.type_len);
-        transition |psi|::int_bit_width(at) > 0 && at == bt && prog.param_flags[want + k] == prog.param_flags[got + k] {
-            true -> same_params(src, prog, want, got, count, k + 1),
+            k < count && k < 32 && want > 0 && want < |arena|::MAX_PARAMS && got > 0 && got < |arena|::MAX_PARAMS && want + k < |arena|::MAX_PARAMS && got + k < |arena|::MAX_PARAMS -> {
+                let a: |ptab|::Param = prog.params[want + k];
+                let b: |ptab|::Param = prog.params[got + k];
+                let at: u16 = |mcor|::resolve_fast_builtin(src, a.type_start, a.type_len);
+                let bt: u16 = |mcor|::resolve_fast_builtin(src, b.type_start, b.type_len);
+                transition |psi|::int_bit_width(at) > 0 && at == bt && prog.param_flags[want + k] == prog.param_flags[got + k] {
+                    true -> same_params(src, prog, want, got, count, k + 1),
+                    _ -> false
+                }
+            },
             _ -> false
         }
     }
@@ -3638,7 +3395,6 @@ machine applied_callable_matches(
     depth: u64
 ) -> bool
     requires expected_id < |arena|::MAX_DECLS, actual_id < |arena|::MAX_DECLS
-    terminates?
 {
     let expected: |ptab|::Decl = prog.decls[expected_id];
     let actual: |ptab|::Decl = prog.decls[actual_id];
@@ -3663,9 +3419,7 @@ machine applied_callable_matches(
         actual: |ptab|::Decl,
         actual_substitution: @|mcor|::TypeSubst,
         depth: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let expected_result: |mcor|::ResolvedType = resolve_signature_type(
             src,
             prog,
@@ -3704,7 +3458,8 @@ machine applied_callable_matches(
         parameter_index: u64,
         has_borrow_parameter: bool
     ) -> bool
-        terminates?
+        requires parameter_index <= 32
+        terminates by 32u64 - parameter_index
     {
         transition {
             parameter_index == expected.param_count -> true,
@@ -3765,9 +3520,7 @@ machine applied_callable_matches(
         length: u64,
         substitution: @|mcor|::TypeSubst,
         depth: u64
-    ) -> |mcor|::ResolvedType
-        terminates?
-    {
+    ) -> |mcor|::ResolvedType {
         let saved_file: u64 = prog.mods.active_fid;
         prog.mods.active_fid = declaration_file;
         let carrier: |mcor|::ResolvedType = match length == 0 {
@@ -3800,7 +3553,6 @@ machine applied_callable_matches(
         carrier: |mcor|::ResolvedType
     ) -> |mcor|::ResolvedType
         requires start <= end, end <= src.length
-        terminates?
     {
         let after_at: u64 = |mcor|::trim_start(src, start, end);
         let after_lifetime: u64 = match after_at <= end {
@@ -3832,9 +3584,7 @@ machine applied_callable_matches(
     machine same_type(
         expected: |mcor|::ResolvedType,
         actual: |mcor|::ResolvedType
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         expected.ok && actual.ok && expected.type_id != |psi|::TY_NONE && expected.type_id == actual.type_id && expected.elem_type == actual.elem_type
             && expected.array_len == actual.array_len && expected.copy_kind == actual.copy_kind && expected.elem_type != |psi|::TY_ARRAY && expected.elem_type != |psi|::TY_SLICE
             && !|psi|::is_borrow_type(expected.elem_type)
@@ -3855,9 +3605,7 @@ machine instantiate_callable_application(
     expected_arguments: @|mcor|::TypeSubst,
     enclosing: @|mcor|::TypeSubst,
     depth: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let count: u64 = |mcor|::count_non_lt_gparams(prog, template);
     transition {
         template > 0 && template < |arena|::MAX_DECLS && count > 0 && count <= 16 && args_s <= args_e && args_e <= src.length && depth < |mcor|::MAX_MONO_DEPTH - 1 ->
@@ -3879,7 +3627,6 @@ machine instantiate_callable_application(
         depth: u64
     ) -> u64
         requires template < |arena|::MAX_DECLS, args_s <= args_e, args_e <= src.length, count <= 16, depth < |mcor|::MAX_MONO_DEPTH - 1
-        terminates?
     {
         mutable sub: |mcor|::TypeSubst = |mcor|::empty_subst();
         sub.template_decl = template;
@@ -3909,7 +3656,6 @@ machine instantiate_callable_application(
         depth: u64
     ) -> u64
         requires expected_alias < |arena|::MAX_DECLS, actual_id < |arena|::MAX_DECLS
-        terminates?
     {
         let argument_start: u64 = expected_parameter.trait_args_start;
         let argument_length: u64 = expected_parameter.trait_args_len;
@@ -3948,7 +3694,6 @@ machine instantiate_callable_application(
         depth: u64
     ) -> u64
         requires expected_alias < |arena|::MAX_DECLS, actual_id < |arena|::MAX_DECLS, argument_start <= argument_end, argument_end <= src.length, argument_count <= 16, expected_arguments.template_decl < |arena|::MAX_DECLS
-        terminates?
     {
         mutable expected_substitution: |mcor|::TypeSubst = |mcor|::empty_subst();
         expected_substitution.template_decl = expected_alias;
@@ -3983,55 +3728,22 @@ machine instantiate_callable_application(
             _ -> 0
         }
     }
-    machine walk(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        template: u64,
-        cur: u64,
-        end: u64,
-        enclosing: @|mcor|::TypeSubst,
-        depth: u64,
-        k: u64,
-        count: u64,
-        sub: @mutable |mcor|::TypeSubst
-    ) -> bool
-        requires template < |arena|::MAX_DECLS, end <= src.length, count <= 16
-        terminates?
-    {
-        let start: u64 = |mcor|::trim_start(src, cur, end);
-        transition {
-            start == end -> (k == count),
-            start < end && k < count && k < 16 -> step(src, prog, mono, template, start, end, enclosing, depth, k, count, sub),
-            _ -> false
-        }
-    }
-    machine step(
+    machine bind_one(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         template: u64,
         start: u64,
-        end: u64,
+        len: u64,
         enclosing: @|mcor|::TypeSubst,
         depth: u64,
         k: u64,
-        count: u64,
         sub: @mutable |mcor|::TypeSubst
     ) -> bool
-        requires template < |arena|::MAX_DECLS, start < end, end <= src.length, k < 16, count <= 16
-        terminates?
+        requires template < |arena|::MAX_DECLS, k < 16
     {
-        let comma: u64 = |mcor|::find_top_byte(src, start, end, 44);
-        let stop: u64 = |mcor|::trim_end(src, start, comma);
-        let len: u64 = match stop > start {
-            true -> stop - start,
-            _ -> 0
-        };
         let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, template, k);
-        let is_lifetime: bool = len > 0 && src[start] == 39;
-        let ok: bool = match {
-            is_lifetime -> true,
+        match {
             len > 0 && gp.kind == |arena|::GPARAM_TYPE -> {
                 let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, start, len, enclosing, depth);
                 let base_type: u16 = |psi|::strip_domains(prog, rt.type_id);
@@ -4100,29 +3812,51 @@ machine instantiate_callable_application(
                 }
             },
             _ -> false
-        };
-        let next: u64 = match comma < end {
-            true -> comma + 1,
-            _ -> end
-        };
-        transition ok {
-            true ->
-                walk(
-                    src,
-                    prog,
-                    mono,
-                    template,
-                    next,
-                    end,
-                    enclosing,
-                    depth,
-                    match is_lifetime {
-                        true -> k,
-                        _ -> k + 1
+        }
+    }
+
+    machine walk(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        template: u64,
+        cur: u64,
+        end: u64,
+        enclosing: @|mcor|::TypeSubst,
+        depth: u64,
+        k: u64,
+        count: u64,
+        sub: @mutable |mcor|::TypeSubst
+    ) -> bool
+        requires template < |arena|::MAX_DECLS, cur <= end, end <= src.length, k <= 16, count <= 16
+        terminates by end - cur
+    {
+        let start: u64 = |mcor|::trim_start(src, cur, end);
+        transition {
+            start >= end -> (k == count),
+            start < end && k < count && k < 16 -> {
+                let comma: u64 = |mcor|::find_top_byte(src, start, end, 44);
+                let stop: u64 = |mcor|::trim_end(src, start, comma);
+                let len: u64 = match stop > start {
+                    true -> stop - start,
+                    _ -> 0
+                };
+                let next: u64 = match comma < end {
+                    true -> comma + 1,
+                    _ -> end
+                };
+                let is_lifetime: bool = len > 0 && src[start] == 39;
+                transition {
+                    is_lifetime && next <= end && (end - next) < (end - cur) -> walk(src, prog, mono, template, next, end, enclosing, depth, k, count, sub),
+                    !is_lifetime -> {
+                        transition bind_one(src, prog, mono, template, start, len, enclosing, depth, k, sub) && next <= end && (end - next) < (end - cur) {
+                            true -> walk(src, prog, mono, template, next, end, enclosing, depth, k + 1, count, sub),
+                            _ -> false
+                        }
                     },
-                    count,
-                    sub
-                ),
+                    _ -> false
+                }
+            },
             _ -> false
         }
     }
@@ -4141,7 +3875,6 @@ machine parse_one_explicit_garg(
     out_subst: @mutable |mcor|::TypeSubst
 ) -> bool
     requires idx < 16
-    terminates?
 {
     let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, target_did, idx);
     transition {
@@ -4164,7 +3897,6 @@ machine parse_one_explicit_garg(
         out_subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires idx < 16
-        terminates?
     {
         let argument: ValueArgument = resolve_value_argument(src, prog, gp, a_s, a_l, cur_subst);
         transition argument.kind != 0 {
@@ -4179,7 +3911,6 @@ machine parse_one_explicit_garg(
         out_subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires idx < 16
-        terminates?
     {
         out_subst.arg_kinds[idx] = kind;
         out_subst.arg_consts[idx] = v;
@@ -4197,7 +3928,6 @@ machine parse_one_explicit_garg(
         out_subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires idx < 16
-        terminates?
     {
         let next_d: u64 = match depth < 64 {
             true -> depth + 1,
@@ -4223,7 +3953,6 @@ machine parse_one_explicit_garg(
         out_subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires idx < 16
-        terminates?
     {
         out_subst.arg_kinds[idx] = |arena|::GPARAM_TYPE;
         out_subst.arg_types[idx] = tid;
@@ -4243,7 +3972,6 @@ machine parse_one_explicit_garg(
         out_subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires idx < 16
-        terminates?
     {
         let cur_out: |mcor|::TypeSubst = |mcor|::TypeSubst {
             template_decl: out_subst.template_decl,
@@ -4266,7 +3994,6 @@ machine parse_one_explicit_garg(
         out_subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires idx < 16
-        terminates?
     {
         out_subst.arg_kinds[idx] = kind;
         out_subst.arg_types[idx] = tag;
@@ -4280,7 +4007,6 @@ machine parse_one_explicit_garg(
         out_subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires idx < 16
-        terminates?
     {
         out_subst.arg_kinds[idx] = kind;
         out_subst.arg_consts[idx] = did;
@@ -4299,7 +4025,6 @@ machine parse_one_explicit_garg(
         out_subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires idx < 16
-        terminates?
     {
         let gp_fwd: u64 = match cur_subst.template_decl > 0 {
             true -> |mcor|::find_non_lt_gparam(src, prog, cur_subst.template_decl, |arena|::GPARAM_CALLABLE, a_s, a_l),
@@ -4395,9 +4120,7 @@ machine parse_one_explicit_garg(
             src: @[u8],
             prog: @|pops|::ProgramArena,
             gp: |ptab|::GenericParam
-        ) -> u64
-            terminates?
-        {
+        ) -> u64 {
             transition gp.trait_decl_id > 0 {
                 true -> gp.trait_decl_id,
                 _ -> lookup_ca(src, prog, gp.trait_args_start, gp.trait_args_len)
@@ -4407,9 +4130,7 @@ machine parse_one_explicit_garg(
                 prog: @|pops|::ProgramArena,
                 s: u64,
                 l: u64
-            ) -> u64
-                terminates?
-            {
+            ) -> u64 {
                 transition l > 0 {
                     true -> do_ca(src, prog, s, l),
                     _ -> 0
@@ -4420,9 +4141,7 @@ machine parse_one_explicit_garg(
                 prog: @|pops|::ProgramArena,
                 s: u64,
                 l: u64
-            ) -> u64
-                terminates?
-            {
+            ) -> u64 {
                 let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, s, l);
                 let afid: u64 = prog.mods.active_fid;
                 let cdid0: u64 = match qn.is_qual {
@@ -4440,7 +4159,6 @@ machine parse_one_explicit_garg(
             did: u64
         ) -> u64
             requires did < |arena|::MAX_DECLS
-            terminates?
         {
             prog.decls[did].parent_decl
         }
@@ -4449,7 +4167,6 @@ machine parse_one_explicit_garg(
             did: u64
         ) -> bool
             requires did < |arena|::MAX_DECLS
-            terminates?
         {
             prog.decls[did].kind == |arena|::DECL_TRAIT || prog.decls[did].kind == |arena|::DECL_BOUNDARY
         }
@@ -4458,7 +4175,6 @@ machine parse_one_explicit_garg(
             did: u64
         ) -> u64
             requires did < |arena|::MAX_DECLS
-            terminates?
         {
             prog.decls[did].const_val
         }
@@ -4475,9 +4191,7 @@ public machine parse_explicit_gargs(
     cur_subst: @|mcor|::TypeSubst,
     depth: u64,
     out_subst: @mutable |mcor|::TypeSubst
-) -> bool
-    terminates?
-{
+) -> bool {
     let want_cnt: u64 = |mcor|::count_non_lt_gparams(prog, target_did);
     out_subst.template_decl = target_did;
     out_subst.arg_count = match want_cnt <= 16 {
@@ -4513,56 +4227,34 @@ public machine parse_explicit_gargs(
         want_cnt: u64,
         out_subst: @mutable |mcor|::TypeSubst
     ) -> bool
-        requires end <= src.length, want_cnt <= 16
-        terminates?
+        requires cur <= end, end <= src.length, idx <= 16, want_cnt <= 16
+        terminates by end - cur
     {
         let s: u64 = |mcor|::trim_start(src, cur, end);
         transition {
             s >= end && idx == want_cnt -> true,
             s >= end -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_ARITY, s),
-            _ -> step(src, prog, mono, target_did, s, end, cur_subst, depth, idx, want_cnt, out_subst)
-        }
-    }
-
-    machine step(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        target_did: u64,
-        s: u64,
-        end: u64,
-        cur_subst: @|mcor|::TypeSubst,
-        depth: u64,
-        idx: u64,
-        want_cnt: u64,
-        out_subst: @mutable |mcor|::TypeSubst
-    ) -> bool
-        requires s < end, end <= src.length, want_cnt <= 16
-        terminates?
-    {
-        let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
-        let ae: u64 = |mcor|::trim_end(src, s, comma);
-        let next_c: u64 = match comma < end {
-            true -> comma + 1,
-            _ -> end
-        };
-        let is_lt: bool = ae > s && src[s] == 39;
-        let ok_one: bool = !is_lt && ae > s && idx < want_cnt && parse_one_explicit_garg(
-            src,
-            prog,
-            mono,
-            target_did,
-            s,
-            ae - s,
-            cur_subst,
-            depth,
-            idx,
-            out_subst
-        );
-        transition {
-            is_lt -> walk(src, prog, mono, target_did, next_c, end, cur_subst, depth, idx, want_cnt, out_subst),
-            ok_one -> walk(src, prog, mono, target_did, next_c, end, cur_subst, depth, idx + 1, want_cnt, out_subst),
-            _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_ARITY, s)
+            _ -> {
+                let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
+                let ae: u64 = |mcor|::trim_end(src, s, comma);
+                let next_c: u64 = match comma < end {
+                    true -> comma + 1,
+                    _ -> end
+                };
+                let is_lt: bool = ae > s && src[s] == 39;
+                transition {
+                    is_lt && next_c <= end && (end - next_c) < (end - cur) ->
+                        walk(src, prog, mono, target_did, next_c, end, cur_subst, depth, idx, want_cnt, out_subst),
+                    !is_lt && ae > s && idx < want_cnt -> {
+                        transition parse_one_explicit_garg(src, prog, mono, target_did, s, ae - s, cur_subst, depth, idx, out_subst) && next_c <= end
+                                && (end - next_c) < (end - cur) {
+                            true -> walk(src, prog, mono, target_did, next_c, end, cur_subst, depth, idx + 1, want_cnt, out_subst),
+                            _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_ARITY, s)
+                        }
+                    },
+                    _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_ARITY, s)
+                }
+            }
         }
     }
 }
@@ -4578,7 +4270,6 @@ machine check_type_eq_reqs(
     depth: u64
 ) -> bool
     requires template_id < |arena|::MAX_DECLS
-    terminates?
 {
     let fr: u64 = prog.decls[template_id].first_req;
     let rc: u64 = prog.decls[template_id].req_count;
@@ -4607,33 +4298,18 @@ machine check_type_eq_reqs(
         grp: u64,
         pos: u64
     ) -> bool
-        requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS
-        terminates?
+        requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, grp <= 8
+        terminates by 8u64 - grp
     {
         transition grp < 8 {
-            true -> check_one_group(src, prog, mono, fr, rc, subst, depth, grp, pos),
+            true -> {
+                let res: u8 = scan_group(src, prog, mono, fr, rc, subst, depth, grp, 0, 0, 0);
+                transition {
+                    res == 1 -> |mcor|::fail_mono(mono, |arena|::CHK_TYPE_EQ_FAILED, pos),
+                    _ -> walk_groups(src, prog, mono, fr, rc, subst, depth, grp + 1, pos)
+                }
+            },
             _ -> true
-        }
-    }
-
-    machine check_one_group(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        fr: u64,
-        rc: u64,
-        subst: @|mcor|::TypeSubst,
-        depth: u64,
-        grp: u64,
-        pos: u64
-    ) -> bool
-        requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, grp < 8
-        terminates?
-    {
-        let res: u8 = scan_group(src, prog, mono, fr, rc, subst, depth, grp, 0, 0, 0);
-        transition {
-            res == 1 -> |mcor|::fail_mono(mono, |arena|::CHK_TYPE_EQ_FAILED, pos),
-            _ -> walk_groups(src, prog, mono, fr, rc, subst, depth, grp + 1, pos)
         }
     }
 
@@ -4650,11 +4326,38 @@ machine check_type_eq_reqs(
         seen: u8,
         matched: u8
     ) -> u8
-        requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS
-        terminates?
+        requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, k <= |arena|::MAX_REQS
+        terminates by |arena|::MAX_REQS - k
     {
         transition k < rc && k < |arena|::MAX_REQS && fr + k < |arena|::MAX_REQS {
-            true -> step_clause(src, prog, mono, fr, rc, subst, depth, grp, k, fr + k, seen, matched),
+            true -> {
+                let r: |ptab|::ReqClause = prog.reqs[fr + k];
+                let r_grp: u64 = r.param_index >> 4;
+                let r_gp: u64 = r.param_index & 15;
+                let gp_k: u64 = match r_gp >= 1 && r_gp <= 16 {
+                    true -> r_gp - 1,
+                    _ -> 16
+                };
+                transition r.op == |arena|::REQ_TYPE_EQ && r_grp == grp && gp_k < 16 {
+                    true -> {
+                        let ty_s: u64 = r.imm >> 32;
+                        let ty_l: u64 = r.imm & 4294967295;
+                        let next_d: u64 = match depth < 64 {
+                            true -> depth + 1,
+                            _ -> 64
+                        };
+                        let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, ty_s, ty_l, subst, next_d);
+                        let is_ph: bool = |mfld|::is_placeholder_ty(prog, subst.arg_types[gp_k]);
+                        let same_shape: bool = rt.type_id != |psi|::TY_ARRAY || ((subst.arg_consts[gp_k] >> 16) == rt.array_len && (subst.arg_consts[gp_k] & 65535u64) == (rt.elem_type as u64));
+                        let hit: u8 = match matched != 0 || is_ph || (rt.ok && same_shape && rt.type_id == subst.arg_types[gp_k]) {
+                            true -> 1,
+                            _ -> 0
+                        };
+                        scan_group(src, prog, mono, fr, rc, subst, depth, grp, k + 1, 1, hit)
+                    },
+                    _ -> scan_group(src, prog, mono, fr, rc, subst, depth, grp, k + 1, seen, matched)
+                }
+            },
             _ ->
                 match seen == 0 {
                     true -> 0,
@@ -4665,70 +4368,6 @@ machine check_type_eq_reqs(
                         }
                 }
         }
-    }
-
-    machine step_clause(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        fr: u64,
-        rc: u64,
-        subst: @|mcor|::TypeSubst,
-        depth: u64,
-        grp: u64,
-        k: u64,
-        slot: u64,
-        seen: u8,
-        matched: u8
-    ) -> u8
-        requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, k < |arena|::MAX_REQS, slot < |arena|::MAX_REQS
-        terminates?
-    {
-        let r: |ptab|::ReqClause = prog.reqs[slot];
-        let r_grp: u64 = r.param_index >> 4;
-        let r_gp: u64 = r.param_index & 15;
-        let gp_k: u64 = match r_gp >= 1 && r_gp <= 16 {
-            true -> r_gp - 1,
-            _ -> 16
-        };
-        transition r.op == |arena|::REQ_TYPE_EQ && r_grp == grp && gp_k < 16 {
-            true -> eval_disj(src, prog, mono, fr, rc, subst, depth, grp, k, gp_k, r.imm, matched),
-            _ -> scan_group(src, prog, mono, fr, rc, subst, depth, grp, k + 1, seen, matched)
-        }
-    }
-
-    machine eval_disj(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        fr: u64,
-        rc: u64,
-        subst: @|mcor|::TypeSubst,
-        depth: u64,
-        grp: u64,
-        k: u64,
-        gp_k: u64,
-        imm: u64,
-        matched: u8
-    ) -> u8
-        requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, k < |arena|::MAX_REQS, gp_k < 16
-        terminates?
-    {
-        let ty_s: u64 = imm >> 32;
-        let ty_l: u64 = imm & 4294967295;
-        let next_d: u64 = match depth < 64 {
-            true -> depth + 1,
-            _ -> 64
-        };
-        let actual: u16 = subst.arg_types[gp_k];
-        let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, ty_s, ty_l, subst, next_d);
-        let is_ph: bool = |mfld|::is_placeholder_ty(prog, subst.arg_types[gp_k]);
-        let same_shape: bool = rt.type_id != |psi|::TY_ARRAY || ((subst.arg_consts[gp_k] >> 16) == rt.array_len && (subst.arg_consts[gp_k] & 65535u64) == (rt.elem_type as u64));
-        let hit: u8 = match matched != 0 || is_ph || (rt.ok && same_shape && rt.type_id == subst.arg_types[gp_k]) {
-            true -> 1,
-            _ -> 0
-        };
-        scan_group(src, prog, mono, fr, rc, subst, depth, grp, k + 1, 1, hit)
     }
 }
 
@@ -4744,7 +4383,6 @@ machine clone_machine_params_and_reqs(
     depth: u64
 ) -> bool
     requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS
-    terminates?
 {
     let td: |ptab|::Decl = prog.decls[template_id];
     let nfp: u64 = match prog.param_count < |arena|::MAX_PARAMS - 1 {
@@ -4779,7 +4417,8 @@ machine clone_machine_params_and_reqs(
         substitution: @|mcor|::TypeSubst,
         slot: u64
     ) -> bool
-        terminates?
+        requires slot <= 16
+        terminates by 16u64 - slot
     {
         transition {
             slot == (substitution.arg_count as u64) -> true,
@@ -4822,51 +4461,38 @@ machine clone_machine_params_and_reqs(
         subst: @|mcor|::TypeSubst,
         depth: u64
     ) -> bool
-        terminates?
+        requires k <= |arena|::MAX_PARAMS
+        terminates by |arena|::MAX_PARAMS - k
     {
         transition k < pc && fp <= |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS {
-            true -> step_p(src, prog, mono, fp, pc, k, fp + k, subst, depth),
-            _ -> (k >= pc)
-        }
-    }
-
-    machine step_p(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        fp: u64,
-        pc: u64,
-        k: u64,
-        slot: u64,
-        subst: @|mcor|::TypeSubst,
-        depth: u64
-    ) -> bool
-        requires k < |arena|::MAX_PARAMS, slot < |arena|::MAX_PARAMS
-        terminates?
-    {
-        let p: |ptab|::Param = prog.params[slot];
-        let next_d: u64 = match depth < 64 {
-            true -> depth + 1,
-            _ -> 64
-        };
-        let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, p.type_start, p.type_len, subst, next_d);
-        let np: |ptab|::Param = |ptab|::Param {
-            type_id: rt.type_id,
-            lifetime_id: p.lifetime_id,
-            name_start: p.name_start,
-            name_len: p.name_len,
-            type_start: p.type_start,
-            type_len: p.type_len
-        };
-        let flags: u8 = prog.param_flags[slot];
-        let pushed: bool = rt.ok && |arena|::push_param(prog, np, p.name_start);
-        let destination: u64 = prog.param_count;
-        transition pushed && destination > 0 && destination < |arena|::MAX_PARAMS {
             true -> {
-                prog.param_flags[destination] = flags;
-                clone_params(src, prog, mono, fp, pc, k + 1, subst, depth)
+                let slot: u64 = fp + k;
+                let p: |ptab|::Param = prog.params[slot];
+                let next_d: u64 = match depth < 64 {
+                    true -> depth + 1,
+                    _ -> 64
+                };
+                let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, p.type_start, p.type_len, subst, next_d);
+                let np: |ptab|::Param = |ptab|::Param {
+                    type_id: rt.type_id,
+                    lifetime_id: p.lifetime_id,
+                    name_start: p.name_start,
+                    name_len: p.name_len,
+                    type_start: p.type_start,
+                    type_len: p.type_len
+                };
+                let flags: u8 = prog.param_flags[slot];
+                let pushed: bool = rt.ok && |arena|::push_param(prog, np, p.name_start);
+                let destination: u64 = prog.param_count;
+                transition pushed && destination > 0 && destination < |arena|::MAX_PARAMS {
+                    true -> {
+                        prog.param_flags[destination] = flags;
+                        clone_params(src, prog, mono, fp, pc, k + 1, subst, depth)
+                    },
+                    _ -> false
+                }
             },
-            _ -> false
+            _ -> (k >= pc)
         }
     }
 
@@ -4877,32 +4503,21 @@ machine clone_machine_params_and_reqs(
         k: u64,
         copied: u64
     ) -> u64
-        terminates?
+        requires k <= |arena|::MAX_REQS
+        terminates by |arena|::MAX_REQS - k
     {
         transition k < rc && fr <= |arena|::MAX_REQS && k < |arena|::MAX_REQS && fr + k < |arena|::MAX_REQS && copied < |arena|::MAX_REQS {
-            true -> step_r(prog, fr, rc, k, fr + k, copied),
+            true -> {
+                let r: |ptab|::ReqClause = prog.reqs[fr + k];
+                let push_ok: bool = r.op != |arena|::REQ_TYPE_EQ && |arena|::push_req(prog, r, 0);
+                let inc: u64 = match push_ok {
+                    true -> 1,
+                    _ -> 0
+                };
+                clone_reqs(prog, fr, rc, k + 1, copied + inc)
+            },
             _ -> copied
         }
-    }
-
-    machine step_r(
-        prog: @mutable |pops|::ProgramArena,
-        fr: u64,
-        rc: u64,
-        k: u64,
-        slot: u64,
-        copied: u64
-    ) -> u64
-        requires k < |arena|::MAX_REQS, slot < |arena|::MAX_REQS, copied < |arena|::MAX_REQS
-        terminates?
-    {
-        let r: |ptab|::ReqClause = prog.reqs[slot];
-        let push_ok: bool = r.op != |arena|::REQ_TYPE_EQ && |arena|::push_req(prog, r, 0);
-        let inc: u64 = match push_ok {
-            true -> 1,
-            _ -> 0
-        };
-        clone_reqs(prog, fr, rc, k + 1, copied + inc)
     }
 
     machine write_pr(
@@ -4917,7 +4532,6 @@ machine clone_machine_params_and_reqs(
         subst: @|mcor|::TypeSubst
     ) -> bool
         requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS
-        terminates?
     {
         prog.decls[new_did].first_param = match pc > 0 {
             true -> nfp,
@@ -4945,88 +4559,81 @@ machine clone_machine_params_and_reqs(
         seen: u64,
         subst: @|mcor|::TypeSubst
     )
-        terminates?
+        requires k <= |arena|::MAX_GPARAMS
+        terminates by |arena|::MAX_GPARAMS - k
     {
         transition k < gc && fg <= |arena|::MAX_GPARAMS && k < |arena|::MAX_GPARAMS && fg + k < |arena|::MAX_GPARAMS && seen < 16 {
-            true -> step_cg(src, prog, new_did, fid, fg, gc, k, fg + k, seen, subst),
+            true -> {
+                let gp: |ptab|::GenericParam = prog.gparams[fg + k];
+                let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE && gp.kind != |arena|::GPARAM_SOME;
+                let next_seen: u64 = match is_nl {
+                    true -> seen + 1,
+                    _ -> seen
+                };
+                let scalar: bool = |psi|::int_bit_width(gp.const_ty_id) > 0 || gp.const_ty_id == |psi|::TY_BOOL;
+                match scalar && is_nl && (gp.kind == |arena|::GPARAM_CONST || gp.kind == |arena|::GPARAM_RUNTIME_VAL) && seen < (subst.arg_count as u64)
+                        && subst.arg_kinds[seen] == |arena|::GPARAM_CONST && gp.name_len > 0 {
+                    true -> {
+                        let cd: |ptab|::Decl = |ptab|::Decl {
+                            kind: |arena|::DECL_CONST,
+                            flags: 0,
+                            copy_kind: |arena|::COPY_COPY,
+                            ret_lifetime_origin: 0,
+                            file_id: fid,
+                            parent_decl: new_did,
+                            name_start: gp.name_start,
+                            name_len: gp.name_len,
+                            body_start: 0,
+                            body_len: 0,
+                            first_param: 0,
+                            param_count: 0,
+                            first_member: 0,
+                            member_count: 0,
+                            ret_type_start: 0,
+                            ret_type_len: 0,
+                            first_req: 0,
+                            req_count: 0,
+                            first_contract: 0,
+                            contract_count: 0,
+                            first_lifetime: 0,
+                            lifetime_count: 0,
+                            first_gparam: 0,
+                            gparam_count: 0,
+                            alias_type_start: 0,
+                            alias_type_len: 0,
+                            mono_origin_decl: 0,
+                            mono_id: 0,
+                            byte_size: gp.const_ty_id as u64,
+                            align: 8,
+                            const_val: subst.arg_consts[seen]
+                        };
+                        match |arena|::push_decl(prog, cd, gp.name_start) {
+                            true -> {
+                                let cdid: u64 = prog.decl_count;
+                                _ = |arena|::index_decl(src, prog, cdid);
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                seed_const_gparams(src, prog, new_did, fid, fg, gc, k + 1, next_seen, subst)
+            },
             _ -> {
             }
         }
-        machine step_cg(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            new_did: u64,
-            fid: u64,
-            fg: u64,
-            gc: u64,
-            k: u64,
-            slot: u64,
-            seen: u64,
-            subst: @|mcor|::TypeSubst
-        )
-            requires k < |arena|::MAX_GPARAMS, slot < |arena|::MAX_GPARAMS, seen < 16
-            terminates?
-        {
-            let gp: |ptab|::GenericParam = prog.gparams[slot];
-            let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE && gp.kind != |arena|::GPARAM_SOME;
-            let next_seen: u64 = match is_nl {
-                true -> seen + 1,
-                _ -> seen
-            };
-            let scalar: bool = |psi|::int_bit_width(gp.const_ty_id) > 0 || gp.const_ty_id == |psi|::TY_BOOL;
-            match scalar && is_nl && (gp.kind == |arena|::GPARAM_CONST || gp.kind == |arena|::GPARAM_RUNTIME_VAL) && seen < (subst.arg_count as u64)
-                    && subst.arg_kinds[seen] == |arena|::GPARAM_CONST && gp.name_len > 0 {
-                true -> {
-                    let cd: |ptab|::Decl = |ptab|::Decl {
-                        kind: |arena|::DECL_CONST,
-                        flags: 0,
-                        copy_kind: |arena|::COPY_COPY,
-                        ret_lifetime_origin: 0,
-                        file_id: fid,
-                        parent_decl: new_did,
-                        name_start: gp.name_start,
-                        name_len: gp.name_len,
-                        body_start: 0,
-                        body_len: 0,
-                        first_param: 0,
-                        param_count: 0,
-                        first_member: 0,
-                        member_count: 0,
-                        ret_type_start: 0,
-                        ret_type_len: 0,
-                        first_req: 0,
-                        req_count: 0,
-                        first_contract: 0,
-                        contract_count: 0,
-                        first_lifetime: 0,
-                        lifetime_count: 0,
-                        first_gparam: 0,
-                        gparam_count: 0,
-                        alias_type_start: 0,
-                        alias_type_len: 0,
-                        mono_origin_decl: 0,
-                        mono_id: 0,
-                        byte_size: gp.const_ty_id as u64,
-                        align: 8,
-                        const_val: subst.arg_consts[seen]
-                    };
-                    match |arena|::push_decl(prog, cd, gp.name_start) {
-                        true -> {
-                            let cdid: u64 = prog.decl_count;
-                            _ = |arena|::index_decl(src, prog, cdid);
-                        },
-                        _ -> {
-                        }
-                    };
-                },
-                _ -> {
-                }
-            };
-            transition {
-                _ -> seed_const_gparams(src, prog, new_did, fid, fg, gc, k + 1, next_seen, subst)
-            }
-        }
     }
+}
+
+data SumVarRes [copy] {
+    ok: bool;
+    cur_off: u64;
+    cur_al: u64;
+    v_uninh: u8;
+    anc: u8;
+    aln: u8;
 }
 
 // --- Core on-demand monomorphizer: `instantiate_decl` (100% acyclic!) ---
@@ -5038,9 +4645,7 @@ public machine instantiate_decl(
     template_id: u64,
     subst: @|mcor|::TypeSubst,
     depth: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition template_id > 0 && template_id <= prog.decl_count && template_id < |arena|::MAX_DECLS {
         true -> {
             // Calls retain the argument spans. The shared machine depends only
@@ -5061,7 +4666,8 @@ public machine instantiate_decl(
         arguments: @|mcor|::TypeSubst,
         slot: u64
     ) -> bool
-        terminates?
+        requires slot <= 16
+        terminates by 16u64 - slot
     {
         transition {
             slot >= 16 || slot >= (arguments.arg_count as u64) -> false,
@@ -5074,7 +4680,8 @@ public machine instantiate_decl(
         arguments: @mutable |mcor|::TypeSubst,
         slot: u64
     )
-        terminates?
+        requires slot <= 16
+        terminates by 16u64 - slot
     {
         transition slot < 16 && slot < (arguments.arg_count as u64) {
             true -> {
@@ -5101,7 +4708,6 @@ public machine instantiate_decl(
         depth: u64
     ) -> u64
         requires template_id < |arena|::MAX_DECLS
-        terminates?
     {
         let hit: u64 = |mcor|::lookup_applied_mono(src, prog, mono, template_id, subst, depth);
         transition {
@@ -5118,7 +4724,6 @@ public machine instantiate_decl(
         hit: u64
     ) -> u64
         requires hit < |mcor|::MAX_MONOS
-        terminates?
     {
         mono.concrete_decl[hit]
     }
@@ -5127,9 +4732,7 @@ public machine instantiate_decl(
         mono: @mutable |mcor|::MonoTable,
         code: u8,
         pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = |mcor|::fail_mono(mono, code, pos);
         0
     }
@@ -5143,7 +4746,6 @@ public machine instantiate_decl(
         depth: u64
     ) -> u64
         requires template_id < |arena|::MAX_DECLS
-        terminates?
     {
         mutable eff_sub: |mcor|::TypeSubst = refine_placeholder_type_eqs(src, prog, mono, template_id, subst, depth);
         let hit2: u64 = |mcor|::lookup_applied_mono(src, prog, mono, template_id, @eff_sub, depth);
@@ -5166,7 +4768,6 @@ public machine instantiate_decl(
         depth: u64
     ) -> |mcor|::TypeSubst
         requires template_id < |arena|::MAX_DECLS
-        terminates?
     {
         mutable out: |mcor|::TypeSubst = |mcor|::TypeSubst {
             template_decl: subst.template_decl,
@@ -5193,36 +4794,21 @@ public machine instantiate_decl(
             grp: u64,
             out: @mutable |mcor|::TypeSubst
         )
-            requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS
-            terminates?
+            requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, grp <= 8
+            terminates by 8u64 - grp
         {
             transition grp < 8 {
-                true -> step_g(src, prog, mono, fr, rc, depth, grp, out),
+                true -> {
+                    let cnt: u64 = count_grp(prog, fr, rc, grp, 0, 0);
+                    match cnt == 1 {
+                        true -> apply_single(src, prog, mono, fr, rc, grp, depth, 0, out),
+                        _ -> {
+                        }
+                    };
+                    walk_g(src, prog, mono, fr, rc, depth, grp + 1, out)
+                },
                 _ -> {
                 }
-            }
-        }
-        machine step_g(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            fr: u64,
-            rc: u64,
-            depth: u64,
-            grp: u64,
-            out: @mutable |mcor|::TypeSubst
-        )
-            requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, grp < 8
-            terminates?
-        {
-            let cnt: u64 = count_grp(prog, fr, rc, grp, 0, 0);
-            match cnt == 1 {
-                true -> apply_single(src, prog, mono, fr, rc, grp, depth, 0, out),
-                _ -> {
-                }
-            };
-            transition {
-                _ -> walk_g(src, prog, mono, fr, rc, depth, grp + 1, out)
             }
         }
         machine count_grp(
@@ -5233,33 +4819,16 @@ public machine instantiate_decl(
             k: u64,
             acc: u64
         ) -> u64
-            requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS
-            terminates?
+            requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, k <= rc
+            terminates by rc - k
         {
             transition k < rc && k < |arena|::MAX_REQS && fr + k < |arena|::MAX_REQS {
-                true -> step_cg(prog, fr, rc, grp, k, fr + k, acc),
-                _ -> acc
-            }
-        }
-        machine step_cg(
-            prog: @|pops|::ProgramArena,
-            fr: u64,
-            rc: u64,
-            grp: u64,
-            k: u64,
-            slot: u64,
-            acc: u64
-        ) -> u64
-            requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, k < |arena|::MAX_REQS, slot < |arena|::MAX_REQS
-            terminates?
-        {
-            let r: |ptab|::ReqClause = prog.reqs[slot];
-            let inc: u64 = match r.op == |arena|::REQ_TYPE_EQ && (r.param_index >> 4) == grp {
-                true -> 1,
-                _ -> 0
-            };
-            transition {
-                _ ->
+                true -> {
+                    let r: |ptab|::ReqClause = prog.reqs[fr + k];
+                    let inc: u64 = match r.op == |arena|::REQ_TYPE_EQ && (r.param_index >> 4) == grp {
+                        true -> 1,
+                        _ -> 0
+                    };
                     count_grp(
                         prog,
                         fr,
@@ -5271,6 +4840,8 @@ public machine instantiate_decl(
                             _ -> acc
                         }
                     )
+                },
+                _ -> acc
             }
         }
         machine apply_single(
@@ -5284,62 +4855,47 @@ public machine instantiate_decl(
             k: u64,
             out: @mutable |mcor|::TypeSubst
         )
-            requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS
-            terminates?
+            requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, k <= rc
+            terminates by rc - k
         {
             transition k < rc && k < |arena|::MAX_REQS && fr + k < |arena|::MAX_REQS {
-                true -> step_as(src, prog, mono, fr, rc, grp, depth, k, fr + k, out),
-                _ -> {
-                }
-            }
-        }
-        machine step_as(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            fr: u64,
-            rc: u64,
-            grp: u64,
-            depth: u64,
-            k: u64,
-            slot: u64,
-            out: @mutable |mcor|::TypeSubst
-        )
-            requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, k < |arena|::MAX_REQS, slot < |arena|::MAX_REQS
-            terminates?
-        {
-            let r: |ptab|::ReqClause = prog.reqs[slot];
-            let r_gp: u64 = r.param_index & 15;
-            let gp_k: u64 = match r_gp >= 1 && r_gp <= 16 {
-                true -> r_gp - 1,
-                _ -> 16
-            };
-            transition r.op == |arena|::REQ_TYPE_EQ && (r.param_index >> 4) == grp && gp_k < 16 && |mfld|::is_placeholder_ty(prog, out.arg_types[gp_k]) {
                 true -> {
-                    let ty_s: u64 = r.imm >> 32;
-                    let ty_l: u64 = r.imm & 4294967295u64;
-                    let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
-                    let next_d: u64 = match depth < 64 {
-                        true -> depth + 1,
-                        _ -> 64
+                    let r: |ptab|::ReqClause = prog.reqs[fr + k];
+                    let r_gp: u64 = r.param_index & 15;
+                    let gp_k: u64 = match r_gp >= 1 && r_gp <= 16 {
+                        true -> r_gp - 1,
+                        _ -> 16
                     };
-                    let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, ty_s, ty_l, @empty_s, next_d);
-                    match rt.ok && rt.type_id != |psi|::TY_NONE {
+                    transition r.op == |arena|::REQ_TYPE_EQ && (r.param_index >> 4) == grp && gp_k < 16 && |mfld|::is_placeholder_ty(prog, out.arg_types[gp_k]) {
                         true -> {
-                            let btid: u16 = |psi|::strip_domains(prog, rt.type_id);
-                            let is_br_sl: bool = |psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE;
-                            out.arg_types[gp_k] = rt.type_id;
-                            out.arg_consts[gp_k] = match {
-                                btid == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
-                                is_br_sl && rt.elem_type != 0 -> (rt.elem_type as u64),
-                                _ -> 0
+                            let ty_s: u64 = r.imm >> 32;
+                            let ty_l: u64 = r.imm & 4294967295u64;
+                            let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
+                            let next_d: u64 = match depth < 64 {
+                                true -> depth + 1,
+                                _ -> 64
+                            };
+                            let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, ty_s, ty_l, @empty_s, next_d);
+                            match rt.ok && rt.type_id != |psi|::TY_NONE {
+                                true -> {
+                                    let btid: u16 = |psi|::strip_domains(prog, rt.type_id);
+                                    let is_br_sl: bool = |psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE;
+                                    out.arg_types[gp_k] = rt.type_id;
+                                    out.arg_consts[gp_k] = match {
+                                        btid == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
+                                        is_br_sl && rt.elem_type != 0 -> (rt.elem_type as u64),
+                                        _ -> 0
+                                    };
+                                },
+                                _ -> {
+                                }
                             };
                         },
-                        _ -> {
-                        }
-                    };
+                        _ -> apply_single(src, prog, mono, fr, rc, grp, depth, k + 1, out)
+                    }
                 },
-                _ -> apply_single(src, prog, mono, fr, rc, grp, depth, k + 1, out)
+                _ -> {
+                }
             }
         }
     }
@@ -5354,7 +4910,6 @@ public machine instantiate_decl(
         depth: u64
     ) -> u64
         requires template_id < |arena|::MAX_DECLS
-        terminates?
     {
         let al: |mcor|::AllocMonoRes = |mcor|::alloc_mono_decl(src, prog, mono, template_id, subst, depth);
         transition {
@@ -5377,7 +4932,6 @@ public machine instantiate_decl(
         depth: u64
     ) -> u64
         requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
-        terminates?
     {
         let td: |ptab|::Decl = prog.decls[template_id];
         let is_sum: bool = (td.flags & |arena|::FLAG_IS_SUM) != 0;
@@ -5432,7 +4986,6 @@ public machine instantiate_decl(
         subst: @|mcor|::TypeSubst
     ) -> u64
         requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, nfm < |arena|::MAX_MEMBERS, nfm + 1 < |arena|::MAX_MEMBERS
-        terminates?
     {
         let args_ty: u16 = match subst.arg_types[0] != 0 {
             true -> subst.arg_types[0],
@@ -5482,9 +5035,7 @@ public machine instantiate_decl(
         prog: @|pops|::ProgramArena,
         tid: u16,
         subst: @|mcor|::TypeSubst
-    ) -> |mcor|::ResolvedType
-        terminates?
-    {
+    ) -> |mcor|::ResolvedType {
         let eff_ty: u16 = match tid >= 60000 && tid < 60016 {
             true -> {
                 let gp_i: u64 = (tid - 60000) as u64;
@@ -5527,61 +5078,79 @@ public machine instantiate_decl(
         subst: @|mcor|::TypeSubst,
         depth: u64
     ) -> u64
-        requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfv <= |arena|::MAX_VARIANTS, vc <= 64, tfv + vc <= |arena|::MAX_VARIANTS
-        terminates?
+        requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfv <= |arena|::MAX_VARIANTS, vc <= 64, tfv + vc <= |arena|::MAX_VARIANTS, vk <= vc
+        terminates by vc - vk
     {
         transition vk < vc && tfv + vk < |arena|::MAX_VARIANTS {
-            true -> step_sv(src, prog, mono, new_did, new_mid, tfv, vc, nvf, vk, tfv + vk, max_sz, max_al, any_inh, anc, aln, subst, depth),
-            _ -> {
-                let final_inh: u8 = |mfld|::apply_sum_case_guards(src, prog, new_did, nvf, vc, subst);
-                commit_sum(prog, mono, new_did, new_mid, nvf, vc, max_sz, max_al, final_inh, anc, aln)
-            }
-        }
-    }
-
-    machine step_sv(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        new_did: u64,
-        new_mid: u64,
-        tfv: u64,
-        vc: u64,
-        nvf: u64,
-        vk: u64,
-        tv_slot: u64,
-        max_sz: u64,
-        max_al: u64,
-        any_inh: u8,
-        anc: u8,
-        aln: u8,
-        subst: @|mcor|::TypeSubst,
-        depth: u64
-    ) -> u64
-        requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfv <= |arena|::MAX_VARIANTS, vc <= 64, tfv + vc <= |arena|::MAX_VARIANTS, vk < vc, tv_slot < |arena|::MAX_VARIANTS
-        terminates?
-    {
-        let tv: |ptab|::Variant = prog.variants[tv_slot];
-        let v_fm: u64 = match tv.field_count == 0 {
-            true -> 0,
-            _ ->
-                match tv.field_count < |arena|::MAX_MEMBERS && prog.member_count < |arena|::MAX_MEMBERS && prog.member_count + tv.field_count < |arena|::MAX_MEMBERS {
-                    true -> prog.member_count + 1,
-                    _ -> 0
-                }
-        };
-        transition (tv.field_count == 0 || v_fm > 0) && tv.first_field <= |arena|::MAX_MEMBERS && tv.field_count <= |arena|::MAX_MEMBERS && tv.first_field + tv.field_count <= |arena|::MAX_MEMBERS {
             true -> {
-                match tv.field_count > 0 && tv.field_count < |arena|::MAX_MEMBERS && prog.member_count < |arena|::MAX_MEMBERS && prog.member_count + tv.field_count < |arena|::MAX_MEMBERS {
+                let tv: |ptab|::Variant = prog.variants[tfv + vk];
+                let tv_ff: u64 = tv.first_field;
+                let tv_fc: u64 = tv.field_count;
+                let v_fm: u64 = match tv_fc == 0 {
+                    true -> 0,
+                    _ ->
+                        match tv_fc < |arena|::MAX_MEMBERS && prog.member_count < |arena|::MAX_MEMBERS && prog.member_count + tv_fc < |arena|::MAX_MEMBERS {
+                            true -> prog.member_count + 1,
+                            _ -> 0
+                        }
+                };
+                match (tv_fc == 0 || v_fm > 0) && tv_ff <= |arena|::MAX_MEMBERS && tv_fc <= |arena|::MAX_MEMBERS && tv_ff + tv_fc <= |arena|::MAX_MEMBERS
+                        && tv_fc > 0 && tv_fc < |arena|::MAX_MEMBERS && prog.member_count < |arena|::MAX_MEMBERS && prog.member_count + tv_fc < |arena|::MAX_MEMBERS {
                     true -> {
-                        prog.member_count = prog.member_count + tv.field_count;
+                        prog.member_count = prog.member_count + tv_fc;
                     },
                     _ -> {
                     }
                 };
-                walk_svf(src, prog, mono, new_did, new_mid, tfv, vc, nvf, vk, tv, v_fm, 0, 0, 1, 0, max_sz, max_al, any_inh, anc, aln, subst, depth)
+                let sv_res: SumVarRes = match (tv_fc == 0 || v_fm > 0) && tv_ff <= |arena|::MAX_MEMBERS && tv_fc <= |arena|::MAX_MEMBERS && tv_ff + tv_fc <= |arena|::MAX_MEMBERS {
+                    true -> walk_svf(src, prog, mono, new_did, tv_ff, tv_fc, v_fm, 0, 0, 1, 0, anc, aln, subst, depth),
+                    _ -> SumVarRes {
+                            ok: false,
+                            cur_off: 0,
+                            cur_al: 1,
+                            v_uninh: 0,
+                            anc: anc,
+                            aln: aln
+                        }
+                };
+                let dst_v: u64 = match nvf < |arena|::MAX_VARIANTS && vk < |arena|::MAX_VARIANTS {
+                    true -> nvf + vk,
+                    _ -> 0
+                };
+                transition sv_res.ok && dst_v > 0 && dst_v <= prog.variant_count && dst_v < |arena|::MAX_VARIANTS {
+                    true -> {
+                        let psz: u64 = |arena|::align_up(sv_res.cur_off, sv_res.cur_al);
+                        prog.variants[dst_v] = |ptab|::Variant {
+                            tag: tv.tag,
+                            uninhabited: sv_res.v_uninh,
+                            name_start: tv.name_start,
+                            name_len: tv.name_len,
+                            first_field: v_fm,
+                            field_count: tv.field_count,
+                            payload_size: psz,
+                            payload_align: sv_res.cur_al
+                        };
+                        let n_sz: u64 = match psz > max_sz {
+                            true -> psz,
+                            _ -> max_sz
+                        };
+                        let n_al: u64 = match sv_res.cur_al > max_al {
+                            true -> sv_res.cur_al,
+                            _ -> max_al
+                        };
+                        let n_inh: u8 = match any_inh != 0 || sv_res.v_uninh == 0 {
+                            true -> 1,
+                            _ -> 0
+                        };
+                        walk_sv(src, prog, mono, new_did, new_mid, tfv, vc, nvf, vk + 1, n_sz, n_al, n_inh, sv_res.anc, sv_res.aln, subst, depth)
+                    },
+                    _ -> 0
+                }
             },
-            _ -> 0
+            _ -> {
+                let final_inh: u8 = |mfld|::apply_sum_case_guards(src, prog, new_did, nvf, vc, subst);
+                commit_sum(prog, mono, new_did, new_mid, nvf, vc, max_sz, max_al, final_inh, anc, aln)
+            }
         }
     }
 
@@ -5590,323 +5159,119 @@ public machine instantiate_decl(
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         new_did: u64,
-        new_mid: u64,
-        tfv: u64,
-        vc: u64,
-        nvf: u64,
-        vk: u64,
-        tv: |ptab|::Variant,
+        tv_ff: u64,
+        tv_fc: u64,
         v_fm: u64,
         fk: u64,
         cur_off: u64,
         cur_al: u64,
         v_uninh: u8,
-        max_sz: u64,
-        max_al: u64,
-        any_inh: u8,
         anc: u8,
         aln: u8,
         subst: @|mcor|::TypeSubst,
         depth: u64
-    ) -> u64
-        requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfv <= |arena|::MAX_VARIANTS, vc <= 64, tfv + vc <= |arena|::MAX_VARIANTS, vk < vc, tv.first_field <= |arena|::MAX_MEMBERS, tv.field_count <= |arena|::MAX_MEMBERS, tv.first_field + tv.field_count <= |arena|::MAX_MEMBERS
-        terminates?
+    ) -> SumVarRes
+        requires new_did < |arena|::MAX_DECLS, tv_ff <= |arena|::MAX_MEMBERS, tv_fc <= |arena|::MAX_MEMBERS, tv_ff + tv_fc <= |arena|::MAX_MEMBERS, fk <= tv_fc
+        terminates by tv_fc - fk
     {
-        transition fk < tv.field_count && tv.first_field + fk < |arena|::MAX_MEMBERS {
-            true ->
-                step_svf(
-                    src,
-                    prog,
-                    mono,
-                    new_did,
-                    new_mid,
-                    tfv,
-                    vc,
-                    nvf,
-                    vk,
-                    tv,
-                    v_fm,
-                    fk,
-                    tv.first_field + fk,
-                    cur_off,
-                    cur_al,
-                    v_uninh,
-                    max_sz,
-                    max_al,
-                    any_inh,
-                    anc,
-                    aln,
-                    subst,
-                    depth
-                ),
-            _ ->
-                push_sv(
-                    src,
-                    prog,
-                    mono,
-                    new_did,
-                    new_mid,
-                    tfv,
-                    vc,
-                    nvf,
-                    vk,
-                    tv,
-                    v_fm,
-                    cur_off,
-                    cur_al,
-                    v_uninh,
-                    max_sz,
-                    max_al,
-                    any_inh,
-                    anc,
-                    aln,
-                    subst,
-                    depth
-                )
-        }
-    }
-
-    machine step_svf(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        new_did: u64,
-        new_mid: u64,
-        tfv: u64,
-        vc: u64,
-        nvf: u64,
-        vk: u64,
-        tv: |ptab|::Variant,
-        v_fm: u64,
-        fk: u64,
-        m_slot: u64,
-        cur_off: u64,
-        cur_al: u64,
-        v_uninh: u8,
-        max_sz: u64,
-        max_al: u64,
-        any_inh: u8,
-        anc: u8,
-        aln: u8,
-        subst: @|mcor|::TypeSubst,
-        depth: u64
-    ) -> u64
-        requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfv <= |arena|::MAX_VARIANTS, vc <= 64, tfv + vc <= |arena|::MAX_VARIANTS, vk < vc, tv.first_field <= |arena|::MAX_MEMBERS, tv.field_count <= |arena|::MAX_MEMBERS, tv.first_field + tv.field_count <= |arena|::MAX_MEMBERS, fk < tv.field_count, m_slot < |arena|::MAX_MEMBERS
-        terminates?
-    {
-        let tm: |ptab|::Member = prog.members[m_slot];
-        let next_d: u64 = match depth < 64 {
-            true -> depth + 1,
-            _ -> 64
-        };
-        let saved_fid: u64 = prog.mods.active_fid;
-        let tfid: u64 = prog.decls[new_did].file_id;
-        match tfid > 0 {
+        transition fk < tv_fc && tv_ff + fk < |arena|::MAX_MEMBERS {
             true -> {
-                prog.mods.active_fid = tfid;
+                let m_slot: u64 = tv_ff + fk;
+                let tm: |ptab|::Member = prog.members[m_slot];
+                let next_d: u64 = match depth < 64 {
+                    true -> depth + 1,
+                    _ -> 64
+                };
+                let saved_fid: u64 = prog.mods.active_fid;
+                let tfid: u64 = prog.decls[new_did].file_id;
+                match tfid > 0 {
+                    true -> {
+                        prog.mods.active_fid = tfid;
+                    },
+                    _ -> {
+                    }
+                };
+                let rt: |mcor|::ResolvedType = match tm.type_len == 0 && tm.type_id != 0 {
+                    true -> resolve_stub_member_ty(prog, tm.type_id, subst),
+                    _ -> resolve_type_mono(src, prog, mono, tm.type_start, tm.type_len, subst, next_d)
+                };
+                prog.mods.active_fid = saved_fid;
+                let flags: u8 = prog.member_flags[m_slot];
+                let erased: bool = (flags & |arena|::MEMBER_ERASED) != 0;
+                let type_size: u64 = match rt.ok {
+                    true -> |mcor|::type_byte_size_mono(prog, rt.type_id, rt.elem_type, rt.array_len),
+                    _ -> 0
+                };
+                let type_align: u64 = match rt.ok {
+                    true -> |mcor|::type_align_mono(prog, rt.type_id, rt.elem_type),
+                    _ -> 1
+                };
+                let fsz: u64 = match erased {
+                    true -> 0,
+                    _ -> type_size
+                };
+                let fal: u64 = match erased {
+                    true -> 1,
+                    _ -> type_align
+                };
+                let aligned: u64 = |arena|::align_up(cur_off, fal);
+                let next_al: u64 = match fal > cur_al {
+                    true -> fal,
+                    _ -> cur_al
+                };
+                let nu: u8 = match v_uninh != 0 || (!erased && rt.type_id == |psi|::TY_NEVER) {
+                    true -> 1,
+                    _ -> 0
+                };
+                let n_nc: u8 = match anc != 0 || (!erased && rt.copy_kind != |arena|::COPY_COPY) {
+                    true -> 1,
+                    _ -> 0
+                };
+                let n_ln: u8 = match aln != 0 || (!erased && rt.copy_kind == |arena|::COPY_LINEAR) {
+                    true -> 1,
+                    _ -> 0
+                };
+                let m_tid: u16 = |mfld|::intern_mono_member_tid(prog, rt, type_size, type_align);
+                let nm: |ptab|::Member = |ptab|::Member {
+                    kind: tm.kind,
+                    type_id: m_tid,
+                    name_start: tm.name_start,
+                    name_len: tm.name_len,
+                    type_start: tm.type_start,
+                    type_len: tm.type_len,
+                    byte_offset: match erased {
+                        true -> 0,
+                        _ -> aligned
+                    }
+                };
+                let dst_slot: u64 = match v_fm < |arena|::MAX_MEMBERS && fk < |arena|::MAX_MEMBERS {
+                    true -> v_fm + fk,
+                    _ -> 0
+                };
+                transition rt.ok && aligned <= 1000000 && fsz <= 1000000 && dst_slot > 0 && dst_slot <= prog.member_count && dst_slot < |arena|::MAX_MEMBERS {
+                    true -> {
+                        prog.members[dst_slot] = nm;
+                        prog.member_flags[dst_slot] = flags;
+                        walk_svf(src, prog, mono, new_did, tv_ff, tv_fc, v_fm, fk + 1, aligned + fsz, next_al, nu, n_nc, n_ln, subst, depth)
+                    },
+                    _ -> SumVarRes {
+                            ok: false,
+                            cur_off: cur_off,
+                            cur_al: cur_al,
+                            v_uninh: v_uninh,
+                            anc: anc,
+                            aln: aln
+                        }
+                }
             },
-            _ -> {
-            }
-        };
-        let rt: |mcor|::ResolvedType = match tm.type_len == 0 && tm.type_id != 0 {
-            true -> resolve_stub_member_ty(prog, tm.type_id, subst),
-            _ -> resolve_type_mono(src, prog, mono, tm.type_start, tm.type_len, subst, next_d)
-        };
-        prog.mods.active_fid = saved_fid;
-        let flags: u8 = prog.member_flags[m_slot];
-        let erased: bool = (flags & |arena|::MEMBER_ERASED) != 0;
-        let type_size: u64 = match rt.ok {
-            true -> |mcor|::type_byte_size_mono(prog, rt.type_id, rt.elem_type, rt.array_len),
-            _ -> 0
-        };
-        let type_align: u64 = match rt.ok {
-            true -> |mcor|::type_align_mono(prog, rt.type_id, rt.elem_type),
-            _ -> 1
-        };
-        let fsz: u64 = match erased {
-            true -> 0,
-            _ -> type_size
-        };
-        let fal: u64 = match erased {
-            true -> 1,
-            _ -> type_align
-        };
-        let aligned: u64 = |arena|::align_up(cur_off, fal);
-        let next_al: u64 = match fal > cur_al {
-            true -> fal,
-            _ -> cur_al
-        };
-        let nu: u8 = match v_uninh != 0 || (!erased && rt.type_id == |psi|::TY_NEVER) {
-            true -> 1,
-            _ -> 0
-        };
-        let n_nc: u8 = match anc != 0 || (!erased && rt.copy_kind != |arena|::COPY_COPY) {
-            true -> 1,
-            _ -> 0
-        };
-        let n_ln: u8 = match aln != 0 || (!erased && rt.copy_kind == |arena|::COPY_LINEAR) {
-            true -> 1,
-            _ -> 0
-        };
-        let m_tid: u16 = |mfld|::intern_mono_member_tid(prog, rt, type_size, type_align);
-        let nm: |ptab|::Member = |ptab|::Member {
-            kind: tm.kind,
-            type_id: m_tid,
-            name_start: tm.name_start,
-            name_len: tm.name_len,
-            type_start: tm.type_start,
-            type_len: tm.type_len,
-            byte_offset: match erased {
-                true -> 0,
-                _ -> aligned
-            }
-        };
-        let dst_slot: u64 = match v_fm < |arena|::MAX_MEMBERS && fk < |arena|::MAX_MEMBERS {
-            true -> v_fm + fk,
-            _ -> 0
-        };
-        transition rt.ok && aligned <= 1000000 && fsz <= 1000000 && dst_slot > 0 && dst_slot <= prog.member_count && dst_slot < |arena|::MAX_MEMBERS {
-            true -> {
-                prog.members[dst_slot] = nm;
-                prog.member_flags[dst_slot] = flags;
-                walk_svf(
-                    src,
-                    prog,
-                    mono,
-                    new_did,
-                    new_mid,
-                    tfv,
-                    vc,
-                    nvf,
-                    vk,
-                    tv,
-                    v_fm,
-                    fk + 1,
-                    aligned + fsz,
-                    next_al,
-                    nu,
-                    max_sz,
-                    max_al,
-                    any_inh,
-                    n_nc,
-                    n_ln,
-                    subst,
-                    depth
-                )
-            },
-            _ -> 0
-        }
-    }
-
-    machine push_sv(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        new_did: u64,
-        new_mid: u64,
-        tfv: u64,
-        vc: u64,
-        nvf: u64,
-        vk: u64,
-        tv: |ptab|::Variant,
-        v_fm: u64,
-        cur_off: u64,
-        cur_al: u64,
-        v_uninh: u8,
-        max_sz: u64,
-        max_al: u64,
-        any_inh: u8,
-        anc: u8,
-        aln: u8,
-        subst: @|mcor|::TypeSubst,
-        depth: u64
-    ) -> u64
-        requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfv <= |arena|::MAX_VARIANTS, vc <= 64, tfv + vc <= |arena|::MAX_VARIANTS, vk < vc
-        terminates?
-    {
-        let dst_v: u64 = match nvf < |arena|::MAX_VARIANTS && vk < |arena|::MAX_VARIANTS {
-            true -> nvf + vk,
-            _ -> 0
-        };
-        transition dst_v > 0 && dst_v <= prog.variant_count && dst_v < |arena|::MAX_VARIANTS {
-            true ->
-                write_sv(
-                    src,
-                    prog,
-                    mono,
-                    new_did,
-                    new_mid,
-                    tfv,
-                    vc,
-                    nvf,
-                    vk,
-                    tv,
-                    v_fm,
-                    cur_off,
-                    cur_al,
-                    v_uninh,
-                    max_sz,
-                    max_al,
-                    any_inh,
-                    anc,
-                    aln,
-                    subst,
-                    depth,
-                    dst_v
-                ),
-            _ -> 0
-        }
-        machine write_sv(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            new_did: u64,
-            new_mid: u64,
-            tfv: u64,
-            vc: u64,
-            nvf: u64,
-            vk: u64,
-            tv: |ptab|::Variant,
-            v_fm: u64,
-            cur_off: u64,
-            cur_al: u64,
-            v_uninh: u8,
-            max_sz: u64,
-            max_al: u64,
-            any_inh: u8,
-            anc: u8,
-            aln: u8,
-            subst: @|mcor|::TypeSubst,
-            depth: u64,
-            dst_v: u64
-        ) -> u64
-            requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfv <= |arena|::MAX_VARIANTS, vc <= 64, tfv + vc <= |arena|::MAX_VARIANTS, vk < vc, dst_v < |arena|::MAX_VARIANTS
-            terminates?
-        {
-            let psz: u64 = |arena|::align_up(cur_off, cur_al);
-            prog.variants[dst_v] = |ptab|::Variant {
-                tag: tv.tag,
-                uninhabited: v_uninh,
-                name_start: tv.name_start,
-                name_len: tv.name_len,
-                first_field: v_fm,
-                field_count: tv.field_count,
-                payload_size: psz,
-                payload_align: cur_al
-            };
-            let n_sz: u64 = match psz > max_sz {
-                true -> psz,
-                _ -> max_sz
-            };
-            let n_al: u64 = match cur_al > max_al {
-                true -> cur_al,
-                _ -> max_al
-            };
-            let n_inh: u8 = match any_inh != 0 || v_uninh == 0 {
-                true -> 1,
-                _ -> 0
-            };
-            walk_sv(src, prog, mono, new_did, new_mid, tfv, vc, nvf, vk + 1, n_sz, n_al, n_inh, anc, aln, subst, depth)
+            _ -> SumVarRes {
+                    ok: true,
+                    cur_off: cur_off,
+                    cur_al: cur_al,
+                    v_uninh: v_uninh,
+                    anc: anc,
+                    aln: aln
+                }
         }
     }
 
@@ -5924,7 +5289,6 @@ public machine instantiate_decl(
         aln: u8
     ) -> u64
         requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
-        terminates?
     {
         let d_fl: u8 = prog.decls[new_did].flags;
         let d_pos: u64 = prog.decls[new_did].name_start;
@@ -5949,7 +5313,6 @@ public machine instantiate_decl(
             aln: u8
         ) -> u64
             requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
-            terminates?
         {
             let eff_al: u64 = match max_al == 0 {
                 true -> 1,
@@ -6017,32 +5380,21 @@ public machine instantiate_decl(
             vk: u64,
             base_off: u64
         )
-            requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, base_off <= 64
-            terminates?
+            requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, vk <= vc, base_off <= 64
+            terminates by vc - vk
         {
             transition vk < vc && fv + vk < |arena|::MAX_VARIANTS {
-                true -> do_rb_v(prog, fv, vc, vk, fv + vk, base_off),
+                true -> {
+                    let v: |ptab|::Variant = prog.variants[fv + vk];
+                    match v.first_field <= |arena|::MAX_MEMBERS && v.field_count <= |arena|::MAX_MEMBERS && v.first_field + v.field_count <= |arena|::MAX_MEMBERS {
+                        true -> rb_mf(prog, v.first_field, v.field_count, 0, base_off),
+                        _ -> {
+                        }
+                    };
+                    rb_sum_v(prog, fv, vc, vk + 1, base_off)
+                },
                 _ -> {
                 }
-            }
-            machine do_rb_v(
-                prog: @mutable |pops|::ProgramArena,
-                fv: u64,
-                vc: u64,
-                vk: u64,
-                v_slot: u64,
-                base_off: u64
-            )
-                requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, vk < vc, v_slot < |arena|::MAX_VARIANTS, base_off <= 64
-                terminates?
-            {
-                let v: |ptab|::Variant = prog.variants[v_slot];
-                match v.first_field <= |arena|::MAX_MEMBERS && v.field_count <= |arena|::MAX_MEMBERS && v.first_field + v.field_count <= |arena|::MAX_MEMBERS {
-                    true -> rb_mf(prog, v.first_field, v.field_count, 0, base_off),
-                    _ -> {
-                    }
-                };
-                rb_sum_v(prog, fv, vc, vk + 1, base_off)
             }
             machine rb_mf(
                 prog: @mutable |pops|::ProgramArena,
@@ -6051,32 +5403,22 @@ public machine instantiate_decl(
                 fk: u64,
                 base_off: u64
             )
-                requires ff <= |arena|::MAX_MEMBERS, fc <= |arena|::MAX_MEMBERS, ff + fc <= |arena|::MAX_MEMBERS, base_off <= 64
-                terminates?
+                requires ff <= |arena|::MAX_MEMBERS, fc <= |arena|::MAX_MEMBERS, ff + fc <= |arena|::MAX_MEMBERS, fk <= fc, base_off <= 64
+                terminates by fc - fk
             {
                 transition fk < fc && ff + fk < |arena|::MAX_MEMBERS {
-                    true -> do_rb_mf(prog, ff, fc, fk, ff + fk, base_off),
+                    true -> {
+                        let ms: u64 = ff + fk;
+                        let cur: u64 = prog.members[ms].byte_offset;
+                        prog.members[ms].byte_offset = match cur <= 1000000 {
+                            true -> cur + base_off,
+                            _ -> cur
+                        };
+                        rb_mf(prog, ff, fc, fk + 1, base_off)
+                    },
                     _ -> {
                     }
                 }
-            }
-            machine do_rb_mf(
-                prog: @mutable |pops|::ProgramArena,
-                ff: u64,
-                fc: u64,
-                fk: u64,
-                ms: u64,
-                base_off: u64
-            )
-                requires ff <= |arena|::MAX_MEMBERS, fc <= |arena|::MAX_MEMBERS, ff + fc <= |arena|::MAX_MEMBERS, fk < fc, ms < |arena|::MAX_MEMBERS, base_off <= 64
-                terminates?
-            {
-                let cur: u64 = prog.members[ms].byte_offset;
-                prog.members[ms].byte_offset = match cur <= 1000000 {
-                    true -> cur + base_off,
-                    _ -> cur
-                };
-                rb_mf(prog, ff, fc, fk + 1, base_off)
             }
         }
     }
@@ -6099,115 +5441,93 @@ public machine instantiate_decl(
         subst: @|mcor|::TypeSubst,
         depth: u64
     ) -> u64
-        requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, tfm + mc <= |arena|::MAX_MEMBERS
-        terminates?
+        requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, tfm + mc <= |arena|::MAX_MEMBERS, k <= mc
+        terminates by mc - k
     {
         transition k < mc && k < |arena|::MAX_MEMBERS && tfm + k < |arena|::MAX_MEMBERS {
-            true -> step_f(src, prog, mono, new_did, new_mid, tfm, mc, nfm, k, tfm + k, cur_off, max_al, has_nev, anc, aln, subst, depth),
+            true -> {
+                let t_slot: u64 = tfm + k;
+                let tm: |ptab|::Member = prog.members[t_slot];
+                let next_d: u64 = match depth < 64 {
+                    true -> depth + 1,
+                    _ -> 64
+                };
+                let saved_fid: u64 = prog.mods.active_fid;
+                let tfid: u64 = prog.decls[new_did].file_id;
+                match tfid > 0 {
+                    true -> {
+                        prog.mods.active_fid = tfid;
+                    },
+                    _ -> {
+                    }
+                };
+                let rt: |mcor|::ResolvedType = match tm.type_len == 0 && tm.type_id != 0 {
+                    true -> resolve_stub_member_ty(prog, tm.type_id, subst),
+                    _ -> resolve_type_mono(src, prog, mono, tm.type_start, tm.type_len, subst, next_d)
+                };
+                prog.mods.active_fid = saved_fid;
+                let flags: u8 = prog.member_flags[t_slot];
+                let erased: bool = (flags & |arena|::MEMBER_ERASED) != 0;
+                let type_size: u64 = match rt.ok {
+                    true -> |mcor|::type_byte_size_mono(prog, rt.type_id, rt.elem_type, rt.array_len),
+                    _ -> 0
+                };
+                let type_align: u64 = match rt.ok {
+                    true -> |mcor|::type_align_mono(prog, rt.type_id, rt.elem_type),
+                    _ -> 1
+                };
+                let fsz: u64 = match erased {
+                    true -> 0,
+                    _ -> type_size
+                };
+                let fal: u64 = match erased {
+                    true -> 1,
+                    _ -> type_align
+                };
+                let aligned: u64 = |arena|::align_up(cur_off, fal);
+                let next_al: u64 = match fal > max_al {
+                    true -> fal,
+                    _ -> max_al
+                };
+                let n_nev: u8 = match has_nev != 0 || (!erased && rt.type_id == |psi|::TY_NEVER) {
+                    true -> 1,
+                    _ -> 0
+                };
+                let n_nc: u8 = match anc != 0 || (!erased && rt.copy_kind != |arena|::COPY_COPY) {
+                    true -> 1,
+                    _ -> 0
+                };
+                let n_ln: u8 = match aln != 0 || (!erased && rt.copy_kind == |arena|::COPY_LINEAR) {
+                    true -> 1,
+                    _ -> 0
+                };
+                let m_tid: u16 = |mfld|::intern_mono_member_tid(prog, rt, type_size, type_align);
+                let nm: |ptab|::Member = |ptab|::Member {
+                    kind: tm.kind,
+                    type_id: m_tid,
+                    name_start: tm.name_start,
+                    name_len: tm.name_len,
+                    type_start: tm.type_start,
+                    type_len: tm.type_len,
+                    byte_offset: match erased {
+                        true -> 0,
+                        _ -> aligned
+                    }
+                };
+                let dst_slot: u64 = match nfm < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS {
+                    true -> nfm + k,
+                    _ -> 0
+                };
+                transition rt.ok && aligned <= 1000000 && fsz <= 1000000 && dst_slot > 0 && dst_slot <= prog.member_count && dst_slot < |arena|::MAX_MEMBERS {
+                    true -> {
+                        prog.members[dst_slot] = nm;
+                        prog.member_flags[dst_slot] = flags;
+                        walk_f(src, prog, mono, new_did, new_mid, tfm, mc, nfm, k + 1, aligned + fsz, next_al, n_nev, n_nc, n_ln, subst, depth)
+                    },
+                    _ -> 0
+                }
+            },
             _ -> commit_data(prog, mono, new_did, new_mid, nfm, mc, cur_off, max_al, has_nev, anc, aln)
-        }
-    }
-
-    machine step_f(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        new_did: u64,
-        new_mid: u64,
-        tfm: u64,
-        mc: u64,
-        nfm: u64,
-        k: u64,
-        t_slot: u64,
-        cur_off: u64,
-        max_al: u64,
-        has_nev: u8,
-        anc: u8,
-        aln: u8,
-        subst: @|mcor|::TypeSubst,
-        depth: u64
-    ) -> u64
-        requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS, tfm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, tfm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, t_slot < |arena|::MAX_MEMBERS
-        terminates?
-    {
-        let tm: |ptab|::Member = prog.members[t_slot];
-        let next_d: u64 = match depth < 64 {
-            true -> depth + 1,
-            _ -> 64
-        };
-        let saved_fid: u64 = prog.mods.active_fid;
-        let tfid: u64 = prog.decls[new_did].file_id;
-        match tfid > 0 {
-            true -> {
-                prog.mods.active_fid = tfid;
-            },
-            _ -> {
-            }
-        };
-        let rt: |mcor|::ResolvedType = match tm.type_len == 0 && tm.type_id != 0 {
-            true -> resolve_stub_member_ty(prog, tm.type_id, subst),
-            _ -> resolve_type_mono(src, prog, mono, tm.type_start, tm.type_len, subst, next_d)
-        };
-        prog.mods.active_fid = saved_fid;
-        let flags: u8 = prog.member_flags[t_slot];
-        let erased: bool = (flags & |arena|::MEMBER_ERASED) != 0;
-        let type_size: u64 = match rt.ok {
-            true -> |mcor|::type_byte_size_mono(prog, rt.type_id, rt.elem_type, rt.array_len),
-            _ -> 0
-        };
-        let type_align: u64 = match rt.ok {
-            true -> |mcor|::type_align_mono(prog, rt.type_id, rt.elem_type),
-            _ -> 1
-        };
-        let fsz: u64 = match erased {
-            true -> 0,
-            _ -> type_size
-        };
-        let fal: u64 = match erased {
-            true -> 1,
-            _ -> type_align
-        };
-        let aligned: u64 = |arena|::align_up(cur_off, fal);
-        let next_al: u64 = match fal > max_al {
-            true -> fal,
-            _ -> max_al
-        };
-        let n_nev: u8 = match has_nev != 0 || (!erased && rt.type_id == |psi|::TY_NEVER) {
-            true -> 1,
-            _ -> 0
-        };
-        let n_nc: u8 = match anc != 0 || (!erased && rt.copy_kind != |arena|::COPY_COPY) {
-            true -> 1,
-            _ -> 0
-        };
-        let n_ln: u8 = match aln != 0 || (!erased && rt.copy_kind == |arena|::COPY_LINEAR) {
-            true -> 1,
-            _ -> 0
-        };
-        let m_tid: u16 = |mfld|::intern_mono_member_tid(prog, rt, type_size, type_align);
-        let nm: |ptab|::Member = |ptab|::Member {
-            kind: tm.kind,
-            type_id: m_tid,
-            name_start: tm.name_start,
-            name_len: tm.name_len,
-            type_start: tm.type_start,
-            type_len: tm.type_len,
-            byte_offset: match erased {
-                true -> 0,
-                _ -> aligned
-            }
-        };
-        let dst_slot: u64 = match nfm < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS {
-            true -> nfm + k,
-            _ -> 0
-        };
-        transition rt.ok && aligned <= 1000000 && fsz <= 1000000 && dst_slot > 0 && dst_slot <= prog.member_count && dst_slot < |arena|::MAX_MEMBERS {
-            true -> {
-                prog.members[dst_slot] = nm;
-                prog.member_flags[dst_slot] = flags;
-                walk_f(src, prog, mono, new_did, new_mid, tfm, mc, nfm, k + 1, aligned + fsz, next_al, n_nev, n_nc, n_ln, subst, depth)
-            },
-            _ -> 0
         }
     }
 
@@ -6225,7 +5545,6 @@ public machine instantiate_decl(
         aln: u8
     ) -> u64
         requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
-        terminates?
     {
         let d_fl: u8 = prog.decls[new_did].flags;
         let d_pos: u64 = prog.decls[new_did].name_start;
@@ -6252,7 +5571,6 @@ public machine instantiate_decl(
         aln: u8
     ) -> u64
         requires new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
-        terminates?
     {
         let is_bnd_empty: bool = (prog.decls[new_did].flags & |arena|::FLAG_BOUNDARY_OP) != 0 && mc == 0;
         let total: u64 = match is_bnd_empty {
@@ -6315,7 +5633,6 @@ public machine instantiate_decl(
         depth: u64
     ) -> u64
         requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS
-        terminates?
     {
         let saved_fid: u64 = prog.mods.active_fid;
         let tfid: u64 = prog.decls[template_id].file_id;
@@ -6347,52 +5664,38 @@ public machine instantiate_decl(
         i: u64,
         lim: u64
     ) -> bool
-        requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS
-        terminates?
+        requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS, i <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - i
     {
         transition i <= lim && i < |arena|::MAX_DECLS {
-            true -> step_ch(src, prog, mono, template_id, new_outer, subst, depth, i, lim),
+            true -> {
+                let cd: |ptab|::Decl = prog.decls[i];
+                let ok: bool = match cd.kind == |arena|::DECL_MACHINE && cd.parent_decl == template_id && cd.mono_origin_decl == 0 {
+                    true -> spawn_one_child(src, prog, mono, new_outer, i, subst, depth),
+                    _ -> true
+                };
+                transition ok {
+                    true -> clone_nested(src, prog, mono, template_id, new_outer, subst, depth, i + 1, lim),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
 
-    machine step_ch(
+    machine spawn_one_child(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        template_id: u64,
-        new_outer: u64,
-        subst: @|mcor|::TypeSubst,
-        depth: u64,
-        i: u64,
-        lim: u64
-    ) -> bool
-        requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS, i < |arena|::MAX_DECLS
-        terminates?
-    {
-        let cd: |ptab|::Decl = prog.decls[i];
-        transition cd.kind == |arena|::DECL_MACHINE && cd.parent_decl == template_id && cd.mono_origin_decl == 0 {
-            true -> spawn_ch(src, prog, mono, template_id, new_outer, i, subst, depth, lim),
-            _ -> clone_nested(src, prog, mono, template_id, new_outer, subst, depth, i + 1, lim)
-        }
-    }
-
-    machine spawn_ch(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        template_id: u64,
         new_outer: u64,
         child_tid: u64,
         subst: @|mcor|::TypeSubst,
-        depth: u64,
-        lim: u64
+        depth: u64
     ) -> bool
-        requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS, child_tid < |arena|::MAX_DECLS
-        terminates?
+        requires new_outer < |arena|::MAX_DECLS, child_tid < |arena|::MAX_DECLS
     {
         transition prog.decl_count < |arena|::MAX_DECLS - 1 && mono.mono_count < |mcor|::MAX_MONOS - 1 {
-            true -> write_ch(src, prog, mono, template_id, new_outer, child_tid, subst, depth, lim),
+            true -> write_ch(src, prog, mono, new_outer, child_tid, subst, depth),
             _ -> false
         }
     }
@@ -6401,15 +5704,12 @@ public machine instantiate_decl(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        template_id: u64,
         new_outer: u64,
         child_tid: u64,
         subst: @|mcor|::TypeSubst,
-        depth: u64,
-        lim: u64
+        depth: u64
     ) -> bool
-        requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS, child_tid < |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS - 1, mono.mono_count < |mcor|::MAX_MONOS - 1
-        terminates?
+        requires new_outer < |arena|::MAX_DECLS, child_tid < |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS - 1, mono.mono_count < |mcor|::MAX_MONOS - 1
     {
         let cd0: |ptab|::Decl = prog.decls[child_tid];
         let cmid: u64 = mono.mono_count + 1;
@@ -6464,7 +5764,7 @@ public machine instantiate_decl(
             }
         };
         transition pushed && new_cid < |arena|::MAX_DECLS && cmid < |mcor|::MAX_MONOS {
-            true -> finish_ch(src, prog, mono, template_id, new_outer, child_tid, new_cid, cmid, subst, depth, lim),
+            true -> finish_ch(src, prog, mono, child_tid, new_cid, cmid, subst, depth),
             _ -> false
         }
     }
@@ -6473,17 +5773,13 @@ public machine instantiate_decl(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        template_id: u64,
-        new_outer: u64,
         child_tid: u64,
         new_cid: u64,
         cmid: u64,
         subst: @|mcor|::TypeSubst,
-        depth: u64,
-        lim: u64
+        depth: u64
     ) -> bool
-        requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS, child_tid < |arena|::MAX_DECLS, new_cid < |arena|::MAX_DECLS, cmid < |mcor|::MAX_MONOS
-        terminates?
+        requires child_tid < |arena|::MAX_DECLS, new_cid < |arena|::MAX_DECLS, cmid < |mcor|::MAX_MONOS
     {
         let base: u64 = cmid * 16;
         mono.mono_count = cmid;
@@ -6499,39 +5795,24 @@ public machine instantiate_decl(
             _ -> 255
         };
         let idx_ok: bool = |arena|::index_decl(src, prog, new_cid);
-        let body_ok: bool = idx_ok && clone_machine_params_and_reqs(src, prog, mono, child_tid, new_cid, subst, depth);
-        transition body_ok {
-            true -> clone_nested(src, prog, mono, template_id, new_outer, subst, depth, child_tid + 1, lim),
-            _ -> false
-        }
+        idx_ok && clone_machine_params_and_reqs(src, prog, mono, child_tid, new_cid, subst, depth)
         machine copy_slots(
             mono: @mutable |mcor|::MonoTable,
             base: u64,
             subst: @|mcor|::TypeSubst,
             k: u64
         )
-            requires base <= 2032
-            terminates?
+            requires base <= 2032, k <= 16
+            terminates by 16u64 - k
         {
             transition k < 16 && base + k < 2048 {
-                true -> step_c(mono, base, subst, k),
+                true -> {
+                    mono.arg_kinds[base + k] = subst.arg_kinds[k];
+                    mono.arg_types[base + k] = subst.arg_types[k];
+                    mono.arg_consts[base + k] = subst.arg_consts[k];
+                    copy_slots(mono, base, subst, k + 1)
+                },
                 _ -> {
-                }
-            }
-            machine step_c(
-                mono: @mutable |mcor|::MonoTable,
-                base: u64,
-                subst: @|mcor|::TypeSubst,
-                k: u64
-            )
-                requires base <= 2032, k < 16, base + k < 2048
-                terminates?
-            {
-                mono.arg_kinds[base + k] = subst.arg_kinds[k];
-                mono.arg_types[base + k] = subst.arg_types[k];
-                mono.arg_consts[base + k] = subst.arg_consts[k];
-                transition {
-                    _ -> copy_slots(mono, base, subst, k + 1)
                 }
             }
         }
@@ -6548,9 +5829,7 @@ machine remember_array_shape(
     param: |ptab|::Param,
     arg: CallInferenceArg,
     subst: @mutable |mcor|::TypeSubst
-) -> bool
-    terminates?
-{
+) -> bool {
     let start: u64 = param.type_start;
     let length: u64 = param.type_len;
     transition arg.type_id == |psi|::TY_ARRAY && start <= src.length && length <= src.length - start {
@@ -6567,7 +5846,6 @@ machine remember_array_shape(
         subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires start <= end, end <= src.length
-        terminates?
     {
         let s: u64 = |mcor|::trim_start(src, start, end);
         let e: u64 = |mcor|::trim_end(src, s, end);
@@ -6586,7 +5864,6 @@ machine remember_array_shape(
         subst: @mutable |mcor|::TypeSubst
     ) -> bool
         requires slot < 16
-        terminates?
     {
         let prior: u64 = subst.arg_consts[slot];
         transition shape != 0 && (prior == 0 || prior == shape) {
@@ -6611,9 +5888,7 @@ machine resolve_value_argument(
     start: u64,
     length: u64,
     enclosing: @|mcor|::TypeSubst
-) -> ValueArgument
-    terminates?
-{
+) -> ValueArgument {
     let carrier: u16 = parameter.const_ty_id;
     let aggregate: u64 = match carrier == |psi|::TY_ARRAY || |mcor|::record_carrier(prog, carrier) {
         true -> |mcor|::aggregate_argument(src, prog, parameter, start, length, enclosing),
@@ -6657,9 +5932,7 @@ machine infer_type_equations(
     count: u64,
     subst: @mutable |mcor|::TypeSubst,
     state: @mutable |mcor|::UnifyState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition first <= |arena|::MAX_REQS && count <= |arena|::MAX_REQS && first + count <= |arena|::MAX_REQS {
         true -> visit(src, prog, mono, callee, first, first + count, 0, subst, state),
         _ -> false
@@ -6676,10 +5949,21 @@ machine infer_type_equations(
         subst: @mutable |mcor|::TypeSubst,
         state: @mutable |mcor|::UnifyState
     ) -> bool
-        terminates?
+        requires first <= end, end <= |arena|::MAX_REQS, group <= 8
+        terminates by 8u64 - group
     {
         transition group < 8 && first < end {
-            true -> apply_group(src, prog, mono, callee, first, end, group, subst, state),
+            true -> {
+                let slot: u64 = sole_clause(prog, first, end, group, 0);
+                let ok: bool = match slot > 0 && slot < |arena|::MAX_REQS {
+                    true -> apply_equation(src, prog, mono, callee, prog.reqs[slot], subst, state),
+                    _ -> true
+                };
+                transition ok {
+                    true -> visit(src, prog, mono, callee, first, end, group + 1, subst, state),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
@@ -6691,63 +5975,29 @@ machine infer_type_equations(
         group: u64,
         found: u64
     ) -> u64
-        terminates?
+        requires slot <= end, end <= |arena|::MAX_REQS
+        terminates by end - slot
     {
         transition slot < end && slot < |arena|::MAX_REQS {
-            true -> inspect(prog, slot, end, group, found),
+            true -> {
+                let req: |ptab|::ReqClause = prog.reqs[slot];
+                let same: bool = req.op == |arena|::REQ_TYPE_EQ && (req.param_index >> 4) == group;
+                transition {
+                    same && found != 0 -> 0,
+                    _ ->
+                        sole_clause(
+                            prog,
+                            slot + 1,
+                            end,
+                            group,
+                            match same {
+                                true -> slot,
+                                _ -> found
+                            }
+                        )
+                }
+            },
             _ -> found
-        }
-        machine inspect(
-            prog: @|pops|::ProgramArena,
-            slot: u64,
-            end: u64,
-            group: u64,
-            found: u64
-        ) -> u64
-            requires slot < |arena|::MAX_REQS
-            terminates?
-        {
-            let req: |ptab|::ReqClause = prog.reqs[slot];
-            let same: bool = req.op == |arena|::REQ_TYPE_EQ && (req.param_index >> 4) == group;
-            transition {
-                same && found != 0 -> 0,
-                _ ->
-                    sole_clause(
-                        prog,
-                        slot + 1,
-                        end,
-                        group,
-                        match same {
-                            true -> slot,
-                            _ -> found
-                        }
-                    )
-            }
-        }
-    }
-
-    machine apply_group(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        mono: @|mcor|::MonoTable,
-        callee: u64,
-        first: u64,
-        end: u64,
-        group: u64,
-        subst: @mutable |mcor|::TypeSubst,
-        state: @mutable |mcor|::UnifyState
-    ) -> bool
-        requires group < 8
-        terminates?
-    {
-        let slot: u64 = sole_clause(prog, first, end, group, 0);
-        let ok: bool = match slot > 0 && slot < |arena|::MAX_REQS {
-            true -> apply_equation(src, prog, mono, callee, prog.reqs[slot], subst, state),
-            _ -> true
-        };
-        transition ok {
-            true -> visit(src, prog, mono, callee, first, end, group + 1, subst, state),
-            _ -> false
         }
     }
 
@@ -6759,9 +6009,7 @@ machine infer_type_equations(
         req: |ptab|::ReqClause,
         subst: @mutable |mcor|::TypeSubst,
         state: @mutable |mcor|::UnifyState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let index: u64 = req.param_index & 15;
         transition index > 0 && index <= 16 {
             true -> unify_rhs(src, prog, mono, callee, index - 1, req.imm >> 32, req.imm & 4294967295, subst, state),
@@ -6781,7 +6029,6 @@ machine infer_type_equations(
         state: @mutable |mcor|::UnifyState
     ) -> bool
         requires index < 16
-        terminates?
     {
         let actual: u16 = subst.arg_types[index];
         let shape: u64 = subst.arg_consts[index];
@@ -6802,9 +6049,7 @@ machine infer_type_equations(
         length: u64,
         subst: @mutable |mcor|::TypeSubst,
         state: @mutable |mcor|::UnifyState
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let split: u64 = |mcor|::find_top_byte(src, start, end, 59);
         let name: u64 = match split < end {
             true -> |mcor|::trim_start(src, split + 1, end),
@@ -6830,7 +6075,6 @@ machine infer_type_equations(
         state: @mutable |mcor|::UnifyState
     ) -> bool
         requires slot < 16
-        terminates?
     {
         let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, callee, slot);
         transition gp.const_ty_id == |psi|::TY_U64 {
@@ -6847,7 +6091,6 @@ machine bind_extent(
     state: @mutable |mcor|::UnifyState
 ) -> bool
     requires slot < 16
-    terminates?
 {
     let bit: u16 = 1u16 << (slot as u16);
     transition (state.bound_mask & bit) != 0 {
@@ -6870,9 +6113,7 @@ machine infer_borrowed_array_extent(
     arg: CallInferenceArg,
     subst: @mutable |mcor|::TypeSubst,
     state: @mutable |mcor|::UnifyState
-) -> bool
-    terminates?
-{
+) -> bool {
     let start: u64 = p.type_start;
     let len: u64 = p.type_len;
     transition arg.borrowed && arg.type_id == |psi|::TY_ARRAY && arg.array_shape > 0 && len > 4 && start < src.length && len <= src.length - start
@@ -6891,7 +6132,6 @@ machine infer_borrowed_array_extent(
         state: @mutable |mcor|::UnifyState
     ) -> bool
         requires start <= end, end <= src.length
-        terminates?
     {
         let finish: u64 = |mcor|::trim_end(src, start, end);
         let left: u64 = |mcor|::find_top_byte(src, start, finish, 91);
@@ -6911,7 +6151,6 @@ machine infer_borrowed_array_extent(
         state: @mutable |mcor|::UnifyState
     ) -> bool
         requires start <= end, end <= src.length
-        terminates?
     {
         let split: u64 = |mcor|::find_top_byte(src, start, end, 59);
         let name: u64 = match split < end {
@@ -6946,7 +6185,6 @@ machine matches_lifetime_only_borrow(
     arg: CallInferenceArg
 ) -> bool
     requires callee < |arena|::MAX_DECLS
-    terminates?
 {
     let did: u64 = |psi|::data_decl_id(arg.type_id);
     let start: u64 = p.type_start;
@@ -6968,7 +6206,6 @@ machine matches_lifetime_only_borrow(
         count: u64
     ) -> bool
         requires start <= end, end <= src.length
-        terminates?
     {
         let s0: u64 = |mcor|::trim_start(src, start, end);
         let s1: u64 = match s0 <= end {
@@ -6998,7 +6235,6 @@ machine matches_lifetime_only_borrow(
         count: u64
     ) -> bool
         requires start < lt, lt < end, end <= src.length
-        terminates?
     {
         let stop: u64 = |mcor|::trim_end(src, start, lt);
         let len: u64 = match stop > start {
@@ -7019,32 +6255,23 @@ machine matches_lifetime_only_borrow(
         count: u64
     ) -> bool
         requires end <= src.length
-        terminates?
+        terminates by count
     {
         let s: u64 = |mcor|::trim_start(src, cur, end);
         transition {
             s == end -> (count == 0),
-            s < end && count > 0 && src[s] == 39 -> lifetime_arg(src, s, end, count),
-            _ -> false
-        }
-    }
-    machine lifetime_arg(
-        src: @[u8],
-        s: u64,
-        end: u64,
-        count: u64
-    ) -> bool
-        requires s < end, end <= src.length, count > 0
-        terminates?
-    {
-        let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
-        let stop: u64 = |mcor|::trim_end(src, s, comma);
-        let next: u64 = match comma < end {
-            true -> comma + 1,
-            _ -> end
-        };
-        transition stop > s && stop - s > 1 && |mcor|::is_runtime_val_arg_ident(src, s + 1, stop - s - 1) {
-            true -> lifetimes_only(src, next, end, count - 1),
+            s < end && count > 0 && src[s] == 39 -> {
+                let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
+                let stop: u64 = |mcor|::trim_end(src, s, comma);
+                let next: u64 = match comma < end {
+                    true -> comma + 1,
+                    _ -> end
+                };
+                transition stop > s && stop - s > 1 && |mcor|::is_runtime_val_arg_ident(src, s + 1, stop - s - 1) {
+                    true -> lifetimes_only(src, next, end, count - 1),
+                    _ -> false
+                }
+            },
             _ -> false
         }
     }
@@ -7060,9 +6287,7 @@ public machine infer_call_generic_args(
     expected_ret_ty: u16,
     pos: u64,
     out_subst: @mutable |mcor|::TypeSubst
-) -> bool
-    terminates?
-{
+) -> bool {
     let want_cnt: u64 = |mcor|::count_non_lt_gparams(prog, callee_did);
     out_subst.template_decl = callee_did;
     out_subst.arg_count = match want_cnt <= 16 {
@@ -7092,7 +6317,6 @@ public machine infer_call_generic_args(
         ust: @mutable |mcor|::UnifyState
     ) -> bool
         requires callee_did < |arena|::MAX_DECLS, want_cnt > 0, want_cnt <= 16
-        terminates?
     {
         let d: |ptab|::Decl = prog.decls[callee_did];
         let ok_p: bool = walk_p(src, prog, mono, callee_did, d.first_param, d.param_count, args, argc, 0, out_subst, ust);
@@ -7132,45 +6356,28 @@ public machine infer_call_generic_args(
         out_subst: @mutable |mcor|::TypeSubst,
         ust: @mutable |mcor|::UnifyState
     ) -> bool
-        terminates?
+        requires k <= |arena|::MAX_PARAMS
+        terminates by |arena|::MAX_PARAMS - k
     {
         transition k < pc && k < argc && k < args.length && fp <= |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS {
-            true -> step_p(src, prog, mono, callee_did, fp, pc, args, argc, k, fp + k, out_subst, ust),
+            true -> {
+                let p: |ptab|::Param = prog.params[fp + k];
+                let carrier_ok: bool = callee_did < |arena|::MAX_DECLS && matches_lifetime_only_borrow(src, prog, callee_did, p, args[k]);
+                transition (carrier_ok || |mcor|::unify_type_span(src, prog, mono, callee_did, p.type_start, p.type_len, args[k].type_id, out_subst, ust))
+                        && remember_array_shape(src, prog, callee_did, p, args[k], out_subst) && infer_borrowed_array_extent(
+                        src,
+                        prog,
+                        callee_did,
+                        p,
+                        args[k],
+                        out_subst,
+                        ust
+                    ) {
+                    true -> walk_p(src, prog, mono, callee_did, fp, pc, args, argc, k + 1, out_subst, ust),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-
-    machine step_p(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        mono: @|mcor|::MonoTable,
-        callee_did: u64,
-        fp: u64,
-        pc: u64,
-        args: @[CallInferenceArg],
-        argc: u64,
-        k: u64,
-        slot: u64,
-        out_subst: @mutable |mcor|::TypeSubst,
-        ust: @mutable |mcor|::UnifyState
-    ) -> bool
-        requires slot < |arena|::MAX_PARAMS, k < args.length
-        terminates?
-    {
-        let p: |ptab|::Param = prog.params[slot];
-        let carrier_ok: bool = callee_did < |arena|::MAX_DECLS && matches_lifetime_only_borrow(src, prog, callee_did, p, args[k]);
-        transition (carrier_ok || |mcor|::unify_type_span(src, prog, mono, callee_did, p.type_start, p.type_len, args[k].type_id, out_subst, ust))
-                && remember_array_shape(src, prog, callee_did, p, args[k], out_subst) && infer_borrowed_array_extent(
-                src,
-                prog,
-                callee_did,
-                p,
-                args[k],
-                out_subst,
-                ust
-            ) {
-            true -> walk_p(src, prog, mono, callee_did, fp, pc, args, argc, k + 1, out_subst, ust),
-            _ -> false
         }
     }
 }
@@ -7188,9 +6395,7 @@ public machine instantiate_default_op_ex(
     op_args_s: u64,
     op_args_e: u64,
     depth: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition sig_did > 0 && sig_did < |arena|::MAX_DECLS && sat_did > 0 && sat_did < |arena|::MAX_DECLS {
         true -> prep(src, prog, mono, sig_did, sat_did, sat_args_s, sat_args_e, op_args_s, op_args_e, depth),
         _ -> 0
@@ -7209,7 +6414,6 @@ public machine instantiate_default_op_ex(
         depth: u64
     ) -> u64
         requires sig_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS
-        terminates?
     {
         let tdid: u64 = prog.decls[sig_did].parent_decl;
         transition tdid > 0 && tdid < |arena|::MAX_DECLS {
@@ -7232,7 +6436,6 @@ public machine instantiate_default_op_ex(
         depth: u64
     ) -> u64
         requires sig_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS, tdid < |arena|::MAX_DECLS
-        terminates?
     {
         let sd: |ptab|::Decl = prog.decls[sat_did];
         let want_sat: u64 = |mcor|::count_non_lt_gparams(prog, sat_did);
@@ -7284,9 +6487,7 @@ public machine instantiate_default_op_ex(
         machine merge_op_and_trait_sub(
             op_s: @|mcor|::TypeSubst,
             tr_s: @|mcor|::TypeSubst
-        ) -> |mcor|::TypeSubst
-            terminates?
-        {
+        ) -> |mcor|::TypeSubst {
             mutable out: |mcor|::TypeSubst = |mcor|::TypeSubst {
                 template_decl: op_s.template_decl,
                 arg_count: op_s.arg_count,
@@ -7301,30 +6502,20 @@ public machine instantiate_default_op_ex(
                 k: u64,
                 out: @mutable |mcor|::TypeSubst
             )
-                terminates?
+                requires k <= 16
+                terminates by 16u64 - k
             {
                 let dst: u64 = out.arg_count as u64;
                 transition k < (tr_s.arg_count as u64) && k < 16 && dst < 15 {
-                    true -> step_at(tr_s, k, dst, out),
+                    true -> {
+                        out.arg_kinds[dst] = tr_s.arg_kinds[k];
+                        out.arg_types[dst] = tr_s.arg_types[k];
+                        out.arg_consts[dst] = tr_s.arg_consts[k];
+                        out.arg_count = (dst + 1) as u8;
+                        append_tr(tr_s, k + 1, out)
+                    },
                     _ -> {
                     }
-                }
-            }
-            machine step_at(
-                tr_s: @|mcor|::TypeSubst,
-                k: u64,
-                dst: u64,
-                out: @mutable |mcor|::TypeSubst
-            )
-                requires k < 16, dst < 15
-                terminates?
-            {
-                out.arg_kinds[dst] = tr_s.arg_kinds[k];
-                out.arg_types[dst] = tr_s.arg_types[k];
-                out.arg_consts[dst] = tr_s.arg_consts[k];
-                out.arg_count = (dst + 1) as u8;
-                transition {
-                    _ -> append_tr(tr_s, k + 1, out)
                 }
             }
         }
@@ -7341,7 +6532,6 @@ public machine instantiate_default_op_ex(
         depth: u64
     ) -> u64
         requires sig_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS, slot < 16
-        terminates?
     {
         sub.arg_kinds[slot] = |arena|::GPARAM_TRAIT_IMPL;
         sub.arg_consts[slot] = sat_did;
@@ -7358,7 +6548,6 @@ public machine instantiate_default_op_ex(
         hit: u64
     ) -> u64
         requires hit < |mcor|::MAX_MONOS
-        terminates?
     {
         mono.concrete_decl[hit]
     }
@@ -7373,7 +6562,6 @@ public machine instantiate_default_op_ex(
         depth: u64
     ) -> u64
         requires sig_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS
-        terminates?
     {
         let al: |mcor|::AllocMonoRes = |mcor|::alloc_mono_decl(src, prog, mono, sig_did, sub, depth);
         transition al.ok && al.new_did > 0 && al.new_did < |arena|::MAX_DECLS {
@@ -7393,7 +6581,6 @@ public machine instantiate_default_op_ex(
         depth: u64
     ) -> u64
         requires sig_did < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS
-        terminates?
     {
         prog.decls[new_did].const_val = sat_did;
         let saved_fid: u64 = prog.mods.active_fid;
@@ -7421,9 +6608,7 @@ public machine instantiate_default_op(
     sig_did: u64,
     sat_did: u64,
     depth: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     instantiate_default_op_ex(src, prog, mono, sig_did, sat_did, 0, 0, 0, 0, depth)
 }
 
@@ -7431,9 +6616,7 @@ public machine instantiate_default_op(
 public machine count_non_lt_gparams(
     prog: @|pops|::ProgramArena,
     did: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     |mcor|::count_non_lt_gparams(prog, did)
 }
 
@@ -7448,9 +6631,7 @@ public machine eval_const_u64(
     start: u64,
     len: u64,
     subst: @|mcor|::TypeSubst
-) -> |mcor|::ConstEvalRes
-    terminates?
-{
+) -> |mcor|::ConstEvalRes {
     |mcor|::eval_const_u64(src, prog, start, len, subst)
 }
 
@@ -7460,9 +6641,7 @@ public machine eval_const_garg(
     start: u64,
     len: u64,
     subst: @|mcor|::TypeSubst
-) -> |mcor|::ConstEvalRes
-    terminates?
-{
+) -> |mcor|::ConstEvalRes {
     |mcor|::eval_const_garg(src, prog, start, len, subst)
 }
 
@@ -7473,9 +6652,7 @@ public machine bound_callable_target(
     subst: @|mcor|::TypeSubst,
     start: u64,
     length: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let idx: u64 = |mcor|::find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_CALLABLE, start, length);
     transition idx > 0 && idx <= 16 && idx <= (subst.arg_count as u64) && subst.arg_kinds[idx - 1] == |arena|::GPARAM_CALLABLE {
         true -> subst.arg_consts[idx - 1],
@@ -7489,9 +6666,7 @@ public machine lookup_callable_garg(
     a_s: u64,
     a_l: u64,
     cur_subst: @|mcor|::TypeSubst
-) -> u64
-    terminates?
-{
+) -> u64 {
     |mcor|::lookup_callable_garg(src, prog, a_s, a_l, cur_subst)
 }
 
@@ -7499,9 +6674,7 @@ public machine is_omega_never_decl(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     did: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> chk(src, prog, did),
         _ -> false
@@ -7512,7 +6685,6 @@ public machine is_omega_never_decl(
         did: u64
     ) -> bool
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
         let is_omega_pkg: bool = d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_OMEGA;
@@ -7530,9 +6702,7 @@ public machine fail_mono(
     mono: @mutable |mcor|::MonoTable,
     code: u8,
     pos: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     |mcor|::fail_mono(mono, code, pos)
 }
 
@@ -7543,9 +6713,7 @@ public machine find_non_lt_gparam(
     want_kind: u8,
     ns: u64,
     nl: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     |mcor|::find_non_lt_gparam(src, prog, did, want_kind, ns, nl)
 }
 
@@ -7553,18 +6721,14 @@ public machine get_non_lt_gparam(
     prog: @|pops|::ProgramArena,
     did: u64,
     nth: u64
-) -> |ptab|::GenericParam
-    terminates?
-{
+) -> |ptab|::GenericParam {
     |mcor|::get_non_lt_gparam(prog, did, nth)
 }
 
 public machine load_subst(
     mono: @|mcor|::MonoTable,
     mid: u64
-) -> |mcor|::TypeSubst
-    terminates?
-{
+) -> |mcor|::TypeSubst {
     |mcor|::load_subst(mono, mid)
 }
 
@@ -7586,9 +6750,7 @@ public machine resolve_fast_builtin(
     src: @[u8],
     s: u64,
     l: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     |mcor|::resolve_fast_builtin(src, s, l)
 }
 
@@ -7598,18 +6760,14 @@ public machine resolve_simd_type(
     mono: @mutable |mcor|::MonoTable,
     start: u64,
     len: u64
-) -> |mcor|::ResolvedType
-    terminates?
-{
+) -> |mcor|::ResolvedType {
     |mcor|::resolve_simd_type(src, prog, mono, start, len)
 }
 
 public machine type_copy_kind(
     prog: @|pops|::ProgramArena,
     ty: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     |mcor|::type_copy_kind(prog, ty)
 }
 
@@ -7621,9 +6779,7 @@ public machine canonical_slot_arg_hash(
     args_s: u64,
     args_e: u64,
     subst: @|mcor|::TypeSubst
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition args_s < args_e && args_e <= src.length && slot_did > 0 && slot_did < |arena|::MAX_DECLS {
         true -> walk(src, prog, slot_did, args_s, args_e, subst, 0, 14695981039346656037u64),
         _ -> 0
@@ -7638,83 +6794,63 @@ public machine canonical_slot_arg_hash(
         idx: u64,
         h: u64
     ) -> u64
-        requires end <= src.length, slot_did < |arena|::MAX_DECLS
-        terminates?
+        requires cur <= end, end <= src.length, slot_did < |arena|::MAX_DECLS
+        terminates by end - cur
     {
         let s: u64 = |mcor|::trim_start(src, cur, end);
         transition s < end && idx < 4 {
-            true -> step(src, prog, slot_did, s, end, subst, idx, h),
+            true -> {
+                let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
+                let ae_raw: u64 = |mcor|::trim_end(src, s, comma);
+                let ae: u64 = match ae_raw <= end {
+                    true -> ae_raw,
+                    _ -> end
+                };
+                let next_c: u64 = match comma < end {
+                    true -> comma + 1,
+                    _ -> end
+                };
+                let is_lt: bool = ae > s && src[s] == 39;
+                transition is_lt {
+                    true -> {
+                        transition next_c <= end && (end - next_c) < (end - cur) {
+                            true -> walk(src, prog, slot_did, next_c, end, subst, idx, h),
+                            _ -> h
+                        }
+                    },
+                    _ -> {
+                        let al: u64 = match ae >= s {
+                            true -> ae - s,
+                            _ -> 0
+                        };
+                        let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, slot_did, idx);
+                        let cv: |mcor|::ConstEvalRes = match gp.kind == |arena|::GPARAM_CONST && al > 0 {
+                            true -> |mcor|::eval_const_u64(src, prog, s, al, subst),
+                            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+                        };
+                        let tid_cand: u16 = match gp.kind == |arena|::GPARAM_TYPE && al > 0 {
+                            true ->
+                                match |mcor|::find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_TYPE, s, al) {
+                                    gpi if gpi > 0 && gpi <= (subst.arg_count as u64) && gpi <= 4 -> subst.arg_types[gpi - 1],
+                                    _ -> 0
+                                },
+                            _ -> 0
+                        };
+                        let item_h: u64 = match {
+                            cv.ok -> |arena|::fnv1a_mix_u64(|arena|::GPARAM_CONST as u64, cv.val),
+                            tid_cand != 0 -> |arena|::fnv1a_mix_u64(|arena|::GPARAM_TYPE as u64, tid_cand as u64),
+                            _ -> |arena|::fnv1a_span(src, s, al)
+                        };
+                        let nh: u64 = |arena|::fnv1a_mix_u64(h, item_h);
+                        transition next_c <= end && (end - next_c) < (end - cur) {
+                            true -> walk(src, prog, slot_did, next_c, end, subst, idx + 1, nh),
+                            _ -> h
+                        }
+                    }
+                }
+            },
             _ -> h
         }
-    }
-    machine step(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        slot_did: u64,
-        s: u64,
-        end: u64,
-        subst: @|mcor|::TypeSubst,
-        idx: u64,
-        h: u64
-    ) -> u64
-        requires s < end, end <= src.length, slot_did < |arena|::MAX_DECLS, idx < 4
-        terminates?
-    {
-        let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
-        let ae_raw: u64 = |mcor|::trim_end(src, s, comma);
-        let ae: u64 = match ae_raw <= end {
-            true -> ae_raw,
-            _ -> end
-        };
-        let next_c: u64 = match comma < end {
-            true -> comma + 1,
-            _ -> end
-        };
-        let is_lt: bool = ae > s && src[s] == 39;
-        transition is_lt {
-            true -> walk(src, prog, slot_did, next_c, end, subst, idx, h),
-            _ -> hash_arg(src, prog, slot_did, s, ae, next_c, end, subst, idx, h)
-        }
-    }
-    machine hash_arg(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        slot_did: u64,
-        s: u64,
-        ae: u64,
-        next_c: u64,
-        end: u64,
-        subst: @|mcor|::TypeSubst,
-        idx: u64,
-        h: u64
-    ) -> u64
-        requires ae <= end, end <= src.length, slot_did < |arena|::MAX_DECLS, idx < 4
-        terminates?
-    {
-        let al: u64 = match ae >= s {
-            true -> ae - s,
-            _ -> 0
-        };
-        let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, slot_did, idx);
-        let cv: |mcor|::ConstEvalRes = match gp.kind == |arena|::GPARAM_CONST && al > 0 {
-            true -> |mcor|::eval_const_u64(src, prog, s, al, subst),
-            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
-        };
-        let tid_cand: u16 = match gp.kind == |arena|::GPARAM_TYPE && al > 0 {
-            true ->
-                match |mcor|::find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_TYPE, s, al) {
-                    gpi if gpi > 0 && gpi <= (subst.arg_count as u64) && gpi <= 4 -> subst.arg_types[gpi - 1],
-                    _ -> 0
-                },
-            _ -> 0
-        };
-        let item_h: u64 = match {
-            cv.ok -> |arena|::fnv1a_mix_u64(|arena|::GPARAM_CONST as u64, cv.val),
-            tid_cand != 0 -> |arena|::fnv1a_mix_u64(|arena|::GPARAM_TYPE as u64, tid_cand as u64),
-            _ -> |arena|::fnv1a_span(src, s, al)
-        };
-        let nh: u64 = |arena|::fnv1a_mix_u64(h, item_h);
-        walk(src, prog, slot_did, next_c, end, subst, idx + 1, nh)
     }
 }
 
@@ -7729,9 +6865,7 @@ public machine instantiate_sat_op(
     slot_did: u64,
     slot_subst: @|mcor|::TypeSubst,
     depth: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition impl_did > 0 && impl_did < |arena|::MAX_DECLS && sat_did > 0 && sat_did < |arena|::MAX_DECLS {
         true -> check_gen(src, prog, mono, impl_did, sat_did, slot_did, slot_subst, depth),
         _ -> impl_did
@@ -7747,7 +6881,6 @@ public machine instantiate_sat_op(
         depth: u64
     ) -> u64
         requires impl_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS
-        terminates?
     {
         let want_sat: u64 = |mcor|::count_non_lt_gparams(prog, sat_did);
         transition want_sat > 0 && want_sat <= 16 {
@@ -7767,7 +6900,6 @@ public machine instantiate_sat_op(
         depth: u64
     ) -> u64
         requires impl_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS, want_sat <= 16
-        terminates?
     {
         match prog.decls[impl_did].gparam_count == 0 && prog.decls[sat_did].gparam_count > 0 {
             true -> {
@@ -7797,63 +6929,49 @@ public machine instantiate_sat_op(
         k: u64,
         sub: @mutable |mcor|::TypeSubst
     )
-        requires sat_did < |arena|::MAX_DECLS, want_sat <= 16
-        terminates?
+        requires sat_did < |arena|::MAX_DECLS, want_sat <= 16, k <= 16
+        terminates by 16u64 - k
     {
         transition k < want_sat && k < 16 {
-            true -> step_fill(src, prog, sat_did, slot_did, slot_subst, want_sat, k, sub),
+            true -> {
+                let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, sat_did, k);
+                let slot_idx: u64 = match slot_did > 0 {
+                    true -> |mcor|::find_non_lt_gparam(src, prog, slot_did, gp.kind, gp.name_start, gp.name_len),
+                    _ -> 0
+                };
+                let matched: bool = slot_idx > 0 && slot_idx <= (slot_subst.arg_count as u64) && slot_idx <= 16;
+                sub.arg_kinds[k] = gp.kind;
+                match matched {
+                    true -> {
+                        match slot_subst.arg_kinds[slot_idx - 1] == |mcor|::ARG_STATIC_AGGREGATE {
+                            true -> {
+                                sub.arg_kinds[k] = |mcor|::ARG_STATIC_AGGREGATE;
+                            },
+                            _ -> {
+                            }
+                        };
+                        sub.arg_types[k] = slot_subst.arg_types[slot_idx - 1];
+                        sub.arg_consts[k] = slot_subst.arg_consts[slot_idx - 1];
+                    },
+                    _ -> {
+                        sub.arg_types[k] = match gp.kind == |arena|::GPARAM_TYPE {
+                            true -> |psi|::TY_U64,
+                            _ -> 0
+                        };
+                        sub.arg_consts[k] = 0;
+                    }
+                };
+                fill_sub(src, prog, sat_did, slot_did, slot_subst, want_sat, k + 1, sub)
+            },
             _ -> {
             }
         }
-    }
-    machine step_fill(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        sat_did: u64,
-        slot_did: u64,
-        slot_subst: @|mcor|::TypeSubst,
-        want_sat: u64,
-        k: u64,
-        sub: @mutable |mcor|::TypeSubst
-    )
-        requires sat_did < |arena|::MAX_DECLS, want_sat <= 16, k < 16
-        terminates?
-    {
-        let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, sat_did, k);
-        let slot_idx: u64 = match slot_did > 0 {
-            true -> |mcor|::find_non_lt_gparam(src, prog, slot_did, gp.kind, gp.name_start, gp.name_len),
-            _ -> 0
-        };
-        let matched: bool = slot_idx > 0 && slot_idx <= (slot_subst.arg_count as u64) && slot_idx <= 16;
-        sub.arg_kinds[k] = gp.kind;
-        match matched {
-            true -> {
-                match slot_subst.arg_kinds[slot_idx - 1] == |mcor|::ARG_STATIC_AGGREGATE {
-                    true -> {
-                        sub.arg_kinds[k] = |mcor|::ARG_STATIC_AGGREGATE;
-                    },
-                    _ -> {
-                    }
-                };
-                sub.arg_types[k] = slot_subst.arg_types[slot_idx - 1];
-                sub.arg_consts[k] = slot_subst.arg_consts[slot_idx - 1];
-            },
-            _ -> {
-                sub.arg_types[k] = match gp.kind == |arena|::GPARAM_TYPE {
-                    true -> |psi|::TY_U64,
-                    _ -> 0
-                };
-                sub.arg_consts[k] = 0;
-            }
-        };
-        fill_sub(src, prog, sat_did, slot_did, slot_subst, want_sat, k + 1, sub);
     }
     machine read_hit(
         mono: @|mcor|::MonoTable,
         hit: u64
     ) -> u64
         requires hit < |mcor|::MAX_MONOS
-        terminates?
     {
         mono.concrete_decl[hit]
     }
@@ -7867,7 +6985,6 @@ public machine instantiate_sat_op(
         depth: u64
     ) -> u64
         requires impl_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS
-        terminates?
     {
         let al: |mcor|::AllocMonoRes = |mcor|::alloc_mono_decl(src, prog, mono, impl_did, sub, depth);
         transition al.ok && al.new_did > 0 && al.new_did < |arena|::MAX_DECLS {
@@ -7886,7 +7003,6 @@ public machine instantiate_sat_op(
         depth: u64
     ) -> u64
         requires impl_did < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS
-        terminates?
     {
         prog.decls[new_did].parent_decl = sat_did;
         let saved_fid: u64 = prog.mods.active_fid;
