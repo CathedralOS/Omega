@@ -1502,6 +1502,14 @@ fn rematerializable_kind(
                 Some(RematerializableKind::FrameAddress)
             }
         }
+        selected_instructions::SelectedInstructionKind::PackedLoad256 { .. }
+        | selected_instructions::SelectedInstructionKind::PackedLoad128 { .. }
+            if architecture == target::Architecture::X86_64
+                && defined.operands.len() == 2
+                && defined.operands[0].fixed_view.is_none() =>
+        {
+            Some(RematerializableKind::FrameAddress)
+        }
         selected_instructions::SelectedInstructionKind::Load8Frame {
             slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
             ..

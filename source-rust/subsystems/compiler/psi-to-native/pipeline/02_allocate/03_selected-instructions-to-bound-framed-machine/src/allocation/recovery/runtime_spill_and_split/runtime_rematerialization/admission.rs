@@ -153,6 +153,7 @@ pub(crate) struct Admission<'source> {
     pub lineage: Lineage,
     /// The definition each use regenerates: `MaterializeI64` or `FrameAddress`.
     pub kind: SelectedInstructionKind,
+    pub source_register: Option<VirtualRegisterId>,
     pub provenance: SelectedInstructionProvenance,
     pub first_instruction: u32,
     pub first_register: u32,
@@ -260,6 +261,7 @@ fn admit_inner<'source>(
         .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
     let keys = environment.selected_keys();
     let mut initializer = None;
+    let mut source_register: Option<VirtualRegisterId> = None;
     let abi_stack_alignment_bytes = 16u16;
     let mut frame_address_alignment_is_one = false;
     let valid_pure_lineage = || match lineage {
@@ -504,6 +506,48 @@ fn admit_inner<'source>(
             };
             incoming_key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
+        RematerializationClass::ReadOnlyPackedLoad => {
+            if local_batch || !valid_pure_lineage() {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            let [base_op, def_op] = defined_instruction.operands.as_slice() else {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            };
+            if base_op.access != RegisterOperandAccess::Use
+                || base_op.fixed_view.is_some()
+                || base_op.tied_to.is_some()
+                || base_op.early_clobber
+                || def_op.virtual_register != register
+            {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            let base_reg = base_op.virtual_register;
+            if !is_provably_readonly_single_def_base(
+                function,
+                base_reg,
+                block_index,
+                dominance,
+                definition,
+                batch_ctx,
+            ) {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            source_register = Some(base_reg);
+            let load_key = if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::PackedLoad256 { .. }
+            ) {
+                keys.packed_load_256
+            } else if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::PackedLoad128 { .. }
+            ) {
+                keys.packed_load_128
+            } else {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            };
+            load_key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+        }
         RematerializationClass::None => {
             return Err(RuntimeRematerializationError::UnsupportedValue);
         }
@@ -514,8 +558,50 @@ fn admit_inner<'source>(
     let row = environment
         .constraint(row_key)
         .ok_or(RuntimeRematerializationError::ConstraintMismatch)?;
-    let [row_operand] = row.operands.as_slice() else {
-        return Err(RuntimeRematerializationError::ConstraintMismatch);
+    let (row_operand, def_operand) = if let Some(src_reg) = source_register {
+        let [src_row_op, def_row_op] = row.operands.as_slice() else {
+            return Err(RuntimeRematerializationError::ConstraintMismatch);
+        };
+        if src_row_op.access != RegisterOperandAccess::Use
+            || src_row_op.fixed_view.is_some()
+            || src_row_op.tied_to.is_some()
+            || src_row_op.early_clobber
+        {
+            return Err(RuntimeRematerializationError::ConstraintMismatch);
+        }
+        if defined_instruction.constraint != row.key
+            || defined_instruction.operands.len() != 2
+            || defined_instruction.implicit_uses != row.implicit_uses
+            || defined_instruction.implicit_defs != row.implicit_defs
+            || defined_instruction.clobbers != row.clobbers
+        {
+            return Err(RuntimeRematerializationError::UnsupportedValue);
+        }
+        let src_op = &defined_instruction.operands[0];
+        if src_op.virtual_register != src_reg
+            || src_op.operand != src_row_op.operand
+            || src_op.access != RegisterOperandAccess::Use
+            || src_op.class != src_row_op.class
+            || src_op.fixed_view.is_some()
+            || src_op.tied_to.is_some()
+            || src_op.early_clobber
+        {
+            return Err(RuntimeRematerializationError::UnsupportedValue);
+        }
+        (def_row_op, &defined_instruction.operands[1])
+    } else {
+        let [row_operand] = row.operands.as_slice() else {
+            return Err(RuntimeRematerializationError::ConstraintMismatch);
+        };
+        if defined_instruction.constraint != row.key
+            || defined_instruction.operands.len() != 1
+            || defined_instruction.implicit_uses != row.implicit_uses
+            || defined_instruction.implicit_defs != row.implicit_defs
+            || defined_instruction.clobbers != row.clobbers
+        {
+            return Err(RuntimeRematerializationError::UnsupportedValue);
+        }
+        (row_operand, &defined_instruction.operands[0])
     };
     // No allocated value may live in a unit the definition reads, so every
     // copy reads what the original read (the stack pointer).
@@ -537,15 +623,6 @@ fn admit_inner<'source>(
     {
         return Err(RuntimeRematerializationError::ConstraintMismatch);
     }
-    if defined_instruction.constraint != row.key
-        || defined_instruction.operands.len() != 1
-        || defined_instruction.implicit_uses != row.implicit_uses
-        || defined_instruction.implicit_defs != row.implicit_defs
-        || defined_instruction.clobbers != row.clobbers
-    {
-        return Err(RuntimeRematerializationError::UnsupportedValue);
-    }
-    let def_operand = &defined_instruction.operands[0];
     if def_operand.virtual_register != register
         || def_operand.operand != row_operand.operand
         || def_operand.access != RegisterOperandAccess::Def
@@ -786,6 +863,24 @@ fn admit_inner<'source>(
     if !defined || uses == 0 {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
+    // For 1-input rematerializations (`ReadOnlyPackedLoad`), require that
+    // rematerializing strictly shortens `register`'s live range: if `register`
+    // has only a single use immediately after its definition (e.g. a freshly
+    // rematerialized load), re-rematerializing it makes zero progress.
+    if source_register.is_some()
+        && uses == 1
+        && use_blocks.as_slice() == [block_index]
+        && let Some(def_pos) = function
+            .blocks
+            .instruction_index_in_block(block_index, definition)
+        && let Some((first_use, last_use)) = function
+            .blocks
+            .block_register_instruction_span(block_index, register)
+        && first_use == def_pos
+        && last_use <= def_pos + 1
+    {
+        return Err(RuntimeRematerializationError::UnsupportedValue);
+    }
     let base_scan = match batch_ctx {
         Some(ctx) => ctx.base_scan,
         None => crate::allocation::rewrites::rewrite_scan(plan, function)
@@ -869,6 +964,7 @@ fn admit_inner<'source>(
         victim,
         lineage,
         kind: defined_instruction.kind,
+        source_register,
         provenance: match lineage {
             Lineage::Value(source_value) if is_pure_constant => {
                 SelectedInstructionProvenance::from_data(
@@ -914,7 +1010,20 @@ pub(crate) fn materialization(
 ) -> Result<Materialization, RuntimeRematerializationError> {
     let instruction = SelectedInstructionId(fresh(next_instruction)?);
     let register = VirtualRegisterId(fresh(next_register)?);
-    let row_operand = &admitted.row.operands[0];
+    let (row_operand, operands) = if let Some(src_reg) = admitted.source_register {
+        (
+            &admitted.row.operands[1],
+            vec![
+                selected_operand(&admitted.row.operands[0], src_reg),
+                selected_operand(&admitted.row.operands[1], register),
+            ],
+        )
+    } else {
+        (
+            &admitted.row.operands[0],
+            vec![selected_operand(&admitted.row.operands[0], register)],
+        )
+    };
     Ok(Materialization {
         register: VirtualRegister {
             id: register,
@@ -944,11 +1053,164 @@ pub(crate) fn materialization(
             id: instruction,
             kind: admitted.kind,
             constraint: admitted.row.key,
-            operands: vec![selected_operand(row_operand, register)],
+            operands,
             implicit_uses: admitted.row.implicit_uses.clone(),
             implicit_defs: admitted.row.implicit_defs.clone(),
             clobbers: admitted.row.clobbers.clone(),
             provenance: admitted.provenance.clone(),
         },
     })
+}
+
+/// Returns `true` iff `base_reg` is an unpinned SSA single-def pointer register
+/// that dominates `def_block` and points into provably immutable memory (either a
+/// read-only `.rodata` `ByteLiteral` image address or a `StructuralAccess::SharedBorrow`
+/// parameter with no `WritePlace` in `function.memory_accesses`), and every
+/// `memory_accesses` row on `definition` is a `ReadPlace` of an unwritten place.
+fn is_provably_readonly_single_def_base(
+    function: &SelectedFunction,
+    base_reg: VirtualRegisterId,
+    def_block: usize,
+    dominance: &BlockDominance,
+    definition: SelectedInstructionId,
+    batch_ctx: Option<&BatchAdmitContext>,
+) -> bool {
+    let Some(base_vreg) = function.virtual_register(base_reg) else {
+        return false;
+    };
+    if base_vreg.entry_fixed_view.is_some() {
+        return false;
+    }
+
+    // Check every `memory_accesses` entry on `definition` is a `ReadPlace` of an
+    // unwritten place.
+    let place_is_written = |place: PlaceId| -> bool {
+        function
+            .memory_accesses
+            .iter()
+            .any(|a| a.place == place && a.role == SelectedMemoryAccessRole::WritePlace)
+    };
+    if let Some(ctx) = batch_ctx {
+        for &access_idx in ctx.accesses_for_instruction(definition) {
+            let access = &function.memory_accesses[access_idx as usize];
+            if access.role != SelectedMemoryAccessRole::ReadPlace || place_is_written(access.place)
+            {
+                return false;
+            }
+        }
+    } else {
+        for access in function
+            .memory_accesses
+            .iter()
+            .filter(|a| a.instruction == definition)
+        {
+            if access.role != SelectedMemoryAccessRole::ReadPlace || place_is_written(access.place)
+            {
+                return false;
+            }
+        }
+    }
+
+    // Helper: check that `reg` has at most one definition across the entire function
+    // (never redefined as a block/edge parameter or by multiple instructions) and
+    // return its defining `(block_index, &SelectedInstruction)` if instruction-defined.
+    let single_def_info =
+        |reg: VirtualRegisterId| -> Option<Option<(usize, &SelectedInstruction)>> {
+            let mut found: Option<(usize, &SelectedInstruction)> = None;
+            for (b_idx, block) in function.blocks.iter().enumerate() {
+                if !function.blocks.block_references_register(b_idx, reg) {
+                    continue;
+                }
+                if let Some((s, e)) = function.blocks.block_register_instruction_span(b_idx, reg) {
+                    for inst in &block.instructions[s..=e] {
+                        if inst.operands.iter().any(|op| {
+                            op.virtual_register == reg && op.access != RegisterOperandAccess::Use
+                        }) {
+                            if found.is_some() {
+                                return None;
+                            }
+                            found = Some((b_idx, inst));
+                        }
+                    }
+                }
+                let (term, succs) = control(&block.terminator);
+                if term
+                    .operands
+                    .iter()
+                    .any(|op| op.virtual_register == reg && op.access != RegisterOperandAccess::Use)
+                {
+                    return None;
+                }
+                for succ in succs.into_iter().flatten() {
+                    for binding in &succ.bindings {
+                        if matches!(
+                            binding.transport,
+                            SelectedValueTransport::Registers { parameter, .. } if parameter == reg
+                        ) {
+                            return None;
+                        }
+                    }
+                }
+            }
+            Some(found)
+        };
+
+    let Some(base_def) = single_def_info(base_reg) else {
+        return false;
+    };
+    if let Some((base_def_block, _)) = base_def
+        && !dominance.dominates(base_def_block, def_block)
+    {
+        return false;
+    }
+
+    let is_shared_borrow_place = |place: PlaceId| -> bool {
+        function.structural.as_ref().is_some_and(|s| {
+            s.parameters.iter().any(|p| {
+                p.semantic.place == place
+                    && p.semantic.access == terminal_psi::StructuralAccess::SharedBorrow
+            })
+        }) && !place_is_written(place)
+    };
+
+    // Walk up to 2 single-def CopyI64 steps to reach a `SharedBorrow`
+    // structural parameter root. Deliberately do NOT walk through per-field
+    // `AddI64Immediate` temporaries or per-constant `ByteLiteral`
+    // `ImageAddress` roots: rematerializing loads off many distinct address
+    // temporaries extends all of those GPRs simultaneously and inflates GPR
+    // pressure (whereas a `SharedBorrow` struct parameter shares one base GPR
+    // across all `PackedLoad256 { byte_offset }` field reads).
+    let mut cur = base_reg;
+    let mut cur_def = base_def;
+    for _ in 0..=2 {
+        let Some(vreg) = function.virtual_register(cur) else {
+            return false;
+        };
+        if let VirtualRegisterOrigin::StructuralParameter { place, .. }
+        | VirtualRegisterOrigin::AbiTransport {
+            place,
+            byte_offset: 0,
+            ..
+        } = vreg.origin
+            && is_shared_borrow_place(place)
+        {
+            return true;
+        }
+        let Some((_, inst)) = cur_def else {
+            return false;
+        };
+        if matches!(inst.kind, SelectedInstructionKind::CopyI64)
+            && let [src_op, _] = inst.operands.as_slice()
+            && src_op.access == RegisterOperandAccess::Use
+        {
+            cur = src_op.virtual_register;
+            let Some(next_def) = single_def_info(cur) else {
+                return false;
+            };
+            cur_def = next_def;
+            continue;
+        }
+        return false;
+    }
+    false
 }

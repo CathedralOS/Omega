@@ -7968,3 +7968,177 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
         assign(&env, &spilled).expect("home assignment succeeds after idom hoist");
     }
 }
+
+#[test]
+fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_base_rejects() {
+    let env = environment();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let load256_key = keys.packed_load_256.unwrap();
+    let vec256_class = env.constraint(load256_key).unwrap().operands[1].class;
+    let vec256_ty = unsigned(256);
+
+    // 1. Positive: PackedLoad256 from a SharedBorrow structural parameter rematerializes cleanly.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let load_def = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 32 },
+            load256_key,
+            &[0, 1],
+        );
+        let add_key = keys
+            .for_semantic(selected_instructions::MachineSemanticKind::PackedAddI16x16Reg)
+            .unwrap();
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[1, 1, 2],
+        );
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[1, 2, 3],
+        );
+        let shared_place = PlaceId::new(1).unwrap();
+        let struct_ty = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    parameter_index: 0,
+                    place: shared_place,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: vec256_ty,
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load_def,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, vec256_class, vec256_ty),
+            scratch(3, vec256_class, vec256_ty),
+        ];
+        let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
+        let plan = std::sync::Arc::make_mut(&mut selected.plan);
+        let contracts = std::sync::Arc::make_mut(&mut plan.functions[0].contracts);
+        contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
+            result: None,
+            structural_types: Default::default(),
+            parameters: vec![target_vocabulary::LegalizedCallUnitParameter {
+                semantic: terminal_psi::StructuralParameterDeclaration {
+                    place: shared_place,
+                    position: 0,
+                    structural_type: struct_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                },
+                target: target_vocabulary::TargetStructuralParameter {
+                    place: shared_place,
+                    structural_type: struct_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    projected_qualifications: Vec::new(),
+                    shape: calling_conventions::ValueShape::integer(8, 8),
+                    placement: calling_conventions::ValuePlacement {
+                        shape: calling_conventions::ValueShape::integer(8, 8),
+                        locations: Vec::new(),
+                    },
+                },
+            }],
+            structural_places: Vec::new(),
+            entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        });
+        let remat = rematerialize_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &env,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("read-only SharedBorrow PackedLoad256 must rematerialize cleanly");
+        assert!(
+            remat.selected_plan().functions[0]
+                .contracts
+                .local_storage_slots
+                .is_empty(),
+            "rematerializing read-only PackedLoad256 must not allocate a spill slot"
+        );
+        assign(&env, &remat).expect("home assignment succeeds after PackedLoad256 remat");
+    }
+
+    // 2. Negative: PackedLoad256 from an unknown EntryParameter pointer (not SharedBorrow) rejects.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let load_def = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            load256_key,
+            &[0, 1],
+        );
+        let add_key = keys
+            .for_semantic(selected_instructions::MachineSemanticKind::PackedAddI16x16Reg)
+            .unwrap();
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[1, 1, 2],
+        );
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: vec256_ty,
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load_def,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, vec256_class, vec256_ty),
+        ];
+        let selected = program(&env, Vec::new(), regs, body, Vec::new());
+        let err = rematerialize_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &env,
+            budget(),
+            &dominance(&selected),
+        );
+        assert!(
+            err.is_err(),
+            "PackedLoad256 from non-proven-readonly base must NOT rematerialize"
+        );
+    }
+}

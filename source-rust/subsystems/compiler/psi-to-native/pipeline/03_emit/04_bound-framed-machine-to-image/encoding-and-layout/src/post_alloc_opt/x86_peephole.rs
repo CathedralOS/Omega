@@ -231,6 +231,26 @@ pub(super) fn optimize_x86_64_region(
             known_imm[usize::from(dst)] = Some(0);
             continue;
         }
+        // Dead stack-frame GPR load `mov off(%rsp), %r` (cannot fault, does not
+        // modify RFLAGS): delete when `%r` is overwritten before any read.
+        if let Some(load) = match_mov_mem_to_gpr(&region[i].bytes)
+            && load.dst != 4
+            && load.addr.gpr_reads() == (1u16 << 4)
+            && is_gpr_dead_from(region, i + 1, load.dst, live_gpr_at_end)
+        {
+            region[i].bytes.clear();
+            changed = true;
+            continue;
+        }
+        // Dead stack-frame VEX vector load `vmovups/vmovdqu off(%rsp), %vec`.
+        if let Some(vload) = match_vex_vec_load(&region[i].bytes)
+            && vload.addr.gpr_reads() == (1u16 << 4)
+            && is_vec_dead_from(region, i + 1, vload.dst)
+        {
+            region[i].bytes.clear();
+            changed = true;
+            continue;
+        }
         if region[i].bytes.as_slice() == [0xc5, 0xf8, 0x77]
             || decode_vex_simd_gpr_reads(&region[i].bytes).is_some()
         {
@@ -1604,9 +1624,7 @@ fn vex_simd_mem_op_imm_len(map: u8, pp: u8, opcode: u8) -> Option<u8> {
             // FP arithmetic: vadd/vmul/vsub/vmin/vdiv/vmax ps/pd/ss/sd
             0x58..=0x5f => Some(0),
             // Packed integer unpack/pack/compare/arithmetic/bitwise
-            0x60..=0x69
-            | 0x6c
-            | 0x6d
+            0x60..=0x6d
             | 0x74..=0x76
             | 0xd4
             | 0xd5
@@ -1618,18 +1636,22 @@ fn vex_simd_mem_op_imm_len(map: u8, pp: u8, opcode: u8) -> Option<u8> {
             {
                 Some(0)
             }
+            0xc6 => Some(1),
             _ => None,
         },
         2 if pp == 1 => match opcode {
-            // vpshufb, vpmaddubsw, vpmulhrsw, vbroadcast*, vpabs*, vpmovzx*, vpmovsx*, vpmin*, vpmax*, vpmulld, vpbroadcast*
+            // vpshufb, vpmaddubsw, vpmulhrsw, vpermps, vbroadcast*, vpabs*, vpmovzx*, vpmovsx*, vpackusdw, vpermd, vpmin*, vpmax*, vpmulld, vpbroadcast*
             0x00
             | 0x04
             | 0x0b
+            | 0x16
             | 0x18..=0x1a
             | 0x1c..=0x1e
             | 0x20..=0x25
             | 0x29
+            | 0x2b
             | 0x30..=0x35
+            | 0x36
             | 0x37..=0x40
             | 0x58..=0x5a
             | 0x78
@@ -1637,8 +1659,8 @@ fn vex_simd_mem_op_imm_len(map: u8, pp: u8, opcode: u8) -> Option<u8> {
             _ => None,
         },
         3 if pp == 1 => match opcode {
-            // vpblendd, vpblendw, vpalignr, vinsert/extract f128/i128
-            0x02 | 0x0e | 0x0f | 0x18 | 0x19 | 0x38 | 0x39 => Some(1),
+            // vpermq, vpermpd, vpblendd, vpblendw, vpalignr, vinsert/extract f128/i128, vperm2i128
+            0x00 | 0x01 | 0x02 | 0x0e | 0x0f | 0x18 | 0x19 | 0x38 | 0x39 | 0x46 => Some(1),
             _ => None,
         },
         _ => None,
@@ -1811,8 +1833,8 @@ fn try_fold_vex_load_into_alu(
             | 0xfc..=0xfe,
         ) => true,
         (2, 0x0b | 0x29 | 0x38..=0x40) => true,
-        (1, 0x64..=0x66 | 0xd8 | 0xd9 | 0xdf | 0xe8 | 0xe9 | 0xf8..=0xfb) => false,
-        (2, 0x04 | 0x37) => false,
+        (1, 0x60..=0x6d | 0xd8 | 0xd9 | 0xdf | 0xe8 | 0xe9 | 0xf8..=0xfb) => false,
+        (2, 0x04 | 0x2b | 0x37) => false,
         _ => return None,
     };
     if bytes.len() != vex.modrm_idx + 1 {
@@ -2200,6 +2222,20 @@ fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u16, u16)> {
     match (vex.map, vex.opcode) {
         // Pure stores to memory: read `reg`, write nothing.
         (1, 0x11 | 0x29 | 0x7f | 0xd6) if !is_reg => Some((1u16 << reg, 0)),
+        // `vmovd`/`vmovq` store (`map 1, pp=1, 0x7e`) or `vextracti128`/`vextractf128` (`map 3, 0x19|0x39`):
+        (1, 0x7e) if vex.pp == 1 => Some((1u16 << reg, 0)),
+        (3, 0x19 | 0x39) => {
+            if is_reg {
+                Some((1u16 << reg, 1u16 << rm_reg))
+            } else {
+                Some((1u16 << reg, 0))
+            }
+        }
+        // `vmovd`/`vmovq` load (`map 1, pp=1, 0x6e`, `map 1, pp=2, 0x7e`): writes `reg`, reads no vec (or `rm_reg` if reg-reg `vmovq`).
+        (1, 0x6e) if vex.pp == 1 && vex.vvvv == 0 => Some((0, 1u16 << reg)),
+        (1, 0x7e) if vex.pp == 2 && vex.vvvv == 0 => {
+            Some((if is_reg { 1u16 << rm_reg } else { 0 }, 1u16 << reg))
+        }
         // Pure loads from memory (full XMM/YMM overwrite, zero-extending upper lane if 128-bit):
         (1, 0x10 | 0x28 | 0x6f) if !is_reg && vex.vvvv == 0 => Some((0, 1u16 << reg)),
         // Reg-reg vector moves (`vmovups`/`vmovaps`/`vmovdqa`/`vmovdqu`):
@@ -2207,21 +2243,29 @@ fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u16, u16)> {
         (1, 0x11 | 0x29 | 0x7f) if is_reg && vex.vvvv == 0 => Some((1u16 << reg, 1u16 << rm_reg)),
         // `vpxor reg, reg, reg` zero-idiom: reads nothing, writes `reg`.
         (1, 0xef) if is_reg && vex.pp == 1 && vex.vvvv == rm_reg => Some((0, 1u16 << reg)),
-        // 3-operand VEX ALU (reads `vvvv` and `rm_reg` if reg, writes `reg`):
+        // 2-operand unary VEX ops (`vpabsb/w/d`, `vpmovsxbw/wd/dq`, `vpmovzxbw/wd/dq`, `vpbroadcastb/w/d/q`, `vpermq`):
+        (2, 0x1c..=0x1e | 0x20..=0x25 | 0x30..=0x35 | 0x58 | 0x59 | 0x78 | 0x79)
+        | (3, 0x00 | 0x01)
+            if vex.vvvv == 0 =>
+        {
+            Some((if is_reg { 1u16 << rm_reg } else { 0 }, 1u16 << reg))
+        }
+        // 3-operand VEX ALU / pack / unpack / blend / align / permute / insert128:
+        // reads `vvvv` and `rm_reg` (if reg), writes `reg`.
         (
             1,
             0x58..=0x5f
-            | 0x60..=0x69
-            | 0x6c
-            | 0x6d
+            | 0x60..=0x6d
             | 0x74..=0x76
+            | 0xc6
             | 0xd4
             | 0xd5
             | 0xd8..=0xe0
             | 0xe3..=0xef
             | 0xf4..=0xfe,
         )
-        | (2, 0x00 | 0x04 | 0x0b | 0x29 | 0x37..=0x40) => {
+        | (2, 0x00 | 0x04 | 0x0b | 0x16 | 0x29 | 0x2b | 0x36 | 0x37..=0x40)
+        | (3, 0x0e | 0x0f | 0x18 | 0x38 | 0x46) => {
             let mut reads = 1u16 << vex.vvvv;
             if is_reg {
                 reads |= 1u16 << rm_reg;

@@ -46,6 +46,9 @@ pub enum RematerializationClass {
     ByteLiteralImageAddress,
     /// Immutable load from an incoming stack-argument slot (`Load*Frame` of `Incoming`).
     IncomingFrameLoad,
+    /// 1-input packed vector load (`PackedLoad128`/`PackedLoad256`) eligible for
+    /// rematerialization when admission proves the base pointer is read-only.
+    ReadOnlyPackedLoad,
 }
 
 /// Complete static effect summary for a `SelectedInstructionKind`.
@@ -642,15 +645,26 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::IncomingFrameLoad,
             },
+            Self::PackedLoad128 { .. } | Self::PackedLoad256 { .. } => InstructionEffect {
+                memory: MemoryEffect::Read,
+                may_trap: true,
+                touches_flags: false,
+                pure_scalar_dce: false,
+                pure_packed_dce: false,
+                licm_hoistable: false,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::ReadOnlyPackedLoad,
+            },
             Self::PackedLoadI16x4ZeroExtend
-            | Self::PackedLoad128 { .. }
             | Self::PackedLoad64ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtendIndexed
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedLoad128Pair { .. }
             | Self::PackedLoad512 { .. }
-            | Self::PackedLoad256 { .. }
             | Self::PackedBroadcastLoad64To256 { .. }
             | Self::PackedBroadcastLoad128To256 { .. }
             | Self::PackedDeinterleave3U8x16MemToRegs
