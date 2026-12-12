@@ -517,7 +517,17 @@ impl ValidatedAccessFields {
         {
             return None;
         }
-        self.fields.iter().find(|entry| entry.key == key)
+        if let Some(entry) = self.fields.get(key.slot as usize)
+            && entry.key == key
+        {
+            return Some(entry);
+        }
+        self.fields
+            .binary_search_by_key(&key.slot, |entry| entry.key.slot)
+            .ok()
+            .map(|index| &self.fields[index])
+            .filter(|entry| entry.key == key)
+            .or_else(|| self.fields.iter().find(|entry| entry.key == key))
     }
 
     pub fn field_descriptors(&self) -> &[FieldAccessDescriptor] {
@@ -526,7 +536,17 @@ impl ValidatedAccessFields {
 
     pub fn field_region(&self, key: AccessFieldKey) -> Option<&FieldRegion> {
         self.field(key)?;
-        self.field_regions.iter().find(|region| region.key == key)
+        if let Some(region) = self.field_regions.get(key.slot as usize)
+            && region.key == key
+        {
+            return Some(region);
+        }
+        self.field_regions
+            .binary_search_by_key(&key.slot, |region| region.key.slot)
+            .ok()
+            .map(|index| &self.field_regions[index])
+            .filter(|region| region.key == key)
+            .or_else(|| self.field_regions.iter().find(|region| region.key == key))
     }
 
     pub fn field_regions(&self) -> &[FieldRegion] {

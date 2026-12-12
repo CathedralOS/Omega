@@ -134,6 +134,26 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
         Ok(())
     }
 
+    fn find_governed_field(
+        fields: &[(
+            schema_reflection::SchemaNodeHandle,
+            &schema_reflection::FieldDescription,
+        )],
+        region: schema_reflection::SchemaNodeHandle,
+    ) -> Option<usize> {
+        if let Some(&(first, _)) = fields.first()
+            && let Some(slot) = region.index().checked_sub(first.index())
+            && fields
+                .get(slot)
+                .is_some_and(|&(handle, _)| handle == region)
+        {
+            return Some(slot);
+        }
+        fields
+            .binary_search_by_key(&region, |(handle, _)| *handle)
+            .ok()
+    }
+
     let fields = plan
         .schema
         .governed_fields()
@@ -144,11 +164,7 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
     }
     for rows in [&mut plan.readers, &mut plan.writers] {
         for (region, allowed) in rows.iter_mut() {
-            if *region != plan.schema.root()
-                && fields
-                    .binary_search_by_key(region, |(handle, _)| *handle)
-                    .is_err()
-            {
+            if *region != plan.schema.root() && find_governed_field(&fields, *region).is_none() {
                 return Err(AccessPlanDiagnostic(
                     "a caller rule has no exact semantic subject or field".into(),
                 ));
@@ -161,11 +177,9 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
         }
     }
     for (region, demand) in &plan.observations {
-        let index = fields
-            .binary_search_by_key(region, |(handle, _)| *handle)
-            .map_err(|_| {
-                AccessPlanDiagnostic("an observation demand has no exact semantic field".into())
-            })?;
+        let index = find_governed_field(&fields, *region).ok_or_else(|| {
+            AccessPlanDiagnostic("an observation demand has no exact semantic field".into())
+        })?;
         let field = fields[index].1;
         if field.erased && demand.is_some_and(|(operations, _)| operations.any()) {
             return Err(AccessPlanDiagnostic(
