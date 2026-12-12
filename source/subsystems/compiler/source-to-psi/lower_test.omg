@@ -2231,7 +2231,7 @@ machine lower_embedded_match_expressions(
     require_true(!accepts_last_machine(wrong_type, ts, prog, mono, ir));
 }
 
-machine lower_matches_in_call_and_record_arguments(
+machine lower_matches_in_call_arguments(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
@@ -2243,23 +2243,47 @@ machine lower_matches_in_call_and_record_arguments(
 {
     let argguard: @[u8] = "machine id(x:u64) -> u64 {x} machine f(b:bool) -> u64 { id(match { !b || b -> 6u64, _ -> 13u64 }) }";
     let argnest: @[u8] = "machine id(x:u64) -> u64 {x} machine f(b:bool) -> u64 { id(match b { true -> (match { !b -> 13u64, _ -> 6u64 }), _ -> 13u64 }) }";
+    let argdupe: @[u8] = "machine id(x:u64) -> u64 {x} machine f(b:bool) -> u64 { id(match b { false -> 6u64, false -> 13u64 }) }";
+    require_true(accepts_last_machine(argguard, ts, prog, mono, ir));
+    require_true(accepts_last_machine(argnest, ts, prog, mono, ir));
+    require_true(!accepts_last_machine(argdupe, ts, prog, mono, ir));
+}
+
+machine lower_matches_in_operand_position(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
     let operandreverse: @[u8] = "machine id(x:u64) -> u64 {x} machine f(b:bool) -> u64 { id(0u64 +% (match b { false -> 13u64, true -> 6u64 })) }";
     let operandarith: @[u8] = "machine id(x:u64) -> u64 {x} machine f(b:bool) -> u64 { id(0u64 +% (match b { true -> 2u64 *% (1u64 +% 2u64), _ -> 13u64 })) }";
     let operandsubject: @[u8] = "machine id(x:u64) -> u64 {x} machine f(b:bool) -> u64 { id(0u64 +% (match 2u64 +% 1u64 { 3 -> 6u64, _ -> 13u64 })) }";
-    let fieldguard: @[u8] = "data Box { x: u64; } machine f(b:bool) -> u64 { let a: Box = Box { x: match { !b || b -> 6u64, _ -> 13u64 } }; a.x }";
-    let fieldnest: @[u8] = "data Box { x: u64; } machine f(b:bool) -> u64 { let a: Box = Box { x: match b { true -> (match { !b -> 13u64, _ -> 6u64 }), _ -> 13u64 } }; a.x }";
-    let argdupe: @[u8] = "machine id(x:u64) -> u64 {x} machine f(b:bool) -> u64 { id(match b { false -> 6u64, false -> 13u64 }) }";
     let operandmixed: @[u8] = "machine id(x:u64) -> u64 {x} machine f(b:bool) -> u64 { id(0u64 +% (match b { true -> 6u64, _ -> false })) }";
-    let fielddupe: @[u8] = "data Box { x: u64; } machine f(b:bool) -> u64 { let a: Box = Box { x: match b { false -> 6u64, false -> 13u64 } }; a.x }";
-    require_true(accepts_last_machine(argguard, ts, prog, mono, ir));
-    require_true(accepts_last_machine(argnest, ts, prog, mono, ir));
     require_true(accepts_last_machine(operandreverse, ts, prog, mono, ir));
     require_true(accepts_last_machine(operandarith, ts, prog, mono, ir));
     require_true(accepts_last_machine(operandsubject, ts, prog, mono, ir));
+    require_true(!accepts_last_machine(operandmixed, ts, prog, mono, ir));
+}
+
+machine lower_matches_in_inline_record_arguments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let fieldguard: @[u8] = "data Box { x: u64; } machine read(box:Box) -> u64 {box.x} machine f(b:bool) -> u64 { read(Box { x: match { !b || b -> 6u64, _ -> 13u64 } }) }";
+    let fieldnest: @[u8] = "data Box { x: u64; } machine read(box:Box) -> u64 {box.x} machine f(b:bool) -> u64 { read(Box { x: match b { true -> (match { !b -> 13u64, _ -> 6u64 }), _ -> 13u64 } }) }";
+    let fielddupe: @[u8] = "data Box { x: u64; } machine read(box:Box) -> u64 {box.x} machine f(b:bool) -> u64 { read(Box { x: match b { false -> 6u64, false -> 13u64 } }) }";
     require_true(accepts_last_machine(fieldguard, ts, prog, mono, ir));
     require_true(accepts_last_machine(fieldnest, ts, prog, mono, ir));
-    require_true(!accepts_last_machine(argdupe, ts, prog, mono, ir));
-    require_true(!accepts_last_machine(operandmixed, ts, prog, mono, ir));
     require_true(!accepts_last_machine(fielddupe, ts, prog, mono, ir));
 }
 
