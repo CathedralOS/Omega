@@ -1,0 +1,8 @@
+use machine_lowering_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_machine_lowering" };
+    _ = builder.tests.group::<|machine_lowering_test|::Stage02MachineLoweringTests::run>();
+}

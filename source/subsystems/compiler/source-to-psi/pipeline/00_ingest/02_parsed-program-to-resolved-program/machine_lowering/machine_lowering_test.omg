@@ -1,0 +1,354 @@
+use machine_lowering.omg as ml;
+
+public trait Stage02MachineLoweringTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Interface exposure and nested-machine header validation.
+public machine test_exposure_and_nested_header()
+    satisfies Stage02MachineLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let private_fn: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: false,
+        is_boundary: false,
+        is_bodyless: false,
+        has_spelling: false,
+        has_attached_data: false,
+        has_satisfies: false,
+        has_lexical_parent: false
+    };
+    assert_equal_u8(|ml|::machine_interface_exposure(private_fn), |ml|::EXPOSURE_PRIVATE);
+    assert_equal_bool(|ml|::is_bare_bodyless_signature(private_fn), false);
+
+    // Non-token boundary machine exports its contract even when not `public`.
+    let boundary_fn: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: false,
+        is_boundary: true,
+        is_bodyless: true,
+        has_spelling: false,
+        has_attached_data: false,
+        has_satisfies: false,
+        has_lexical_parent: false
+    };
+    assert_equal_u8(|ml|::machine_interface_exposure(boundary_fn), |ml|::EXPOSURE_PUBLIC);
+    assert_equal_bool(|ml|::is_token_bearing_boundary_signature(boundary_fn), false);
+
+    // Token-bearing boundary signature (`boundary machine + Owner::name(...);`) stays private exposure.
+    let token_boundary: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: false,
+        is_boundary: true,
+        is_bodyless: true,
+        has_spelling: true,
+        has_attached_data: false,
+        has_satisfies: false,
+        has_lexical_parent: false
+    };
+    assert_equal_bool(|ml|::is_token_bearing_boundary_signature(token_boundary), true);
+    assert_equal_u8(|ml|::machine_interface_exposure(token_boundary), |ml|::EXPOSURE_PRIVATE);
+
+    // Nested machines must be private independent declarations.
+    let valid_nested: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: false,
+        is_boundary: false,
+        is_bodyless: false,
+        has_spelling: false,
+        has_attached_data: false,
+        has_satisfies: false,
+        has_lexical_parent: true
+    };
+    let public_nested: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: true,
+        is_boundary: false,
+        is_bodyless: false,
+        has_spelling: false,
+        has_attached_data: false,
+        has_satisfies: false,
+        has_lexical_parent: true
+    };
+    let attached_nested: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: false,
+        is_boundary: false,
+        is_bodyless: false,
+        has_spelling: false,
+        has_attached_data: true,
+        has_satisfies: false,
+        has_lexical_parent: true
+    };
+    assert_equal_bool(|ml|::nested_machine_header_is_valid(valid_nested), true);
+    assert_equal_bool(|ml|::nested_machine_header_is_valid(public_nested), false);
+    assert_equal_bool(|ml|::nested_machine_header_is_valid(attached_nested), false);
+}
+
+// 2. Machine supply-mode classification across compiler-provided, boundary, external, and checked bodies.
+public machine test_supply_mode_classification()
+    satisfies Stage02MachineLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let bare_bodyless: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: true,
+        is_boundary: false,
+        is_bodyless: true,
+        has_spelling: false,
+        has_attached_data: false,
+        has_satisfies: false,
+        has_lexical_parent: false
+    };
+    assert_equal_u8(
+        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+            header: bare_bodyless,
+            is_float_operation_requirement: false,
+            has_via_binding: false,
+            has_via_expression: false,
+            is_compiler_owned_boundary: false,
+            authors_ensures_fact: false
+        }),
+        |ml|::SUPPLY_COMPILER_PROVIDED
+    );
+
+    let boundary_bodyless: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: true,
+        is_boundary: true,
+        is_bodyless: true,
+        has_spelling: false,
+        has_attached_data: false,
+        has_satisfies: false,
+        has_lexical_parent: false
+    };
+    assert_equal_u8(
+        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+            header: boundary_bodyless,
+            is_float_operation_requirement: true,
+            has_via_binding: false,
+            has_via_expression: false,
+            is_compiler_owned_boundary: false,
+            authors_ensures_fact: true
+        }),
+        |ml|::SUPPLY_TOP_LEVEL_REQUIREMENT
+    );
+    assert_equal_u8(
+        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+            header: boundary_bodyless,
+            is_float_operation_requirement: false,
+            has_via_binding: false,
+            has_via_expression: false,
+            is_compiler_owned_boundary: true,
+            authors_ensures_fact: true
+        }),
+        |ml|::SUPPLY_BOUNDARY
+    );
+    assert_equal_u8(
+        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+            header: boundary_bodyless,
+            is_float_operation_requirement: false,
+            has_via_binding: false,
+            has_via_expression: false,
+            is_compiler_owned_boundary: false,
+            authors_ensures_fact: true
+        }),
+        |ml|::SUPPLY_ADMISSION_CLAIM
+    );
+
+    let external_leaf: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: true,
+        is_boundary: false,
+        is_bodyless: true,
+        has_spelling: false,
+        has_attached_data: false,
+        has_satisfies: true,
+        has_lexical_parent: false
+    };
+    assert_equal_u8(
+        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+            header: external_leaf,
+            is_float_operation_requirement: false,
+            has_via_binding: true,
+            has_via_expression: false,
+            is_compiler_owned_boundary: false,
+            authors_ensures_fact: false
+        }),
+        |ml|::SUPPLY_EXTERNAL_REALIZATION
+    );
+
+    let ordinary_body: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+        is_public: false,
+        is_boundary: false,
+        is_bodyless: false,
+        has_spelling: false,
+        has_attached_data: false,
+        has_satisfies: true,
+        has_lexical_parent: false
+    };
+    assert_equal_u8(
+        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+            header: ordinary_body,
+            is_float_operation_requirement: false,
+            has_via_binding: true,
+            has_via_expression: false,
+            is_compiler_owned_boundary: false,
+            authors_ensures_fact: false
+        }),
+        |ml|::SUPPLY_CHECKED_BODY
+    );
+}
+
+// 3. Compiler-derived selection partition inheritance and synthetic conformance gating.
+public machine test_compiler_selection_partition()
+    satisfies Stage02MachineLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let inherited: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
+        parent_has_partition: true,
+        parent_partition_ordinal: 7u64,
+        machine_ordinal: 12u64,
+        has_default_body_trait: false,
+        name_is_source_backed: true,
+        satisfies_count: 0u32,
+        single_has_requirement: false,
+        single_trait_source_backed: false,
+        single_req_source_backed: false,
+        single_has_alias: false,
+        single_has_via: false,
+        single_has_via_expression: false,
+        has_attached_data: false
+    });
+    assert_equal_bool(inherited.has_partition, true);
+    assert_equal_u64(inherited.ordinal, 7u64);
+
+    let source_backed: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
+        parent_has_partition: false,
+        parent_partition_ordinal: 0u64,
+        machine_ordinal: 12u64,
+        has_default_body_trait: false,
+        name_is_source_backed: true,
+        satisfies_count: 0u32,
+        single_has_requirement: false,
+        single_trait_source_backed: false,
+        single_req_source_backed: false,
+        single_has_alias: false,
+        single_has_via: false,
+        single_has_via_expression: false,
+        has_attached_data: true
+    });
+    assert_equal_bool(source_backed.has_partition, false);
+
+    let synthetic_conformance: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
+        parent_has_partition: false,
+        parent_partition_ordinal: 0u64,
+        machine_ordinal: 19u64,
+        has_default_body_trait: false,
+        name_is_source_backed: false,
+        satisfies_count: 1u32,
+        single_has_requirement: true,
+        single_trait_source_backed: false,
+        single_req_source_backed: false,
+        single_has_alias: false,
+        single_has_via: false,
+        single_has_via_expression: false,
+        has_attached_data: false
+    });
+    assert_equal_bool(synthetic_conformance.has_partition, true);
+    assert_equal_u64(synthetic_conformance.ordinal, 19u64);
+
+    let authored_via_conformance: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
+        parent_has_partition: false,
+        parent_partition_ordinal: 0u64,
+        machine_ordinal: 19u64,
+        has_default_body_trait: false,
+        name_is_source_backed: false,
+        satisfies_count: 1u32,
+        single_has_requirement: true,
+        single_trait_source_backed: false,
+        single_req_source_backed: false,
+        single_has_alias: false,
+        single_has_via: true,
+        single_has_via_expression: false,
+        has_attached_data: false
+    });
+    assert_equal_bool(authored_via_conformance.has_partition, false);
+}
+
+// 4. Termination plan summary, body deferral status, structural equations, and assembly targets.
+public machine test_termination_body_status_and_asm_targets()
+    satisfies Stage02MachineLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let plan_term: |ml|::TerminationPlanSummary = |ml|::build_termination_plan_summary(true, false, false, 2u32, true);
+    assert_equal_u8(plan_term.interface_kind, |ml|::TERM_PUBLISHED_TERMINATES);
+    assert_equal_bool(plan_term.has_implementation_witness, true);
+    assert_equal_bool(plan_term.has_rank_range, true);
+
+    let plan_internal: |ml|::TerminationPlanSummary = |ml|::build_termination_plan_summary(false, false, false, 0u32, true);
+    assert_equal_u8(plan_internal.interface_kind, |ml|::TERM_INTERNAL_DERIVED);
+    assert_equal_bool(plan_internal.has_implementation_witness, false);
+    assert_equal_bool(plan_internal.has_rank_range, false);
+
+    assert_equal_u8(|ml|::classify_machine_body_status(true, false), |ml|::BODY_STATUS_DEFERRED);
+    assert_equal_u8(|ml|::classify_machine_body_status(true, true), |ml|::BODY_STATUS_COMPLETE);
+    assert_equal_bool(|ml|::structural_type_equations_pending(true, false, false), true);
+    assert_equal_bool(|ml|::structural_type_equations_pending(true, false, true), false);
+
+    mutable ok_targets: [u8; 3];
+    ok_targets[0u64] = |ml|::ASM_TARGET_ANY;
+    ok_targets[1u64] = |ml|::ASM_TARGET_X86_64;
+    ok_targets[2u64] = |ml|::ASM_TARGET_X86_64;
+
+    mutable bad_targets: [u8; 3];
+    bad_targets[0u64] = |ml|::ASM_TARGET_ANY;
+    bad_targets[1u64] = |ml|::ASM_TARGET_X86_64;
+    bad_targets[2u64] = |ml|::ASM_TARGET_AARCH64;
+
+    assert_equal_u8(|ml|::fold_state_asm_target_requirements(@ok_targets[..]), |ml|::ASM_TARGET_X86_64);
+    assert_equal_u8(|ml|::fold_state_asm_target_requirements(@bad_targets[..]), |ml|::ASM_TARGET_CONFLICT);
+}
