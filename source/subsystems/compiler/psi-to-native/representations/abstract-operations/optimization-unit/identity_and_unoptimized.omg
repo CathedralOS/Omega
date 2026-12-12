@@ -1,0 +1,239 @@
+/*
+identity_and_unoptimized.omg:
+1:1 Omega port of:
+- `identity/carrier_encoding.rs` (canonical integer carrier+sign tags, access tags,
+  multiplicity tags, window-root tags, and accepted-fact owner tags)
+- `identity/unit_encoding.rs` (domain-separated BLAKE3 digest for scalar-values
+  application inputs and canonical optimization-unit header identity)
+- `unoptimized.rs` (`OptimizedAbstractProgram::unoptimized` phase-selection and
+  unit-attachment validation)
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use {wire}/digest_encoder.omg as de;
+
+public const CARRIER_FIXED: u8 = 0u8;
+public const CARRIER_ADDRESS: u8 = 1u8;
+public const CARRIER_UNBOUNDED: u8 = 2u8;
+
+public const ACCESS_OWNED_TAG: u8 = 1u8;
+public const ACCESS_SHARED_BORROW_TAG: u8 = 2u8;
+public const ACCESS_MUTABLE_BORROW_TAG: u8 = 3u8;
+public const ACCESS_WRITE_ONLY_BORROW_TAG: u8 = 4u8;
+
+public const MULTIPLICITY_UNRESTRICTED_TAG: u8 = 1u8;
+public const MULTIPLICITY_AFFINE_TAG: u8 = 2u8;
+public const MULTIPLICITY_LINEAR_TAG: u8 = 3u8;
+
+public const FACT_OWNER_OPERATION: u8 = 0u8;
+public const FACT_OWNER_EDGE: u8 = 1u8;
+public const FACT_OWNER_TERMINATOR: u8 = 2u8;
+
+public const UNOPTIMIZED_OK: u64 = 0u64;
+public const UNOPTIMIZED_ERR_UNCONSUMED_PSI_PHASE: u64 = 1u64;
+public const UNOPTIMIZED_ERR_UNIT_DETACHED_FROM_PLAN: u64 = 2u64;
+
+public data UnitIdentityHeader [copy] {
+    vocabulary_marker: u16;
+    work_schedule_marker: u32;
+    entry_machine_id: u64;
+    has_scope_provider_closure: bool;
+    has_lowering_target: bool;
+    has_scalar_values_digest: bool;
+}
+
+// 1:1 mirror of `carrier_encoding.rs::encode_integer_type` carrier+sign tag byte.
+public machine encode_integer_carrier_tag(
+    carrier_kind: u8,
+    is_signed: bool
+) -> u8
+    reaches none
+{
+    match carrier_kind == CARRIER_FIXED {
+        true ->
+            match is_signed {
+                false -> 1u8,
+                true -> 2u8
+            },
+        false ->
+            match carrier_kind == CARRIER_ADDRESS {
+                true ->
+                    match is_signed {
+                        false -> 3u8,
+                        true -> 4u8
+                    },
+                false ->
+                    match is_signed {
+                        true -> 5u8,
+                        false -> 6u8
+                    }
+            }
+    }
+}
+
+// 1:1 mirror of `carrier_encoding.rs::encode_optional_access`.
+public machine encode_optional_access_tag(
+    has_access: bool,
+    access_tag: u8
+) -> u8
+    reaches none
+{
+    match has_access {
+        false -> 0u8,
+        true -> access_tag
+    }
+}
+
+// 1:1 mirror of `unoptimized.rs::OptimizedAbstractProgram::unoptimized`.
+public machine validate_unoptimized_publication(
+    psi_phase_selection_count: u64,
+    unit_vocabulary_marker: u16,
+    plan_vocabulary_marker: u16,
+    unit_fingerprint: @[u8],
+    plan_fingerprint: @[u8],
+    unit_entry_machine_id: u64,
+    plan_entry_machine_id: u64
+) -> u64
+    requires unit_fingerprint.length == 32u64
+    requires plan_fingerprint.length == 32u64
+    reaches none
+{
+    match psi_phase_selection_count > 0u64 {
+        true -> UNOPTIMIZED_ERR_UNCONSUMED_PSI_PHASE,
+        false ->
+            match unit_vocabulary_marker != plan_vocabulary_marker || unit_entry_machine_id != plan_entry_machine_id || !digests_equal(
+                    unit_fingerprint,
+                    plan_fingerprint,
+                    0u64
+                ) {
+                true -> UNOPTIMIZED_ERR_UNIT_DETACHED_FROM_PLAN,
+                false -> UNOPTIMIZED_OK
+            }
+    }
+
+    machine digests_equal(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left_bytes.length == 32u64 && right_bytes.length == 32u64 && byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> true,
+            true ->
+                match left_bytes[byte_index] == right_bytes[byte_index] {
+                    false -> false,
+                    true -> digests_equal(left_bytes, right_bytes, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+// Byte-for-byte mirror of `construction.rs` scalar_values_digest (`omega.native-scalar-application-values.v1\0`).
+public machine scalar_application_values_digest(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    scalar_value_bytes: @[u8],
+    out_digest: @mutable [u8]
+)
+    requires out_digest.length >= 32u64
+    reaches none
+{
+    let domain: [u8; 42] = "omega.native-scalar-application-values.v1\0";
+    |de|::dde_init(encoder, @domain[..]);
+    |de|::dde_raw(encoder, scalar_value_bytes);
+    let finished: [u8; 32] = |de|::dde_finish(encoder);
+    copy_digest_bytes(@finished[..], out_digest, 0u64);
+
+    machine copy_digest_bytes(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64
+    )
+        requires source.length == 32u64 && destination.length >= 32u64 && byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> {
+            },
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_digest_bytes(source, destination, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+// Byte-for-byte mirror of the canonical unit-identity header prefix in `unit_encoding.rs`
+// (`omega.psi-optimization-unit-content.v64\0`).
+public machine optimization_unit_header_digest(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    header: UnitIdentityHeader,
+    program_fingerprint: @[u8],
+    scope_closure: @[u8],
+    lowering_target: @[u8],
+    scalar_values_digest: @[u8],
+    functions_digest: @[u8],
+    out_digest: @mutable [u8]
+)
+    requires program_fingerprint.length == 32u64
+    requires scope_closure.length == 32u64
+    requires scalar_values_digest.length == 32u64
+    requires functions_digest.length == 32u64
+    requires out_digest.length >= 32u64
+    reaches none
+{
+    let domain: [u8; 40] = "omega.psi-optimization-unit-content.v64\0";
+    |de|::dde_init(encoder, @domain[..]);
+    |de|::dde_u16(encoder, header.vocabulary_marker);
+    |de|::dde_raw(encoder, program_fingerprint);
+    |de|::dde_u32(encoder, header.work_schedule_marker);
+    |de|::dde_u64(encoder, header.entry_machine_id);
+    match header.has_scope_provider_closure {
+        false -> |de|::dde_byte(encoder, 0u8),
+        true -> {
+            |de|::dde_byte(encoder, 1u8);
+            |de|::dde_raw(encoder, scope_closure);
+        }
+    };
+    match header.has_lowering_target {
+        false -> |de|::dde_byte(encoder, 0u8),
+        true -> {
+            |de|::dde_byte(encoder, 1u8);
+            |de|::dde_u64(encoder, lowering_target.length);
+            |de|::dde_raw(encoder, lowering_target);
+        }
+    };
+    match header.has_scalar_values_digest {
+        false -> |de|::dde_byte(encoder, 0u8),
+        true -> {
+            |de|::dde_byte(encoder, 1u8);
+            |de|::dde_raw(encoder, scalar_values_digest);
+        }
+    };
+    |de|::dde_raw(encoder, functions_digest);
+    let finished: [u8; 32] = |de|::dde_finish(encoder);
+    copy_digest_bytes(@finished[..], out_digest, 0u64);
+
+    machine copy_digest_bytes(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64
+    )
+        requires source.length == 32u64 && destination.length >= 32u64 && byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> {
+            },
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_digest_bytes(source, destination, byte_index + 1u64)
+            }
+        }
+    }
+}

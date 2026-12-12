@@ -51,12 +51,8 @@ pub fn reconstruct_psi_optimization_unit_with_inputs(
     scalar_values: Option<&[u8]>,
     scope_provider_closure: Option<[u8; 32]>,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
-    let functions = plan
+    if let Some(pair) = plan
         .functions
-        .iter()
-        .map(reconstruct_psi_optimization_function_seed)
-        .collect::<Result<Vec<_>, _>>()?;
-    if let Some(pair) = functions
         .windows(2)
         .find(|pair| pair[0].machine >= pair[1].machine)
     {
@@ -64,6 +60,11 @@ pub fn reconstruct_psi_optimization_unit_with_inputs(
             pair[1].machine,
         ));
     }
+    let functions = plan
+        .functions
+        .iter()
+        .map(reconstruct_psi_optimization_function_seed)
+        .collect::<Result<Vec<_>, _>>()?;
     let mut unit = PsiOptimizationUnit {
         identity: OptimizationUnitIdentity::from_canonical_bytes(b"pending canonical content"),
         psi: plan.psi,
@@ -197,25 +198,25 @@ pub fn reconstruct_psi_optimization_function_seed(
                 .copied()
                 .map(|site| WorkSettlement { site, units: 1 })
                 .collect();
-            let definitions = operation_definition(operation)
-                .into_iter()
-                .map(|(value, scalar_type)| ValueDefinition {
+            let definitions = match operation_definition(operation) {
+                Some((value, scalar_type)) => vec![ValueDefinition {
                     value,
                     scalar_type,
                     site: ValueDefinitionSite::Node {
                         block: entry.block,
                         node,
                     },
-                })
-                .collect();
-            let uses = operation_uses(operation)
-                .into_iter()
-                .map(|value| ValueUse {
+                }],
+                None => Vec::new(),
+            };
+            let mut uses = Vec::new();
+            for_each_operation_use(operation, |value| {
+                uses.push(ValueUse {
                     value,
                     block: entry.block,
                     node,
-                })
-                .collect();
+                });
+            });
             collect_places(operation, &mut declared_places);
             collect_operation_structural_places(operation, &mut structural_places);
             collect_fact(operation, &mut facts);
@@ -714,62 +715,86 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
 }
 
 pub fn operation_uses(operation: &AbstractOperation) -> Vec<ValueId> {
-    let mut uses = direct_uses(operation);
-    uses.extend(
-        operation
-            .runtime_indices()
-            .into_iter()
-            .map(|(index, _)| index),
-    );
+    let mut uses = Vec::new();
+    for_each_operation_use(operation, |value| uses.push(value));
     uses
 }
 
-fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
+fn for_each_operation_use(operation: &AbstractOperation, mut visit: impl FnMut(ValueId)) {
+    for_each_direct_use(operation, &mut visit);
+    for (index, _) in operation.runtime_indices() {
+        visit(index);
+    }
+}
+
+fn for_each_direct_use(operation: &AbstractOperation, visit: &mut impl FnMut(ValueId)) {
     use AbstractOperation as O;
     match operation {
         O::EstablishActivationClaim { committed, .. }
         | O::SplitActivationClaim {
             committed_at: committed,
             ..
-        } => vec![*committed],
-        O::ReleaseActivationClaim { .. } | O::MergeActivationClaim { .. } => Vec::new(),
-        O::RegisterAccess { event, .. } => event.inputs().copied().collect(),
-        O::ActivateTaskRegister { selector, .. } | O::ReloadSegmentDescriptors { selector, .. } => {
-            vec![*selector]
+        } => visit(*committed),
+        O::ReleaseActivationClaim { .. } | O::MergeActivationClaim { .. } => {}
+        O::RegisterAccess { event, .. } => {
+            for &value in event.inputs() {
+                visit(value);
+            }
         }
-        O::ReadTaskRegister { .. } | O::ReadSegmentSelector { .. } => Vec::new(),
-        abstract_operations::establish_case_or_record_fields_pattern!(fields) => fields
-            .iter()
-            .filter_map(|initializer| match &initializer.value {
-                terminal_psi::RecordFieldValue::Scalar { value, .. }
-                | terminal_psi::RecordFieldValue::PendingScalar { value } => Some(*value),
-                terminal_psi::RecordFieldValue::Uninitialized
-                | terminal_psi::RecordFieldValue::Structural(_) => None,
-            })
-            .collect(),
-        O::EstablishStructuralArray { .. } => Vec::new(),
-        O::EstablishScalarArray { elements, .. } => elements.clone(),
+        O::ActivateTaskRegister { selector, .. } | O::ReloadSegmentDescriptors { selector, .. } => {
+            visit(*selector);
+        }
+        O::ReadTaskRegister { .. } | O::ReadSegmentSelector { .. } => {}
+        abstract_operations::establish_case_or_record_fields_pattern!(fields) => {
+            for initializer in fields {
+                match &initializer.value {
+                    terminal_psi::RecordFieldValue::Scalar { value, .. }
+                    | terminal_psi::RecordFieldValue::PendingScalar { value } => visit(*value),
+                    terminal_psi::RecordFieldValue::Uninitialized
+                    | terminal_psi::RecordFieldValue::Structural(_) => {}
+                }
+            }
+        }
+        O::EstablishStructuralArray { .. } => {}
+        O::EstablishScalarArray { elements, .. } => {
+            for &value in elements {
+                visit(value);
+            }
+        }
         O::BorrowAt {
             address,
             element_count,
             ..
-        } => std::iter::once(*address).chain(*element_count).collect(),
-        O::UpgradeMutability { .. } => Vec::new(),
+        } => {
+            visit(*address);
+            if let Some(count) = element_count {
+                visit(*count);
+            }
+        }
+        O::UpgradeMutability { .. } => {}
         O::EstablishReference { storage, .. } => {
-            storage.iter().map(|view| view.byte_offset).collect()
+            if let Some(view) = storage {
+                visit(view.byte_offset);
+            }
         }
         abstract_operations::byte_read_or_field_read_pattern!(index, length, ..) => {
-            vec![*index, *length]
+            visit(*index);
+            visit(*length);
         }
-        O::ElementViewRead { index, length, .. } => vec![*index, *length],
+        O::ElementViewRead { index, length, .. } => {
+            visit(*index);
+            visit(*length);
+        }
         O::EstablishByteSequenceConcatenation { left, right, .. } => {
-            vec![left.length(), right.length()]
+            visit(left.length());
+            visit(right.length());
         }
-        O::ByteSequencePredicate { operand, .. } => vec![operand.length()],
+        O::ByteSequencePredicate { operand, .. } => visit(operand.length()),
         O::ByteSequenceEqual { left, right, .. } => {
-            vec![left.length(), right.length()]
+            visit(left.length());
+            visit(right.length());
         }
-        abstract_operations::byte_sequence_store_pair_pattern!(length, ..) => vec![*length],
+        abstract_operations::byte_sequence_store_pair_pattern!(length, ..) => visit(*length),
         abstract_operations::byte_sequence_write_pair_pattern!(index, value, length, ..)
         | O::ElementViewWrite {
             index,
@@ -777,75 +802,127 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
             length,
             ..
         } => {
-            vec![*index, *value, *length]
+            visit(*index);
+            visit(*value);
+            visit(*length);
         }
         O::ByteSequenceSubslice {
             start, end, length, ..
-        } => vec![*start, *end, *length],
+        } => {
+            visit(*start);
+            visit(*end);
+            visit(*length);
+        }
         O::ElementViewSubslice {
             start, end, length, ..
-        } => vec![*start, *end, *length],
-        O::ElementViewFixedArray { length, .. } => vec![*length],
+        } => {
+            visit(*start);
+            visit(*end);
+            visit(*length);
+        }
+        O::ElementViewFixedArray { length, .. } => visit(*length),
         O::EstablishElementView {
             region: terminal_psi::ElementViewRegion::WholeRepresentation { source_length, .. },
             ..
-        } => vec![*source_length],
+        } => visit(*source_length),
         O::EstablishElementView {
             region: terminal_psi::ElementViewRegion::RepresentationBytes { start, end, .. },
             ..
-        } => vec![*start, *end],
+        } => {
+            visit(*start);
+            visit(*end);
+        }
         O::CallStructural {
             callee, arguments, ..
-        } => callee
-            .selector()
-            .into_iter()
-            .chain(arguments.iter().copied())
-            .collect(),
+        } => {
+            if let Some(selector) = callee.selector() {
+                visit(selector);
+            }
+            for &value in arguments {
+                visit(value);
+            }
+        }
         O::Call { arguments, .. }
         | O::BoundaryCall { arguments, .. }
         | O::InvokeNoNormal { arguments, .. }
-        | O::ExternalCompletion { arguments, .. } => arguments.clone(),
-        O::PrivilegeExit { operands, .. } => operands.clone(),
-        abstract_operations::primitive_local_triple_pattern!(value, ..)
-        | O::StructuralScalarFieldStore { value, .. } => {
-            vec![value.value]
+        | O::ExternalCompletion { arguments, .. } => {
+            for &value in arguments {
+                visit(value);
+            }
         }
+        O::PrivilegeExit { operands, .. } => {
+            for &value in operands {
+                visit(value);
+            }
+        }
+        abstract_operations::primitive_local_triple_pattern!(value, ..)
+        | O::StructuralScalarFieldStore { value, .. } => visit(value.value),
         O::BooleanNot { operand, .. }
         | O::IntegerBitwiseNot { operand, .. }
         | O::IntegerBitOp { operand, .. }
         | abstract_operations::integer_widen_or_exact_cast_pattern!(operand, ..)
-        | O::ScalarRepresentationView { operand, .. } => vec![*operand],
+        | O::ScalarRepresentationView { operand, .. } => visit(*operand),
         O::BooleanEqual { left, right, .. }
         | abstract_operations::integer_equal_less_pair_pattern!(left, right, ..)
         | O::IntegerLessOrEqual { left, right, .. }
         | O::IntegerBitwiseAnd { left, right, .. }
         | abstract_operations::bitwise_or_xor_pair_pattern!(left, right, ..)
-        | O::IntegerArithmetic { left, right, .. } => vec![*left, *right],
-        O::TrappingInteger { operation, .. } => operation.operands(),
-        O::FloatResultPolicy { policy, .. } => policy.operands(),
-        O::IeeeFloatCompare { left, right, .. } => vec![*left, *right],
+        | O::IntegerArithmetic { left, right, .. } => {
+            visit(*left);
+            visit(*right);
+        }
+        O::TrappingInteger { operation, .. } => {
+            for value in operation.operands() {
+                visit(value);
+            }
+        }
+        O::FloatResultPolicy { policy, .. } => {
+            for value in policy.operands() {
+                visit(value);
+            }
+        }
+        O::IeeeFloatCompare { left, right, .. } => {
+            visit(*left);
+            visit(*right);
+        }
         O::NearestIeeeFloatFusedMultiplyAdd {
             left,
             right,
             addend,
             ..
-        } => vec![*left, *right, *addend],
-        O::IntegerShift { value, count, .. } => vec![*value, *count],
-        O::Jump { bindings, .. } => binding_arguments(bindings).collect(),
+        } => {
+            visit(*left);
+            visit(*right);
+            visit(*addend);
+        }
+        O::IntegerShift { value, count, .. } => {
+            visit(*value);
+            visit(*count);
+        }
+        O::Jump { bindings, .. } => {
+            for value in binding_arguments(bindings) {
+                visit(value);
+            }
+        }
         O::Conditional {
             condition,
             when_true,
             when_false,
-        } => std::iter::once(*condition)
-            .chain(binding_arguments(&when_true.bindings))
-            .chain(binding_arguments(&when_false.bindings))
-            .collect(),
-        O::Return { value, .. } => vec![*value],
+        } => {
+            visit(*condition);
+            for value in binding_arguments(&when_true.bindings) {
+                visit(value);
+            }
+            for value in binding_arguments(&when_false.bindings) {
+                visit(value);
+            }
+        }
+        O::Return { value, .. } => visit(*value),
         O::AtomicEvent { event, .. } => {
             use abstract_operations::AbstractAtomicEvent as E;
             match event {
-                E::Store { value, .. } | E::Swap { value, .. } => vec![*value],
-                E::ReadModifyWrite { operand, .. } => vec![*operand],
+                E::Store { value, .. } | E::Swap { value, .. } => visit(*value),
+                E::ReadModifyWrite { operand, .. } => visit(*operand),
                 E::CompareExchange {
                     expected,
                     replacement,
@@ -855,8 +932,11 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
                     expected,
                     replacement,
                     ..
-                } => vec![*expected, *replacement],
-                E::Load { .. } | E::Fence { .. } => Vec::new(),
+                } => {
+                    visit(*expected);
+                    visit(*replacement);
+                }
+                E::Load { .. } | E::Fence { .. } => {}
             }
         }
         O::EstablishNativeCodeLayout { .. }
@@ -902,7 +982,7 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         | O::EstablishElementView {
             region: terminal_psi::ElementViewRegion::WholeCollection,
             ..
-        } => Vec::new(),
+        } => {}
     }
 }
 
