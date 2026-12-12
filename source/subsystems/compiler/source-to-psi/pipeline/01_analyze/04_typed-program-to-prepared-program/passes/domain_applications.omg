@@ -394,3 +394,28 @@ public machine prepare_pending_domains(
         }
     }
 }
+
+public data DomainApplyWorkPlan [copy] {
+    needs_subject_generation: bool;
+    needs_facts_substitution: bool;
+    needs_cleanup_arg_substitution: bool;
+    needs_cleanup_lifetime_copy: bool;
+}
+
+// 1:1 port of Stage 04 `domain_applications.rs` (`apply` + `apply_cleanup_selection`)
+// empty-facts, own-binders, and empty-cleanup-arguments fast-path gating.
+public machine classify_domain_apply_work(
+    own_binders: bool,
+    has_valid_subject: bool,
+    facts_len: u32,
+    has_cleanup_selection: bool,
+    cleanup_arg_len: u32,
+    cleanup_lifetime_len: u32
+) -> DomainApplyWorkPlan {
+    DomainApplyWorkPlan {
+        needs_subject_generation: !own_binders && has_valid_subject,
+        needs_facts_substitution: !own_binders && facts_len > 0u32,
+        needs_cleanup_arg_substitution: !own_binders && has_cleanup_selection && cleanup_arg_len > 0u32,
+        needs_cleanup_lifetime_copy: !own_binders && has_cleanup_selection && cleanup_lifetime_len > 0u32
+    }
+}
