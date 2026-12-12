@@ -492,3 +492,253 @@ public machine candidate_eligible_for_cold_split(
 ) -> bool {
     scan_eligibility_loop(sites, class_units, 0u64, false)
 }
+
+// =========================================================================
+// Spill width, live-across-call check, candidate gates, and store/reload
+// emission planning (1:1 with `cold_call_split.rs`).
+// =========================================================================
+
+// Scalar type tags for `spill_width_for_register`.
+public const SCALAR_KIND_INTEGER: u32 = 1u32;
+public const SCALAR_KIND_IEEE_FLOAT: u32 = 2u32;
+public const SCALAR_KIND_BOOLEAN: u32 = 3u32;
+public const SCALAR_KIND_OTHER: u32 = 4u32;
+
+// Spill widths (0 = unsupported).
+public const SPILL_WIDTH_UNSUPPORTED: u32 = 0u32;
+public const SPILL_WIDTH_WORD: u32 = 1u32;
+public const SPILL_WIDTH_PACKED128: u32 = 2u32;
+public const SPILL_WIDTH_PACKED256: u32 = 3u32;
+public const SPILL_WIDTH_PACKED512: u32 = 4u32;
+
+// SpillTransferKind tags matching `emit_cold_store` / `emit_cold_reload`.
+public const TRANSFER_GPR_WORD_DIRECT_FRAME: u32 = 1u32;
+public const TRANSFER_GPR_WORD_INDIRECT_LOAD: u32 = 2u32;
+public const TRANSFER_FLOAT_WORD_DIRECT_FRAME: u32 = 3u32;
+public const TRANSFER_PACKED128_DIRECT_FRAME: u32 = 4u32;
+public const TRANSFER_PACKED128_INDIRECT: u32 = 5u32;
+public const TRANSFER_PACKED256_INDIRECT: u32 = 6u32;
+public const TRANSFER_PACKED512_INDIRECT: u32 = 7u32;
+public const TRANSFER_FLOAT_CARRIER_DIRECT_FRAME: u32 = 8u32;
+public const TRANSFER_FLOAT_CARRIER_INDIRECT_LOAD: u32 = 9u32;
+
+public data LiveRangeFragmentRow [copy] {
+    block_id: u32;
+    start_point: u32;
+    end_point: u32;
+}
+
+public data CandidateGateInput [copy] {
+    has_entry_fixed_view: bool;
+    is_activation_owner: bool;
+    is_foreign_call_return_transport: bool;
+    has_class_units: bool;
+    scalar_kind: u32;
+    scalar_bits: u32;
+    constraints_valid: bool;
+    uses_bits_conversion: bool;
+    duplicate_spill_slot: bool;
+}
+
+public data ColdEmissionPlan [copy] {
+    supported: bool;
+    store_inst_count: u64;
+    store_scratch_vregs: u64;
+    reload_inst_count: u64;
+    reload_scratch_vregs: u64;
+    slot_byte_size: u32;
+    slot_alignment: u32;
+}
+
+// Mirrors `spill_width_for_register`.
+public machine spill_width_for_register(
+    scalar_kind: u32,
+    scalar_bits: u32
+) -> u32 {
+    match scalar_kind == SCALAR_KIND_INTEGER {
+        true ->
+            match scalar_bits == 8u32 || scalar_bits == 16u32 || scalar_bits == 32u32 || scalar_bits == 64u32 {
+                true -> SPILL_WIDTH_WORD,
+                _ ->
+                    match scalar_bits == 128u32 {
+                        true -> SPILL_WIDTH_PACKED128,
+                        _ ->
+                            match scalar_bits == 256u32 {
+                                true -> SPILL_WIDTH_PACKED256,
+                                _ ->
+                                    match scalar_bits == 512u32 {
+                                        true -> SPILL_WIDTH_PACKED512,
+                                        _ -> SPILL_WIDTH_UNSUPPORTED
+                                    }
+                            }
+                    }
+            },
+        _ ->
+            match scalar_kind == SCALAR_KIND_IEEE_FLOAT || scalar_kind == SCALAR_KIND_BOOLEAN {
+                true -> SPILL_WIDTH_WORD,
+                _ -> SPILL_WIDTH_UNSUPPORTED
+            }
+    }
+}
+
+// Mirrors `is_live_across_call`: rejects if the call defines/use-defs `reg`,
+// otherwise checks half-open fragment containment `[start_point, end_point)`.
+public machine is_live_across_call(
+    call_defines_reg: bool,
+    fragments: @[LiveRangeFragmentRow],
+    block_id: u32,
+    after_point: u32
+) -> bool {
+    match call_defines_reg {
+        true -> false,
+        _ -> scan_fragments(fragments, block_id, after_point, 0u64)
+    }
+
+    machine scan_fragments(
+        frags: @[LiveRangeFragmentRow],
+        target_block: u32,
+        point: u32,
+        frag_index: u64
+    ) -> bool
+        requires frag_index <= frags.length
+        terminates by frags.length - frag_index
+    {
+        transition frag_index < frags.length {
+            true -> {
+                let f: LiveRangeFragmentRow = frags[frag_index];
+                match f.block_id == target_block && f.start_point <= point && point < f.end_point {
+                    true -> true,
+                    _ -> scan_fragments(frags, target_block, point, frag_index + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `try_split_cold_call_register` candidate pre-filtering gates.
+public machine check_candidate_split_gates(
+    input: @CandidateGateInput
+) -> bool {
+    !input.has_entry_fixed_view && !input.is_activation_owner && !input.is_foreign_call_return_transport && input.has_class_units && spill_width_for_register(
+        input.scalar_kind,
+        input.scalar_bits
+    ) != SPILL_WIDTH_UNSUPPORTED && input.constraints_valid && !input.uses_bits_conversion && !input.duplicate_spill_slot
+}
+
+// Mirrors `emit_cold_store` + `emit_cold_reload` instruction and scratch-vreg
+// emission counts across all `SpillTransferKind` variants.
+public machine plan_cold_store_and_reload_emission(
+    transfer_kind: u32,
+    store_has_scratch_operand: bool,
+    load_has_scratch_operand: bool
+) -> ColdEmissionPlan {
+    let store_scratch: u64 = match store_has_scratch_operand {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let load_scratch: u64 = match load_has_scratch_operand {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    match transfer_kind == TRANSFER_GPR_WORD_DIRECT_FRAME {
+        true ->
+            ColdEmissionPlan {
+                supported: true,
+                store_inst_count: 1u64,
+                store_scratch_vregs: store_scratch,
+                reload_inst_count: 1u64,
+                reload_scratch_vregs: load_scratch,
+                slot_byte_size: 8u32,
+                slot_alignment: 8u32
+            },
+        _ ->
+            match transfer_kind == TRANSFER_GPR_WORD_INDIRECT_LOAD {
+                true ->
+                    ColdEmissionPlan {
+                        supported: true,
+                        store_inst_count: 1u64,
+                        store_scratch_vregs: store_scratch,
+                        reload_inst_count: 2u64,
+                        reload_scratch_vregs: 1u64,
+                        slot_byte_size: 8u32,
+                        slot_alignment: 8u32
+                    },
+                _ ->
+                    match transfer_kind == TRANSFER_FLOAT_WORD_DIRECT_FRAME {
+                        true ->
+                            ColdEmissionPlan {
+                                supported: true,
+                                store_inst_count: 1u64,
+                                store_scratch_vregs: store_scratch,
+                                reload_inst_count: 1u64,
+                                reload_scratch_vregs: load_scratch,
+                                slot_byte_size: 8u32,
+                                slot_alignment: 8u32
+                            },
+                        _ ->
+                            match transfer_kind == TRANSFER_PACKED128_DIRECT_FRAME {
+                                true ->
+                                    ColdEmissionPlan {
+                                        supported: true,
+                                        store_inst_count: 1u64,
+                                        store_scratch_vregs: store_scratch,
+                                        reload_inst_count: 1u64,
+                                        reload_scratch_vregs: load_scratch,
+                                        slot_byte_size: 16u32,
+                                        slot_alignment: 16u32
+                                    },
+                                _ ->
+                                    match transfer_kind == TRANSFER_PACKED128_INDIRECT {
+                                        true ->
+                                            ColdEmissionPlan {
+                                                supported: true,
+                                                store_inst_count: 2u64,
+                                                store_scratch_vregs: 1u64,
+                                                reload_inst_count: 2u64,
+                                                reload_scratch_vregs: 1u64,
+                                                slot_byte_size: 16u32,
+                                                slot_alignment: 16u32
+                                            },
+                                        _ ->
+                                            match transfer_kind == TRANSFER_PACKED256_INDIRECT {
+                                                true ->
+                                                    ColdEmissionPlan {
+                                                        supported: true,
+                                                        store_inst_count: 2u64,
+                                                        store_scratch_vregs: 1u64,
+                                                        reload_inst_count: 2u64,
+                                                        reload_scratch_vregs: 1u64,
+                                                        slot_byte_size: 32u32,
+                                                        slot_alignment: 32u32
+                                                    },
+                                                _ ->
+                                                    match transfer_kind == TRANSFER_PACKED512_INDIRECT {
+                                                        true ->
+                                                            ColdEmissionPlan {
+                                                                supported: true,
+                                                                store_inst_count: 2u64,
+                                                                store_scratch_vregs: 1u64,
+                                                                reload_inst_count: 2u64,
+                                                                reload_scratch_vregs: 1u64,
+                                                                slot_byte_size: 64u32,
+                                                                slot_alignment: 64u32
+                                                            },
+                                                        _ ->
+                                                            ColdEmissionPlan {
+                                                                supported: false,
+                                                                store_inst_count: 0u64,
+                                                                store_scratch_vregs: 0u64,
+                                                                reload_inst_count: 0u64,
+                                                                reload_scratch_vregs: 0u64,
+                                                                slot_byte_size: 0u32,
+                                                                slot_alignment: 0u32
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
