@@ -79,6 +79,9 @@ pub(crate) fn lower(
         if !result.is_unrestricted_plain() || !result.qualification_establishments.is_empty() {
             return Err(mismatch);
         }
+        if live.structural_homes.get(&result.place).is_some() {
+            return Err(mismatch);
+        }
         let layout = types
             .get(result.structural_type)
             .and_then(|declaration| target_operations::conventional_float_class_layout(declaration))
@@ -91,13 +94,7 @@ pub(crate) fn lower(
             },
             layout,
         };
-        if live
-            .structural_homes
-            .insert(result.place, home.clone())
-            .is_some()
-        {
-            return Err(mismatch);
-        }
+        live.structural_homes.insert(result.place, home.clone());
         provenance.operations.push(*psi_operation);
         operations.push(TargetUnitOperation::IeeeFloatClassify {
             psi_operation: *psi_operation,
@@ -127,10 +124,10 @@ pub(crate) fn lower(
     {
         return Err(mismatch);
     }
-    let sources = arguments
-        .iter()
-        .map(|argument| super::scalar_sources::source(*argument, function, live))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut sources = Vec::with_capacity(arguments.len());
+    for &argument in arguments {
+        sources.push(super::scalar_sources::source(argument, function, live)?);
+    }
     if sources.iter().any(|source| source.scalar_type() != operand) {
         return Err(LoweringError::ValueTypeMismatch(result.value));
     }

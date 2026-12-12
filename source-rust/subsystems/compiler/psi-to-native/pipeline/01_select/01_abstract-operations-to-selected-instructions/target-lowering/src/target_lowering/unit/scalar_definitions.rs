@@ -33,9 +33,9 @@ pub(crate) fn lower_integer_widen(
         value: *result,
     };
     if nonreturning_boundary
+        || !source_type.can_widen_to(*target_type)
         || types.closed_integer(*source_type).is_none()
         || types.closed_integer(*target_type).is_none()
-        || !source_type.can_widen_to(*target_type)
     {
         return Err(invalid());
     }
@@ -151,21 +151,18 @@ pub(crate) fn lower_integer_constant(
     if !scalar_type.admits(value) {
         return Err(LoweringError::IntegerConstantOutsideType(result));
     }
-    insert_known_unit_integer(
-        scalar_values,
+    if scalar_values.get(&result).is_some() || integer_constants.get(&result).is_some() {
+        return Err(LoweringError::DuplicateValue(result));
+    }
+    scalar_values.insert(
         result,
         KnownUnitInteger::Immediate {
             defining_operation: psi_operation,
             scalar_type,
             value,
         },
-    )?;
-    if integer_constants
-        .insert(result, (psi_operation, scalar_type, value))
-        .is_some()
-    {
-        return Err(LoweringError::DuplicateValue(result));
-    }
+    );
+    integer_constants.insert(result, (psi_operation, scalar_type, value));
     operations.push(TargetUnitOperation::IntegerConstant {
         psi_operation,
         result,

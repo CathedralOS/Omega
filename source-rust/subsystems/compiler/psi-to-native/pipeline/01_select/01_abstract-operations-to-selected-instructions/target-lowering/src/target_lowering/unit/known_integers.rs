@@ -95,12 +95,10 @@ pub(crate) fn insert_scalar_home(
             insert_known_unit_integer(integers, home.source_value, KnownUnitInteger::Home(home))
         }
         ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => {
-            if std::sync::Arc::make_mut(scalar_homes)
-                .insert(home.source_value, home)
-                .is_some()
-            {
+            if scalar_homes.get(&home.source_value).is_some() {
                 return Err(LoweringError::DuplicateValue(home.source_value));
             }
+            std::sync::Arc::make_mut(scalar_homes).insert(home.source_value, home);
             Ok(())
         }
     }
