@@ -54,6 +54,7 @@ use pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve.omg as res0
 use pipeline/01_analyze/03_resolved-program-to-typed-program/typecheck.omg as tc00;
 use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as prep01;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/projected_writes.omg as projection;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_from_prepared.omg as lprep00;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
@@ -913,6 +914,22 @@ public machine lower_with_return_origins(
             index < |psi|::MAX_INSTS -> {
                 let instruction: |psi|::Inst = ir.insts[index];
                 let callee: u64 = instruction.arg0;
+                match ir.has_borrow != 0 && instruction.op == |psi|::OP_CALL && callee > 0 && callee < |arena|::MAX_DECLS && prog.write_frames.projected_record[callee] == 0 {
+                    true -> {
+                        let root: u64 = |projection|::record_for_call(ir, instruction);
+                        match root > 0 && root < |psi|::MAX_PLACES && |projection|::eligible(prog, callee) && |projection|::projectable(
+                                prog,
+                                ir.places[root].elem_type,
+                                ir.places[root].field_count
+                            ) {
+                            true -> prepare_projected_writes(src, prog, mt, prov, ts, ir.places[root].elem_type, callee),
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
                 let descriptor: bool = instruction.type_id == |psi|::TY_BORROW || instruction.type_id == |psi|::TY_SLICE;
                 let needs_origin: bool = descriptor && instruction.op == |psi|::OP_CALL && callee > ir.decl_id && callee < |arena|::MAX_DECLS
                     && prog.decls[callee].mono_id > 0 && prog.decls[callee].ret_lifetime_origin == 0 && prog.ret_lifetime_mask[callee] == 0 && prog.decls[callee].body_len > 0
@@ -943,6 +960,72 @@ public machine lower_with_return_origins(
             @body,
             cs
         )
+    }
+}
+
+// Materialize only the lowered write footprints reachable from this call.
+// A cycle contributes no new offsets once every forwarded body is visited.
+// The ordinary checker still validates each body and every call separately.
+machine prepare_projected_writes(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    providers: @|ptab|::ProviderTable,
+    tokens: @mutable |lex|::TokenStream,
+    record: u16,
+    declaration: u64
+)
+    requires declaration < |arena|::MAX_DECLS
+    terminates?
+{
+    mutable graph: |projection|::WriteClosure;
+    graph.count = 1;
+    graph.declarations[0] = declaration as u16;
+    graph.record = record;
+    graph.preserved = 65535;
+    mutable body: |psi|::TerminalMachine;
+    let closed: bool = close(source, program, mono, providers, tokens, @mutable body, @mutable graph, 0);
+    program.write_frames.dirty = 1;
+    program.write_frames.preserved_scalars[declaration] = match closed {
+        true -> |projection|::preserved_scalars(program, @graph),
+        _ -> 0
+    };
+    program.write_frames.projected_record[declaration] = match closed {
+        true -> graph.record,
+        _ -> |psi|::TY_UNIT
+    };
+    machine close(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        providers: @|ptab|::ProviderTable,
+        tokens: @mutable |lex|::TokenStream,
+        body: @mutable |psi|::TerminalMachine,
+        graph: @mutable |projection|::WriteClosure,
+        index: u64
+    ) -> bool
+        requires index <= 32
+        terminates?
+    {
+        transition {
+            index == graph.count -> true,
+            index < 32 -> {
+                let declaration: u64 = graph.declarations[index] as u64;
+                transition declaration > 0 && declaration < |arena|::MAX_DECLS && lower_decl_with_mono_prov(
+                        source,
+                        program,
+                        mono,
+                        providers,
+                        declaration,
+                        tokens,
+                        body
+                    ) && |projection|::collect(program, body, graph) {
+                    true -> close(source, program, mono, providers, tokens, body, graph, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
     }
 }
 

@@ -525,6 +525,92 @@ data BackingPass [copy] {
     visited: u32;
 }
 
+data CallInvalidation [copy] {
+    root: u64;
+    retained: u64;
+    keep_case: bool;
+}
+
+// A projected frame only applies to the original whole reborrow of one
+// parameter. A reborrow of a field, a recast, or an alias is not that root.
+machine call_invalidation(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    call_index: u64,
+    definition: u64,
+    loan: u64,
+    keep_case: bool
+) -> CallInvalidation
+    terminates?
+{
+    let broad: CallInvalidation = CallInvalidation { root: 0, retained: 0, keep_case: keep_case };
+    transition call_index > 0 && call_index < |psi|::MAX_INSTS && definition > 0 && definition < call_index && definition < |psi|::MAX_INSTS && loan > 0
+            && loan < 32 && body.insts[call_index].op == |psi|::OP_CALL && body.insts[definition].op == |psi|::OP_REBORROW && body.insts[definition].arg1 == |psi|::FIELD_WHOLE
+            && state.loan_kind[loan] == |psi|::ACCESS_MUT as u8 && state.loan_alias_mask[loan] == 0 && state.loan_root_is_recast[loan] == 0 && state.loan_root_fidx[loan] == 65535 {
+        true -> {
+            let root: u64 = state.loan_root[loan] as u64;
+            let parent: u64 = state.loan_parent[loan] as u64;
+            let callee: u64 = body.insts[call_index].arg0;
+            transition callee > 0 && callee < |arena|::MAX_DECLS && program.write_frames.projected_record[callee] > |psi|::TY_UNIT && root > 0
+                    && root <= body.place_count && root < |psi|::MAX_PLACES && body.insts[definition].arg0 == root && body.places[root].kind == |psi|::PLACE_PARAM
+                    && body.places[root].type_id == |psi|::TY_BORROW_MUT && body.places[root].elem_type == program.write_frames.projected_record[callee]
+                    && body.places[root].field_count > 0 && body.places[root].field_count <= 16 && (body.place_flags[root] & |psi|::PLACE_COLLAPSE_SLOTS) == 0
+                    && !body.borrowed_array_params[root] && parent > 0 && parent < 32 && state.loan_parent[parent] == 0 && state.loan_root[parent] as u64 == root
+                    && state.loan_root_is_recast[parent] == 0 && state.loan_root_fidx[parent] == 65535 && state.loan_alias_mask[parent] == 0 && state.loan_child_cnt[parent] == 1
+                    && state.place_loan_id[root] as u64 == parent && !|cown|::loan_has_live_alias(state, loan) && !|cown|::loan_has_live_alias(state, parent) {
+                true -> {
+                    let retained: u64 = program.write_frames.preserved_scalars[callee] as u64;
+                    CallInvalidation { root: root, retained: retained, keep_case: keep_case }
+                },
+                _ -> broad
+            }
+        },
+        _ -> broad
+    }
+}
+
+machine invalidate_argument_root(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    root: u64,
+    frame: CallInvalidation,
+    state: @mutable |cst|::CheckState
+) {
+    transition root == frame.root && root > 0 && root < |psi|::MAX_PLACES && frame.retained != 0 {
+        true -> {
+            |cint|::forget_borrowed_case_views(root, frame.keep_case, state);
+            invalidate_fields(program, body, root, body.places[root].field_count, frame.retained, 0, state);
+        },
+        _ -> |cown|::invalidate_call_root_facts(program, body, root, frame.keep_case, state)
+    }
+    machine invalidate_fields(
+        program: @|pops|::ProgramArena,
+        body: @|psi|::TerminalMachine,
+        root: u64,
+        count: u64,
+        retained: u64,
+        field: u64,
+        state: @mutable |cst|::CheckState
+    )
+        requires field <= 16
+        terminates by 16 - field
+    {
+        transition field < count && field < 16 {
+            true -> {
+                match (retained & (1u64 << field)) == 0 {
+                    true -> |cown|::invalidate_root_field_facts_p(program, body, root, field, state),
+                    _ -> {
+                    }
+                };
+                invalidate_fields(program, body, root, count, retained, field + 1, state)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
 // Standalone acyclic helper for one call-argument loan release (keeps release_call_loans 2-state).
 machine release_one_call_loan(
     prog: @|pops|::ProgramArena,
@@ -615,6 +701,7 @@ machine release_one_call_loan(
         let owns_backing_loan: bool = |psi|::is_data_type(|psi|::strip_domains(prog, ir.vals[vid].type_id));
         let keep_facts: bool = !owns_backing_loan && !consumed_record && arg_k < 63 && (wmask & (1u64 << (arg_k + 1))) == 0;
         let keep_root_case: bool = keep_case && !consumed_record && !owns_backing_loan;
+        let frame: CallInvalidation = call_invalidation(prog, ir, cs, call_instruction, di, lid, keep_root_case);
         match !keep_facts && !keep_root_case {
             true -> |cint|::forget_call_argument_case(vid, cs),
             _ -> {
@@ -626,7 +713,7 @@ machine release_one_call_loan(
             }
         };
         match lid > 0 && lid < 32 && !keep_facts {
-            true -> invalidate_call_backing(prog, ir, (1u64 << lid) as u32, 0, 0, keep_root_case, cs),
+            true -> invalidate_call_backing(prog, ir, (1u64 << lid) as u32, 0, 0, frame, cs),
             _ -> {
             }
         };
@@ -654,7 +741,7 @@ machine release_one_call_loan(
             }
         };
         transition lid > 0 && lid < 32 && !is_kept {
-            true -> release_loan_id_ex(prog, ir, call_instruction, lid, keep_facts, keep_root_case, cs),
+            true -> release_loan_id_ex(prog, ir, call_instruction, lid, keep_facts, frame, cs),
             _ -> {
             }
         }
@@ -686,7 +773,7 @@ machine release_one_call_loan(
                     true -> {
                         cs.loan_carrier[old] = 0;
                         cs.loan_member[old] = 0;
-                        release_loan_id_ex(prog, ir, at, old, false, false, cs);
+                        release_loan_id_ex(prog, ir, at, old, false, CallInvalidation { root: 0, retained: 0, keep_case: false }, cs);
                     },
                     _ -> {
                     }
@@ -772,7 +859,7 @@ machine release_one_call_loan(
         pending: u32,
         visited: u32,
         rounds: u64,
-        keep_case: bool,
+        frame: CallInvalidation,
         state: @mutable |cst|::CheckState
     )
         requires rounds <= 32
@@ -780,8 +867,8 @@ machine release_one_call_loan(
     {
         transition pending != 0 && rounds < 32 {
             true -> {
-                let next: BackingPass = sweep_backing(program, ir, pending, visited, 1, keep_case, state);
-                invalidate_call_backing(program, ir, next.pending, next.visited, rounds + 1, keep_case, state)
+                let next: BackingPass = sweep_backing(program, ir, pending, visited, 1, frame, state);
+                invalidate_call_backing(program, ir, next.pending, next.visited, rounds + 1, frame, state)
             },
             _ -> {
             }
@@ -792,7 +879,7 @@ machine release_one_call_loan(
             pending: u32,
             visited: u32,
             loan: u64,
-            keep_case: bool,
+            frame: CallInvalidation,
             state: @mutable |cst|::CheckState
         ) -> BackingPass
             requires loan <= 32
@@ -805,7 +892,7 @@ machine release_one_call_loan(
                         true -> {
                             let live: bool = state.loan_active[loan] != |cst|::LOAN_DEAD;
                             match live && state.loan_kind[loan] != (|psi|::ACCESS_SHARED as u8) {
-                                true -> taint_mut_call_loan(program, ir, loan, keep_case, state),
+                                true -> taint_mut_call_loan(program, ir, loan, frame, state),
                                 _ -> {
                                 }
                             };
@@ -814,9 +901,9 @@ machine release_one_call_loan(
                                 true -> state.loan_alias_mask[loan],
                                 _ -> 0
                             };
-                            sweep_backing(program, ir, (pending | aliases) & ~(next_visited | 1u32), next_visited, loan + 1, keep_case, state)
+                            sweep_backing(program, ir, (pending | aliases) & ~(next_visited | 1u32), next_visited, loan + 1, frame, state)
                         },
-                        _ -> sweep_backing(program, ir, pending, visited, loan + 1, keep_case, state)
+                        _ -> sweep_backing(program, ir, pending, visited, loan + 1, frame, state)
                     }
                 },
                 _ -> BackingPass { pending: pending, visited: visited }
@@ -828,7 +915,7 @@ machine release_one_call_loan(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         lid: u64,
-        keep_case: bool,
+        frame: CallInvalidation,
         cs: @mutable |cst|::CheckState
     )
         requires lid < 32
@@ -850,7 +937,7 @@ machine release_one_call_loan(
                 |crel|::invalidate_elem_cache_place(root, cs);
                 match rfidx < 65535 {
                     true -> |cown|::invalidate_root_field_facts_p(prog, ir, root, rfidx, cs),
-                    _ -> |cown|::invalidate_call_root_facts(prog, ir, root, keep_case, cs)
+                    _ -> invalidate_argument_root(prog, ir, root, frame, cs)
                 };
             },
             _ -> {
@@ -957,7 +1044,7 @@ machine release_one_call_loan(
         call_instruction: u64,
         lid: u64,
         keep_facts: bool,
-        keep_case: bool,
+        frame: CallInvalidation,
         cs: @mutable |cst|::CheckState
     )
         requires lid < 32
@@ -965,7 +1052,7 @@ machine release_one_call_loan(
         let is_temp: bool = cs.loan_active[lid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[lid] == 0 && cs.loan_child_cnt[lid] == 0;
         let is_param_root: bool = cs.loan_origin_param[lid] > 0 && cs.loan_origin_param[lid] < 255 && cs.loan_parent[lid] == 0 && cs.loan_val[lid] == 0;
         transition lid > 0 && is_temp && !is_param_root && !|cown|::loan_has_live_alias(cs, lid) && !has_live_holder(prog, ir, cs, lid, call_instruction, 1) {
-            true -> close_one(prog, ir, call_instruction, lid, keep_facts, keep_case, cs),
+            true -> close_one(prog, ir, call_instruction, lid, keep_facts, frame, cs),
             _ -> {
             }
         }
@@ -1031,7 +1118,7 @@ machine release_one_call_loan(
         call_instruction: u64,
         lid: u64,
         keep_facts: bool,
-        keep_case: bool,
+        frame: CallInvalidation,
         cs: @mutable |cst|::CheckState
     )
         requires lid < 32
@@ -1061,7 +1148,7 @@ machine release_one_call_loan(
                                 |cown|::invalidate_place_keys(ir, root, cs);
                             }
                         },
-                    _ -> |cown|::invalidate_call_root_facts(prog, ir, root, keep_case, cs)
+                    _ -> invalidate_argument_root(prog, ir, root, frame, cs)
                 };
                 match root > 0 && root < 128 && (cs.loan_root_is_recast[lid] != 0 || rfidx < 65535) && |cown|::root_has_data_inv(prog, ir, root) {
                     true -> {
@@ -1075,7 +1162,7 @@ machine release_one_call_loan(
             _ ->
                 match kind != (|psi|::ACCESS_SHARED as u8) && !keep_facts {
                     true -> {
-                        |cown|::invalidate_call_root_facts(prog, ir, root, keep_case, cs);
+                        invalidate_argument_root(prog, ir, root, frame, cs);
                         match plid > 0 && plid < 32 {
                             true -> {
                                 cs.loan_field_written[plid] = 3;

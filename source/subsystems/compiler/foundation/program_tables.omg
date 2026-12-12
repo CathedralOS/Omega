@@ -636,6 +636,8 @@ public data WriteFrameTable {
     dirty: u8; // 1 if any machine write frame was published
     param_write_mask: [u64; 4096]; // Published per-machine parameter/field write bitmask
     frame_flags: [u8; 4096]; // WFRAMEF_* bitmask
+    projected_record: [u16; 4096]; // Zero before lowering, TY_UNIT if opaque, else the exact forwarded record type.
+    preserved_scalars: [u16; 4096]; // Disjoint scalar slots proven intact over a closed single-record call graph.
 }
 
 // --- M17 dirty-gated SoA tables (ActivationPlanTable, ContentSchemaTable, EntryStackTable) ---

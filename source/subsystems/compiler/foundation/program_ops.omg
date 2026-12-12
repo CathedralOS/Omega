@@ -1839,6 +1839,8 @@ public machine reset_write_frames(
     {
         wf.param_write_mask[i] = 0;
         wf.frame_flags[i] = 0;
+        wf.projected_record[i] = 0;
+        wf.preserved_scalars[i] = 0;
         transition {
             _ -> clear_wf(wf, i + 1, lim)
         }
