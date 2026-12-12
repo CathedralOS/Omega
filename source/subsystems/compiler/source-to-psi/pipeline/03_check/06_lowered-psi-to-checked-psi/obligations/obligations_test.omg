@@ -6,8 +6,7 @@ use formation_and_extents.omg as fe;
 
 public trait Stage06ObligationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -30,7 +29,6 @@ machine assert_true(
 public machine test_lpt_batch_scheduling_and_lowest_refusal()
     satisfies Stage06ObligationsTests::run
     crashes? Trap
-    terminates?
 {
     // Machine 1: low prio (2), OK
     // Machine 3: medium prio (10), REFUSED (Unsupported)
@@ -126,7 +124,6 @@ public machine test_lpt_batch_scheduling_and_lowest_refusal()
 public machine test_linear_machine_inputs_and_first_carried_offer()
     satisfies Stage06ObligationsTests::run
     crashes? Trap
-    terminates?
 {
     let sources: [|bi|::MachineSourceSlice; 3] = [
         |bi|::MachineSourceSlice { machine_id: 1u64, branches_off: 0u64, branches_len: 2u64 },
@@ -165,7 +162,6 @@ public machine test_linear_machine_inputs_and_first_carried_offer()
 public machine test_formation_disjunction_pop_alignment_and_versions()
     satisfies Stage06ObligationsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|fe|::map_binding_error_to_refusal(|fe|::ERR_MALFORMED) == |fe|::REFUSAL_FOREIGN_IDENTITY);
     assert_true(|fe|::map_binding_error_to_refusal(|fe|::ERR_VIOLATION) == |fe|::REFUSAL_VIOLATION);
@@ -207,7 +203,6 @@ public machine test_formation_disjunction_pop_alignment_and_versions()
 public machine test_parameter_extent_classifier_and_static_suffix()
     satisfies Stage06ObligationsTests::run
     crashes? Trap
-    terminates?
 {
     // Parameter order: [Scalar, Structural, Scalar, Scalar], 2 value binders -> 2 static scalars.
     let order: [bool; 4] = [true, false, true, true];

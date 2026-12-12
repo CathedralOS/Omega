@@ -142,9 +142,7 @@ public machine push_implication_premises(
     scope: FormationScopeState,
     premise_ids: @[u64],
     premises_buf: @mutable [u64]
-) -> FormationScopeState
-    terminates?
-{
+) -> FormationScopeState {
     push_premises_step(scope, premise_ids, 0u64, premises_buf)
 }
 
@@ -154,7 +152,8 @@ machine push_premises_step(
     idx: u64,
     premises_buf: @mutable [u64]
 ) -> FormationScopeState
-    terminates?
+    requires idx <= premise_ids.length
+    terminates by premise_ids.length - idx
 {
     match idx < premise_ids.length && scope.premises_len < premises_buf.length {
         false -> scope,
@@ -209,7 +208,7 @@ machine pop_proved_log_step(
     mask: u64,
     proved_log: @[ProvedLogEntry]
 ) -> FormationScopeState
-    terminates?
+    terminates by log_len
 {
     match log_len > 0u64 && log_len - 1u64 < proved_log.length {
         false -> FormationScopeState {
@@ -239,9 +238,7 @@ public machine pop_implication_premises(
     scope: FormationScopeState,
     count: u64,
     proved_log: @[ProvedLogEntry]
-) -> FormationScopeState
-    terminates?
-{
+) -> FormationScopeState {
     let new_len: u64 = match scope.premises_len >= count {
         true -> scope.premises_len - count,
         false -> 0u64
@@ -257,7 +254,7 @@ machine count_scalar_tail_step(
     acc: u64
 ) -> u64
     requires idx <= order_is_scalar.length && acc <= idx
-    terminates?
+    terminates by order_is_scalar.length - idx
 {
     match idx < order_is_scalar.length {
         false -> acc,
@@ -276,9 +273,7 @@ public machine first_static_scalar(
     order_is_scalar: @[bool],
     value_binders: u64,
     scalar_params_len: u64
-) -> StaticScalarSuffix
-    terminates?
-{
+) -> StaticScalarSuffix {
     match value_binders > order_is_scalar.length {
         true -> StaticScalarSuffix { valid: false, start_index: 0u64 },
         false -> {
@@ -299,7 +294,8 @@ machine find_type_node_step(
     type_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
 {
     match idx < nodes.length {
         false -> nodes.length,
@@ -316,7 +312,8 @@ machine is_abstract_opaque_step(
     type_id: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= referents.length
+    terminates by referents.length - idx
 {
     match idx < referents.length {
         false -> false,
@@ -335,11 +332,12 @@ machine classify_dfs_step(
     visited_stamp: @mutable [u64],
     stamp: u64,
     pending: @mutable [u64],
-    pending_len: u64
+    pending_len: u64,
+    remaining_steps: u64
 ) -> bool
-    terminates?
+    terminates by remaining_steps
 {
-    match pending_len > 0u64 && pending_len - 1u64 < pending.length {
+    match remaining_steps > 0u64 && pending_len > 0u64 && pending_len - 1u64 < pending.length {
         false -> false,
         true -> {
             let pop_len: u64 = pending_len - 1u64;
@@ -353,14 +351,14 @@ machine classify_dfs_step(
                 true -> true,
                 false ->
                     match known == EXTENT_CLEAN {
-                        true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len),
+                        true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len, remaining_steps - 1u64),
                         false -> {
                             let already_seen: bool = match has_slot {
                                 true -> visited_stamp[cur_id - 1u64] == stamp,
                                 false -> false
                             };
                             match already_seen {
-                                true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len),
+                                true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len, remaining_steps - 1u64),
                                 false -> {
                                     match has_slot {
                                         true -> {
@@ -373,7 +371,17 @@ machine classify_dfs_step(
                                     match n_idx < nodes.length {
                                         false ->
                                             match is_abstract_opaque_step(referents, cur_id, 0u64) {
-                                                true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len),
+                                                true ->
+                                                    classify_dfs_step(
+                                                        nodes,
+                                                        referents,
+                                                        outcomes,
+                                                        visited_stamp,
+                                                        stamp,
+                                                        pending,
+                                                        pop_len,
+                                                        remaining_steps - 1u64
+                                                    ),
                                                 false -> true
                                             },
                                         true -> {
@@ -397,7 +405,7 @@ machine classify_dfs_step(
                                                         },
                                                         false -> p1
                                                     };
-                                                    classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, p2)
+                                                    classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, p2, remaining_steps - 1u64)
                                                 }
                                             }
                                         }
@@ -420,9 +428,7 @@ public machine classify_parameter_extent(
     stamp: u64,
     pending: @mutable [u64],
     root_id: u64
-) -> ExtentClassifyResult
-    terminates?
-{
+) -> ExtentClassifyResult {
     let has_root_slot: bool = root_id > 0u64 && root_id - 1u64 < outcomes.length;
     let existing: u64 = match has_root_slot {
         true -> outcomes[root_id - 1u64],
@@ -439,11 +445,15 @@ public machine classify_parameter_extent(
                 true -> stamp + 1u64,
                 false -> 1u64
             };
+            let step_budget: u64 = match nodes.length <= 1000000u64 {
+                true -> (nodes.length * 4u64) + 4u64,
+                false -> 4000004u64
+            };
             let found: bool = match pending.length > 0u64 {
                 false -> true,
                 true -> {
                     pending[0u64] = root_id;
-                    classify_dfs_step(nodes, referents, outcomes, visited_stamp, next_stamp, pending, 1u64)
+                    classify_dfs_step(nodes, referents, outcomes, visited_stamp, next_stamp, pending, 1u64, step_budget)
                 }
             };
             match has_root_slot {

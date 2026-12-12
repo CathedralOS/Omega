@@ -46,7 +46,7 @@ machine count_trailing_notes(
     acc: u64
 ) -> u64
     requires idx <= part.length && acc <= idx
-    terminates?
+    terminates by part.length - idx
 {
     match idx < part.length {
         false -> acc,
@@ -69,7 +69,7 @@ machine window_matches_group(
     requires out_start <= out.length && group_len <= out.length - out_start
     requires part_start <= part.length && group_len <= part.length - part_start
     requires offset <= group_len
-    terminates?
+    terminates by group_len - offset
 {
     match offset < group_len {
         false -> true,
@@ -91,7 +91,8 @@ machine group_already_listed(
 ) -> bool
     requires out_len <= out.length
     requires part_start <= part.length && group_len <= part.length - part_start
-    terminates?
+    requires scan_pos <= out_len
+    terminates by out_len - scan_pos
 {
     match group_len <= out_len && scan_pos <= out_len - group_len && group_len <= out.length - scan_pos {
         false -> false,
@@ -118,7 +119,7 @@ machine copy_group_into_out(
     requires part_start <= part.length && group_len <= part.length - part_start
     requires out_start <= out.length && group_len <= out.length - out_start
     requires offset <= group_len
-    terminates?
+    terminates by group_len - offset
 {
     match offset < group_len {
         false -> out_start + group_len,
@@ -136,9 +137,7 @@ public machine append_part_advisories(
     part: @[DiagnosticSummary],
     out: @mutable [DiagnosticSummary],
     out_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match out_len <= out.length {
         false -> out_len,
         true -> append_part_advisories_step(part, 0u64, out, out_len)
@@ -152,7 +151,7 @@ machine append_part_advisories_step(
     out_len: u64
 ) -> u64
     requires pos <= part.length && out_len <= out.length
-    terminates?
+    terminates by part.length - pos
 {
     match pos < part.length {
         false -> out_len,
@@ -162,7 +161,7 @@ machine append_part_advisories_step(
                 true -> 1u64 + notes,
                 false -> 1u64
             };
-            match group_len <= part.length - pos {
+            match group_len >= 1u64 && group_len <= part.length - pos {
                 false -> out_len,
                 true -> {
                     let dup: bool = group_already_listed(out, out_len, part, pos, group_len, 0u64);
@@ -170,8 +169,9 @@ machine append_part_advisories_step(
                         true -> copy_group_into_out(part, pos, group_len, out, out_len, 0u64),
                         false -> out_len
                     };
-                    match next_len <= out.length {
-                        true -> append_part_advisories_step(part, pos + group_len, out, next_len),
+                    let next_pos: u64 = pos + group_len;
+                    match next_pos <= part.length && part.length - next_pos < part.length - pos && next_len <= out.length {
+                        true -> append_part_advisories_step(part, next_pos, out, next_len),
                         false -> out_len
                     }
                 }
@@ -186,9 +186,7 @@ machine append_part_advisories_step(
 public machine dedup_rejection_diagnostics(
     input: @[DiagnosticSummary],
     out: @mutable [DiagnosticSummary]
-) -> u64
-    terminates?
-{
+) -> u64 {
     dedup_rejection_step(input, 0u64, out, 0u64)
 }
 
@@ -200,7 +198,7 @@ machine has_span_msg_in_prefix(
     i: u64
 ) -> bool
     requires out_len <= out.length && i <= out_len
-    terminates?
+    terminates by out_len - i
 {
     match i < out_len {
         false -> false,
@@ -221,7 +219,7 @@ machine dedup_rejection_step(
     out_len: u64
 ) -> u64
     requires idx <= input.length && out_len <= out.length
-    terminates?
+    terminates by input.length - idx
 {
     match idx < input.length {
         false -> out_len,
@@ -248,7 +246,6 @@ public machine publish_mathematical_carriers(
     cur_len: u64
 ) -> MathPublishResult
     requires cur_len <= table.length
-    terminates?
 {
     publish_math_step(judged, 0u64, table, cur_len)
 }
@@ -257,18 +254,19 @@ machine find_carrier_insert_pos(
     table: @[MathCarrierRow],
     lo: u64,
     hi: u64,
-    type_identity: u64
+    type_identity: u64,
+    remaining_steps: u64
 ) -> u64
     requires lo <= hi && hi <= table.length
-    terminates?
+    terminates by remaining_steps
 {
-    match lo < hi {
+    match remaining_steps > 0u64 && lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             match table[mid].type_identity < type_identity {
-                true -> find_carrier_insert_pos(table, mid + 1u64, hi, type_identity),
-                false -> find_carrier_insert_pos(table, lo, mid, type_identity)
+                true -> find_carrier_insert_pos(table, mid + 1u64, hi, type_identity, remaining_steps - 1u64),
+                false -> find_carrier_insert_pos(table, lo, mid, type_identity, remaining_steps - 1u64)
             }
         }
     }
@@ -280,7 +278,7 @@ machine shift_carriers_right(
     write_idx: u64
 ) -> u64
     requires pos <= write_idx && write_idx < table.length
-    terminates?
+    terminates by write_idx - pos
 {
     match write_idx > pos {
         false -> pos,
@@ -298,13 +296,13 @@ machine publish_math_step(
     cur_len: u64
 ) -> MathPublishResult
     requires idx <= judged.length && cur_len <= table.length
-    terminates?
+    terminates by judged.length - idx
 {
     match idx < judged.length {
         false -> MathPublishResult { status: MATH_OK, total_len: cur_len },
         true -> {
             let row: MathCarrierRow = judged[idx];
-            let pos: u64 = find_carrier_insert_pos(table, 0u64, cur_len, row.type_identity);
+            let pos: u64 = find_carrier_insert_pos(table, 0u64, cur_len, row.type_identity, cur_len);
             match pos < cur_len && pos < table.length && table[pos].type_identity == row.type_identity {
                 true ->
                     match table[pos].carrier_key == row.carrier_key {

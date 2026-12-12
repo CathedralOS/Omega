@@ -49,7 +49,7 @@ machine insert_desc_blocks(
     val: WitnessItem
 )
     requires pos < arr.length
-    terminates?
+    terminates by pos
 {
     match pos == 0u64 {
         true -> {
@@ -76,7 +76,7 @@ machine sort_desc_blocks(
     count: u64
 )
     requires idx <= count && count <= arr.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> {
@@ -100,7 +100,7 @@ machine partition_witnesses_step(
     requires idx <= block_counts.length
     requires s_len <= small.length && l_len <= large.length
     ensures result.small_count <= small.length && result.large_count <= large.length
-    terminates?
+    terminates by block_counts.length - idx
 {
     match idx < block_counts.length {
         false -> SchedulePartition { small_count: s_len, large_count: l_len },
@@ -138,7 +138,6 @@ public machine partition_witness_schedule(
     large: @mutable [WitnessItem]
 ) -> SchedulePartition
     ensures result.small_count <= small.length && result.large_count <= large.length
-    terminates?
 {
     let part: SchedulePartition = partition_witnesses_step(block_counts, 0u64, small, 0u64, large, 0u64);
     match part.small_count > 1u64 {
@@ -164,7 +163,7 @@ public machine has_examined_form(
     idx: u64
 ) -> bool
     requires idx <= forms.length
-    terminates?
+    terminates by forms.length - idx
 {
     match idx < forms.length {
         false -> false,
@@ -190,7 +189,7 @@ machine collect_witnessed_step(
 ) -> u64
     requires idx <= links.length && written <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by links.length - idx
 {
     match idx < links.length {
         false -> written,
@@ -233,7 +232,6 @@ public machine collect_witnessed_selections(
     out: @mutable [WitnessedRow]
 ) -> u64
     ensures result <= out.length
-    terminates?
 {
     collect_witnessed_step(selections, forms, specializations, links, examined_ok, 0u64, out, 0u64)
 }
@@ -247,7 +245,7 @@ machine append_matching_forms(
 ) -> u64
     requires f_idx <= forms.length && written <= out_forms.length
     ensures result >= written && result <= out_forms.length
-    terminates?
+    terminates by forms.length - f_idx
 {
     match f_idx < forms.length {
         false -> written,
@@ -276,7 +274,7 @@ machine collect_carried_step(
     requires machine_specs.length < carried_offsets.length
     requires written <= carried_forms.length
     ensures result <= carried_forms.length
-    terminates?
+    terminates by machine_specs.length - m_idx
 {
     match m_idx < machine_specs.length {
         false -> {
@@ -306,7 +304,6 @@ public machine collect_carried_forms(
 ) -> u64
     requires machine_specs.length < carried_offsets.length
     ensures result <= carried_forms.length
-    terminates?
 {
     collect_carried_step(machine_specs, forms, 0u64, carried_offsets, carried_forms, 0u64)
 }

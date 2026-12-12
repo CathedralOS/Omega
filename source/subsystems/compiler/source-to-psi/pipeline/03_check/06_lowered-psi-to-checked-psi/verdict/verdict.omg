@@ -163,7 +163,7 @@ machine is_restated_by_any(
     idx: u64
 ) -> bool
     requires idx <= count && count <= unproved.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> false,
@@ -187,7 +187,7 @@ machine filter_restated_step(
     requires idx <= count && count <= unproved.length
     requires written <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> written,
@@ -217,7 +217,6 @@ public machine without_restated_clauses(
 ) -> u64
     requires count <= unproved.length
     ensures result <= out.length
-    terminates?
 {
     filter_restated_step(unproved, count, 0u64, out, 0u64)
 }
@@ -228,7 +227,7 @@ machine all_incomplete(
     idx: u64
 ) -> bool
     requires idx <= count && count <= unproved.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> true,
@@ -258,7 +257,6 @@ public machine conclude_verdict(
     filtered_out: @mutable [UnprovedObligation]
 ) -> VerdictSummary
     requires unproved_count <= unproved.length
-    terminates?
 {
     match has_unsupported {
         true ->
@@ -344,7 +342,7 @@ machine contains_unsupported_machine(
     idx: u64
 ) -> bool
     requires idx <= count && count <= entries.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> false,
@@ -365,7 +363,6 @@ public machine note_unsupported(
 ) -> u64
     requires count <= entries.length
     ensures result <= entries.length
-    terminates?
 {
     match contains_unsupported_machine(entries, count, machine_id, 0u64) {
         true -> count,
@@ -406,7 +403,7 @@ machine copy_further_unsupported(
     requires idx <= count && count <= entries.length
     requires written <= further.length
     ensures result <= further.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count && written < further.length {
         false -> written,
@@ -425,7 +422,6 @@ public machine unsupported_verdict(
     further: @mutable [Refusal]
 ) -> UnsupportedVerdictResult
     requires count <= entries.length
-    terminates?
 {
     match count == 0u64 {
         true ->

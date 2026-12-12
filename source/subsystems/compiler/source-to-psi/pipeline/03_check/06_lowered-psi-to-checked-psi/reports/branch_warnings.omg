@@ -155,7 +155,7 @@ machine insert_sorted_point_step(
     cur: u64,
     key: PointRefutation
 )
-    terminates?
+    terminates by cur
 {
     match cur > 0u64 && cur < points.length {
         true -> {
@@ -186,7 +186,8 @@ machine sort_points_step(
     len: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= points.length
+    terminates by points.length - idx
 {
     match idx < len && idx < points.length {
         true -> {
@@ -205,7 +206,8 @@ machine dedup_points_step(
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    terminates?
+    requires read_idx <= points.length
+    terminates by points.length - read_idx
 {
     match read_idx < len && read_idx < points.length {
         false -> write_idx,
@@ -237,7 +239,8 @@ machine collect_branch_points_step(
     out: @mutable [PointRefutation],
     written: u64
 ) -> u64
-    terminates?
+    requires idx <= branches.length
+    terminates by branches.length - idx
 {
     match idx < branches.length {
         false -> written,
@@ -281,14 +284,18 @@ public machine prepare_query_points(
     blocks: @[BlockTail],
     branches: @[BranchRow],
     out: @mutable [PointRefutation]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match branches.length == 0u64 {
         true -> 0u64,
         false -> {
             let raw_len: u64 = collect_branch_points_step(blocks, branches, 0u64, out, 0u64);
-            sort_points_step(out, raw_len, 1u64);
+            match out.length > 1u64 {
+                true -> {
+                    sort_points_step(out, raw_len, 1u64);
+                },
+                false -> {
+                }
+            };
             dedup_points_step(out, raw_len, 0u64, 0u64)
         }
     }
@@ -300,11 +307,12 @@ machine find_query_point_step(
     target: ProgramPoint,
     lo: u64,
     hi: u64,
-    not_found: u64
+    not_found: u64,
+    remaining_steps: u64
 ) -> u64
-    terminates?
+    terminates by remaining_steps
 {
-    match lo < hi {
+    match remaining_steps > 0u64 && lo < hi {
         false -> not_found,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -316,8 +324,8 @@ machine find_query_point_step(
                         true -> mid,
                         false ->
                             match point_less(cur, target) {
-                                true -> find_query_point_step(points, target, mid + 1u64, hi, not_found),
-                                false -> find_query_point_step(points, target, lo, mid, not_found)
+                                true -> find_query_point_step(points, target, mid + 1u64, hi, not_found, remaining_steps - 1u64),
+                                false -> find_query_point_step(points, target, lo, mid, not_found, remaining_steps - 1u64)
                             }
                     }
                 }
@@ -330,14 +338,12 @@ public machine find_query_point(
     points: @[PointRefutation],
     len: u64,
     target: ProgramPoint
-) -> u64
-    terminates?
-{
+) -> u64 {
     let clamped: u64 = match len <= points.length {
         true -> len,
         false -> points.length
     };
-    find_query_point_step(points, target, 0u64, clamped, clamped)
+    find_query_point_step(points, target, 0u64, clamped, clamped, clamped)
 }
 
 machine find_oracle_step(
@@ -345,7 +351,8 @@ machine find_oracle_step(
     target: ProgramPoint,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= oracles.length
+    terminates by oracles.length - idx
 {
     match idx < oracles.length {
         false -> oracles.length,
@@ -362,7 +369,8 @@ machine clear_bools_step(
     len: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
     match idx < len && idx < buf.length {
         true -> {
@@ -381,7 +389,8 @@ machine mark_citations_step(
     used: @mutable [bool],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= cited_indices.length
+    terminates by cited_indices.length - idx
 {
     match idx < cited_indices.length && idx < cited_hashes.length {
         false -> true,
@@ -409,7 +418,8 @@ machine collect_used_rows_step(
     out: @mutable [u64],
     written: u64
 ) -> u64
-    terminates?
+    requires idx <= assumption_rows.length
+    terminates by assumption_rows.length - idx
 {
     match idx < assumption_rows.length && idx < used.length {
         false -> written,
@@ -433,9 +443,7 @@ public machine verify_and_retain_citations(
     cited_hashes: @[u64],
     used_scratch: @mutable [bool],
     out_rows: @mutable [u64]
-) -> CitationResult
-    terminates?
-{
+) -> CitationResult {
     clear_bools_step(used_scratch, assumption_rows.length, 0u64);
     let ok: bool = mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used_scratch, 0u64);
     match ok {
@@ -452,7 +460,8 @@ machine find_justification_step(
     knowledge_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= justifications.length
+    terminates by justifications.length - idx
 {
     match idx < justifications.length {
         false -> justifications.length,
@@ -476,7 +485,8 @@ machine filter_branch_premises_step(
     out_premises: @mutable [u64],
     out_pos: u64
 ) -> u64
-    terminates?
+    requires step <= rows_len
+    terminates by rows_len - step
 {
     match step < rows_len && rows_off <= rows_pool.length && step < rows_pool.length - rows_off {
         false -> out_pos,
@@ -519,9 +529,7 @@ machine query_refuted_entry(
     point_idx: u64,
     oracles: @[OracleOutcome],
     searches: u64
-) -> QueryStepResult
-    terminates?
-{
+) -> QueryStepResult {
     match point_idx < points.length {
         false -> QueryStepResult { refuted: false, searches: searches },
         true -> {
@@ -571,9 +579,7 @@ machine query_refuted_before(
     point_idx: u64,
     oracles: @[OracleOutcome],
     searches: u64
-) -> QueryStepResult
-    terminates?
-{
+) -> QueryStepResult {
     match point_idx < points.length {
         false -> QueryStepResult { refuted: false, searches: searches },
         true -> {
@@ -635,7 +641,8 @@ machine collect_impossible_arms_step(
     premises_written: u64,
     searches: u64
 ) -> ArmCollectSummary
-    terminates?
+    requires branch_idx <= branches.length
+    terminates by branches.length - branch_idx
 {
     match branch_idx < branches.length {
         false -> ArmCollectSummary {
@@ -782,9 +789,7 @@ public machine collect_impossible_arms(
     justifications: @[KnowledgeJustification],
     out_arms: @mutable [ImpossibleArm],
     out_premises: @mutable [u64]
-) -> ArmCollectSummary
-    terminates?
-{
+) -> ArmCollectSummary {
     match branches.length == 0u64 {
         true -> ArmCollectSummary {
                 arms_len: 0u64,
