@@ -475,6 +475,9 @@ pub(crate) fn route_named_implementation_calls(
     let mut implementation_rows: FlatSymbolMap<Vec<(DiagnosticName, SymbolHandle)>> =
         FlatSymbolMap::with_capacity(program.conformances.len());
     for conformance in &program.conformances {
+        if conformance.rows.is_empty() {
+            continue;
+        }
         implementation_rows.insert_if_absent_with(conformance.symbol, || {
             conformance
                 .rows
@@ -528,7 +531,10 @@ pub(crate) fn bind_named_implementation_values(
     use crate::source_resolved::expression::ExpressionNode;
     use crate::source_symbols::JoinedPath;
 
-    let mut routing = ProvisionalBodyCallRouting::new(program);
+    if program.conformances.is_empty() || work.is_empty() {
+        return Ok(());
+    }
+    let mut routing: Option<ProvisionalBodyCallRouting<'_>> = None;
     let mut selected = Vec::new();
     for &expression in work {
         let table = &program.tables.bodies.expressions;
@@ -622,6 +628,7 @@ pub(crate) fn bind_named_implementation_values(
         namespace_path.reverse();
         let namespace_start = namespace_names.len() - namespace_path.len();
         let binding = routing
+            .get_or_insert_with(|| ProvisionalBodyCallRouting::new(program))
             .named_member_binding(namespace, None, member)
             .map_err(|reason| refuse(&reason))?;
         if !nodes.is_valid(binding.original) {
@@ -864,6 +871,9 @@ fn conformance_routing_plans(
     rows: &[ConformanceRow],
     trait_catalog: &TraitCatalog<'_>,
 ) -> Vec<ConformanceRoutingPlan> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
     let routes: Arc<[RequirementRoute]> = rows
         .iter()
         .filter(|row| row.realization_state.is_valid())
@@ -1100,7 +1110,7 @@ fn normalize_one(
         &mut requirements,
     );
 
-    let mut normalized = Vec::new();
+    let mut normalized = Vec::with_capacity(requirements.len());
     for authored in authored_rows
         .iter()
         .filter(|row| row.source != ConformanceRowSource::TraitDefault)
@@ -1175,14 +1185,43 @@ fn normalize_one(
             .collect::<Vec<_>>();
         let realizations = resolve_realizations(program, authored, None);
         let mut matching = Vec::new();
-        if !candidates.is_empty() && !(candidates.len() == 1 && realizations.len() == 1) {
-            for &candidate in &candidates {
-                let requirement_shape =
-                    result_dispatch_shape(program, candidate.signature.return_type.as_ref());
-                for (machine, state) in
-                    resolve_realizations(program, authored, Some(&requirement_shape))
-                {
-                    matching.push((candidate, machine, state));
+        if !candidates.is_empty()
+            && !realizations.is_empty()
+            && !(candidates.len() == 1 && realizations.len() == 1)
+        {
+            let realizations_complete = realizations.len() == 1
+                || authored.provisional_realization_ordinal.is_some()
+                || authored.realization_machine.is_valid()
+                || authored.authored_realization_source_span.is_none();
+            if realizations_complete {
+                let shaped_realizations: Vec<_> = realizations
+                    .iter()
+                    .map(|&(machine, state)| {
+                        (
+                            machine,
+                            state,
+                            result_dispatch_shape(program, state.return_type.as_ref()),
+                        )
+                    })
+                    .collect();
+                for &candidate in &candidates {
+                    let requirement_shape =
+                        result_dispatch_shape(program, candidate.signature.return_type.as_ref());
+                    for &(machine, state, ref shape) in &shaped_realizations {
+                        if shape == &requirement_shape {
+                            matching.push((candidate, machine, state));
+                        }
+                    }
+                }
+            } else {
+                for &candidate in &candidates {
+                    let requirement_shape =
+                        result_dispatch_shape(program, candidate.signature.return_type.as_ref());
+                    for (machine, state) in
+                        resolve_realizations(program, authored, Some(&requirement_shape))
+                    {
+                        matching.push((candidate, machine, state));
+                    }
                 }
             }
         }
@@ -1378,13 +1417,20 @@ fn result_dispatch_shape(
     program: &SymbolResolvedTrees,
     return_type: Option<&TypeReference>,
 ) -> String {
+    let Some(return_type) = return_type else {
+        return String::new();
+    };
     let mut result_dispatch = Vec::new();
-    if let Some(return_type) = return_type {
-        collect_result_dispatch(program, return_type, &mut result_dispatch, &mut Vec::new());
+    collect_result_dispatch(program, return_type, &mut result_dispatch, &mut Vec::new());
+    match result_dispatch.len() {
+        0 => String::new(),
+        1 => result_dispatch.pop().expect("single dispatch term"),
+        _ => {
+            result_dispatch.sort();
+            result_dispatch.dedup();
+            result_dispatch.join("&")
+        }
     }
-    result_dispatch.sort();
-    result_dispatch.dedup();
-    result_dispatch.join("&")
 }
 
 fn collect_result_dispatch(
@@ -1610,12 +1656,16 @@ fn resolve_realizations<'program>(
                 program.machines.unique_by_symbol(first),
                 program.machines.unique_by_symbol(second),
             ) {
-                return program
-                    .machines
-                    .iter()
-                    .filter(|machine| machine.symbol == a.symbol || machine.symbol == b.symbol)
-                    .filter_map(realize)
-                    .collect();
+                let mut results = Vec::with_capacity(2);
+                if let Some(pair) = realize(a) {
+                    results.push(pair);
+                }
+                if a.symbol != b.symbol
+                    && let Some(pair) = realize(b)
+                {
+                    results.push(pair);
+                }
+                return results;
             }
             program
                 .machines

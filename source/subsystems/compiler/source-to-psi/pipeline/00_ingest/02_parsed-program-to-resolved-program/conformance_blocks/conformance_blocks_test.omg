@@ -1,5 +1,6 @@
 use flat_symbol_map.omg as symbol_map;
 use conformance_routing.omg as routing;
+use conformance_normalization.omg as norm;
 
 public data ConformanceBlocksWorkspace [copy] {
     trait_entries: [|symbol_map|::FlatSymbolEntry; 16];
@@ -391,6 +392,81 @@ public machine test_conformance_plan_binding_and_named_requirement_resolution(
     require_true(|symbol_map|::symbol_handles_equal(unique_lookup.requirement_symbol, req_compare));
     require_true(missing_lookup.outcome == |routing|::NAMED_REQUIREMENT_MISSING);
     require_true(ambiguous_lookup.outcome == |routing|::NAMED_REQUIREMENT_AMBIGUOUS);
+
+    workspace.hidden_name_ids[0u64] = 0u32;
+}
+
+public machine test_conformance_overload_shape_matching_and_completeness(
+    workspace: @mutable ConformanceBlocksWorkspace
+)
+    satisfies ConformanceBlocksTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|norm|::realizations_are_complete_for_shape_filter(true, false, true, 3u64));
+    require_true(|norm|::realizations_are_complete_for_shape_filter(false, true, true, 3u64));
+    require_true(|norm|::realizations_are_complete_for_shape_filter(false, false, false, 3u64));
+    require_true(|norm|::realizations_are_complete_for_shape_filter(false, false, true, 1u64));
+    require_true(!|norm|::realizations_are_complete_for_shape_filter(false, false, true, 2u64));
+
+    let candidates: [|norm|::CandidateSlot; 2] = [
+        |norm|::CandidateSlot {
+            declaring_trait_id: 10u32,
+            requirement_id: 100u32,
+            result_shape_id: 1u32
+        },
+        |norm|::CandidateSlot {
+            declaring_trait_id: 20u32,
+            requirement_id: 101u32,
+            result_shape_id: 2u32
+        }
+    ];
+    let realizations: [|norm|::RealizationCandidate; 2] = [
+        |norm|::RealizationCandidate { machine_id: 500u32, result_shape_id: 2u32 },
+        |norm|::RealizationCandidate { machine_id: 501u32, result_shape_id: 99u32 }
+    ];
+
+    // Shape matching uniquely selects requirement 101 with machine 500.
+    let shaped: |norm|::OverloadMatchSummary = |norm|::select_conformance_row_match(@candidates[..], @realizations[..], true);
+    require_true(shaped.outcome == |norm|::MATCH_OUTCOME_UNIQUE);
+    require_true(shaped.selected_requirement_id == 101u32);
+    require_true(shaped.selected_machine_id == 500u32);
+
+    // Unqualified mismatch across multiple declaring traits reports inherited collision.
+    let no_match_reals: [|norm|::RealizationCandidate; 1] = [|norm|::RealizationCandidate { machine_id: 501u32, result_shape_id: 99u32 }];
+    let collision: |norm|::OverloadMatchSummary = |norm|::select_conformance_row_match(@candidates[..], @no_match_reals[..], true);
+    require_true(collision.outcome == |norm|::MATCH_OUTCOME_INHERITED_COLLISION);
+
+    // Qualified mismatch reports ambiguous overload instead of inherited collision.
+    let qualified: |norm|::OverloadMatchSummary = |norm|::select_conformance_row_match(@candidates[..], @no_match_reals[..], false);
+    require_true(qualified.outcome == |norm|::MATCH_OUTCOME_AMBIGUOUS_OVERLOAD);
+
+    workspace.hidden_name_ids[0u64] = 0u32;
+}
+
+public machine test_conformance_duplicate_missing_and_binding_fast_path(
+    workspace: @mutable ConformanceBlocksWorkspace
+)
+    satisfies ConformanceBlocksTests::run
+    crashes? Trap
+    terminates?
+{
+    let existing: [|norm|::NormalizedRowKey; 2] = [
+        |norm|::NormalizedRowKey { declaring_trait_id: 10u32, requirement_id: 100u32 },
+        |norm|::NormalizedRowKey { declaring_trait_id: 20u32, requirement_id: 200u32 }
+    ];
+
+    require_true(|norm|::classify_row_insertion(@existing[..], 30u32, 300u32, |norm|::ROW_SOURCE_INLINE) == |norm|::ROW_INSERT_OK);
+    require_true(|norm|::classify_row_insertion(@existing[..], 10u32, 100u32, |norm|::ROW_SOURCE_TRAIT_DEFAULT) == |norm|::ROW_INSERT_SKIP_DEFAULT);
+    require_true(|norm|::classify_row_insertion(@existing[..], 10u32, 100u32, |norm|::ROW_SOURCE_INLINE) == |norm|::ROW_INSERT_DUPLICATE_ERROR);
+
+    require_true(|norm|::classify_missing_requirement(@existing[..], 10u32, 100u32, false) == |norm|::MISSING_REQ_PRESENT);
+    require_true(|norm|::classify_missing_requirement(@existing[..], 30u32, 300u32, true) == |norm|::MISSING_REQ_SYNTHESIZE_DEFAULT);
+    require_true(|norm|::classify_missing_requirement(@existing[..], 30u32, 300u32, false) == |norm|::MISSING_REQ_INCOMPLETE_ERROR);
+
+    require_true(!|norm|::should_run_named_implementation_value_binding(0u64, 5u64));
+    require_true(!|norm|::should_run_named_implementation_value_binding(2u64, 0u64));
+    require_true(|norm|::should_run_named_implementation_value_binding(2u64, 5u64));
 
     workspace.hidden_name_ids[0u64] = 0u32;
 }
