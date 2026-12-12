@@ -335,6 +335,67 @@ pub(super) fn report(problem: &Problem, production: Option<&[usize]>) -> String 
 mod tests {
     use super::*;
 
+    #[test]
+    fn prism_dispatch_has_ten_excess_broken_affinities() {
+        let csv = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/allocation_research/positive/prism/witnesses.csv"
+        ));
+        let fields = csv.lines().nth(1).unwrap().split(',').collect::<Vec<_>>();
+        let units = |field: &str| {
+            field
+                .split_terminator('.')
+                .map(|unit| unit.parse::<u16>().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let indices = |field: &str| {
+            field
+                .split('.')
+                .map(|id| id.parse::<usize>().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let edges = |field: &str| {
+            field
+                .split_whitespace()
+                .map(|pair| {
+                    let endpoints = indices(pair);
+                    (endpoints[0], endpoints[1])
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut views = Vec::new();
+        for row in fields[2].split_whitespace() {
+            let parts = row.split(':').collect::<Vec<_>>();
+            let index = parts[0].parse::<usize>().unwrap();
+            views.resize_with(index + 1, || View {
+                read: Vec::new(),
+                write: Vec::new(),
+                saved: Vec::new(),
+            });
+            views[index] = View {
+                read: units(parts[1]),
+                write: units(parts[2]),
+                saved: units(parts[3]),
+            };
+        }
+        let problem = Problem {
+            views,
+            domains: fields[3].split_whitespace().map(indices).collect(),
+            interference: edges(fields[4]),
+            early: edges(fields[5]),
+            copies: edges(fields[6]),
+        };
+        let mut assignment = indices(fields[7]);
+        assert!(problem.valid());
+        assert_eq!(problem.score(&assignment), Some((0, 31)));
+        assert_eq!(solve(&problem).1, Some((0, 21)));
+        // Independently check one explicit optimum for the five non-singletons.
+        for (domain, view) in [(1, 44), (3, 36), (4, 40), (7, 0), (8, 10)] {
+            assignment[domain] = view;
+        }
+        assert_eq!(problem.score(&assignment), Some((0, 21)));
+    }
+
     fn triangle() -> Problem {
         Problem {
             views: (0..3)

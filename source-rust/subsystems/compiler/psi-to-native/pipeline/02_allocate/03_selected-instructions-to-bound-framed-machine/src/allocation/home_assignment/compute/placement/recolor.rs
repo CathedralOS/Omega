@@ -1,6 +1,4 @@
-//! Repair a single unplaced domain after greedy assignment. Waiting until the
-//! end keeps the queue, pruned candidates and partner votes out of the repair.
-
+//! A bounded one-neighbor exchange after greedy assignment.
 use super::super::prepared_conflicts::DomainPair;
 use super::{AllocationDomain, PreparedConflicts, RegisterHomeError, RegisterViewId};
 
@@ -56,16 +54,8 @@ impl<'errors> Unplaced<'errors> {
             .errors
             .as_deref()
             .is_none_or(|errors| errors.len() == 1)
-            && let Some((wanted, blocker, replacement)) =
-                find_recoloring(missing, domains, conflicts, homes)
+            && repair(missing, domains, conflicts, homes)
         {
-            for (index, view) in [(blocker, replacement), (missing, wanted)] {
-                let domain = &domains[index];
-                homes[domain.leader().0 as usize] = Some(view);
-                for member in &domain.extra_members {
-                    homes[member.virtual_register.0 as usize] = Some(view);
-                }
-            }
             if let Some(errors) = self.errors {
                 errors.pop();
             }
@@ -93,57 +83,203 @@ fn candidates<'domain>(
     .chain(domain.candidates.iter().copied())
 }
 
+fn assign(
+    domain: &AllocationDomain<'_>,
+    view: RegisterViewId,
+    homes: &mut [Option<RegisterViewId>],
+) {
+    homes[domain.leader().0 as usize] = Some(view);
+    for member in &domain.extra_members {
+        homes[member.virtual_register.0 as usize] = Some(view);
+    }
+}
+
+// Both pressure repair and coalescing can move one neighbor. Never mutate a
+// partial solution until both directed conflict rows have passed.
+struct Exchange<'data, 'rows> {
+    domains: &'data [AllocationDomain<'rows>],
+    conflicts: &'data PreparedConflicts,
+    homes: &'data mut [Option<RegisterViewId>],
+    remaining: usize,
+}
+
+impl Exchange<'_, '_> {
+    fn collides(
+        &mut self,
+        pair: DomainPair,
+        view: RegisterViewId,
+        other: RegisterViewId,
+    ) -> Option<bool> {
+        self.remaining = self.remaining.checked_sub(1)?;
+        Some(if self.conflicts.uses_bitmasks() {
+            self.conflicts.conflict_mask(pair, other) & (1u128 << view.0) != 0
+        } else {
+            self.conflicts.conflicts_with_pair(pair, view, other)
+        })
+    }
+
+    fn assigned(&self, index: usize) -> Option<RegisterViewId> {
+        self.homes[self.domains[index].leader().0 as usize]
+    }
+
+    fn try_view(
+        &mut self,
+        index: usize,
+        wanted: RegisterViewId,
+        allow: impl Fn(usize, RegisterViewId, RegisterViewId, &[Option<RegisterViewId>]) -> bool,
+    ) -> Option<()> {
+        let mut blocker = None;
+        for (neighbor, pair) in self.conflicts.get_constrained_neighbors_with_pair(index) {
+            if self.collides(pair, wanted, self.assigned(neighbor)?)?
+                && blocker.replace(neighbor).is_some()
+            {
+                return None;
+            }
+        }
+        if let Some(blocker) = blocker {
+            let old = self.assigned(blocker)?;
+            let mut replacement = None;
+            'search: for candidate in candidates(&self.domains[blocker]) {
+                if candidate == old || !allow(blocker, old, candidate, self.homes) {
+                    continue;
+                }
+                for (neighbor, pair) in self.conflicts.get_constrained_neighbors_with_pair(blocker)
+                {
+                    let other = if neighbor == index {
+                        wanted
+                    } else {
+                        self.assigned(neighbor)?
+                    };
+                    if self.collides(pair, candidate, other)? {
+                        continue 'search;
+                    }
+                }
+                replacement = Some(candidate);
+                break;
+            }
+            assign(&self.domains[blocker], replacement?, self.homes);
+        }
+        assign(&self.domains[index], wanted, self.homes);
+        Some(())
+    }
+}
+
 #[cold]
-fn find_recoloring(
+fn repair(
     missing: usize,
     domains: &[AllocationDomain<'_>],
     conflicts: &PreparedConflicts,
-    homes: &[Option<RegisterViewId>],
-) -> Option<(RegisterViewId, usize, RegisterViewId)> {
+    homes: &mut [Option<RegisterViewId>],
+) -> bool {
     #[cfg(feature = "allocation-research")]
     if std::env::var_os("OMEGA_RESEARCH_BASELINE").is_some() {
-        return None;
+        return false;
     }
-    // Bound work even for large cliques and wide physical models. Treat an
-    // exhausted budget or incomplete neighbor as ordinary unresolved pressure.
-    let mut remaining = 4096usize;
-    let mut collides = |pair: DomainPair, view: RegisterViewId, other: RegisterViewId| {
-        remaining = remaining.checked_sub(1)?;
-        Some(if conflicts.uses_bitmasks() {
-            conflicts.conflict_mask(pair, other) & (1u128 << view.0) != 0
-        } else {
-            conflicts.conflicts_with_pair(pair, view, other)
-        })
+    let mut exchange = Exchange {
+        domains,
+        conflicts,
+        homes,
+        remaining: 4096,
     };
-    let assigned = |index: usize| homes[domains[index].leader().0 as usize];
-    'wanted: for wanted in candidates(&domains[missing]) {
-        let mut blocker = None;
-        for (neighbor, pair) in conflicts.get_constrained_neighbors_with_pair(missing) {
-            if collides(pair, wanted, assigned(neighbor)?)? {
-                if blocker.is_some() {
-                    continue 'wanted;
-                }
-                blocker = Some(neighbor);
-            }
-        }
-        let blocker = blocker?;
-        // Check the moved domain against every neighbor, including the new
-        // assignment. Its own row gives the correct direction for early defs.
-        'replacement: for replacement in candidates(&domains[blocker]) {
-            for (neighbor, pair) in conflicts.get_constrained_neighbors_with_pair(blocker) {
-                let other = if neighbor == missing {
-                    wanted
-                } else {
-                    assigned(neighbor)?
-                };
-                if collides(pair, replacement, other)? {
-                    continue 'replacement;
-                }
-            }
-            return Some((wanted, blocker, replacement));
-        }
+    candidates(&domains[missing]).any(|wanted| {
+        exchange
+            .try_view(missing, wanted, |_, _, _, _| true)
+            .is_some()
+    })
+}
+
+/// A single early copy can block a whole fan-out of later copies to the
+/// same view. Revisit small fan-outs once all partners have a home. Debit
+/// every vote the displaced neighbor could lose, even if it gets a new one.
+pub(super) fn coalesce(
+    domains: &[AllocationDomain<'_>],
+    conflicts: &PreparedConflicts,
+    homes: &mut [Option<RegisterViewId>],
+    affinities: &super::PreparedAffinities,
+    preference: &super::PreservationPreference,
+) {
+    if affinities.is_empty() {
+        return;
     }
-    None
+    #[cfg(feature = "allocation-research")]
+    if std::env::var_os("OMEGA_RESEARCH_BASELINE").is_some() {
+        return;
+    }
+    let mut exchange = Exchange {
+        domains,
+        conflicts,
+        homes,
+        remaining: 4096,
+    };
+    for (index, domain) in domains.iter().enumerate() {
+        if exchange.remaining == 0 {
+            break;
+        }
+        let partners = affinities.get_domain_affinities(index);
+        if !(3..=16).contains(&partners.len())
+            || (domain.candidates.len() < 2 && domain.candidates_mask.count_ones() < 2)
+        {
+            continue;
+        }
+        let Some(current) = exchange.assigned(index) else {
+            continue;
+        };
+        let weight = |view: RegisterViewId| {
+            partners
+                .iter()
+                .filter(|partner| {
+                    partner.partner_domain != Some(index)
+                        && exchange
+                            .homes
+                            .get(partner.partner.0 as usize)
+                            .copied()
+                            .flatten()
+                            == Some(view)
+                })
+                .map(|partner| usize::from(partner.weight))
+                .sum::<usize>()
+        };
+        let previous = weight(current);
+        let mut best = previous;
+        let mut wanted = current;
+        for partner in partners {
+            let Some(view) = exchange
+                .homes
+                .get(partner.partner.0 as usize)
+                .copied()
+                .flatten()
+            else {
+                continue;
+            };
+            if view == current || view == wanted || preference.slice_cost(view, &[]) != 0 {
+                continue;
+            }
+            let votes = weight(view);
+            if votes > best && candidates(domain).any(|candidate| candidate == view) {
+                wanted = view;
+                best = votes;
+            }
+        }
+        if best == previous {
+            continue;
+        }
+        // Counting lost votes and all shared edges also covers affinities between the
+        // two moving domains. The strict gain pays for any lost matches.
+        let _ = exchange.try_view(index, wanted, |blocker, old, replacement, assigned| {
+            preference.slice_cost(replacement, &[]) == 0
+                && affinities.get_domain_affinities(blocker).len() <= 16
+                && affinities
+                    .get_domain_affinities(blocker)
+                    .iter()
+                    .filter(|peer| {
+                        peer.partner_domain == Some(index)
+                            || assigned.get(peer.partner.0 as usize).copied().flatten() == Some(old)
+                    })
+                    .map(|partner| usize::from(partner.weight))
+                    .sum::<usize>()
+                    < best - previous
+        });
+    }
 }
 
 #[cfg(test)]

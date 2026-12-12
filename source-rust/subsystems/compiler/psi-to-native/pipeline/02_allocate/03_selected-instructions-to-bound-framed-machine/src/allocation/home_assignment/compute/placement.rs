@@ -186,6 +186,7 @@ pub(crate) fn compute_function_with_avoided_views(
         }
     }
     unplaced.resolve(function, &domains, &conflicts, &mut homes)?;
+    recolor::coalesce(&domains, &conflicts, &mut homes, &affinities, &preference);
     Ok(assemble_homes(legality, &homes))
 }
 
@@ -792,6 +793,7 @@ fn place_packed<K: PackedSelectionKey>(
         }
     }
     unplaced.resolve(function, domains, conflicts, &mut homes)?;
+    recolor::coalesce(domains, conflicts, &mut homes, affinities, preference);
     Ok(assemble_homes(legality, &homes))
 }
 
