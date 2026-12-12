@@ -100,6 +100,42 @@ public machine test_view_backing_prefix()
     assert_true(|ra|::view_backing_length(@path[..]) == 3u64);
 }
 
+public machine test_window_reference_backing()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let absent: |ra|::WindowAccess = |ra|::WindowAccess::Absent;
+    let shared: |ra|::WindowAccess = |ra|::WindowAccess::Shared;
+    let writable: |ra|::WindowAccess = |ra|::WindowAccess::Writable;
+    let direct: |ra|::WindowCarrier = |ra|::WindowCarrier::DirectView { access: absent };
+    let readonly: |ra|::WindowCarrier = |ra|::WindowCarrier::DirectView { access: shared };
+    let array: |ra|::WindowCarrier = |ra|::WindowCarrier::InlineArray;
+    let positions: [bool; 1] = [true];
+    let window: |ra|::ViewAddressStep = |ra|::ViewAddressStep::Window { position: 1u64 };
+    let first: |ra|::ViewAddressStep = |ra|::ViewAddressStep::Path { end: 1u64, position: 0u64 };
+    let presentation: |ra|::PathSegment = |ra|::PathSegment::RepresentationView { presentation: 2u64 };
+    let path: [|ra|::PathSegment; 2] = [fixed_index(0u64), presentation];
+    let steps: [|ra|::ViewAddressStep; 4] = [
+        window,
+        first,
+        window,
+        |ra|::ViewAddressStep::Path { end: 2u64, position: 0u64 }
+    ];
+    let root: |ra|::CapturedAddressLayout = |ra|::captured_address_layout(@path[1u64..], @steps[..2u64], @positions[..]);
+    assert_true(collapsed(|ra|::window_reference_backing(@path[1u64..], root, array, absent, false), 0u64));
+    assert_true(invalid_path(|ra|::window_reference_backing(@path[1u64..], root, direct, absent, false)));
+    assert_true(collapsed(|ra|::window_reference_backing(@path[1u64..], root, direct, shared, false), 0u64));
+    assert_true(invalid_path(|ra|::window_reference_backing(@path[1u64..], root, direct, shared, true)));
+    assert_true(collapsed(|ra|::window_reference_backing(@path[1u64..], root, direct, writable, true), 0u64));
+    assert_true(invalid_path(|ra|::window_reference_backing(@path[1u64..], root, readonly, writable, true)));
+    let nested: |ra|::CapturedAddressLayout = |ra|::captured_address_layout(@path[..], @steps[..], @positions[..]);
+    assert_true(collapsed(|ra|::window_reference_backing(@path[..], nested, array, absent, false), 1u64));
+    assert_true(collapsed(|ra|::window_reference_backing(@path[..], nested, |ra|::WindowCarrier::BoundedBytes, absent, true), 1u64));
+    assert_true(invalid_path(|ra|::window_reference_backing(@path[..], nested, direct, writable, true)));
+    let stale: |ra|::CapturedAddressLayout = |ra|::captured_address_layout(@path[..], @steps[..], @positions[..0u64]);
+    assert_true(invalid_path(|ra|::window_reference_backing(@path[..], stale, array, absent, false)));
+}
+
 public machine test_complete_address_after_a_window()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap

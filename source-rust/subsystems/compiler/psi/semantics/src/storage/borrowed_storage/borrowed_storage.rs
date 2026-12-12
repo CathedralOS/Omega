@@ -706,6 +706,35 @@ pub fn precise_call_write_regions(
     Ok(Some(regions))
 }
 
+// Resolve the last window and its presentation once. Direct views still
+// require the caller's parameter authority before exposing a backing.
+enum WindowCarrier<'types> {
+    FixedArray {
+        byte_recast: bool,
+        element_offsets: Option<(ValueId, ValueId)>,
+    },
+    View(&'types terminal_psi::StructuralTypeShape),
+}
+
+struct WindowPresentation<'address, 'types> {
+    carrier: WindowCarrier<'types>,
+    path: std::borrow::Cow<'address, [StructuralPathSegment]>,
+    depth: usize,
+    presentation: semantic_vocabulary::StructuralTypeId,
+}
+
+impl WindowPresentation<'_, '_> {
+    fn into_backing(self) -> Vec<StructuralPathSegment> {
+        match self.path {
+            std::borrow::Cow::Borrowed(path) => path[..self.depth].to_vec(),
+            std::borrow::Cow::Owned(mut path) => {
+                path.truncate(self.depth);
+                path
+            }
+        }
+    }
+}
+
 /// An inline read through a fixed-array reference to a captured window.
 pub struct CapturedArrayWindow {
     pub(crate) byte_recast: bool,
@@ -808,6 +837,7 @@ struct ValidatedAddress<'address> {
     shape: CapturedAddressShape,
     first_path: &'address [StructuralPathSegment],
     segment_count: usize,
+    last_window_depth: usize,
 }
 
 impl<'address> ValidatedAddress<'address> {
@@ -1090,6 +1120,29 @@ impl Projection {
         root: semantic_vocabulary::StructuralTypeId,
         position_exists: impl FnMut(Position) -> bool,
     ) -> Option<CapturedArrayWindow> {
+        let window = self.window_presentation(types, root, position_exists)?;
+        let WindowCarrier::FixedArray {
+            byte_recast,
+            element_offsets,
+        } = window.carrier
+        else {
+            return None;
+        };
+        Some(CapturedArrayWindow {
+            element_offsets,
+            byte_recast,
+            presentation: window.presentation,
+            path: window.path.into_owned(),
+            depth: window.depth,
+        })
+    }
+
+    fn window_presentation<'types>(
+        &self,
+        types: impl crate::StructuralDeclarations<'types>,
+        root: semantic_vocabulary::StructuralTypeId,
+        position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<WindowPresentation<'_, 'types>> {
         use terminal_psi::{ArrayExtent, StructuralTypeShape};
 
         self.window?;
@@ -1101,8 +1154,15 @@ impl Projection {
         {
             return None;
         }
-        self.validated_address(position_exists).ok()?;
-        let (path, depth) = self.captured_window_carrier_path()?;
+        let address = self.validated_address(position_exists).ok()?;
+        if address.shape != CapturedAddressShape::InteriorWindow {
+            return None;
+        }
+        let depth = address.last_window_depth;
+        let path = address.segments();
+        if path.contains(&StructuralPathSegment::Referent) {
+            return None;
+        }
         let (backing, presented) = path.split_at(depth);
         let (
             StructuralPathSegment::RepresentationView {
@@ -1115,13 +1175,12 @@ impl Projection {
             return None;
         };
         let source = crate::runtime_structural_path_tip(types.clone(), root, backing)?;
-        let mut windows = self
-            .address
-            .as_deref()?
+        let mut windows = address
+            .steps
             .iter()
             .filter(|step| !matches!(step, AddressStep::Path(..)));
         let last_window = windows.next_back();
-        let byte_recast = matches!(last_window, Some(AddressStep::Window { referent: Some(ty), .. }) if ty == structural_type);
+        let byte_recast = matches!(last_window, Some(AddressStep::Window { referent: Some(referent), .. }) if referent == structural_type);
         let typed_window = if byte_recast {
             types
                 .representation_view(*structural_type, *stored_scalar)
@@ -1133,31 +1192,48 @@ impl Projection {
                 && matches!(crate::structural_shape(types.clone(), *structural_type)?, StructuralTypeShape::FixedArray { element, length: ArrayExtent::Literal(length) }
                 if source.shape.fixed_range_element(0, *length) == Some(*element))
         };
-        let element_offsets = match last_window {
-            Some(AddressStep::Window {
-                start,
-                end,
-                referent,
-                repeated: false,
-                ..
-            }) if windows.next().is_none()
-                && (referent.is_none()
-                    || (byte_recast
-                        && crate::fixed_byte_extent(types.clone(), source.id).is_some())) =>
-            {
-                Some((*start, *end))
-            }
-            _ => None,
-        };
-        if !typed_window
-            || !crate::projection_stays_in_inline_storage(types.clone(), root, backing)
-            || !crate::projection_stays_in_inline_storage(types, *structural_type, selection)
+        if !crate::projection_stays_in_inline_storage(types.clone(), root, backing)
+            || !crate::projection_stays_in_inline_storage(
+                types.clone(),
+                *structural_type,
+                selection,
+            )
         {
             return None;
         }
-        Some(CapturedArrayWindow {
-            element_offsets,
-            byte_recast,
+        let carrier = if typed_window {
+            let element_offsets = match last_window {
+                Some(AddressStep::Window {
+                    start,
+                    end,
+                    referent,
+                    repeated: false,
+                    ..
+                }) if windows.next().is_none()
+                    && (referent.is_none()
+                        || (byte_recast
+                            && crate::fixed_byte_extent(types.clone(), source.id).is_some())) =>
+                {
+                    Some((*start, *end))
+                }
+                _ => None,
+            };
+            WindowCarrier::FixedArray {
+                byte_recast,
+                element_offsets,
+            }
+        } else if stored_scalar.is_none()
+            && matches!(
+                source.shape,
+                StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::ElementView { .. }
+            )
+        {
+            WindowCarrier::View(&source.shape)
+        } else {
+            return None;
+        };
+        Some(WindowPresentation {
+            carrier,
             presentation: *structural_type,
             path,
             depth,
@@ -1174,48 +1250,33 @@ impl Projection {
         root: semantic_vocabulary::StructuralTypeId,
         reference: semantic_vocabulary::StructuralTypeId,
         direct_view_access: Option<terminal_psi::StructuralAccess>,
-        mut position_exists: impl FnMut(Position) -> bool,
+        position_exists: impl FnMut(Position) -> bool,
     ) -> Option<(Vec<StructuralPathSegment>, bool)> {
-        if let Some(window) = self.captured_array_window(types.clone(), root, &mut position_exists)
-        {
-            return crate::reference_source_projection_compatible(
-                types,
-                window.presentation,
-                window.selection(),
-                reference,
-            )
-            .then(|| (window.backing().to_vec(), window.byte_recast));
-        }
-        self.window?;
-        self.captured_at?;
-        if self.indirect
-            || self.native_enclosing_storage
-            || self.within_region_enclosing_storage
-            || self.resident_extent_view
-        {
-            return None;
-        }
-        self.validated_address(position_exists).ok()?;
-        let (path, depth) = self.captured_window_carrier_path()?;
-        let (backing, presented) = path.split_at(depth);
-        let (
-            StructuralPathSegment::RepresentationView {
-                structural_type,
-                stored_scalar: None,
-            },
+        let window = self.window_presentation(types.clone(), root, position_exists)?;
+        let selection = &window.path[window.depth + 1..];
+        if !crate::reference_source_projection_compatible(
+            types.clone(),
+            window.presentation,
             selection,
-        ) = presented.split_first()?
-        else {
+            reference,
+        ) {
             return None;
+        }
+        let source = match window.carrier {
+            WindowCarrier::FixedArray { byte_recast, .. } => {
+                return Some((window.into_backing(), byte_recast));
+            }
+            WindowCarrier::View(source) => source,
         };
         let Some(terminal_psi::StructuralTypeShape::Reference {
-            access: ref_access, ..
+            access: reference_access,
+            ..
         }) = crate::structural_shape(types.clone(), reference)
         else {
             return None;
         };
         let needs_writable = matches!(
-            ref_access,
+            reference_access,
             terminal_psi::StructuralAccess::MutableBorrow
                 | terminal_psi::StructuralAccess::WriteOnlyBorrow
         );
@@ -1232,19 +1293,18 @@ impl Projection {
         let Some(terminal_psi::StructuralTypeShape::FixedArray {
             element,
             length: terminal_psi::ArrayExtent::Literal(_),
-        }) = crate::structural_shape(types.clone(), *structural_type)
+        }) = crate::structural_shape(types.clone(), window.presentation)
         else {
             return None;
         };
-        let source = crate::runtime_structural_path_tip(types.clone(), root, backing)?;
-        let compatible = match source.shape {
+        let compatible = match *source {
             terminal_psi::StructuralTypeShape::ByteSequence(carrier) => {
                 let inline_bounded = matches!(
                     carrier,
                     terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
                 );
                 let carrier_allowed =
-                    inline_bounded || (direct_view_access.is_some() && backing.is_empty());
+                    inline_bounded || (direct_view_access.is_some() && window.depth == 0);
                 let access_allowed = !needs_writable
                     || match carrier {
                         terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => true,
@@ -1253,14 +1313,14 @@ impl Projection {
                             access_permits_write(access)
                         }
                     };
-                let is_u8 = matches!(
+                let is_byte = matches!(
                     crate::structural_shape(types.clone(), *element),
                     Some(terminal_psi::StructuralTypeShape::PrimitiveScalar(
-                        semantic_vocabulary::ScalarType::Integer(int)
-                    )) if int.sign() == semantic_vocabulary::IntegerSign::Unsigned
-                        && int.bits() == Some(8)
+                        semantic_vocabulary::ScalarType::Integer(integer)
+                    )) if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        && integer.bits() == Some(8)
                 );
-                carrier_allowed && access_allowed && is_u8
+                carrier_allowed && access_allowed && is_byte
             }
             terminal_psi::StructuralTypeShape::ElementView {
                 element: view_element,
@@ -1268,29 +1328,13 @@ impl Projection {
             } => {
                 let access_allowed = !needs_writable || access_permits_write(view_access);
                 direct_view_access.is_some()
-                    && backing.is_empty()
+                    && window.depth == 0
                     && access_allowed
                     && *element == view_element
             }
             _ => false,
         };
-        if !compatible
-            || !crate::projection_stays_in_inline_storage(types.clone(), root, backing)
-            || !crate::projection_stays_in_inline_storage(
-                types.clone(),
-                *structural_type,
-                selection,
-            )
-            || !crate::reference_source_projection_compatible(
-                types,
-                *structural_type,
-                selection,
-                reference,
-            )
-        {
-            return None;
-        }
-        Some((backing.to_vec(), false))
+        compatible.then(|| (window.into_backing(), false))
     }
 
     fn validated_address(
@@ -1303,6 +1347,7 @@ impl Projection {
             .as_deref()
             .ok_or("captured storage address was forgotten")?;
         let mut shape = Finite;
+        let mut last_window_depth = 0;
         let mut first_path: &[StructuralPathSegment] = &[];
         let mut segment_count = 0usize;
         for step in steps {
@@ -1332,6 +1377,7 @@ impl Projection {
                     return Err("captured storage window formation position is stale");
                 }
                 AddressStep::Window { .. } | AddressStep::ErasedWindow { .. } => {
+                    last_window_depth = segment_count;
                     if shape == Finite {
                         shape = TrailingWindows;
                     }
@@ -1346,6 +1392,7 @@ impl Projection {
             shape,
             first_path,
             segment_count,
+            last_window_depth,
         })
     }
 
