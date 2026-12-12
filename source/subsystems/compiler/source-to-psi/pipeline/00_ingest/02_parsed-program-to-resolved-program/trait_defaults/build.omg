@@ -1,0 +1,8 @@
+use trait_defaults_test.omg as tdtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_trait_defaults" };
+    _ = builder.tests.group::<|tdtest|::TraitDefaultsTests::run>();
+}

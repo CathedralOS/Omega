@@ -119,6 +119,30 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
     syntax: &mut SyntaxTrees,
     selection: &ConstantSelection,
 ) -> Result<(), Vec<Diagnostic>> {
+    let mut has_conformances = false;
+    let mut has_refinement_contracts = false;
+    for item in syntax.root_items() {
+        match item {
+            Item::Conformance(_) => has_conformances = true,
+            Item::Trait(declaration)
+                if declaration.refines.is_some()
+                    && declaration
+                        .refinement_clauses
+                        .iter()
+                        .any(|clause| !clause.signature.contracts.is_empty()) =>
+            {
+                has_refinement_contracts = true;
+            }
+            _ => {}
+        }
+        if has_conformances && has_refinement_contracts {
+            break;
+        }
+    }
+    if !has_conformances && !has_refinement_contracts {
+        return Ok(());
+    }
+
     let traits = syntax
         .root_items()
         .filter_map(|item| {
@@ -163,9 +187,13 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                         ..
                     } => requirements.push(TraitRequirementInput {
                         symbol: requirement_symbol(base_name),
-                        arguments: syntax_type_references(syntax)
-                            .type_reference_handles(*arguments)
-                            .to_vec(),
+                        arguments: if arguments.is_empty() {
+                            Vec::new()
+                        } else {
+                            syntax_type_references(syntax)
+                                .type_reference_handles(*arguments)
+                                .to_vec()
+                        },
                     }),
                     _ => {}
                 }
@@ -192,7 +220,13 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
         })
         .collect::<crate::tables::HandleMap<symbols::Symbol, TraitDefaultsInput>>();
 
-    inherit_refinement_telescopes(syntax, selection, &|symbol| traits.get(&symbol))?;
+    if has_refinement_contracts {
+        inherit_refinement_telescopes(syntax, selection, &|symbol| traits.get(&symbol))?;
+    }
+
+    if !has_conformances {
+        return Ok(());
+    }
 
     let conformances = syntax
         .root_item_handles()
@@ -207,6 +241,10 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
         .collect::<Vec<_>>();
 
     let mut diagnostics = Vec::new();
+    let mut visiting = Vec::new();
+    let mut seen = Vec::new();
+    let mut requirements = Vec::new();
+    let mut existing_defaults: Vec<(String, usize)> = Vec::new();
     for conformance in conformances {
         let Some(trait_symbol) = selection
             .trait_lookup(syntax, &conformance.declaration.trait_name)
@@ -214,25 +252,24 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
         else {
             continue;
         };
-        let trait_name = conformance
-            .declaration
-            .trait_name
-            .as_str(syntax)
-            .to_string();
-        let arguments = syntax_type_references(syntax)
-            .type_reference_handles(conformance.declaration.trait_arguments)
-            .to_vec();
         let Some(conformed_trait) = traits.get(&trait_symbol) else {
             continue;
         };
-        let conformance_name = conformance
-            .declaration
-            .alias
-            .as_ref()
-            .expect("parsed named implementations carry their name")
-            .as_str(syntax)
-            .to_string();
+        let arguments = if conformance.declaration.trait_arguments.is_empty() {
+            Vec::new()
+        } else {
+            syntax_type_references(syntax)
+                .type_reference_handles(conformance.declaration.trait_arguments)
+                .to_vec()
+        };
         if arguments.len() != conformed_trait.parameter_names.len() {
+            let trait_name = conformance.declaration.trait_name.as_str(syntax);
+            let conformance_name = conformance
+                .declaration
+                .alias
+                .as_ref()
+                .expect("parsed named implementations carry their name")
+                .as_str(syntax);
             diagnostics.push(
                 Diagnostic::error(format!(
                     "conformance `{conformance_name} satisfies {trait_name}` expects {} generic argument(s), got {}",
@@ -248,100 +285,127 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
         let substitution =
             build_substitution(&conformed_trait.parameter_names, arguments.iter().copied());
 
-        let mut closed_members = syntax_items(syntax)
-            .conformance_members(conformance.declaration.members)
-            .to_vec();
-        let mut requirements = Vec::new();
+        visiting.clear();
+        seen.clear();
+        requirements.clear();
         collect_requirement_instances(
             syntax,
             trait_symbol,
             &substitution,
             &traits,
-            &mut Vec::new(),
-            &mut Vec::new(),
+            &mut visiting,
+            &mut seen,
             &mut requirements,
         );
-        let mut existing_defaults: Vec<(String, usize)> = Vec::new();
-        for member in &closed_members {
-            if let ConformanceMember::TraitDefault {
-                declaring_trait,
-                requirement_ordinal,
-                ..
-            } = member
-            {
-                let key = (
-                    declaring_trait.as_str(syntax).to_string(),
-                    *requirement_ordinal,
-                );
-                if let Err(index) = existing_defaults.binary_search(&key) {
-                    existing_defaults.insert(index, key);
-                }
-            }
-        }
-
-        let mut added = false;
-        for requirement in &requirements {
-            let declaring_path = traits
-                .get(&requirement.declaring_trait)
-                .map(|definition| definition.path.clone())
-                .unwrap_or_else(|| selection.declaration_path(requirement.declaring_trait));
-            let key = (declaring_path.clone(), requirement.requirement_ordinal);
-            if existing_defaults.binary_search(&key).is_ok()
-                || requirement.signature.default_body.is_none()
-            {
-                continue;
-            }
-            let signature = instantiate_default_signature(
-                syntax,
-                &requirement.signature,
-                &requirement.substitution,
-                conformance.handle,
-                &[],
-            );
-            let exact_requirement_owner = traits
-                .get(&requirement.declaring_trait)
-                .filter(|definition| {
-                    definition.lifetime_parameters.is_empty()
-                        && definition.parameter_names.is_empty()
-                })
-                .map(|definition| definition.path.as_str());
-            let machine = machine_from_signature(
-                syntax,
-                implementation_member_name(&conformance.declaration, signature.name.as_str(syntax)),
-                &signature,
-                exact_requirement_owner,
-                Identifier::generated(declaring_path.as_str()),
-            );
-            closed_members.push(ConformanceMember::TraitDefault {
-                declaring_trait: Identifier::generated(declaring_path),
-                requirement_ordinal: requirement.requirement_ordinal,
-                machine,
-            });
-            if let Err(index) = existing_defaults.binary_search(&key) {
-                existing_defaults.insert(index, key);
-            }
-            added = true;
-        }
+        let has_default_candidates = requirements
+            .iter()
+            .any(|requirement| requirement.signature.default_body.is_some());
         let sealed = selection.header_symbols().sealed_intrinsic(trait_symbol);
-        if matches!(
+        let has_sealed_equality = matches!(
             sealed,
             Some(
                 language_core::sealed_intrinsics::SealedIntrinsic::EqualityProtocol
                     | language_core::sealed_intrinsics::SealedIntrinsic::EqualityEvidence
             )
-        ) && let Some(equality) = requirements.iter().find(|requirement| {
-            selection
-                .header_symbols()
-                .sealed_intrinsic(requirement.declaring_trait)
-                == Some(language_core::sealed_intrinsics::SealedIntrinsic::EqualityProtocol)
-        }) && let Some(member) = synthesized_equality_member(
-            syntax,
-            &conformance.declaration,
-            equality,
-            &closed_members,
-            conformance.handle,
-            sealed == Some(language_core::sealed_intrinsics::SealedIntrinsic::EqualityEvidence),
-        ) {
+        );
+        if !has_default_candidates && !has_sealed_equality {
+            continue;
+        }
+
+        let mut closed_members = syntax_items(syntax)
+            .conformance_members(conformance.declaration.members)
+            .to_vec();
+        let mut added = false;
+        if has_default_candidates {
+            existing_defaults.clear();
+            for member in &closed_members {
+                if let ConformanceMember::TraitDefault {
+                    declaring_trait,
+                    requirement_ordinal,
+                    ..
+                } = member
+                {
+                    let key = (
+                        declaring_trait.as_str(syntax).to_string(),
+                        *requirement_ordinal,
+                    );
+                    if let Err(index) = existing_defaults.binary_search(&key) {
+                        existing_defaults.insert(index, key);
+                    }
+                }
+            }
+            for requirement in &requirements {
+                if requirement.signature.default_body.is_none() {
+                    continue;
+                }
+                let declaring_path = traits
+                    .get(&requirement.declaring_trait)
+                    .map(|definition| std::borrow::Cow::Borrowed(definition.path.as_str()))
+                    .unwrap_or_else(|| {
+                        std::borrow::Cow::Owned(
+                            selection.declaration_path(requirement.declaring_trait),
+                        )
+                    });
+                let found = existing_defaults.binary_search_by(|(path, ordinal)| {
+                    path.as_str()
+                        .cmp(declaring_path.as_ref())
+                        .then_with(|| ordinal.cmp(&requirement.requirement_ordinal))
+                });
+                if found.is_ok() {
+                    continue;
+                }
+                let signature = instantiate_default_signature(
+                    syntax,
+                    &requirement.signature,
+                    &requirement.substitution,
+                    conformance.handle,
+                    &[],
+                );
+                let exact_requirement_owner = traits
+                    .get(&requirement.declaring_trait)
+                    .filter(|definition| {
+                        definition.lifetime_parameters.is_empty()
+                            && definition.parameter_names.is_empty()
+                    })
+                    .map(|definition| definition.path.as_str());
+                let machine = machine_from_signature(
+                    syntax,
+                    implementation_member_name(
+                        &conformance.declaration,
+                        signature.name.as_str(syntax),
+                    ),
+                    &signature,
+                    exact_requirement_owner,
+                    Identifier::generated(declaring_path.as_ref()),
+                );
+                let owned_path = declaring_path.into_owned();
+                closed_members.push(ConformanceMember::TraitDefault {
+                    declaring_trait: Identifier::generated(owned_path.as_str()),
+                    requirement_ordinal: requirement.requirement_ordinal,
+                    machine,
+                });
+                if let Err(index) = found {
+                    existing_defaults.insert(index, (owned_path, requirement.requirement_ordinal));
+                }
+                added = true;
+            }
+        }
+        if has_sealed_equality
+            && let Some(equality) = requirements.iter().find(|requirement| {
+                selection
+                    .header_symbols()
+                    .sealed_intrinsic(requirement.declaring_trait)
+                    == Some(language_core::sealed_intrinsics::SealedIntrinsic::EqualityProtocol)
+            })
+            && let Some(member) = synthesized_equality_member(
+                syntax,
+                &conformance.declaration,
+                equality,
+                &closed_members,
+                conformance.handle,
+                sealed == Some(language_core::sealed_intrinsics::SealedIntrinsic::EqualityEvidence),
+            )
+        {
             closed_members.push(member);
             added = true;
             if sealed == Some(language_core::sealed_intrinsics::SealedIntrinsic::EqualityEvidence) {
@@ -349,10 +413,10 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                     .iter()
                     .filter(|law| law.declaring_trait == trait_symbol)
                 {
-                    let law_name = law.signature.name.as_str(syntax).to_string();
+                    let law_name = law.signature.name.as_str(syntax);
                     if closed_members
                         .iter()
-                        .any(|member| authors(syntax, member, &law_name))
+                        .any(|member| authors(syntax, member, law_name))
                     {
                         continue;
                     }
@@ -479,14 +543,12 @@ fn inherit_refinement_telescopes<'catalog>(
                     ),
                 ]);
             };
-            let matching = base
+            let requirement_str = requirement.as_str(syntax);
+            let mut matched = base
                 .signatures
                 .iter()
-                .filter(|candidate| {
-                    candidate.signature.name.as_str(syntax) == requirement.as_str(syntax)
-                })
-                .collect::<Vec<_>>();
-            let [selected] = matching.as_slice() else {
+                .filter(|candidate| candidate.signature.name.as_str(syntax) == requirement_str);
+            let Some(selected) = matched.next().filter(|_| matched.next().is_none()) else {
                 return Err(vec![
                     Diagnostic::error(
                         "a refinement postcondition must select exactly one base requirement",
@@ -800,6 +862,9 @@ fn supplied_arguments(
     substitution: &TraitSubstitution,
     supplying_declaration: ItemHandle,
 ) -> Vec<syntax_trees::SuppliedSyntaxArgument> {
+    if substitution.is_empty() {
+        return Vec::new();
+    }
     let mut arguments = Vec::with_capacity(substitution.len());
     for (binder, actual) in substitution {
         let ty = syntax.copy_type_reference_handle(snapshot, *actual);
@@ -865,23 +930,39 @@ fn machine_from_signature(
         });
         HandleSpan::from_parts(clause, 1)
     });
-    let ordinary_parameters = syntax
-        .items
-        .type_parameters(signature.type_parameters)
-        .iter()
-        .filter(|parameter| {
-            !matches!(
-                parameter.kind,
-                syntax_trees::item::TypeParameterKind::Implementation
-            )
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut type_parameters = HandleSpan::empty();
-    for parameter in ordinary_parameters {
-        let handle = syntax.items.append_type_parameter(parameter);
-        type_parameters.push_contiguous(handle);
-    }
+    let has_implementation_param = !signature.type_parameters.is_empty()
+        && syntax
+            .items
+            .type_parameters(signature.type_parameters)
+            .iter()
+            .any(|parameter| {
+                matches!(
+                    parameter.kind,
+                    syntax_trees::item::TypeParameterKind::Implementation
+                )
+            });
+    let type_parameters = if has_implementation_param {
+        let ordinary_parameters = syntax
+            .items
+            .type_parameters(signature.type_parameters)
+            .iter()
+            .filter(|parameter| {
+                !matches!(
+                    parameter.kind,
+                    syntax_trees::item::TypeParameterKind::Implementation
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut filtered = HandleSpan::empty();
+        for parameter in ordinary_parameters {
+            let handle = syntax.items.append_type_parameter(parameter);
+            filtered.push_contiguous(handle);
+        }
+        filtered
+    } else {
+        signature.type_parameters
+    };
     Machine {
         name: machine_name,
         default_body_trait,
