@@ -90,18 +90,18 @@ machine eq_term_equal(
 machine arena_find_loop(
     a: @EqArena,
     t: EqTerm,
-    idx: u32,
-    fuel: u32
+    idx: u32
 ) -> u32
+    requires idx <= 128u32
     reaches none
-    terminates by fuel
+    terminates by 128u32 - idx
 {
-    match fuel == 0u32 || idx >= a.count || idx >= 128u32 {
+    match idx >= a.count || idx >= 128u32 {
         true -> INVALID_U32,
         _ ->
             match eq_term_equal(a.terms[idx as u64], t) {
                 true -> idx,
-                _ -> arena_find_loop(a, t, idx +% 1u32, fuel - 1u32)
+                _ -> arena_find_loop(a, t, idx + 1u32)
             }
     }
 }
@@ -112,8 +112,7 @@ public machine eq_intern(
 ) -> u32
     reaches none
 {
-    let cnt: u32 = a.count;
-    let found: u32 = arena_find_loop(a, t, 0u32, cnt);
+    let found: u32 = arena_find_loop(a, t, 0u32);
     match found != INVALID_U32 {
         true -> found,
         _ ->
@@ -439,18 +438,18 @@ data IdentityGraph {
 machine graph_find_vert_loop(
     g: @IdentityGraph,
     term: u32,
-    idx: u32,
-    fuel: u32
+    idx: u32
 ) -> u32
+    requires idx <= 32u32
     reaches none
-    terminates by fuel
+    terminates by 32u32 - idx
 {
-    match fuel == 0u32 || idx >= g.vert_count || idx >= 32u32 {
+    match idx >= g.vert_count || idx >= 32u32 {
         true -> INVALID_U32,
         _ ->
             match g.verts[idx as u64] == term {
                 true -> idx,
-                _ -> graph_find_vert_loop(g, term, idx +% 1u32, fuel - 1u32)
+                _ -> graph_find_vert_loop(g, term, idx + 1u32)
             }
     }
 }
@@ -461,8 +460,7 @@ machine graph_intern_vert(
 ) -> u32
     reaches none
 {
-    let cnt: u32 = g.vert_count;
-    let found: u32 = graph_find_vert_loop(g, term, 0u32, cnt);
+    let found: u32 = graph_find_vert_loop(g, term, 0u32);
     match found != INVALID_U32 {
         true -> found,
         _ ->
@@ -507,13 +505,13 @@ machine graph_build_loop(
     carrier: u32,
     id_types: @[u32],
     id_evs: @[u32],
-    idx: u64,
-    fuel: u64
+    idx: u64
 )
+    requires idx <= id_types.length
     reaches none
-    terminates by fuel
+    terminates by id_types.length - idx
 {
-    match fuel == 0u64 || idx >= id_types.length || idx >= id_evs.length {
+    match idx >= id_types.length || idx >= id_evs.length {
         true -> {
         },
         _ -> {
@@ -535,7 +533,7 @@ machine graph_build_loop(
                 _ -> {
                 }
             };
-            graph_build_loop(a, g, carrier, id_types, id_evs, idx +% 1u64, fuel - 1u64)
+            graph_build_loop(a, g, carrier, id_types, id_evs, idx + 1u64)
         }
     }
 }
@@ -548,13 +546,12 @@ machine bfs_relax_loop(
     pred_next: @mutable [u32; 32],
     pred_eq: @mutable [Equation; 32],
     queue: @mutable [u32; 32],
-    q_len: @mutable [u32; 1],
-    fuel: u32
+    q_len: @mutable [u32; 1]
 )
     reaches none
-    terminates by fuel
+    terminates by cur_edge
 {
-    match fuel == 0u32 || cur_edge == INVALID_U32 || cur_edge >= 64u32 {
+    match cur_edge == INVALID_U32 || cur_edge >= 64u32 {
         true -> {
         },
         _ -> {
@@ -571,7 +568,11 @@ machine bfs_relax_loop(
                 _ -> {
                 }
             };
-            bfs_relax_loop(g, at, end_v, next_e, pred_next, pred_eq, queue, q_len, fuel - 1u32)
+            match next_e < cur_edge {
+                true -> bfs_relax_loop(g, at, end_v, next_e, pred_next, pred_eq, queue, q_len),
+                _ -> {
+                }
+            }
         }
     }
 }
@@ -584,13 +585,13 @@ machine bfs_paths_loop(
     pred_next: @mutable [u32; 32],
     pred_eq: @mutable [Equation; 32],
     queue: @mutable [u32; 32],
-    q_len: @mutable [u32; 1],
-    fuel: u32
+    q_len: @mutable [u32; 1]
 )
+    requires cursor <= 32u32
     reaches none
-    terminates by fuel
+    terminates by 32u32 - cursor
 {
-    match fuel == 0u32 || cursor >= q_len[0u64] || cursor >= 32u32 {
+    match cursor >= q_len[0u64] || cursor >= 32u32 {
         true -> {
         },
         _ -> {
@@ -600,8 +601,8 @@ machine bfs_paths_loop(
                 },
                 _ -> {
                     let head: u32 = g.adj_head[at as u64];
-                    bfs_relax_loop(g, at, end_v, head, pred_next, pred_eq, queue, q_len, 64u32);
-                    bfs_paths_loop(g, end_v, stop_v, cursor +% 1u32, pred_next, pred_eq, queue, q_len, fuel - 1u32)
+                    bfs_relax_loop(g, at, end_v, head, pred_next, pred_eq, queue, q_len);
+                    bfs_paths_loop(g, end_v, stop_v, cursor + 1u32, pred_next, pred_eq, queue, q_len)
                 }
             }
         }
@@ -611,18 +612,18 @@ machine bfs_paths_loop(
 machine init_u32_32_loop(
     arr: @mutable [u32; 32],
     val: u32,
-    idx: u32,
-    fuel: u32
+    idx: u32
 )
+    requires idx <= 32u32
     reaches none
-    terminates by fuel
+    terminates by 32u32 - idx
 {
-    match fuel == 0u32 || idx >= 32u32 {
+    match idx >= 32u32 {
         true -> {
         },
         _ -> {
             arr[idx as u64] = val;
-            init_u32_32_loop(arr, val, idx +% 1u32, fuel - 1u32)
+            init_u32_32_loop(arr, val, idx + 1u32)
         }
     }
 }
@@ -635,16 +636,16 @@ machine extract_path_loop(
     pred_next: @[u32; 32],
     pred_eq: @[Equation; 32],
     path: @mutable [Equation; 32],
-    path_len: u32,
-    fuel: u32
+    path_len: u32
 ) -> u32
+    requires path_len <= 32u32
     reaches none
-    terminates by fuel
+    terminates by 32u32 - path_len
 {
     match at == end_v {
         true -> path_len,
         _ ->
-            match fuel == 0u32 || at >= 32u32 || path_len >= 32u32 {
+            match at >= 32u32 || path_len >= 32u32 {
                 true -> INVALID_U32,
                 _ -> {
                     let nxt: u32 = pred_next[at as u64];
@@ -656,7 +657,7 @@ machine extract_path_loop(
                                 true -> INVALID_U32,
                                 _ -> {
                                     path[path_len as u64] = oriented;
-                                    extract_path_loop(a, g, nxt, end_v, pred_next, pred_eq, path, path_len + 1u32, fuel - 1u32)
+                                    extract_path_loop(a, g, nxt, end_v, pred_next, pred_eq, path, path_len + 1u32)
                                 }
                             }
                         }
@@ -672,16 +673,16 @@ machine join_pair_pass_loop(
     buf: @mutable [Equation; 32],
     len: u32,
     read_i: u32,
-    write_i: u32,
-    fuel: u32
+    write_i: u32
 ) -> u32
+    requires read_i <= 32u32
     reaches none
-    terminates by fuel
+    terminates by 32u32 - read_i
 {
-    match fuel == 0u32 || read_i >= len || read_i >= 32u32 || write_i >= 32u32 {
+    match read_i >= len || read_i >= 32u32 || write_i >= 32u32 {
         true -> write_i,
         _ -> {
-            let next_i: u32 = read_i +% 1u32;
+            let next_i: u32 = read_i + 1u32;
             match next_i < len && next_i < 32u32 {
                 true -> {
                     let l: Equation = buf[read_i as u64];
@@ -693,11 +694,11 @@ machine join_pair_pass_loop(
                         evidence: mk_trans(a, l.to, l.evidence, r.evidence)
                     };
                     buf[write_i as u64] = joined;
-                    join_pair_pass_loop(a, buf, len, read_i +% 2u32, write_i +% 1u32, fuel - 1u32)
+                    join_pair_pass_loop(a, buf, len, read_i + 2u32, write_i + 1u32)
                 },
                 _ -> {
                     buf[write_i as u64] = buf[read_i as u64];
-                    write_i +% 1u32
+                    write_i + 1u32
                 }
             }
         }
@@ -707,20 +708,22 @@ machine join_pair_pass_loop(
 machine join_balanced_loop(
     a: @mutable EqArena,
     buf: @mutable [Equation; 32],
-    len: u32,
-    fuel: u32
+    len: u32
 ) -> u32
     reaches none
-    terminates by fuel
+    terminates by len
 {
     match len == 0u32 {
         true -> INVALID_U32,
         _ ->
-            match len == 1u32 || fuel == 0u32 {
+            match len == 1u32 {
                 true -> buf[0u64].evidence,
                 _ -> {
-                    let next_len: u32 = join_pair_pass_loop(a, buf, len, 0u32, 0u32, 32u32);
-                    join_balanced_loop(a, buf, next_len, fuel - 1u32)
+                    let next_len: u32 = join_pair_pass_loop(a, buf, len, 0u32, 0u32);
+                    match next_len < len {
+                        true -> join_balanced_loop(a, buf, next_len),
+                        _ -> buf[0u64].evidence
+                    }
                 }
             }
     }
@@ -744,9 +747,9 @@ public machine identity_chain_evidence(
                     mutable g: IdentityGraph;
                     g.vert_count = 0u32;
                     g.edge_count = 0u32;
-                    graph_build_loop(a, @mutable g, gt.a, id_types, id_evs, 0u64, id_types.length);
-                    let start_v: u32 = graph_find_vert_loop(@g, gt.b, 0u32, g.vert_count);
-                    let end_v: u32 = graph_find_vert_loop(@g, gt.c, 0u32, g.vert_count);
+                    graph_build_loop(a, @mutable g, gt.a, id_types, id_evs, 0u64);
+                    let start_v: u32 = graph_find_vert_loop(@g, gt.b, 0u32);
+                    let end_v: u32 = graph_find_vert_loop(@g, gt.c, 0u32);
                     match start_v == INVALID_U32 || end_v == INVALID_U32 {
                         true -> INVALID_U32,
                         _ -> {
@@ -754,15 +757,15 @@ public machine identity_chain_evidence(
                             mutable pred_eq: [Equation; 32];
                             mutable queue: [u32; 32];
                             mutable q_len: [u32; 1];
-                            init_u32_32_loop(@mutable pred_next, INVALID_U32, 0u32, 32u32);
+                            init_u32_32_loop(@mutable pred_next, INVALID_U32, 0u32);
                             queue[0u64] = end_v;
                             q_len[0u64] = 1u32;
-                            bfs_paths_loop(@g, end_v, start_v, 0u32, @mutable pred_next, @mutable pred_eq, @mutable queue, @mutable q_len, 32u32);
+                            bfs_paths_loop(@g, end_v, start_v, 0u32, @mutable pred_next, @mutable pred_eq, @mutable queue, @mutable q_len);
                             mutable path: [Equation; 32];
-                            let plen: u32 = extract_path_loop(a, @g, start_v, end_v, @pred_next, @pred_eq, @mutable path, 0u32, 32u32);
+                            let plen: u32 = extract_path_loop(a, @g, start_v, end_v, @pred_next, @pred_eq, @mutable path, 0u32);
                             match plen == INVALID_U32 {
                                 true -> INVALID_U32,
-                                _ -> join_balanced_loop(a, @mutable path, plen, 8u32)
+                                _ -> join_balanced_loop(a, @mutable path, plen)
                             }
                         }
                     }
@@ -1077,143 +1080,305 @@ machine closed_relation_refutation_core(
     }
 }
 
-// Explicit-stack iterative `closed_inhabitant`
+// Explicit-stack iterative `closed_inhabitant` with per-term DAG visit table
 // Pending frame kinds: 0=First(cod), 1=Second(fst_ev), 2=Zero(one_br), 3=One, 4=Body(dom)
 data InhFrame [copy] {
     kind: u8;
+    orig: u32;
     arg: u32;
 }
 
 machine closed_inhabitant_loop(
     a: @mutable EqArena,
     cur: u32,
-    descending: bool,
+    phase: u32,
     res: u32,
     stack: @mutable [InhFrame; 32],
     sp: u32,
-    fuel: u32
+    rem_second: u32,
+    term_state: @mutable [u8; 128],
+    term_val: @mutable [u32; 128],
+    rem_unvisited: u32
 ) -> u32
+    requires phase <= 1u32 && sp <= 32u32 && rem_second <= 32u32 && rem_unvisited <= 128u32
     reaches none
-    terminates by fuel
+    terminates by 10u32 * rem_unvisited + 3u32 * rem_second + 2u32 * sp + phase
 {
-    match fuel == 0u32 {
-        true -> INVALID_U32,
-        _ ->
-            match descending {
-                true -> {
-                    let atomic: u32 = closed_atomic_inhabitant(a, cur);
-                    match atomic != INVALID_U32 {
-                        true -> closed_inhabitant_loop(a, 0u32, false, atomic, stack, sp, fuel - 1u32),
-                        _ -> {
-                            let t: EqTerm = get_term(a, cur);
-                            match t.kind {
-                                11u8 ->
-                                    match sp < 32u32 {
+    match phase == 1u32 {
+        true ->
+            match cur >= 128u32 {
+                true -> closed_inhabitant_loop(a, 0u32, 0u32, INVALID_U32, stack, sp, rem_second, term_state, term_val, rem_unvisited),
+                _ -> {
+                    let st: u8 = term_state[cur as u64];
+                    match st == 2u8 {
+                        true -> closed_inhabitant_loop(a, 0u32, 0u32, term_val[cur as u64], stack, sp, rem_second, term_state, term_val, rem_unvisited),
+                        _ ->
+                            match st == 1u8 || rem_unvisited == 0u32 {
+                                true -> closed_inhabitant_loop(a, 0u32, 0u32, INVALID_U32, stack, sp, rem_second, term_state, term_val, rem_unvisited),
+                                _ -> {
+                                    term_state[cur as u64] = 1u8;
+                                    let next_rem: u32 = rem_unvisited - 1u32;
+                                    let atomic: u32 = closed_atomic_inhabitant(a, cur);
+                                    match atomic != INVALID_U32 {
                                         true -> {
-                                            stack[sp as u64] = InhFrame { kind: 0u8, arg: t.b };
-                                            closed_inhabitant_loop(a, t.a, true, INVALID_U32, stack, sp + 1u32, fuel - 1u32)
-                                        },
-                                        _ -> INVALID_U32
-                                    },
-                                12u8 ->
-                                    match sp < 32u32 {
-                                        true -> {
-                                            stack[sp as u64] = InhFrame { kind: 2u8, arg: t.b };
-                                            closed_inhabitant_loop(a, t.a, true, INVALID_U32, stack, sp + 1u32, fuel - 1u32)
-                                        },
-                                        _ -> INVALID_U32
-                                    },
-                                13u8 -> {
-                                    let bound: u32 = mk_var(a, 0u32);
-                                    match t.a == t.b {
-                                        true -> {
-                                            let lam: u32 = mk_lam(a, t.a, bound);
-                                            closed_inhabitant_loop(a, 0u32, false, lam, stack, sp, fuel - 1u32)
+                                            term_state[cur as u64] = 2u8;
+                                            term_val[cur as u64] = atomic;
+                                            closed_inhabitant_loop(a, 0u32, 0u32, atomic, stack, sp, rem_second, term_state, term_val, next_rem)
                                         },
                                         _ -> {
-                                            let refut: u32 = closed_relation_refutation_core(a, t.a, bound, t.b);
-                                            match refut != INVALID_U32 {
-                                                true -> {
-                                                    let lam: u32 = mk_lam(a, t.a, refut);
-                                                    closed_inhabitant_loop(a, 0u32, false, lam, stack, sp, fuel - 1u32)
-                                                },
-                                                _ ->
-                                                    match sp < 32u32 {
+                                            let t: EqTerm = get_term(a, cur);
+                                            match t.kind {
+                                                11u8 ->
+                                                    match sp < 32u32 && rem_second < 32u32 {
                                                         true -> {
-                                                            stack[sp as u64] = InhFrame { kind: 4u8, arg: t.a };
-                                                            closed_inhabitant_loop(a, t.b, true, INVALID_U32, stack, sp + 1u32, fuel - 1u32)
+                                                            stack[sp as u64] = InhFrame { kind: 0u8, orig: cur, arg: t.b };
+                                                            closed_inhabitant_loop(
+                                                                a,
+                                                                t.a,
+                                                                1u32,
+                                                                INVALID_U32,
+                                                                stack,
+                                                                sp + 1u32,
+                                                                rem_second + 1u32,
+                                                                term_state,
+                                                                term_val,
+                                                                next_rem
+                                                            )
                                                         },
                                                         _ -> INVALID_U32
+                                                    },
+                                                12u8 ->
+                                                    match sp < 32u32 && rem_second < 32u32 {
+                                                        true -> {
+                                                            stack[sp as u64] = InhFrame { kind: 2u8, orig: cur, arg: t.b };
+                                                            closed_inhabitant_loop(
+                                                                a,
+                                                                t.a,
+                                                                1u32,
+                                                                INVALID_U32,
+                                                                stack,
+                                                                sp + 1u32,
+                                                                rem_second + 1u32,
+                                                                term_state,
+                                                                term_val,
+                                                                next_rem
+                                                            )
+                                                        },
+                                                        _ -> INVALID_U32
+                                                    },
+                                                13u8 -> {
+                                                    let bound: u32 = mk_var(a, 0u32);
+                                                    match t.a == t.b {
+                                                        true -> {
+                                                            let lam: u32 = mk_lam(a, t.a, bound);
+                                                            term_state[cur as u64] = 2u8;
+                                                            term_val[cur as u64] = lam;
+                                                            closed_inhabitant_loop(a, 0u32, 0u32, lam, stack, sp, rem_second, term_state, term_val, next_rem)
+                                                        },
+                                                        _ -> {
+                                                            let refut: u32 = closed_relation_refutation_core(a, t.a, bound, t.b);
+                                                            match refut != INVALID_U32 {
+                                                                true -> {
+                                                                    let lam: u32 = mk_lam(a, t.a, refut);
+                                                                    term_state[cur as u64] = 2u8;
+                                                                    term_val[cur as u64] = lam;
+                                                                    closed_inhabitant_loop(
+                                                                        a,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        lam,
+                                                                        stack,
+                                                                        sp,
+                                                                        rem_second,
+                                                                        term_state,
+                                                                        term_val,
+                                                                        next_rem
+                                                                    )
+                                                                },
+                                                                _ ->
+                                                                    match sp < 32u32 {
+                                                                        true -> {
+                                                                            stack[sp as u64] = InhFrame { kind: 4u8, orig: cur, arg: t.a };
+                                                                            closed_inhabitant_loop(
+                                                                                a,
+                                                                                t.b,
+                                                                                1u32,
+                                                                                INVALID_U32,
+                                                                                stack,
+                                                                                sp + 1u32,
+                                                                                rem_second,
+                                                                                term_state,
+                                                                                term_val,
+                                                                                next_rem
+                                                                            )
+                                                                        },
+                                                                        _ -> INVALID_U32
+                                                                    }
+                                                            }
+                                                        }
                                                     }
+                                                },
+                                                _ -> {
+                                                    term_state[cur as u64] = 2u8;
+                                                    term_val[cur as u64] = INVALID_U32;
+                                                    closed_inhabitant_loop(a, 0u32, 0u32, INVALID_U32, stack, sp, rem_second, term_state, term_val, next_rem)
+                                                }
                                             }
                                         }
                                     }
-                                },
-                                _ -> closed_inhabitant_loop(a, 0u32, false, INVALID_U32, stack, sp, fuel - 1u32)
-                            }
-                        }
-                    }
-                },
-                _ ->
-                    match sp == 0u32 {
-                        true -> res,
-                        _ -> {
-                            let top_idx: u32 = sp - 1u32;
-                            match top_idx < 32u32 {
-                                false -> INVALID_U32,
-                                _ -> {
-                                    let frame: InhFrame = stack[top_idx as u64];
-                                    match frame.kind {
-                                        0u8 ->
-                                            match res != INVALID_U32 {
-                                                true -> {
-                                                    stack[top_idx as u64] = InhFrame { kind: 1u8, arg: res };
-                                                    closed_inhabitant_loop(a, frame.arg, true, INVALID_U32, stack, sp, fuel - 1u32)
-                                                },
-                                                _ -> closed_inhabitant_loop(a, 0u32, false, INVALID_U32, stack, top_idx, fuel - 1u32)
-                                            },
-                                        1u8 -> {
-                                            let paired: u32 = match res != INVALID_U32 {
-                                                true -> mk_pair(a, frame.arg, res),
-                                                _ -> INVALID_U32
-                                            };
-                                            closed_inhabitant_loop(a, 0u32, false, paired, stack, top_idx, fuel - 1u32)
-                                        },
-                                        2u8 ->
-                                            match res != INVALID_U32 {
-                                                true -> {
-                                                    let t0: u32 = a.two_zero;
-                                                    let tagged: u32 = mk_pair(a, t0, res);
-                                                    closed_inhabitant_loop(a, 0u32, false, tagged, stack, top_idx, fuel - 1u32)
-                                                },
-                                                _ -> {
-                                                    stack[top_idx as u64] = InhFrame { kind: 3u8, arg: 0u32 };
-                                                    closed_inhabitant_loop(a, frame.arg, true, INVALID_U32, stack, sp, fuel - 1u32)
-                                                }
-                                            },
-                                        3u8 -> {
-                                            let tagged: u32 = match res != INVALID_U32 {
-                                                true -> {
-                                                    let t1: u32 = a.two_one;
-                                                    mk_pair(a, t1, res)
-                                                },
-                                                _ -> INVALID_U32
-                                            };
-                                            closed_inhabitant_loop(a, 0u32, false, tagged, stack, top_idx, fuel - 1u32)
-                                        },
-                                        4u8 -> {
-                                            let lamed: u32 = match res != INVALID_U32 {
-                                                true -> mk_lam(a, frame.arg, res),
-                                                _ -> INVALID_U32
-                                            };
-                                            closed_inhabitant_loop(a, 0u32, false, lamed, stack, top_idx, fuel - 1u32)
-                                        },
-                                        _ -> INVALID_U32
-                                    }
                                 }
                             }
-                        }
                     }
+                }
+            },
+        _ ->
+            match sp == 0u32 {
+                true -> res,
+                _ -> {
+                    let top_idx: u32 = sp - 1u32;
+                    let frame: InhFrame = stack[top_idx as u64];
+                    match frame.kind {
+                        0u8 ->
+                            match rem_second == 0u32 {
+                                true -> INVALID_U32,
+                                _ ->
+                                    match res != INVALID_U32 {
+                                        true -> {
+                                            stack[top_idx as u64] = InhFrame { kind: 1u8, orig: frame.orig, arg: res };
+                                            closed_inhabitant_loop(
+                                                a,
+                                                frame.arg,
+                                                1u32,
+                                                INVALID_U32,
+                                                stack,
+                                                sp,
+                                                rem_second - 1u32,
+                                                term_state,
+                                                term_val,
+                                                rem_unvisited
+                                            )
+                                        },
+                                        _ -> {
+                                            match frame.orig < 128u32 {
+                                                true -> {
+                                                    term_state[frame.orig as u64] = 2u8;
+                                                    term_val[frame.orig as u64] = INVALID_U32;
+                                                },
+                                                _ -> {
+                                                }
+                                            };
+                                            closed_inhabitant_loop(
+                                                a,
+                                                0u32,
+                                                0u32,
+                                                INVALID_U32,
+                                                stack,
+                                                top_idx,
+                                                rem_second - 1u32,
+                                                term_state,
+                                                term_val,
+                                                rem_unvisited
+                                            )
+                                        }
+                                    }
+                            },
+                        1u8 -> {
+                            let paired: u32 = match res != INVALID_U32 {
+                                true -> mk_pair(a, frame.arg, res),
+                                _ -> INVALID_U32
+                            };
+                            match frame.orig < 128u32 {
+                                true -> {
+                                    term_state[frame.orig as u64] = 2u8;
+                                    term_val[frame.orig as u64] = paired;
+                                },
+                                _ -> {
+                                }
+                            };
+                            closed_inhabitant_loop(a, 0u32, 0u32, paired, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
+                        },
+                        2u8 ->
+                            match rem_second == 0u32 {
+                                true -> INVALID_U32,
+                                _ ->
+                                    match res != INVALID_U32 {
+                                        true -> {
+                                            let t0: u32 = a.two_zero;
+                                            let tagged: u32 = mk_pair(a, t0, res);
+                                            match frame.orig < 128u32 {
+                                                true -> {
+                                                    term_state[frame.orig as u64] = 2u8;
+                                                    term_val[frame.orig as u64] = tagged;
+                                                },
+                                                _ -> {
+                                                }
+                                            };
+                                            closed_inhabitant_loop(
+                                                a,
+                                                0u32,
+                                                0u32,
+                                                tagged,
+                                                stack,
+                                                top_idx,
+                                                rem_second - 1u32,
+                                                term_state,
+                                                term_val,
+                                                rem_unvisited
+                                            )
+                                        },
+                                        _ -> {
+                                            stack[top_idx as u64] = InhFrame { kind: 3u8, orig: frame.orig, arg: 0u32 };
+                                            closed_inhabitant_loop(
+                                                a,
+                                                frame.arg,
+                                                1u32,
+                                                INVALID_U32,
+                                                stack,
+                                                sp,
+                                                rem_second - 1u32,
+                                                term_state,
+                                                term_val,
+                                                rem_unvisited
+                                            )
+                                        }
+                                    }
+                            },
+                        3u8 -> {
+                            let tagged: u32 = match res != INVALID_U32 {
+                                true -> {
+                                    let t1: u32 = a.two_one;
+                                    mk_pair(a, t1, res)
+                                },
+                                _ -> INVALID_U32
+                            };
+                            match frame.orig < 128u32 {
+                                true -> {
+                                    term_state[frame.orig as u64] = 2u8;
+                                    term_val[frame.orig as u64] = tagged;
+                                },
+                                _ -> {
+                                }
+                            };
+                            closed_inhabitant_loop(a, 0u32, 0u32, tagged, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
+                        },
+                        4u8 -> {
+                            let lamed: u32 = match res != INVALID_U32 {
+                                true -> mk_lam(a, frame.arg, res),
+                                _ -> INVALID_U32
+                            };
+                            match frame.orig < 128u32 {
+                                true -> {
+                                    term_state[frame.orig as u64] = 2u8;
+                                    term_val[frame.orig as u64] = lamed;
+                                },
+                                _ -> {
+                                }
+                            };
+                            closed_inhabitant_loop(a, 0u32, 0u32, lamed, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
+                        },
+                        _ -> INVALID_U32
+                    }
+                }
             }
     }
 }
@@ -1225,7 +1390,9 @@ public machine closed_inhabitant(
     reaches none
 {
     mutable stack: [InhFrame; 32];
-    closed_inhabitant_loop(a, goal, true, INVALID_U32, @mutable stack, 0u32, 128u32)
+    mutable term_state: [u8; 128] = zero_value::<[u8; 128]>();
+    mutable term_val: [u32; 128] = zero_value::<[u32; 128]>();
+    closed_inhabitant_loop(a, goal, 1u32, INVALID_U32, @mutable stack, 0u32, 0u32, @mutable term_state, @mutable term_val, 128u32)
 }
 
 public machine closed_relation_refutation(
@@ -1279,18 +1446,18 @@ machine memo_contains_loop(
     memo: @[u64; 64],
     len: u32,
     key: u64,
-    idx: u32,
-    fuel: u32
+    idx: u32
 ) -> bool
+    requires idx <= 64u32
     reaches none
-    terminates by fuel
+    terminates by 64u32 - idx
 {
-    match fuel == 0u32 || idx >= len || idx >= 64u32 {
+    match idx >= len || idx >= 64u32 {
         true -> false,
         _ ->
             match memo[idx as u64] == key {
                 true -> true,
-                _ -> memo_contains_loop(memo, len, key, idx +% 1u32, fuel - 1u32)
+                _ -> memo_contains_loop(memo, len, key, idx + 1u32)
             }
     }
 }
@@ -1303,7 +1470,7 @@ machine memo_insert(
     reaches none
 {
     let len: u32 = memo_len[0u64];
-    match memo_contains_loop(memo, len, key, 0u32, len) {
+    match memo_contains_loop(memo, len, key, 0u32) {
         true -> {
         },
         _ ->
@@ -1327,6 +1494,84 @@ machine pack_pair_key(
     (p as u64) | ((g as u64) << 32u64)
 }
 
+machine refute_conjunction_loop(
+    a: @mutable EqArena,
+    goal: u32,
+    p_stack: @mutable [u32; 64],
+    e_stack: @mutable [u32; 64],
+    sp: u32,
+    visited: @mutable [bool; 128],
+    rem_unvisited: u32
+) -> u32
+    requires sp <= 64u32 && rem_unvisited <= 128u32
+    reaches none
+    terminates by 2u32 * rem_unvisited + sp
+{
+    match sp == 0u32 {
+        true -> INVALID_U32,
+        _ -> {
+            let top: u32 = sp - 1u32;
+            let p: u32 = p_stack[top as u64];
+            let e: u32 = e_stack[top as u64];
+            match p >= 128u32 || visited[p as u64] {
+                true -> refute_conjunction_loop(a, goal, p_stack, e_stack, top, visited, rem_unvisited),
+                _ ->
+                    match rem_unvisited == 0u32 {
+                        true -> INVALID_U32,
+                        _ -> {
+                            visited[p as u64] = true;
+                            let next_rem: u32 = rem_unvisited - 1u32;
+                            let pt: EqTerm = get_term(a, p);
+                            match pt.kind == 11u8 && top <= 62u32 {
+                                true -> {
+                                    let f_ev: u32 = mk_fst(a, e);
+                                    let s_ev: u32 = mk_snd(a, e);
+                                    p_stack[top as u64] = pt.b;
+                                    e_stack[top as u64] = s_ev;
+                                    p_stack[(top + 1u32) as u64] = pt.a;
+                                    e_stack[(top + 1u32) as u64] = f_ev;
+                                    refute_conjunction_loop(a, goal, p_stack, e_stack, top + 2u32, visited, next_rem)
+                                },
+                                _ -> {
+                                    let refut: u32 = closed_relation_refutation(a, p, e, goal);
+                                    match refut != INVALID_U32 {
+                                        true -> refut,
+                                        _ -> refute_conjunction_loop(a, goal, p_stack, e_stack, top, visited, next_rem)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine refute_conjunction(
+    a: @mutable EqArena,
+    prem: u32,
+    ev: u32,
+    goal: u32
+) -> u32
+    reaches none
+{
+    mutable p_stack: [u32; 64];
+    mutable e_stack: [u32; 64];
+    mutable visited: [bool; 128] = zero_value::<[bool; 128]>();
+    p_stack[0u64] = prem;
+    e_stack[0u64] = ev;
+    refute_conjunction_loop(a, goal, @mutable p_stack, @mutable e_stack, 1u32, @mutable visited, 128u32)
+}
+
+// Structural potential for `coerce_loop`:
+// `rem` is the semantic coercion search budget (decremented on every admitted
+// `work.kind == 0`). `stack_pot` tracks exact weighted pending work on `frames`:
+//   pop-only frames (0, 5, 7, 9, 14) = 1
+//   1-subgoal frames (4, 6, 8, 12, 13) = 3
+//   ShuffleSecond (11) = 7, ShuffleFirst (10) = 9, Fallback (1) = 12.
+// `cur_pot` tracks active work weight:
+//   unwind = 0, Coerce(0) = 1, Shape(2)/ShuffleGoal(5) = 5,
+//   ShuffleRest(4) = 6, Shuffle(3) = 11.
 machine coerce_loop(
     a: @mutable EqArena,
     work: CoerceWork,
@@ -1335,92 +1580,82 @@ machine coerce_loop(
     rem: u32,
     frames: @mutable [CoerceFrame; 64],
     sp: u32,
+    pot: u32,
     memo: @mutable [u64; 64],
-    memo_len: @mutable [u32; 1],
-    fuel: u32
+    memo_len: @mutable [u32; 1]
 ) -> CoercionResult
+    requires rem <= 4000000u32 && sp <= 64u32 && pot <= 780u32
     reaches none
-    terminates by fuel
+    terminates by 1000u32 * rem + pot
 {
-    match fuel == 0u32 {
-        true -> CoercionResult {
-                term_id: INVALID_U32,
-                remaining_budget: rem,
-                memo_fails: memo_len[0u64]
-            },
-        _ ->
-            match descending {
-                true ->
-                    match work.kind {
-                        0u8 -> {
-                            let key: u64 = pack_pair_key(work.p, work.g);
-                            let ml: u32 = memo_len[0u64];
-                            match memo_contains_loop(memo, ml, key, 0u32, ml) || rem == 0u32 || sp > 61u32 {
-                                true -> coerce_loop(a, work, false, INVALID_U32, rem, frames, sp, memo, memo_len, fuel - 1u32),
+    match descending {
+        true ->
+            match work.kind {
+                0u8 -> {
+                    let key: u64 = pack_pair_key(work.p, work.g);
+                    let ml: u32 = memo_len[0u64];
+                    match memo_contains_loop(memo, ml, key, 0u32) || rem == 0u32 || sp > 61u32 || pot > 763u32 {
+                        true ->
+                            match pot < 1u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, sp, pot - 1u32, memo, memo_len)
+                            },
+                        _ -> {
+                            let next_rem: u32 = rem - 1u32;
+                            frames[sp as u64] = CoerceFrame { kind: 0u8, a: work.p, b: work.g, c: 0u32, d: 0u32, f: 0u32 };
+                            frames[(sp + 1u32) as u64] = CoerceFrame { kind: 1u8, a: work.p, b: work.g, c: work.e, d: 0u32, f: 0u32 };
+                            let sp2: u32 = sp + 2u32;
+                            let pot_unwind: u32 = pot + 12u32;
+                            let pot_shape: u32 = pot + 17u32;
+                            match work.p == work.g {
+                                true -> coerce_loop(a, work, false, work.e, next_rem, frames, sp2, pot_unwind, memo, memo_len),
                                 _ -> {
-                                    let next_rem: u32 = rem - 1u32;
-                                    frames[sp as u64] = CoerceFrame { kind: 0u8, a: work.p, b: work.g, c: 0u32, d: 0u32, f: 0u32 };
-                                    frames[(sp +% 1u32) as u64] = CoerceFrame { kind: 1u8, a: work.p, b: work.g, c: work.e, d: 0u32, f: 0u32 };
-                                    let sp2: u32 = sp +% 2u32;
-                                    match work.p == work.g {
-                                        true -> coerce_loop(a, work, false, work.e, next_rem, frames, sp2, memo, memo_len, fuel - 1u32),
+                                    let inh: u32 = closed_inhabitant(a, work.g);
+                                    match inh != INVALID_U32 {
+                                        true -> coerce_loop(a, work, false, inh, next_rem, frames, sp2, pot_unwind, memo, memo_len),
                                         _ -> {
-                                            let inh: u32 = closed_inhabitant(a, work.g);
-                                            match inh != INVALID_U32 {
-                                                true -> coerce_loop(a, work, false, inh, next_rem, frames, sp2, memo, memo_len, fuel - 1u32),
-                                                _ -> {
-                                                    frames[sp2 as u64] = CoerceFrame { kind: 2u8, a: work.p, b: work.g, c: work.e, d: 0u32, f: 0u32 };
+                                            let refut: u32 = refute_conjunction(a, work.p, work.e, work.g);
+                                            match refut != INVALID_U32 {
+                                                true -> coerce_loop(a, work, false, refut, next_rem, frames, sp2, pot_unwind, memo, memo_len),
+                                                _ ->
                                                     coerce_loop(
                                                         a,
-                                                        CoerceWork { kind: 1u8, p: work.p, g: work.g, e: work.e },
+                                                        CoerceWork { kind: 2u8, p: work.p, g: work.g, e: work.e },
                                                         true,
                                                         INVALID_U32,
                                                         next_rem,
                                                         frames,
-                                                        sp2 +% 1u32,
+                                                        sp2,
+                                                        pot_shape,
                                                         memo,
-                                                        memo_len,
-                                                        fuel - 1u32
+                                                        memo_len
                                                     )
-                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        },
-                        1u8 -> {
-                            let pt: EqTerm = get_term(a, work.p);
-                            match pt.kind == 11u8 && sp < 64u32 {
-                                true -> {
-                                    let f_ev: u32 = mk_fst(a, work.e);
-                                    frames[sp as u64] = CoerceFrame { kind: 3u8, a: work.p, b: work.g, c: work.e, d: pt.b, f: 0u32 };
-                                    coerce_loop(
-                                        a,
-                                        CoerceWork { kind: 1u8, p: pt.a, g: work.g, e: f_ev },
-                                        true,
-                                        INVALID_U32,
-                                        rem,
-                                        frames,
-                                        sp + 1u32,
-                                        memo,
-                                        memo_len,
-                                        fuel - 1u32
-                                    )
-                                },
-                                _ -> {
-                                    let refut: u32 = closed_relation_refutation(a, work.p, work.e, work.g);
-                                    coerce_loop(a, work, false, refut, rem, frames, sp, memo, memo_len, fuel - 1u32)
-                                }
-                            }
-                        },
-                        2u8 -> {
-                            let pt: EqTerm = get_term(a, work.p);
-                            let gt: EqTerm = get_term(a, work.g);
+                        }
+                    }
+                },
+                2u8 -> {
+                    let pt: EqTerm = get_term(a, work.p);
+                    let gt: EqTerm = get_term(a, work.g);
+                    match pot < 5u32 {
+                        true -> CoercionResult {
+                                term_id: INVALID_U32,
+                                remaining_budget: rem,
+                                memo_fails: memo_len[0u64]
+                            },
+                        _ ->
                             match pt.kind == 8u8 && gt.kind == 8u8 && pt.a == gt.a && gt.b == pt.c && gt.c == pt.b {
                                 true -> {
                                     let sym_ev: u32 = mk_sym(a, pt.b, pt.c, work.e);
-                                    coerce_loop(a, work, false, sym_ev, rem, frames, sp, memo, memo_len, fuel - 1u32)
+                                    coerce_loop(a, work, false, sym_ev, rem, frames, sp, pot - 5u32, memo, memo_len)
                                 },
                                 _ ->
                                     match pt.kind == 13u8 && gt.kind == 13u8 && sp < 64u32 {
@@ -1435,9 +1670,9 @@ machine coerce_loop(
                                                 rem,
                                                 frames,
                                                 sp + 1u32,
+                                                pot - 1u32,
                                                 memo,
-                                                memo_len,
-                                                fuel - 1u32
+                                                memo_len
                                             )
                                         },
                                         _ ->
@@ -1453,9 +1688,9 @@ machine coerce_loop(
                                                         rem,
                                                         frames,
                                                         sp + 1u32,
+                                                        pot - 1u32,
                                                         memo,
-                                                        memo_len,
-                                                        fuel - 1u32
+                                                        memo_len
                                                     )
                                                 },
                                                 _ ->
@@ -1471,18 +1706,26 @@ machine coerce_loop(
                                                                 rem,
                                                                 frames,
                                                                 sp + 1u32,
+                                                                pot - 1u32,
                                                                 memo,
-                                                                memo_len,
-                                                                fuel - 1u32
+                                                                memo_len
                                                             )
                                                         },
-                                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, sp, memo, memo_len, fuel - 1u32)
+                                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, sp, pot - 5u32, memo, memo_len)
                                                     }
                                             }
                                     }
                             }
-                        },
-                        3u8 -> {
+                    }
+                },
+                3u8 ->
+                    match pot < 11u32 {
+                        true -> CoercionResult {
+                                term_id: INVALID_U32,
+                                remaining_budget: rem,
+                                memo_fails: memo_len[0u64]
+                            },
+                        _ -> {
                             let pt: EqTerm = get_term(a, work.p);
                             match pt.kind == 11u8 && sp < 64u32 {
                                 true -> {
@@ -1503,9 +1746,9 @@ machine coerce_loop(
                                         rem,
                                         frames,
                                         sp + 1u32,
+                                        pot - 1u32,
                                         memo,
-                                        memo_len,
-                                        fuel - 1u32
+                                        memo_len
                                     )
                                 },
                                 _ ->
@@ -1517,13 +1760,21 @@ machine coerce_loop(
                                         rem,
                                         frames,
                                         sp,
+                                        pot - 5u32,
                                         memo,
-                                        memo_len,
-                                        fuel - 1u32
+                                        memo_len
                                     )
                             }
-                        },
-                        4u8 -> {
+                        }
+                    },
+                4u8 ->
+                    match pot < 6u32 {
+                        true -> CoercionResult {
+                                term_id: INVALID_U32,
+                                remaining_budget: rem,
+                                memo_fails: memo_len[0u64]
+                            },
+                        _ -> {
                             let pt: EqTerm = get_term(a, work.p);
                             match pt.kind == 12u8 && sp < 64u32 {
                                 true -> {
@@ -1537,9 +1788,9 @@ machine coerce_loop(
                                         rem,
                                         frames,
                                         sp + 1u32,
+                                        pot - 2u32,
                                         memo,
-                                        memo_len,
-                                        fuel - 1u32
+                                        memo_len
                                     )
                                 },
                                 _ ->
@@ -1551,13 +1802,21 @@ machine coerce_loop(
                                         rem,
                                         frames,
                                         sp,
+                                        pot - 1u32,
                                         memo,
-                                        memo_len,
-                                        fuel - 1u32
+                                        memo_len
                                     )
                             }
-                        },
-                        5u8 -> {
+                        }
+                    },
+                5u8 ->
+                    match pot < 5u32 {
+                        true -> CoercionResult {
+                                term_id: INVALID_U32,
+                                remaining_budget: rem,
+                                memo_fails: memo_len[0u64]
+                            },
+                        _ -> {
                             let gt: EqTerm = get_term(a, work.g);
                             match gt.kind == 11u8 && sp < 64u32 {
                                 true -> {
@@ -1577,9 +1836,9 @@ machine coerce_loop(
                                         rem,
                                         frames,
                                         sp + 1u32,
+                                        pot - 1u32,
                                         memo,
-                                        memo_len,
-                                        fuel - 1u32
+                                        memo_len
                                     )
                                 },
                                 _ ->
@@ -1601,286 +1860,345 @@ machine coerce_loop(
                                                 rem,
                                                 frames,
                                                 sp + 1u32,
+                                                pot - 1u32,
                                                 memo,
-                                                memo_len,
-                                                fuel - 1u32
+                                                memo_len
                                             )
                                         },
-                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, sp, memo, memo_len, fuel - 1u32)
+                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, sp, pot - 5u32, memo, memo_len)
                                     }
                             }
-                        },
-                        _ -> CoercionResult {
-                                term_id: INVALID_U32,
-                                remaining_budget: rem,
-                                memo_fails: memo_len[0u64]
-                            }
+                        }
                     },
-                _ ->
-                    match sp == 0u32 {
-                        true -> CoercionResult {
-                                term_id: res,
-                                remaining_budget: rem,
-                                memo_fails: memo_len[0u64]
-                            },
-                        _ -> {
-                            let top_idx: u32 = sp - 1u32;
-                            match top_idx < 64u32 {
-                                false -> CoercionResult {
+                _ -> CoercionResult {
+                        term_id: INVALID_U32,
+                        remaining_budget: rem,
+                        memo_fails: memo_len[0u64]
+                    }
+            },
+        _ ->
+            match sp == 0u32 {
+                true -> CoercionResult {
+                        term_id: res,
+                        remaining_budget: rem,
+                        memo_fails: memo_len[0u64]
+                    },
+                _ -> {
+                    let top_idx: u32 = sp - 1u32;
+                    let fr: CoerceFrame = frames[top_idx as u64];
+                    match fr.kind {
+                        0u8 ->
+                            match pot < 1u32 {
+                                true -> CoercionResult {
                                         term_id: INVALID_U32,
                                         remaining_budget: rem,
                                         memo_fails: memo_len[0u64]
                                     },
                                 _ -> {
-                                    let fr: CoerceFrame = frames[top_idx as u64];
-                                    match fr.kind {
-                                        0u8 -> {
-                                            match res == INVALID_U32 && rem > 0u32 {
-                                                true -> {
-                                                    memo_insert(memo, memo_len, pack_pair_key(fr.a, fr.b));
-                                                },
-                                                _ -> {
-                                                }
-                                            };
-                                            coerce_loop(a, work, false, res, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
+                                    match res == INVALID_U32 && rem > 0u32 {
+                                        true -> {
+                                            memo_insert(memo, memo_len, pack_pair_key(fr.a, fr.b));
                                         },
-                                        1u8 ->
-                                            match res == INVALID_U32 {
-                                                true ->
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 3u8, p: fr.a, g: fr.b, e: fr.c },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        top_idx,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    ),
-                                                _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                            },
-                                        2u8 ->
-                                            match res == INVALID_U32 {
-                                                true ->
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 2u8, p: fr.a, g: fr.b, e: fr.c },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        top_idx,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    ),
-                                                _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                            },
-                                        3u8 ->
-                                            match res == INVALID_U32 {
-                                                true -> {
-                                                    let s_ev: u32 = mk_snd(a, fr.c);
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 1u8, p: fr.d, g: fr.b, e: s_ev },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        top_idx,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    )
-                                                },
-                                                _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                            },
-                                        4u8 ->
-                                            match res != INVALID_U32 {
-                                                true -> {
-                                                    let app_ev: u32 = mk_app(a, fr.a, res);
-                                                    frames[top_idx as u64] = CoerceFrame { kind: 5u8, a: fr.c, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 0u8, p: fr.b, g: fr.d, e: app_ev },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        sp,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    )
-                                                },
-                                                _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                            },
-                                        5u8 -> {
-                                            let next_res: u32 = match res != INVALID_U32 {
-                                                true -> mk_lam(a, fr.a, res),
-                                                _ -> INVALID_U32
-                                            };
-                                            coerce_loop(a, work, false, next_res, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                        },
-                                        6u8 ->
-                                            match res != INVALID_U32 {
-                                                true -> {
-                                                    let s_ev: u32 = mk_snd(a, fr.c);
-                                                    frames[top_idx as u64] = CoerceFrame { kind: 7u8, a: res, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 0u8, p: fr.d, g: fr.f, e: s_ev },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        sp,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    )
-                                                },
-                                                _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                            },
-                                        7u8 -> {
-                                            let next_res: u32 = match res != INVALID_U32 {
-                                                true -> mk_pair(a, fr.a, res),
-                                                _ -> INVALID_U32
-                                            };
-                                            coerce_loop(a, work, false, next_res, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                        },
-                                        8u8 ->
-                                            match res != INVALID_U32 {
-                                                true -> {
-                                                    let zb: u32 = mk_lam(a, fr.a, res);
-                                                    let h: u32 = mk_var(a, 0u32);
-                                                    frames[top_idx as u64] = CoerceFrame { kind: 9u8, a: fr.b, b: zb, c: fr.f, d: 0u32, f: 0u32 };
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 0u8, p: fr.b, g: fr.d, e: h },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        sp,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    )
-                                                },
-                                                _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                            },
-                                        9u8 -> {
-                                            let next_res: u32 = match res != INVALID_U32 {
-                                                true -> {
-                                                    let ob: u32 = mk_lam(a, fr.a, res);
-                                                    eq_intern(a, EqTerm { kind: TK_CASE_TWO_ELIM, a: fr.b, b: ob, c: fr.c, val: 0i64 })
-                                                },
-                                                _ -> INVALID_U32
-                                            };
-                                            coerce_loop(a, work, false, next_res, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                        },
-                                        10u8 ->
-                                            match res == INVALID_U32 {
-                                                true -> {
-                                                    let s_ev: u32 = mk_snd(a, fr.c);
-                                                    frames[top_idx as u64] = CoerceFrame { kind: 11u8, a: fr.a, b: fr.b, c: fr.c, d: 0u32, f: 0u32 };
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 0u8, p: fr.d, g: fr.b, e: s_ev },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        sp,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    )
-                                                },
-                                                _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                            },
-                                        11u8 ->
-                                            match res == INVALID_U32 {
-                                                true ->
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 4u8, p: fr.a, g: fr.b, e: fr.c },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        top_idx,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    ),
-                                                _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                            },
-                                        12u8 ->
-                                            match res != INVALID_U32 {
-                                                true -> {
-                                                    frames[top_idx as u64] = CoerceFrame { kind: 7u8, a: res, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 0u8, p: fr.a, g: fr.d, e: fr.c },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        sp,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    )
-                                                },
-                                                _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                            },
-                                        13u8 ->
-                                            match res != INVALID_U32 {
-                                                true -> {
-                                                    let t0: u32 = a.two_zero;
-                                                    let tagged: u32 = mk_pair(a, t0, res);
-                                                    coerce_loop(a, work, false, tagged, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                                },
-                                                _ -> {
-                                                    frames[top_idx as u64] = CoerceFrame { kind: 14u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
-                                                    coerce_loop(
-                                                        a,
-                                                        CoerceWork { kind: 0u8, p: fr.a, g: fr.d, e: fr.c },
-                                                        true,
-                                                        INVALID_U32,
-                                                        rem,
-                                                        frames,
-                                                        sp,
-                                                        memo,
-                                                        memo_len,
-                                                        fuel - 1u32
-                                                    )
-                                                }
-                                            },
-                                        14u8 -> {
-                                            let tagged: u32 = match res != INVALID_U32 {
-                                                true -> {
-                                                    let t1: u32 = a.two_one;
-                                                    mk_pair(a, t1, res)
-                                                },
-                                                _ -> INVALID_U32
-                                            };
-                                            coerce_loop(a, work, false, tagged, rem, frames, top_idx, memo, memo_len, fuel - 1u32)
-                                        },
-                                        _ -> CoercionResult {
-                                                term_id: INVALID_U32,
-                                                remaining_budget: rem,
-                                                memo_fails: memo_len[0u64]
-                                            }
-                                    }
+                                        _ -> {
+                                        }
+                                    };
+                                    coerce_loop(a, work, false, res, rem, frames, top_idx, pot - 1u32, memo, memo_len)
                                 }
+                            },
+                        1u8 ->
+                            match pot < 12u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ ->
+                                    match res == INVALID_U32 {
+                                        true ->
+                                            coerce_loop(
+                                                a,
+                                                CoerceWork { kind: 3u8, p: fr.a, g: fr.b, e: fr.c },
+                                                true,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 1u32,
+                                                memo,
+                                                memo_len
+                                            ),
+                                        _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, pot - 12u32, memo, memo_len)
+                                    }
+                            },
+                        4u8 ->
+                            match pot < 3u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ ->
+                                    match res != INVALID_U32 {
+                                        true -> {
+                                            let app_ev: u32 = mk_app(a, fr.a, res);
+                                            frames[top_idx as u64] = CoerceFrame { kind: 5u8, a: fr.c, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
+                                            coerce_loop(
+                                                a,
+                                                CoerceWork { kind: 0u8, p: fr.b, g: fr.d, e: app_ev },
+                                                true,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                sp,
+                                                pot - 1u32,
+                                                memo,
+                                                memo_len
+                                            )
+                                        },
+                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                    }
+                            },
+                        5u8 ->
+                            match pot < 1u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ -> {
+                                    let next_res: u32 = match res != INVALID_U32 {
+                                        true -> mk_lam(a, fr.a, res),
+                                        _ -> INVALID_U32
+                                    };
+                                    coerce_loop(a, work, false, next_res, rem, frames, top_idx, pot - 1u32, memo, memo_len)
+                                }
+                            },
+                        6u8 ->
+                            match pot < 3u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ ->
+                                    match res != INVALID_U32 {
+                                        true -> {
+                                            let s_ev: u32 = mk_snd(a, fr.c);
+                                            frames[top_idx as u64] = CoerceFrame { kind: 7u8, a: res, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
+                                            coerce_loop(
+                                                a,
+                                                CoerceWork { kind: 0u8, p: fr.d, g: fr.f, e: s_ev },
+                                                true,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                sp,
+                                                pot - 1u32,
+                                                memo,
+                                                memo_len
+                                            )
+                                        },
+                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                    }
+                            },
+                        7u8 ->
+                            match pot < 1u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ -> {
+                                    let next_res: u32 = match res != INVALID_U32 {
+                                        true -> mk_pair(a, fr.a, res),
+                                        _ -> INVALID_U32
+                                    };
+                                    coerce_loop(a, work, false, next_res, rem, frames, top_idx, pot - 1u32, memo, memo_len)
+                                }
+                            },
+                        8u8 ->
+                            match pot < 3u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ ->
+                                    match res != INVALID_U32 {
+                                        true -> {
+                                            let zb: u32 = mk_lam(a, fr.a, res);
+                                            let h: u32 = mk_var(a, 0u32);
+                                            frames[top_idx as u64] = CoerceFrame { kind: 9u8, a: fr.b, b: zb, c: fr.f, d: 0u32, f: 0u32 };
+                                            coerce_loop(
+                                                a,
+                                                CoerceWork { kind: 0u8, p: fr.b, g: fr.d, e: h },
+                                                true,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                sp,
+                                                pot - 1u32,
+                                                memo,
+                                                memo_len
+                                            )
+                                        },
+                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                    }
+                            },
+                        9u8 ->
+                            match pot < 1u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ -> {
+                                    let next_res: u32 = match res != INVALID_U32 {
+                                        true -> {
+                                            let ob: u32 = mk_lam(a, fr.a, res);
+                                            eq_intern(a, EqTerm { kind: TK_CASE_TWO_ELIM, a: fr.b, b: ob, c: fr.c, val: 0i64 })
+                                        },
+                                        _ -> INVALID_U32
+                                    };
+                                    coerce_loop(a, work, false, next_res, rem, frames, top_idx, pot - 1u32, memo, memo_len)
+                                }
+                            },
+                        10u8 ->
+                            match pot < 9u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ ->
+                                    match res == INVALID_U32 {
+                                        true -> {
+                                            let s_ev: u32 = mk_snd(a, fr.c);
+                                            frames[top_idx as u64] = CoerceFrame { kind: 11u8, a: fr.a, b: fr.b, c: fr.c, d: 0u32, f: 0u32 };
+                                            coerce_loop(
+                                                a,
+                                                CoerceWork { kind: 0u8, p: fr.d, g: fr.b, e: s_ev },
+                                                true,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                sp,
+                                                pot - 1u32,
+                                                memo,
+                                                memo_len
+                                            )
+                                        },
+                                        _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, pot - 9u32, memo, memo_len)
+                                    }
+                            },
+                        11u8 ->
+                            match pot < 7u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ ->
+                                    match res == INVALID_U32 {
+                                        true ->
+                                            coerce_loop(
+                                                a,
+                                                CoerceWork { kind: 4u8, p: fr.a, g: fr.b, e: fr.c },
+                                                true,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 1u32,
+                                                memo,
+                                                memo_len
+                                            ),
+                                        _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, pot - 7u32, memo, memo_len)
+                                    }
+                            },
+                        12u8 ->
+                            match pot < 3u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ ->
+                                    match res != INVALID_U32 {
+                                        true -> {
+                                            frames[top_idx as u64] = CoerceFrame { kind: 7u8, a: res, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
+                                            coerce_loop(
+                                                a,
+                                                CoerceWork { kind: 0u8, p: fr.a, g: fr.d, e: fr.c },
+                                                true,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                sp,
+                                                pot - 1u32,
+                                                memo,
+                                                memo_len
+                                            )
+                                        },
+                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                    }
+                            },
+                        13u8 ->
+                            match pot < 3u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ ->
+                                    match res != INVALID_U32 {
+                                        true -> {
+                                            let t0: u32 = a.two_zero;
+                                            let tagged: u32 = mk_pair(a, t0, res);
+                                            coerce_loop(a, work, false, tagged, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                        },
+                                        _ -> {
+                                            frames[top_idx as u64] = CoerceFrame { kind: 14u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
+                                            coerce_loop(
+                                                a,
+                                                CoerceWork { kind: 0u8, p: fr.a, g: fr.d, e: fr.c },
+                                                true,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                sp,
+                                                pot - 1u32,
+                                                memo,
+                                                memo_len
+                                            )
+                                        }
+                                    }
+                            },
+                        14u8 ->
+                            match pot < 1u32 {
+                                true -> CoercionResult {
+                                        term_id: INVALID_U32,
+                                        remaining_budget: rem,
+                                        memo_fails: memo_len[0u64]
+                                    },
+                                _ -> {
+                                    let tagged: u32 = match res != INVALID_U32 {
+                                        true -> {
+                                            let t1: u32 = a.two_one;
+                                            mk_pair(a, t1, res)
+                                        },
+                                        _ -> INVALID_U32
+                                    };
+                                    coerce_loop(a, work, false, tagged, rem, frames, top_idx, pot - 1u32, memo, memo_len)
+                                }
+                            },
+                        _ -> CoercionResult {
+                                term_id: INVALID_U32,
+                                remaining_budget: rem,
+                                memo_fails: memo_len[0u64]
                             }
-                        }
                     }
+                }
             }
     }
 }
@@ -1898,16 +2216,20 @@ public machine oriented_coercion(
     mutable memo: [u64; 64];
     mutable memo_len: [u32; 1];
     memo_len[0u64] = 0u32;
+    let clamped_budget: u32 = match budget <= 4000000u32 {
+        true -> budget,
+        _ -> 4000000u32
+    };
     coerce_loop(
         a,
         CoerceWork { kind: 0u8, p: prem, g: goal, e: ev },
         true,
         INVALID_U32,
-        budget,
+        clamped_budget,
         @mutable frames,
         0u32,
+        1u32,
         @mutable memo,
-        @mutable memo_len,
-        256u32
+        @mutable memo_len
     )
 }
