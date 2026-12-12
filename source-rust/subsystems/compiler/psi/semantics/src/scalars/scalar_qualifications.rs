@@ -191,14 +191,70 @@ impl<'a> ScalarValues<'a> {
     }
 
     fn get(&self, id: ValueId) -> Result<&'a ValueDeclaration, ScalarQualificationError> {
-        self.0
-            .binary_search_by_key(&id, |value| value.id)
-            .ok()
+        sorted_index_by_u64_id(&self.0, id.get(), |value| value.id.get())
             .map(|index| self.0[index])
             .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
                 "scalar transfer names an absent value",
             ))
     }
+}
+
+fn sorted_index_by_u64_id<T>(sorted: &[T], target: u64, key: impl Fn(&T) -> u64) -> Option<usize> {
+    let first = key(sorted.first()?);
+    if target <= first {
+        return (target == first).then_some(0);
+    }
+    let last_index = sorted.len() - 1;
+    let last = key(&sorted[last_index]);
+    if target >= last {
+        return (target == last).then_some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    if let Some(slot) = target
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(slot)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(slot);
+    }
+    if let Some(offset) = target
+        .checked_sub(first)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(offset)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(offset);
+    }
+    sorted[1..last_index]
+        .binary_search_by_key(&target, key)
+        .ok()
+        .map(|slot| 1 + slot)
+}
+
+fn contains_sorted_key<T, K: Ord>(sorted: &[T], target: &K, key: impl Fn(&T) -> K) -> bool {
+    let Some(first) = sorted.first() else {
+        return false;
+    };
+    let first_key = key(first);
+    if *target <= first_key {
+        return *target == first_key;
+    }
+    let last_index = sorted.len() - 1;
+    let last_key = key(&sorted[last_index]);
+    if *target >= last_key {
+        return *target == last_key;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    sorted[1..last_index]
+        .binary_search_by_key(target, key)
+        .is_ok()
 }
 
 fn validate_transfers(
@@ -282,7 +338,7 @@ fn validate_pending_scalar(
     )?;
     if domains.is_empty()
         || !operand.qualifications.is_empty()
-        || zero_values.binary_search(&operand.id).is_err()
+        || sorted_index_by_u64_id(zero_values, operand.id.get(), |id| id.get()).is_none()
     {
         return malformed("a qualified mutable default must store an unqualified zero");
     }
@@ -1238,9 +1294,7 @@ pub fn field_qualifications(
     field: semantic_vocabulary::StructuralFieldId,
 ) -> ScalarQualificationSetId {
     let fields = &module.types.scalar_qualifications.fields;
-    fields
-        .binary_search_by_key(&field, |row| row.field)
-        .ok()
+    sorted_index_by_u64_id(fields, field.get(), |row| row.field.get())
         .map(|index| &fields[index])
         .map_or(ScalarQualificationSetId::ZERO, |row| {
             row.value_type.qualifications
@@ -1253,9 +1307,7 @@ pub fn primitive_qualifications(
     ty: semantic_vocabulary::StructuralTypeId,
 ) -> ScalarQualificationSetId {
     let primitives = &module.types.scalar_qualifications.primitives;
-    primitives
-        .binary_search_by_key(&ty, |row| row.structural_type)
-        .ok()
+    sorted_index_by_u64_id(primitives, ty.get(), |row| row.structural_type.get())
         .map(|index| &primitives[index])
         .map_or(ScalarQualificationSetId::ZERO, |row| {
             row.value_type.qualifications
@@ -1718,8 +1770,7 @@ pub fn qualification_domains(
         return Some(&[]);
     }
     let sets = &module.types.scalar_qualifications.sets;
-    sets.binary_search_by_key(&set, |row| row.id)
-        .ok()
+    sorted_index_by_u64_id(sets, set.get(), |row| row.id.get())
         .map(|index| sets[index].domains.as_slice())
 }
 
@@ -1728,10 +1779,7 @@ pub fn scalar_domain(
     id: ScalarDomainId,
 ) -> Option<&ScalarDomainDeclaration> {
     let domains = &module.types.scalar_qualifications.domains;
-    domains
-        .binary_search_by_key(&id, |domain| domain.id)
-        .ok()
-        .map(|index| &domains[index])
+    sorted_index_by_u64_id(domains, id.get(), |domain| domain.id.get()).map(|index| &domains[index])
 }
 
 /// Every prerequisite of a displayed domain must survive on this value.
@@ -2466,12 +2514,11 @@ fn validate_bodies_into(
         }) {
             for block in &machine.blocks {
                 if let Terminator::Return { edge, .. } = block.terminator
-                    && catalog
-                        .returns
-                        .binary_search_by_key(&(machine.id, edge, domain_id), |row| {
-                            (row.machine, row.edge, row.domain)
-                        })
-                        .is_err()
+                    && !contains_sorted_key(
+                        &catalog.returns,
+                        &(machine.id, edge, domain_id),
+                        |row| (row.machine, row.edge, row.domain),
+                    )
                 {
                     return malformed(
                         "routed scalar return has no establishment or forwarding row",

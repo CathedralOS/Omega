@@ -51,8 +51,9 @@ impl<'r> StorageValues<'r> {
                 let entries = values
                     .into_iter()
                     .map(|value| (value.destination, Stored::Copy(at, value.source)));
-                match writes.binary_search_by_key(&at, |&(position, _)| position) {
+                match find_write_slot(&writes, at) {
                     Ok(index) => writes[index].1.extend(entries),
+                    Err(index) if index == writes.len() => writes.push((at, entries.collect())),
                     Err(index) => writes.insert(index, (at, entries.collect())),
                 }
             }
@@ -84,15 +85,15 @@ impl<'r> StorageValues<'r> {
         let mut visited: Vec<(DescriptorPosition, DescriptorLocation)> = Vec::new();
         let mut values = Vec::new();
         while let Some((at, location)) = pending.pop() {
-            let Err(visit_index) = visited.binary_search_by(|(existing_at, existing_loc)| {
-                existing_at
-                    .cmp(&at)
-                    .then_with(|| existing_loc.cmp(&location))
-            }) else {
+            let Err(visit_index) = find_visited_slot(&visited, at, &location) else {
                 // A loop-carried storage value needs an inductive proof.
                 return None;
             };
-            visited.insert(visit_index, (at, location.clone()));
+            if visit_index == visited.len() {
+                visited.push((at, location.clone()));
+            } else {
+                visited.insert(visit_index, (at, location.clone()));
+            }
             if visited.len() > 64 {
                 return None;
             }
@@ -104,8 +105,7 @@ impl<'r> StorageValues<'r> {
                 at,
                 &location,
                 |at| {
-                    self.writes
-                        .binary_search_by_key(&at, |&(position, _)| position)
+                    find_write_slot(&self.writes, at)
                         .ok()
                         .map(|index| self.writes[index].1.clone())
                         .unwrap_or_default()
@@ -127,9 +127,71 @@ impl<'r> StorageValues<'r> {
             }
         }
         if values.len() > 1 {
-            values.sort_unstable();
+            if !values.is_sorted() {
+                values.sort_unstable();
+            }
             values.dedup();
         }
         (!values.is_empty()).then_some(values)
+    }
+}
+
+fn find_write_slot<V>(
+    writes: &[(DescriptorPosition, V)],
+    at: DescriptorPosition,
+) -> Result<usize, usize> {
+    let Some(&(last, _)) = writes.last() else {
+        return Err(0);
+    };
+    let last_index = writes.len() - 1;
+    match last.cmp(&at) {
+        std::cmp::Ordering::Less => return Err(writes.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    match at.cmp(&writes[0].0) {
+        std::cmp::Ordering::Less => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match writes[1..last_index].binary_search_by_key(&at, |&(position, _)| position) {
+        Ok(offset) => Ok(1 + offset),
+        Err(offset) => Err(1 + offset),
+    }
+}
+
+fn find_visited_slot(
+    visited: &[(DescriptorPosition, DescriptorLocation)],
+    at: DescriptorPosition,
+    location: &DescriptorLocation,
+) -> Result<usize, usize> {
+    let cmp = |(existing_at, existing_loc): &(DescriptorPosition, DescriptorLocation)| {
+        existing_at
+            .cmp(&at)
+            .then_with(|| existing_loc.cmp(location))
+    };
+    let Some(last) = visited.last() else {
+        return Err(0);
+    };
+    let last_index = visited.len() - 1;
+    match cmp(last) {
+        std::cmp::Ordering::Less => return Err(visited.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    match cmp(&visited[0]) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match visited[1..last_index].binary_search_by(cmp) {
+        Ok(offset) => Ok(1 + offset),
+        Err(offset) => Err(1 + offset),
     }
 }
