@@ -15,7 +15,7 @@ pub(crate) fn argument(
     builder: &mut Builder<'_>,
 ) -> Result<Vec<VirtualRegisterId>, SelectedInstructionError> {
     let place = semantic.place;
-    let slot = match target.source {
+    let candidate_slot = match target.source {
         target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } => {
             Some(LocalStorageSlotId::Structural {
                 operation: psi_operation,
@@ -27,8 +27,19 @@ pub(crate) fn argument(
         }
         target_vocabulary::TargetStructuralArgumentSource::Placement(_) => None,
         _ => return Err(SelectedInstructionError::custody()),
+    };
+    if empty_aggregate_placement(&target.destination) && target.shape == target.destination.shape {
+        return Ok(Vec::new());
     }
-    .filter(|slot| {
+    if target.shape.byte_size != target.destination.shape.byte_size
+        || target.shape.alignment != target.destination.shape.alignment
+        || !crate::instruction_selection::selection::aggregate_result_input::owned_argument_placement(
+            &target.destination,
+        )
+    {
+        return Err(SelectedInstructionError::custody());
+    }
+    let slot = candidate_slot.filter(|slot| {
         builder
             .transport
             .local_slots
@@ -45,17 +56,6 @@ pub(crate) fn argument(
                     .iter()
                     .any(|fragment| fragment.place == place))
     });
-    if empty_aggregate_placement(&target.destination) && target.shape == target.destination.shape {
-        return Ok(Vec::new());
-    }
-    if target.shape.byte_size != target.destination.shape.byte_size
-        || target.shape.alignment != target.destination.shape.alignment
-        || !crate::instruction_selection::selection::aggregate_result_input::owned_argument_placement(
-            &target.destination,
-        )
-    {
-        return Err(SelectedInstructionError::custody());
-    }
     let block = crate::instruction_selection::selection::scalar_call_abi::input_site::use_cut(
         source,
         operation.invocation_site(),
@@ -144,38 +144,39 @@ pub(crate) fn transport(
     let outgoing_plan = operation
         .invocation_call_plan()
         .ok_or_else(SelectedInstructionError::custody)?;
-    let stack_base = target
-        .destination
-        .locations
-        .iter()
-        .filter_map(|location| match location {
-            ValueLocation::Stack {
-                stack_byte_offset, ..
-            } => Some(*stack_byte_offset),
-            _ => None,
-        })
-        .min();
+    let mut stack_base: Option<u32> = None;
+    let mut stack_max_end: Option<u32> = None;
+    let mut stack_end_overflow = false;
+    let mut stack_max_alignment: Option<u16> = None;
+    for location in &target.destination.locations {
+        if let ValueLocation::Stack {
+            stack_byte_offset,
+            byte_size,
+            alignment,
+            ..
+        } = *location
+        {
+            stack_base =
+                Some(stack_base.map_or(stack_byte_offset, |cur| cur.min(stack_byte_offset)));
+            if let Some(end) = stack_byte_offset.checked_add(byte_size) {
+                stack_max_end = Some(stack_max_end.map_or(end, |cur| cur.max(end)));
+            } else {
+                stack_end_overflow = true;
+            }
+            stack_max_alignment =
+                Some(stack_max_alignment.map_or(alignment, |cur| cur.max(alignment)));
+        }
+    }
     let outgoing_offset = indirect.map(|(_, offset)| offset).or(stack_base);
     let outgoing = if let Some(stack_byte_offset) = outgoing_offset {
         let byte_size = if indirect.is_some() {
             target.shape.byte_size
+        } else if stack_end_overflow {
+            return Err(SelectedInstructionError::custody());
         } else {
-            target
-                .destination
-                .locations
-                .iter()
-                .filter_map(|location| match location {
-                    ValueLocation::Stack {
-                        stack_byte_offset,
-                        byte_size,
-                        ..
-                    } => Some(stack_byte_offset.checked_add(*byte_size)),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()
-                .and_then(|ends| ends.into_iter().max())
+            stack_max_end
                 .and_then(|end| end.checked_sub(stack_byte_offset))
-                .ok_or_else(|| SelectedInstructionError::custody())?
+                .ok_or_else(SelectedInstructionError::custody)?
         };
         let slot = selected_instructions::OutgoingArgumentSlotId {
             invocation_site: operation.invocation_site(),
@@ -196,19 +197,7 @@ pub(crate) fn transport(
         {
             return Err(SelectedInstructionError::custody());
         }
-        let alignment = target
-            .destination
-            .locations
-            .iter()
-            .filter_map(|location| {
-                if let ValueLocation::Stack { alignment, .. } = location {
-                    Some(*alignment)
-                } else {
-                    None
-                }
-            })
-            .max()
-            .unwrap_or(target.shape.alignment);
+        let alignment = stack_max_alignment.unwrap_or(target.shape.alignment);
         let alignment = if indirect.is_some()
             && outgoing_plan.policy == calling_conventions::CallingPolicy::MicrosoftX64
         {
