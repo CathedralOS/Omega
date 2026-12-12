@@ -2011,6 +2011,100 @@ machine same_val_3(
     }
 }
 
+// Identical ordered selections preserve the actual input bits. This is
+// a representation proof, never a rewrite of an IEEE equality operator.
+machine same_float_bits(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    left: u64,
+    right: u64
+) -> bool {
+    mutable pending_left: [u64; 16];
+    mutable pending_right: [u64; 16];
+    pending_left[0] = left;
+    pending_right[0] = right;
+    walk(ir, cs, @mutable pending_left, @mutable pending_right, 1, 32)
+
+    machine walk(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        pending_left: @mutable [u64; 16],
+        pending_right: @mutable [u64; 16],
+        count: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            count == 0 -> true,
+            remaining == 0 || count > 16 -> false,
+            count > 0 && count <= 16 && remaining > 0 -> {
+                let frame: u64 = count - 1;
+                let left: u64 = pending_left[frame];
+                let right: u64 = pending_right[frame];
+                transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && |psi|::is_float_type(ir.vals[left].type_id)
+                        && ir.vals[left].type_id == ir.vals[right].type_id {
+                    true -> {
+                        let first: u64 = ir.vals[left].def_inst;
+                        let second: u64 = ir.vals[right].def_inst;
+                        transition {
+                            left == right -> walk(ir, cs, pending_left, pending_right, frame, remaining - 1),
+                            first > 0 && first < |psi|::MAX_INSTS && second > 0 && second < |psi|::MAX_INSTS -> {
+                                let lhs: |psi|::Inst = ir.insts[first];
+                                let rhs: |psi|::Inst = ir.insts[second];
+                                transition {
+                                    lhs.op == |psi|::OP_READ && rhs.op == |psi|::OP_READ && same_leaf_source(ir, cs, left, right) ->
+                                        walk(ir, cs, pending_left, pending_right, frame, remaining - 1),
+                                    count < 16 && lhs.op == |psi|::OP_SELECT && rhs.op == |psi|::OP_SELECT -> {
+                                        let choice: u64 = ordered_float_choice(ir, lhs, first);
+                                        pending_left[frame] = lhs.arg1;
+                                        pending_right[frame] = rhs.arg1;
+                                        pending_left[count] = lhs.imm;
+                                        pending_right[count] = rhs.imm;
+                                        transition choice != 0 && choice == ordered_float_choice(ir, rhs, second) {
+                                            true -> walk(ir, cs, pending_left, pending_right, count + 1, remaining - 1),
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine ordered_float_choice(
+    ir: @|psi|::TerminalMachine,
+    selection: |psi|::Inst,
+    before: u64
+) -> u64 {
+    let condition: u64 = selection.arg0;
+    transition condition > 0 && condition < |psi|::MAX_VALS {
+        true -> {
+            let definition: u64 = ir.vals[condition].def_inst;
+            transition definition > 0 && definition < before && definition < |psi|::MAX_INSTS {
+                true -> {
+                    let comparison: |psi|::Inst = ir.insts[definition];
+                    match comparison.op == |psi|::OP_FCMP && comparison.arg0 == selection.arg1 && comparison.arg1 == selection.imm && (comparison.imm == |psi|::FCMP_LT
+                            || comparison.imm == |psi|::FCMP_GT) {
+                        true -> comparison.imm,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine same_val_source(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
@@ -2048,6 +2142,8 @@ public machine same_val_source(
         let i1: |psi|::Inst = ir.insts[d1];
         let i2: |psi|::Inst = ir.insts[d2];
         transition {
+            i1.op == |psi|::OP_FCVT && i2.op == |psi|::OP_FCVT && i1.type_id == i2.type_id && i1.imm == (|psi|::FCVT_TO_BITS << 4) && i1.imm == i2.imm ->
+                same_float_bits(ir, cs, i1.arg0, i2.arg0),
             i1.op == |psi|::OP_CAST && i2.op == |psi|::OP_CAST && i1.type_id == i2.type_id -> same_val_3(ir, cs, i1.arg0, i2.arg0),
             i1.op == |psi|::OP_ADD_TRAP && i2.op == |psi|::OP_ADD_TRAP ->
                 ((same_val_3(ir, cs, i1.arg0, i2.arg0) && same_val_3(ir, cs, i1.arg1, i2.arg1)) || (same_val_3(ir, cs, i1.arg0, i2.arg1) && same_val_3(
