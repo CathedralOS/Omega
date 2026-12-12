@@ -53,23 +53,22 @@ machine expand_tail_blocks(
     blocks: @[BlockExpr],
     out: @mutable [u32],
     pos: u64,
-    out_len: u64,
-    fuel: u64
+    out_len: u64
 ) -> u64
     requires out_len <= out.length
     requires pos <= out_len
-    terminates by fuel
+    terminates by out.length - pos
 {
-    match pos == out_len || fuel == 0u64 {
+    match pos == out_len {
         true -> out_len,
         false -> {
             let blk_id: u64 = out[pos] as u64;
             match blk_id < blocks.length && blocks[blk_id].has_tail_block && out_len < out.length {
                 true -> {
                     out[out_len] = blocks[blk_id].tail_block_id;
-                    expand_tail_blocks(blocks, out, pos + 1u64, out_len + 1u64, fuel - 1u64)
+                    expand_tail_blocks(blocks, out, pos + 1u64, out_len + 1u64)
                 },
-                false -> expand_tail_blocks(blocks, out, pos + 1u64, out_len, fuel - 1u64)
+                false -> expand_tail_blocks(blocks, out, pos + 1u64, out_len)
             }
         }
     }
@@ -89,7 +88,7 @@ public machine collect_statement_blocks(
             let after_direct: u64 = append_direct_blocks(direct_blocks, stmt.first_direct_block, stmt.direct_block_count, 0u64, out, start);
             match after_direct > out.length || start > after_direct {
                 true -> start,
-                false -> expand_tail_blocks(blocks, out, start, after_direct, 64u64)
+                false -> expand_tail_blocks(blocks, out, start, after_direct)
             }
         }
     }
@@ -225,38 +224,89 @@ machine nested_local_step(
     blocks: @[BlockExpr],
     target_sym: u32,
     pending: @mutable [u64],
+    pend_cap: u64,
     sp: u64,
     block_buf: @mutable [u32],
-    fuel: u64
+    visited: @mutable [u64],
+    rem_unvisited: u64
 ) -> LocalLookupResult
-    requires sp <= pending.length
-    terminates by fuel
+    requires pend_cap <= pending.length && pend_cap <= 128u64 && sp <= pend_cap && visited.length == 4u64 && rem_unvisited <= 256u64
+    terminates by 129u64 * rem_unvisited + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> LocalLookupResult { found: false, type_id: 0u32 },
         false -> {
             let next_sp: u64 = sp - 1u64;
             let stmt_idx: u64 = pending[next_sp];
-            match stmt_idx >= stmts.length {
-                true -> nested_local_step(stmts, direct_blocks, blocks, target_sym, pending, next_sp, block_buf, fuel - 1u64),
+            match stmt_idx >= stmts.length || stmt_idx >= 256u64 {
+                true -> nested_local_step(stmts, direct_blocks, blocks, target_sym, pending, pend_cap, next_sp, block_buf, visited, rem_unvisited),
                 false -> {
-                    let blk_count: u64 = collect_statement_blocks(direct_blocks, blocks, stmts[stmt_idx], block_buf, 0u64);
-                    match blk_count == 0u64 || blk_count > block_buf.length {
-                        true -> nested_local_step(stmts, direct_blocks, blocks, target_sym, pending, next_sp, block_buf, fuel - 1u64),
-                        false -> {
-                            let hit: LocalLookupResult = check_blocks_for_local(stmts, blocks, block_buf, blk_count, 0u64, target_sym, pending, next_sp);
-                            match hit.found {
-                                true -> hit,
+                    let word: u64 = stmt_idx >> 6u64;
+                    let bit: u64 = 1u64 << (stmt_idx & 63u64);
+                    match (visited[word] & bit) != 0u64 {
+                        true -> nested_local_step(stmts, direct_blocks, blocks, target_sym, pending, pend_cap, next_sp, block_buf, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> LocalLookupResult { found: false, type_id: 0u32 },
                                 false -> {
-                                    let pushed: u64 = enqueue_block_stmts(stmts, blocks, block_buf, blk_count, 0u64, pending, next_sp);
-                                    let clamped: u64 = match pushed <= pending.length {
-                                        true -> pushed,
-                                        false -> pending.length
-                                    };
-                                    nested_local_step(stmts, direct_blocks, blocks, target_sym, pending, clamped, block_buf, fuel - 1u64)
+                                    visited[word] = visited[word] | bit;
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    let blk_count: u64 = collect_statement_blocks(direct_blocks, blocks, stmts[stmt_idx], block_buf, 0u64);
+                                    match blk_count == 0u64 || blk_count > block_buf.length {
+                                        true ->
+                                            nested_local_step(
+                                                stmts,
+                                                direct_blocks,
+                                                blocks,
+                                                target_sym,
+                                                pending,
+                                                pend_cap,
+                                                next_sp,
+                                                block_buf,
+                                                visited,
+                                                next_rem
+                                            ),
+                                        false -> {
+                                            let hit: LocalLookupResult = check_blocks_for_local(
+                                                stmts,
+                                                blocks,
+                                                block_buf,
+                                                blk_count,
+                                                0u64,
+                                                target_sym,
+                                                pending,
+                                                next_sp
+                                            );
+                                            match hit.found {
+                                                true -> hit,
+                                                false -> {
+                                                    let pushed: u64 = enqueue_block_stmts(stmts, blocks, block_buf, blk_count, 0u64, pending, next_sp);
+                                                    let clamped: u64 = match pushed <= pend_cap {
+                                                        true -> pushed,
+                                                        false -> pend_cap
+                                                    };
+                                                    match 129u64 * next_rem + clamped < 129u64 * rem_unvisited + sp {
+                                                        true ->
+                                                            nested_local_step(
+                                                                stmts,
+                                                                direct_blocks,
+                                                                blocks,
+                                                                target_sym,
+                                                                pending,
+                                                                pend_cap,
+                                                                clamped,
+                                                                block_buf,
+                                                                visited,
+                                                                next_rem
+                                                            ),
+                                                        false -> LocalLookupResult { found: false, type_id: 0u32 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -281,10 +331,25 @@ public machine lookup_state_local(
             match root_hit.found {
                 true -> root_hit,
                 false -> {
+                    let pend_cap: u64 = match pending.length <= 128u64 {
+                        true -> pending.length,
+                        false -> 128u64
+                    };
                     let init_sp: u64 = push_stmt_span(root_first, root_count, 0u64, pending, 0u64);
-                    match init_sp == 0u64 || init_sp > pending.length {
+                    let clamped_init: u64 = match init_sp <= pend_cap {
+                        true -> init_sp,
+                        false -> pend_cap
+                    };
+                    match clamped_init == 0u64 {
                         true -> LocalLookupResult { found: false, type_id: 0u32 },
-                        false -> nested_local_step(stmts, direct_blocks, blocks, target_sym, pending, init_sp, block_buf, 64u64)
+                        false -> {
+                            mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+                            let rem: u64 = match stmts.length <= 256u64 {
+                                true -> stmts.length,
+                                false -> 256u64
+                            };
+                            nested_local_step(stmts, direct_blocks, blocks, target_sym, pending, pend_cap, clamped_init, block_buf, @mutable visited[..], rem)
+                        }
                     }
                 }
             }
