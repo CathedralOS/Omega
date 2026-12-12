@@ -15,6 +15,7 @@ mod progress;
 mod selected;
 #[path = "spin/spin.rs"]
 mod spin;
+pub mod sync_executable;
 #[path = "sync_model/sync_model.rs"]
 mod sync_model;
 
