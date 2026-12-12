@@ -102,14 +102,8 @@ impl ReflectedServices {
             ty,
             Vec::new(),
         );
-        let insert_at = match issued.last() {
-            Some((last_id, ..)) if *last_id == application => None,
-            Some((last_id, ..)) if *last_id < application => Some(issued.len()),
-            None => Some(0),
-            Some(_) => issued
-                .binary_search_by_key(&application, |(id, ..)| *id)
-                .err(),
-        };
+        let insert_at =
+            lookup_sorted_tail_first_by_key(&issued, &application, |(id, ..)| *id).err();
         if let Some(pos) = insert_at {
             let lease = account
                 .map(|account| account.reserve_site(0, 1, 0))
@@ -201,8 +195,7 @@ impl IssuedDependencyOptions {
                     .ok_or("reflected service has no application identity")?;
                 let mut parent_identities = Vec::with_capacity(row.parents.len());
                 for id in &row.parents {
-                    let pos = applications
-                        .binary_search_by_key(id, |(app_id, _)| *app_id)
+                    let pos = lookup_sorted_by_key(&applications, id, |(app_id, _)| *app_id)
                         .map_err(|_| "reflected service has an unknown parent")?;
                     parent_identities.push(applications[pos].1);
                 }
@@ -231,8 +224,7 @@ impl IssuedDependencyOptions {
             for (_, _, parent_identities) in &entries {
                 let mut parents = Vec::with_capacity(parent_identities.len());
                 for parent_identity in parent_identities {
-                    let slot = entries
-                        .binary_search_by_key(parent_identity, |(id, ..)| *id)
+                    let slot = lookup_sorted_by_key(&entries, parent_identity, |(id, ..)| *id)
                         .map_err(|_| "reflected service has an unknown parent")?;
                     parents.push(slot);
                 }
@@ -274,14 +266,11 @@ impl IssuedDependencyOptions {
                 .issued
                 .lock()
                 .map_err(|_| refuse("Build service reflection lock poisoned"))?;
-            rows.binary_search_by_key(&service, |(id, ..)| *id)
+            lookup_sorted_by_key(&rows, &service, |(id, ..)| *id)
                 .ok()
                 .is_some_and(|pos| &rows[pos].1 == marker)
         };
-        let slot = self
-            .services
-            .binary_search_by_key(&service, |row| row.identity_index)
-            .ok();
+        let slot = lookup_sorted_by_key(&self.services, &service, |row| row.identity_index).ok();
         let Some(slot) = slot.filter(|_| issued) else {
             return Err(refuse(
                 "reflected boundary service is absent from this Build",
@@ -457,6 +446,72 @@ impl IssuedDependencyOptions {
         }
         options.reach = DependencyReach::from_checked_services(reach_services);
         Ok(options)
+    }
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match key(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match key(&slice[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
+}
+
+fn lookup_sorted_tail_first_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match key(last).cmp(target) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match key(&slice[0]).cmp(target) {
+        std::cmp::Ordering::Greater => Err(0),
+        std::cmp::Ordering::Equal => Ok(0),
+        std::cmp::Ordering::Less => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
     }
 }
 

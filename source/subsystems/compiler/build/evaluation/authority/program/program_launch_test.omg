@@ -238,21 +238,29 @@ public machine test_case_stem_and_host_binding_indexes()
     require_true(b2.status == |hbc|::HOST_BINDING_OK && b2.new_len == 2u64);
     let b3: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 2u64, 20u32, |hbc|::BINDING_BINDING);
     require_true(b3.status == |hbc|::HOST_BINDING_OK && b3.new_len == 3u64);
-    require_true(bindings[0u64].boundary == 10u32 && bindings[1u64].boundary == 20u32 && bindings[2u64].boundary == 30u32);
+    let b4: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 3u64, 40u32, |hbc|::BINDING_REQUEST);
+    require_true(b4.status == |hbc|::HOST_BINDING_OK && b4.new_len == 4u64);
+    require_true(bindings[0u64].boundary == 10u32 && bindings[1u64].boundary == 20u32 && bindings[2u64].boundary == 30u32 && bindings[3u64].boundary == 40u32);
 
-    // Same boundary with same kind is idempotent.
-    let b_same: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 3u64, 20u32, |hbc|::BINDING_BINDING);
-    require_true(b_same.status == |hbc|::HOST_BINDING_OK && b_same.new_len == 3u64);
+    // Same boundary with same kind is idempotent (interior and tail).
+    let b_same: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 4u64, 20u32, |hbc|::BINDING_BINDING);
+    require_true(b_same.status == |hbc|::HOST_BINDING_OK && b_same.new_len == 4u64);
+    let b_same_tail: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 4u64, 40u32, |hbc|::BINDING_REQUEST);
+    require_true(b_same_tail.status == |hbc|::HOST_BINDING_OK && b_same_tail.new_len == 4u64);
 
     // Same boundary with different kind is rejected as conflicting.
-    let b_conflict: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 3u64, 20u32, |hbc|::BINDING_REQUEST);
-    require_true(b_conflict.status == |hbc|::HOST_BINDING_CONFLICT && b_conflict.new_len == 3u64);
+    let b_conflict: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 4u64, 20u32, |hbc|::BINDING_REQUEST);
+    require_true(b_conflict.status == |hbc|::HOST_BINDING_CONFLICT && b_conflict.new_len == 4u64);
 
-    // Binary search lookup returns exact kind or not found.
-    let l1: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 3u64, 10u32);
-    let l2: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 3u64, 30u32);
-    let l3: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 3u64, 25u32);
+    // Lookup exercises head, interior, tail, below-head, interior-gap, and above-tail.
+    let l1: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 4u64, 10u32);
+    let l2: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 4u64, 30u32);
+    let l_tail: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 4u64, 40u32);
+    let l_below: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 4u64, 5u32);
+    let l3: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 4u64, 25u32);
+    let l_above: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 4u64, 50u32);
     require_true(l1.found && l1.kind == |hbc|::BINDING_FILESYSTEM);
     require_true(l2.found && l2.kind == |hbc|::BINDING_REQUEST);
-    require_true(!l3.found);
+    require_true(l_tail.found && l_tail.kind == |hbc|::BINDING_REQUEST);
+    require_true(!l_below.found && !l3.found && !l_above.found);
 }

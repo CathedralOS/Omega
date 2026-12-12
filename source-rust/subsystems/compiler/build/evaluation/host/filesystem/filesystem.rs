@@ -332,11 +332,7 @@ impl TerminalEffectHandler for FilesystemAdapter {
         boundary: semantic_vocabulary::BoundaryMachineId,
         _: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
-        let needs_file = self
-            .host
-            .file_results
-            .binary_search_by_key(&boundary, |(id, _)| *id)
-            .ok()
+        let needs_file = lookup_sorted_by_key(&self.host.file_results, &boundary, |(id, _)| *id)
             .is_some_and(|result_index| self.host.file_results[result_index].1.needs_file());
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
@@ -396,10 +392,7 @@ impl FilesystemAdapter {
             .ok_or("filesystem call has no source-issued protocol custody")?;
         let action = call.action;
         let file_result = || {
-            self.host
-                .file_results
-                .binary_search_by_key(&call.site.boundary, |(id, _)| *id)
-                .ok()
+            lookup_sorted_by_key(&self.host.file_results, &call.site.boundary, |(id, _)| *id)
                 .map(|result_index| &self.host.file_results[result_index].1)
                 .ok_or("internal compiler error: missing filesystem result")
         };
@@ -807,6 +800,35 @@ fn unsigned(value: IntegerValue) -> Result<u64, String> {
             u64::try_from(value).map_err(|_| "filesystem count exceeds u64".into())
         }
         _ => Err("filesystem count is not unsigned".into()),
+    }
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match key(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match key(&slice[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by_key(target, key)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }
 

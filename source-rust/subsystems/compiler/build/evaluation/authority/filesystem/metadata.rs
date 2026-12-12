@@ -291,9 +291,7 @@ impl CanonicalFilesystemMetadataIndex {
             if last_verified_parent == Some(parent) {
                 continue;
             }
-            match canonical_rows[..row_index]
-                .binary_search_by(|(existing, _)| existing.as_slice().cmp(parent))
-                .ok()
+            match lookup_sorted_metadata_row(&canonical_rows[..row_index], parent)
                 .map(|slot| canonical_rows[slot].1)
             {
                 None => {
@@ -345,10 +343,35 @@ impl CanonicalFilesystemMetadataIndex {
     }
 
     pub fn row(&self, relative_path: &[u8]) -> Option<CanonicalFilesystemMetadataRowKind> {
-        self.rows
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(relative_path))
-            .ok()
-            .map(|slot| self.rows[slot].1)
+        lookup_sorted_metadata_row(&self.rows, relative_path).map(|slot| self.rows[slot].1)
+    }
+}
+
+fn lookup_sorted_metadata_row(
+    rows: &[(Vec<u8>, CanonicalFilesystemMetadataRowKind)],
+    target: &[u8],
+) -> Option<usize> {
+    let first = rows.first()?;
+    match first.0.as_slice().cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = rows.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match rows[last_index].0.as_slice().cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                rows[1..last_index]
+                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(target))
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }
 

@@ -160,7 +160,41 @@ public machine lookup_service_slot(
     identity_index: u32
 ) -> u64 {
     match service_count <= services.length {
-        true -> find_service_slot_bsearch(services, 0u64, service_count, identity_index),
+        true ->
+            match service_count == 0u64 {
+                true -> NO_PRIOR_SET,
+                false -> {
+                    let first_id: u32 = services[0u64].identity_index;
+                    match first_id == identity_index {
+                        true -> 0u64,
+                        false ->
+                            match identity_index < first_id {
+                                true -> NO_PRIOR_SET,
+                                false -> {
+                                    let last_index: u64 = service_count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> NO_PRIOR_SET,
+                                        false -> {
+                                            let last_id: u32 = services[last_index].identity_index;
+                                            match last_id == identity_index {
+                                                true -> last_index,
+                                                false ->
+                                                    match last_id < identity_index {
+                                                        true -> NO_PRIOR_SET,
+                                                        false ->
+                                                            match last_index > 1u64 {
+                                                                true -> find_service_slot_bsearch(services, 1u64, last_index, identity_index),
+                                                                false -> NO_PRIOR_SET
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            },
         false -> NO_PRIOR_SET
     }
 }
@@ -173,6 +207,7 @@ machine find_issued_service_bsearch(
 ) -> u64
     requires low_index <= high_index
     requires high_index <= issued.length
+    ensures result <= high_index
     terminates by high_index - low_index
 {
     match low_index < high_index {
@@ -199,6 +234,85 @@ machine find_issued_service_bsearch(
             }
         },
         false -> low_index
+    }
+}
+
+machine find_issued_service_tail_first(
+    issued: @[IssuedServiceRow],
+    count: u64,
+    identity_index: u32
+) -> u64
+    requires count <= issued.length
+    ensures result <= count
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_index: u64 = count - 1u64;
+            let last_id: u32 = issued[last_index].identity_index;
+            match last_id < identity_index {
+                true -> count,
+                false ->
+                    match last_id == identity_index {
+                        true -> last_index,
+                        false ->
+                            match last_index == 0u64 {
+                                true -> 0u64,
+                                false -> {
+                                    let first_id: u32 = issued[0u64].identity_index;
+                                    match identity_index <= first_id {
+                                        true -> 0u64,
+                                        false ->
+                                            match last_index == 1u64 {
+                                                true -> 1u64,
+                                                false -> find_issued_service_bsearch(issued, 1u64, last_index, identity_index)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine find_issued_service_fast(
+    issued: @[IssuedServiceRow],
+    count: u64,
+    identity_index: u32
+) -> u64
+    requires count <= issued.length
+    ensures result <= count
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first_id: u32 = issued[0u64].identity_index;
+            match identity_index <= first_id {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    match last_index == 0u64 {
+                        true -> 1u64,
+                        false -> {
+                            let last_id: u32 = issued[last_index].identity_index;
+                            match last_id == identity_index {
+                                true -> last_index,
+                                false ->
+                                    match last_id < identity_index {
+                                        true -> count,
+                                        false ->
+                                            match last_index == 1u64 {
+                                                true -> 1u64,
+                                                false -> find_issued_service_bsearch(issued, 1u64, last_index, identity_index)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -235,7 +349,7 @@ public machine issue_reflected_service(
                 structural_type: 0u64
             },
         false -> {
-            let pos: u64 = find_issued_service_bsearch(@issued[..], 0u64, count, identity_index);
+            let pos: u64 = find_issued_service_tail_first(@issued[..], count, identity_index);
             let already_present: bool = match pos < count {
                 true -> {
                     issued[pos].identity_index == identity_index
@@ -250,28 +364,24 @@ public machine issue_reflected_service(
                     },
                 false ->
                     match count < issued.length {
-                        true ->
-                            match pos <= count {
-                                true -> {
-                                    shift_issued_right(issued, pos, count);
-                                    issued[pos] = IssuedServiceRow {
-                                        identity_index: identity_index,
-                                        opaque_identity: marker_id,
-                                        structural_type: structural_type
-                                    };
-                                    $issued_count = count + 1u64;
-                                    OptionIssueResult {
-                                        status: OPT_OK,
-                                        opaque_identity: marker_id,
-                                        structural_type: structural_type
-                                    }
-                                },
-                                false -> OptionIssueResult {
-                                        status: OPT_ERR_CAPACITY,
-                                        opaque_identity: 0u64,
-                                        structural_type: 0u64
-                                    }
-                            },
+                        true -> {
+                            match pos < count {
+                                true -> shift_issued_right(issued, pos, count),
+                                false -> {
+                                }
+                            };
+                            issued[pos] = IssuedServiceRow {
+                                identity_index: identity_index,
+                                opaque_identity: marker_id,
+                                structural_type: structural_type
+                            };
+                            $issued_count = count + 1u64;
+                            OptionIssueResult {
+                                status: OPT_OK,
+                                opaque_identity: marker_id,
+                                structural_type: structural_type
+                            }
+                        },
                         false -> OptionIssueResult {
                                 status: OPT_ERR_CAPACITY,
                                 opaque_identity: 0u64,
@@ -558,7 +668,7 @@ public machine extend_service_option(
                             let id_idx: u32 = offset as u32;
                             let is_issued: bool = match issued_service_count <= issued_services.length {
                                 true -> {
-                                    let pos: u64 = find_issued_service_bsearch(issued_services, 0u64, issued_service_count, id_idx);
+                                    let pos: u64 = find_issued_service_fast(issued_services, issued_service_count, id_idx);
                                     match pos < issued_service_count {
                                         true -> {
                                             let row: IssuedServiceRow = issued_services[pos];
