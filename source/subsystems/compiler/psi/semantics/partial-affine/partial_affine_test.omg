@@ -201,6 +201,12 @@ public machine test_array_residual_mask_boundaries()
     require_true(limited.status == |pa|::PART_ERR_LIMIT && limited.count == 1u64 && output[0].seg_id == 2u64);
     let vacant: |pa|::ResidualResult = |pa|::fixed_array_residuals(64u64, 77u64, high, true, high, 0u64, @mutable output[..]);
     require_true(vacant.status == |pa|::PART_OK && vacant.count == 0u64);
+    let empty_scope: |pa|::ResidualResult = |pa|::fixed_array_residuals(63u64, 77u64, 0u64, true, high, 0u64, @mutable output[..]);
+    require_true(empty_scope.status == |pa|::PART_OK && empty_scope.count == 0u64);
+    let ends: u64 = high | 1u64;
+    let unscoped: |pa|::ResidualResult = |pa|::fixed_array_residuals(64u64, 77u64, ~ends, false, 0u64, 2u64, @mutable output[..]);
+    require_true(unscoped.status == |pa|::PART_OK && unscoped.count == 2u64);
+    require_true(output[0].seg_id == 63u64 && output[1].seg_id == 0u64);
     let invalid: |pa|::ResidualResult = |pa|::fixed_array_residuals(0u64, 77u64, 0u64, false, 0u64, 0u64, @mutable output[..]);
     require_true(invalid.status == |pa|::PART_ERR_INVALID && invalid.count == 0u64);
 }

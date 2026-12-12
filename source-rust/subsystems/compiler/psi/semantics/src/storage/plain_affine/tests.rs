@@ -2542,6 +2542,15 @@ fn nested_array_moves_preserve_the_prefix_and_whole_sibling() {
         ]
     );
     assert!(crate::partial_affine_residuals(&types, root, &moved, 2).is_none());
+    let same_element = [0, 2].map(|index| vec![Path::FixedIndex(0), Path::FixedIndex(index)]);
+    assert_eq!(
+        crate::partial_affine_residuals(&types, root, &same_element, 2).unwrap(),
+        [
+            (vec![Path::FixedIndex(1)], inner),
+            (vec![Path::FixedIndex(0), Path::FixedIndex(1)], element),
+        ]
+    );
+    assert!(crate::partial_affine_residuals(&types, root, &same_element, 1).is_none());
 }
 
 #[test]
@@ -2565,6 +2574,29 @@ fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
             StructuralTypeId::new(3).unwrap()
         ),]
     );
+    let high_index = u64::MAX - 1;
+    let field_at = |index, field| vec![Path::FixedIndex(index), Path::Field(Identity(field))];
+    let scope = [
+        field_at(1, 3),
+        field_at(1, 4),
+        vec![Path::FixedIndex(high_index)],
+    ];
+    let moved_once = [field_at(1, 3), field_at(high_index, 4)];
+    let leaf = types[2].id;
+    assert_eq!(
+        crate::partial_affine_residuals_in_regions(&types, root, &moved_once, &scope, 2).unwrap(),
+        [(field_at(high_index, 3), leaf), (field_at(1, 4), leaf)]
+    );
+    let fully_moved = [field_at(1, 3), field_at(1, 4), field_at(high_index, 4)];
+    assert_eq!(
+        crate::partial_affine_residuals_in_regions(&types, root, &fully_moved, &scope, 1).unwrap(),
+        [(field_at(high_index, 3), leaf)]
+    );
+    let invalid = [field_at(u64::MAX, 3)];
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &invalid, &scope, 4).is_none()
+    );
+
     let whole = vec![Vec::new()];
     assert!(crate::partial_affine_residuals_in_regions(&types, root, &moved, &whole, 1).is_none());
 }
