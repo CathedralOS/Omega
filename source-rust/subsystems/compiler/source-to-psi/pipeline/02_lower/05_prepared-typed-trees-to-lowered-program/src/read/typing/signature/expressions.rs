@@ -21,6 +21,34 @@ impl<'p> Converter<'p, '_> {
                 "mathematical function body with no value",
             ));
         };
+        if before.is_empty() {
+            let scope = Scope {
+                slots: &slots,
+                aliases: &aliases,
+                case: None,
+                recursion,
+                depth: 0,
+                induction: false,
+                value: Some(valuing),
+            };
+            return match last {
+                Statement::Arm {
+                    guard: ArmGuard::Always,
+                    target: Target::Value(value),
+                    ..
+                } => Ok(self.expression(machine, value, &scope)?.term),
+                Statement::Dispatch {
+                    subject,
+                    arms,
+                    default: None,
+                    ..
+                } => self.dispatch_value(machine, subject, arms, &scope, valuing),
+                _ => Err(reject_signature(
+                    machine,
+                    "mathematical function body other than one value or one dispatch",
+                )),
+            };
+        }
         let mut script = LawCase {
             citations: valuing.cited.to_vec(),
             ..LawCase::default()
@@ -47,45 +75,68 @@ impl<'p> Converter<'p, '_> {
                 } if self.states_law(*callee) => (true, self.names_result(*callee)),
                 _ => (false, true),
             };
-            let cited = script.citations.clone();
-            let here = Valuing {
-                cited: &cited,
-                ..*valuing
-            };
-            let scope = Scope {
-                slots: &slots,
-                aliases: &aliases,
-                case: None,
-                recursion,
-                depth: 0,
-                induction: false,
-                value: Some(&here),
-            };
             if !cites && slot.is_none() {
                 return Err(reject_signature(
                     machine,
                     "mathematical function body with a statement before its value",
                 ));
             }
-            let evidence = cites.then(|| {
-                self.cite_within(
+            if cites {
+                let cited = script.citations.clone();
+                let here = Valuing {
+                    cited: &cited,
+                    ..*valuing
+                };
+                let scope = Scope {
+                    slots: &slots,
+                    aliases: &aliases,
+                    case: None,
+                    recursion,
+                    depth: 0,
+                    induction: false,
+                    value: Some(&here),
+                };
+                let evidence = self.cite_within(
                     valuing.owner,
                     machine,
                     expression,
                     &scope,
                     &mut script,
                     true,
-                )
-            });
-            match (slot, valued) {
-                (Some(slot), true) => {
-                    // The value stands whether or not its law could be read.
+                );
+                match (slot, valued) {
+                    (Some(slot), true) => {
+                        // The value stands whether or not its law could be read.
+                        let bound = self.expression(machine, expression, &scope)?;
+                        *slots.get_mut(slot).ok_or_else(|| {
+                            foreign_signature(
+                                machine,
+                                "mathematical local outside its body's slots",
+                            )
+                        })? = Some(bound);
+                    }
+                    _ => evidence.map(|_| ())?,
+                }
+            } else {
+                let here = Valuing {
+                    cited: &script.citations,
+                    ..*valuing
+                };
+                let scope = Scope {
+                    slots: &slots,
+                    aliases: &aliases,
+                    case: None,
+                    recursion,
+                    depth: 0,
+                    induction: false,
+                    value: Some(&here),
+                };
+                if let Some(slot) = slot {
                     let bound = self.expression(machine, expression, &scope)?;
                     *slots.get_mut(slot).ok_or_else(|| {
                         foreign_signature(machine, "mathematical local outside its body's slots")
                     })? = Some(bound);
                 }
-                _ => evidence.transpose().map(|_| ())?,
             }
         }
         let here = Valuing {
@@ -211,18 +262,23 @@ impl<'p> Converter<'p, '_> {
             // A dispatch is a case analysis: at a field of another member of
             // a mutual block its hypothesis is a `Two` nothing reads.
             let mut context = shape.field_types(&mut self.signature.arena, data, case);
-            let two = self.signature.arena.insert(Term::Two);
+            let mut two = None;
             for field in 0..arity {
                 match shape.field_member(case, field) {
                     Some(member) if member == shape.member() => context.push(landing),
-                    Some(_) => context.push(two),
+                    Some(_) => {
+                        let unit =
+                            *two.get_or_insert_with(|| self.signature.arena.insert(Term::Two));
+                        context.push(unit);
+                    }
                     None => {}
                 }
             }
             context.extend(valuing.context.iter().copied());
             // The terms of the scope are terms of the branch as they stand,
             // so the branch knows its subject is this case.
-            let mut facts = valuing.facts.to_vec();
+            let mut facts = Vec::with_capacity(valuing.facts.len() + 1);
+            facts.extend_from_slice(valuing.facts);
             facts.push(self.signature.arena.insert(Term::Id {
                 ty,
                 left: bound.term,
@@ -292,7 +348,8 @@ impl<'p> Converter<'p, '_> {
             name,
         );
         let head = self.constant(entry);
-        let mut operands = vec![bound.term];
+        let mut operands = Vec::with_capacity(1 + variables.len());
+        operands.push(bound.term);
         operands.extend(variables);
         Ok(self.signature.arena.apply_arguments(head, &operands))
     }
@@ -340,9 +397,17 @@ impl<'p> Converter<'p, '_> {
             .get(callee)
             .map(|symbol| self.name(*symbol))
             .unwrap_or_default();
+        let source = program
+            .machine_context(valuing.owner)
+            .map(|row| &row.names)
+            .and_then(|names| names.declared);
         let actuals: Vec<_> = operands.iter().map(|operand| operand.term).collect();
-        let mut proofs = Vec::new();
         let retained = self.witness_functions.contains(&callee);
+        let mut proofs = if retained {
+            Vec::with_capacity(called.requires.len())
+        } else {
+            Vec::new()
+        };
         for premise in &called.requires {
             let goal = self.equality(callee, premise, &actuals, None)?;
             if valuing
@@ -355,10 +420,6 @@ impl<'p> Converter<'p, '_> {
                 }
                 continue;
             }
-            let source = program
-                .machine_context(valuing.owner)
-                .map(|row| &row.names)
-                .and_then(|names| names.declared);
             let statement = self.obligation(
                 id,
                 valuing,
@@ -406,6 +467,10 @@ impl<'p> Converter<'p, '_> {
             .get(callee)
             .map(|symbol| self.name(*symbol))
             .unwrap_or_default();
+        let source = program
+            .machine_context(valuing.owner)
+            .map(|row| &row.names)
+            .and_then(|names| names.declared);
         for &premise in premises {
             let goal = instantiate(&mut self.signature.arena, premise, actuals);
             if valuing
@@ -415,10 +480,6 @@ impl<'p> Converter<'p, '_> {
             {
                 continue;
             }
-            let source = program
-                .machine_context(valuing.owner)
-                .map(|row| &row.names)
-                .and_then(|names| names.declared);
             self.owe_statement(
                 id,
                 valuing,
@@ -529,7 +590,8 @@ impl<'p> Converter<'p, '_> {
         text: String,
         source: Option<source_text::SourceSpan>,
     ) -> Checked<u32> {
-        let mut hypotheses = valuing.premises.to_vec();
+        let mut hypotheses = Vec::with_capacity(valuing.premises.len() + valuing.facts.len());
+        hypotheses.extend_from_slice(valuing.premises);
         hypotheses.extend_from_slice(valuing.facts);
         let mut statement = self.implication(&hypotheses, goal);
         for &variable in valuing.context.iter().rev() {
@@ -612,6 +674,7 @@ impl<'p> Converter<'p, '_> {
         statement: u32,
     ) -> Checked<TermHandle> {
         let mut arguments = self.variables(valuing.context.len());
+        arguments.reserve(valuing.premises.len() + valuing.facts.len());
         for &premise in valuing.premises.iter().chain(valuing.facts) {
             arguments.push(self.premise_witness(id, premise)?);
         }
@@ -629,7 +692,8 @@ impl<'p> Converter<'p, '_> {
         let declared = self.program.record_type(id, record)?;
         let root = crate::body::self_place()
             .ok_or_else(|| foreign_signature(id, "self place identity"))?;
-        let mut inputs = vec![(StructuralCaseSubject::new(root, Vec::new()), term)];
+        let mut inputs = Vec::with_capacity(1 + declared.fields().len().min(operands.len()));
+        inputs.push((StructuralCaseSubject::new(root, Vec::new()), term));
         inputs.extend(
             declared
                 .fields()
@@ -661,6 +725,11 @@ impl<'p> Converter<'p, '_> {
         let inputs = self.record_inputs(id, record, term, operands)?;
         let mut evidence = Vec::new();
         let name = self.name(self.program.record_source(id, record)?.declaration);
+        let source = scope.value.and_then(|valuing| {
+            self.program
+                .machine_context(valuing.owner)
+                .and_then(|row| row.names.declared)
+        });
         for clause in &declared.requires {
             let goal = self.equality_at(id, clause, &[], None, &inputs)?;
             let Some(valuing) = scope.value else {
@@ -669,10 +738,6 @@ impl<'p> Converter<'p, '_> {
                     "record domain outside a checked definition",
                 ));
             };
-            let source = self
-                .program
-                .machine_context(valuing.owner)
-                .and_then(|row| row.names.declared);
             let statement = self.obligation(
                 id,
                 valuing,
@@ -917,17 +982,26 @@ impl<'p> Converter<'p, '_> {
                         operands.push(self.expression(id, argument, scope)?);
                     }
                     let passing = self.passed(id, machines, outer)?;
-                    let mut actuals = passing.clone();
+                    let mut actuals = Vec::with_capacity(passing.len() + operands.len());
+                    actuals.extend_from_slice(&passing);
                     actuals.extend(operands.iter().map(|operand| operand.term));
                     let premises = self
                         .generic_premises
                         .iter()
                         .find(|(machine, _)| *machine == head)
-                        .map(|(_, premises)| premises.clone())
+                        .map(|(_, premises)| {
+                            if premises.is_empty() {
+                                None
+                            } else {
+                                Some(premises.clone())
+                            }
+                        })
                         .ok_or_else(|| {
                             foreign_signature(id, "generic mathematical machine lost its premises")
                         })?;
-                    self.owed_at(id, head, &premises, &actuals, scope)?;
+                    if let Some(premises) = premises {
+                        self.owed_at(id, head, &premises, &actuals, scope)?;
+                    }
                     if let Some(fuel) = scope.value.and_then(|valuing| valuing.fuel)
                         && fuel.machine == head
                     {
@@ -959,6 +1033,7 @@ impl<'p> Converter<'p, '_> {
                         })?;
                     self.ranked_on(machine, subject, true)?;
                     let mut rest = passing;
+                    rest.reserve(operands.len().saturating_sub(1));
                     rest.extend(
                         operands
                             .iter()
@@ -980,6 +1055,7 @@ impl<'p> Converter<'p, '_> {
                     return Ok(plain(self.signature.arena.apply_arguments(result, &rest)));
                 }
                 let mut actuals = self.passed(id, machines, outer)?;
+                actuals.reserve(arguments.len());
                 for argument in arguments {
                     actuals.push(self.expression(id, argument, scope)?.term);
                 }
@@ -990,11 +1066,19 @@ impl<'p> Converter<'p, '_> {
                     .generic_premises
                     .iter()
                     .find(|(machine, _)| *machine == head)
-                    .map(|(_, premises)| premises.clone())
+                    .map(|(_, premises)| {
+                        if premises.is_empty() {
+                            None
+                        } else {
+                            Some(premises.clone())
+                        }
+                    })
                     .ok_or_else(|| {
                         foreign_signature(id, "generic mathematical machine lost its premises")
                     })?;
-                self.owed_at(id, head, &premises, &actuals, scope)?;
+                if let Some(premises) = premises {
+                    self.owed_at(id, head, &premises, &actuals, scope)?;
+                }
                 let function = self.constant(function);
                 Ok(plain(
                     self.signature.arena.apply_arguments(function, &actuals),
@@ -1072,20 +1156,18 @@ impl<'p> Converter<'p, '_> {
                     };
                     return Ok(plain(self.signature.arena.apply_arguments(result, &rest)));
                 }
-                if self.helper(*callee)
-                    && let Some(valuing) = scope.value
-                {
-                    // Read in place, whatever its body is, and no longer a
-                    // machine nothing calls.
-                    self.laws(*callee)?;
-                    *self.machines.get_mut(*callee).expect("row read by `laws`") =
-                        Read::Cites { called: true };
-                    let slots: Vec<_> = operands.iter().copied().map(Some).collect();
-                    return self
-                        .body_value(*callee, slots, scope.recursion, valuing)
-                        .map(plain);
-                }
                 if self.helper(*callee) {
+                    if let Some(valuing) = scope.value {
+                        // Read in place, whatever its body is, and no longer a
+                        // machine nothing calls.
+                        self.laws(*callee)?;
+                        *self.machines.get_mut(*callee).expect("row read by `laws`") =
+                            Read::Cites { called: true };
+                        let slots: Vec<_> = operands.iter().copied().map(Some).collect();
+                        return self
+                            .body_value(*callee, slots, scope.recursion, valuing)
+                            .map(plain);
+                    }
                     let body = self.body(*callee)?;
                     let (aliases, statements) = spine(body);
                     let Some((
@@ -1126,10 +1208,11 @@ impl<'p> Converter<'p, '_> {
                 let function = self.function(*callee)?;
                 let proofs = self.owed(id, *callee, &operands, scope)?;
                 let function = self.constant(function);
-                let mut operands: Vec<_> = operands.iter().map(|operand| operand.term).collect();
-                operands.extend(proofs);
+                let mut actuals = Vec::with_capacity(operands.len() + proofs.len());
+                actuals.extend(operands.iter().map(|operand| operand.term));
+                actuals.extend(proofs);
                 Ok(plain(
-                    self.signature.arena.apply_arguments(function, &operands),
+                    self.signature.arena.apply_arguments(function, &actuals),
                 ))
             }
             // A stored selection of a mathematical machine is its definition,
