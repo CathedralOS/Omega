@@ -267,7 +267,8 @@ pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> 
 
 #[derive(Default)]
 pub(crate) struct Premises {
-    pub(crate) literals: Vec<(u32, u64)>,
+    // Original input, literal bits, unique defining register before copies.
+    pub(crate) literals: Vec<(u32, u64, usize)>,
     pub(crate) entries: Vec<(u32, i128, i128)>,
     pub(crate) flags: Option<&'static str>,
 }
@@ -326,12 +327,12 @@ pub(crate) fn verify(
     }
     // A price-preserving substitution can also replace one known
     // register with another of equal bits. Keep their distinct symbols
-    // unless the original input identifies just one external source.
+    // unless the inventory traces them to the same literal producer.
     let mut ambiguous = Vec::new();
-    for &(source, bits) in &premises.literals {
+    for &(source, bits, producer) in &premises.literals {
         if inputs.iter().any(|&(number, _)| number == source)
-            && premises.literals.iter().any(|&(other, value)| {
-                other != source
+            && premises.literals.iter().any(|&(other, value, origin)| {
+                origin != producer
                     && value == bits
                     && inputs.iter().any(|&(number, _)| number == other)
             })
@@ -358,10 +359,10 @@ pub(crate) fn verify(
         if ambiguous.contains(register) {
             continue;
         }
-        if let Some((_, bits)) = premises
+        if let Some((_, bits, _)) = premises
             .literals
             .iter()
-            .find(|(number, _)| number == register)
+            .find(|(number, _, _)| number == register)
         {
             *value = Value::literal(*bits);
         } else if use_parameter_ranges
@@ -438,6 +439,9 @@ pub(crate) fn verify(
     let mut leaves = Vec::new();
     for leaf in external.split_terminator(',') {
         let register = leaf.parse().map_err(|_| Invalid("bad leaf"))?;
+        if leaves.iter().any(|&(prior, _)| prior == register) {
+            return Err(Invalid("repeated external identity"));
+        }
         let last = original
             .iter()
             .rposition(|row| row.reads.contains(&register))

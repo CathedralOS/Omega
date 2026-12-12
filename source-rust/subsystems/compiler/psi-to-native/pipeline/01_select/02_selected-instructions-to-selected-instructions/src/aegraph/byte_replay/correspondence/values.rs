@@ -299,6 +299,21 @@ impl Algebra {
                         _ => second.clone(),
                     });
                 }
+                if operation == "and"
+                    && let Some(bits) = first.constant()
+                    && bits & bits.wrapping_add(1) == 0
+                {
+                    return if bits == u64::MAX {
+                        Ok(second.clone())
+                    } else {
+                        self.unary("mask", bits.trailing_ones() as u8, second)
+                    };
+                }
+                if matches!(operation, "or" | "xor")
+                    && self.possible_bits(first) & self.possible_bits(second) == 0
+                {
+                    return first.clone().sum(second.clone());
+                }
                 Ok(self.intern(Symbol::Binary(operation, first.clone(), second.clone())))
             }
             [left, right, addend]
@@ -310,7 +325,39 @@ impl Algebra {
         }
     }
 
+    // A sum can carry beyond either operand. Only narrow a single term
+    // with a power-of-two coefficient, which shifts without a carry.
+    fn possible_bits(&self, value: &Value) -> u64 {
+        if let Some(bits) = value.constant() {
+            return bits;
+        }
+        if let [(symbols, coefficient)] = value.0.as_slice()
+            && coefficient.is_power_of_two()
+            && let [index] = symbols.as_slice()
+        {
+            let bits = match self.0[*index] {
+                Symbol::Unary("mask", width, _) => (1u64 << width) - 1,
+                Symbol::Unary("logical", count, _) => u64::MAX >> count,
+                _ => u64::MAX,
+            };
+            return bits << coefficient.trailing_zeros();
+        }
+        u64::MAX
+    }
+
     fn unary(&mut self, operation: &'static str, amount: u8, value: &Value) -> Check<Value> {
+        if operation == "logical"
+            && let [(symbols, 1)] = value.0.as_slice()
+            && let [index] = symbols.as_slice()
+            && let Symbol::Unary("logical", count, inner) = &self.0[*index]
+        {
+            let total = amount + count;
+            return if total >= 64 {
+                Ok(Value::literal(0))
+            } else {
+                self.unary(operation, total, &inner.clone())
+            };
+        }
         // A logical right shift has already cleared its high bits.
         if matches!(operation, "mask" | "sign")
             && let [(symbols, 1)] = value.0.as_slice()
