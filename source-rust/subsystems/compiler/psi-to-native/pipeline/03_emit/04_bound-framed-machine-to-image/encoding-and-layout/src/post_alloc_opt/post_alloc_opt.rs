@@ -43,13 +43,16 @@ pub(crate) fn optimize_function_fragment(
     let mut changed = false;
     changed |=
         spill_reload::eliminate_redundant_spill_reloads(fragment, architecture, frame_layout);
-    let live_out_gprs = if architecture == Architecture::X86_64 {
-        compute_x86_64_live_out_gprs(fragment)
+    let live_out = if architecture == Architecture::X86_64 {
+        compute_x86_64_live_out(fragment)
     } else {
         Vec::new()
     };
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
-        let block_live_out = live_out_gprs.get(block_idx).copied().unwrap_or(0xffff);
+        let block_live_out = live_out
+            .get(block_idx)
+            .copied()
+            .unwrap_or(0xffff | LIVE_FLAGS_BIT);
         changed |= optimize_block(&mut block.instructions, architecture, block_live_out);
     }
     if architecture == Architecture::X86_64 {
@@ -84,9 +87,13 @@ pub(crate) fn replay_optimized_source(
     Ok(optimized)
 }
 
-/// Backward dataflow analysis computing conservative live-out GPR bitmasks (`u16`)
-/// for each block in an x86-64 `FunctionFragment`.
-fn compute_x86_64_live_out_gprs(fragment: &FunctionFragment) -> Vec<u16> {
+const LIVE_FLAGS_BIT: u32 = 1 << 16;
+const LIVE_ALL_MASK: u32 = 0xffff | LIVE_FLAGS_BIT;
+
+/// Backward dataflow analysis computing conservative live-out bitmasks (`u32`)
+/// for each block in an x86-64 `FunctionFragment`: bits `0..15` are GPRs and
+/// bit `16` (`LIVE_FLAGS_BIT`) is `RFLAGS`.
+fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
     let n = fragment.blocks.len();
     if n == 0 {
         return Vec::new();
@@ -106,7 +113,7 @@ fn compute_x86_64_live_out_gprs(fragment: &FunctionFragment) -> Vec<u16> {
     };
 
     let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut exit_live: Vec<u16> = vec![0; n];
+    let mut exit_live: Vec<u32> = vec![0; n];
     for (src, block) in fragment.blocks.iter().enumerate() {
         let mut terminated = false;
         for row in &block.instructions {
@@ -118,7 +125,7 @@ fn compute_x86_64_live_out_gprs(fragment: &FunctionFragment) -> Vec<u16> {
                                 succs[src].push(dst);
                             }
                         } else {
-                            exit_live[src] = 0xffff;
+                            exit_live[src] = LIVE_ALL_MASK;
                         }
                         terminated = true;
                     }
@@ -128,14 +135,14 @@ fn compute_x86_64_live_out_gprs(fragment: &FunctionFragment) -> Vec<u16> {
                                 succs[src].push(t);
                             }
                         } else {
-                            exit_live[src] = 0xffff;
+                            exit_live[src] = LIVE_ALL_MASK;
                         }
                         if let Some(f) = index_of(cond.when_fallthrough_block) {
                             if !succs[src].contains(&f) {
                                 succs[src].push(f);
                             }
                         } else {
-                            exit_live[src] = 0xffff;
+                            exit_live[src] = LIVE_ALL_MASK;
                         }
                         terminated = true;
                     }
@@ -155,7 +162,8 @@ fn compute_x86_64_live_out_gprs(fragment: &FunctionFragment) -> Vec<u16> {
                         ..
                     }
             ) {
-                exit_live[src] = 0xffff;
+                // Function exits/traps never read RFLAGS, but conservatively keep GPRs live.
+                exit_live[src] |= 0xffff;
                 terminated = true;
             }
         }
@@ -165,13 +173,13 @@ fn compute_x86_64_live_out_gprs(fragment: &FunctionFragment) -> Vec<u16> {
                     succs[src].push(src + 1);
                 }
             } else {
-                exit_live[src] = 0xffff;
+                exit_live[src] = LIVE_ALL_MASK;
             }
         }
     }
 
-    let mut live_in = vec![0u16; n];
-    let mut live_out = vec![0u16; n];
+    let mut live_in = vec![0u32; n];
+    let mut live_out = vec![0u32; n];
     loop {
         let mut changed = false;
         for b in (0..n).rev() {
@@ -182,7 +190,7 @@ fn compute_x86_64_live_out_gprs(fragment: &FunctionFragment) -> Vec<u16> {
             live_out[b] = out;
             let mut live = out;
             for row in fragment.blocks[b].instructions.iter().rev() {
-                step_backward_x86_64_gpr_liveness(row, &mut live);
+                step_backward_x86_64_liveness(row, &mut live);
             }
             if live != live_in[b] {
                 live_in[b] = live;
@@ -196,30 +204,60 @@ fn compute_x86_64_live_out_gprs(fragment: &FunctionFragment) -> Vec<u16> {
     live_out
 }
 
-fn step_backward_x86_64_gpr_liveness(row: &FunctionFragmentInstructionSpan, live: &mut u16) {
-    if row.bytes.is_empty() || row.branch.is_some() {
+fn step_backward_x86_64_liveness(row: &FunctionFragmentInstructionSpan, live: &mut u32) {
+    if let Some(branch) = row.branch.as_deref() {
+        if matches!(branch, FunctionFragmentBranchEvidence::Conditional(_)) {
+            *live |= LIVE_FLAGS_BIT;
+        }
+        return;
+    }
+    if row.bytes.is_empty() {
         return;
     }
     if !matches!(row.control, FunctionFragmentControlProvenance::None) {
-        *live = 0xffff;
+        if matches!(
+            row.control,
+            FunctionFragmentControlProvenance::Return { .. }
+                | FunctionFragmentControlProvenance::TailCall { .. }
+                | FunctionFragmentControlProvenance::InternalCall { .. }
+                | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+        ) {
+            *live = 0xffff;
+        } else {
+            *live = LIVE_ALL_MASK;
+        }
+        return;
+    }
+    if row.bytes.as_slice() == [0xc5, 0xf8, 0x77] {
+        // `vzeroupper` neither reads nor writes GPRs or RFLAGS.
         return;
     }
     let d = decode_x86_64(&row.bytes);
     if !d.is_barrier {
-        let writes = if is_partial_gpr_write(&row.bytes) {
+        let writes_gpr = if is_partial_gpr_write(&row.bytes) {
             0
         } else {
-            (d.writes as u16) & !(1u16 << 4)
+            (d.writes as u32) & 0xffff & !(1u32 << 4)
         };
-        let reads = d.reads as u16;
-        *live = (*live & !writes) | reads;
+        let writes_flags = if (d.writes & REG_FLAGS) != 0 {
+            LIVE_FLAGS_BIT
+        } else {
+            0
+        };
+        let reads_gpr = (d.reads as u32) & 0xffff;
+        let reads_flags = if (d.reads & REG_FLAGS) != 0 {
+            LIVE_FLAGS_BIT
+        } else {
+            0
+        };
+        *live = (*live & !(writes_gpr | writes_flags)) | reads_gpr | reads_flags;
         return;
     }
     if let Some(gpr_reads) = decode_vex_simd_gpr_reads(&row.bytes) {
-        *live |= gpr_reads;
+        *live |= u32::from(gpr_reads);
         return;
     }
-    *live = 0xffff;
+    *live = LIVE_ALL_MASK;
 }
 
 /// Elide trailing unconditional `jmp` instructions whose destination is the
@@ -317,7 +355,7 @@ fn is_region_eligible(
 fn optimize_block(
     rows: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
-    block_live_out_gprs: u16,
+    block_live_out: u32,
 ) -> bool {
     let mut foreign_sites = Vec::new();
     for row in rows.iter() {
@@ -330,11 +368,11 @@ fn optimize_block(
     }
     let mut live_after_row = Vec::new();
     if architecture == Architecture::X86_64 && !rows.is_empty() {
-        live_after_row.resize(rows.len(), 0xffffu16);
-        let mut live = block_live_out_gprs;
+        live_after_row.resize(rows.len(), LIVE_ALL_MASK);
+        let mut live = block_live_out;
         for idx in (0..rows.len()).rev() {
             live_after_row[idx] = live;
-            step_backward_x86_64_gpr_liveness(&rows[idx], &mut live);
+            step_backward_x86_64_liveness(&rows[idx], &mut live);
         }
     }
     let mut changed = false;
@@ -350,15 +388,12 @@ fn optimize_block(
         while end < len && is_region_eligible(&rows[end], architecture, &foreign_sites) {
             end += 1;
         }
-        let flags_dead_at_end = end < len
-            && matches!(
-                rows[end].control,
-                FunctionFragmentControlProvenance::Return { .. }
-                    | FunctionFragmentControlProvenance::TailCall { .. }
-                    | FunctionFragmentControlProvenance::InternalCall { .. }
-                    | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
-            );
-        let live_gpr_at_end = live_after_row.get(end - 1).copied().unwrap_or(0xffff);
+        let live_at_end = live_after_row
+            .get(end - 1)
+            .copied()
+            .unwrap_or(LIVE_ALL_MASK);
+        let flags_dead_at_end = (live_at_end & LIVE_FLAGS_BIT) == 0;
+        let live_gpr_at_end = (live_at_end & 0xffff) as u16;
         changed |= optimize_region(
             &mut rows[start..end],
             architecture,

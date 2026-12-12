@@ -60,6 +60,31 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         }
         let op2 = bytes[idx];
         idx += 1;
+        // `cmovcc r, r` (`0x0f 0x40..=0x4f`, reg-reg only, no 0x66).
+        if (0x40..=0x4f).contains(&op2) && bytes[0] != 0x66 {
+            let size = if (rex & 0x08) != 0 { 8 } else { 4 };
+            let Some((reg, RmOperand::Reg(src), end)) =
+                decode_modrm(bytes, idx, rex_r, rex_x, rex_b, size)
+            else {
+                return DecodedInsn::BARRIER;
+            };
+            if end != bytes.len() {
+                return DecodedInsn::BARRIER;
+            }
+            return DecodedInsn::pure(x86_gpr(reg) | x86_gpr(src) | REG_FLAGS, x86_gpr(reg), 1);
+        }
+        // `setcc r8` (`0x0f 0x90..=0x9f /0`, reg only, no 0x66; avoid high-byte ah..bh without REX).
+        if (0x90..=0x9f).contains(&op2) && bytes[0] != 0x66 {
+            let Some((subop, RmOperand::Reg(dst), end)) =
+                decode_modrm(bytes, idx, 0, rex_x, rex_b, 1)
+            else {
+                return DecodedInsn::BARRIER;
+            };
+            if end != bytes.len() || subop != 0 || (rex == 0 && dst >= 4) {
+                return DecodedInsn::BARRIER;
+            }
+            return DecodedInsn::pure(x86_gpr(dst) | REG_FLAGS, x86_gpr(dst), 1);
+        }
         // `imul r, r/m` (`0x0f 0xaf /r`)
         if op2 == 0xaf {
             let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 8) else {
@@ -102,6 +127,26 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             };
         }
         return DecodedInsn::BARRIER;
+    }
+
+    // `movslq r64, r/m32` (`REX.W 0x63 /r`, no 0x66)
+    if op == 0x63 && (rex & 0x08) != 0 && bytes[0] != 0x66 {
+        let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 4) else {
+            return DecodedInsn::BARRIER;
+        };
+        if end != bytes.len() {
+            return DecodedInsn::BARRIER;
+        }
+        return match rm {
+            RmOperand::Reg(src) => DecodedInsn::pure(x86_gpr(src), x86_gpr(reg), 1),
+            RmOperand::Mem { reads, loc } => DecodedInsn {
+                reads,
+                writes: x86_gpr(reg),
+                mem: MemAccess::Load(loc),
+                latency: 4,
+                is_barrier: false,
+            },
+        };
     }
 
     // `mov r, r/m` (`0x8b`), `mov r/m, r` (`0x89`), `lea r, m` (`0x8d`)
@@ -210,6 +255,20 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             },
             RmOperand::Mem { .. } => DecodedInsn::BARRIER,
         };
+    }
+
+    // `test r8, imm8` (`0xf6 /0 imm8`) and `test r32/r64, imm32` (`0xf7 /0 imm32`), reg only, no 0x66.
+    if matches!(op, 0xf6 | 0xf7) && bytes[0] != 0x66 {
+        let imm_len = if op == 0xf6 { 1 } else { 4 };
+        let Some((subop, RmOperand::Reg(rm_reg), end)) =
+            decode_modrm(bytes, idx, 0, rex_x, rex_b, 8)
+        else {
+            return DecodedInsn::BARRIER;
+        };
+        if subop == 0 && end + imm_len == bytes.len() && (op != 0xf6 || rex != 0 || rm_reg < 4) {
+            return DecodedInsn::pure(x86_gpr(rm_reg), REG_FLAGS, 1);
+        }
+        return DecodedInsn::BARRIER;
     }
 
     // Immediate ALU (`0x81` imm32, `0x83` imm8) and shifts (`0xc1` imm8) on registers only.
