@@ -87,11 +87,44 @@ public machine contains_u64(
     }
 }
 
+machine dense_hit_u64(
+    items: @[u64],
+    needle: u64
+) -> bool {
+    transition needle < items.length {
+        true ->
+            match items[needle] == needle {
+                true -> true,
+                _ ->
+                    match needle > 0u64 {
+                        true -> items[needle - 1u64] == needle,
+                        _ -> false
+                    }
+            },
+        _ ->
+            match needle > 0u64 {
+                true -> {
+                    let prev: u64 = needle - 1u64;
+                    transition prev < items.length {
+                        true -> {
+                            items[prev] == needle
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
 public machine contains_sorted_u64(
     items: @[u64],
     needle: u64
 ) -> bool {
-    binary_search(items, needle, 0u64, items.length)
+    match dense_hit_u64(items, needle) {
+        true -> true,
+        _ -> binary_search(items, needle, 0u64, items.length)
+    }
 
     machine binary_search(
         items: @[u64],
@@ -137,9 +170,13 @@ public machine contains_u64_adaptive(
     items: @[u64],
     needle: u64
 ) -> bool {
-    match items.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(items) {
-        true -> contains_sorted_u64(items, needle),
-        _ -> contains_u64(items, needle)
+    match dense_hit_u64(items, needle) {
+        true -> true,
+        _ ->
+            match items.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(items) {
+                true -> contains_sorted_u64(items, needle),
+                _ -> contains_u64(items, needle)
+            }
     }
 }
 
