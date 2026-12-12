@@ -1,0 +1,249 @@
+use callable_binder.omg as cb;
+
+public data Trap {}
+
+public trait Stage04CallableBinderTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine empty_pair(
+) -> |cb|::SymbolPair {
+    |cb|::SymbolPair { left_symbol: 0u64, right_symbol: 0u64 }
+}
+
+public machine test_bound_partitioning_and_lazy_carrier_comparison()
+    satisfies Stage04CallableBinderTests::run
+    crashes? Trap
+{
+    let bound_entries: [|cb|::BoundEntry; 2] = [
+        |cb|::BoundEntry {
+            parameter_symbol: 10u64,
+            kind: |cb|::BOUND_KIND_TYPE,
+            target_id: 99u64
+        },
+        |cb|::BoundEntry {
+            parameter_symbol: 11u64,
+            kind: |cb|::BOUND_KIND_PARAMETER,
+            target_id: 21u64
+        }
+    ];
+    let required_params: [|cb|::StaticParameterSpec; 2] = [
+        |cb|::StaticParameterSpec {
+            symbol: 30u64,
+            kind: |cb|::PARAM_KIND_TYPE,
+            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            carrier_type_id: 0u64,
+            carrier_valid: true
+        },
+        |cb|::StaticParameterSpec {
+            symbol: 31u64,
+            kind: |cb|::PARAM_KIND_CONST,
+            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            carrier_type_id: 30u64,
+            carrier_valid: true
+        }
+    ];
+    let supplied_params: [|cb|::StaticParameterSpec; 2] = [
+        |cb|::StaticParameterSpec {
+            symbol: 40u64,
+            kind: |cb|::PARAM_KIND_TYPE,
+            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            carrier_type_id: 0u64,
+            carrier_valid: true
+        },
+        |cb|::StaticParameterSpec {
+            symbol: 41u64,
+            kind: |cb|::PARAM_KIND_CONST,
+            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            carrier_type_id: 40u64,
+            carrier_valid: true
+        }
+    ];
+
+    mutable substitutions: [|cb|::SymbolPair; 4] = [empty_pair(), empty_pair(), empty_pair(), empty_pair()];
+    mutable correspondences: [|cb|::SymbolPair; 4] = [empty_pair(), empty_pair(), empty_pair(), empty_pair()];
+    let partitioned: |cb|::PartitionedBindings = |cb|::partition_bound_entries(
+        @bound_entries[..],
+        2u64,
+        @required_params[..],
+        @supplied_params[..],
+        2u64,
+        @mutable substitutions[..],
+        @mutable correspondences[..]
+    );
+    assert_true(!partitioned.overflowed);
+    assert_true(partitioned.substitution_count == 1u64);
+    assert_true(partitioned.correspondence_count == 3u64);
+    assert_true(substitutions[0u64].left_symbol == 10u64 && substitutions[0u64].right_symbol == 99u64);
+    assert_true(correspondences[1u64].left_symbol == 30u64 && correspondences[1u64].right_symbol == 40u64);
+
+    let no_apps: [u8; 1] = [|cb|::MULTIPLICITY_UNRESTRICTED];
+    // Type-only comparison skips building carrier binders.
+    let type_only: |cb|::StaticParameterCheckOutcome = |cb|::compare_static_parameters(
+        @required_params[..],
+        1u64,
+        @supplied_params[..],
+        1u64,
+        @substitutions[..],
+        partitioned.substitution_count,
+        @correspondences[..],
+        partitioned.correspondence_count,
+        false,
+        @no_apps[..],
+        0u64
+    );
+    assert_true(type_only.verdict == |cb|::VERDICT_OK && !type_only.carrier_binders_built);
+
+    // Const carrier `30` (req) vs `40` (sup) resolves to matching correspondence tag -> OK with binders built.
+    let with_const: |cb|::StaticParameterCheckOutcome = |cb|::compare_static_parameters(
+        @required_params[..],
+        2u64,
+        @supplied_params[..],
+        2u64,
+        @substitutions[..],
+        partitioned.substitution_count,
+        @correspondences[..],
+        partitioned.correspondence_count,
+        false,
+        @no_apps[..],
+        0u64
+    );
+    assert_true(with_const.verdict == |cb|::VERDICT_OK && with_const.carrier_binders_built);
+
+    // Mismatched carrier rejects static parameters.
+    let bad_supplied: [|cb|::StaticParameterSpec; 2] = [
+        supplied_params[0u64],
+        |cb|::StaticParameterSpec {
+            symbol: 41u64,
+            kind: |cb|::PARAM_KIND_CONST,
+            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            carrier_type_id: 777u64,
+            carrier_valid: true
+        }
+    ];
+    let bad_const: |cb|::StaticParameterCheckOutcome = |cb|::compare_static_parameters(
+        @required_params[..],
+        2u64,
+        @bad_supplied[..],
+        2u64,
+        @substitutions[..],
+        partitioned.substitution_count,
+        @correspondences[..],
+        partitioned.correspondence_count,
+        false,
+        @no_apps[..],
+        0u64
+    );
+    assert_true(bad_const.verdict == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+}
+
+public machine test_finite_multiplicity_bounds_and_admits_types_only()
+    satisfies Stage04CallableBinderTests::run
+    crashes? Trap
+{
+    let shared_only: [u8; 2] = [
+        |cb|::MULTIPLICITY_UNRESTRICTED,
+        |cb|::MULTIPLICITY_UNRESTRICTED
+    ];
+    let mixed_refs: [u8; 2] = [|cb|::MULTIPLICITY_UNRESTRICTED, |cb|::MULTIPLICITY_AFFINE];
+
+    // Ordinary callback demanding Unrestricted on an Affine binder fails.
+    assert_true(!|cb|::type_parameter_properties_match(|cb|::MULTIPLICITY_AFFINE, |cb|::MULTIPLICITY_UNRESTRICTED, false, @shared_only[..], 2u64));
+    // Finite per-member expansion with all Unrestricted applications succeeds.
+    assert_true(|cb|::type_parameter_properties_match(|cb|::MULTIPLICITY_AFFINE, |cb|::MULTIPLICITY_UNRESTRICTED, true, @shared_only[..], 2u64));
+    // Finite per-member expansion containing an exclusive (Affine) reference fails.
+    assert_true(!|cb|::type_parameter_properties_match(|cb|::MULTIPLICITY_AFFINE, |cb|::MULTIPLICITY_UNRESTRICTED, true, @mixed_refs[..], 2u64));
+    // Empty finite application set succeeds vacuously.
+    assert_true(|cb|::type_parameter_properties_match(|cb|::MULTIPLICITY_AFFINE, |cb|::MULTIPLICITY_UNRESTRICTED, true, @mixed_refs[..], 0u64));
+
+    let nodes: [u8; 5] = [
+        |cb|::EXPR_NODE_TYPE_EXPRESSION,
+        |cb|::EXPR_NODE_BINARY,
+        |cb|::EXPR_NODE_BOOLEAN,
+        |cb|::EXPR_NODE_UNARY,
+        |cb|::EXPR_NODE_RUNTIME_VALUE
+    ];
+    let type_only_facts: [|cb|::ExpressionSubtreeRow; 1] = [|cb|::ExpressionSubtreeRow { is_valid: true, node_offset: 0u64, node_count: 4u64 }];
+    let runtime_facts: [|cb|::ExpressionSubtreeRow; 1] = [|cb|::ExpressionSubtreeRow { is_valid: true, node_offset: 0u64, node_count: 5u64 }];
+    assert_true(!|cb|::contract_admits_types_only(@type_only_facts[..], 0u64, @nodes[..]));
+    assert_true(|cb|::contract_admits_types_only(@type_only_facts[..], 1u64, @nodes[..]));
+    assert_true(!|cb|::contract_admits_types_only(@runtime_facts[..], 1u64, @nodes[..]));
+}
+
+public machine test_evaluate_callable_binder_contracts_effects_and_termination()
+    satisfies Stage04CallableBinderTests::run
+    crashes? Trap
+{
+    let binder: |cb|::CallbackBinderContract = |cb|::CallbackBinderContract {
+        has_invokes: false,
+        reaches_closed: false,
+        has_conformance_bounds: false,
+        has_native_callback_params: false,
+        runtime_parameter_count: 2u64,
+        has_non_crash_contracts: false,
+        declares_no_crash_route: true,
+        has_explicit_crash_routes: false,
+        suspends: false,
+        blocks: false,
+        termination_guarantee: |cb|::TERMINATION_UNCONDITIONAL
+    };
+    let clean_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+        has_entry: true,
+        has_conformance_bounds: false,
+        runtime_parameter_count: 2u64,
+        has_authored_crashes: false,
+        suspends: false,
+        blocks: false,
+        published_termination: |cb|::TERMINATION_UNCONDITIONAL
+    };
+    assert_true(|cb|::evaluate_callable_binder(binder, clean_callback, |cb|::VERDICT_OK, false) == |cb|::VERDICT_OK);
+    assert_true(|cb|::evaluate_callable_binder(binder, clean_callback, |cb|::VERDICT_OK, true) == |cb|::VERDICT_REJECT_PRECONDITION);
+
+    let crashing_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+        has_entry: true,
+        has_conformance_bounds: false,
+        runtime_parameter_count: 2u64,
+        has_authored_crashes: true,
+        suspends: false,
+        blocks: false,
+        published_termination: |cb|::TERMINATION_UNCONDITIONAL
+    };
+    assert_true(|cb|::evaluate_callable_binder(binder, crashing_callback, |cb|::VERDICT_OK, false) == |cb|::VERDICT_REJECT_CRASHES_NONE);
+
+    let suspending_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+        has_entry: true,
+        has_conformance_bounds: false,
+        runtime_parameter_count: 2u64,
+        has_authored_crashes: false,
+        suspends: true,
+        blocks: false,
+        published_termination: |cb|::TERMINATION_UNCONDITIONAL
+    };
+    assert_true(|cb|::evaluate_callable_binder(binder, suspending_callback, |cb|::VERDICT_OK, false) == |cb|::VERDICT_REJECT_EFFECTS);
+
+    let non_terminating_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+        has_entry: true,
+        has_conformance_bounds: false,
+        runtime_parameter_count: 2u64,
+        has_authored_crashes: false,
+        suspends: false,
+        blocks: false,
+        published_termination: |cb|::TERMINATION_NONE
+    };
+    assert_true(|cb|::evaluate_callable_binder(binder, non_terminating_callback, |cb|::VERDICT_OK, false) == |cb|::VERDICT_REJECT_NON_TERMINATING);
+}
