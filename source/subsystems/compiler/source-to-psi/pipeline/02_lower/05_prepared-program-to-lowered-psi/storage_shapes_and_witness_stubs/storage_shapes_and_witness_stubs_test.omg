@@ -1,0 +1,237 @@
+use shapes.omg as shp;
+use services.omg as svc;
+use witness_stubs.omg as stub;
+
+public trait Stage05StorageShapesAndWitnessStubsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_record_roster_coverage_shape_and_lifetimes()
+    satisfies Stage05StorageShapesAndWitnessStubsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable fields: [u64; 8];
+    mutable roster: [u64; 8];
+    // Empty record + empty roster -> fast path ok.
+    assert_true(|shp|::record_roster_coverage(@fields, 0u64, @roster, 0u64, false) == 0u64);
+
+    // 3 fields [30, 10, 20]: full coverage ok; omitted rejected unless waives_rest; repeated rejected.
+    fields[0u64] = 30u64;
+    fields[1u64] = 10u64;
+    fields[2u64] = 20u64;
+    roster[0u64] = 20u64;
+    roster[1u64] = 30u64;
+    roster[2u64] = 10u64;
+    assert_true(|shp|::record_roster_coverage(@fields, 3u64, @roster, 3u64, false) == 0u64);
+    assert_true(|shp|::record_roster_coverage(@fields, 3u64, @roster, 2u64, false) == 1u64);
+    assert_true(|shp|::record_roster_coverage(@fields, 3u64, @roster, 2u64, true) == 0u64);
+    roster[1u64] = 20u64;
+    assert_true(|shp|::record_roster_coverage(@fields, 3u64, @roster, 2u64, true) == 1u64);
+    // Duplicate declared field -> ForeignIdentity (2).
+    fields[2u64] = 10u64;
+    assert_true(|shp|::record_roster_coverage(@fields, 3u64, @roster, 0u64, true) == 2u64);
+
+    // Data shape checks: mixed fields+cases -> Violation(1); unapplied generic -> Unsupported(3).
+    let mixed: |shp|::DataShapeSpec = |shp|::DataShapeSpec {
+        is_boundary_opaque: false,
+        has_requires_facts: false,
+        has_type_params: false,
+        has_generic_instance_or_bounds: false,
+        has_application: false,
+        has_quotient: false,
+        field_count: 1u64,
+        variant_count: 1u64,
+        any_variant_has_requires: false
+    };
+    assert_true(|shp|::record_shape_check(mixed) == 1u64);
+    let generic: |shp|::DataShapeSpec = |shp|::DataShapeSpec {
+        is_boundary_opaque: false,
+        has_requires_facts: false,
+        has_type_params: true,
+        has_generic_instance_or_bounds: false,
+        has_application: false,
+        has_quotient: false,
+        field_count: 1u64,
+        variant_count: 0u64,
+        any_variant_has_requires: false
+    };
+    assert_true(|shp|::record_shape_check(generic) == 3u64);
+
+    // Lifetime binders & application checks.
+    mutable binders: [u64; 8];
+    binders[0u64] = 101u64;
+    binders[1u64] = 102u64;
+    assert_true(|shp|::lifetime_binders_check(@binders, 2u64) == 0u64);
+    binders[1u64] = 101u64;
+    assert_true(|shp|::lifetime_binders_check(@binders, 2u64) == 1u64);
+
+    mutable owner: [u64; 8];
+    owner[0u64] = 101u64;
+    mutable args: [u64; 8];
+    args[0u64] = 101u64;
+    mutable ret: [|shp|::RetainedLifetimeRow; 8];
+    assert_true(|shp|::lifetime_application_check(1u64, @args, 1u64, @ret, 0u64, @owner, 1u64) == 0u64);
+    args[0u64] = 999u64;
+    assert_true(|shp|::lifetime_application_check(1u64, @args, 1u64, @ret, 0u64, @owner, 1u64) == 1u64);
+}
+
+public machine test_finite_reach_lazy_cycle_and_invocations()
+    satisfies Stage05StorageShapesAndWitnessStubsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Row 1: concrete service 7 (no active set allocated!); Row 2 -> Row 3 -> Row 2 (cyclic!).
+    mutable rows: [|svc|::ServiceReachRowSpec; 8];
+    rows[0u64] = |svc|::ServiceReachRowSpec {
+        has_abstract_bound: false,
+        abstract_bound_row: 0u64,
+        concrete_service_id: 7u64
+    };
+    rows[1u64] = |svc|::ServiceReachRowSpec {
+        has_abstract_bound: true,
+        abstract_bound_row: 3u64,
+        concrete_service_id: 0u64
+    };
+    rows[2u64] = |svc|::ServiceReachRowSpec {
+        has_abstract_bound: true,
+        abstract_bound_row: 2u64,
+        concrete_service_id: 0u64
+    };
+
+    let concrete: |svc|::FiniteReachResult = |svc|::finite_reach(@rows, 3u64, 1u64);
+    assert_true((concrete.error_code == 0u64) && (concrete.service_id == 7u64) && (!concrete.allocated_active_set));
+    assert_true(|svc|::finite_reach(@rows, 3u64, 0u64).error_code == 3u64);
+    assert_true(|svc|::finite_reach(@rows, 3u64, 9u64).error_code == 2u64);
+    let cyc: |svc|::FiniteReachResult = |svc|::finite_reach(@rows, 3u64, 2u64);
+    assert_true((cyc.error_code == 2u64) && cyc.allocated_active_set);
+
+    // Invocations: skips erased formal 0, maps relevant formal 1 -> runtime coord 0, dedups duplicate service 5.
+    mutable params: [|svc|::StateParamSpec; 8];
+    params[0u64] = |svc|::StateParamSpec { symbol: 10u64, is_relevant: false };
+    params[1u64] = |svc|::StateParamSpec { symbol: 20u64, is_relevant: true };
+    mutable authored: [|svc|::AuthoredInvocationSpec; 8];
+    authored[0u64] = |svc|::AuthoredInvocationSpec { kind: 2u64, ordinal_or_id: 5u64, symbol: 0u64 };
+    authored[1u64] = |svc|::AuthoredInvocationSpec { kind: 1u64, ordinal_or_id: 1u64, symbol: 20u64 };
+    authored[2u64] = |svc|::AuthoredInvocationSpec { kind: 3u64, ordinal_or_id: 0u64, symbol: 5u64 };
+    let inv_res: |svc|::InvocationsResult = |svc|::lower_invocations(@authored, 3u64, @params, 2u64);
+    assert_true((inv_res.error_code == 0u64) && (inv_res.count == 2u64) && inv_res.sorted);
+    assert_true((inv_res.targets[0u64] == 1000u64) && (inv_res.targets[1u64] == 2005u64));
+
+    // Callback boolean bounds stops scanning once both Trap and Abort are seen.
+    mutable causes: [u64; 8];
+    causes[0u64] = 1u64;
+    causes[1u64] = 2u64;
+    causes[2u64] = 1u64;
+    causes[3u64] = 2u64;
+    let cb: |svc|::CallbackBoundsResult = |svc|::static_callback_boolean_bounds(2u64, @causes, 4u64, true);
+    assert_true(cb.allows_trap && cb.allows_abort && cb.terminates && (cb.contracts_scanned == 2u64));
+}
+
+public machine test_witness_stub_borrowed_leaf_and_mutable_gates()
+    satisfies Stage05StorageShapesAndWitnessStubsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Rec 1: Plain, Rec 2: SharedByteView, Rec 3: MutableByteView, Rec 4: Record(1, 2), Rec 5: Record(1, 3)
+    mutable recs: [|stub|::RecordShapeRow; 8];
+    recs[0u64] = |stub|::RecordShapeRow { kind: 0u64, child_a: 0u64, child_b: 0u64 };
+    recs[1u64] = |stub|::RecordShapeRow { kind: 2u64, child_a: 0u64, child_b: 0u64 };
+    recs[2u64] = |stub|::RecordShapeRow { kind: 3u64, child_a: 0u64, child_b: 0u64 };
+    recs[3u64] = |stub|::RecordShapeRow { kind: 5u64, child_a: 1u64, child_b: 2u64 };
+    recs[4u64] = |stub|::RecordShapeRow { kind: 5u64, child_a: 1u64, child_b: 3u64 };
+
+    assert_true(!|stub|::record_has_borrowed_leaf(@recs, 5u64, 1u64));
+    assert_true(|stub|::record_has_borrowed_leaf(@recs, 5u64, 4u64));
+    assert_true(|stub|::record_borrowed_leaves_are_shared_byte_views(@recs, 5u64, 4u64));
+    assert_true(!|stub|::record_borrowed_leaves_are_shared_byte_views(@recs, 5u64, 5u64));
+
+    // Returning Rec 4 (shared byte view only) with takes_borrow=false is allowed without cloning signature!
+    let cand_ok: |stub|::StubCandidate = |stub|::StubCandidate {
+        keeps_body: false,
+        has_summary: true,
+        is_family_theorem: false,
+        takes_borrow: false,
+        has_result_record: true,
+        result_record_id: 4u64,
+        all_result_lifetimes_from_inputs: false,
+        has_mutable_borrow: false,
+        mutable_stubs_enabled: false,
+        has_fixed_root_body: false,
+        fixed_inputs_and_full_write_ceiling: false,
+        is_rigid_or_generic: false,
+        all_writable_referents_loan_free: true,
+        crashes_inferred: true,
+        all_summary_crash_guards_truth: true,
+        termination_silent: true,
+        summary_has_termination_premises: false,
+        reaches_inferred: true,
+        invokes_inferred: true
+    };
+    let out_ok: |stub|::StubOutcome = |stub|::evaluate_stub_witness_callee(cand_ok, @recs, 5u64);
+    assert_true(out_ok.stubbed && (!out_ok.cloned_signature) && (!out_ok.cloned_existing_policy));
+
+    // Returning Rec 5 (mutable byte view) with takes_borrow=false is rejected without cloning signature.
+    mutable cand_bad: |stub|::StubCandidate = cand_ok;
+    cand_bad.result_record_id = 5u64;
+    let out_bad: |stub|::StubOutcome = |stub|::evaluate_stub_witness_callee(cand_bad, @recs, 5u64);
+    assert_true((!out_bad.stubbed) && (!out_bad.cloned_signature));
+}
+
+public machine test_witness_stub_envelope_upgrade_and_policy_elision()
+    satisfies Stage05StorageShapesAndWitnessStubsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable recs: [|stub|::RecordShapeRow; 8];
+    recs[0u64] = |stub|::RecordShapeRow { kind: 0u64, child_a: 0u64, child_b: 0u64 };
+
+    // Mutable stub with narrowed write frame records root witness (clones signature ONCE) and skips existing_policy when both inferred.
+    let cand_mut: |stub|::StubCandidate = |stub|::StubCandidate {
+        keeps_body: false,
+        has_summary: true,
+        is_family_theorem: false,
+        takes_borrow: true,
+        has_result_record: false,
+        result_record_id: 0u64,
+        all_result_lifetimes_from_inputs: true,
+        has_mutable_borrow: true,
+        mutable_stubs_enabled: true,
+        has_fixed_root_body: true,
+        fixed_inputs_and_full_write_ceiling: false,
+        is_rigid_or_generic: false,
+        all_writable_referents_loan_free: true,
+        crashes_inferred: false,
+        all_summary_crash_guards_truth: false,
+        termination_silent: false,
+        summary_has_termination_premises: true,
+        reaches_inferred: true,
+        invokes_inferred: true
+    };
+    let out_mut: |stub|::StubOutcome = |stub|::evaluate_stub_witness_callee(cand_mut, @recs, 1u64);
+    assert_true(out_mut.stubbed && out_mut.recorded_root_witness && out_mut.cloned_signature && (!out_mut.cloned_existing_policy));
+
+    // When reaches is authored (not inferred), existing_policy IS needed.
+    mutable cand_auth: |stub|::StubCandidate = cand_mut;
+    cand_auth.reaches_inferred = false;
+    cand_auth.fixed_inputs_and_full_write_ceiling = true;
+    let out_auth: |stub|::StubOutcome = |stub|::evaluate_stub_witness_callee(cand_auth, @recs, 1u64);
+    assert_true(out_auth.stubbed && (!out_auth.cloned_signature) && out_auth.cloned_existing_policy);
+}

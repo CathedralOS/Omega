@@ -1,0 +1,8 @@
+use storage_shapes_and_witness_stubs_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_storage_shapes_and_witness_stubs" };
+    _ = builder.tests.group::<|tests|::Stage05StorageShapesAndWitnessStubsTests::run>();
+}

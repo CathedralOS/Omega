@@ -1,0 +1,220 @@
+// Stage 05 witness body retention and callee stubbing eligibility + envelope upgrade.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/supply/services/witness_stubs.rs
+// StorageShape kind for record_has_borrowed_leaf / record_borrowed_leaves_are_shared_byte_views:
+//   0 = PlainScalarOrAtomic (no borrowed leaf, shared-byte-ok=true)
+//   1 = ReferenceOrOpaqueOrElementView (has borrowed leaf, shared-byte-ok=false)
+//   2 = SharedByteView (has borrowed leaf, shared-byte-ok=true)
+//   3 = MutableByteView (has borrowed leaf, shared-byte-ok=false)
+//   4 = BoundedOwnedBytes (no borrowed leaf, shared-byte-ok=true)
+//   5 = RecordWithTwoFields(child_a, child_b)
+public data RecordShapeRow [copy] {
+    kind: u64;
+    child_a: u64;
+    child_b: u64;
+}
+
+machine borrowed_leaf_loop(
+    records: @[RecordShapeRow; 8],
+    rec_count: u64,
+    stack: @mutable [u64; 8],
+    top: @mutable u64,
+    steps: u64
+) -> bool
+    terminates?
+{
+    match $top == 0u64 {
+        true -> false,
+        false ->
+            match (steps < 24u64) && ($top <= 8u64) {
+                false -> true,
+                true -> {
+                    let idx: u64 = $top - 1u64;
+                    let rec_id: u64 = stack[idx];
+                    match (rec_id == 0u64) || (rec_id > rec_count) || (rec_id > 8u64) {
+                        true -> true,
+                        false -> {
+                            let row: RecordShapeRow = records[rec_id - 1u64];
+                            match row.kind {
+                                0u64 -> {
+                                    $top = idx;
+                                    borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
+                                },
+                                4u64 -> {
+                                    $top = idx;
+                                    borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
+                                },
+                                5u64 ->
+                                    match idx < 7u64 {
+                                        false -> true,
+                                        true -> {
+                                            stack[idx] = row.child_a;
+                                            let p2: u64 = idx + 1u64;
+                                            stack[p2] = row.child_b;
+                                            $top = p2 + 1u64;
+                                            borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
+                                        }
+                                    },
+                                _ -> true
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine record_has_borrowed_leaf(
+    records: @[RecordShapeRow; 8],
+    rec_count: u64,
+    rec_id: u64
+) -> bool
+    terminates?
+{
+    mutable stack: [u64; 8];
+    mutable top: u64 = 1u64;
+    stack[0u64] = rec_id;
+    borrowed_leaf_loop(records, rec_count, @mutable stack, @mutable top, 0u64)
+}
+
+machine shared_byte_only_loop(
+    records: @[RecordShapeRow; 8],
+    rec_count: u64,
+    stack: @mutable [u64; 8],
+    top: @mutable u64,
+    steps: u64
+) -> bool
+    terminates?
+{
+    match $top == 0u64 {
+        true -> true,
+        false ->
+            match (steps < 24u64) && ($top <= 8u64) {
+                false -> false,
+                true -> {
+                    let idx: u64 = $top - 1u64;
+                    let rec_id: u64 = stack[idx];
+                    match (rec_id == 0u64) || (rec_id > rec_count) || (rec_id > 8u64) {
+                        true -> false,
+                        false -> {
+                            let row: RecordShapeRow = records[rec_id - 1u64];
+                            match row.kind {
+                                0u64 -> {
+                                    $top = idx;
+                                    shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)
+                                },
+                                2u64 -> {
+                                    $top = idx;
+                                    shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)
+                                },
+                                4u64 -> {
+                                    $top = idx;
+                                    shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)
+                                },
+                                5u64 ->
+                                    match idx < 7u64 {
+                                        false -> false,
+                                        true -> {
+                                            stack[idx] = row.child_a;
+                                            let p2: u64 = idx + 1u64;
+                                            stack[p2] = row.child_b;
+                                            $top = p2 + 1u64;
+                                            shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)
+                                        }
+                                    },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine record_borrowed_leaves_are_shared_byte_views(
+    records: @[RecordShapeRow; 8],
+    rec_count: u64,
+    rec_id: u64
+) -> bool
+    terminates?
+{
+    mutable stack: [u64; 8];
+    mutable top: u64 = 1u64;
+    stack[0u64] = rec_id;
+    shared_byte_only_loop(records, rec_count, @mutable stack, @mutable top, 0u64)
+}
+
+public data StubCandidate [copy] {
+    keeps_body: bool;
+    has_summary: bool;
+    is_family_theorem: bool;
+    takes_borrow: bool;
+    has_result_record: bool;
+    result_record_id: u64;
+    all_result_lifetimes_from_inputs: bool;
+    has_mutable_borrow: bool;
+    mutable_stubs_enabled: bool;
+    has_fixed_root_body: bool;
+    fixed_inputs_and_full_write_ceiling: bool;
+    is_rigid_or_generic: bool;
+    all_writable_referents_loan_free: bool;
+    crashes_inferred: bool;
+    all_summary_crash_guards_truth: bool;
+    termination_silent: bool;
+    summary_has_termination_premises: bool;
+    reaches_inferred: bool;
+    invokes_inferred: bool;
+}
+
+public data StubOutcome [copy] {
+    stubbed: bool;
+    cloned_signature: bool;
+    cloned_existing_policy: bool;
+    recorded_root_witness: bool;
+}
+
+// Evaluates stub_witness_callee gates with borrowed signature checks:
+// only clones signature if recording a narrowed mutable root witness, and
+// only reads existing_policy when either reaches or invokes is NOT inferred.
+public machine evaluate_stub_witness_callee(
+    cand: StubCandidate,
+    records: @[RecordShapeRow; 8],
+    rec_count: u64
+) -> StubOutcome
+    terminates?
+{
+    let nope: StubOutcome = StubOutcome {
+        stubbed: false,
+        cloned_signature: false,
+        cloned_existing_policy: false,
+        recorded_root_witness: false
+    };
+    match cand.keeps_body || (!cand.has_summary) || cand.is_family_theorem {
+        true -> nope,
+        false -> {
+            let result_blocked: bool = match cand.has_result_record {
+                false -> false,
+                true ->
+                    record_has_borrowed_leaf(records, rec_count, cand.result_record_id) && (!cand.all_result_lifetimes_from_inputs) && (cand.takes_borrow
+                        || (!record_borrowed_leaves_are_shared_byte_views(records, rec_count, cand.result_record_id)))
+            };
+            let mutable_blocked: bool = cand.has_mutable_borrow && ((!cand.mutable_stubs_enabled) || (!cand.has_fixed_root_body) || cand.is_rigid_or_generic
+                || (!cand.all_writable_referents_loan_free));
+            let crash_blocked: bool = cand.crashes_inferred && (!cand.all_summary_crash_guards_truth);
+            let term_blocked: bool = cand.termination_silent && cand.summary_has_termination_premises;
+            match result_blocked || mutable_blocked || crash_blocked || term_blocked {
+                true -> nope,
+                false -> {
+                    let record_root: bool = cand.has_mutable_borrow && cand.mutable_stubs_enabled && (!cand.fixed_inputs_and_full_write_ceiling)
+                        && cand.has_fixed_root_body;
+                    let needs_existing_policy: bool = (!cand.reaches_inferred) || (!cand.invokes_inferred);
+                    StubOutcome {
+                        stubbed: true,
+                        cloned_signature: record_root,
+                        cloned_existing_policy: needs_existing_policy,
+                        recorded_root_witness: record_root
+                    }
+                }
+            }
+        }
+    }
+}
