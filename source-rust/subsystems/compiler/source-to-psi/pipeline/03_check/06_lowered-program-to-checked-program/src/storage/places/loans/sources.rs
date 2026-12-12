@@ -1224,7 +1224,7 @@ impl<'a> super::super::Storage<'a> {
         operation: &terminal_psi::Operation,
         before: ProgramPoint,
         flow: Option<
-            &std::collections::BTreeMap<
+            &terminal_semantics::descriptor_results::FlatIdMap<
                 terminal_semantics::descriptor_lifetimes::DescriptorPosition,
                 terminal_semantics::descriptor_lifetimes::DescriptorFlowStep,
             >,

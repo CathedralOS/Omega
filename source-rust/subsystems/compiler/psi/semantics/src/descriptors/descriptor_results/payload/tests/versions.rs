@@ -180,7 +180,7 @@ fn scalar_formal_renews_on_arrival_not_between_operations_in_its_block() {
         ..Default::default()
     };
     machine.entry = entry;
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (entry, step(Some(capture))),
         (capture, step(Some(middle))),
         (middle, step(Some(observation))),
@@ -539,7 +539,7 @@ fn completed_shared_observation_preserves_existing_storage_not_replacements() {
     );
 }
 
-fn flow(edges: &[(u64, &[u64])]) -> BTreeMap<DescriptorPosition, DescriptorFlowStep> {
+fn flow(edges: &[(u64, &[u64])]) -> FlatIdMap<DescriptorPosition, DescriptorFlowStep> {
     edges
         .iter()
         .map(|(source, targets)| {

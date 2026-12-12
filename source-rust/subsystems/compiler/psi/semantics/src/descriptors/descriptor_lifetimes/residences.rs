@@ -1,5 +1,5 @@
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
-use std::collections::BTreeMap;
+use crate::descriptor_results::FlatIdMap;
 
 #[derive(Default)]
 pub(crate) struct DescriptorResidenceRules {
@@ -60,7 +60,7 @@ impl ResidenceName {
 }
 
 pub(crate) fn descriptor_residence_live_positions(
-    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     rules: &DescriptorResidenceRules,
     birth: DescriptorPosition,
     residence: &DescriptorLocation,

@@ -37,7 +37,7 @@ fn step(targets: &[u64]) -> DescriptorFlowStep {
 
 #[derive(Default)]
 struct Graph {
-    flow: BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    flow: FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     predicates: FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
     bindings: FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
     parameters: FlatIdMap<BlockId, Vec<ValueId>>,
@@ -58,7 +58,7 @@ impl Graph {
 #[test]
 fn differently_bound_edges_to_one_target_remain_distinct() {
     let mut graph = Graph {
-        flow: BTreeMap::from([
+        flow: FlatIdMap::from([
             (position(1), step(&[2, 2])),
             (position(2), step(&[3, 4])),
             (position(3), step(&[])),
@@ -116,7 +116,7 @@ fn pre_definition_and_post_definition_queries_observe_different_instances() {
         bindings: Vec::new(),
     });
     let graph = Graph {
-        flow: BTreeMap::from([
+        flow: FlatIdMap::from([
             (before, operation),
             (after, step(&[2, 3])),
             (position(2), step(&[])),
@@ -164,7 +164,7 @@ fn parameter_rebinding_is_simultaneous_and_missing_bindings_forget_demands() {
 #[test]
 fn query_keeps_backedges_and_retires_new_scalar_instances() {
     let mut graph = Graph {
-        flow: BTreeMap::from([
+        flow: FlatIdMap::from([
             (position(1), step(&[2])),
             (position(2), step(&[3, 5])),
             (position(3), step(&[4])),
@@ -205,7 +205,7 @@ fn query_keeps_backedges_and_retires_new_scalar_instances() {
 #[test]
 fn conflicting_unknown_successors_weaken_demands_and_reopen_predecessors() {
     let graph = Graph {
-        flow: BTreeMap::from([
+        flow: FlatIdMap::from([
             (position(1), step(&[2])),
             (position(2), step(&[3, 4])),
             (position(3), step(&[5])),
@@ -230,7 +230,7 @@ fn conflicting_unknown_successors_weaken_demands_and_reopen_predecessors() {
 #[test]
 fn history_extension_requires_identical_incoming_edges_for_every_retained_position() {
     let graph = Graph {
-        flow: BTreeMap::from([
+        flow: FlatIdMap::from([
             (position(1), step(&[2, 3])),
             (position(2), step(&[4])),
             (position(3), step(&[4])),

@@ -49,7 +49,7 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         }],
         place_types: FlatIdMap::from([(root, carrier)]),
         entry: position(1),
-        flow: BTreeMap::from([
+        flow: FlatIdMap::from([
             (position(1), step(branches)),
             (position(2), step(&[4])),
             (position(3), step(&[4])),
@@ -1031,7 +1031,7 @@ fn facts_after_an_element_store(
     machine.payload_scalar_postconditions.clear();
     machine.entry = arrival;
     machine.normal_exits = vec![after];
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (
             arrival,
             DescriptorFlowStep {

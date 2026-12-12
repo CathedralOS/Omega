@@ -7,9 +7,9 @@ pub(crate) fn adapt(
     analysis: &mut DescriptorAnalysis<'_>,
     relevant: &payload_reachability::Reachability,
     observation: DescriptorPosition,
-) -> Result<BTreeMap<DescriptorPosition, DescriptorFlowStep>, &'static str> {
+) -> Result<FlatIdMap<DescriptorPosition, DescriptorFlowStep>, &'static str> {
     let identity = machine.id;
-    let mut flow = BTreeMap::new();
+    let mut flow = FlatIdMap::new();
     for (&position, original) in &machine.flow {
         if !relevant.contains(position) {
             continue;
@@ -179,7 +179,7 @@ fn check_csr_acyclic(
 }
 
 pub(crate) fn require_acyclic_relevant(
-    flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     relevant: &payload_reachability::Reachability,
     entry: DescriptorPosition,
 ) -> Result<(), &'static str> {
@@ -219,7 +219,7 @@ pub(crate) fn require_acyclic_relevant(
 }
 
 pub(crate) fn require_acyclic(
-    flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     entry: DescriptorPosition,
 ) -> Result<(), &'static str> {
     let node_count = flow.len();
@@ -287,7 +287,7 @@ mod tests {
         let p2 = pos(2, 0);
         let p3 = pos(3, 0);
 
-        let mut diamond = BTreeMap::new();
+        let mut diamond = FlatIdMap::new();
         diamond.insert(p0, step_to(&[p1, p2]));
         diamond.insert(p1, step_to(&[p3]));
         diamond.insert(p2, step_to(&[p3]));
@@ -311,7 +311,7 @@ mod tests {
         );
 
         // Missing edge target: refused cleanly.
-        let mut missing_target = BTreeMap::new();
+        let mut missing_target = FlatIdMap::new();
         missing_target.insert(p0, step_to(&[pos(9, 0)]));
         assert_eq!(
             require_acyclic(&missing_target, p0),

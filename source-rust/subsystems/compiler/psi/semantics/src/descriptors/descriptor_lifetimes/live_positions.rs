@@ -3,6 +3,7 @@
 
 use super::lifetimes::root_bit;
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition, FlowPredecessors};
+use crate::descriptor_results::FlatIdMap;
 use arena::BuildIndexHasher;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -365,7 +366,7 @@ thread_local! {
 }
 
 pub(crate) fn descriptor_location_live_positions(
-    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
 ) -> BTreeSet<DescriptorPosition> {
@@ -436,7 +437,7 @@ impl DeadTailCutoff {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn location_live_positions(
-    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     predecessors: Option<&FlowPredecessors<'_>>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,

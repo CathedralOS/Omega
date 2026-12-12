@@ -1,4 +1,5 @@
 use super::*;
+use crate::descriptor_results::FlatIdMap;
 use semantic_vocabulary::{BlockId, PlaceId};
 
 fn position(ordinal: u32) -> DescriptorPosition {
@@ -27,7 +28,7 @@ fn only_the_outer_invocation_address_stops_at_a_rigid_call() {
     let mut payload = address.clone();
     payload.path.push(DescriptorPathSegment::UnknownContents);
     let other = root(2);
-    let steps = BTreeMap::from([(
+    let steps = FlatIdMap::from([(
         position(0),
         DescriptorFlowStep {
             inputs: vec![(Some(address.clone()), None), (Some(other.clone()), None)],
@@ -99,7 +100,7 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
     let right_edge = EdgeId::new(2).unwrap();
     let from = position(0);
     let to = position(1);
-    let mut steps = BTreeMap::from([
+    let mut steps = FlatIdMap::from([
         (
             from,
             DescriptorFlowStep {
@@ -133,7 +134,7 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
         ),
     ]);
     let start = (to, selected.clone());
-    let choice = |steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>| {
+    let choice = |steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>| {
         let left_life = descriptor_entry_lifetime(steps, from, &root(1));
         let right_life = descriptor_entry_lifetime(steps, from, &root(2));
         joined_loan_authority(
@@ -160,7 +161,7 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
     assert_eq!(found.get(&(from, root(1))), Some(&LoanChoice::Loan(left)));
     assert_eq!(found.get(&(from, root(2))), Some(&LoanChoice::Loan(right)));
 
-    let from_caller = |steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>| {
+    let from_caller = |steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>| {
         let incoming = descriptor_entry_lifetime(steps, from, &root(1));
         let local = descriptor_entry_lifetime(steps, from, &root(2));
         joined_loan_authority(
@@ -213,7 +214,7 @@ fn joined_loan_authority_accepts_grounded_loop_cycle_and_refuses_ungrounded_cycl
     back_edge.parameters = vec![root(3)];
     back_edge.bindings = vec![owned_binding(root(3), root(3))];
 
-    let mut steps = BTreeMap::from([
+    let mut steps = FlatIdMap::from([
         (
             from,
             DescriptorFlowStep {
@@ -265,7 +266,7 @@ fn joined_loan_authority_accepts_grounded_loop_cycle_and_refuses_ungrounded_cycl
 
 #[test]
 fn a_loop_keeps_entry_authority_only_while_every_backedge_keeps_it() {
-    let mut steps = BTreeMap::from([
+    let mut steps = FlatIdMap::from([
         (
             position(0),
             DescriptorFlowStep {
@@ -361,7 +362,7 @@ fn cleanup_effects_compose_in_order_while_edge_bindings_capture_before_cleanup()
 
 #[test]
 fn a_carrier_surviving_one_arrival_is_not_a_closed_resource() {
-    let mut steps = BTreeMap::new();
+    let mut steps = FlatIdMap::new();
     steps.insert(
         position(0),
         DescriptorFlowStep {
@@ -405,7 +406,7 @@ fn a_local_or_edge_borrow_can_survive_only_one_branch() {
         )
         .unwrap(),
     );
-    let mut steps = BTreeMap::from([
+    let mut steps = FlatIdMap::from([
         (
             position(0),
             DescriptorFlowStep {
@@ -476,7 +477,7 @@ fn a_selected_edge_captures_swapped_carriers_before_consuming_old_names() {
         )
         .unwrap(),
     ];
-    let steps = BTreeMap::from([
+    let steps = FlatIdMap::from([
         (
             position(0),
             DescriptorFlowStep {
@@ -513,7 +514,7 @@ fn replacing_a_descriptor_keeps_its_write_without_observing_old_contents() {
     assert!(matches!(&replacement.inputs[0],
         (None, Some((access_vocabulary::AccessOperation::Write, DescriptorFlowSource::Unavailable(old))))
             if *old == root(1).root));
-    let steps = BTreeMap::from([
+    let steps = FlatIdMap::from([
         (position(0), replacement),
         (position(1), DescriptorFlowStep::default()),
     ]);
@@ -531,7 +532,7 @@ fn replacing_a_descriptor_keeps_its_write_without_observing_old_contents() {
 
 #[test]
 fn an_incoming_resource_observes_the_first_operation_before_transport() {
-    let steps = BTreeMap::from([
+    let steps = FlatIdMap::from([
         (
             position(0),
             DescriptorFlowStep {
@@ -562,7 +563,7 @@ fn indexed_sparse_lifetimes_match_dense_counterparts_without_empty_positions() {
         )
         .unwrap(),
     );
-    let steps = BTreeMap::from([
+    let steps = FlatIdMap::from([
         (
             position(0),
             DescriptorFlowStep {
@@ -677,7 +678,7 @@ fn an_indexed_borrow_demands_its_view_through_the_headers_last_use() {
     assert!(binding.indexed_borrow_source().is_none());
     binding.source_access = StructuralAccess::MutableBorrow;
     arrival.bindings.push(binding);
-    let mut steps = BTreeMap::from([
+    let mut steps = FlatIdMap::from([
         (
             position(0),
             DescriptorFlowStep {
@@ -725,7 +726,7 @@ fn a_loop_can_hand_its_last_view_to_the_next_reborrow() {
         )
         .unwrap(),
     );
-    let mut steps = BTreeMap::from([
+    let mut steps = FlatIdMap::from([
         (
             position(0),
             DescriptorFlowStep {
@@ -898,7 +899,7 @@ fn indexed_large_step_matches_unindexed_lifetimes_and_compact_representation() {
         join_step.inputs.push((Some(slot(2, i)), None));
     }
 
-    let mut steps = BTreeMap::new();
+    let mut steps = FlatIdMap::new();
     steps.insert(position(0), birth_step);
     steps.insert(position(1), split_step);
     steps.insert(position(2), left_step);
@@ -1035,7 +1036,7 @@ fn compact_lifetime_preserves_view_reborrow_authority() {
         )
         .unwrap(),
     );
-    let mut steps = BTreeMap::new();
+    let mut steps = FlatIdMap::new();
     steps.insert(
         position(0),
         DescriptorFlowStep {
