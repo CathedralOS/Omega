@@ -18,6 +18,7 @@ use scalar_float_and_system_forms.omg as sfs;
 use byte_loops_and_ieee_float.omg as blf;
 use calls_jumps_and_memory_forms.omg as cjm;
 use packed_neon.omg as pn;
+use packed_neon_register_ops.omg as pnro;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];
@@ -1266,4 +1267,84 @@ machine test_packed_neon_forms(
     assert_true(rf_max.ok && rf_max.next_len == 4u64);
     let mb: |io|::AppendBytesResult = |pn|::encode_packed_mem_binary_16(1310794752u32, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(mb.ok && mb.next_len == 16u64);
+}
+
+machine test_packed_neon_register_ops(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+{
+    // Exact pair-narrowing alias cases: distinct (8B), l==r (dup.2d, 8B), l==31 && r==d (12B), l==30 && r==d==31 (12B).
+    let pn_same: |io|::AppendBytesResult = |pnro|::encode_pair_narrow_reg_exact(241256448u32, 1314998272u32, 5u8, 5u8, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(pn_same.ok && pn_same.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 4u64) == 1309148325u32);
+    let pn_31: |io|::AppendBytesResult = |pnro|::encode_pair_narrow_reg_exact(241256448u32, 1314998272u32, 31u8, 4u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(pn_31.ok && pn_31.next_len == 12u64);
+    let pn_30_31: |io|::AppendBytesResult = |pnro|::encode_pair_narrow_reg_exact(241256448u32, 1314998272u32, 30u8, 31u8, 31u8, @mutable bufs.buf_a[..]);
+    assert_true(pn_30_31.ok && pn_30_31.next_len == 12u64);
+
+    // Raw 1-table TBL (12B) & 2-table TBL: consecutive (4B), non-consecutive (12B), cycle swap (t0=30, t1=29, idx=29 => 5 words = 20B).
+    let tbl_raw: |io|::AppendBytesResult = |pnro|::encode_table_lookup_raw_u8x16_reg(31u8, 30u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(tbl_raw.ok && tbl_raw.next_len == 12u64 && word_at(@bufs.buf_a[0u64..12u64], 0u64) == 1325721085u32);
+    let tbl2_consec: |io|::AppendBytesResult = |pnro|::encode_table_lookup_2_u8x16_reg(31u8, 0u8, 5u8, 6u8, @mutable bufs.buf_a[..]);
+    assert_true(tbl2_consec.ok && tbl2_consec.next_len == 4u64);
+    let tbl2_swap: |io|::AppendBytesResult = |pnro|::encode_table_lookup_2_u8x16_reg(30u8, 29u8, 29u8, 6u8, @mutable bufs.buf_a[..]);
+    assert_true(tbl2_swap.ok && tbl2_swap.next_len == 20u64);
+
+    // FP16<->FP32 (16B FPCR save/clear/cvt/restore), mul-high (12B), mul-add-bytes (36B), clmul+eor3 (12B), concat (8B).
+    let f16_up: |io|::AppendBytesResult = |pnro|::encode_convert_f16_f32_reg(true, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(f16_up.ok && f16_up.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 0u64) == 3577431049u32);
+    let mul_hi: |io|::AppendBytesResult = |pnro|::encode_mul_high_or_madd_reg(|pnro|::WideningMulKind::MulHighI16x8, 28u8, 29u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(mul_hi.ok && mul_hi.next_len == 12u64);
+    let madd_b: |io|::AppendBytesResult = |pnro|::encode_mul_add_bytes_u8_i8_sat_reg(28u8, 29u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(madd_b.ok && madd_b.next_len == 36u64);
+    let clmul_x: |io|::AppendBytesResult = |pnro|::encode_clmul_reg(true, 1u8, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(clmul_x.ok && clmul_x.next_len == 12u64);
+    let cat_ok: |io|::AppendBytesResult = |pnro|::encode_concat_u8x8_reg(1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(cat_ok.ok && cat_ok.next_len == 8u64);
+    assert_true(!|pnro|::encode_concat_u8x8_reg(1u8, 2u8, 1u8, @mutable bufs.buf_a[..]).ok);
+
+    // Integer horizontal reductions & unary NEON ops (including count=0 mov and bounds rejection).
+    let red_u8: |io|::AppendBytesResult = |pnro|::encode_packed_reduce_int_reg(|pnro|::NeonIntReduceKind::AddU8x16, 2u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(red_u8.ok && red_u8.next_len == 8u64);
+    let red_u32: |io|::AppendBytesResult = |pnro|::encode_packed_reduce_int_reg(|pnro|::NeonIntReduceKind::MaxU32x4, 2u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(red_u32.ok && red_u32.next_len == 8u64);
+
+    let shl0: |io|::AppendBytesResult = |pnro|::encode_packed_unary_neon_reg(|pnro|::NeonUnaryRegKind::ShiftLeftU64x2, 2u8, 3u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(shl0.ok && shl0.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(1319115776u32, 3u8, 2u8, 2u8));
+    let rshrn: |io|::AppendBytesResult = |pnro|::encode_packed_unary_neon_reg(
+        |pnro|::NeonUnaryRegKind::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSat,
+        2u8,
+        3u8,
+        4u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(rshrn.ok && rshrn.next_len == 4u64);
+    assert_true(!|pnro|::encode_packed_unary_neon_reg(|pnro|::NeonUnaryRegKind::ShiftRightNarrowI16x8ToU8x8UnsignedSat, 2u8, 3u8, 0u8, @mutable bufs.buf_a[..]).ok);
+
+    // Deinterleave ld3/ld4 (consecutive 4B vs non-consecutive 20B vs invalid reg>=28/duplicate) and interleave st3/st4 (consecutive vs cycle swap).
+    let consec4: [u8; 4] = [4u8, 5u8, 6u8, 7u8];
+    let scattered4: [u8; 4] = [7u8, 4u8, 6u8, 5u8];
+    let bad_dup4: [u8; 4] = [4u8, 5u8, 5u8, 7u8];
+    let d4_fast: |io|::AppendBytesResult = |pnro|::encode_deinterleave_mem_to_regs(true, 0u8, @consec4[..], @mutable bufs.buf_a[..]);
+    assert_true(d4_fast.ok && d4_fast.next_len == 4u64);
+    let d4_slow: |io|::AppendBytesResult = |pnro|::encode_deinterleave_mem_to_regs(true, 0u8, @scattered4[..], @mutable bufs.buf_a[..]);
+    assert_true(d4_slow.ok && d4_slow.next_len == 20u64);
+    assert_true(!|pnro|::encode_deinterleave_mem_to_regs(true, 0u8, @bad_dup4[..], @mutable bufs.buf_a[..]).ok);
+
+    let swap3: [u8; 3] = [29u8, 28u8, 30u8];
+    let st3_cyc: |io|::AppendBytesResult = |pnro|::encode_interleave_regs_to_mem(
+        |pnro|::InterleaveMemKind::ThreeU8x16,
+        0u8,
+        @swap3[..],
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(st3_cyc.ok && st3_cyc.next_len == 16u64);
+    let st4_fast: |io|::AppendBytesResult = |pnro|::encode_interleave_regs_to_mem(
+        |pnro|::InterleaveMemKind::FourU8x8,
+        0u8,
+        @consec4[..],
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(st4_fast.ok && st4_fast.next_len == 4u64);
 }
