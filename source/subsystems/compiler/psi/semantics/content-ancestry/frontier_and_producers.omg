@@ -120,3 +120,268 @@ public machine origin_budget_ok(
 ) -> bool {
     remaining_work > 0u64 && active_depth < 128u64
 }
+
+// 1:1 Omega mirror of Rust's sorted `operation_index` lookup in `ancestry::validate_producers`
+// and ascending-tail + binary-search `retirement::retain_claim`.
+
+public data ProducerOperationEntry [copy] {
+    operation_id: u64;
+    block_id: u64;
+    ordinal: u64;
+}
+
+public data ProducerLookupResult [copy] {
+    found: bool;
+    entry_index: u64;
+    block_id: u64;
+    ordinal: u64;
+}
+
+machine find_producer_binary_search(
+    entries: @[ProducerOperationEntry],
+    target_operation_id: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> ProducerLookupResult
+    requires low_index <= high_index
+    requires high_index <= entries.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> ProducerLookupResult {
+                found: false,
+                entry_index: low_index,
+                block_id: 0u64,
+                ordinal: 0u64
+            },
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> ProducerLookupResult {
+                        found: false,
+                        entry_index: low_index,
+                        block_id: 0u64,
+                        ordinal: 0u64
+                    },
+                true -> {
+                    let mid_entry: ProducerOperationEntry = entries[mid_index];
+                    transition mid_entry.operation_id == target_operation_id {
+                        true -> ProducerLookupResult {
+                                found: true,
+                                entry_index: mid_index,
+                                block_id: mid_entry.block_id,
+                                ordinal: mid_entry.ordinal
+                            },
+                        false -> {
+                            transition mid_entry.operation_id < target_operation_id {
+                                true -> find_producer_binary_search(entries, target_operation_id, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> find_producer_binary_search(entries, target_operation_id, low_index, mid_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_producer_operation(
+    entries: @[ProducerOperationEntry],
+    entry_count: u64,
+    target_operation_id: u64
+) -> ProducerLookupResult
+    requires entry_count <= entries.length
+{
+    find_producer_binary_search(entries, target_operation_id, 0u64, entry_count, entry_count)
+}
+
+public const RETAIN_STATUS_OK: u8 = 0u8;
+public const RETAIN_STATUS_AMBIGUOUS_STORAGE: u8 = 1u8;
+public const RETAIN_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
+
+public data FrontierClaimEntry [copy] {
+    claim_id: u64;
+    place_id: u64;
+    path_tag: u64;
+}
+
+public data RetainClaimOutcome [copy] {
+    status: u8;
+    frontier_count: u64;
+    entry_index: u64;
+}
+
+data ClaimSearchResult [copy] {
+    found: bool;
+    entry_index: u64;
+}
+
+machine search_frontier_claim(
+    frontier: @[FrontierClaimEntry],
+    target_claim_id: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> ClaimSearchResult
+    requires low_index <= high_index
+    requires high_index <= frontier.length
+    ensures result.entry_index <= high_index
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> ClaimSearchResult { found: false, entry_index: low_index },
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> ClaimSearchResult { found: false, entry_index: low_index },
+                true -> {
+                    let mid_id: u64 = frontier[mid_index].claim_id;
+                    transition mid_id == target_claim_id {
+                        true -> ClaimSearchResult { found: true, entry_index: mid_index },
+                        false -> {
+                            transition mid_id < target_claim_id {
+                                true -> search_frontier_claim(frontier, target_claim_id, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> search_frontier_claim(frontier, target_claim_id, low_index, mid_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_frontier_claims_right(
+    frontier: @mutable [FrontierClaimEntry],
+    insert_index: u64,
+    cursor: u64
+)
+    requires insert_index <= cursor
+    requires cursor < frontier.length
+    terminates by cursor - insert_index
+{
+    transition cursor <= insert_index {
+        true -> {
+        },
+        false -> {
+            frontier[cursor] = frontier[cursor - 1u64];
+            shift_frontier_claims_right(frontier, insert_index, cursor - 1u64)
+        }
+    }
+}
+
+// Mirrors `retirement::retain_claim`: keeps `frontier[..frontier_count]` sorted by `claim_id`
+// with an O(1) ascending-tail fast path and binary-search insertion, refusing duplicate
+// claim IDs whose storage location (`place_id`, `path_tag`) disagrees.
+public machine retain_frontier_claim(
+    frontier: @mutable [FrontierClaimEntry],
+    frontier_count: u64,
+    incoming: FrontierClaimEntry
+) -> RetainClaimOutcome
+    requires frontier_count <= frontier.length
+    ensures result.frontier_count <= frontier.length
+{
+    transition frontier_count == 0u64 {
+        true -> {
+            transition frontier_count < frontier.length {
+                true -> {
+                    frontier[0u64] = incoming;
+                    RetainClaimOutcome {
+                        status: RETAIN_STATUS_OK,
+                        frontier_count: 1u64,
+                        entry_index: 0u64
+                    }
+                },
+                false -> RetainClaimOutcome {
+                        status: RETAIN_STATUS_CAPACITY_EXCEEDED,
+                        frontier_count: 0u64,
+                        entry_index: 0u64
+                    }
+            }
+        },
+        false -> {
+            let tail_index: u64 = frontier_count - 1u64;
+            let tail_entry: FrontierClaimEntry = frontier[tail_index];
+            transition tail_entry.claim_id < incoming.claim_id {
+                true -> {
+                    transition frontier_count < frontier.length {
+                        true -> {
+                            frontier[frontier_count] = incoming;
+                            RetainClaimOutcome {
+                                status: RETAIN_STATUS_OK,
+                                frontier_count: frontier_count + 1u64,
+                                entry_index: frontier_count
+                            }
+                        },
+                        false -> RetainClaimOutcome {
+                                status: RETAIN_STATUS_CAPACITY_EXCEEDED,
+                                frontier_count: frontier_count,
+                                entry_index: tail_index
+                            }
+                    }
+                },
+                false -> {
+                    transition tail_entry.claim_id == incoming.claim_id {
+                        true -> {
+                            let same_storage: bool = tail_entry.place_id == incoming.place_id && tail_entry.path_tag == incoming.path_tag;
+                            transition same_storage {
+                                true -> RetainClaimOutcome {
+                                        status: RETAIN_STATUS_OK,
+                                        frontier_count: frontier_count,
+                                        entry_index: tail_index
+                                    },
+                                false -> RetainClaimOutcome {
+                                        status: RETAIN_STATUS_AMBIGUOUS_STORAGE,
+                                        frontier_count: frontier_count,
+                                        entry_index: tail_index
+                                    }
+                            }
+                        },
+                        false -> {
+                            let lookup: ClaimSearchResult = search_frontier_claim(@frontier[..], incoming.claim_id, 0u64, frontier_count, frontier_count);
+                            transition lookup.found && lookup.entry_index < frontier_count {
+                                true -> {
+                                    let existing: FrontierClaimEntry = frontier[lookup.entry_index];
+                                    let same_storage: bool = existing.place_id == incoming.place_id && existing.path_tag == incoming.path_tag;
+                                    transition same_storage {
+                                        true -> RetainClaimOutcome {
+                                                status: RETAIN_STATUS_OK,
+                                                frontier_count: frontier_count,
+                                                entry_index: lookup.entry_index
+                                            },
+                                        false ->
+                                            RetainClaimOutcome {
+                                                status: RETAIN_STATUS_AMBIGUOUS_STORAGE,
+                                                frontier_count: frontier_count,
+                                                entry_index: lookup.entry_index
+                                            }
+                                    }
+                                },
+                                false -> {
+                                    transition frontier_count < frontier.length && lookup.entry_index <= frontier_count {
+                                        true -> {
+                                            shift_frontier_claims_right(frontier, lookup.entry_index, frontier_count);
+                                            frontier[lookup.entry_index] = incoming;
+                                            RetainClaimOutcome {
+                                                status: RETAIN_STATUS_OK,
+                                                frontier_count: frontier_count + 1u64,
+                                                entry_index: lookup.entry_index
+                                            }
+                                        },
+                                        false ->
+                                            RetainClaimOutcome {
+                                                status: RETAIN_STATUS_CAPACITY_EXCEEDED,
+                                                frontier_count: frontier_count,
+                                                entry_index: frontier_count
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -453,7 +453,9 @@ impl Flow {
                     .ok_or("conserving call returns the same piece more than once")?;
                 pieces.push(key);
             }
-            pieces.sort();
+            if pieces.len() > 1 && !pieces.is_sorted() {
+                pieces.sort();
+            }
             self.separated.push(pieces);
         }
         if let (Some(result), Some(returned)) = (result, returned) {
@@ -515,11 +517,15 @@ impl Flow {
                 scalar_type: result.scalar_type,
             },
         ));
-        bindings.sort_by_key(|(id, _)| *id);
-        let mut bindings = SortedMap(bindings);
-        bindings.0.reverse();
-        bindings.0.dedup_by_key(|(id, _)| *id);
-        bindings.0.reverse();
+        if bindings.len() > 1 && !bindings.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            if !bindings.is_sorted_by_key(|(id, _)| *id) {
+                bindings.sort_by_key(|(id, _)| *id);
+            }
+            bindings.reverse();
+            bindings.dedup_by_key(|(id, _)| *id);
+            bindings.reverse();
+        }
+        let bindings = SortedMap(bindings);
         // The guarantee names each argument by its value; relate that value
         // to the term this flow already knows it by.
         for (actual, formal) in arguments.iter().zip(&callee.parameters) {

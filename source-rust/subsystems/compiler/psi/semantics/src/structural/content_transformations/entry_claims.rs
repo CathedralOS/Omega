@@ -114,8 +114,10 @@ fn declared_entry_contents(
             if projections.is_empty() {
                 continue;
             }
-            if projections.len() > 1 {
-                projections.sort_unstable();
+            if projections.len() > 1 && !projections.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !projections.is_sorted() {
+                    projections.sort_unstable();
+                }
                 projections.dedup();
             }
             let position = claims_by_place
@@ -141,8 +143,14 @@ fn declared_entry_contents(
             });
         }
     }
-    if bindings.len() > 1 {
-        bindings.sort_unstable_by_key(|binding| binding.claim);
+    if bindings.len() > 1
+        && !bindings
+            .windows(2)
+            .all(|pair| pair[0].claim < pair[1].claim)
+    {
+        if !bindings.is_sorted_by_key(|binding| binding.claim) {
+            bindings.sort_unstable_by_key(|binding| binding.claim);
+        }
         if bindings
             .windows(2)
             .any(|pair| pair[0].claim == pair[1].claim)
@@ -180,7 +188,10 @@ pub fn publish_declared_entry_contents(
             entries.push(old.clone());
         }
     }
-    if entries.len() > declared_len && entries.len() > 1 {
+    if entries.len() > declared_len
+        && entries.len() > 1
+        && !entries.is_sorted_by_key(|entry| entry.claim)
+    {
         entries.sort_unstable_by_key(|entry| entry.claim);
     }
     contract.content_entry_claims = entries;

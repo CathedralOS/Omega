@@ -107,7 +107,7 @@ pub(crate) fn validate_frontier(
         }
         frontier.extend_from_slice(&step.outputs);
     }
-    if frontier.len() > 1 {
+    if frontier.len() > 1 && !frontier.is_sorted() {
         frontier.sort_unstable();
     }
     let mut inputs = derived
@@ -115,7 +115,7 @@ pub(crate) fn validate_frontier(
         .iter()
         .map(|input| input.claim)
         .collect::<Vec<_>>();
-    if inputs.len() > 1 {
+    if inputs.len() > 1 && !inputs.is_sorted() {
         inputs.sort_unstable();
     }
     if frontier != inputs {
@@ -130,18 +130,42 @@ pub(crate) fn validate_producers(
     operation: &Operation,
     derivations: &[ContentTransformationDerivation],
 ) -> Result<(), &'static str> {
-    let locate = |identity: OperationId| {
-        machine.blocks.iter().find_map(|block| {
-            block
-                .operations
-                .iter()
-                .enumerate()
-                .find(|(_, operation)| operation.id == identity)
-                .map(|(ordinal, operation)| (block.id, ordinal, operation))
-        })
-    };
-    let (consumer_block, consumer_ord, _) =
-        locate(operation.id).ok_or("content consumer position is absent")?;
+    let has_ancestry = derivations
+        .iter()
+        .any(|derived| !derived.ancestry.is_empty());
+    let mut consumer_position = None;
+    let mut operation_index: Vec<(OperationId, semantic_vocabulary::BlockId, usize, &Operation)> =
+        if has_ancestry {
+            Vec::with_capacity(
+                machine
+                    .blocks
+                    .iter()
+                    .map(|block| block.operations.len())
+                    .sum(),
+            )
+        } else {
+            Vec::new()
+        };
+    for block in &machine.blocks {
+        for (ordinal, candidate) in block.operations.iter().enumerate() {
+            if candidate.id == operation.id && consumer_position.is_none() {
+                consumer_position = Some((block.id, ordinal));
+            }
+            if has_ancestry {
+                operation_index.push((candidate.id, block.id, ordinal, candidate));
+            }
+        }
+    }
+    let (consumer_block, consumer_ord) =
+        consumer_position.ok_or("content consumer position is absent")?;
+    if !has_ancestry {
+        return Ok(());
+    }
+    if operation_index.len() > 1
+        && !operation_index.is_sorted_by_key(|(identity, _, _, _)| *identity)
+    {
+        operation_index.sort_unstable_by_key(|(identity, _, _, _)| *identity);
+    }
     let dominators = crate::control_graph::dominators(machine);
     let mut traversal = OriginTraversal::new();
     for derived in derivations {
@@ -151,8 +175,10 @@ pub(crate) fn validate_producers(
             .ok_or("content ancestry has no input")?
             .projection;
         for step in &derived.ancestry {
-            let (producer_block, producer_ord, producer) =
-                locate(step.producer_operation).ok_or("content ancestry producer is absent")?;
+            let entry_index = operation_index
+                .binary_search_by_key(&step.producer_operation, |(identity, _, _, _)| *identity)
+                .map_err(|_| "content ancestry producer is absent")?;
+            let (_, producer_block, producer_ord, producer) = operation_index[entry_index];
             if (producer_block == consumer_block && producer_ord >= consumer_ord)
                 || !dominators.dominates(producer_block, consumer_block)
             {
@@ -185,10 +211,10 @@ fn authenticate_step(
                 .filter(|output| output.projection == projection)
                 .map(|output| output.claim)
                 .collect::<Vec<_>>();
-            if inputs.len() > 1 {
+            if inputs.len() > 1 && !inputs.is_sorted() {
                 inputs.sort_unstable();
             }
-            if outputs.len() > 1 {
+            if outputs.len() > 1 && !outputs.is_sorted() {
                 outputs.sort_unstable();
             }
             inputs == step.inputs && outputs == step.outputs
@@ -212,7 +238,7 @@ fn authenticate_step(
             inputs.push(*input);
         }
     }
-    if inputs.len() > 1 {
+    if inputs.len() > 1 && !inputs.is_sorted() {
         inputs.sort_unstable();
     }
     if inputs != step.inputs {
@@ -273,7 +299,7 @@ fn call_input_origins(
                 candidate.push(transfer);
             }
         }
-        if candidate.len() > 1 {
+        if candidate.len() > 1 && !candidate.is_sorted() {
             candidate.sort_unstable();
         }
         if candidate.is_empty()
@@ -641,7 +667,7 @@ pub(super) fn local_roots(
                         }
                     }
                 }
-                if candidate.len() > 1 {
+                if candidate.len() > 1 && !candidate.is_sorted() {
                     candidate.sort_unstable();
                 }
                 if candidate.is_empty()
