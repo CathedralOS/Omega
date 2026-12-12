@@ -153,7 +153,7 @@ machine dispatch_check_inst(
             60 -> |cdom|::check_strip_domain_inst(prog, ir, ins, idx, cs), // OP_STRIP_DOMAIN
             61 -> |cdom|::check_domain_assert_inst(ins, idx, cs), // OP_DOMAIN_ASSERT
             62 -> |cdom|::check_rank_capture_inst(prog, ir, ins, idx, cs), // OP_RANK_CAPTURE
-            63 -> |cdom|::check_rank_check_inst(ir, ins, idx, cs), // OP_RANK_CHECK
+            63 -> |cdom|::check_rank_check_inst(prog, ir, ins, idx, cs), // OP_RANK_CHECK
             64 -> |cdom|::check_embed_inst(ir, ins, idx, cs), // OP_EMBED
             65 -> |cdom|::check_math_binop_inst(ir, ins, idx, cs), // OP_MATH_BINOP
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)

@@ -4197,8 +4197,13 @@ public machine check_divmod_inst(
             true -> |cint|::set_val_bounds(dst, res.val, res.val, cs),
             _ -> record_divmod_bounds(dst, is_sig, is_mod, cmin, cmax, lo0, hi0, lo1, hi1, cs)
         };
-        match ok && is_mod && (!is_sig || (lo0.neg == 0 && lo1.neg == 0 && lo1.mag > 0)) {
-            true -> |crel|::record_rel_lt(dst, a1, cs),
+        // A nonnegative dividend bounds its quotient for every positive divisor.
+        // Strict order requires a positive dividend and a divisor of at least two.
+        let nonnegative_division: bool = lo0.neg == 0 && lo1.neg == 0 && lo1.mag > 0;
+        match {
+            ok && is_mod && (!is_sig || nonnegative_division) -> |crel|::record_rel_lt(dst, a1, cs),
+            ok && !is_mod && nonnegative_division && lo0.mag > 0 && lo1.mag >= 2 -> |crel|::record_rel_lt(dst, a0, cs),
+            ok && !is_mod && nonnegative_division -> |crel|::record_rel_le(dst, a0, cs),
             _ -> {
             }
         };
