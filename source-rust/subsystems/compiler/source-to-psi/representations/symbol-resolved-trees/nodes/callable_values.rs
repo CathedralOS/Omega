@@ -4,8 +4,6 @@
 //! the callable's own formals and from provenance retained while expanding an
 //! alias. A machine selection never changes this declared contract.
 
-use std::collections::BTreeSet;
-
 use crate::source_resolved::signature::StateSignature;
 use arena::Handle;
 use symbols::SymbolHandle;
@@ -30,7 +28,7 @@ pub struct ResolvedSignatureInputs<'program> {
         &'program crate::source_resolved::types::TypeReference,
     )>,
     pub expressions: Vec<(usize, crate::source_resolved::expression::ExpressionHandle)>,
-    visited_expressions: BTreeSet<(usize, u32, u32)>,
+    visited_expressions: Vec<(usize, u32, u32)>,
     pub static_arguments: Vec<(
         usize,
         &'program crate::source_resolved::expression::StaticMachineArgument,
@@ -405,8 +403,9 @@ impl<'program> ResolvedSignatureInputs<'program> {
             return;
         }
         let visit_key = (scope, expression.arena_index(), expression.generation());
-        if !self.visited_expressions.insert(visit_key) {
-            return;
+        match self.visited_expressions.binary_search(&visit_key) {
+            Ok(_) => return,
+            Err(pos) => self.visited_expressions.insert(pos, visit_key),
         }
         self.expressions.push((scope, expression));
         let table = &program.tables.bodies.expressions;
