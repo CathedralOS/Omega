@@ -1,0 +1,214 @@
+use unary_prefixes_and_constants.omg as upc;
+
+public data Trap {}
+
+public trait Stage01UnaryPrefixesAndConstantsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine tok(
+    kind: u32,
+    word: u32,
+    name_like: bool
+) -> |upc|::PrefixToken {
+    |upc|::PrefixToken { kind: kind, word: word, name_like: name_like }
+}
+
+public machine test_unary_prefixes()
+    satisfies Stage01UnaryPrefixesAndConstantsTests::run
+    crashes? Trap
+{
+    // Literals and plain identifiers exit immediately with PREFIX_NONE.
+    let plain_tokens: [|upc|::PrefixToken; 2] = [
+        tok(|upc|::TOKEN_NUMBER, |upc|::WORD_OTHER, false),
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_OTHER, true)
+    ];
+    let number_res: |upc|::UnaryPrefixResult = |upc|::classify_unary_prefix(@plain_tokens[..], 0u64, false);
+    assert_true(number_res.status == |upc|::PREFIX_OK && number_res.prefix_kind == |upc|::PREFIX_NONE && number_res.next_index == 0u64);
+    let ident_res: |upc|::UnaryPrefixResult = |upc|::classify_unary_prefix(@plain_tokens[..], 1u64, true);
+    assert_true(ident_res.status == |upc|::PREFIX_OK && ident_res.prefix_kind == |upc|::PREFIX_NONE && ident_res.next_index == 1u64);
+
+    // `@'a` in type position is a lifetime reference type (PREFIX_NONE); outside type position it borrows.
+    let lifetime_tokens: [|upc|::PrefixToken; 2] = [
+        tok(|upc|::TOKEN_AT, |upc|::WORD_OTHER, false),
+        tok(|upc|::TOKEN_APOSTROPHE, |upc|::WORD_OTHER, false)
+    ];
+    let lifetime_type_res: |upc|::UnaryPrefixResult = |upc|::classify_unary_prefix(@lifetime_tokens[..], 0u64, true);
+    assert_true(lifetime_type_res.prefix_kind == |upc|::PREFIX_NONE);
+    let lifetime_expr_res: |upc|::UnaryPrefixResult = |upc|::classify_unary_prefix(@lifetime_tokens[..], 0u64, false);
+    assert_true(lifetime_expr_res.prefix_kind == |upc|::PREFIX_BORROW_SHARED && lifetime_expr_res.next_index == 1u64);
+
+    // `@mutable x` consumes both `@` and `mutable`.
+    let borrow_mut_tokens: [|upc|::PrefixToken; 3] = [
+        tok(|upc|::TOKEN_AT, |upc|::WORD_OTHER, false),
+        tok(|upc|::TOKEN_KEYWORD, |upc|::WORD_MUTABLE, false),
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_OTHER, true)
+    ];
+    let borrow_mut_res: |upc|::UnaryPrefixResult = |upc|::classify_unary_prefix(@borrow_mut_tokens[..], 0u64, false);
+    assert_true(borrow_mut_res.prefix_kind == |upc|::PREFIX_BORROW_MUTABLE && borrow_mut_res.next_index == 2u64);
+
+    // Punctuation operators `!`, `~`, `$`, `-`.
+    let punct_tokens: [|upc|::PrefixToken; 4] = [
+        tok(|upc|::TOKEN_EXCLAMATION, |upc|::WORD_OTHER, false),
+        tok(|upc|::TOKEN_TILDE, |upc|::WORD_OTHER, false),
+        tok(|upc|::TOKEN_DOLLAR, |upc|::WORD_OTHER, false),
+        tok(|upc|::TOKEN_MINUS, |upc|::WORD_OTHER, false)
+    ];
+    assert_true(|upc|::classify_unary_prefix(@punct_tokens[..], 0u64, false).prefix_kind == |upc|::PREFIX_LOGICAL_NOT);
+    assert_true(|upc|::classify_unary_prefix(@punct_tokens[..], 1u64, false).prefix_kind == |upc|::PREFIX_BITWISE_NOT);
+    assert_true(|upc|::classify_unary_prefix(@punct_tokens[..], 2u64, false).prefix_kind == |upc|::PREFIX_DEREFERENCE);
+    assert_true(|upc|::classify_unary_prefix(@punct_tokens[..], 3u64, false).prefix_kind == |upc|::PREFIX_NEGATE);
+
+    // `suspends? blocks work()` parses combined modalities.
+    let ack_tokens: [|upc|::PrefixToken; 4] = [
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_SUSPENDS, true),
+        tok(|upc|::TOKEN_QUESTION, |upc|::WORD_OTHER, false),
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_BLOCKS, true),
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_OTHER, true)
+    ];
+    let ack_res: |upc|::UnaryPrefixResult = |upc|::classify_unary_prefix(@ack_tokens[..], 0u64, false);
+    assert_true(ack_res.status == |upc|::PREFIX_OK && ack_res.prefix_kind == |upc|::PREFIX_ACKNOWLEDGE && ack_res.suspend_modality == |upc|::MODALITY_MAYBE
+        && ack_res.block_modality == |upc|::MODALITY_ALWAYS && ack_res.next_index == 3u64);
+
+    // Negative: reversed `blocks suspends work()` and retired `suspend work()` fail closed.
+    let reversed_tokens: [|upc|::PrefixToken; 3] = [
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_BLOCKS, true),
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_SUSPENDS, true),
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_OTHER, true)
+    ];
+    assert_true(|upc|::classify_unary_prefix(@reversed_tokens[..], 0u64, false).status == |upc|::PREFIX_ERR_REVERSED_ACK_ORDER);
+
+    let retired_tokens: [|upc|::PrefixToken; 2] = [
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_SUSPEND, true),
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_OTHER, true)
+    ];
+    assert_true(|upc|::classify_unary_prefix(@retired_tokens[..], 0u64, false).status == |upc|::PREFIX_ERR_RETIRED_ACK);
+
+    // `move x` and `move $p` parse as Move; `move` followed by `:` is not Move.
+    let move_tokens: [|upc|::PrefixToken; 3] = [
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_MOVE, true),
+        tok(|upc|::TOKEN_DOLLAR, |upc|::WORD_OTHER, false),
+        tok(|upc|::TOKEN_COLON, |upc|::WORD_OTHER, false)
+    ];
+    assert_true(|upc|::classify_unary_prefix(@move_tokens[..], 0u64, false).prefix_kind == |upc|::PREFIX_MOVE);
+    let move_colon: [|upc|::PrefixToken; 2] = [
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_MOVE, true),
+        tok(|upc|::TOKEN_COLON, |upc|::WORD_OTHER, false)
+    ];
+    assert_true(|upc|::classify_unary_prefix(@move_colon[..], 0u64, false).prefix_kind == |upc|::PREFIX_NONE);
+}
+
+public machine test_constant_shown_types()
+    satisfies Stage01UnaryPrefixesAndConstantsTests::run
+    crashes? Trap
+{
+    let nodes: [|upc|::ConstantExprNode; 8] = [
+        |upc|::ConstantExprNode {
+            kind: |upc|::EXPR_INTEGER_LANDED,
+            type_code: |upc|::TYPE_U8,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        |upc|::ConstantExprNode {
+            kind: |upc|::EXPR_INTEGER_ANONYMOUS,
+            type_code: |upc|::TYPE_NONE,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        |upc|::ConstantExprNode {
+            kind: |upc|::EXPR_FLOAT_LANDED,
+            type_code: |upc|::TYPE_F64,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        |upc|::ConstantExprNode {
+            kind: |upc|::EXPR_BOOLEAN,
+            type_code: |upc|::TYPE_BOOL,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        |upc|::ConstantExprNode {
+            kind: |upc|::EXPR_CAST_PLAIN,
+            type_code: |upc|::TYPE_U64,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        |upc|::ConstantExprNode {
+            kind: |upc|::EXPR_CAST_DOMAIN,
+            type_code: |upc|::TYPE_U64,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        |upc|::ConstantExprNode {
+            kind: |upc|::EXPR_BINARY,
+            type_code: |upc|::TYPE_NONE,
+            left_index: 1u64,
+            right_index: 1u64
+        },
+        |upc|::ConstantExprNode {
+            kind: |upc|::EXPR_BINARY,
+            type_code: |upc|::TYPE_NONE,
+            left_index: 0u64,
+            right_index: 1u64
+        }
+    ];
+    let int_res: |upc|::ShownTypeResult = |upc|::classify_constant_shown_type(@nodes[..], 0u64);
+    assert_true(int_res.kind == |upc|::SHOWN_NAMED && int_res.type_code == |upc|::TYPE_U8);
+    assert_true(|upc|::classify_constant_shown_type(@nodes[..], 1u64).kind == |upc|::SHOWN_ANONYMOUS);
+    let float_res: |upc|::ShownTypeResult = |upc|::classify_constant_shown_type(@nodes[..], 2u64);
+    assert_true(float_res.kind == |upc|::SHOWN_NAMED && float_res.type_code == |upc|::TYPE_F64);
+    let bool_res: |upc|::ShownTypeResult = |upc|::classify_constant_shown_type(@nodes[..], 3u64);
+    assert_true(bool_res.kind == |upc|::SHOWN_NAMED && bool_res.type_code == |upc|::TYPE_BOOL);
+    let cast_res: |upc|::ShownTypeResult = |upc|::classify_constant_shown_type(@nodes[..], 4u64);
+    assert_true(cast_res.kind == |upc|::SHOWN_CAST && cast_res.type_code == |upc|::TYPE_U64);
+    assert_true(|upc|::classify_constant_shown_type(@nodes[..], 5u64).kind == |upc|::SHOWN_NEEDS_TYPING);
+    assert_true(|upc|::classify_constant_shown_type(@nodes[..], 6u64).kind == |upc|::SHOWN_ANONYMOUS);
+    assert_true(|upc|::classify_constant_shown_type(@nodes[..], 7u64).kind == |upc|::SHOWN_NEEDS_TYPING);
+}
+
+public machine test_capabilities_and_imports()
+    satisfies Stage01UnaryPrefixesAndConstantsTests::run
+    crashes? Trap
+{
+    let cap_tokens: [|upc|::PrefixToken; 5] = [
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_ENTRY, true),
+        tok(|upc|::TOKEN_COLON, |upc|::WORD_OTHER, false),
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_ENTRY, true),
+        tok(|upc|::TOKEN_KEYWORD, |upc|::WORD_STATE, false),
+        tok(|upc|::TOKEN_RIGHT_BRACE, |upc|::WORD_OTHER, false)
+    ];
+    // `entry: T` is a field; bare `entry ...` is rejected; `state` is a capability state.
+    assert_true(|upc|::classify_capability_member_head(@cap_tokens[..], 0u64) == |upc|::CAP_MEMBER_FIELD);
+    assert_true(|upc|::classify_capability_member_head(@cap_tokens[..], 2u64) == |upc|::CAP_MEMBER_ERR_REMOVED_ENTRY);
+    assert_true(|upc|::classify_capability_member_head(@cap_tokens[..], 3u64) == |upc|::CAP_MEMBER_STATE);
+
+    assert_true(|upc|::stops_unbraced_capability_state(@cap_tokens[..], 2u64));
+    assert_true(|upc|::stops_unbraced_capability_state(@cap_tokens[..], 3u64));
+    assert_true(|upc|::stops_unbraced_capability_state(@cap_tokens[..], 4u64));
+    assert_true(|upc|::stops_unbraced_capability_state(@cap_tokens[..], 5u64));
+    assert_true(!|upc|::stops_unbraced_capability_state(@cap_tokens[..], 1u64));
+
+    assert_true(|upc|::classify_capability_contract_kind(tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_REQUIRES, true)) == |upc|::CAP_CONTRACT_REQUIRES);
+    assert_true(|upc|::classify_capability_contract_kind(tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_ENSURES, true)) == |upc|::CAP_CONTRACT_ENSURES);
+    assert_true(|upc|::classify_capability_contract_kind(tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_BOUNDARY, true)) == |upc|::CAP_CONTRACT_ERR_REMOVED_BOUNDARY);
+    assert_true(|upc|::classify_capability_contract_kind(tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_OTHER, true)) == |upc|::CAP_CONTRACT_ERR_EXPECTED);
+
+    assert_true(!|upc|::should_collect_product_operand_imports(0u64, 3u64));
+    assert_true(!|upc|::should_collect_product_operand_imports(2u64, 0u64));
+    assert_true(|upc|::should_collect_product_operand_imports(2u64, 1u64));
+}
