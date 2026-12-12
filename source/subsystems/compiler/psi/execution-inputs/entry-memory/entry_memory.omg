@@ -968,7 +968,10 @@ machine any_requirement_field_changing(
 ) -> bool
     reaches none
 {
-    scan_reqs(requirement_field_ids, changing_field_ids, 0u64)
+    transition changing_field_ids.length == 0u64 {
+        true -> false,
+        _ -> scan_reqs(requirement_field_ids, changing_field_ids, 0u64)
+    }
 
     machine scan_reqs(
         reqs: @[u64],
@@ -997,7 +1000,21 @@ machine contains_u64(
 ) -> bool
     reaches none
 {
-    scan_u64(items, needle, 0u64)
+    transition needle > 0u64 {
+        true -> {
+            let probe: u64 = needle - 1u64;
+            transition probe < items.length {
+                true -> {
+                    transition items[probe] == needle {
+                        true -> true,
+                        _ -> scan_u64(items, needle, 0u64)
+                    }
+                },
+                _ -> scan_u64(items, needle, 0u64)
+            }
+        },
+        _ -> scan_u64(items, needle, 0u64)
+    }
 
     machine scan_u64(
         items: @[u64],
