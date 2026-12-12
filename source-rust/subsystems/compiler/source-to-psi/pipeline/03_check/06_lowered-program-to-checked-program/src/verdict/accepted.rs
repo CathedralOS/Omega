@@ -184,21 +184,17 @@ fn impossible_authored_arms<'a>(
     };
     let span_key =
         |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
-    let mut excluded: Vec<_> = branches
+    let mut excluded: std::collections::BTreeSet<_> = branches
         .iter()
         .filter(|branch| refutation(branch.block).is_none())
         .filter_map(|branch| branch.arm.span().map(span_key))
         .collect();
-    excluded.sort_unstable();
-    excluded.dedup();
     branches.iter().filter_map(move |branch| {
         let impossible = refutation(branch.block)?;
-        if let Some(span) = branch.arm.span() {
-            let key = span_key(span);
-            match excluded.binary_search(&key) {
-                Ok(_) => return None,
-                Err(index) => excluded.insert(index, key),
-            }
+        if let Some(span) = branch.arm.span()
+            && !excluded.insert(span_key(span))
+        {
+            return None;
         }
         Some((branch, impossible))
     })
