@@ -484,8 +484,10 @@ impl<'a> DefaultRequirements<'a> {
         if named.is_empty() {
             return Ok(());
         }
-        if named.len() > 1 {
-            named.sort_unstable();
+        if named.len() > 1 && !named.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !named.is_sorted() {
+                named.sort_unstable();
+            }
             named.dedup();
         }
         let lost = named

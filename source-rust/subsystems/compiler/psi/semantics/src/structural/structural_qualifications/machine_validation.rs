@@ -1080,7 +1080,9 @@ fn validate_provisional_uses(
     if provisional.is_empty() {
         return Ok(());
     }
-    provisional.sort_unstable_by_key(|row| row.0);
+    if provisional.len() > 1 && !provisional.is_sorted_by_key(|row| row.0) {
+        provisional.sort_unstable_by_key(|row| row.0);
+    }
     let index = |root| provisional.binary_search_by_key(&root, |row| row.0).ok();
     let mut delivered = vec![false; provisional.len()];
     let error = "a provisional structural zero must initialize exactly one aggregate field";

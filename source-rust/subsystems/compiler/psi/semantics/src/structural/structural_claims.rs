@@ -77,7 +77,9 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
 ) -> Result<(), ResultClaimCatalogError> {
     let mut declarations = declarations.collect::<Vec<_>>();
     if declarations.len() > 1 {
-        declarations.sort_unstable_by_key(|row| row.id);
+        if !declarations.is_sorted_by_key(|row| row.id) {
+            declarations.sort_unstable_by_key(|row| row.id);
+        }
         if declarations.windows(2).any(|rows| rows[0].id == rows[1].id) {
             return Err(ResultClaimCatalogError::NonStaticOwnedPath);
         }
@@ -95,7 +97,7 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
                 .iter()
                 .map(|binding| binding.path.as_slice())
                 .collect();
-            if !sorted.windows(2).all(|pair| pair[0] <= pair[1]) {
+            if !sorted.is_sorted() {
                 sorted.sort_unstable();
             }
             sorted.windows(2).any(|pair| pair[1].starts_with(pair[0]))
@@ -117,9 +119,13 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
     let expected = super::owned_structure::claim_catalogue(&claim_types, root, catalogue.len())
         .map_err(|_| ResultClaimCatalogError::TypedFrontierMismatch)?;
     if expected.len() != catalogue.len()
-        || catalogue
+        || (!expected
             .iter()
-            .any(|binding| expected.binary_search(&binding.path).is_err())
+            .zip(catalogue.iter())
+            .all(|(expected_path, binding)| *expected_path == binding.path)
+            && catalogue
+                .iter()
+                .any(|binding| expected.binary_search(&binding.path).is_err()))
     {
         return Err(ResultClaimCatalogError::TypedFrontierMismatch);
     }
@@ -156,7 +162,9 @@ fn matches_paths<'catalogue, 'returns>(
     if catalogue_paths.is_empty() {
         return returns.into_iter().all(|bindings| bindings.is_empty());
     }
-    catalogue_paths.sort_unstable_by_key(|&(path, _)| path);
+    if catalogue_paths.len() > 1 && !catalogue_paths.is_sorted_by_key(|&(path, _)| path) {
+        catalogue_paths.sort_unstable_by_key(|&(path, _)| path);
+    }
     if catalogue_paths
         .windows(2)
         .any(|pair| pair[0].0 == pair[1].0)

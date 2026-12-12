@@ -250,8 +250,10 @@ impl<'a> DefaultRequirements<'a> {
                 }
             }
         }
-        if named.len() > 1 {
-            named.sort_unstable();
+        if named.len() > 1 && !named.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !named.is_sorted() {
+                named.sort_unstable();
+            }
             named.dedup();
         }
         result.extend(named.into_iter().map(|id| DefaultRequirement {
@@ -568,8 +570,12 @@ impl<'a> DefaultRequirements<'a> {
                     selected.extend(indices.into_iter().filter(|index| index < length));
                     all = false;
                 }
-                selected.sort_unstable();
-                selected.dedup();
+                if selected.len() > 1 && !selected.windows(2).all(|pair| pair[0] < pair[1]) {
+                    if !selected.is_sorted() {
+                        selected.sort_unstable();
+                    }
+                    selected.dedup();
+                }
                 let mut visit = |index| {
                     path.push(StructuralPathSegment::FixedIndex(index));
                     let before = result.len();

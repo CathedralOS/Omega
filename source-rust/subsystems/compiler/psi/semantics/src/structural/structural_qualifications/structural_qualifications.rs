@@ -99,12 +99,17 @@ impl Memberships {
             whole: whole.to_vec(),
             projected: projected.to_vec(),
         };
-        if result.whole.len() > 1 {
-            result.whole.sort_unstable();
+        if result.whole.len() > 1 && !result.whole.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !result.whole.is_sorted() {
+                result.whole.sort_unstable();
+            }
             result.whole.dedup();
         }
-        if result.projected.len() > 1 {
-            result.projected.sort_unstable();
+        if result.projected.len() > 1 && !result.projected.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            if !result.projected.is_sorted() {
+                result.projected.sort_unstable();
+            }
             result.projected.dedup();
         }
         result
@@ -212,7 +217,9 @@ impl<'a> Declared<'a> {
                 ));
             }
         }
-        declared.sort_unstable_by_key(|(place, _, _)| *place);
+        if declared.len() > 1 && !declared.is_sorted_by_key(|(place, _, _)| *place) {
+            declared.sort_unstable_by_key(|(place, _, _)| *place);
+        }
         if declared.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return malformed(
                 Some(machine.id),
@@ -227,7 +234,9 @@ impl<'a> Declared<'a> {
             .iter()
             .filter_map(|row| row.kind.produced_structural_type().map(|ty| (row.id, ty)))
             .collect::<Vec<_>>();
-        extra.sort_unstable_by_key(|(place, _)| *place);
+        if extra.len() > 1 && !extra.is_sorted_by_key(|(place, _)| *place) {
+            extra.sort_unstable_by_key(|(place, _)| *place);
+        }
         if extra.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return malformed(
                 Some(machine.id),
@@ -607,7 +616,9 @@ pub fn byte_qualification_change_judgments_in(
         .filter(|change| change.machine == machine.id)
         .map(|change| ((change.edge, change.argument_ordinal), change))
         .collect();
-    changes.sort_unstable_by_key(|(key, _)| *key);
+    if changes.len() > 1 && !changes.is_sorted_by_key(|(key, _)| *key) {
+        changes.sort_unstable_by_key(|(key, _)| *key);
+    }
     if changes.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return malformed(
             Some(machine.id),

@@ -45,7 +45,27 @@ public machine lookup_decl_slot(
     decls: @[ClaimTypeDecl],
     type_id: u64
 ) -> LookupSlot {
-    lookup_decl_loop(decls, type_id, 0u64, decls.length)
+    match decls.length == 0u64 {
+        true -> LookupSlot { found: false, slot: 0u64 },
+        false -> {
+            let first_type_id: u64 = decls[0u64].type_id;
+            let last_type_id: u64 = decls[decls.length - 1u64].type_id;
+            match type_id < first_type_id {
+                true -> LookupSlot { found: false, slot: 0u64 },
+                false ->
+                    match type_id > last_type_id {
+                        true -> LookupSlot { found: false, slot: decls.length },
+                        false -> {
+                            let dense_offset: u64 = type_id - first_type_id;
+                            match dense_offset < decls.length && decls[dense_offset].type_id == type_id {
+                                true -> LookupSlot { found: true, slot: dense_offset },
+                                false -> lookup_decl_loop(decls, type_id, 0u64, decls.length)
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 machine lookup_decl_loop(
@@ -471,14 +491,81 @@ public data FrontierValidationResult [copy] {
     consumed: u64;
 }
 
+machine is_strictly_ascending_u64(
+    keys: @[u64]
+) -> bool {
+    match keys.length < 2u64 {
+        true -> true,
+        false -> is_strictly_ascending_loop(keys, 1u64)
+    }
+}
+
+machine is_strictly_ascending_loop(
+    keys: @[u64],
+    scan_cursor: u64
+) -> bool
+    requires scan_cursor >= 1u64 && scan_cursor <= keys.length
+    terminates by keys.length - scan_cursor
+{
+    match scan_cursor < keys.length {
+        false -> true,
+        true ->
+            match keys[scan_cursor - 1u64] < keys[scan_cursor] {
+                false -> false,
+                true -> is_strictly_ascending_loop(keys, scan_cursor + 1u64)
+            }
+    }
+}
+
 // Mirrors `validate_complete_claim_frontier` final check against expected frontier leaf keys.
+// Uses an O(N + M) sorted two-pointer scan when both inputs are strictly ascending, falling back
+// to O(N log M) binary search when expected keys are unsorted.
 public machine validate_frontier_leaves(
     sorted_held_keys: @[u64],
     expected_leaf_keys: @[u64]
 ) -> FrontierValidationResult {
     match sorted_paths_have_duplicate(sorted_held_keys) {
         true -> FrontierValidationResult { status: ERR_REPEATED_CLAIM, consumed: 0u64 },
-        false -> validate_leaves_loop(sorted_held_keys, expected_leaf_keys, 0u64, 0u64)
+        false ->
+            match is_strictly_ascending_u64(sorted_held_keys) && is_strictly_ascending_u64(expected_leaf_keys) {
+                true -> validate_frontier_leaves_sorted(sorted_held_keys, expected_leaf_keys, 0u64, 0u64),
+                false -> validate_leaves_loop(sorted_held_keys, expected_leaf_keys, 0u64, 0u64)
+            }
+    }
+}
+
+machine validate_frontier_leaves_sorted(
+    sorted_held_keys: @[u64],
+    expected_leaf_keys: @[u64],
+    held_cursor: u64,
+    expected_cursor: u64
+) -> FrontierValidationResult
+    requires held_cursor <= sorted_held_keys.length
+    requires expected_cursor <= expected_leaf_keys.length
+    terminates by sorted_held_keys.length - held_cursor
+{
+    match expected_cursor < expected_leaf_keys.length {
+        false ->
+            match expected_leaf_keys.length != sorted_held_keys.length {
+                true -> FrontierValidationResult { status: ERR_EXTRA_CLAIM, consumed: expected_leaf_keys.length },
+                false -> FrontierValidationResult { status: ERR_OK, consumed: expected_leaf_keys.length }
+            },
+        true ->
+            match held_cursor < sorted_held_keys.length {
+                false -> FrontierValidationResult { status: ERR_MISSING_CLAIM, consumed: expected_cursor },
+                true -> {
+                    let held_key: u64 = sorted_held_keys[held_cursor];
+                    let expected_key: u64 = expected_leaf_keys[expected_cursor];
+                    match held_key == expected_key {
+                        true -> validate_frontier_leaves_sorted(sorted_held_keys, expected_leaf_keys, held_cursor + 1u64, expected_cursor + 1u64),
+                        false ->
+                            match held_key < expected_key {
+                                true -> validate_frontier_leaves_sorted(sorted_held_keys, expected_leaf_keys, held_cursor + 1u64, expected_cursor),
+                                false -> FrontierValidationResult { status: ERR_MISSING_CLAIM, consumed: expected_cursor }
+                            }
+                    }
+                }
+            }
     }
 }
 
