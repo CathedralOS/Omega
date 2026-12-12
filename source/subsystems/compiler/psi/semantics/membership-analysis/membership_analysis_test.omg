@@ -205,3 +205,54 @@ public machine test_membership_dataflow_fixpoint_and_checks()
     let res_ret: |ma|::DataflowResult = |ma|::run_membership_dataflow(@nodes[..], @edges[..], 0u64, 1u64, 1u64, false, @mutable before[..]);
     require_true(res_ret.status == |ma|::STATUS_UNMET_RESULT);
 }
+
+public machine test_pending_position_queue_and_min_unsatisfied_call_site()
+    satisfies MembershipAnalysisTests::run
+    crashes? Trap
+{
+    mutable queue: |ma|::PendingPositionQueue = zero_value::<|ma|::PendingPositionQueue>();
+    let p_2_1: |ma|::PositionKey = |ma|::PositionKey { block_id: 2u32, op_index: 1u32 };
+    let p_0_3: |ma|::PositionKey = |ma|::PositionKey { block_id: 0u32, op_index: 3u32 };
+    let p_0_1: |ma|::PositionKey = |ma|::PositionKey { block_id: 0u32, op_index: 1u32 };
+    let p_1_0: |ma|::PositionKey = |ma|::PositionKey { block_id: 1u32, op_index: 0u32 };
+
+    // Out-of-order inserts deduplicate and pop in strict ascending (block_id, op_index) order.
+    require_true(|ma|::pending_queue_insert(@mutable queue, p_2_1));
+    require_true(|ma|::pending_queue_insert(@mutable queue, p_0_3));
+    require_true(|ma|::pending_queue_insert(@mutable queue, p_0_1));
+    require_true(!|ma|::pending_queue_insert(@mutable queue, p_0_3));
+    require_true(|ma|::pending_queue_insert(@mutable queue, p_1_0));
+    require_true(queue.len == 4u64);
+
+    let r0: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
+    require_true(r0.found && r0.position.block_id == 0u32 && r0.position.op_index == 1u32);
+    // Re-inserting a popped position succeeds.
+    require_true(|ma|::pending_queue_insert(@mutable queue, p_0_1));
+    let r0_again: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
+    require_true(r0_again.found && r0_again.position.block_id == 0u32 && r0_again.position.op_index == 1u32);
+
+    let r1: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
+    require_true(r1.found && r1.position.block_id == 0u32 && r1.position.op_index == 3u32);
+    let r2: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
+    require_true(r2.found && r2.position.block_id == 1u32 && r2.position.op_index == 0u32);
+    let r3: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
+    require_true(r3.found && r3.position.block_id == 2u32 && r3.position.op_index == 1u32);
+    let r_empty: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
+    require_true(!r_empty.found);
+
+    // Lexicographically smallest failing position wins; cleared entries are ignored.
+    let entries: [|ma|::UnsatisfiedCallEntry; 3] = [
+        |ma|::UnsatisfiedCallEntry { position: p_2_1, has_missing: true, site: 210u64 },
+        |ma|::UnsatisfiedCallEntry { position: p_0_1, has_missing: false, site: 10u64 },
+        |ma|::UnsatisfiedCallEntry { position: p_0_3, has_missing: true, site: 30u64 }
+    ];
+    let blamed: |ma|::UnsatisfiedCallLookup = |ma|::min_unsatisfied_call_site(@entries[..], 3u64);
+    require_true(blamed.found && blamed.site == 30u64);
+
+    let all_ok: [|ma|::UnsatisfiedCallEntry; 2] = [
+        |ma|::UnsatisfiedCallEntry { position: p_0_1, has_missing: false, site: 10u64 },
+        |ma|::UnsatisfiedCallEntry { position: p_2_1, has_missing: false, site: 210u64 }
+    ];
+    let clean: |ma|::UnsatisfiedCallLookup = |ma|::min_unsatisfied_call_site(@all_ok[..], 2u64);
+    require_true(!clean.found);
+}
