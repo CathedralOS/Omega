@@ -199,11 +199,14 @@ impl<'a> DescriptorDataflow<'a> {
         };
         let mut failure = incomplete(None, "descriptor state preparation reached its depth bound");
         if self.shared.is_some() {
-            self.requested.push(Vec::new());
+            self.requested_frame_starts
+                .push(self.requested_machines.len());
         }
         let prepared = self.prepare_state_rows(identity, depth, &mut failure);
-        if self.shared.is_some() {
-            self.requested.pop();
+        if self.shared.is_some()
+            && let Some(frame_start) = self.requested_frame_starts.pop()
+        {
+            self.requested_machines.truncate(frame_start);
         }
         if prepared.is_none() {
             self.snapshots
@@ -646,11 +649,17 @@ impl<'a> DescriptorDataflow<'a> {
         let arrivals = ranks.snapshots(arrivals_by_rank);
         let normal_exits = ranks.snapshots(normal_exits_by_rank);
         let states = Arc::new(states);
-        let mut callees = self
-            .requested
-            .last_mut()
-            .map(std::mem::take)
-            .unwrap_or_default();
+        let mut callees = if let Some(&frame_start) = self.requested_frame_starts.last() {
+            if frame_start < self.requested_machines.len() {
+                let taken = self.requested_machines[frame_start..].to_vec();
+                self.requested_machines.truncate(frame_start);
+                taken
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
         if callees.len() > 1 && callees.windows(2).any(|pair| pair[0] >= pair[1]) {
             callees.sort_unstable();
             callees.dedup();

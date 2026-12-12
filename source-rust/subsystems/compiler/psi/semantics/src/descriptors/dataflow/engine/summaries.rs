@@ -500,8 +500,8 @@ impl<'a> DescriptorDataflow<'a> {
         }
     }
     pub(crate) fn summary(&mut self, identity: MachineId, depth: usize) -> Option<Arc<Summary>> {
-        if let Some(requests) = self.requested.last_mut() {
-            requests.push(identity);
+        if !self.requested_frame_starts.is_empty() {
+            self.requested_machines.push(identity);
         }
         if let Some(cached) = self.summaries.get(&identity) {
             return cached.clone();
