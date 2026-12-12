@@ -1,5 +1,6 @@
 use call_identity_and_retarget.omg;
 use static_arguments_and_inference.omg;
+use structural_signature_combine.omg;
 
 public trait Stage02CallSelectionAndInferenceTests {
     machine run()
@@ -424,4 +425,230 @@ public machine test_callable_parameter_worklist_inference_and_conflict_detection
         @mutable visit_stack[..]
     );
     assert_equal_u32(cycle_summary.outcome_kind, |static_arguments_and_inference|::INFERENCE_UNRESOLVED_CYCLE_OR_MISSING_ORIGIN);
+}
+
+machine assert_bool(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_structural_axes_and_modalities_combine()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let conflict: |structural_signature_combine|::ModalityMeetResult = |structural_signature_combine|::meet_operational_modality(
+        |structural_signature_combine|::OperationalModality::Never,
+        |structural_signature_combine|::OperationalModality::Must
+    );
+    assert_bool(!conflict.compatible);
+
+    assert_bool(|structural_signature_combine|::meet_same_stack_bytes(0u64, 512u64) == 512u64);
+    assert_bool(|structural_signature_combine|::meet_same_stack_bytes(1024u64, 0u64) == 1024u64);
+    assert_bool(|structural_signature_combine|::meet_same_stack_bytes(1024u64, 256u64) == 256u64);
+
+    let left_axes: |structural_signature_combine|::StructuralAxisSummary = |structural_signature_combine|::StructuralAxisSummary {
+        terminates_guarantee: false,
+        suspends: true,
+        blocks: true,
+        suspend_modality: |structural_signature_combine|::OperationalModality::May,
+        block_modality: |structural_signature_combine|::OperationalModality::Never,
+        admitted_same_stack_bytes: 1024u64,
+        reaches: |structural_signature_combine|::ReachAxisKind::Closed,
+        service_reach_installation_bound: true,
+        crashes: |structural_signature_combine|::CrashAxisKind::ClosedRoutes
+    };
+    let right_axes: |structural_signature_combine|::StructuralAxisSummary = |structural_signature_combine|::StructuralAxisSummary {
+        terminates_guarantee: true,
+        suspends: false,
+        blocks: true,
+        suspend_modality: |structural_signature_combine|::OperationalModality::Never,
+        block_modality: |structural_signature_combine|::OperationalModality::May,
+        admitted_same_stack_bytes: 512u64,
+        reaches: |structural_signature_combine|::ReachAxisKind::Closed,
+        service_reach_installation_bound: false,
+        crashes: |structural_signature_combine|::CrashAxisKind::ClosedRoutes
+    };
+
+    let left_svcs: [u32; 3] = [10u32, 20u32, 30u32];
+    let right_svcs: [u32; 2] = [20u32, 40u32];
+    mutable out_svcs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    let left_crashes: [u32; 2] = [1u32, 2u32];
+    let right_crashes: [u32; 1] = [9u32];
+    mutable out_crashes: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    let combined: |structural_signature_combine|::CombineAxesOutcome = |structural_signature_combine|::combine_structural_axes(
+        left_axes,
+        right_axes,
+        @left_svcs[..],
+        @right_svcs[..],
+        @mutable out_svcs[..],
+        @left_crashes[..],
+        @right_crashes[..],
+        @mutable out_crashes[..]
+    );
+    assert_bool(combined.compatible);
+    assert_bool(combined.changed);
+    assert_bool(combined.combined.terminates_guarantee);
+    assert_bool(!combined.combined.suspends);
+    assert_bool(combined.combined.blocks);
+    assert_bool(combined.combined.admitted_same_stack_bytes == 512u64);
+    assert_bool(!combined.combined.service_reach_installation_bound);
+    assert_bool(combined.common_service_count == 1u64);
+    assert_equal_u32(out_svcs[0u64], 20u32);
+    assert_bool(combined.common_crash_count == 0u64);
+    assert_bool(
+        match combined.combined.crashes {
+            |structural_signature_combine|::CrashAxisKind::ClosedNone -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_structural_requires_and_ensures_merge()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let req_a: [u64; 2] = [11u64, 22u64];
+    let req_same: [u64; 2] = [11u64, 22u64];
+    let req_diff: [u64; 2] = [11u64, 99u64];
+    let req_empty: [u64; 0] = [];
+
+    let same_res: |structural_signature_combine|::PreconditionMergeOutcome = |structural_signature_combine|::merge_requires_facts(@req_a[..], @req_same[..]);
+    assert_bool(same_res.compatible);
+    assert_bool(!same_res.changed);
+    assert_bool(same_res.kept_count == 2u64);
+
+    let weak_res: |structural_signature_combine|::PreconditionMergeOutcome = |structural_signature_combine|::merge_requires_facts(@req_a[..], @req_empty[..]);
+    assert_bool(weak_res.compatible);
+    assert_bool(weak_res.changed);
+    assert_bool(weak_res.kept_count == 0u64);
+
+    let conflict_res: |structural_signature_combine|::PreconditionMergeOutcome = |structural_signature_combine|::merge_requires_facts(@req_a[..], @req_diff[..]);
+    assert_bool(!conflict_res.compatible);
+
+    let ens_left: [|structural_signature_combine|::PostconditionClause; 1] = [|structural_signature_combine|::PostconditionClause { kind_tag: 1u32, fact_hash: 100u64 }];
+    let ens_right: [|structural_signature_combine|::PostconditionClause; 2] = [
+        |structural_signature_combine|::PostconditionClause { kind_tag: 1u32, fact_hash: 100u64 },
+        |structural_signature_combine|::PostconditionClause { kind_tag: 2u32, fact_hash: 200u64 }
+    ];
+    mutable out_ens: [|structural_signature_combine|::PostconditionClause; 4] = [
+        |structural_signature_combine|::PostconditionClause { kind_tag: 0u32, fact_hash: 0u64 },
+        |structural_signature_combine|::PostconditionClause { kind_tag: 0u32, fact_hash: 0u64 },
+        |structural_signature_combine|::PostconditionClause { kind_tag: 0u32, fact_hash: 0u64 },
+        |structural_signature_combine|::PostconditionClause { kind_tag: 0u32, fact_hash: 0u64 }
+    ];
+    let ens_res: |structural_signature_combine|::PostconditionMergeOutcome = |structural_signature_combine|::merge_ensures_clauses(
+        @ens_left[..],
+        @ens_right[..],
+        @mutable out_ens[..]
+    );
+    assert_bool(ens_res.changed);
+    assert_bool(ens_res.total_count == 2u64);
+    assert_bool(out_ens[1u64].fact_hash == 200u64);
+}
+
+public machine test_alpha_equivalent_type_comparison_in_binders()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0: Named(sym 100) — left local binder T1
+    // 1: AliasUse -> 0
+    // 2: Named(sym 200) — right local binder T2
+    // 3: FixedArrayLiteral(len 8, elem 1)
+    // 4: FixedArrayLiteral(len 8, elem 2)
+    // 5: FixedArrayLiteral(len 16, elem 2)
+    // 6: Deferred
+    let arena: [|structural_signature_combine|::TypeRefEntry; 7] = [
+        |structural_signature_combine|::TypeRefEntry {
+            kind: |structural_signature_combine|::TypeRefKind::Named,
+            symbol: 100u32,
+            access_tag: 0u32,
+            extent: 0u64,
+            child_index: 0u64,
+            owner_decl: 0u32
+        },
+        |structural_signature_combine|::TypeRefEntry {
+            kind: |structural_signature_combine|::TypeRefKind::AliasUse,
+            symbol: 0u32,
+            access_tag: 0u32,
+            extent: 0u64,
+            child_index: 0u64,
+            owner_decl: 0u32
+        },
+        |structural_signature_combine|::TypeRefEntry {
+            kind: |structural_signature_combine|::TypeRefKind::Named,
+            symbol: 200u32,
+            access_tag: 0u32,
+            extent: 0u64,
+            child_index: 0u64,
+            owner_decl: 0u32
+        },
+        |structural_signature_combine|::TypeRefEntry {
+            kind: |structural_signature_combine|::TypeRefKind::FixedArrayLiteral,
+            symbol: 0u32,
+            access_tag: 0u32,
+            extent: 8u64,
+            child_index: 1u64,
+            owner_decl: 0u32
+        },
+        |structural_signature_combine|::TypeRefEntry {
+            kind: |structural_signature_combine|::TypeRefKind::FixedArrayLiteral,
+            symbol: 0u32,
+            access_tag: 0u32,
+            extent: 8u64,
+            child_index: 2u64,
+            owner_decl: 0u32
+        },
+        |structural_signature_combine|::TypeRefEntry {
+            kind: |structural_signature_combine|::TypeRefKind::FixedArrayLiteral,
+            symbol: 0u32,
+            access_tag: 0u32,
+            extent: 16u64,
+            child_index: 2u64,
+            owner_decl: 0u32
+        },
+        |structural_signature_combine|::TypeRefEntry {
+            kind: |structural_signature_combine|::TypeRefKind::Deferred,
+            symbol: 0u32,
+            access_tag: 0u32,
+            extent: 0u64,
+            child_index: 0u64,
+            owner_decl: 0u32
+        }
+    ];
+    let left_binders: [|structural_signature_combine|::BinderEntry; 1] = [|structural_signature_combine|::BinderEntry { symbol: 100u32, kind_tag: 1u32 }];
+    let right_binders: [|structural_signature_combine|::BinderEntry; 1] = [|structural_signature_combine|::BinderEntry { symbol: 200u32, kind_tag: 1u32 }];
+
+    assert_bool(
+        match |structural_signature_combine|::compare_type_refs_in_binders(@arena[..], 3u64, 4u64, @left_binders[..], @right_binders[..]) {
+            |structural_signature_combine|::TypeCompareOutcome::Equal -> true,
+            _ -> false
+        }
+    );
+    assert_bool(
+        match |structural_signature_combine|::compare_type_refs_in_binders(@arena[..], 3u64, 5u64, @left_binders[..], @right_binders[..]) {
+            |structural_signature_combine|::TypeCompareOutcome::NotEqual -> true,
+            _ -> false
+        }
+    );
+    assert_bool(
+        match |structural_signature_combine|::compare_type_refs_in_binders(@arena[..], 0u64, 6u64, @left_binders[..], @right_binders[..]) {
+            |structural_signature_combine|::TypeCompareOutcome::DeferredOrUnsupported -> true,
+            _ -> false
+        }
+    );
 }
