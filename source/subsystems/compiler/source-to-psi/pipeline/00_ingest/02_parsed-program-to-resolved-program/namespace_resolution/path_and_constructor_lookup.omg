@@ -90,7 +90,8 @@ machine find_probe_by_prefix_length(
     target_length: u32,
     probe_index: u64
 ) -> PrefixLookupProbe
-    terminates?
+    requires probe_index <= probes.length
+    terminates by probes.length - probe_index
 {
     transition probe_index >= probes.length {
         true ->
@@ -104,7 +105,7 @@ machine find_probe_by_prefix_length(
             let probe: PrefixLookupProbe = probes[probe_index];
             match probe.prefix_length == target_length {
                 true -> probe,
-                false -> find_probe_by_prefix_length(probes, target_length, probe_index +% 1u64)
+                false -> find_probe_by_prefix_length(probes, target_length, probe_index + 1u64)
             }
         }
     }
@@ -117,7 +118,8 @@ machine extend_nested_data_head(
     current_role: u32,
     current_prefix_length: u32
 ) -> PathHeadResult
-    terminates?
+    requires current_prefix_length <= total_segments
+    terminates by total_segments - current_prefix_length
 {
     transition current_role != SYMBOL_ROLE_DATA || current_prefix_length >= total_segments {
         true -> PathHeadResult {
@@ -126,7 +128,7 @@ machine extend_nested_data_head(
                 consumed_segments: current_prefix_length
             },
         false -> {
-            let next_length: u32 = current_prefix_length +% 1u32;
+            let next_length: u32 = current_prefix_length + 1u32;
             let next_probe: PrefixLookupProbe = find_probe_by_prefix_length(probes, next_length, 0u64);
             match next_probe.lookup_status == LOOKUP_STATUS_UNIQUE && next_probe.resolved_role == SYMBOL_ROLE_DATA {
                 true -> extend_nested_data_head(probes, total_segments, next_probe.resolved_symbol, next_probe.resolved_role, next_length),
@@ -144,7 +146,7 @@ machine try_longest_certified_prefix(
     probes: @[PrefixLookupProbe],
     candidate_length: u32
 ) -> PathHeadResult
-    terminates?
+    terminates by candidate_length
 {
     transition candidate_length < 2u32 {
         true -> PathHeadResult {
@@ -172,9 +174,7 @@ machine try_longest_certified_prefix(
 public machine resolve_path_head_lookup(
     probes: @[PrefixLookupProbe],
     total_segments: u32
-) -> PathHeadResult
-    terminates?
-{
+) -> PathHeadResult {
     transition total_segments == 0u32 {
         true -> PathHeadResult {
                 lookup_status: LOOKUP_STATUS_NOT_FOUND,
@@ -202,7 +202,8 @@ machine find_direct_child(
     member_name_hash: u64,
     child_index: u64
 ) -> u32
-    terminates?
+    requires child_index <= children.length
+    terminates by children.length - child_index
 {
     transition child_index >= children.length {
         true -> RESOLUTION_ABSENT,
@@ -210,7 +211,7 @@ machine find_direct_child(
             let row: ChildLookupRow = children[child_index];
             match row.parent_symbol == parent_symbol && row.member_name_hash == member_name_hash {
                 true -> row.child_symbol,
-                false -> find_direct_child(children, parent_symbol, member_name_hash, child_index +% 1u64)
+                false -> find_direct_child(children, parent_symbol, member_name_hash, child_index + 1u64)
             }
         }
     }
@@ -221,7 +222,8 @@ machine find_fallback_owner(
     symbol: u32,
     fallback_index: u64
 ) -> u32
-    terminates?
+    requires fallback_index <= fallbacks.length
+    terminates by fallbacks.length - fallback_index
 {
     transition fallback_index >= fallbacks.length {
         true -> RESOLUTION_ABSENT,
@@ -229,7 +231,7 @@ machine find_fallback_owner(
             let row: ParentFallbackRow = fallbacks[fallback_index];
             match row.symbol == symbol {
                 true -> row.fallback_owner_symbol,
-                false -> find_fallback_owner(fallbacks, symbol, fallback_index +% 1u64)
+                false -> find_fallback_owner(fallbacks, symbol, fallback_index + 1u64)
             }
         }
     }
@@ -240,9 +242,7 @@ machine resolve_child_or_fallback(
     fallbacks: @[ParentFallbackRow],
     parent_symbol: u32,
     member_name_hash: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     let direct: u32 = find_direct_child(children, parent_symbol, member_name_hash, 0u64);
     transition direct != RESOLUTION_ABSENT {
         true -> direct,
@@ -264,7 +264,8 @@ machine walk_member_suffix(
     current_symbol: u32,
     segment_index: u64
 ) -> ScopedPathPair
-    terminates?
+    requires segment_index <= suffix_hashes.length
+    terminates by suffix_hashes.length - segment_index
 {
     transition segment_index >= suffix_hashes.length {
         true -> ScopedPathPair { head_symbol: head_symbol, leaf_symbol: current_symbol },
@@ -272,7 +273,7 @@ machine walk_member_suffix(
             let next_symbol: u32 = resolve_child_or_fallback(children, fallbacks, current_symbol, suffix_hashes[segment_index]);
             match next_symbol == RESOLUTION_ABSENT {
                 true -> ScopedPathPair { head_symbol: head_symbol, leaf_symbol: RESOLUTION_ABSENT },
-                false -> walk_member_suffix(children, fallbacks, suffix_hashes, head_symbol, next_symbol, segment_index +% 1u64)
+                false -> walk_member_suffix(children, fallbacks, suffix_hashes, head_symbol, next_symbol, segment_index + 1u64)
             }
         }
     }
@@ -283,9 +284,7 @@ public machine resolve_scoped_path_suffix(
     fallbacks: @[ParentFallbackRow],
     head_symbol: u32,
     suffix_hashes: @[u64]
-) -> ScopedPathPair
-    terminates?
-{
+) -> ScopedPathPair {
     transition head_symbol == RESOLUTION_ABSENT {
         true -> ScopedPathPair {
                 head_symbol: RESOLUTION_ABSENT,
@@ -363,7 +362,8 @@ machine scan_domain_candidates(
     candidate_index: u64,
     first_domain: u32
 ) -> DomainMembershipResult
-    terminates?
+    requires candidate_index <= candidates.length
+    terminates by candidates.length - candidate_index
 {
     transition candidate_index >= candidates.length {
         true ->
@@ -383,10 +383,10 @@ machine scan_domain_candidates(
             let candidate: DomainCandidateRow = candidates[candidate_index];
             let eligible: bool = candidate.leaf_name_hash == target_leaf_hash && candidate.is_visible && candidate.domain_reaches_source && candidate.domain_symbol != first_domain;
             match eligible {
-                false -> scan_domain_candidates(candidates, target_leaf_hash, candidate_index +% 1u64, first_domain),
+                false -> scan_domain_candidates(candidates, target_leaf_hash, candidate_index + 1u64, first_domain),
                 true ->
                     match first_domain == RESOLUTION_ABSENT {
-                        true -> scan_domain_candidates(candidates, target_leaf_hash, candidate_index +% 1u64, candidate.domain_symbol),
+                        true -> scan_domain_candidates(candidates, target_leaf_hash, candidate_index + 1u64, candidate.domain_symbol),
                         false -> DomainMembershipResult {
                                 status: LOOKUP_STATUS_AMBIGUOUS,
                                 first_domain: first_domain,
@@ -405,9 +405,7 @@ public machine lookup_membership_domain(
     is_file_alias_qualified: bool,
     leaf_candidates: @[DomainCandidateRow],
     target_leaf_hash: u64
-) -> DomainMembershipResult
-    terminates?
-{
+) -> DomainMembershipResult {
     transition direct_status == LOOKUP_STATUS_AMBIGUOUS {
         true -> DomainMembershipResult {
                 status: LOOKUP_STATUS_AMBIGUOUS,
@@ -494,7 +492,8 @@ machine find_alias_expansion(
     alias_symbol: u32,
     alias_index: u64
 ) -> AliasExpansionRow
-    terminates?
+    requires alias_index <= aliases.length
+    terminates by aliases.length - alias_index
 {
     transition alias_index >= aliases.length {
         true -> AliasExpansionRow {
@@ -506,7 +505,7 @@ machine find_alias_expansion(
             let row: AliasExpansionRow = aliases[alias_index];
             match row.alias_symbol == alias_symbol {
                 true -> row,
-                false -> find_alias_expansion(aliases, alias_symbol, alias_index +% 1u64)
+                false -> find_alias_expansion(aliases, alias_symbol, alias_index + 1u64)
             }
         }
     }
@@ -519,9 +518,7 @@ public machine follow_transparent_alias_case_carrier(
     variant_children: @[ChildLookupRow],
     starting_alias_symbol: u32,
     case_name_hash: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition starting_alias_symbol == RESOLUTION_ABSENT {
         true -> RESOLUTION_ABSENT,
         false -> expand_alias_step(aliases, variant_children, starting_alias_symbol, SYMBOL_ROLE_TYPE_ALIAS, case_name_hash, 64u32)
@@ -535,7 +532,7 @@ public machine follow_transparent_alias_case_carrier(
         case_name_hash: u64,
         remaining_hops: u32
     ) -> u32
-        terminates?
+        terminates by remaining_hops
     {
         transition remaining_hops == 0u32 || current_symbol == RESOLUTION_ABSENT {
             true -> RESOLUTION_ABSENT,

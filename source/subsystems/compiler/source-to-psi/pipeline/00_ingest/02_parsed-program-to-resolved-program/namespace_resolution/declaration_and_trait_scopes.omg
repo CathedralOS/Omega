@@ -60,14 +60,15 @@ machine name_hash_present(
     target_hash: u64,
     parameter_index: u64
 ) -> bool
-    terminates?
+    requires parameter_index <= parameters.length
+    terminates by parameters.length - parameter_index
 {
     transition parameter_index >= parameters.length {
         true -> false,
         false ->
             match parameters[parameter_index].name_hash == target_hash {
                 true -> true,
-                false -> name_hash_present(parameters, target_hash, parameter_index +% 1u64)
+                false -> name_hash_present(parameters, target_hash, parameter_index + 1u64)
             }
     }
 }
@@ -78,9 +79,7 @@ public machine merge_declaration_type_scope(
     local_parameters: @[ScopedTypeParameterRow],
     owner_parameters: @[ScopedTypeParameterRow],
     output: @mutable [ScopedTypeParameterRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let copied_locals: u64 = copy_locals(local_parameters, output, 0u64);
     let final_count: u64 = append_unshadowed_owners(local_parameters, owner_parameters, output, 0u64, copied_locals);
     clamp_u64_to_u32(final_count)
@@ -90,13 +89,14 @@ public machine merge_declaration_type_scope(
         output: @mutable [ScopedTypeParameterRow],
         local_index: u64
     ) -> u64
-        terminates?
+        requires local_index <= local_parameters.length
+        terminates by local_parameters.length - local_index
     {
         transition local_index >= local_parameters.length || local_index >= output.length {
             true -> local_index,
             false -> {
                 output[local_index] = local_parameters[local_index];
-                copy_locals(local_parameters, output, local_index +% 1u64)
+                copy_locals(local_parameters, output, local_index + 1u64)
             }
         }
     }
@@ -108,7 +108,8 @@ public machine merge_declaration_type_scope(
         owner_index: u64,
         write_count: u64
     ) -> u64
-        terminates?
+        requires owner_index <= owner_parameters.length
+        terminates by owner_parameters.length - owner_index
     {
         transition owner_index >= owner_parameters.length || write_count >= output.length {
             true -> write_count,
@@ -119,10 +120,10 @@ public machine merge_declaration_type_scope(
                     true -> write_count,
                     false -> {
                         output[write_count] = candidate;
-                        write_count +% 1u64
+                        write_count + 1u64
                     }
                 };
-                append_unshadowed_owners(local_parameters, owner_parameters, output, owner_index +% 1u64, next_write_count)
+                append_unshadowed_owners(local_parameters, owner_parameters, output, owner_index + 1u64, next_write_count)
             }
         }
     }
@@ -155,14 +156,15 @@ machine clear_bitmap(
     bitmap: @mutable [u64],
     word_index: u64
 )
-    terminates?
+    requires word_index <= bitmap.length
+    terminates by bitmap.length - word_index
 {
     transition word_index >= bitmap.length {
         true -> {
         },
         false -> {
             bitmap[word_index] = 0u64;
-            clear_bitmap(bitmap, word_index +% 1u64)
+            clear_bitmap(bitmap, word_index + 1u64)
         }
     }
 }
@@ -178,15 +180,17 @@ public machine collect_trait_lexical_requirements(
     seen_requirements_bitmap: @mutable [u64],
     work_stack: @mutable [u32],
     output_requirements: @mutable [u32]
-) -> u32
-    terminates?
-{
+) -> u32 {
     clear_bitmap(visited_traits_bitmap, 0u64);
     clear_bitmap(seen_requirements_bitmap, 0u64);
     transition (root_trait_index as u64) >= traits.length || work_stack.length == 0u64 {
         true -> 0u32,
         false -> {
             work_stack[0u64] = root_trait_index;
+            let step_budget: u64 = match traits.length <= 65536u64 && work_stack.length <= 65536u64 {
+                true -> (traits.length + 1u64) * (work_stack.length + 1u64),
+                false -> 4294967296u64
+            };
             let count: u64 = drain_trait_stack(
                 traits,
                 trait_requirements,
@@ -196,7 +200,8 @@ public machine collect_trait_lexical_requirements(
                 work_stack,
                 1u64,
                 output_requirements,
-                0u64
+                0u64,
+                step_budget
             );
             clamp_u64_to_u32(count)
         }
@@ -210,7 +215,7 @@ public machine collect_trait_lexical_requirements(
         output_requirements: @mutable [u32],
         write_count: u64
     ) -> u64
-        terminates?
+        terminates by requirement_remaining
     {
         transition requirement_remaining == 0u64 || requirement_start >= trait_requirements.length || write_count >= output_requirements.length {
             true -> write_count,
@@ -221,7 +226,7 @@ public machine collect_trait_lexical_requirements(
                     true -> write_count,
                     false -> {
                         output_requirements[write_count] = requirement_symbol;
-                        write_count +% 1u64
+                        write_count + 1u64
                     }
                 };
                 append_unique_requirements(
@@ -243,7 +248,7 @@ public machine collect_trait_lexical_requirements(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by edge_remaining
     {
         transition edge_remaining == 0u64 || stack_depth >= work_stack.length {
             true -> stack_depth,
@@ -252,7 +257,7 @@ public machine collect_trait_lexical_requirements(
                 let next_depth: u64 = match edge_index < parent_trait_edges.length {
                     true -> {
                         work_stack[stack_depth] = parent_trait_edges[edge_index];
-                        stack_depth +% 1u64
+                        stack_depth + 1u64
                     },
                     false -> stack_depth
                 };
@@ -270,11 +275,12 @@ public machine collect_trait_lexical_requirements(
         work_stack: @mutable [u32],
         stack_depth: u64,
         output_requirements: @mutable [u32],
-        write_count: u64
+        write_count: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition stack_depth == 0u64 {
+        transition remaining_steps == 0u64 || stack_depth == 0u64 {
             true -> write_count,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
@@ -293,7 +299,8 @@ public machine collect_trait_lexical_requirements(
                                     work_stack,
                                     popped_depth,
                                     output_requirements,
-                                    write_count
+                                    write_count,
+                                    remaining_steps - 1u64
                                 ),
                             false -> {
                                 let already_visited: bool = bitmap_test_and_set(visited_traits_bitmap, trait_index);
@@ -308,7 +315,8 @@ public machine collect_trait_lexical_requirements(
                                             work_stack,
                                             popped_depth,
                                             output_requirements,
-                                            write_count
+                                            write_count,
+                                            remaining_steps - 1u64
                                         ),
                                     false -> {
                                         let node: LexicalTraitNode = traits[trait_index as u64];
@@ -336,7 +344,8 @@ public machine collect_trait_lexical_requirements(
                                             work_stack,
                                             next_depth,
                                             output_requirements,
-                                            next_write_count
+                                            next_write_count,
+                                            remaining_steps - 1u64
                                         )
                                     }
                                 }
@@ -356,9 +365,7 @@ public machine lookup_trait_lexical_requirement(
     entries: @[TraitRequirementEntry],
     owner_trait_symbol: u32,
     target_name_hash: u64
-) -> RequirementLookupResult
-    terminates?
-{
+) -> RequirementLookupResult {
     scan_entries(entries, owner_trait_symbol, target_name_hash, 0u64, 0u32, SCOPE_ABSENT, 0u32, SCOPE_ABSENT)
 
     machine scan_entries(
@@ -371,7 +378,8 @@ public machine lookup_trait_lexical_requirement(
         inherited_match_count: u32,
         first_inherited_match: u32
     ) -> RequirementLookupResult
-        terminates?
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
     {
         transition entry_index >= entries.length {
             true ->
@@ -409,7 +417,7 @@ public machine lookup_trait_lexical_requirement(
                             entries,
                             owner_trait_symbol,
                             target_name_hash,
-                            entry_index +% 1u64,
+                            entry_index + 1u64,
                             own_match_count,
                             first_own_match,
                             inherited_match_count,
@@ -426,7 +434,7 @@ public machine lookup_trait_lexical_requirement(
                                     entries,
                                     owner_trait_symbol,
                                     target_name_hash,
-                                    entry_index +% 1u64,
+                                    entry_index + 1u64,
                                     own_match_count +% 1u32,
                                     next_first_own,
                                     inherited_match_count,
@@ -442,7 +450,7 @@ public machine lookup_trait_lexical_requirement(
                                     entries,
                                     owner_trait_symbol,
                                     target_name_hash,
-                                    entry_index +% 1u64,
+                                    entry_index + 1u64,
                                     own_match_count,
                                     first_own_match,
                                     inherited_match_count +% 1u32,
@@ -462,9 +470,7 @@ public machine select_first_visible_attached_call_target(
     candidates: @[AttachedMachineCandidate],
     owner_data_symbol: u32,
     target_name_hash: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_attached(candidates, owner_data_symbol, target_name_hash, 0u64)
 
     machine scan_attached(
@@ -473,7 +479,8 @@ public machine select_first_visible_attached_call_target(
         target_name_hash: u64,
         candidate_index: u64
     ) -> u32
-        terminates?
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
     {
         transition candidate_index >= candidates.length {
             true -> SCOPE_ABSENT,
@@ -483,7 +490,7 @@ public machine select_first_visible_attached_call_target(
                     && candidate.is_visible_from_source;
                 match matched {
                     true -> candidate.entry_state_symbol,
-                    false -> scan_attached(candidates, owner_data_symbol, target_name_hash, candidate_index +% 1u64)
+                    false -> scan_attached(candidates, owner_data_symbol, target_name_hash, candidate_index + 1u64)
                 }
             }
         }
@@ -496,7 +503,8 @@ machine find_field_plain_named_type(
     field_name_hash: u64,
     field_index: u64
 ) -> u32
-    terminates?
+    requires field_index <= fields.length
+    terminates by fields.length - field_index
 {
     transition field_index >= fields.length {
         true -> SCOPE_ABSENT,
@@ -504,7 +512,7 @@ machine find_field_plain_named_type(
             let row: DataFieldTypeRow = fields[field_index];
             match row.owner_data_symbol == owner_data_symbol && row.field_name_hash == field_name_hash {
                 true -> row.plain_named_type_symbol,
-                false -> find_field_plain_named_type(fields, owner_data_symbol, field_name_hash, field_index +% 1u64)
+                false -> find_field_plain_named_type(fields, owner_data_symbol, field_name_hash, field_index + 1u64)
             }
         }
     }
@@ -516,9 +524,7 @@ public machine walk_nested_self_chain_type(
     attached_data_symbol: u32,
     fields: @[DataFieldTypeRow],
     hop_name_hashes: @[u64]
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition attached_data_symbol == SCOPE_ABSENT {
         true -> SCOPE_ABSENT,
         false -> step_hop(fields, hop_name_hashes, attached_data_symbol, 0u64)
@@ -530,7 +536,8 @@ public machine walk_nested_self_chain_type(
         current_data_symbol: u32,
         hop_index: u64
     ) -> u32
-        terminates?
+        requires hop_index <= hop_name_hashes.length
+        terminates by hop_name_hashes.length - hop_index
     {
         transition hop_index >= hop_name_hashes.length {
             true -> current_data_symbol,
@@ -538,7 +545,7 @@ public machine walk_nested_self_chain_type(
                 let next_data_symbol: u32 = find_field_plain_named_type(fields, current_data_symbol, hop_name_hashes[hop_index], 0u64);
                 match next_data_symbol == SCOPE_ABSENT {
                     true -> SCOPE_ABSENT,
-                    false -> step_hop(fields, hop_name_hashes, next_data_symbol, hop_index +% 1u64)
+                    false -> step_hop(fields, hop_name_hashes, next_data_symbol, hop_index + 1u64)
                 }
             }
         }

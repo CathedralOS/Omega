@@ -112,14 +112,15 @@ machine clear_visited_bitmap(
     visited_bitmap: @mutable [u64],
     word_index: u64
 )
-    terminates?
+    requires word_index <= visited_bitmap.length
+    terminates by visited_bitmap.length - word_index
 {
     transition word_index >= visited_bitmap.length {
         true -> {
         },
         false -> {
             visited_bitmap[word_index] = 0u64;
-            clear_visited_bitmap(visited_bitmap, word_index +% 1u64)
+            clear_visited_bitmap(visited_bitmap, word_index + 1u64)
         }
     }
 }
@@ -161,9 +162,7 @@ machine resolve_trait_requirement_unique(
     parent_trait_indices: @[u32],
     visited_bitmap: @mutable [u64],
     work_stack: @mutable [u32]
-) -> RequirementNormalizationResult
-    terminates?
-{
+) -> RequirementNormalizationResult {
     transition path_segment_count < 2u32 {
         true ->
             RequirementNormalizationResult {
@@ -185,11 +184,25 @@ machine resolve_trait_requirement_unique(
                         candidate_count: 0u32,
                         first_requirement_symbol: PARAMETER_REQUIREMENT_ABSENT
                     };
+                    let step_budget: u64 = match traits.length <= 65536u64 && work_stack.length <= 65536u64 {
+                        true -> (traits.length + 1u64) * (work_stack.length + 1u64),
+                        false -> 4294967296u64
+                    };
                     let summary: RequirementSearchState = match work_stack.length == 0u64 {
                         true -> empty_state,
                         false -> {
                             work_stack[0u64] = unique_trait_index;
-                            depth_first_search(traits, requirements, parent_trait_indices, target_name_hash, visited_bitmap, work_stack, 1u64, empty_state)
+                            depth_first_search(
+                                traits,
+                                requirements,
+                                parent_trait_indices,
+                                target_name_hash,
+                                visited_bitmap,
+                                work_stack,
+                                1u64,
+                                empty_state,
+                                step_budget
+                            )
                         }
                     };
                     match summary.candidate_count == 1u32 {
@@ -215,12 +228,12 @@ machine resolve_trait_requirement_unique(
         requirement_table: @[TraitGraphRequirement],
         target_hash: u64,
         requirement_index: u64,
-        requirement_end: u64,
+        requirement_remaining: u64,
         accumulated: RequirementSearchState
     ) -> RequirementSearchState
-        terminates?
+        terminates by requirement_remaining
     {
-        transition requirement_index >= requirement_end || requirement_index >= requirement_table.length {
+        transition requirement_remaining == 0u64 || requirement_index >= requirement_table.length {
             true -> accumulated,
             false -> {
                 let row: TraitGraphRequirement = requirement_table[requirement_index];
@@ -243,7 +256,7 @@ machine resolve_trait_requirement_unique(
                         }
                     }
                 };
-                scan_requirements(requirement_table, target_hash, requirement_index +% 1u64, requirement_end, updated)
+                scan_requirements(requirement_table, target_hash, requirement_index +% 1u64, requirement_remaining - 1u64, updated)
             }
         }
     }
@@ -252,12 +265,12 @@ machine resolve_trait_requirement_unique(
         parent_edges: @[u32],
         stack: @mutable [u32],
         edge_index: u64,
-        edge_end: u64,
+        edge_remaining: u64,
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by edge_remaining
     {
-        transition edge_index >= edge_end || edge_index >= parent_edges.length {
+        transition edge_remaining == 0u64 || edge_index >= parent_edges.length {
             true -> stack_depth,
             false -> {
                 let next_depth: u64 = match stack_depth < stack.length {
@@ -267,7 +280,7 @@ machine resolve_trait_requirement_unique(
                     },
                     false -> stack_depth
                 };
-                push_parents(parent_edges, stack, edge_index +% 1u64, edge_end, next_depth)
+                push_parents(parent_edges, stack, edge_index +% 1u64, edge_remaining - 1u64, next_depth)
             }
         }
     }
@@ -280,11 +293,12 @@ machine resolve_trait_requirement_unique(
         visited: @mutable [u64],
         stack: @mutable [u32],
         stack_depth: u64,
-        accumulated: RequirementSearchState
+        accumulated: RequirementSearchState,
+        remaining_steps: u64
     ) -> RequirementSearchState
-        terminates?
+        terminates by remaining_steps
     {
-        transition stack_depth == 0u64 {
+        transition remaining_steps == 0u64 || stack_depth == 0u64 {
             true -> accumulated,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
@@ -294,23 +308,42 @@ machine resolve_trait_requirement_unique(
                         let current_trait_index: u32 = stack[top_slot];
                         let trait_slot: u64 = current_trait_index as u64;
                         transition trait_slot >= trait_table.length || visited_bitmap_contains(visited, current_trait_index) {
-                            true -> depth_first_search(trait_table, requirement_table, parent_edges, target_hash, visited, stack, top_slot, accumulated),
+                            true ->
+                                depth_first_search(
+                                    trait_table,
+                                    requirement_table,
+                                    parent_edges,
+                                    target_hash,
+                                    visited,
+                                    stack,
+                                    top_slot,
+                                    accumulated,
+                                    remaining_steps - 1u64
+                                ),
                             false -> {
                                 visited_bitmap_mark(visited, current_trait_index);
                                 let trait_row: TraitGraphNode = trait_table[trait_slot];
                                 let requirement_start: u64 = trait_row.requirement_start as u64;
-                                let requirement_end: u64 = requirement_start +% (trait_row.requirement_count as u64);
                                 let next_state: RequirementSearchState = scan_requirements(
                                     requirement_table,
                                     target_hash,
                                     requirement_start,
-                                    requirement_end,
+                                    trait_row.requirement_count as u64,
                                     accumulated
                                 );
                                 let edge_start: u64 = trait_row.parent_edge_start as u64;
-                                let edge_end: u64 = edge_start +% (trait_row.parent_edge_count as u64);
-                                let next_depth: u64 = push_parents(parent_edges, stack, edge_start, edge_end, top_slot);
-                                depth_first_search(trait_table, requirement_table, parent_edges, target_hash, visited, stack, next_depth, next_state)
+                                let next_depth: u64 = push_parents(parent_edges, stack, edge_start, trait_row.parent_edge_count as u64, top_slot);
+                                depth_first_search(
+                                    trait_table,
+                                    requirement_table,
+                                    parent_edges,
+                                    target_hash,
+                                    visited,
+                                    stack,
+                                    next_depth,
+                                    next_state,
+                                    remaining_steps - 1u64
+                                )
                             }
                         }
                     }
@@ -332,22 +365,28 @@ public machine normalize_nominal_machine_parameter_requirements(
     visited_bitmap: @mutable [u64],
     work_stack: @mutable [u32],
     staged_replacements: @mutable [StagedNominalReplacement]
-) -> RequirementNormalizationResult
-    terminates?
-{
+) -> RequirementNormalizationResult {
     let parameter_count: u64 = type_parameters.length;
-    stage_parameters(
-        type_parameters,
-        first_type_parameter,
-        parameter_count,
-        traits,
-        requirements,
-        parent_trait_indices,
-        visited_bitmap,
-        work_stack,
-        staged_replacements,
-        0u64
-    )
+    transition first_type_parameter >= parameter_count {
+        true -> RequirementNormalizationResult {
+                outcome_kind: REQUIREMENT_NORMALIZE_OK,
+                failing_symbol: PARAMETER_REQUIREMENT_ABSENT,
+                updated_count: 0u32
+            },
+        false ->
+            stage_parameters(
+                type_parameters,
+                first_type_parameter,
+                parameter_count,
+                traits,
+                requirements,
+                parent_trait_indices,
+                visited_bitmap,
+                work_stack,
+                staged_replacements,
+                0u64
+            )
+    }
 
     machine apply_replacements(
         target_parameters: @mutable [TypeParameterRequirementRow],
@@ -355,7 +394,8 @@ public machine normalize_nominal_machine_parameter_requirements(
         replacement_index: u64,
         replacement_count: u64
     ) -> u32
-        terminates?
+        requires replacement_index <= replacements.length
+        terminates by replacements.length - replacement_index
     {
         transition replacement_index >= replacement_count || replacement_index >= replacements.length {
             true -> clamp_u64_to_u32(replacement_count),
@@ -379,7 +419,7 @@ public machine normalize_nominal_machine_parameter_requirements(
                     false -> {
                     }
                 };
-                apply_replacements(target_parameters, replacements, replacement_index +% 1u64, replacement_count)
+                apply_replacements(target_parameters, replacements, replacement_index + 1u64, replacement_count)
             }
         }
     }
@@ -396,7 +436,8 @@ public machine normalize_nominal_machine_parameter_requirements(
         replacements: @mutable [StagedNominalReplacement],
         staged_count: u64
     ) -> RequirementNormalizationResult
-        terminates?
+        requires parameter_index <= target_parameters.length
+        terminates by target_parameters.length - parameter_index
     {
         transition parameter_index >= parameter_total || parameter_index >= target_parameters.length {
             true -> {
@@ -416,7 +457,7 @@ public machine normalize_nominal_machine_parameter_requirements(
                     true ->
                         stage_parameters(
                             target_parameters,
-                            parameter_index +% 1u64,
+                            parameter_index + 1u64,
                             parameter_total,
                             trait_table,
                             requirement_table,
@@ -453,13 +494,13 @@ public machine normalize_nominal_machine_parameter_requirements(
                                             trait_symbol: resolved.failing_symbol,
                                             requirement_symbol: resolved.updated_count
                                         };
-                                        staged_count +% 1u64
+                                        staged_count + 1u64
                                     },
                                     false -> staged_count
                                 };
                                 stage_parameters(
                                     target_parameters,
-                                    parameter_index +% 1u64,
+                                    parameter_index + 1u64,
                                     parameter_total,
                                     trait_table,
                                     requirement_table,
@@ -481,18 +522,18 @@ public machine normalize_nominal_machine_parameter_requirements(
 machine is_forwarded_callable_info_binder(
     type_parameters: @[TypeParameterRequirementRow],
     enclosing_start: u64,
-    enclosing_end: u64,
+    enclosing_remaining: u64,
     target_symbol: u32
 ) -> bool
-    terminates?
+    terminates by enclosing_remaining
 {
-    transition target_symbol == PARAMETER_REQUIREMENT_ABSENT || enclosing_start >= enclosing_end || enclosing_start >= type_parameters.length {
+    transition target_symbol == PARAMETER_REQUIREMENT_ABSENT || enclosing_remaining == 0u64 || enclosing_start >= type_parameters.length {
         true -> false,
         false -> {
             let parameter: TypeParameterRequirementRow = type_parameters[enclosing_start];
             transition parameter.parameter_symbol == target_symbol && parameter.parameter_kind == TYPE_PARAM_KIND_CONST_CALLABLE_INFO {
                 true -> true,
-                false -> is_forwarded_callable_info_binder(type_parameters, enclosing_start +% 1u64, enclosing_end, target_symbol)
+                false -> is_forwarded_callable_info_binder(type_parameters, enclosing_start +% 1u64, enclosing_remaining - 1u64, target_symbol)
             }
         }
     }
@@ -514,9 +555,7 @@ public machine normalize_trait_machine_requirement_arguments(
     visited_bitmap: @mutable [u64],
     work_stack: @mutable [u32],
     staged_replacements: @mutable [StagedArgumentReplacement]
-) -> RequirementNormalizationResult
-    terminates?
-{
+) -> RequirementNormalizationResult {
     transition first_conformance >= conformances.length {
         true -> RequirementNormalizationResult {
                 outcome_kind: REQUIREMENT_NORMALIZE_OK,
@@ -545,7 +584,8 @@ public machine normalize_trait_machine_requirement_arguments(
         replacement_index: u64,
         replacement_count: u64
     ) -> u32
-        terminates?
+        requires replacement_index <= replacements.length
+        terminates by replacements.length - replacement_index
     {
         transition replacement_index >= replacement_count || replacement_index >= replacements.length {
             true -> clamp_u64_to_u32(replacement_count),
@@ -570,7 +610,7 @@ public machine normalize_trait_machine_requirement_arguments(
                     false -> {
                     }
                 };
-                apply_argument_updates(target_arguments, replacements, replacement_index +% 1u64, replacement_count)
+                apply_argument_updates(target_arguments, replacements, replacement_index + 1u64, replacement_count)
             }
         }
     }
@@ -589,7 +629,8 @@ public machine normalize_trait_machine_requirement_arguments(
         replacements: @mutable [StagedArgumentReplacement],
         staged_count: u64
     ) -> RequirementNormalizationResult
-        terminates?
+        requires pair_offset <= pair_count
+        terminates by pair_count - pair_offset
     {
         transition pair_offset >= pair_count {
             true ->
@@ -612,14 +653,14 @@ public machine normalize_trait_machine_requirement_arguments(
                         let parameter: TypeParameterRequirementRow = parameter_table[parameter_slot];
                         let argument: ConformanceArgumentRow = argument_table[argument_slot];
                         let enclosing_start: u64 = conformance_row.enclosing_parameter_start as u64;
-                        let enclosing_end: u64 = enclosing_start +% (conformance_row.enclosing_parameter_count as u64);
+                        let enclosing_count: u64 = conformance_row.enclosing_parameter_count as u64;
                         transition parameter.parameter_kind == TYPE_PARAM_KIND_CONST_CALLABLE_INFO {
                             true -> {
                                 let valid_callable_info: bool = match argument.argument_kind == CONFORMANCE_ARG_CONST_CALL_REFLECTION_CALLABLE {
                                     true -> true,
                                     false ->
                                         match argument.argument_kind == CONFORMANCE_ARG_CONST_FORWARDED_BINDER || argument.argument_kind == CONFORMANCE_ARG_NAMED {
-                                            true -> is_forwarded_callable_info_binder(parameter_table, enclosing_start, enclosing_end, argument.symbol),
+                                            true -> is_forwarded_callable_info_binder(parameter_table, enclosing_start, enclosing_count, argument.symbol),
                                             false -> false
                                         }
                                 };
@@ -633,7 +674,7 @@ public machine normalize_trait_machine_requirement_arguments(
                                     false ->
                                         argument_pair_loop(
                                             conformance_row,
-                                            pair_offset +% 1u64,
+                                            pair_offset + 1u64,
                                             pair_count,
                                             parameter_table,
                                             argument_table,
@@ -652,7 +693,7 @@ public machine normalize_trait_machine_requirement_arguments(
                                     true ->
                                         argument_pair_loop(
                                             conformance_row,
-                                            pair_offset +% 1u64,
+                                            pair_offset + 1u64,
                                             pair_count,
                                             parameter_table,
                                             argument_table,
@@ -677,7 +718,7 @@ public machine normalize_trait_machine_requirement_arguments(
                                                     false ->
                                                         argument_pair_loop(
                                                             conformance_row,
-                                                            pair_offset +% 1u64,
+                                                            pair_offset + 1u64,
                                                             pair_count,
                                                             parameter_table,
                                                             argument_table,
@@ -730,13 +771,13 @@ public machine normalize_trait_machine_requirement_arguments(
                                                                     argument_index: clamp_u64_to_u32(argument_slot),
                                                                     requirement_symbol: exact_result.updated_count
                                                                 };
-                                                                staged_count +% 1u64
+                                                                staged_count + 1u64
                                                             },
                                                             false -> staged_count
                                                         };
                                                         argument_pair_loop(
                                                             conformance_row,
-                                                            pair_offset +% 1u64,
+                                                            pair_offset + 1u64,
                                                             pair_count,
                                                             parameter_table,
                                                             argument_table,
@@ -775,7 +816,8 @@ public machine normalize_trait_machine_requirement_arguments(
         replacements: @mutable [StagedArgumentReplacement],
         staged_count: u64
     ) -> RequirementNormalizationResult
-        terminates?
+        requires conformance_index <= conformance_table.length
+        terminates by conformance_table.length - conformance_index
     {
         transition conformance_index >= conformance_table.length {
             true -> {
@@ -814,7 +856,7 @@ public machine normalize_trait_machine_requirement_arguments(
                     false ->
                         conformance_loop(
                             conformance_table,
-                            conformance_index +% 1u64,
+                            conformance_index + 1u64,
                             parameter_table,
                             argument_table,
                             trait_table,

@@ -166,14 +166,16 @@ machine query_type_name_positions(
     target_symbol: u32,
     binding_package_id: u32,
     work_stack: @mutable [u32]
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition root_node == TOKEN_BINDING_ABSENT || work_stack.length == 0u64 {
         true -> TOKEN_BINDING_ABSENT,
         false -> {
             work_stack[0u64] = root_node;
-            walk_loop(nodes, child_node_indices, reading_scope, query_mode, target_symbol, binding_package_id, work_stack, 1u64)
+            let step_budget: u64 = match nodes.length <= 65536u64 && work_stack.length <= 65536u64 {
+                true -> (nodes.length + 1u64) * (work_stack.length + 1u64),
+                false -> 4294967296u64
+            };
+            walk_loop(nodes, child_node_indices, reading_scope, query_mode, target_symbol, binding_package_id, work_stack, 1u64, step_budget)
         }
     }
 
@@ -181,12 +183,12 @@ machine query_type_name_positions(
         children: @[u32],
         stack: @mutable [u32],
         child_index: u64,
-        child_end: u64,
+        child_remaining: u64,
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by child_remaining
     {
-        transition child_index >= child_end || child_index >= children.length {
+        transition child_remaining == 0u64 || child_index >= children.length {
             true -> stack_depth,
             false -> {
                 let next_depth: u64 = match stack_depth < stack.length {
@@ -196,7 +198,7 @@ machine query_type_name_positions(
                     },
                     false -> stack_depth
                 };
-                push_child_nodes(children, stack, child_index +% 1u64, child_end, next_depth)
+                push_child_nodes(children, stack, child_index +% 1u64, child_remaining - 1u64, next_depth)
             }
         }
     }
@@ -274,11 +276,12 @@ machine query_type_name_positions(
         target: u32,
         package_id: u32,
         stack: @mutable [u32],
-        stack_depth: u64
+        stack_depth: u64,
+        remaining_steps: u64
     ) -> u32
-        terminates?
+        terminates by remaining_steps
     {
-        transition stack_depth == 0u64 {
+        transition remaining_steps == 0u64 || stack_depth == 0u64 {
             true -> TOKEN_BINDING_ABSENT,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
@@ -288,7 +291,7 @@ machine query_type_name_positions(
                         let node_index: u32 = stack[top_slot];
                         let node_slot: u64 = node_index as u64;
                         transition node_index == TOKEN_BINDING_ABSENT || node_slot >= node_table.length {
-                            true -> walk_loop(node_table, children, scope, mode, target, package_id, stack, top_slot),
+                            true -> walk_loop(node_table, children, scope, mode, target, package_id, stack, top_slot, remaining_steps - 1u64),
                             false -> {
                                 let node: TypeShapeNode = node_table[node_slot];
                                 transition node.node_kind == TYPE_NODE_NAMED {
@@ -296,7 +299,7 @@ machine query_type_name_positions(
                                         let hit: u32 = check_declaration_hit(node, mode, target, package_id);
                                         transition hit != TOKEN_BINDING_ABSENT {
                                             true -> hit,
-                                            false -> walk_loop(node_table, children, scope, mode, target, package_id, stack, top_slot)
+                                            false -> walk_loop(node_table, children, scope, mode, target, package_id, stack, top_slot, remaining_steps - 1u64)
                                         }
                                     },
                                     false -> {
@@ -309,12 +312,21 @@ machine query_type_name_positions(
                                                         let next_depth: u64 = match scope == READING_SCOPE_EVERY_ARGUMENT {
                                                             true -> {
                                                                 let child_start: u64 = node.child_start as u64;
-                                                                let child_end: u64 = child_start +% (node.child_count as u64);
-                                                                push_child_nodes(children, stack, child_start, child_end, top_slot)
+                                                                push_child_nodes(children, stack, child_start, node.child_count as u64, top_slot)
                                                             },
                                                             false -> top_slot
                                                         };
-                                                        walk_loop(node_table, children, scope, mode, target, package_id, stack, next_depth)
+                                                        walk_loop(
+                                                            node_table,
+                                                            children,
+                                                            scope,
+                                                            mode,
+                                                            target,
+                                                            package_id,
+                                                            stack,
+                                                            next_depth,
+                                                            remaining_steps - 1u64
+                                                        )
                                                     }
                                                 }
                                             },
@@ -332,7 +344,17 @@ machine query_type_name_positions(
                                                                     },
                                                                     false -> top_slot
                                                                 };
-                                                                walk_loop(node_table, children, scope, mode, target, package_id, stack, next_depth)
+                                                                walk_loop(
+                                                                    node_table,
+                                                                    children,
+                                                                    scope,
+                                                                    mode,
+                                                                    target,
+                                                                    package_id,
+                                                                    stack,
+                                                                    next_depth,
+                                                                    remaining_steps - 1u64
+                                                                )
                                                             }
                                                         }
                                                     },
@@ -350,12 +372,21 @@ machine query_type_name_positions(
                                                                             false -> top_slot
                                                                         };
                                                                         let child_start: u64 = node.child_start as u64;
-                                                                        let child_end: u64 = child_start +% (node.child_count as u64);
-                                                                        push_child_nodes(children, stack, child_start, child_end, after_return)
+                                                                        push_child_nodes(children, stack, child_start, node.child_count as u64, after_return)
                                                                     },
                                                                     false -> top_slot
                                                                 };
-                                                                walk_loop(node_table, children, scope, mode, target, package_id, stack, next_depth)
+                                                                walk_loop(
+                                                                    node_table,
+                                                                    children,
+                                                                    scope,
+                                                                    mode,
+                                                                    target,
+                                                                    package_id,
+                                                                    stack,
+                                                                    next_depth,
+                                                                    remaining_steps - 1u64
+                                                                )
                                                             },
                                                             false -> {
                                                                 let has_single_child: bool = node.node_kind == TYPE_NODE_ALIAS_USE || node.node_kind == TYPE_NODE_REFERENCE
@@ -368,7 +399,17 @@ machine query_type_name_positions(
                                                                     },
                                                                     false -> top_slot
                                                                 };
-                                                                walk_loop(node_table, children, scope, mode, target, package_id, stack, next_depth)
+                                                                walk_loop(
+                                                                    node_table,
+                                                                    children,
+                                                                    scope,
+                                                                    mode,
+                                                                    target,
+                                                                    package_id,
+                                                                    stack,
+                                                                    next_depth,
+                                                                    remaining_steps - 1u64
+                                                                )
                                                             }
                                                         }
                                                     }
@@ -391,16 +432,16 @@ machine scan_operands_for_query(
     nodes: @[TypeShapeNode],
     child_node_indices: @[u32],
     operand_index: u64,
-    operand_end: u64,
+    operand_remaining: u64,
     reading_scope: u32,
     query_mode: u32,
     target_symbol: u32,
     binding_package_id: u32,
     work_stack: @mutable [u32]
 ) -> u32
-    terminates?
+    terminates by operand_remaining
 {
-    transition operand_index >= operand_end || operand_index >= operands.length {
+    transition operand_remaining == 0u64 || operand_index >= operands.length {
         true -> TOKEN_BINDING_ABSENT,
         false -> {
             let operand: EntryOperandRow = operands[operand_index];
@@ -422,7 +463,7 @@ machine scan_operands_for_query(
                         nodes,
                         child_node_indices,
                         operand_index +% 1u64,
-                        operand_end,
+                        operand_remaining - 1u64,
                         reading_scope,
                         query_mode,
                         target_symbol,
@@ -445,20 +486,16 @@ machine compute_operand_shape_hash(
     child_node_indices: @[u32],
     binder_scratch: @mutable [BinderOrdinalSlot],
     frame_stack: @mutable [WorkFrame]
-) -> ShapeHashOutcome
-    terminates?
-{
+) -> ShapeHashOutcome {
     let binder_start: u64 = binding.binder_start as u64;
-    let binder_end: u64 = binder_start +% (binding.binder_count as u64);
-    let active_binders: u64 = init_binder_scratch(binder_symbols, binder_start, binder_end, binder_scratch, 0u64);
+    let active_binders: u64 = init_binder_scratch(binder_symbols, binder_start, binding.binder_count as u64, binder_scratch, 0u64);
     let operand_start: u64 = binding.operand_start as u64;
-    let operand_end: u64 = operand_start +% (binding.operand_count as u64);
     hash_operands_loop(
         operands,
         nodes,
         child_node_indices,
         operand_start,
-        operand_end,
+        binding.operand_count as u64,
         binder_scratch,
         active_binders,
         frame_stack,
@@ -470,20 +507,20 @@ machine compute_operand_shape_hash(
     machine init_binder_scratch(
         source_binders: @[u32],
         source_index: u64,
-        source_end: u64,
+        source_remaining: u64,
         scratch: @mutable [BinderOrdinalSlot],
         write_count: u64
     ) -> u64
-        terminates?
+        terminates by source_remaining
     {
-        transition source_index >= source_end || source_index >= source_binders.length || write_count >= scratch.length {
+        transition source_remaining == 0u64 || source_index >= source_binders.length || write_count >= scratch.length {
             true -> write_count,
             false -> {
                 scratch[write_count] = BinderOrdinalSlot {
                     binder_symbol: source_binders[source_index],
                     assigned_ordinal: TOKEN_BINDING_ABSENT
                 };
-                init_binder_scratch(source_binders, source_index +% 1u64, source_end, scratch, write_count +% 1u64)
+                init_binder_scratch(source_binders, source_index +% 1u64, source_remaining - 1u64, scratch, write_count +% 1u64)
             }
         }
     }
@@ -495,7 +532,8 @@ machine compute_operand_shape_hash(
         symbol: u32,
         next_ordinal: u32
     ) -> u32
-        terminates?
+        requires slot_index <= scratch.length
+        terminates by scratch.length - slot_index
     {
         transition slot_index >= active_count || slot_index >= scratch.length {
             true -> TOKEN_BINDING_ABSENT,
@@ -510,7 +548,7 @@ machine compute_operand_shape_hash(
                                 next_ordinal
                             }
                         },
-                    false -> lookup_or_assign_binder_ordinal(scratch, active_count, slot_index +% 1u64, symbol, next_ordinal)
+                    false -> lookup_or_assign_binder_ordinal(scratch, active_count, slot_index + 1u64, symbol, next_ordinal)
                 }
             }
         }
@@ -524,7 +562,7 @@ machine compute_operand_shape_hash(
         depth_tag: u32,
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by remaining_count
     {
         transition remaining_count == 0u64 {
             true -> stack_depth,
@@ -552,11 +590,12 @@ machine compute_operand_shape_hash(
         stack_depth: u64,
         next_ordinal: u32,
         running_hash: u64,
-        dependent_callable: bool
+        dependent_callable: bool,
+        remaining_steps: u64
     ) -> ShapeHashOutcome
-        terminates?
+        terminates by remaining_steps
     {
-        transition stack_depth == 0u64 {
+        transition remaining_steps == 0u64 || stack_depth == 0u64 {
             true -> ShapeHashOutcome {
                     shape_hash: running_hash,
                     has_dependent_callable_operand: dependent_callable
@@ -573,7 +612,18 @@ machine compute_operand_shape_hash(
                         let node_slot: u64 = frame.node_index as u64;
                         transition frame.node_index == TOKEN_BINDING_ABSENT || node_slot >= node_table.length {
                             true ->
-                                hash_node_stack(node_table, children, scratch, active_count, stack, top_slot, next_ordinal, running_hash, dependent_callable),
+                                hash_node_stack(
+                                    node_table,
+                                    children,
+                                    scratch,
+                                    active_count,
+                                    stack,
+                                    top_slot,
+                                    next_ordinal,
+                                    running_hash,
+                                    dependent_callable,
+                                    remaining_steps - 1u64
+                                ),
                             false -> {
                                 let node: TypeShapeNode = node_table[node_slot];
                                 transition node.node_kind == TYPE_NODE_ALIAS_USE {
@@ -597,7 +647,8 @@ machine compute_operand_shape_hash(
                                             next_depth,
                                             next_ordinal,
                                             running_hash,
-                                            dependent_callable
+                                            dependent_callable,
+                                            remaining_steps - 1u64
                                         )
                                     },
                                     false -> {
@@ -649,7 +700,8 @@ machine compute_operand_shape_hash(
                                             next_depth,
                                             updated_ordinal,
                                             with_domain,
-                                            next_dependent
+                                            next_dependent,
+                                            remaining_steps - 1u64
                                         )
                                     }
                                 }
@@ -666,7 +718,7 @@ machine compute_operand_shape_hash(
         node_table: @[TypeShapeNode],
         children: @[u32],
         operand_index: u64,
-        operand_end: u64,
+        operand_remaining: u64,
         scratch: @mutable [BinderOrdinalSlot],
         active_count: u64,
         stack: @mutable [WorkFrame],
@@ -674,9 +726,9 @@ machine compute_operand_shape_hash(
         running_hash: u64,
         dependent_callable: bool
     ) -> ShapeHashOutcome
-        terminates?
+        terminates by operand_remaining
     {
-        transition operand_index >= operand_end || operand_index >= operand_table.length {
+        transition operand_remaining == 0u64 || operand_index >= operand_table.length {
             true -> ShapeHashOutcome {
                     shape_hash: running_hash,
                     has_dependent_callable_operand: dependent_callable
@@ -695,6 +747,10 @@ machine compute_operand_shape_hash(
                     }
                 );
                 let seeded_hash: u64 = mix_shape_hash(running_hash, flags_word +% 101u64);
+                let step_budget: u64 = match node_table.length <= 65536u64 && stack.length <= 65536u64 {
+                    true -> (node_table.length + 1u64) * (stack.length + 1u64),
+                    false -> 4294967296u64
+                };
                 let step_outcome: ShapeHashOutcome = match stack.length == 0u64 {
                     true -> ShapeHashOutcome {
                             shape_hash: seeded_hash,
@@ -702,7 +758,7 @@ machine compute_operand_shape_hash(
                         },
                     false -> {
                         stack[0u64] = WorkFrame { node_index: operand.root_type_node, callable_depth: 0u32 };
-                        hash_node_stack(node_table, children, scratch, active_count, stack, 1u64, next_ordinal, seeded_hash, dependent_callable)
+                        hash_node_stack(node_table, children, scratch, active_count, stack, 1u64, next_ordinal, seeded_hash, dependent_callable, step_budget)
                     }
                 };
                 let refreshed_ordinal: u32 = count_assigned_binders(scratch, active_count, 0u64, 0u32);
@@ -711,7 +767,7 @@ machine compute_operand_shape_hash(
                     node_table,
                     children,
                     operand_index +% 1u64,
-                    operand_end,
+                    operand_remaining - 1u64,
                     scratch,
                     active_count,
                     stack,
@@ -729,7 +785,8 @@ machine compute_operand_shape_hash(
         slot_index: u64,
         assigned_count: u32
     ) -> u32
-        terminates?
+        requires slot_index <= scratch.length
+        terminates by scratch.length - slot_index
     {
         transition slot_index >= active_count || slot_index >= scratch.length {
             true -> assigned_count,
@@ -738,7 +795,7 @@ machine compute_operand_shape_hash(
                     true -> assigned_count +% 1u32,
                     false -> assigned_count
                 };
-                count_assigned_binders(scratch, active_count, slot_index +% 1u64, next_count)
+                count_assigned_binders(scratch, active_count, slot_index + 1u64, next_count)
             }
         }
     }
@@ -757,9 +814,7 @@ public machine reject_duplicate_direct_token_bindings(
     recorded_bindings: @mutable [RecordedTokenBinding],
     diagnostics_out: @mutable [TokenBindingDiagnosticRow],
     pending_comparisons_out: @mutable [PendingTokenShapeComparisonRow]
-) -> TokenBindingAuditResult
-    terminates?
-{
+) -> TokenBindingAuditResult {
     binding_loop(
         bindings,
         0u64,
@@ -789,7 +844,8 @@ public machine reject_duplicate_direct_token_bindings(
         pending_count: u64,
         duplicate_symbol: u32
     ) -> PendingTokenShapeComparisonRow
-        terminates?
+        requires recorded_index <= recorded.length
+        terminates by recorded.length - recorded_index
     {
         transition recorded_index >= recorded_count || recorded_index >= recorded.length {
             true -> PendingTokenShapeComparisonRow {
@@ -820,7 +876,7 @@ public machine reject_duplicate_direct_token_bindings(
                 find_duplicate_and_record_pending(
                     recorded,
                     recorded_count,
-                    recorded_index +% 1u64,
+                    recorded_index + 1u64,
                     current,
                     has_shape,
                     shape_hash,
@@ -849,7 +905,8 @@ public machine reject_duplicate_direct_token_bindings(
         pending: @mutable [PendingTokenShapeComparisonRow],
         pending_count: u64
     ) -> TokenBindingAuditResult
-        terminates?
+        requires binding_index <= binding_table.length
+        terminates by binding_table.length - binding_index
     {
         transition binding_index >= binding_table.length {
             true ->
@@ -864,7 +921,7 @@ public machine reject_duplicate_direct_token_bindings(
                     true ->
                         binding_loop(
                             binding_table,
-                            binding_index +% 1u64,
+                            binding_index + 1u64,
                             binders,
                             operand_table,
                             node_table,
@@ -881,7 +938,7 @@ public machine reject_duplicate_direct_token_bindings(
                         ),
                     false -> {
                         let operand_start: u64 = current.operand_start as u64;
-                        let operand_end: u64 = operand_start +% (current.operand_count as u64);
+                        let operand_count: u64 = current.operand_count as u64;
                         // 1. Missing semantic home check.
                         let missing_home: bool = match current.is_top_level_requirement || current.owner_kind == BINDING_OWNER_MODULE {
                             true -> false,
@@ -893,7 +950,7 @@ public machine reject_duplicate_direct_token_bindings(
                                             node_table,
                                             children,
                                             operand_start,
-                                            operand_end,
+                                            operand_count,
                                             READING_SCOPE_EVERY_ARGUMENT,
                                             0u32,
                                             current.owner_symbol,
@@ -906,7 +963,7 @@ public machine reject_duplicate_direct_token_bindings(
                                             node_table,
                                             children,
                                             operand_start,
-                                            operand_end,
+                                            operand_count,
                                             READING_SCOPE_CHAIN,
                                             1u32,
                                             current.owner_symbol,
@@ -930,7 +987,7 @@ public machine reject_duplicate_direct_token_bindings(
                                 };
                                 binding_loop(
                                     binding_table,
-                                    binding_index +% 1u64,
+                                    binding_index + 1u64,
                                     binders,
                                     operand_table,
                                     node_table,
@@ -958,7 +1015,7 @@ public machine reject_duplicate_direct_token_bindings(
                                                     node_table,
                                                     children,
                                                     operand_start,
-                                                    operand_end,
+                                                    operand_count,
                                                     READING_SCOPE_EVERY_ARGUMENT,
                                                     3u32,
                                                     TOKEN_BINDING_ABSENT,
@@ -987,7 +1044,7 @@ public machine reject_duplicate_direct_token_bindings(
                                         };
                                         binding_loop(
                                             binding_table,
-                                            binding_index +% 1u64,
+                                            binding_index + 1u64,
                                             binders,
                                             operand_table,
                                             node_table,
@@ -1014,7 +1071,7 @@ public machine reject_duplicate_direct_token_bindings(
                                                     node_table,
                                                     children,
                                                     operand_start,
-                                                    operand_end,
+                                                    operand_count,
                                                     READING_SCOPE_EVERY_ARGUMENT,
                                                     2u32,
                                                     TOKEN_BINDING_ABSENT,
@@ -1037,7 +1094,7 @@ public machine reject_duplicate_direct_token_bindings(
                                                 };
                                                 binding_loop(
                                                     binding_table,
-                                                    binding_index +% 1u64,
+                                                    binding_index + 1u64,
                                                     binders,
                                                     operand_table,
                                                     node_table,
@@ -1092,7 +1149,7 @@ public machine reject_duplicate_direct_token_bindings(
                                                         };
                                                         binding_loop(
                                                             binding_table,
-                                                            binding_index +% 1u64,
+                                                            binding_index + 1u64,
                                                             binders,
                                                             operand_table,
                                                             node_table,
@@ -1128,7 +1185,7 @@ public machine reject_duplicate_direct_token_bindings(
                                                         };
                                                         binding_loop(
                                                             binding_table,
-                                                            binding_index +% 1u64,
+                                                            binding_index + 1u64,
                                                             binders,
                                                             operand_table,
                                                             node_table,
