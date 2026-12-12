@@ -28,6 +28,18 @@ pub(crate) fn descending_host_marker_identity(position: u64) -> Option<u64> {
         .filter(|identity| *identity > 1)
 }
 
+pub(crate) fn descending_host_marker_position(identity: u64) -> Option<usize> {
+    if identity <= 1 {
+        return None;
+    }
+    usize::try_from(
+        ORIGINAL_OUTPUT_IDENTITY
+            .checked_sub(identity)?
+            .checked_sub(1)?,
+    )
+    .ok()
+}
+
 /// Whether `effect` is the emitted call a host row was published for. The
 /// three adapters find an effect's row by this and by nothing else. A row
 /// names its call by machine, operation and boundary because an operation
@@ -119,5 +131,22 @@ mod tests {
         assert!(!is_call_at(&call(site(4, 1, 3)), row));
         assert!(!is_call_at(&call(site(2, 5, 3)), row));
         assert!(!is_call_at(&call(site(2, 1, 6)), row));
+    }
+
+    #[test]
+    fn descending_host_marker_position_inverts_descending_identities() {
+        for slot in [0u64, 1, 2, 17, 1024] {
+            let id = super::descending_host_marker_identity(slot).expect("valid slot");
+            assert_eq!(
+                super::descending_host_marker_position(id),
+                Some(slot as usize)
+            );
+        }
+        assert_eq!(
+            super::descending_host_marker_position(super::ORIGINAL_OUTPUT_IDENTITY),
+            None
+        );
+        assert_eq!(super::descending_host_marker_position(1), None);
+        assert_eq!(super::descending_host_marker_position(0), None);
     }
 }

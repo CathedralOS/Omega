@@ -124,7 +124,11 @@ pub(super) fn prepare<'host, 'code>(
             Some((requirement_identity, candidate))
         })
         .collect();
-    matching_candidates.sort_unstable_by_key(|(requirement_identity, _)| *requirement_identity);
+    if matching_candidates.len() > 1
+        && !matching_candidates.is_sorted_by_key(|(requirement_identity, _)| *requirement_identity)
+    {
+        matching_candidates.sort_unstable_by_key(|(requirement_identity, _)| *requirement_identity);
+    }
 
     let mut bindings = Vec::with_capacity(request.requirement.boundaries.len());
     for boundary in &request.requirement.boundaries {
@@ -135,18 +139,14 @@ pub(super) fn prepare<'host, 'code>(
         let identity = identities
             .text(receiving.identity)
             .ok_or("Build slot lost its exact requirement identity")?;
-        let first_match = matching_candidates
-            .partition_point(|(requirement_identity, _)| *requirement_identity < identity);
-        let last_match = matching_candidates
-            .partition_point(|(requirement_identity, _)| *requirement_identity <= identity);
-        let candidate = match &matching_candidates[first_match..last_match] {
-            [] => {
+        let candidate = match unique_candidate_by_requirement(&matching_candidates, identity) {
+            CandidateLookup::Missing => {
                 return Err(
                     "named Build provider has no checked candidate for a demanded slot".into(),
                 );
             }
-            [(_, candidate)] => *candidate,
-            _ => {
+            CandidateLookup::Unique(candidate) => candidate,
+            CandidateLookup::Ambiguous => {
                 return Err(
                     "named Build provider has ambiguous candidates for one demanded slot".into(),
                 );
@@ -244,4 +244,72 @@ fn runtime_supplies(
             target_layouts: Some(layouts),
         })
         .map_err(|error| format!("Build helper closure admission: {error:?}"))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CandidateLookup<T> {
+    Missing,
+    Unique(T),
+    Ambiguous,
+}
+
+fn unique_candidate_by_requirement<T: Copy>(
+    sorted: &[(&str, T)],
+    identity: &str,
+) -> CandidateLookup<T> {
+    let first_match =
+        sorted.partition_point(|(requirement_identity, _)| *requirement_identity < identity);
+    let Some((matched_identity, candidate)) = sorted.get(first_match) else {
+        return CandidateLookup::Missing;
+    };
+    if *matched_identity != identity {
+        return CandidateLookup::Missing;
+    }
+    if sorted
+        .get(first_match + 1)
+        .is_some_and(|(next_identity, _)| *next_identity == identity)
+    {
+        return CandidateLookup::Ambiguous;
+    }
+    CandidateLookup::Unique(*candidate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CandidateLookup, unique_candidate_by_requirement};
+
+    #[test]
+    fn unique_candidate_by_requirement_distinguishes_missing_unique_and_ambiguous() {
+        let empty: [(&str, u32); 0] = [];
+        assert_eq!(
+            unique_candidate_by_requirement(&empty, "req.a"),
+            CandidateLookup::Missing
+        );
+
+        let rows = [("req.a", 1u32), ("req.b", 2), ("req.b", 3), ("req.d", 4)];
+        assert_eq!(
+            unique_candidate_by_requirement(&rows, "req.0"),
+            CandidateLookup::Missing
+        );
+        assert_eq!(
+            unique_candidate_by_requirement(&rows, "req.a"),
+            CandidateLookup::Unique(1)
+        );
+        assert_eq!(
+            unique_candidate_by_requirement(&rows, "req.b"),
+            CandidateLookup::Ambiguous
+        );
+        assert_eq!(
+            unique_candidate_by_requirement(&rows, "req.c"),
+            CandidateLookup::Missing
+        );
+        assert_eq!(
+            unique_candidate_by_requirement(&rows, "req.d"),
+            CandidateLookup::Unique(4)
+        );
+        assert_eq!(
+            unique_candidate_by_requirement(&rows, "req.z"),
+            CandidateLookup::Missing
+        );
+    }
 }

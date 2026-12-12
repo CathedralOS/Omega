@@ -129,7 +129,9 @@ impl TerminalBuildFilesystemHost {
             )?;
             file_results.push((id, shape));
         }
-        file_results.sort_unstable_by_key(|(id, _)| *id);
+        if file_results.len() > 1 && !file_results.is_sorted_by_key(|(id, _)| *id) {
+            file_results.sort_unstable_by_key(|(id, _)| *id);
+        }
         let (needs_facets, has_memory_ops) = classify_filesystem_calls(calls);
         let activation =
             if needs_facets || !file_results.is_empty() || has_memory_ops || program_files {
@@ -749,10 +751,12 @@ fn classify_filesystem_calls(calls: &[TerminalBuildFilesystemCall]) -> (bool, bo
 }
 
 fn marker_index(markers: &[Marker], value: &TerminalStructuralValue) -> Option<usize> {
-    let slot = markers
-        .binary_search_by(|entry| value.opaque_identity.cmp(&entry.value.opaque_identity))
-        .ok()?;
-    (&markers[slot].value == value).then_some(slot)
+    let slot =
+        crate::build_execution::host::descending_host_marker_position(value.opaque_identity)?;
+    markers
+        .get(slot)
+        .filter(|entry| &entry.value == value)
+        .map(|_| slot)
 }
 
 fn marker<'marker>(

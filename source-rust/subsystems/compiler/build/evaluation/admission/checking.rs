@@ -90,8 +90,14 @@ fn compare_rejoined_constants(
             ))
         })
         .collect::<Vec<_>>();
-    family
-        .sort_unstable_by_key(|row| (row.0, row.1, row.2, row.3.arena_index(), row.3.generation()));
+    if family.len() > 1
+        && !family
+            .is_sorted_by_key(|row| (row.0, row.1, row.2, row.3.arena_index(), row.3.generation()))
+    {
+        family.sort_unstable_by_key(|row| {
+            (row.0, row.1, row.2, row.3.arena_index(), row.3.generation())
+        });
+    }
     let resolve = |reads: &[source_compiler::publication::ConstantRead]| {
         let mut values = Vec::with_capacity(reads.len());
         for read in reads {
@@ -107,11 +113,13 @@ fn compare_rejoined_constants(
             let span = declaration.span();
             let key = (declaration.source().path.as_path(), span.start, span.end);
             let start = family.partition_point(|row| (row.0, row.1, row.2) < key);
-            let end = family.partition_point(|row| (row.0, row.1, row.2) <= key);
             let symbol = source_compiler::representations::source_symbols::rejoin_declaration(
                 declaration,
                 &typed.symbols,
-                family[start..end].iter().map(|row| row.3),
+                family[start..]
+                    .iter()
+                    .take_while(|row| (row.0, row.1, row.2) == key)
+                    .map(|row| row.3),
             )
             .map_err(|reason| {
                 vec![
@@ -130,10 +138,14 @@ fn compare_rejoined_constants(
             })?;
             values.push(((symbol.arena_index(), symbol.generation()), value));
         }
-        values.sort_unstable_by_key(|row| row.0);
-        // A staged Build names a constant once in every stage that reads
-        // it, and the Build retyped whole names it once.
-        values.dedup();
+        if values.len() > 1 {
+            if !values.is_sorted_by_key(|row| row.0) {
+                values.sort_unstable_by_key(|row| row.0);
+            }
+            // A staged Build names a constant once in every stage that reads
+            // it, and the Build retyped whole names it once.
+            values.dedup();
+        }
         Ok::<_, Vec<Diagnostic>>(values)
     };
     if resolve(&original.read)? != resolve(&current.read)? {
