@@ -1,0 +1,264 @@
+use inputs.omg as inp;
+use operands.omg as op;
+
+public trait Stage05ClauseOperandsAndLogicalInputsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_formal_operand_and_envelope_rules()
+    satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable slots: [|op|::FormalSlot; 8];
+    slots[0u64] = |op|::FormalSlot {
+        symbol: 10u64,
+        value_type: 100u64,
+        is_rigid: true,
+        is_erased: false,
+        borrow_access: |op|::access_none()
+    };
+    slots[1u64] = |op|::FormalSlot {
+        symbol: 11u64,
+        value_type: 200u64,
+        is_rigid: false,
+        is_erased: false,
+        borrow_access: |op|::access_shared()
+    };
+    slots[2u64] = |op|::FormalSlot {
+        symbol: 12u64,
+        value_type: 200u64,
+        is_rigid: false,
+        is_erased: false,
+        borrow_access: |op|::access_mutable()
+    };
+
+    // Rigid by-value formal resolves as Formal operand.
+    let r0: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots, 3u64, 10u64, 100u64, true, false, false);
+    match (r0.status == |op|::op_ok()) && (r0.position == 0u64) && (r0.emitted_kind == |op|::operand_formal()) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Shared borrowed formal dereferenced resolves as Input; mutable borrow is unserved.
+    let r1: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots, 3u64, 11u64, 200u64, false, false, true);
+    let r2: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots, 3u64, 12u64, 200u64, false, false, true);
+    match (r1.status == |op|::op_ok()) && (r1.emitted_kind == |op|::operand_input()) && (r2.status == |op|::op_unserved()) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Pure total operation passes; suspending operation is rejected.
+    let env_ok: u64 = |op|::check_clause_operation_envelope(|op|::EnvelopeCheckInput {
+        is_evidence_law: false,
+        runs: true,
+        service_reach_closed_empty: true,
+        invocations_empty: true,
+        declares_no_crash_route: true,
+        terminates_unconditionally: true,
+        suspends: false,
+        blocks: false,
+        has_non_ensures_contract: false,
+        has_machine_arguments: false
+    });
+    let env_bad: u64 = |op|::check_clause_operation_envelope(|op|::EnvelopeCheckInput {
+        is_evidence_law: false,
+        runs: true,
+        service_reach_closed_empty: true,
+        invocations_empty: true,
+        declares_no_crash_route: true,
+        terminates_unconditionally: true,
+        suspends: true,
+        blocks: false,
+        has_non_ensures_contract: false,
+        has_machine_arguments: false
+    });
+    match (env_ok == |op|::op_ok()) && (env_bad == |op|::op_reject()) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_struct_literal_and_applied_op_dedup()
+    satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable authored: [|op|::AuthoredField; 8];
+    authored[0u64] = |op|::AuthoredField { field_pos: 1u64, belongs_to_case: true, term_id: 44u64 };
+    authored[1u64] = |op|::AuthoredField { field_pos: 0u64, belongs_to_case: true, term_id: 33u64 };
+    mutable out_terms: [u64; 8];
+    let lit_ok: |op|::StructLiteralResult = |op|::lower_clause_struct_literal(false, false, 2u64, @authored, 2u64, @mutable out_terms);
+    match (lit_ok.status == |op|::op_ok()) && (lit_ok.filled_count == 2u64) && (out_terms[0u64] == 33u64) && (out_terms[1u64] == 44u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Duplicate field must reject with code 11.
+    authored[1u64] = |op|::AuthoredField { field_pos: 1u64, belongs_to_case: true, term_id: 55u64 };
+    let lit_dup: |op|::StructLiteralResult = |op|::lower_clause_struct_literal(false, false, 2u64, @authored, 2u64, @mutable out_terms);
+    match (lit_dup.status == |op|::op_reject()) && (lit_dup.error_code == 11u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Identity operation dedup skips duplicate without re-inserting.
+    mutable op_table: [|op|::AppliedOpRecord; 8];
+    mutable op_count: u64 = 0u64;
+    let rec: |op|::AppliedOpRecord = |op|::AppliedOpRecord {
+        decl_member: 7u64,
+        decl_supplier: 9u64,
+        result_carrier: 2u64,
+        arity: 2u64,
+        dom0: 1u64,
+        dom1: 1u64
+    };
+    let d1: |op|::DedupResult = |op|::record_applied_identity_op(@mutable op_table, @mutable op_count, rec);
+    let d2: |op|::DedupResult = |op|::record_applied_identity_op(@mutable op_table, @mutable op_count, rec);
+    match d1.inserted && !d2.inserted && (d2.total_count == 1u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_logical_subject_path_and_domain_validation()
+    satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable origins: [|inp|::InputOrigin; 8];
+    origins[0u64] = |inp|::InputOrigin {
+        ordinal: 0u64,
+        symbol: 100u64,
+        projected_from: 2u64,
+        param_mutable: false
+    };
+    mutable leaves: [|inp|::InputLeaf; 8];
+    leaves[0u64] = |inp|::InputLeaf {
+        root: 100u64,
+        member_len: 2u64,
+        member0: 10u64,
+        member1: 20u64,
+        scalar_tag: 1u64,
+        origin: 2u64,
+        mutable_reference: true
+    };
+    // Querying prefix (100.10) matches descendant leaf mutability via fallback theory.
+    let res: |inp|::ResolvedSubject = |inp|::resolve_subject_path(
+        @origins,
+        1u64,
+        @leaves,
+        1u64,
+        |inp|::SubjectPathQuery {
+            root: 100u64,
+            member_len: 1u64,
+            member0: 10u64,
+            member1: 0u64
+        },
+        true
+    );
+    match res.found && (res.formal == 2u64) && res.mutable_reference && !res.matched_exact_leaf {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Domain cycle detection and nominal issuance check.
+    mutable expanding: [|inp|::DomainKey; 8];
+    expanding[0u64] = |inp|::DomainKey { symbol: 50u64, semantic_id: 5u64 };
+    let cyc: |inp|::DomainCheckResult = |inp|::validate_domain_constraint(
+        |inp|::DomainCheckInput {
+            is_declared_subject: true,
+            is_closed: true,
+            has_definition: true,
+            key: |inp|::DomainKey { symbol: 50u64, semantic_id: 5u64 },
+            has_index_arguments: false,
+            is_alias: false,
+            has_type_parameters: false,
+            alias_constituent_count: 0u64,
+            has_non_alias_theory: false,
+            def_semantic_id: 5u64,
+            issuance: |inp|::issuance_only(),
+            has_non_predicate_theory: false
+        },
+        @expanding,
+        1u64
+    );
+    let nom_ok: |inp|::DomainCheckResult = |inp|::validate_domain_constraint(
+        |inp|::DomainCheckInput {
+            is_declared_subject: true,
+            is_closed: true,
+            has_definition: true,
+            key: |inp|::DomainKey { symbol: 51u64, semantic_id: 6u64 },
+            has_index_arguments: false,
+            is_alias: false,
+            has_type_parameters: false,
+            alias_constituent_count: 0u64,
+            has_non_alias_theory: false,
+            def_semantic_id: 6u64,
+            issuance: |inp|::issuance_only(),
+            has_non_predicate_theory: false
+        },
+        @expanding,
+        1u64
+    );
+    match (cyc.status == |inp|::inp_reject()) && (nom_ok.status == |inp|::inp_ok()) && nom_ok.is_nominal {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_projected_arrival_validation()
+    satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable req_syms: [u64; 8];
+    req_syms[0u64] = 10u64;
+    req_syms[1u64] = 20u64;
+    req_syms[2u64] = 30u64;
+
+    mutable proj_ok: [|inp|::ProjectionEntry; 8];
+    proj_ok[0u64] = |inp|::ProjectionEntry { ordinal: 0u64, symbol: 10u64 };
+    proj_ok[1u64] = |inp|::ProjectionEntry { ordinal: 2u64, symbol: 30u64 };
+    let v_ok: |inp|::ArrivalValidateResult = |inp|::validate_projected_arrival_projection(@req_syms, 3u64, @proj_ok, 2u64);
+
+    // Non-increasing ordinal must fail closed with ForeignIdentity.
+    mutable proj_bad: [|inp|::ProjectionEntry; 8];
+    proj_bad[0u64] = |inp|::ProjectionEntry { ordinal: 2u64, symbol: 30u64 };
+    proj_bad[1u64] = |inp|::ProjectionEntry { ordinal: 1u64, symbol: 20u64 };
+    let v_bad: |inp|::ArrivalValidateResult = |inp|::validate_projected_arrival_projection(@req_syms, 3u64, @proj_bad, 2u64);
+
+    match (v_ok.status == |inp|::inp_ok()) && (v_ok.matched_count == 2u64) && (v_bad.status == |inp|::inp_foreign_identity()) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}

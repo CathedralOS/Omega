@@ -1,0 +1,8 @@
+use clause_operands_and_logical_inputs_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_clause_operands_and_logical_inputs" };
+    _ = builder.tests.group::<|tests|::Stage05ClauseOperandsAndLogicalInputsTests::run>();
+}
