@@ -48,7 +48,6 @@ fn graph(key: &str) -> Graph {
 
 #[test]
 fn lexer_placements_need_live_copies_and_one_unavoidable_save() {
-    use super::byte_placement::{placement_floor, witness};
     for (key, cutoffs, minimum, saves) in [
         ("0,1 input~0@0|Add(_,_)~1@4,0,2|input~0@0", ",0,1", 7, 0),
         (
@@ -67,16 +66,168 @@ fn lexer_placements_need_live_copies_and_one_unavoidable_save() {
         let mut region = graph(key);
         charge_outputs(&mut region, 3, "x86_64");
         let answer = solve(&region, 100).unwrap();
-        let premium = placement_floor(&region, cutoffs, 3).unwrap();
-        assert_eq!(premium, saves as u64 * 3);
-        assert_eq!(verify(&region, &answer.plan).unwrap() + premium, minimum);
-        let (saved, order) = witness(&region, &answer, cutoffs, saves).unwrap();
-        assert_eq!(saved.len(), saves);
-        assert!(!order.is_empty());
-        if saves > 0 {
-            assert_eq!(witness(&region, &answer, cutoffs, saves - 1), None);
-        }
+        let (placed, placement) =
+            super::byte_placement::minimum(&region, &answer, cutoffs, 3, 100, 100_000)
+                .unwrap()
+                .unwrap();
+        assert_eq!(placed.bytes, minimum);
+        assert_eq!(placement.saved.len(), saves);
+        assert!(!placement.order.is_empty());
+        // The original fallback is an exclusive ceiling, even when it
+        // costs exactly as much as the best legal graph placement.
+        assert!(
+            super::byte_placement::minimum(&region, &answer, cutoffs, 3, minimum, 100_000,)
+                .unwrap()
+                .is_none()
+        );
     }
+}
+
+#[test]
+fn overlapping_destinations_price_the_complete_plan() {
+    use super::byte_placement::minimum;
+    // The first two graphs come from full compiler captures. A repeated
+    // output consumes a position, but cannot hold a second input.
+    for (key, cutoffs, bytes, saves) in [
+        ("0,0,1 input~0@0|input~0@0", ",1,0", 12, 1),
+        ("0,0,1 input~0@0|Zext(_,16)~1@3,2|input~0@0", ",1,0", 12, 1),
+        (
+            "0,1,2,3 input~0@0|input~0@0|input~0@0|input~0@0",
+            ",0,1,2,2",
+            15,
+            1,
+        ),
+        (
+            "0,1,2,3 input~0@0|input~0@0|input~0@0|input~0@0",
+            ",0,1,2,3",
+            12,
+            0,
+        ),
+        // Equally cheap raw inputs can have different cutoffs.
+        ("0,1 input~0@0|input~0@0;input~0@0", ",0,0,2", 6, 0),
+        // A literal premium can beat a save or cost more than one.
+        ("0,1 input~0@0|input~0@0;Const(7)~1@5", ",0,0", 8, 0),
+        ("0,1 input~0@0|input~0@0;Const(7)~1@10", ",0,0", 9, 1),
+        // Three consumers can share one preservation of an unrooted input.
+        (
+            "0,1,2 Zext(_,8)~1@4,3|Zext(_,16)~1@3,3|Zext(_,32)~1@2,3|input~0@0",
+            ",0",
+            12,
+            1,
+        ),
+    ] {
+        let mut region = graph(key);
+        charge_outputs(&mut region, 3, "x86_64");
+        let relaxed = solve(&region, 100).unwrap();
+        let (solution, proof) = minimum(&region, &relaxed, cutoffs, 3, 100, 1_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!((solution.bytes, proof.saved.len()), (bytes, saves), "{key}");
+        assert!(
+            minimum(&region, &relaxed, cutoffs, 3, bytes, 1_000)
+                .unwrap()
+                .is_none(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn missing_lifetimes_and_exhausted_search_do_not_certify_the_original() {
+    use super::byte_placement::minimum;
+    let mut region = graph("0,1 input~0@0|input~0@0;Const(7)~1@5");
+    charge_outputs(&mut region, 3, "x86_64");
+    let relaxed = solve(&region, 100).unwrap();
+    for cutoffs in ["", ",0", ",0,3", ",0,0,0"] {
+        assert_eq!(
+            minimum(&region, &relaxed, cutoffs, 3, 10, 100),
+            Err("placement_unproved")
+        );
+    }
+    // Two trials suffice for an incumbent costing nine. A cheaper
+    // alternative is still pending, so exhaustion must discard that answer.
+    assert_eq!(
+        minimum(&region, &relaxed, ",0,0", 3, 10, 2),
+        Err("placement_unproved")
+    );
+}
+
+#[test]
+fn every_three_input_assignment_matches_explicit_write_permutations() {
+    let mut region = graph("0,1,2 input~0@0|input~0@0|input~0@0");
+    charge_outputs(&mut region, 4, "arm64");
+    let relaxed = solve(&region, 100).unwrap();
+    let permutations = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for code in 0..64usize {
+        let limits = [code % 4, code / 4 % 4, code / 16];
+        let cutoffs = format!(",{},{},{}", limits[0], limits[1], limits[2]);
+        // In any given order an input needs a save precisely when a
+        // preceding write could have overwritten it.
+        let saves = permutations
+            .iter()
+            .map(|order| {
+                order
+                    .iter()
+                    .enumerate()
+                    .filter(|&(position, &reader)| {
+                        order[..position]
+                            .iter()
+                            .any(|&writer| writer >= limits[reader])
+                    })
+                    .count()
+            })
+            .min()
+            .unwrap();
+        let (solution, _) =
+            super::byte_placement::minimum(&region, &relaxed, &cutoffs, 4, 100, 100)
+                .unwrap()
+                .unwrap();
+        assert_eq!(solution.bytes, 12 + 4 * saves as u64, "{cutoffs}");
+    }
+}
+
+#[test]
+fn a_consumer_can_read_an_input_before_the_equivalent_literal_output() {
+    for (arch, copy, literal, select) in [("x86_64", 3, 5, 7), ("arm64", 4, 4, 4)] {
+        let key = format!("0,1 Const(1)~1@{literal};input~0@0|Select~2@{select},0,2|input~0@0");
+        let mut region = graph(&key);
+        charge_outputs(&mut region, copy, arch);
+        let relaxed = solve(&region, 100).unwrap();
+        let (solution, placement) =
+            super::byte_placement::minimum(&region, &relaxed, ",0,0", copy, 100, 100)
+                .unwrap()
+                .unwrap();
+        assert_eq!(solution.bytes, literal + select);
+        assert_eq!(solution.plan, [Some(0), Some(0), Some(0)]);
+        assert_eq!(placement.raw, [(0, 1)]);
+        assert_eq!(placement.order, [1, 0]);
+        assert!(placement.saved.is_empty());
+    }
+}
+
+#[test]
+fn consumers_on_opposite_sides_of_a_write_can_use_different_homes() {
+    // The first add needs both raw inputs. Its write can destroy both.
+    // Materializing the literal afterwards supplies the second add.
+    let mut region =
+        graph("0,1,2 Const(7)~1@5;input~0@0|Add(_,_)~1@4,0,3|Add(_,_)~1@4,1,0|input~0@0");
+    charge_outputs(&mut region, 3, "x86_64");
+    let relaxed = solve(&region, 100).unwrap();
+    let (solution, placement) =
+        super::byte_placement::minimum(&region, &relaxed, ",0,0", 3, 14, 100)
+            .unwrap()
+            .unwrap();
+    assert_eq!(solution.bytes, 13);
+    assert_eq!(placement.order, [1, 0, 2]);
+    assert_eq!(placement.raw, [(0, 1)]);
+    assert!(placement.saved.is_empty());
 }
 
 fn latency(graph: &Graph, choices: &[Option<usize>]) -> u64 {
@@ -194,42 +345,46 @@ fn compare_retained(
         for same in group.chunk_by(|left, right| left == right) {
             let visit = &same[0];
             let actual = visit.after.map(u64::from).ok_or("unknown_bytes");
-            // Never charge a scratch copy to the original fallback.
-            let certified_minimum = minimum.map(|limit| {
-                if actual == Ok(limit) {
-                    return limit;
+            // Either observed sequence can attain the relaxed bound. When
+            // both miss it, search all cheaper covers including scratch costs.
+            let mut certified_minimum = minimum;
+            let mut result = actual;
+            let mut placed = None;
+            if let (Ok(limit), Ok(bytes), Ok(answer)) = (minimum, actual, &best)
+                && bytes > limit
+                && let Some(before) = visit.before.map(u64::from)
+                && before > limit
+            {
+                match super::byte_placement::minimum(
+                    graph,
+                    answer,
+                    &visit.cutoffs,
+                    copy,
+                    before,
+                    1_000_000,
+                ) {
+                    Ok(Some((solution, placement))) => {
+                        certified_minimum = Ok(solution.bytes);
+                        placed = Some((solution, placement));
+                    }
+                    Ok(None) => certified_minimum = Ok(before),
+                    Err(reason) => result = Err(reason),
                 }
-                let premium = super::byte_placement::placement_floor(graph, &visit.cutoffs, copy)
-                    .unwrap_or(0);
-                (limit + premium).min(u64::from(visit.before.unwrap()))
-            });
-            // If both observed sequences miss the bound, independently
-            // try to schedule the oracle plan under the captured hazards.
-            let placement = match (certified_minimum, actual, &best) {
-                (Ok(limit), Ok(bytes), Ok(answer))
-                    if bytes > limit
-                        && answer.bytes <= limit
-                        && copy != 0
-                        && (limit - answer.bytes).is_multiple_of(u64::from(copy))
-                        && visit.before.map(u64::from) != Some(limit) =>
-                {
-                    let saves = (limit - answer.bytes) / u64::from(copy);
-                    super::byte_placement::witness(graph, answer, &visit.cutoffs, saves as usize)
-                }
-                _ => None,
-            };
-            let result = match (certified_minimum, actual) {
-                (Ok(limit), Ok(bytes))
-                    if bytes > limit
-                        && visit.before.map(u64::from) != Some(limit)
-                        && placement.is_none() =>
-                {
-                    Err("placement_unproved")
-                }
-                _ => actual,
-            };
+            }
+            if let (Ok(limit), Ok(bytes)) = (certified_minimum, result)
+                && bytes < limit
+            {
+                eprintln!(
+                    "DAG below_minimum {arch} visits={} original={:?} retained={bytes} limit={limit} proposal={} cutoffs={} graph={}",
+                    same.len(),
+                    visit.before,
+                    visit.plan,
+                    visit.cutoffs,
+                    visit.key
+                );
+            }
             witnessed.extend(std::iter::repeat_n((certified_minimum, result), same.len()));
-            if let (Ok(limit), Ok(bytes), Ok(answer)) = (certified_minimum, actual, &best)
+            if let (Ok(limit), Ok(bytes)) = (certified_minimum, actual)
                 && bytes > limit
             {
                 let kind = if !visit.rewritten {
@@ -239,12 +394,19 @@ fn compare_retained(
                 } else {
                     "rewrite_gap"
                 };
+                let witness = match &placed {
+                    Some((solution, _)) => format!("{:?}", solution.plan),
+                    None if result.is_ok() => "original".into(),
+                    None => "unproved".into(),
+                };
+                let placement = placed
+                    .as_ref()
+                    .map(|(_, proof)| (&proof.saved, &proof.order, &proof.raw));
                 eprintln!(
-                    "DAG region_gap {arch} {kind} visits={} original={} retained={bytes} lower_bound={limit} proposal={} witness={:?} placement={placement:?} cutoffs={} graph={}",
+                    "DAG region_gap {arch} {kind} visits={} original={} retained={bytes} lower_bound={limit} proposal={} witness={witness} placement={placement:?} cutoffs={} graph={}",
                     same.len(),
                     visit.before.unwrap(),
                     visit.plan,
-                    answer.plan,
                     visit.cutoffs,
                     visit.key
                 );
