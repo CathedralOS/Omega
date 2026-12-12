@@ -163,3 +163,157 @@ public machine check_static_value_shadowing_overlap(
         }
     }
 }
+
+public const SYM_KIND_OTHER: u8 = 0u8;
+public const SYM_KIND_CONST: u8 = 1u8;
+public const SYM_KIND_STATE: u8 = 2u8;
+public const SYM_KIND_MACHINE: u8 = 3u8;
+public const SYM_KIND_DATA: u8 = 4u8;
+
+public const CONST_CALL_PROBE_NONE: u8 = 0u8;
+public const CONST_CALL_PROBE_STATE: u8 = 1u8;
+public const CONST_CALL_PROBE_MACHINE: u8 = 2u8;
+
+// Mirrors `constant_initializers::infer_expression_type` SymbolKind pre-checks
+// for `ExpressionNode::Call` return-type fallback.
+public machine classify_const_call_target_probe(
+    target_is_valid: bool,
+    symbol_kind: u8
+) -> u8 {
+    transition !target_is_valid {
+        true -> CONST_CALL_PROBE_NONE,
+        false ->
+            match symbol_kind == SYM_KIND_STATE {
+                true -> CONST_CALL_PROBE_STATE,
+                false ->
+                    match symbol_kind == SYM_KIND_MACHINE {
+                        true -> CONST_CALL_PROBE_MACHINE,
+                        false -> CONST_CALL_PROBE_NONE
+                    }
+            }
+    }
+}
+
+public data TypeJoinEntry [copy] {
+    present: bool;
+    type_handle: u32;
+    normalized_identity: u64;
+}
+
+public data TypeJoinOutcome [copy] {
+    agreed: bool;
+    chosen_type_handle: u32;
+    identity_queries: u64;
+}
+
+machine scan_type_join_entries(
+    entries: @[TypeJoinEntry],
+    require_all_present: bool,
+    cursor: u64,
+    has_chosen: bool,
+    chosen_handle: u32,
+    chosen_identity: u64,
+    has_cached_identity: bool,
+    identity_queries: u64
+) -> TypeJoinOutcome
+    requires entries.length <= 4096u64
+    requires cursor <= entries.length
+    requires identity_queries <= cursor + cursor
+    terminates by entries.length - cursor
+{
+    transition cursor == entries.length {
+        true -> TypeJoinOutcome {
+                agreed: has_chosen,
+                chosen_type_handle: chosen_handle,
+                identity_queries: identity_queries
+            },
+        false -> {
+            let entry: TypeJoinEntry = entries[cursor];
+            transition !entry.present {
+                true ->
+                    match require_all_present {
+                        true -> TypeJoinOutcome {
+                                agreed: false,
+                                chosen_type_handle: 0u32,
+                                identity_queries: identity_queries
+                            },
+                        false ->
+                            scan_type_join_entries(
+                                entries,
+                                require_all_present,
+                                cursor + 1u64,
+                                has_chosen,
+                                chosen_handle,
+                                chosen_identity,
+                                has_cached_identity,
+                                identity_queries
+                            )
+                    },
+                false ->
+                    match !has_chosen {
+                        true ->
+                            scan_type_join_entries(
+                                entries,
+                                require_all_present,
+                                cursor + 1u64,
+                                true,
+                                entry.type_handle,
+                                entry.normalized_identity,
+                                false,
+                                identity_queries
+                            ),
+                        false ->
+                            match entry.type_handle == chosen_handle {
+                                true ->
+                                    scan_type_join_entries(
+                                        entries,
+                                        require_all_present,
+                                        cursor + 1u64,
+                                        true,
+                                        chosen_handle,
+                                        chosen_identity,
+                                        has_cached_identity,
+                                        identity_queries
+                                    ),
+                                false -> {
+                                    let next_queries: u64 = match has_cached_identity {
+                                        true -> identity_queries + 1u64,
+                                        false -> identity_queries + 2u64
+                                    };
+                                    match chosen_identity == entry.normalized_identity {
+                                        true ->
+                                            scan_type_join_entries(
+                                                entries,
+                                                require_all_present,
+                                                cursor + 1u64,
+                                                true,
+                                                chosen_handle,
+                                                chosen_identity,
+                                                true,
+                                                next_queries
+                                            ),
+                                        false -> TypeJoinOutcome {
+                                                agreed: false,
+                                                chosen_type_handle: 0u32,
+                                                identity_queries: next_queries
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `constant_initializers::infer_expression_type` for `ArrayLiteral` and
+// `Match`: skips `normalized_type_identity` when handles match and caches the
+// chosen element/arm identity lazily on the first distinct handle.
+public machine join_constant_expression_types(
+    entries: @[TypeJoinEntry],
+    require_all_present: bool
+) -> TypeJoinOutcome
+    requires entries.length <= 4096u64
+{
+    scan_type_join_entries(entries, require_all_present, 0u64, false, 0u32, 0u64, false, 0u64)
+}
