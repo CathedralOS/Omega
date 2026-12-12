@@ -97,8 +97,18 @@ pub(super) fn tree<'a>(
                 );
             }
         }
-        if let Err(pos) = admitted.binary_search(&fragment.block) {
-            admitted.insert(pos, fragment.block);
+        if let Some(&last_block) = admitted.last() {
+            match last_block.cmp(&fragment.block) {
+                std::cmp::Ordering::Less => admitted.push(fragment.block),
+                std::cmp::Ordering::Equal => {}
+                std::cmp::Ordering::Greater => {
+                    if let Err(pos) = admitted.binary_search(&fragment.block) {
+                        admitted.insert(pos, fragment.block);
+                    }
+                }
+            }
+        } else {
+            admitted.push(fragment.block);
         }
     }
     if span_offset != legality.spans.len() {

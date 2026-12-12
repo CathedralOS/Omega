@@ -85,6 +85,16 @@ impl StampSet {
                 true
             }
         } else {
+            if let Some(&last_id) = self.overflow.last() {
+                match last_id.cmp(&id) {
+                    std::cmp::Ordering::Less => {
+                        self.overflow.push(id);
+                        return true;
+                    }
+                    std::cmp::Ordering::Equal => return false,
+                    std::cmp::Ordering::Greater => {}
+                }
+            }
             match self.overflow.binary_search(&id) {
                 Ok(_) => false,
                 Err(pos) => {
@@ -191,6 +201,18 @@ impl<V> StampMap<V> {
                 None
             }
         } else {
+            if let Some((last_id, last_value)) = self.overflow.last_mut() {
+                match (*last_id).cmp(&id) {
+                    std::cmp::Ordering::Less => {
+                        self.overflow.push((id, value));
+                        return None;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        return Some(std::mem::replace(last_value, value));
+                    }
+                    std::cmp::Ordering::Greater => {}
+                }
+            }
             match self.overflow.binary_search_by_key(&id, |(k, _)| *k) {
                 Ok(pos) => Some(std::mem::replace(&mut self.overflow[pos].1, value)),
                 Err(pos) => {
