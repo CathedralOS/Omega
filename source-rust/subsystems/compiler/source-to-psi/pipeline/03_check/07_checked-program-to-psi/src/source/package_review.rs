@@ -14,17 +14,24 @@ pub(crate) struct NumericReviewInventory {
     by_roots: Mutex<Vec<(Vec<MachineId>, NumericRequirements)>>,
 }
 
+fn canonicalize_review_roots(
+    entry: Option<MachineId>,
+    provider_bodies: impl IntoIterator<Item = MachineId>,
+) -> Vec<MachineId> {
+    let mut roots: Vec<_> = entry.into_iter().chain(provider_bodies).collect();
+    if roots.len() > 1 && !roots.windows(2).all(|pair| pair[0] < pair[1]) {
+        roots.sort_unstable();
+        roots.dedup();
+    }
+    roots
+}
+
 impl crate::AcceptedTerminalSource {
     fn package_review_roots(
         &self,
         provider_bodies: impl IntoIterator<Item = MachineId>,
     ) -> Vec<MachineId> {
-        let mut roots: Vec<_> = self.entry().into_iter().chain(provider_bodies).collect();
-        if roots.len() > 1 && !roots.windows(2).all(|pair| pair[0] < pair[1]) {
-            roots.sort_unstable();
-            roots.dedup();
-        }
-        roots
+        canonicalize_review_roots(self.entry(), provider_bodies)
     }
 
     pub(crate) fn publish_package_review_numeric_requirements(
@@ -32,6 +39,9 @@ impl crate::AcceptedTerminalSource {
         provider_bodies: impl IntoIterator<Item = MachineId>,
     ) -> Result<Vec<BoundaryMachineId>, &'static str> {
         let roots = self.package_review_roots(provider_bodies);
+        if roots.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut published = self
             .package_review_numeric
             .by_roots
@@ -94,7 +104,8 @@ impl crate::AcceptedTerminalSource {
         };
         let mut demanded_set = arena::IdSet::new();
         let mut demanded = Vec::new();
-        for machine in machines {
+        let total_numeric_count = numeric.len();
+        'machine_walk: for machine in machines {
             let tables = elaboration
                 .tables
                 .machines
@@ -108,6 +119,9 @@ impl crate::AcceptedTerminalSource {
                     && demanded_set.insert(boundary)
                 {
                     demanded.push(boundary);
+                    if demanded.len() == total_numeric_count {
+                        break 'machine_walk;
+                    }
                 }
             }
         }
@@ -115,5 +129,31 @@ impl crate::AcceptedTerminalSource {
             demanded.sort_unstable();
         }
         Ok(demanded)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canonicalize_review_roots;
+    use semantic_vocabulary::MachineId;
+
+    fn machine(raw: u64) -> MachineId {
+        MachineId::new(raw).expect("machine id")
+    }
+
+    #[test]
+    fn canonicalize_review_roots_preserves_strictly_sorted_and_dedups_unsorted() {
+        assert!(canonicalize_review_roots(None, []).is_empty());
+        assert_eq!(
+            canonicalize_review_roots(Some(machine(1)), [machine(2), machine(5)]),
+            vec![machine(1), machine(2), machine(5)]
+        );
+        assert_eq!(
+            canonicalize_review_roots(
+                Some(machine(4)),
+                [machine(2), machine(4), machine(2), machine(1)]
+            ),
+            vec![machine(1), machine(2), machine(4)]
+        );
     }
 }
