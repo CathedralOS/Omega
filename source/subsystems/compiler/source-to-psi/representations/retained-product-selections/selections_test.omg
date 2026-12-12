@@ -23,11 +23,10 @@ public data SelectionsTestBufs {
     text_pool: [u8; 256];
 }
 
-public data SelectionsTestFn = machine(bufs: @mutable SelectionsTestBufs) crashes? Trap terminates?;
+public data SelectionsTestFn = machine(bufs: @mutable SelectionsTestBufs) crashes? Trap;
 
 public machine with_selections_bufs<const Test: SelectionsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SelectionsTestBufs;
     Test(@mutable bufs);
@@ -54,7 +53,6 @@ machine copy_bytes(
     offset: u64
 ) -> |cu|::TextSpan
     requires offset <= dst.length && src.length <= dst.length - offset
-    terminates?
 {
     loop (src, dst, offset, 0u64);
     |cu|::TextSpan { start: offset, len: src.length }
@@ -104,8 +102,7 @@ public trait RetainedProductSelectionsTests {
     machine run(
         bufs: @mutable SelectionsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_mounted_declarations(
@@ -113,7 +110,6 @@ public machine test_mounted_declarations(
 )
     satisfies RetainedProductSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors Rust `mounted_declarations_include_an_operand_with_no_written_name`.
     let anchored: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(23u64), |st|::span_new(2u64, 6u64));
@@ -198,7 +194,6 @@ public machine test_operator_family_and_selection(
 )
     satisfies RetainedProductSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     let path: |cu|::TextSpan = copy_bytes("core::ops::Add", @mutable bufs.text_pool[..], 0u64);
     let id_a: |cu|::TextSpan = copy_bytes("req::a", @mutable bufs.text_pool[..], 16u64);
@@ -291,7 +286,6 @@ public machine test_product_operand_queries(
 )
     satisfies RetainedProductSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // File qualifier parsing & deduplication per (source_id, alias).
     let q1: |cu|::TextSpan = copy_bytes("|dep|::Foo", @mutable bufs.text_pool[..], 0u64);

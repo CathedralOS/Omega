@@ -12,11 +12,10 @@ public data CheckedProgramTestBufs {
     rigid_vals: [|cp|::RigidValueEntry; 4];
 }
 
-public data CheckedProgramTestFn = machine(bufs: @mutable CheckedProgramTestBufs) crashes? Trap terminates?;
+public data CheckedProgramTestFn = machine(bufs: @mutable CheckedProgramTestBufs) crashes? Trap;
 
 public machine with_checked_program_bufs<const Test: CheckedProgramTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CheckedProgramTestBufs;
     Test(@mutable bufs);
@@ -64,8 +63,7 @@ public trait CheckedProgramTests {
     machine run(
         bufs: @mutable CheckedProgramTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_metrics_and_publish_invocation(
@@ -73,7 +71,6 @@ public machine test_metrics_and_publish_invocation(
 )
     satisfies CheckedProgramTests::run
     crashes? Trap
-    terminates?
 {
     let primary: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics { lowered_instructions: 100u64, obligations: 25u64 };
     bufs.forms[0] = |cp|::CheckedFormMetrics { lowered_instructions: 40u64, obligations: 10u64 };
@@ -98,7 +95,6 @@ public machine test_withhold_unpublishable_guarantees(
 )
     satisfies CheckedProgramTests::run
     crashes? Trap
-    terminates?
 {
     // Clause values 0..2: portable (Structural+Input, Scalar+AppSelected).
     bufs.clause_values[0] = |cp|::ClauseValueView {
@@ -191,7 +187,6 @@ public machine test_publication_validation_rules(
 )
     satisfies CheckedProgramTests::run
     crashes? Trap
-    terminates?
 {
     let ok_f: |cp|::ElaborationPublicationFacts = clean_facts();
     let r_ok: |cp|::ValidationResult = |cp|::validate_elaboration_for_publication(ok_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]);

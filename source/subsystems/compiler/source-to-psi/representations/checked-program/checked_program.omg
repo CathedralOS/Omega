@@ -44,7 +44,6 @@ public machine checked_publication_instruction_count(
     further_forms: @[CheckedFormMetrics]
 ) -> u64
     reaches none
-    terminates?
 {
     acc(further_forms, 0u64, primary.lowered_instructions)
 
@@ -69,7 +68,6 @@ public machine checked_publication_obligation_count(
     further_forms: @[CheckedFormMetrics]
 ) -> u64
     reaches none
-    terminates?
 {
     acc(further_forms, 0u64, primary.obligations)
 
@@ -307,7 +305,6 @@ public machine withhold_unpublishable_guarantees(
 ) -> u64
     ensures result <= ensures_props.length
     reaches none
-    terminates?
 {
     compact(ensures_props, props, child_props, clause_values, 0u64, 0u64)
 
@@ -406,7 +403,6 @@ public machine validate_elaboration_for_publication(
     values: @[RigidValueEntry]
 ) -> ValidationResult
     reaches none
-    terminates?
 {
     let empty_res: ValidationResult = ValidationResult {
         status: PUB_OK,

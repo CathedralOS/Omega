@@ -9,15 +9,13 @@ public trait PublishedTargetProvidersTests {
     machine run(
         bufs: @mutable PublicationTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap terminates?;
+public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap;
 
 public machine with_publication_bufs<const Test: PublicationTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PublicationTestBufs;
     Test(@mutable bufs);
@@ -42,7 +40,6 @@ public machine test_source_choices_follow_exact_publication_and_target(
 )
     satisfies PublishedTargetProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let source_manifest: |pubp|::ArtifactIdentity = |pubp|::ArtifactIdentity { w0: 1u64, w1: 2u64, w2: 3u64, w3: 4u64 };
     let other_manifest: |pubp|::ArtifactIdentity = |pubp|::ArtifactIdentity { w0: 1u64, w1: 2u64, w2: 3u64, w3: 99u64 };

@@ -15,11 +15,10 @@ public data PublishedProgramBufs {
     digest_slots: [|ptp|::ToolchainDigestSlot; 8];
 }
 
-public data PublishedProgramTestFn = machine(bufs: @mutable PublishedProgramBufs) crashes? Trap terminates?;
+public data PublishedProgramTestFn = machine(bufs: @mutable PublishedProgramBufs) crashes? Trap;
 
 public machine with_published_program_bufs<const Test: PublishedProgramTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PublishedProgramBufs;
     Test(@mutable bufs);
@@ -105,8 +104,7 @@ public trait PublishedTargetProgramTests {
     machine run(
         bufs: @mutable PublishedProgramBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_runtime_declarations_resolve_services_and_root_grants(
@@ -114,7 +112,6 @@ public machine test_runtime_declarations_resolve_services_and_root_grants(
 )
     satisfies PublishedTargetProgramTests::run
     crashes? Trap
-    terminates?
 {
     let root: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(1u8) };
     let other: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(2u8) };
@@ -186,7 +183,6 @@ public machine test_duplicate_rejection_process_exit_and_digest_cache(
 )
     satisfies PublishedTargetProgramTests::run
     crashes? Trap
-    terminates?
 {
     let root: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(3u8) };
     let other: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(4u8) };

@@ -96,7 +96,6 @@ machine bytes_lex_lt(
     b: @[u8]
 ) -> bool
     reaches none
-    terminates?
 {
     cmp(a, b, 0u64)
 
@@ -129,7 +128,6 @@ public machine validate_retained_operator_family(
     text_pool: @[u8]
 ) -> u8
     reaches none
-    terminates?
 {
     match canonical_path.len > 0u64 && canonical_path.start <= MAX_POOL_LEN && canonical_path.len <= MAX_POOL_LEN && canonical_path.start + canonical_path.len <= text_pool.length {
         false -> FAMILY_ERR_EMPTY_PATH,
@@ -147,7 +145,7 @@ public machine validate_retained_operator_family(
     ) -> u8
         requires idx <= coords.length
         reaches none
-        terminates?
+        terminates by coords.length - idx
     {
         transition idx < coords.length {
             true -> {
@@ -268,7 +266,6 @@ public machine collect_application_declaration_spans(
 ) -> u64
     ensures result <= out.length
     reaches none
-    terminates?
 {
     let after_names: u64 = scan_names(names, out, 0u64, 0u64);
     scan_operands(names, operands, out, 0u64, after_names)

@@ -184,7 +184,6 @@ machine bytes_cmp(
     b: @[u8]
 ) -> u8
     reaches none
-    terminates?
 {
     cmp(a, b, 0u64)
 
@@ -223,7 +222,6 @@ machine span_cmp_in_pool(
         && b.len <= MAX_POOL_LEN
         && b.start + b.len <= pool.length
     reaches none
-    terminates?
 {
     let a_end: u64 = a.start + a.len;
     let b_end: u64 = b.start + b.len;
@@ -236,7 +234,6 @@ machine span_eq_in_pool(
     b: |cu|::TextSpan
 ) -> bool
     reaches none
-    terminates?
 {
     match a.len == b.len && a.start <= MAX_POOL_LEN && a.len <= MAX_POOL_LEN && a.start + a.len <= pool.length && b.start <= MAX_POOL_LEN && b.len <= MAX_POOL_LEN
             && b.start + b.len <= pool.length {
@@ -254,7 +251,6 @@ public machine build_provider_operator_family_coordinates(
     text_pool: @[u8]
 ) -> u8
     reaches none
-    terminates?
 {
     match coords.length == 0u64 {
         true -> OP_FAM_ERR_EMPTY,
@@ -422,7 +418,6 @@ machine opt_span_eq(
     b: |cu|::TextSpan
 ) -> bool
     reaches none
-    terminates?
 {
     match has_a == has_b {
         false -> false,
@@ -441,7 +436,6 @@ machine opt_package_eq(
     b: |sp|::PackageKeyIdentity
 ) -> bool
     reaches none
-    terminates?
 {
     match has_a == has_b {
         false -> false,
@@ -459,7 +453,6 @@ public machine subject_same_declaration_as(
     text_pool: @[u8]
 ) -> bool
     reaches none
-    terminates?
 {
     match left.kind == right.kind {
         false -> false,
