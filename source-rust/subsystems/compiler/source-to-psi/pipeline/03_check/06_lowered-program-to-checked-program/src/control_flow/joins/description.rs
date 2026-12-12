@@ -12,7 +12,9 @@ use terminal_check_tables::{
 };
 use terminal_psi::TerminalMachine;
 
-use super::scope::{available_value, connective, in_scope, project, rename, rename_if_changed};
+use super::scope::{
+    available_value, connective, in_scope, project, rename_if_changed, rename_in_place,
+};
 use crate::graph::Graph;
 use crate::refusal;
 
@@ -74,9 +76,13 @@ impl DominanceRowIndex {
             }
         }
         for rows in &mut block_rows {
-            rows.sort_unstable();
+            if rows.len() > 1 && !rows.is_sorted() {
+                rows.sort_unstable();
+            }
         }
-        exact_edge_rows.sort_unstable();
+        if exact_edge_rows.len() > 1 && !exact_edge_rows.is_sorted() {
+            exact_edge_rows.sort_unstable();
+        }
         Ok(Self {
             row_ids,
             row_points,
@@ -149,7 +155,9 @@ impl DominanceRowIndex {
                 self.kept.push(row_idx);
             }
         }
-        self.kept.sort_unstable();
+        if self.kept.len() > 1 && !self.kept.is_sorted() {
+            self.kept.sort_unstable();
+        }
         let (entry_block, entry_pos, entry_dom) = graph.locate_with_dominance_info(entry)?;
         out.clear();
         out.reserve(self.kept.len());
@@ -296,8 +304,12 @@ pub(super) fn describe(
             _ => None,
         })
         .collect();
-    defined_values.sort_unstable();
-    defined_values.dedup();
+    if defined_values.len() > 1 {
+        if !defined_values.is_sorted() {
+            defined_values.sort_unstable();
+        }
+        defined_values.dedup();
+    }
     // What this edge fixes: a value it knows equal to a literal and that no
     // operation defines, which is a preceding join's result under the guard
     // that chose this edge. A fact that names such a value says more here
@@ -430,17 +442,15 @@ pub(super) fn describe(
         // supplied by operation semantics). Every arrival still proves the
         // inferred predicate; no storage observation is re-read here.
         let mut renamed_pushed = false;
-        let stated = if let Some(stated) = rename_if_changed(proposition, &renaming) {
+        let mut renamed_out_of_scope = false;
+        if let Some(stated) = rename_if_changed(proposition, &renaming) {
             if in_scope(&stated) {
                 parts.push(stated);
                 renamed_pushed = true;
-                None
             } else {
-                Some(stated)
+                renamed_out_of_scope = true;
             }
-        } else {
-            None
-        };
+        }
         if matches!(justification, Justification::OperationSemantics(_)) {
             continue;
         }
@@ -451,9 +461,9 @@ pub(super) fn describe(
             if matches!(justification, Justification::BlockInvariant { .. })
                 && names_fixed(proposition)
                 && let Some(definitions) = fixed_definitions.as_ref()
-                && let Ok(denotation) = definitions.denotation(proposition)
+                && let Ok(mut denotation) = definitions.denotation(proposition)
             {
-                let denotation = rename(&denotation, &renaming);
+                rename_in_place(&mut denotation, &renaming);
                 parts.push(project(&denotation, &mut |atom| {
                     in_scope(atom).then(|| atom.clone())
                 }));
@@ -466,23 +476,18 @@ pub(super) fn describe(
         if renamed_pushed {
             continue;
         }
-        if let Some(stated) = stated {
-            if in_scope(&stated) {
-                parts.push(stated);
-                continue;
-            }
-        } else if in_scope(proposition) {
+        if !renamed_out_of_scope && in_scope(proposition) {
             parts.push(proposition.clone());
             continue;
         }
-        let denotation = definitions
+        let mut denotation = definitions
             .as_ref()
             .and_then(|definitions| definitions.denotation(proposition).ok())
             .unwrap_or_else(|| (*proposition).clone());
         // A preceding join's result becomes this join's formal on this
         // exact edge. Its predicate follows that identity too, rather than
         // being discarded for naming the preceding result.
-        let denotation = rename(&denotation, &renaming);
+        rename_in_place(&mut denotation, &renaming);
         parts.push(project(&denotation, &mut |atom| {
             in_scope(atom).then(|| atom.clone())
         }));
@@ -492,17 +497,21 @@ pub(super) fn describe(
     // also knows the conclusion. The result itself may not cross the join,
     // but the conclusion can once its operands are restated in scope.
     for (justification, proposition, path) in &available {
-        if !*path || in_scope(proposition) {
+        if !*path {
             continue;
         }
         let conclusion = match proposition {
             Proposition::Implication {
                 premise,
                 conclusion,
-            } if available
-                .iter()
-                .any(|(_, known, _)| known == premise.as_ref()) =>
-            {
+            } => {
+                if in_scope(proposition)
+                    || !available
+                        .iter()
+                        .any(|(_, known, _)| known == premise.as_ref())
+                {
+                    continue;
+                }
                 (**conclusion).clone()
             }
             // A guarantee may instead equate the result with a comparison.
@@ -511,6 +520,9 @@ pub(super) fn describe(
                 if matches!(justification, Justification::CalleeGuarantee { .. })
                     && result.scalar_type() == ScalarType::Boolean =>
             {
+                if in_scope(proposition) {
+                    continue;
+                }
                 let decided = available.iter().find_map(|(_, known, _)| match known {
                     Proposition::Equal(subject, literal @ ScalarTerm::Boolean(_))
                         if subject == result =>
@@ -526,11 +538,11 @@ pub(super) fn describe(
             }
             _ => continue,
         };
-        let denotation = definitions
+        let mut denotation = definitions
             .as_ref()
             .and_then(|definitions| definitions.denotation(&conclusion).ok())
             .unwrap_or(conclusion);
-        let denotation = rename(&denotation, &renaming);
+        rename_in_place(&mut denotation, &renaming);
         parts.push(project(&denotation, &mut |atom| {
             in_scope(atom).then(|| atom.clone())
         }));

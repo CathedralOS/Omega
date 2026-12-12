@@ -202,25 +202,6 @@ pub(crate) fn check<'a>(
         let mut failed = Vec::new();
         let mut will_weaken: Vec<BlockId> = Vec::new();
         let want_diagnose = decided.is_some();
-        let any_weakenable = want_diagnose
-            && machine
-                .plan
-                .obligations
-                .iter()
-                .any(|&(_, obligation, edge, _)| {
-                    machine
-                        .storage
-                        .arrival(edge, Construct::Obligation(obligation))
-                        .map(|(target, _, _)| predicates.can_weaken(tables, target))
-                        .unwrap_or(true)
-                });
-        let disposition = if !want_diagnose {
-            crate::ArrivalDisposition::CacheOnly
-        } else if any_weakenable {
-            crate::ArrivalDisposition::ReturnAndCache
-        } else {
-            crate::ArrivalDisposition::ReturnOnce
-        };
 
         struct PendingArrival {
             slot: usize,
@@ -234,6 +215,7 @@ pub(crate) fn check<'a>(
 
         let mut sequential_items = Vec::new();
         let mut parallel_items = Vec::new();
+        let mut any_weakenable = false;
         for (slot, &(index, obligation, edge, point)) in machine.plan.obligations.iter().enumerate()
         {
             let (target, _, _) = machine
@@ -269,6 +251,7 @@ pub(crate) fn check<'a>(
                 goal(&mut goal_ctx, obligation, &kind)
             };
             let target_can_weaken = predicates.can_weaken(tables, target);
+            any_weakenable |= target_can_weaken;
             let is_identity = match &formed {
                 Ok(Proposition::DeclarationIdentity(clause)) if !clause.is_float_meaning() => true,
                 Ok(goal) => crate::discharge::contains_non_integer_declaration_identity(goal),
@@ -289,6 +272,13 @@ pub(crate) fn check<'a>(
                 parallel_items.push(item);
             }
         }
+        let disposition = if !want_diagnose {
+            crate::ArrivalDisposition::CacheOnly
+        } else if any_weakenable {
+            crate::ArrivalDisposition::ReturnAndCache
+        } else {
+            crate::ArrivalDisposition::ReturnOnce
+        };
 
         let mut record_outcome = |slot: usize,
                                   index: usize,
