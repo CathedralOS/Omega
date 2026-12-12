@@ -22,11 +22,33 @@ machine require_true(
     }
 }
 
+machine test_formal_columns_check_the_last_observation()
+    satisfies ContractsAndMathTests::run
+    crashes? Trap
+{
+    let shapes: [|cm|::FormalShape; 2] = [
+        |cm|::classify_formal_scalar(false, true, true, 18446744073709551614u64),
+        |cm|::classify_formal_scalar(true, true, false, 0u64)
+    ];
+    mutable columns: [u64; 2];
+    require_true(|cm|::assign_formal_value_columns(@shapes[..], false, @mutable columns[..]));
+    require_true(columns[0u64] == 1u64 && columns[1u64] == 18446744073709551615u64);
+    require_true(!|cm|::assign_formal_value_columns(@shapes[..], true, @mutable columns[..]));
+
+    let invalid: [|cm|::FormalShape; 2] = [
+        |cm|::FormalShape { kind: |cm|::FORMAL_ERASED, erased_width: 0u64 },
+        |cm|::FormalShape { kind: 3u8, erased_width: 0u64 }
+    ];
+    require_true(!|cm|::assign_formal_value_columns(@invalid[0u64..1u64], false, @mutable columns[0u64..1u64]));
+    require_true(!|cm|::assign_formal_value_columns(@invalid[1u64..2u64], false, @mutable columns[0u64..1u64]));
+    require_true(|cm|::assign_formal_value_columns(@shapes[0u64..0u64], true, @mutable columns[0u64..0u64]));
+}
+
 machine test_formal_columns_boundary_lanes_and_record_instances()
     satisfies ContractsAndMathTests::run
     crashes? Trap
 {
-    // Exact mirror of `formal_value_columns_assigns_runtime_then_result_then_erased_in_single_pass`.
+    // Exact mirror of `formal_value_columns_assigns_runtime_then_result_then_erased`.
     let shapes: [|cm|::FormalShape; 6] = [
         |cm|::classify_formal_scalar(true, false, false, 0u64),
         |cm|::classify_formal_scalar(false, true, true, 2u64),
