@@ -1,0 +1,676 @@
+/*
+psi-to-native/driver/inputs_and_suppliers/inputs_and_suppliers.omg:
+1:1 Omega port of native driver input validation, independent supplier DAG
+verification, scalar completion gating, and saved shared-library root resolution
+policies from:
+- `source-rust/subsystems/compiler/psi-to-native/driver/inputs/inputs.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/inputs/components.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/inputs/published_application.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/inputs/scalars.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const MAX_ASSUMPTIONS: u64 = 16u64;
+public const MAX_SUPPLIERS: u64 = 16u64;
+public const MAX_VISIT_STACK: u64 = 64u64;
+
+public const ASSUMPTION_KIND_BOOTSTRAP: u64 = 0u64;
+public const ASSUMPTION_KIND_INTERRUPT_DELIVERY: u64 = 1u64;
+
+public const ASSUMPTION_OK: u64 = 0u64;
+public const ASSUMPTION_ERR_BAD_DESCRIPTION: u64 = 1u64;
+public const ASSUMPTION_ERR_TARGET_MISMATCH: u64 = 2u64;
+public const ASSUMPTION_ERR_UNKNOWN_ENTRY: u64 = 3u64;
+public const ASSUMPTION_ERR_UNKNOWN_INSTALLATION: u64 = 4u64;
+public const ASSUMPTION_ERR_DUPLICATE: u64 = 5u64;
+
+public const SUPPLIER_VERIFY_OK: u64 = 0u64;
+public const SUPPLIER_VERIFY_ERR_CYCLE: u64 = 1u64;
+public const SUPPLIER_VERIFY_ERR_OWNER_MISMATCH: u64 = 2u64;
+public const SUPPLIER_VERIFY_ERR_MISSING_NODE: u64 = 3u64;
+
+public const DESCRIPTION_MODE_NONE: u64 = 0u64;
+public const DESCRIPTION_MODE_OPTIONAL_CANDIDATE: u64 = 1u64;
+public const DESCRIPTION_MODE_REQUIRED_EXPORT: u64 = 2u64;
+
+public const EXPORT_MATCH_UNIQUE_DATA: u64 = 0u64;
+public const EXPORT_MATCH_UNIQUE_MACHINE: u64 = 1u64;
+public const EXPORT_MATCH_AMBIGUOUS_BOTH: u64 = 2u64;
+public const EXPORT_MATCH_UNRESOLVED: u64 = 3u64;
+
+public data InstallationAssumptionRow [copy] {
+    description_valid: bool;
+    psi_id: u64;
+    profile_id: u64;
+    entry_machine_id: u64;
+    installation_operation_id: u64;
+    assumption_kind: u64;
+}
+
+public data AssumptionKey [copy] {
+    entry_machine_id: u64;
+    installation_operation_id: u64;
+}
+
+public data SupplierNodeSpec [copy] {
+    package_id: u64;
+    published_owner_id: u64;
+    dependency_count: u64;
+    dependency_ids: [u64; 4];
+}
+
+public data SupplierVisitFrame [copy] {
+    is_finish: bool;
+    package_id: u64;
+}
+
+public data SupplierVerificationResult [copy] {
+    status: u64;
+    verified_count: u64;
+    verified_packages: [u64; 16];
+}
+
+public data AnchorMachineCandidate [copy] {
+    machine_id: u64;
+    is_explicit_data_anchor: bool;
+    is_zero_param_unit: bool;
+}
+
+public machine validate_installation_assumptions(
+    artifact_psi_id: u64,
+    target_profile_id: u64,
+    root_entry_id: u64,
+    callback_entries: @[u64],
+    installed_operations: @[u64],
+    assumptions: @[InstallationAssumptionRow]
+) -> u64
+    reaches none
+{
+    match assumptions.length == 0u64 {
+        true -> ASSUMPTION_OK,
+        false -> {
+            mutable bootstrap_keys: [AssumptionKey; 16];
+            mutable bootstrap_count: u64 = 0u64;
+            mutable delivery_keys: [AssumptionKey; 16];
+            mutable delivery_count: u64 = 0u64;
+            walk_assumptions(
+                artifact_psi_id,
+                target_profile_id,
+                root_entry_id,
+                callback_entries,
+                installed_operations,
+                assumptions,
+                0u64,
+                @mutable bootstrap_keys,
+                @mutable bootstrap_count,
+                @mutable delivery_keys,
+                @mutable delivery_count
+            )
+        }
+    }
+
+    machine contains_u64(
+        values: @[u64],
+        target_value: u64,
+        value_index: u64
+    ) -> bool
+        reaches none
+        requires value_index <= values.length
+        terminates by values.length - value_index
+    {
+        match value_index < values.length {
+            false -> false,
+            true ->
+                match values[value_index] == target_value {
+                    true -> true,
+                    false -> contains_u64(values, target_value, value_index + 1u64)
+                }
+        }
+    }
+
+    machine contains_key(
+        keys: @[AssumptionKey],
+        candidate: AssumptionKey,
+        key_index: u64
+    ) -> bool
+        reaches none
+        requires key_index <= keys.length
+        terminates by keys.length - key_index
+    {
+        match key_index < keys.length {
+            false -> false,
+            true -> {
+                let row: AssumptionKey = keys[key_index];
+                match row.entry_machine_id == candidate.entry_machine_id && row.installation_operation_id == candidate.installation_operation_id {
+                    true -> true,
+                    false -> contains_key(keys, candidate, key_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine record_unique_key(
+        keys: @mutable [AssumptionKey; 16],
+        count_ref: @mutable u64,
+        candidate: AssumptionKey
+    ) -> bool
+        reaches none
+    {
+        let bounded: u64 = match $count_ref <= MAX_ASSUMPTIONS {
+            true -> $count_ref,
+            false -> MAX_ASSUMPTIONS
+        };
+        match contains_key(keys[0u64..bounded], candidate, 0u64) {
+            true -> false,
+            false -> {
+                match bounded < MAX_ASSUMPTIONS {
+                    true -> {
+                        keys[bounded] = candidate;
+                        $count_ref = bounded + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                true
+            }
+        }
+    }
+
+    machine walk_assumptions(
+        psi_id: u64,
+        profile_id: u64,
+        root_entry: u64,
+        callbacks: @[u64],
+        installations: @[u64],
+        rows: @[InstallationAssumptionRow],
+        row_index: u64,
+        bootstrap_keys: @mutable [AssumptionKey; 16],
+        bootstrap_count: @mutable u64,
+        delivery_keys: @mutable [AssumptionKey; 16],
+        delivery_count: @mutable u64
+    ) -> u64
+        reaches none
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        match row_index < rows.length {
+            false -> ASSUMPTION_OK,
+            true -> {
+                let row: InstallationAssumptionRow = rows[row_index];
+                match !row.description_valid {
+                    true -> ASSUMPTION_ERR_BAD_DESCRIPTION,
+                    false ->
+                        match row.psi_id != psi_id || row.profile_id != profile_id {
+                            true -> ASSUMPTION_ERR_TARGET_MISMATCH,
+                            false -> {
+                                let known_entry: bool = row.entry_machine_id == root_entry || contains_u64(callbacks, row.entry_machine_id, 0u64);
+                                match !known_entry {
+                                    true -> ASSUMPTION_ERR_UNKNOWN_ENTRY,
+                                    false ->
+                                        match !contains_u64(installations, row.installation_operation_id, 0u64) {
+                                            true -> ASSUMPTION_ERR_UNKNOWN_INSTALLATION,
+                                            false -> {
+                                                let key: AssumptionKey = AssumptionKey {
+                                                    entry_machine_id: row.entry_machine_id,
+                                                    installation_operation_id: row.installation_operation_id
+                                                };
+                                                let inserted: bool = match row.assumption_kind == ASSUMPTION_KIND_BOOTSTRAP {
+                                                    true -> record_unique_key(bootstrap_keys, bootstrap_count, key),
+                                                    false -> record_unique_key(delivery_keys, delivery_count, key)
+                                                };
+                                                match !inserted {
+                                                    true -> ASSUMPTION_ERR_DUPLICATE,
+                                                    false ->
+                                                        walk_assumptions(
+                                                            psi_id,
+                                                            profile_id,
+                                                            root_entry,
+                                                            callbacks,
+                                                            installations,
+                                                            rows,
+                                                            row_index + 1u64,
+                                                            bootstrap_keys,
+                                                            bootstrap_count,
+                                                            delivery_keys,
+                                                            delivery_count
+                                                        )
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_supplier_dag_closure(
+    roots: @[u64],
+    catalog: @[SupplierNodeSpec],
+    output: @mutable SupplierVerificationResult
+)
+    reaches none
+{
+    mutable stack: [SupplierVisitFrame; 64];
+    mutable stack_count: u64 = 0u64;
+    mutable open_set: [u64; 16];
+    mutable open_count: u64 = 0u64;
+
+    output.status = SUPPLIER_VERIFY_OK;
+    output.verified_count = 0u64;
+    push_root_frames(roots, 0u64, @mutable stack, @mutable stack_count);
+    step_dfs(catalog, @mutable stack, @mutable stack_count, @mutable open_set, @mutable open_count, output, 128u64);
+
+    machine contains_id(
+        values: @[u64],
+        target_id: u64,
+        value_index: u64
+    ) -> bool
+        reaches none
+        requires value_index <= values.length
+        terminates by values.length - value_index
+    {
+        match value_index < values.length {
+            false -> false,
+            true ->
+                match values[value_index] == target_id {
+                    true -> true,
+                    false -> contains_id(values, target_id, value_index + 1u64)
+                }
+        }
+    }
+
+    machine find_node_index(
+        nodes: @[SupplierNodeSpec],
+        target_id: u64,
+        node_index: u64,
+        found_ref: @mutable bool,
+        index_ref: @mutable u64
+    )
+        reaches none
+        requires node_index <= nodes.length
+        terminates by nodes.length - node_index
+    {
+        match node_index < nodes.length {
+            false -> {
+                $found_ref = false;
+                $index_ref = 0u64;
+            },
+            true ->
+                match nodes[node_index].package_id == target_id {
+                    true -> {
+                        $found_ref = true;
+                        $index_ref = node_index;
+                    },
+                    false -> find_node_index(nodes, target_id, node_index + 1u64, found_ref, index_ref)
+                }
+        }
+    }
+
+    machine push_frame(
+        frame: SupplierVisitFrame,
+        stack_buf: @mutable [SupplierVisitFrame; 64],
+        count_ref: @mutable u64
+    )
+        reaches none
+    {
+        let current: u64 = $count_ref;
+        match current < MAX_VISIT_STACK {
+            true -> {
+                stack_buf[current] = frame;
+                $count_ref = current + 1u64;
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine push_root_frames(
+        root_ids: @[u64],
+        root_index: u64,
+        stack_buf: @mutable [SupplierVisitFrame; 64],
+        count_ref: @mutable u64
+    )
+        reaches none
+        requires root_index <= root_ids.length
+        terminates by root_ids.length - root_index
+    {
+        match root_index < root_ids.length {
+            false -> {
+            },
+            true -> {
+                push_frame(SupplierVisitFrame { is_finish: false, package_id: root_ids[root_index] }, stack_buf, count_ref);
+                push_root_frames(root_ids, root_index + 1u64, stack_buf, count_ref)
+            }
+        }
+    }
+
+    machine push_dependency_frames(
+        dep_ids: @[u64; 4],
+        dep_count: u64,
+        dep_index: u64,
+        stack_buf: @mutable [SupplierVisitFrame; 64],
+        count_ref: @mutable u64
+    )
+        reaches none
+        requires dep_count <= 4u64
+        requires dep_index <= dep_count
+        terminates by dep_count - dep_index
+    {
+        match dep_index < dep_count {
+            false -> {
+            },
+            true -> {
+                push_frame(SupplierVisitFrame { is_finish: false, package_id: dep_ids[dep_index] }, stack_buf, count_ref);
+                push_dependency_frames(dep_ids, dep_count, dep_index + 1u64, stack_buf, count_ref)
+            }
+        }
+    }
+
+    machine remove_from_open(
+        open_buf: @mutable [u64; 16],
+        open_count_ref: @mutable u64,
+        target_id: u64
+    )
+        reaches none
+    {
+        let bounded: u64 = match $open_count_ref <= MAX_SUPPLIERS {
+            true -> $open_count_ref,
+            false -> MAX_SUPPLIERS
+        };
+        remove_at(open_buf, bounded, target_id, 0u64, open_count_ref);
+
+        machine shift_down(
+            buf: @mutable [u64; 16],
+            limit: u64,
+            cursor: u64
+        )
+            reaches none
+            requires limit <= MAX_SUPPLIERS
+            requires cursor <= limit
+            terminates by limit - cursor
+        {
+            match cursor + 1u64 < limit {
+                false -> {
+                },
+                true -> {
+                    buf[cursor] = buf[cursor + 1u64];
+                    shift_down(buf, limit, cursor + 1u64)
+                }
+            }
+        }
+
+        machine remove_at(
+            buf: @mutable [u64; 16],
+            limit: u64,
+            id: u64,
+            cursor: u64,
+            count_ref: @mutable u64
+        )
+            reaches none
+            requires limit <= MAX_SUPPLIERS
+            requires cursor <= limit
+            terminates by limit - cursor
+        {
+            match cursor < limit {
+                false -> {
+                },
+                true ->
+                    match buf[cursor] == id {
+                        true -> {
+                            shift_down(buf, limit, cursor);
+                            $count_ref = limit - 1u64;
+                        },
+                        false -> remove_at(buf, limit, id, cursor + 1u64, count_ref)
+                    }
+            }
+        }
+    }
+
+    machine step_dfs(
+        nodes: @[SupplierNodeSpec],
+        stack_buf: @mutable [SupplierVisitFrame; 64],
+        stack_count_ref: @mutable u64,
+        open_buf: @mutable [u64; 16],
+        open_count_ref: @mutable u64,
+        result: @mutable SupplierVerificationResult,
+        remaining_steps: u64
+    )
+        reaches none
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || $stack_count_ref == 0u64 {
+            true -> {
+            },
+            false -> {
+                let top_index: u64 = match $stack_count_ref <= MAX_VISIT_STACK {
+                    true -> $stack_count_ref - 1u64,
+                    false -> MAX_VISIT_STACK - 1u64
+                };
+                $stack_count_ref = top_index;
+                let frame: SupplierVisitFrame = stack_buf[top_index];
+                let verified_bounded: u64 = match result.verified_count <= MAX_SUPPLIERS {
+                    true -> result.verified_count,
+                    false -> MAX_SUPPLIERS
+                };
+                match frame.is_finish {
+                    true -> {
+                        let already_verified: bool = contains_id(result.verified_packages[0u64..verified_bounded], frame.package_id, 0u64);
+                        match !already_verified && verified_bounded < MAX_SUPPLIERS {
+                            true -> {
+                                result.verified_packages[verified_bounded] = frame.package_id;
+                                result.verified_count = verified_bounded + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                        remove_from_open(open_buf, open_count_ref, frame.package_id);
+                        step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64)
+                    },
+                    false ->
+                        match contains_id(result.verified_packages[0u64..verified_bounded], frame.package_id, 0u64) {
+                            true -> step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64),
+                            false -> {
+                                let open_bounded: u64 = match $open_count_ref <= MAX_SUPPLIERS {
+                                    true -> $open_count_ref,
+                                    false -> MAX_SUPPLIERS
+                                };
+                                match contains_id(open_buf[0u64..open_bounded], frame.package_id, 0u64) {
+                                    true -> {
+                                        result.status = SUPPLIER_VERIFY_ERR_CYCLE;
+                                    },
+                                    false -> {
+                                        mutable found: bool = false;
+                                        mutable node_index: u64 = 0u64;
+                                        find_node_index(nodes, frame.package_id, 0u64, @mutable found, @mutable node_index);
+                                        match !found {
+                                            true -> {
+                                                result.status = SUPPLIER_VERIFY_ERR_MISSING_NODE;
+                                            },
+                                            false -> {
+                                                let node: SupplierNodeSpec = match node_index < nodes.length {
+                                                    true -> nodes[node_index],
+                                                    false ->
+                                                        SupplierNodeSpec {
+                                                            package_id: 0u64,
+                                                            published_owner_id: 1u64,
+                                                            dependency_count: 0u64,
+                                                            dependency_ids: [0u64, 0u64, 0u64, 0u64]
+                                                        }
+                                                };
+                                                match node.published_owner_id != frame.package_id {
+                                                    true -> {
+                                                        result.status = SUPPLIER_VERIFY_ERR_OWNER_MISMATCH;
+                                                    },
+                                                    false -> {
+                                                        match open_bounded < MAX_SUPPLIERS {
+                                                            true -> {
+                                                                open_buf[open_bounded] = frame.package_id;
+                                                                $open_count_ref = open_bounded + 1u64;
+                                                            },
+                                                            false -> {
+                                                            }
+                                                        };
+                                                        push_frame(
+                                                            SupplierVisitFrame { is_finish: true, package_id: frame.package_id },
+                                                            stack_buf,
+                                                            stack_count_ref
+                                                        );
+                                                        let bounded_deps: u64 = match node.dependency_count <= 4u64 {
+                                                            true -> node.dependency_count,
+                                                            false -> 4u64
+                                                        };
+                                                        push_dependency_frames(@node.dependency_ids, bounded_deps, 0u64, stack_buf, stack_count_ref);
+                                                        step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine should_complete_scalars(
+    demand_count: u64,
+    condition_count: u64
+) -> bool
+    reaches none
+{
+    demand_count > 0u64 || condition_count > 0u64
+}
+
+public machine decide_portable_description_mode(
+    provider_export_count: u64,
+    has_package_candidate: bool
+) -> u64
+    reaches none
+{
+    match provider_export_count > 0u64 {
+        true -> DESCRIPTION_MODE_REQUIRED_EXPORT,
+        false ->
+            match has_package_candidate {
+                true -> DESCRIPTION_MODE_OPTIONAL_CANDIDATE,
+                false -> DESCRIPTION_MODE_NONE
+            }
+    }
+}
+
+public machine classify_shared_library_export_match(
+    matching_data_count: u64,
+    matching_machine_count: u64
+) -> u64
+    reaches none
+{
+    match matching_data_count == 1u64 && matching_machine_count == 0u64 {
+        true -> EXPORT_MATCH_UNIQUE_DATA,
+        false ->
+            match matching_data_count == 0u64 && matching_machine_count == 1u64 {
+                true -> EXPORT_MATCH_UNIQUE_MACHINE,
+                false ->
+                    match matching_data_count > 0u64 && matching_machine_count > 0u64 {
+                        true -> EXPORT_MATCH_AMBIGUOUS_BOTH,
+                        false -> EXPORT_MATCH_UNRESOLVED
+                    }
+            }
+    }
+}
+
+public machine select_data_only_anchor_machine(
+    machines: @[AnchorMachineCandidate],
+    has_anchor_ref: @mutable bool,
+    anchor_id_ref: @mutable u64
+)
+    reaches none
+{
+    match machines.length == 0u64 {
+        true -> {
+            $has_anchor_ref = false;
+            $anchor_id_ref = 0u64;
+        },
+        false -> {
+            $has_anchor_ref = true;
+            mutable found_explicit: bool = false;
+            mutable explicit_id: u64 = 0u64;
+            find_explicit_anchor(machines, 0u64, @mutable found_explicit, @mutable explicit_id);
+            match found_explicit {
+                true -> {
+                    $anchor_id_ref = explicit_id;
+                },
+                false -> {
+                    mutable found_unit: bool = false;
+                    mutable unit_id: u64 = 0u64;
+                    find_zero_param_unit(machines, 0u64, @mutable found_unit, @mutable unit_id);
+                    match found_unit {
+                        true -> {
+                            $anchor_id_ref = unit_id;
+                        },
+                        false -> {
+                            $anchor_id_ref = machines[0u64].machine_id;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_explicit_anchor(
+        rows: @[AnchorMachineCandidate],
+        row_index: u64,
+        found_flag: @mutable bool,
+        out_id: @mutable u64
+    )
+        reaches none
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        match row_index < rows.length {
+            false -> {
+                $found_flag = false;
+                $out_id = 0u64;
+            },
+            true ->
+                match rows[row_index].is_explicit_data_anchor {
+                    true -> {
+                        $found_flag = true;
+                        $out_id = rows[row_index].machine_id;
+                    },
+                    false -> find_explicit_anchor(rows, row_index + 1u64, found_flag, out_id)
+                }
+        }
+    }
+
+    machine find_zero_param_unit(
+        rows: @[AnchorMachineCandidate],
+        row_index: u64,
+        found_flag: @mutable bool,
+        out_id: @mutable u64
+    )
+        reaches none
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        match row_index < rows.length {
+            false -> {
+                $found_flag = false;
+                $out_id = 0u64;
+            },
+            true ->
+                match rows[row_index].is_zero_param_unit {
+                    true -> {
+                        $found_flag = true;
+                        $out_id = rows[row_index].machine_id;
+                    },
+                    false -> find_zero_param_unit(rows, row_index + 1u64, found_flag, out_id)
+                }
+        }
+    }
+}

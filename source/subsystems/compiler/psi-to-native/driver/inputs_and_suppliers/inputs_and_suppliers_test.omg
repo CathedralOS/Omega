@@ -1,0 +1,173 @@
+use inputs_and_suppliers.omg as inputs_mod;
+
+public trait NativeDriverInputsAndSuppliersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_installation_assumptions_and_supplier_dag()
+    satisfies NativeDriverInputsAndSuppliersTests::run
+    crashes? Trap
+{
+    let callbacks: [u64; 1] = [20u64];
+    let installations: [u64; 2] = [100u64, 101u64];
+    let valid_rows: [|inputs_mod|::InstallationAssumptionRow; 2] = [
+        |inputs_mod|::InstallationAssumptionRow {
+            description_valid: true,
+            psi_id: 7u64,
+            profile_id: 3u64,
+            entry_machine_id: 10u64,
+            installation_operation_id: 100u64,
+            assumption_kind: |inputs_mod|::ASSUMPTION_KIND_BOOTSTRAP
+        },
+        |inputs_mod|::InstallationAssumptionRow {
+            description_valid: true,
+            psi_id: 7u64,
+            profile_id: 3u64,
+            entry_machine_id: 10u64,
+            installation_operation_id: 100u64,
+            assumption_kind: |inputs_mod|::ASSUMPTION_KIND_INTERRUPT_DELIVERY
+        }
+    ];
+    require_true(|inputs_mod|::validate_installation_assumptions(7u64, 3u64, 10u64, callbacks[0u64..1u64], installations[0u64..2u64], valid_rows[0u64..2u64]) == |inputs_mod|::ASSUMPTION_OK);
+
+    let duplicate_rows: [|inputs_mod|::InstallationAssumptionRow; 2] = [
+        |inputs_mod|::InstallationAssumptionRow {
+            description_valid: true,
+            psi_id: 7u64,
+            profile_id: 3u64,
+            entry_machine_id: 20u64,
+            installation_operation_id: 101u64,
+            assumption_kind: |inputs_mod|::ASSUMPTION_KIND_BOOTSTRAP
+        },
+        |inputs_mod|::InstallationAssumptionRow {
+            description_valid: true,
+            psi_id: 7u64,
+            profile_id: 3u64,
+            entry_machine_id: 20u64,
+            installation_operation_id: 101u64,
+            assumption_kind: |inputs_mod|::ASSUMPTION_KIND_BOOTSTRAP
+        }
+    ];
+    require_true(|inputs_mod|::validate_installation_assumptions(
+        7u64,
+        3u64,
+        10u64,
+        callbacks[0u64..1u64],
+        installations[0u64..2u64],
+        duplicate_rows[0u64..2u64]
+    ) == |inputs_mod|::ASSUMPTION_ERR_DUPLICATE);
+
+    // Diamond DAG: 1 -> {2, 3}, 2 -> {4}, 3 -> {4}
+    let diamond_nodes: [|inputs_mod|::SupplierNodeSpec; 4] = [
+        |inputs_mod|::SupplierNodeSpec {
+            package_id: 1u64,
+            published_owner_id: 1u64,
+            dependency_count: 2u64,
+            dependency_ids: [2u64, 3u64, 0u64, 0u64]
+        },
+        |inputs_mod|::SupplierNodeSpec {
+            package_id: 2u64,
+            published_owner_id: 2u64,
+            dependency_count: 1u64,
+            dependency_ids: [4u64, 0u64, 0u64, 0u64]
+        },
+        |inputs_mod|::SupplierNodeSpec {
+            package_id: 3u64,
+            published_owner_id: 3u64,
+            dependency_count: 1u64,
+            dependency_ids: [4u64, 0u64, 0u64, 0u64]
+        },
+        |inputs_mod|::SupplierNodeSpec {
+            package_id: 4u64,
+            published_owner_id: 4u64,
+            dependency_count: 0u64,
+            dependency_ids: [0u64, 0u64, 0u64, 0u64]
+        }
+    ];
+    let roots: [u64; 1] = [1u64];
+    mutable dag_result: |inputs_mod|::SupplierVerificationResult;
+    |inputs_mod|::verify_supplier_dag_closure(roots[0u64..1u64], diamond_nodes[0u64..4u64], @mutable dag_result);
+    require_true(dag_result.status == |inputs_mod|::SUPPLIER_VERIFY_OK && dag_result.verified_count == 4u64);
+    // Dependency 4 must finish before dependents, and root 1 finishes last
+    require_true(dag_result.verified_packages[0u64] == 4u64 && dag_result.verified_packages[3u64] == 1u64);
+
+    // Cyclic supplier graph: 1 -> 2 -> 1
+    let cyclic_nodes: [|inputs_mod|::SupplierNodeSpec; 2] = [
+        |inputs_mod|::SupplierNodeSpec {
+            package_id: 1u64,
+            published_owner_id: 1u64,
+            dependency_count: 1u64,
+            dependency_ids: [2u64, 0u64, 0u64, 0u64]
+        },
+        |inputs_mod|::SupplierNodeSpec {
+            package_id: 2u64,
+            published_owner_id: 2u64,
+            dependency_count: 1u64,
+            dependency_ids: [1u64, 0u64, 0u64, 0u64]
+        }
+    ];
+    |inputs_mod|::verify_supplier_dag_closure(roots[0u64..1u64], cyclic_nodes[0u64..2u64], @mutable dag_result);
+    require_true(dag_result.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CYCLE);
+}
+
+public machine test_scalars_description_mode_and_shared_library_anchors()
+    satisfies NativeDriverInputsAndSuppliersTests::run
+    crashes? Trap
+{
+    require_true(!|inputs_mod|::should_complete_scalars(0u64, 0u64));
+    require_true(|inputs_mod|::should_complete_scalars(1u64, 0u64));
+    require_true(|inputs_mod|::should_complete_scalars(0u64, 1u64));
+
+    require_true(|inputs_mod|::decide_portable_description_mode(1u64, false) == |inputs_mod|::DESCRIPTION_MODE_REQUIRED_EXPORT);
+    require_true(|inputs_mod|::decide_portable_description_mode(0u64, true) == |inputs_mod|::DESCRIPTION_MODE_OPTIONAL_CANDIDATE);
+    require_true(|inputs_mod|::decide_portable_description_mode(0u64, false) == |inputs_mod|::DESCRIPTION_MODE_NONE);
+
+    require_true(|inputs_mod|::classify_shared_library_export_match(1u64, 0u64) == |inputs_mod|::EXPORT_MATCH_UNIQUE_DATA);
+    require_true(|inputs_mod|::classify_shared_library_export_match(0u64, 1u64) == |inputs_mod|::EXPORT_MATCH_UNIQUE_MACHINE);
+    require_true(|inputs_mod|::classify_shared_library_export_match(1u64, 1u64) == |inputs_mod|::EXPORT_MATCH_AMBIGUOUS_BOTH);
+    require_true(|inputs_mod|::classify_shared_library_export_match(0u64, 0u64) == |inputs_mod|::EXPORT_MATCH_UNRESOLVED);
+
+    let candidates: [|inputs_mod|::AnchorMachineCandidate; 3] = [
+        |inputs_mod|::AnchorMachineCandidate {
+            machine_id: 10u64,
+            is_explicit_data_anchor: false,
+            is_zero_param_unit: false
+        },
+        |inputs_mod|::AnchorMachineCandidate {
+            machine_id: 20u64,
+            is_explicit_data_anchor: false,
+            is_zero_param_unit: true
+        },
+        |inputs_mod|::AnchorMachineCandidate {
+            machine_id: 30u64,
+            is_explicit_data_anchor: true,
+            is_zero_param_unit: true
+        }
+    ];
+    mutable has_anchor: bool = false;
+    mutable anchor_id: u64 = 0u64;
+    |inputs_mod|::select_data_only_anchor_machine(candidates[0u64..3u64], @mutable has_anchor, @mutable anchor_id);
+    require_true(has_anchor && anchor_id == 30u64);
+
+    |inputs_mod|::select_data_only_anchor_machine(candidates[0u64..2u64], @mutable has_anchor, @mutable anchor_id);
+    require_true(has_anchor && anchor_id == 20u64);
+
+    |inputs_mod|::select_data_only_anchor_machine(candidates[0u64..1u64], @mutable has_anchor, @mutable anchor_id);
+    require_true(has_anchor && anchor_id == 10u64);
+}

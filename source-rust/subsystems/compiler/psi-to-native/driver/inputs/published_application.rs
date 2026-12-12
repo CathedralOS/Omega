@@ -260,10 +260,6 @@ pub fn review_source_providers(
     })?;
     let artifact = selected.published_authorization().shared_artifact();
     let interfaces = &artifact.semantic_module().interfaces;
-    let has_candidates = interfaces
-        .provider_candidates
-        .iter()
-        .any(|candidate| candidate.source_candidate_package_identity == Some(package));
     // An explicit export promises a loadable record even when no consumer
     // selected this package. Only the older candidate-only publication is optional.
     let description = if !interfaces.provider_exports.is_empty() {
@@ -276,7 +272,11 @@ pub fn review_source_providers(
                 },
             )?,
         )
-    } else if has_candidates {
+    } else if interfaces
+        .provider_candidates
+        .iter()
+        .any(|candidate| candidate.source_candidate_package_identity == Some(package))
+    {
         native_artifact::describe_portable_component(artifact, selected.plans()).ok()
     } else {
         None
@@ -376,6 +376,12 @@ fn prepare_admitted_saved_program(
     .map_err(Into::into)
 }
 
+fn strip_module_qualifier_prefix(path: &str) -> &str {
+    path.strip_prefix('|')
+        .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+        .unwrap_or(path)
+}
+
 fn resolve_saved_shared_library_roots(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     profile: target::TargetProfile,
@@ -394,37 +400,43 @@ fn resolve_saved_shared_library_roots(
     let provenance = publication.machine_provenance();
     let target_name = profile.target_name();
     let mut roots = Vec::with_capacity(shared.exports.len());
+    let mut matching_data = Vec::new();
+    let mut exact = Vec::new();
+    let mut by_leaf = Vec::new();
     for export in &shared.exports {
         let path = export.declaration_path.as_str();
-        let lookup_path = path
-            .strip_prefix('|')
-            .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
-            .unwrap_or(path);
+        let lookup_path = strip_module_qualifier_prefix(path);
         let leaf = lookup_path.rsplit("::").next().unwrap_or(lookup_path);
-        let matching_data: Vec<_> = publication
-            .exported_data()
-            .iter()
-            .filter(|row| {
-                row.target == target_name
-                    && (row.declaration_path == path
-                        || (!path.contains("::")
-                            && row.declaration_path.rsplit("::").next() == Some(leaf)))
-            })
-            .collect();
-        let mut exact = Vec::new();
-        let mut by_leaf = Vec::new();
+        let path_has_separator = path.contains("::");
+        let allow_leaf = !lookup_path.contains("::");
+        matching_data.clear();
+        for row in publication.exported_data() {
+            if row.target == target_name
+                && (row.declaration_path == path
+                    || (!path_has_separator
+                        && row.declaration_path.rsplit("::").next() == Some(leaf)))
+            {
+                matching_data.push(row);
+            }
+        }
+        exact.clear();
+        by_leaf.clear();
         for machine in &module.machines {
             let Some(name) = provenance.exact_name(machine.id) else {
                 continue;
             };
             if name == path || name == lookup_path {
                 exact.push(machine.id);
-            } else if !lookup_path.contains("::") && name.rsplit("::").next() == Some(leaf) {
+            } else if allow_leaf && exact.is_empty() && name.rsplit("::").next() == Some(leaf) {
                 by_leaf.push(machine.id);
             }
         }
-        let matching_machines = if !exact.is_empty() { exact } else { by_leaf };
-        match (matching_data.as_slice(), matching_machines.as_slice()) {
+        let matching_machines = if !exact.is_empty() {
+            exact.as_slice()
+        } else {
+            by_leaf.as_slice()
+        };
+        match (matching_data.as_slice(), matching_machines) {
             ([data], []) => {
                 for reloc in &data.relocations {
                     if !roots.contains(&reloc.target_machine) {
@@ -530,4 +542,23 @@ fn prepare_issued_program<Publisher>(
         isolated_execution_grant,
         installation_assumptions,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_module_qualifier_prefix;
+
+    #[test]
+    fn strip_module_qualifier_prefix_handles_qualified_and_plain_paths() {
+        assert_eq!(strip_module_qualifier_prefix("|math|::add"), "add");
+        assert_eq!(
+            strip_module_qualifier_prefix("|pkg|::nested::fn"),
+            "nested::fn"
+        );
+        assert_eq!(
+            strip_module_qualifier_prefix("plain::entry"),
+            "plain::entry"
+        );
+        assert_eq!(strip_module_qualifier_prefix("|unclosed"), "|unclosed");
+    }
 }

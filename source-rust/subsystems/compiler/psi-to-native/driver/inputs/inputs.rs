@@ -102,13 +102,23 @@ fn validate_installation_environment_inputs(
     proposal: &TerminalNativeRealizationProposal,
     assumptions: &[InstallationEnvironmentAssumption],
 ) -> Result<(), Vec<Diagnostic>> {
+    if assumptions.is_empty() {
+        return Ok(());
+    }
     let fail = |reason: &str| {
         vec![
             Diagnostic::error(format!("installation environment assumption: {reason}"))
                 .with_refusal_kind(diagnostics::NativeRefusalKind::InstallationAssumptionInvalid),
         ]
     };
-    let module = artifact.semantic_module();
+    let artifact_identity = artifact.view().identity();
+    let target_profile = proposal.target_profile();
+    let entry = proposal.scope_source().root().semantic_entry();
+    let callbacks = &proposal.occurrences().callbacks;
+    let interrupt_registrations = &artifact
+        .semantic_module()
+        .interfaces
+        .installed_interrupt_registrations;
     let mut bootstrap: Vec<(
         semantic_vocabulary::MachineId,
         semantic_vocabulary::OperationId,
@@ -119,16 +129,11 @@ fn validate_installation_environment_inputs(
     )> = Vec::new();
     for assumption in assumptions {
         assumption.validate_description().map_err(fail)?;
-        if assumption.psi() != artifact.view().identity()
-            || assumption.profile() != proposal.target_profile()
-        {
+        if assumption.psi() != artifact_identity || assumption.profile() != target_profile {
             return Err(fail("program or target differs from the reviewed interval"));
         }
-        let entry = proposal.scope_source().root().semantic_entry();
         if assumption.entry() != entry
-            && !proposal
-                .occurrences()
-                .callbacks
+            && !callbacks
                 .iter()
                 .any(|row| row.callback_thunk_artifact().entry() == assumption.entry())
         {
@@ -136,9 +141,7 @@ fn validate_installation_environment_inputs(
                 "entry is neither the selected program entry nor an advertised private entry",
             ));
         }
-        if !module
-            .interfaces
-            .installed_interrupt_registrations
+        if !interrupt_registrations
             .iter()
             .any(|row| row.operation == assumption.installation())
         {
