@@ -59,7 +59,8 @@ pub fn summarize<'operation>(
                             ..
                         } = formation
                         {
-                            let declaration = boundaries.iter().find(|row| row.id == *boundary)?;
+                            let declaration =
+                                terminal_psi::find_boundary_machine(boundaries, *boundary)?;
                             let (_, backing) = crate::access_references::borrowed_view_formation(
                                 types,
                                 declaration,

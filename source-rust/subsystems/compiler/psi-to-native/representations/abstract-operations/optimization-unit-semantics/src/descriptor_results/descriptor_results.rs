@@ -216,16 +216,23 @@ fn catalog_graph<'function, 'boundary>(
 ) -> Option<Vec<DescriptorMachine>> {
     let functions = functions.into_iter().collect::<Vec<_>>();
     let boundaries = boundaries.into_iter().collect::<Vec<_>>();
-    if !functions
+    let functions_sorted = functions
         .windows(2)
-        .all(|pair| pair[0].machine < pair[1].machine)
-    {
-        let mut ids: Vec<MachineId> = functions.iter().map(|function| function.machine).collect();
-        ids.sort_unstable();
-        if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        .all(|pair| pair[0].machine < pair[1].machine);
+    let sorted_functions: Vec<(MachineId, usize)> = if functions_sorted {
+        Vec::new()
+    } else {
+        let mut entries: Vec<(MachineId, usize)> = functions
+            .iter()
+            .enumerate()
+            .map(|(function_index, function)| (function.machine, function_index))
+            .collect();
+        entries.sort_unstable_by_key(|&(machine, _)| machine);
+        if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return None;
         }
-    }
+        entries
+    };
     let track_native_address_effects = functions.iter().any(|function| {
         function
             .block_nodes()
@@ -244,6 +251,7 @@ fn catalog_graph<'function, 'boundary>(
                     &boundaries,
                     callables,
                     &functions,
+                    &sorted_functions,
                     function,
                     &operation,
                     slot_kind,
@@ -262,6 +270,7 @@ fn catalog_graph<'function, 'boundary>(
                     &boundaries,
                     callables,
                     &functions,
+                    &sorted_functions,
                     function,
                     &operation,
                     slot_kind,
@@ -274,12 +283,27 @@ fn catalog_graph<'function, 'boundary>(
     Some(initial)
 }
 
+#[inline]
+pub(super) fn find_boundary_machine_ref<'b>(
+    boundaries: &[&'b BoundaryMachineDeclaration],
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> Option<&'b BoundaryMachineDeclaration> {
+    if let Some(direct_index) = (boundary.get() as usize).checked_sub(1)
+        && let Some(&row) = boundaries.get(direct_index)
+        && row.id == boundary
+    {
+        return Some(row);
+    }
+    boundaries.iter().copied().find(|row| row.id == boundary)
+}
+
 struct UnitFlowAdapter<'a, F, P> {
     types: &'a [StructuralTypeDeclaration],
     type_index: &'a StructuralTypeIndex<'a>,
     boundaries: &'a [&'a BoundaryMachineDeclaration],
     callables: &'a terminal_psi::TerminalCallableCatalog,
     functions: &'a [&'a PsiOptimizationFunction],
+    sorted_functions: &'a [(MachineId, usize)],
     function: &'a PsiOptimizationFunction,
     operation_projection: &'a F,
     slot_kind: kernel::DescriptorSlotKind,
@@ -289,7 +313,28 @@ struct UnitFlowAdapter<'a, F, P> {
     graph: DescriptorMachine,
 }
 
-impl<F, P> UnitFlowAdapter<'_, F, P> {
+impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
+    #[inline]
+    fn find_function(&self, identity: MachineId) -> Option<&'a PsiOptimizationFunction> {
+        if let Some(direct_index) = (identity.get() as usize).checked_sub(1)
+            && let Some(&candidate) = self.functions.get(direct_index)
+            && candidate.machine == identity
+        {
+            return Some(candidate);
+        }
+        if self.sorted_functions.is_empty() {
+            self.functions
+                .binary_search_by_key(&identity, |candidate| candidate.machine)
+                .ok()
+                .map(|position| self.functions[position])
+        } else {
+            self.sorted_functions
+                .binary_search_by_key(&identity, |&(machine, _)| machine)
+                .ok()
+                .map(|position| self.functions[self.sorted_functions[position].1])
+        }
+    }
+
     fn selector(&self, value: ValueId) -> Option<semantic_vocabulary::ScalarTerm> {
         kernel::entry_selector(self.scalar_expressions.expression(value)?, |id| {
             self.scalar_expressions.is_formal(id)
@@ -319,6 +364,7 @@ fn adapt<'a>(
     boundaries: &[&BoundaryMachineDeclaration],
     callables: &terminal_psi::TerminalCallableCatalog,
     functions: &[&PsiOptimizationFunction],
+    sorted_functions: &[(MachineId, usize)],
     function: &PsiOptimizationFunction,
     operation_projection: &impl for<'node> Fn(
         &PsiOptimizationFunction,
@@ -557,6 +603,7 @@ fn adapt<'a>(
         boundaries,
         callables,
         functions,
+        sorted_functions,
         function,
         operation_projection,
         slot_kind,
