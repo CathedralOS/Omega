@@ -1,0 +1,23 @@
+use main.omg as app;
+use {omega}/language/core/process/arguments.omg as options;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "profile_rollback" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+
+machine build_profile_shipping(builder: @mutable BuildPlan) {
+    transition |options|::parse_bool(builder.arguments, "cleanup") {
+        |options|::BoolArgument::Parsed { value } -> {
+            build(builder);
+            match value {
+                true -> {
+                    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+                },
+                false -> {}
+            };
+        },
+        |options|::BoolArgument::Missing -> build(builder),
+        _ -> {}
+    }
+}

@@ -129,6 +129,81 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
 }
 
 #[test]
+fn profile_arguments_select_rules_before_compiler_rollback() {
+    let directory = stage(
+        "profile-rollback",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/build/optimization/rollback/profile.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/build/optimization/rollback/main.omg"),
+            ),
+        ],
+    );
+    let compile = |options: &[&str], arguments: &[&str]| {
+        let result = omega(
+            directory.path(),
+            &[
+                &[
+                    "build",
+                    "--stats",
+                    "--emit-psi",
+                    "out.psi",
+                    "--target",
+                    "linux_x86_64",
+                ][..],
+                options,
+                &["build.omg", "--"],
+                arguments,
+            ]
+            .concat(),
+        );
+        let diagnostics = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{diagnostics}");
+        let path = directory.path().join("out.psi");
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        (
+            diagnostics,
+            String::from_utf8(result.stdout).unwrap(),
+            bytes,
+        )
+    };
+    let profile = ["--profile", "shipping"];
+    let (_, _, default) = compile(&[], &["--cleanup"]);
+    let (_, _, disabled) = compile(&profile, &["--cleanup=false"]);
+    assert!(default == disabled);
+    let (report, stdout, selected) = compile(
+        &profile,
+        &["--cleanup", "--disable-optimization", "ControlFlowCleanup"],
+    );
+    assert!(
+        report.contains("psi_rules=[ControlFlowCleanup]"),
+        "{report}"
+    );
+    assert!(!stdout.contains("optimizer rollback"));
+    assert!(selected != disabled);
+    let (report, stdout, rolled_back) = compile(
+        &[
+            "--profile",
+            "shipping",
+            "--disable-optimization",
+            "ControlFlowCleanup",
+        ],
+        &["--cleanup"],
+    );
+    assert!(report.contains("psi_passes=0 psi_rules=[]"), "{report}");
+    assert!(
+        stdout.contains("applied=[ControlFlowCleanup]; effective=[]"),
+        "{stdout}"
+    );
+    assert!(rolled_back == disabled);
+}
+
+#[test]
 fn captured_option_selects_the_exact_rule_and_reports_without_stats() {
     let directory = stage(
         "captured-option",

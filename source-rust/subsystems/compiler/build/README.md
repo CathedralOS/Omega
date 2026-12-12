@@ -32,7 +32,16 @@ Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowC
 Optimizations::emit_report(@mutable builder.optimizations);
 ```
 
-A project can read its own options from a [captured file](../../../../wiki/spec/build/command_line.md) and use ordinary Build control flow to select exact rules. Include the file and every required source in an explicit `--build-input` inventory. Use `--optional-build-input` when absence has defined meaning. Snapshot bytes and presence are inputs. Program arguments after `omega run` belong to the program. No generic Build argument channel, host CPU probe or environment variable is needed for project choices.
+A project can select rules through [named profiles](../../../../wiki/spec/build/command_line.md#build-profiles) and [Build arguments](../../../../wiki/spec/build/command_line.md#build-arguments). In the [shipping profile fixture](../../../application/tests/fixtures/build/optimization/rollback/profile.omg), the default entry selects nothing. The shipping entry reads `--cleanup` from `builder.arguments` and enables `ControlFlowCleanup` when requested.
+
+```sh
+omega build --profile shipping --target linux_x86_64 build.omg -- --cleanup
+omega build --profile shipping --target linux_x86_64 --disable-optimization ControlFlowCleanup build.omg -- --cleanup
+```
+
+The second command runs the same Build and subtracts the selected rule. After the separator even compiler-looking tokens belong to the project. With `omega run`, use `--build-args` for Build and `--` for the program. Profile and argument boundaries enter Build evaluation identity. Only the resulting effective rules drive optimization.
+
+For file-based choices, include the file and every required source in an explicit `--build-input` inventory. Use `--optional-build-input` when absence has defined meaning. Snapshot bytes and presence are inputs. Neither route needs a host CPU probe or environment variable.
 
 [Rollback](../../../../wiki/spec/build/optimizations.md#release-rollback-and-promotion) subtracts exact names. Check-only requests reject rollback. A Psi export accepts only Psi names. The existing `--no-opt` shorthand expands within the product's scope. A native build can disable both Psi and native rules. Known inactive rules produce a visible no-op receipt. An empty request produces none.
 
