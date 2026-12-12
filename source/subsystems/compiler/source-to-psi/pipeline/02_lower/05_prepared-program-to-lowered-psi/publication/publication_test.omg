@@ -509,8 +509,9 @@ public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
     let children: [u64; 4] = [2u64, 2u64, 2u64, 3u64];
     let ordinals: [|clm|::MachineOrdinalPair; 1] = [|clm|::MachineOrdinalPair { machine_id: 9u64, ordinal: 0u64 }];
     mutable slots: [|clm|::CleanupSlot; 3];
+    mutable target_stamps: [u64; 1];
     mutable targets: [u64; 1] = [99u64];
-    let result: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+    let result: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
         @types[..],
         3u64,
         @children[..],
@@ -519,11 +520,12 @@ public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
         1u64,
         @mutable slots[..],
         1u64,
+        @mutable target_stamps[..],
         @mutable targets[..],
         0u64
     );
     fail_if(!result.ok || result.written != 1u64 || targets[0] != 0u64);
-    let repeated: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+    let repeated: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
         @types[..],
         3u64,
         @children[..],
@@ -532,11 +534,12 @@ public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
         3u64,
         @mutable slots[..],
         1u64,
+        @mutable target_stamps[..],
         @mutable targets[..],
         1u64
     );
     fail_if(!repeated.ok || repeated.written != 1u64);
-    let short_output: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+    let short_output: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
         @types[..],
         3u64,
         @children[..],
@@ -545,11 +548,12 @@ public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
         1u64,
         @mutable slots[..],
         2u64,
+        @mutable target_stamps[..],
         @mutable targets[..],
         1u64
     );
     fail_if(short_output.ok);
-    let short_children: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+    let short_children: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
         @types[..],
         3u64,
         @children[0u64..3u64],
@@ -558,11 +562,12 @@ public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
         1u64,
         @mutable slots[..],
         3u64,
+        @mutable target_stamps[..],
         @mutable targets[..],
         0u64
     );
     fail_if(short_children.ok);
-    let short_slots: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+    let short_slots: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
         @types[..],
         3u64,
         @children[..],
@@ -571,6 +576,7 @@ public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
         1u64,
         @mutable slots[0u64..2u64],
         4u64,
+        @mutable target_stamps[..],
         @mutable targets[..],
         0u64
     );
@@ -600,8 +606,9 @@ public machine test_cleanup_sparse_cycle_and_missing_references()
     mutable children: [u64; 2] = [4u64, 7u64];
     let ordinals: [|clm|::MachineOrdinalPair; 1] = [|clm|::MachineOrdinalPair { machine_id: 9u64, ordinal: 0u64 }];
     mutable slots: [|clm|::CleanupSlot; 2];
+    mutable target_stamps: [u64; 1];
     mutable targets: [u64; 1] = [99u64];
-    let invalid_stamp: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+    let invalid_stamp: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
         @types[..],
         2u64,
         @children[..],
@@ -610,11 +617,12 @@ public machine test_cleanup_sparse_cycle_and_missing_references()
         7u64,
         @mutable slots[..],
         0u64,
+        @mutable target_stamps[..],
         @mutable targets[..],
         0u64
     );
     fail_if(invalid_stamp.ok);
-    let cycle: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+    let cycle: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
         @types[..],
         2u64,
         @children[..],
@@ -623,11 +631,12 @@ public machine test_cleanup_sparse_cycle_and_missing_references()
         7u64,
         @mutable slots[..],
         1u64,
+        @mutable target_stamps[..],
         @mutable targets[..],
         0u64
     );
     fail_if(!cycle.ok || cycle.written != 1u64 || targets[0] != 0u64);
-    let missing_target: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+    let missing_target: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
         @types[..],
         2u64,
         @children[..],
@@ -636,12 +645,13 @@ public machine test_cleanup_sparse_cycle_and_missing_references()
         7u64,
         @mutable slots[..],
         2u64,
+        @mutable target_stamps[..],
         @mutable targets[..],
         0u64
     );
     fail_if(missing_target.ok);
     children[0] = 8u64;
-    let missing_child: |clm|::TypeCleanupOut = |clm|::collect_type_cleanup_machines(
+    let missing_child: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
         @types[..],
         2u64,
         @children[..],
@@ -650,6 +660,7 @@ public machine test_cleanup_sparse_cycle_and_missing_references()
         7u64,
         @mutable slots[..],
         3u64,
+        @mutable target_stamps[..],
         @mutable targets[..],
         0u64
     );
@@ -691,6 +702,11 @@ public machine test_short_claim_storage_discards_incomplete_rows()
     mutable types: [|clm|::StructuralTypeNode; 1];
     mutable rows: [|clm|::ClosureRowHeader; 3];
     mutable reads: [u64; 1];
+    mutable ordinals: [|clm|::MachineOrdinalPair; 3];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 1];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 3];
+    mutable direct_edges: [u64; 2];
+    mutable stamps: [u64; 3];
     let total: u64 = |clm|::compute_static_claim_read_sets(
         @machine_ids[..],
         @machines[..],
@@ -700,6 +716,11 @@ public machine test_short_claim_storage_discards_incomplete_rows()
         @types[..],
         0u64,
         @callees[0u64..0u64],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
         @mutable rows[..],
         @mutable reads[..]
     );
@@ -761,6 +782,11 @@ public machine test_claim_reads_sort_sparse_cycles_and_reuse_incomplete_rows()
     mutable types: [|clm|::StructuralTypeNode; 1];
     mutable rows: [|clm|::ClosureRowHeader; 5];
     mutable reads: [u64; 4];
+    mutable ordinals: [|clm|::MachineOrdinalPair; 5];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 1];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 5];
+    mutable direct_edges: [u64; 5];
+    mutable stamps: [u64; 5];
     let total: u64 = |clm|::compute_static_claim_read_sets(
         @machine_ids[..],
         @machines[..],
@@ -770,6 +796,11 @@ public machine test_claim_reads_sort_sparse_cycles_and_reuse_incomplete_rows()
         @types[..],
         0u64,
         @callees[0u64..0u64],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
         @mutable rows[..],
         @mutable reads[..]
     );
@@ -779,6 +810,214 @@ public machine test_claim_reads_sort_sparse_cycles_and_reuse_incomplete_rows()
     fail_if(!rows[3].complete || rows[3].start != 2u64 || rows[3].count != 2u64);
     fail_if(reads[2] != 7u64 || reads[3] != 9u64);
     fail_if(!rows[4].complete || rows[4].count != 0u64);
+}
+
+machine fill_repeated_calls(
+    callees: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= callees.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {
+        },
+        true -> {
+            callees[remaining - 1u64] = 2u64;
+            fill_repeated_calls(callees, remaining - 1u64)
+        }
+    }
+}
+
+public machine test_repeated_direct_calls_preserve_a_late_distinct_dependency()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let machine_ids: [u64; 3] = [1u64, 2u64, 3u64];
+    let machines: [|clm|::MachineClaimDirectInput; 3] = [
+        |clm|::MachineClaimDirectInput {
+            machine_id: 1u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 129u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 2u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 3u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        }
+    ];
+    mutable callees: [u64; 129];
+    fill_repeated_calls(@mutable callees[..], 128u64);
+    callees[128] = 3u64;
+    mutable types: [|clm|::StructuralTypeNode; 1];
+    mutable rows: [|clm|::ClosureRowHeader; 3];
+    mutable reads: [u64; 2];
+    mutable ordinals: [|clm|::MachineOrdinalPair; 3];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 1];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 3];
+    mutable direct_edges: [u64; 2];
+    mutable stamps: [u64; 3];
+    let total: u64 = |clm|::compute_static_claim_read_sets(
+        @machine_ids[..],
+        @machines[..],
+        3u64,
+        @callees[..],
+        @callees[0u64..0u64],
+        @types[..],
+        0u64,
+        @callees[0u64..0u64],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(!rows[0].complete || rows[0].count != 2u64 || total != 2u64);
+    fail_if(reads[0] != 2u64 || reads[1] != 3u64);
+}
+
+machine initialize_claim_batch(
+    machine_ids: @mutable [u64],
+    machines: @mutable [|clm|::MachineClaimDirectInput],
+    types: @mutable [|clm|::StructuralTypeNode],
+    index: u64
+)
+    requires machine_ids.length == machines.length && machines.length == types.length
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    transition index < machines.length {
+        false -> {
+        },
+        true -> {
+            let identity: u64 = index + 1u64;
+            machine_ids[index] = identity;
+            let calls: u64 = match index == 0u64 {
+                true -> 2u64,
+                false -> 0u64
+            };
+            let places: u64 = match index < 2u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            machines[index] = |clm|::MachineClaimDirectInput {
+                machine_id: identity,
+                has_dynamic_call: false,
+                callee_start: 0u64,
+                callee_count: calls,
+                place_type_start: 0u64,
+                place_type_count: places
+            };
+            types[index] = |clm|::StructuralTypeNode {
+                type_id: identity,
+                has_nominal_cleanup: identity == 33u64,
+                cleanup_machine_id: 33u64,
+                child_start: 0u64,
+                child_count: 0u64
+            };
+            initialize_claim_batch(machine_ids, machines, types, index + 1u64)
+        }
+    }
+}
+
+public machine test_claim_batch_reuses_storage_across_direct_and_cleanup_targets()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    mutable machine_ids: [u64; 33];
+    mutable machines: [|clm|::MachineClaimDirectInput; 33];
+    mutable types: [|clm|::StructuralTypeNode; 33];
+    initialize_claim_batch(@mutable machine_ids[..], @mutable machines[..], @mutable types[..], 0u64);
+    let calls: [u64; 2] = [2u64, 33u64];
+    let places: [u64; 1] = [33u64];
+    mutable ordinals: [|clm|::MachineOrdinalPair; 33];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 33];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 33];
+    mutable direct_edges: [u64; 3];
+    mutable stamps: [u64; 33];
+    mutable rows: [|clm|::ClosureRowHeader; 33];
+    mutable reads: [u64; 3];
+
+    // Machine 1 needs two slots. Machine 2 can reuse the abandoned slot.
+    let short: u64 = |clm|::compute_static_claim_read_sets(
+        @machine_ids[..],
+        @machines[..],
+        33u64,
+        @calls[..],
+        @places[..],
+        @types[..],
+        33u64,
+        @calls[0u64..0u64],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[0u64..1u64],
+        @mutable stamps[..],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(rows[0].complete || rows[0].count != 0u64 || !rows[1].complete);
+    fail_if(short != 1u64 || rows[1].start != 0u64 || rows[1].count != 1u64 || reads[0] != 33u64);
+
+    // Machine 1 names 33 both directly and through cleanup. Only one
+    // edge is needed for that pair, even with previously used scratch.
+    stamps[1] = 1u64;
+    let total: u64 = |clm|::compute_static_claim_read_sets(
+        @machine_ids[..],
+        @machines[..],
+        33u64,
+        @calls[..],
+        @places[..],
+        @types[..],
+        33u64,
+        @calls[0u64..0u64],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(total != 3u64 || !rows[0].complete || rows[0].count != 2u64);
+    fail_if(!rows[1].complete || rows[1].start != 2u64 || rows[1].count != 1u64);
+    fail_if(reads[0] != 2u64 || reads[1] != 33u64 || reads[2] != 33u64);
+    fail_if(!rows[32].complete || rows[32].count != 0u64);
+
+    let missing_stamp: u64 = |clm|::compute_static_claim_read_sets(
+        @machine_ids[..],
+        @machines[..],
+        33u64,
+        @calls[..],
+        @places[..],
+        @types[..],
+        33u64,
+        @calls[0u64..0u64],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[0u64..32u64],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(missing_stamp != 0u64 || rows[0].complete || rows[32].complete);
 }
 
 public machine test_static_claim_read_sets_with_generation_stamps()
@@ -865,6 +1104,11 @@ public machine test_static_claim_read_sets_with_generation_stamps()
         0u64
     ];
 
+    mutable ordinals: [|clm|::MachineOrdinalPair; 4];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 2];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 4];
+    mutable direct_edges: [u64; 2];
+    mutable stamps: [u64; 4];
     let total: u64 = |clm|::compute_static_claim_read_sets(
         @machine_ids[..],
         @machines[..],
@@ -874,6 +1118,11 @@ public machine test_static_claim_read_sets_with_generation_stamps()
         @types[..],
         2u64,
         @child_pool[..],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
         @mutable out_headers[..],
         @mutable out_closures[..]
     );
