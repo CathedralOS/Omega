@@ -1,0 +1,224 @@
+use reflection.omg as rf;
+
+public trait CompileTimeFixedLayoutsReflectionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_retirements_and_canonical_member_ordering()
+    satisfies CompileTimeFixedLayoutsReflectionTests::run
+    crashes? Trap
+{
+    // Unsorted retirements sort cleanly; duplicate retirements are rejected.
+    let raw_ret: [u64; 3] = [9u64, 2u64, 5u64];
+    mutable sorted_ret: [u64; 4];
+    let r_ok: |rf|::RetirementsOutcome = |rf|::normalize_retirements(@raw_ret[..], @mutable sorted_ret[..]);
+    require_true(r_ok.error == |rf|::REFL_OK && r_ok.count == 3u64);
+    require_true(sorted_ret[0u64] == 2u64 && sorted_ret[1u64] == 5u64 && sorted_ret[2u64] == 9u64);
+
+    let dup_ret: [u64; 3] = [5u64, 2u64, 5u64];
+    let r_dup: |rf|::RetirementsOutcome = |rf|::normalize_retirements(@dup_ret[..], @mutable sorted_ret[..]);
+    require_true(r_dup.error == |rf|::REFL_ERR_REPEATED_RETIRED);
+
+    // Canonical ordering sorts numbered members by identity and checks disjointness from retired.
+    mutable members: [|rf|::ReflectedMember; 2] = [
+        |rf|::ReflectedMember {
+            key: 1u64,
+            declaration_position: 0u32,
+            has_identity: true,
+            identity: 10u64,
+            byte_size: 4u64,
+            byte_alignment: 4u64,
+            field_kind: |rf|::FIELD_KIND_SCALAR
+        },
+        |rf|::ReflectedMember {
+            key: 2u64,
+            declaration_position: 1u32,
+            has_identity: true,
+            identity: 3u64,
+            byte_size: 8u64,
+            byte_alignment: 8u64,
+            field_kind: |rf|::FIELD_KIND_SCALAR
+        }
+    ];
+    let ord_ok: u8 = |rf|::canonical_order_members(@mutable members[..], 2u64, @sorted_ret[..], 3u64);
+    require_true(ord_ok == |rf|::REFL_OK);
+    require_true(members[0u64].identity == 3u64 && members[0u64].key == 2u64);
+    require_true(members[1u64].identity == 10u64 && members[1u64].key == 1u64);
+
+    // Reusing retired identity 5 is refused.
+    members[1u64].identity = 5u64;
+    require_true(|rf|::canonical_order_members(@mutable members[..], 2u64, @sorted_ret[..], 3u64) == |rf|::REFL_ERR_REUSED_RETIRED);
+
+    // Mixing numbered and unnumbered members is refused.
+    members[1u64].has_identity = false;
+    require_true(|rf|::canonical_order_members(@mutable members[..], 2u64, @sorted_ret[..], 0u64) == |rf|::REFL_ERR_MIXED_NUMBERING);
+
+    // Duplicate stable identity is refused.
+    members[1u64].has_identity = true;
+    members[1u64].identity = 3u64;
+    require_true(|rf|::canonical_order_members(@mutable members[..], 2u64, @sorted_ret[..], 0u64) == |rf|::REFL_ERR_REPEATED_IDENTITY);
+}
+
+public machine test_field_geometry_primitives_arrays_and_nested_packing()
+    satisfies CompileTimeFixedLayoutsReflectionTests::run
+    crashes? Trap
+{
+    let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts {
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 4u64,
+        case_tag_alignment: 4u64
+    };
+    let z: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow {
+        kind: |rf|::TYPE_KIND_UNIT,
+        int_bits: 0u16,
+        planned_size: 0u64,
+        planned_alignment: 1u64,
+        referee_checked_shape_data: false,
+        array_elem_type: 0u64,
+        array_len: 0u64,
+        has_array_len: false,
+        data_has_quotient: false,
+        common_fields_start: 0u64,
+        common_fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    // 0: u8 (1,1), 1: u64 (8,8), 2: [u8; 3] (3,1), 3: Record { u8, erased u64, u64 } -> (16, 8)
+    // 4: Sum { tag(4,4), common=[], case0=[u8], case1=[u64] } -> offset 8 + 8 = (16, 8)
+    // 5: Unfinished LayoutStorage -> REFL_ERR_UNFINISHED_NESTED_POLICY
+    let types: [|rf|::ReflectedTypeRow; 6] = [
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_PRIMITIVE_INT,
+            int_bits: 8u16,
+            planned_size: z.planned_size,
+            planned_alignment: z.planned_alignment,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 0u64,
+            has_array_len: false,
+            data_has_quotient: false,
+            common_fields_start: 0u64,
+            common_fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_PRIMITIVE_INT,
+            int_bits: 64u16,
+            planned_size: z.planned_size,
+            planned_alignment: z.planned_alignment,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 0u64,
+            has_array_len: false,
+            data_has_quotient: false,
+            common_fields_start: 0u64,
+            common_fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_FIXED_ARRAY,
+            int_bits: 0u16,
+            planned_size: 0u64,
+            planned_alignment: 1u64,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 3u64,
+            has_array_len: true,
+            data_has_quotient: false,
+            common_fields_start: 0u64,
+            common_fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_DATA_DEF,
+            int_bits: 0u16,
+            planned_size: 0u64,
+            planned_alignment: 1u64,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 0u64,
+            has_array_len: false,
+            data_has_quotient: false,
+            common_fields_start: 0u64,
+            common_fields_len: 3u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_DATA_DEF,
+            int_bits: 0u16,
+            planned_size: 0u64,
+            planned_alignment: 1u64,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 0u64,
+            has_array_len: false,
+            data_has_quotient: false,
+            common_fields_start: 0u64,
+            common_fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 2u64
+        },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_UNFINISHED_LAYOUT_STORAGE,
+            int_bits: 0u16,
+            planned_size: 0u64,
+            planned_alignment: 1u64,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 0u64,
+            has_array_len: false,
+            data_has_quotient: false,
+            common_fields_start: 0u64,
+            common_fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        }
+    ];
+    let nfields: [|rf|::NestedFieldRef; 5] = [
+        |rf|::NestedFieldRef { is_erased: false, type_index: 0u64 },
+        |rf|::NestedFieldRef { is_erased: true, type_index: 5u64 },
+        |rf|::NestedFieldRef { is_erased: false, type_index: 1u64 },
+        |rf|::NestedFieldRef { is_erased: false, type_index: 0u64 },
+        |rf|::NestedFieldRef { is_erased: false, type_index: 1u64 }
+    ];
+    let ncases: [|rf|::NestedCaseRef; 2] = [
+        |rf|::NestedCaseRef { fields_start: 3u64, fields_len: 1u64 },
+        |rf|::NestedCaseRef { fields_start: 4u64, fields_len: 1u64 }
+    ];
+
+    let arr_g: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 2u64, target);
+    require_true(arr_g.error == |rf|::REFL_OK && arr_g.geometry.byte_size == 3u64 && arr_g.geometry.byte_alignment == 1u64);
+
+    // Nested record skips erased field (which points to unfinished policy 5!).
+    let rec_g: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 3u64, target);
+    require_true(rec_g.error == |rf|::REFL_OK && rec_g.geometry.byte_size == 16u64 && rec_g.geometry.byte_alignment == 8u64);
+
+    // Nested sum uses conventional_sum_geometry from compiler_psi/layouts/geometry/packing.omg.
+    let sum_g: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 4u64, target);
+    require_true(sum_g.error == |rf|::REFL_OK && sum_g.geometry.byte_size == 16u64 && sum_g.geometry.byte_alignment == 8u64);
+
+    // Unfinished nested layout policy is rejected.
+    let unfin_g: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 5u64, target);
+    require_true(unfin_g.error == |rf|::REFL_ERR_UNFINISHED_NESTED_POLICY);
+}

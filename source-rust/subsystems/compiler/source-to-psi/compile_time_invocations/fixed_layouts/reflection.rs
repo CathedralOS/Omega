@@ -83,6 +83,9 @@ pub(super) fn layout_schema(
 
 fn retirements(identities: &[u64]) -> Result<Vec<u64>, String> {
     let mut retired = identities.to_vec();
+    if retired.len() <= 1 || retired.windows(2).all(|pair| pair[0] < pair[1]) {
+        return Ok(retired);
+    }
     retired.sort_unstable();
     if retired.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err("layout schema repeats a retired identity".into());
@@ -95,25 +98,49 @@ fn canonical_order<T>(
     identity: impl Fn(&T) -> Option<u64>,
     retired: &[u64],
 ) -> Result<(), String> {
-    if members.iter().all(|member| identity(member).is_none()) && retired.is_empty() {
+    let mut any_numbered = false;
+    let mut any_unnumbered = false;
+    let mut already_sorted = true;
+    let mut prev: Option<u64> = None;
+    for member in members.iter() {
+        match identity(member) {
+            Some(number) => {
+                any_numbered = true;
+                if let Some(last) = prev
+                    && last > number
+                {
+                    already_sorted = false;
+                }
+                prev = Some(number);
+            }
+            None => any_unnumbered = true,
+        }
+    }
+    if !any_numbered && retired.is_empty() {
         return Ok(());
     }
-    if members.iter().any(|member| identity(member).is_none()) {
+    if any_unnumbered {
         return Err("layout schema mixes numbered and unnumbered physical members".into());
     }
-    members.sort_unstable_by_key(&identity);
-    if members
-        .windows(2)
-        .any(|pair| identity(&pair[0]) == identity(&pair[1]))
-    {
-        return Err("layout schema repeats a stable member identity".into());
+    if !already_sorted {
+        members.sort_unstable_by_key(&identity);
     }
-    if members
-        .iter()
-        .filter_map(identity)
-        .any(|number| retired.binary_search(&number).is_ok())
-    {
-        return Err("layout schema reuses a retired member identity".into());
+    let mut retired_cursor = 0usize;
+    let mut last_id: Option<u64> = None;
+    for member in members.iter() {
+        let Some(number) = identity(member) else {
+            continue;
+        };
+        if last_id == Some(number) {
+            return Err("layout schema repeats a stable member identity".into());
+        }
+        last_id = Some(number);
+        while retired_cursor < retired.len() && retired[retired_cursor] < number {
+            retired_cursor += 1;
+        }
+        if retired_cursor < retired.len() && retired[retired_cursor] == number {
+            return Err("layout schema reuses a retired member identity".into());
+        }
     }
     Ok(())
 }
