@@ -153,9 +153,52 @@ public machine check_span_before(
     first_id: u32,
     second_id: u32
 ) -> bool {
-    let a: SpanResult = fragment_instruction_span(spans, first_id);
-    let b: SpanResult = fragment_instruction_span(spans, second_id);
-    a.ok && b.ok && a.byte_count <= U64_MAX - a.section_offset && (a.section_offset + a.byte_count) <= b.section_offset
+    match first_id == second_id {
+        true -> {
+            let a: SpanResult = fragment_instruction_span(spans, first_id);
+            a.ok && a.byte_count == 0u64
+        },
+        _ -> scan_pair(spans, first_id, second_id, 0u64, false, 0u64, false, 0u64)
+    }
+
+    machine scan_pair(
+        rows: @[PlacedInstructionSpan],
+        first_id: u32,
+        second_id: u32,
+        i: u64,
+        found_first: bool,
+        first_end: u64,
+        found_second: bool,
+        second_start: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true -> {
+                let row: PlacedInstructionSpan = rows[i];
+                match row.instruction_id == first_id {
+                    true ->
+                        match found_first || row.byte_count > U64_MAX - row.section_offset {
+                            true -> false,
+                            _ -> scan_pair(rows, first_id, second_id, i + 1u64, true, row.section_offset + row.byte_count, found_second, second_start)
+                        },
+                    _ ->
+                        match row.instruction_id == second_id {
+                            true ->
+                                match found_second || row.byte_count > U64_MAX - row.section_offset {
+                                    true -> false,
+                                    _ -> scan_pair(rows, first_id, second_id, i + 1u64, found_first, first_end, true, row.section_offset)
+                                },
+                            _ -> scan_pair(rows, first_id, second_id, i + 1u64, found_first, first_end, found_second, second_start)
+                        }
+                }
+            },
+            _ -> {
+                found_first && found_second && first_end <= second_start
+            }
+        }
+    }
 }
 
 // Mirrors the unresolved field matching portion of `place_foreign_call`.

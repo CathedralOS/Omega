@@ -53,11 +53,16 @@ pub fn derive_normalized_foreign_call_custody(
     if plans.psi != section.psi || plans.target != section.target {
         return Err(ForeignCallPlacementError::ForeignCallProgramMismatch);
     }
-    plans
-        .calls
-        .iter()
-        .map(|plan| place_foreign_call(plan, section))
-        .collect()
+    let mut placed = Vec::with_capacity(plans.calls.len());
+    let mut cached_fragment: Option<(MachineId, usize, Option<FragmentSpanIndex>)> = None;
+    for plan in &plans.calls {
+        placed.push(place_foreign_call_with_cache(
+            plan,
+            section,
+            &mut cached_fragment,
+        )?);
+    }
+    Ok(placed)
 }
 
 pub fn fragment_instruction_span(
@@ -132,32 +137,41 @@ impl FragmentSpanIndex {
             }
             Self::Dense(table)
         } else {
-            let mut entries = Vec::with_capacity(count);
+            let mut entries: Vec<(u32, IndexedSpan)> = Vec::with_capacity(count);
+            let mut strictly_increasing = true;
             for span in fragment.instructions() {
+                let id = span.instruction.0;
+                if let Some(&(prev_id, _)) = entries.last()
+                    && prev_id >= id
+                {
+                    strictly_increasing = false;
+                }
                 let entry = if span.section_offset.checked_add(span.byte_count).is_some() {
                     IndexedSpan::Valid(span.section_offset, span.byte_count)
                 } else {
                     IndexedSpan::Invalid
                 };
-                entries.push((span.instruction.0, entry));
+                entries.push((id, entry));
             }
-            if entries.len() > 1 && !entries.is_sorted_by_key(|(id, _)| *id) {
-                entries.sort_unstable_by_key(|(id, _)| *id);
-            }
-            let mut write = 0usize;
-            let mut read = 0usize;
-            while read < entries.len() {
-                let id = entries[read].0;
-                let mut merged = entries[read].1;
-                read += 1;
-                while read < entries.len() && entries[read].0 == id {
-                    merged = IndexedSpan::Invalid;
-                    read += 1;
+            if !strictly_increasing {
+                if entries.len() > 1 && !entries.is_sorted_by_key(|(id, _)| *id) {
+                    entries.sort_unstable_by_key(|(id, _)| *id);
                 }
-                entries[write] = (id, merged);
-                write += 1;
+                let mut write = 0usize;
+                let mut read = 0usize;
+                while read < entries.len() {
+                    let id = entries[read].0;
+                    let mut merged = entries[read].1;
+                    read += 1;
+                    while read < entries.len() && entries[read].0 == id {
+                        merged = IndexedSpan::Invalid;
+                        read += 1;
+                    }
+                    entries[write] = (id, merged);
+                    write += 1;
+                }
+                entries.truncate(write);
             }
-            entries.truncate(write);
             Self::Sorted(entries)
         }
     }
@@ -195,6 +209,15 @@ pub fn place_foreign_call(
     plan: &PhysicalForeignCallPlan,
     section: &machine_code::RelocationFreeTextSectionPlacement,
 ) -> Result<ObjectForeignCall, ForeignCallPlacementError> {
+    let mut cached_fragment = None;
+    place_foreign_call_with_cache(plan, section, &mut cached_fragment)
+}
+
+fn place_foreign_call_with_cache(
+    plan: &PhysicalForeignCallPlan,
+    section: &machine_code::RelocationFreeTextSectionPlacement,
+    cached_fragment: &mut Option<(MachineId, usize, Option<FragmentSpanIndex>)>,
+) -> Result<ObjectForeignCall, ForeignCallPlacementError> {
     let record = &plan.record;
     let owner = CallSiteOwner::from(record.invocation_site);
     let invalid = |reason| {
@@ -211,13 +234,25 @@ pub fn place_foreign_call(
             "binding target or native entry mechanism does not match",
         ));
     }
-    let mut functions = section
-        .functions
-        .iter()
-        .filter(|function| function.machine == plan.machine);
-    let (Some(fragment), None) = (functions.next(), functions.next()) else {
-        return Err(invalid("foreign call has no unique placed caller"));
-    };
+    let cache_hit = matches!(
+        cached_fragment,
+        Some((machine, _, _)) if *machine == plan.machine
+    );
+    if !cache_hit {
+        let mut functions = section
+            .functions
+            .iter()
+            .enumerate()
+            .filter(|(_, function)| function.machine == plan.machine);
+        let (Some((fragment_index, _)), None) = (functions.next(), functions.next()) else {
+            return Err(invalid("foreign call has no unique placed caller"));
+        };
+        *cached_fragment = Some((plan.machine, fragment_index, None));
+    }
+    let (_, fragment_index, cached_span_index) = cached_fragment
+        .as_mut()
+        .expect("caller fragment cached above");
+    let fragment = &section.functions[*fragment_index];
     let mut spans = fragment
         .blocks
         .iter()
@@ -229,13 +264,17 @@ pub fn place_foreign_call(
             "native call has no unique emitted instruction span",
         ));
     };
-    let span_index = (!plan.spans.is_empty()
+    let needs_span_index = !plan.spans.is_empty()
         || !plan.arguments.is_empty()
         || plan.result.is_some()
-        || plan.floating_control.is_some())
-    .then(|| FragmentSpanIndex::build(fragment));
+        || plan.floating_control.is_some();
+    let span_index: Option<&FragmentSpanIndex> = if needs_span_index {
+        Some(cached_span_index.get_or_insert_with(|| FragmentSpanIndex::build(fragment)))
+    } else {
+        None
+    };
     for obligation in &plan.spans {
-        let index = span_index.as_ref().expect("built for non-empty spans");
+        let index = span_index.expect("built for non-empty spans");
         let valid = match obligation {
             InstructionSpanObligation::NonEmpty(instruction) => {
                 index.get(*instruction).is_some_and(|(_, count)| count != 0)
@@ -309,7 +348,7 @@ pub fn place_foreign_call(
         .arguments
         .iter()
         .map(|argument| {
-            let index = span_index.as_ref().expect("built for non-empty arguments");
+            let index = span_index.expect("built for non-empty arguments");
             let (offset, count) = index.resolve_sequence(&argument.span).ok_or_else(|| {
                 invalid("scalar argument transport has no exact contiguous emitted span")
             })?;
@@ -328,7 +367,7 @@ pub fn place_foreign_call(
         .result
         .as_ref()
         .map(|result| {
-            let index = span_index.as_ref().expect("built for present result");
+            let index = span_index.expect("built for present result");
             let (offset, count) = index
                 .get(result.instruction)
                 .ok_or_else(|| invalid("scalar result normalization has no emitted span"))?;
@@ -345,9 +384,7 @@ pub fn place_foreign_call(
     let control = plan
         .floating_control
         .map(|control| {
-            let index = span_index
-                .as_ref()
-                .expect("built for present floating control");
+            let index = span_index.expect("built for present floating control");
             let (save, save_count) = index
                 .get(control.save)
                 .ok_or_else(|| invalid("foreign control save has no emitted span"))?;
