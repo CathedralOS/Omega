@@ -56,18 +56,28 @@
         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
         ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
 
+(def epsilon_delta_states_range ((context EpsilonDeltaContext) (captures Bytes)
+  (states EpsilonStateList) (count Int)) EpsilonDeltaCompilation
+  (if (eq count 0)
+    (EpsilonDeltaCompiled "")
+    (match states
+      (NoEpsilonStates (EpsilonDeltaCompiled ""))
+      ((MoreEpsilonStates state rest)
+        (if (eq count 1)
+          (epsilon_delta_state context captures state)
+          (let leftCount Int (/ count 2)
+            (match (epsilon_delta_states_range context captures states leftCount)
+              ((EpsilonDeltaCompiled leftText)
+                (epsilon_delta_append (EpsilonDeltaCompiled leftText)
+                  (epsilon_delta_states_range context captures
+                    (epsilon_delta_states_drop states leftCount) (- count leftCount))))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))
+
 (def epsilon_delta_states ((context EpsilonDeltaContext) (captures Bytes)
   (states EpsilonStateList)) EpsilonDeltaCompilation
-  (match states
-    (NoEpsilonStates (EpsilonDeltaCompiled ""))
-    ((MoreEpsilonStates state rest)
-      (match (epsilon_delta_state context captures state)
-        ((EpsilonDeltaCompiled text)
-          (epsilon_delta_append (EpsilonDeltaCompiled text)
-            (epsilon_delta_states context captures rest)))
-        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+  (epsilon_delta_states_range context captures states (epsilon_delta_state_count states 0)))
 
 (def epsilon_delta_plain_machine ((context EpsilonDeltaContext)
   (name EpsilonQualifiedName) (parameters EpsilonParameterList)
@@ -79,7 +89,7 @@
           (match (epsilon_delta_block context statements terminal)
             ((EpsilonDeltaCompiled text)
               (match context
-                ((EpsilonDeltaContextAt source catalog references declaration writes)
+                ((EpsilonDeltaContextAt source catalog references declaration writes pool)
                   (epsilon_delta_append
                     (EpsilonDeltaCompiled (epsilon_emit_compiled_function source name signature text))
                     (epsilon_delta_states context signature states)))))

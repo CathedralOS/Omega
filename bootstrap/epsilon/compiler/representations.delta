@@ -12,7 +12,7 @@
   (MoreEpsilonDeltaWrites Int EpsilonDeltaBindingWrites))
 
 (data EpsilonDeltaContext
-  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration EpsilonDeltaBindingWrites))
+  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration EpsilonDeltaBindingWrites EpsilonDeltaPool))
 
 (data EpsilonDeltaCallTarget
   (EpsilonDeltaMachineTarget Bytes)
@@ -89,3 +89,40 @@
 (data EpsilonStringPieces
   (NoEpsilonStringPieces)
   (EpsilonStringGroup Int Bytes EpsilonStringPieces))
+
+; Shared immutable byte ropes constructed once per compilation.
+(data EpsilonBytesTree
+  (EpsilonBytesLeaf Bytes)
+  (EpsilonBytesBranch EpsilonBytesTree EpsilonBytesTree))
+
+(data EpsilonPoolAtoms
+  (EpsilonPoolAtomsAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonPoolNames
+  (EpsilonPoolNamesAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonPoolGen
+  (EpsilonPoolGenAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonPoolSteps
+  (EpsilonPoolStepsAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonPoolSteps2
+  (EpsilonPoolSteps2At Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonPoolBind
+  (EpsilonPoolBindAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonPoolPlaces
+  (EpsilonPoolPlacesAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonPoolMach
+  (EpsilonPoolMachAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonPoolOps
+  (EpsilonPoolOpsAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonDeltaPool
+  (EpsilonDeltaPoolAt EpsilonBytesTree EpsilonBytesTree EpsilonPoolAtoms EpsilonPoolNames
+    EpsilonPoolGen EpsilonPoolSteps EpsilonPoolSteps2 EpsilonPoolBind EpsilonPoolPlaces
+    EpsilonPoolMach EpsilonPoolOps))

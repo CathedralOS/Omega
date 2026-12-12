@@ -8,40 +8,47 @@
       (MoreEpsilonDeltaCaptures (epsilon_delta_parameter_capture writes parameter)
         (epsilon_delta_parameter_captures writes remaining rest)))))
 
-(def epsilon_delta_stored_capture_values ((source EpsilonSourceView)
+(def epsilon_delta_stored_capture_values ((pool EpsilonDeltaPool) (source EpsilonSourceView)
   (names EpsilonDeltaCaptures)) Bytes
   (match names
     (NoEpsilonDeltaCaptures "")
     ((MoreEpsilonDeltaCaptures capture rest)
-      (epsilon_emit_spaced (epsilon_delta_capture_name source capture)
-        (epsilon_delta_stored_capture_values source rest)))))
+      (epsilon_pool_spaced pool (epsilon_delta_capture_name pool source capture)
+        (epsilon_delta_stored_capture_values pool source rest)))))
 
-(def epsilon_delta_stored_capture_signature ((source EpsilonSourceView)
+(def epsilon_delta_stored_capture_signature ((pool EpsilonDeltaPool) (source EpsilonSourceView)
   (names EpsilonDeltaCaptures)) Bytes
   (match names
     (NoEpsilonDeltaCaptures "")
     ((MoreEpsilonDeltaCaptures capture rest)
-      (epsilon_emit_spaced (epsilon_delta_capture_signature source capture)
-        (epsilon_delta_stored_capture_signature source rest)))))
+      (epsilon_pool_spaced pool (epsilon_delta_capture_signature pool source capture)
+        (epsilon_delta_stored_capture_signature pool source rest)))))
 
-(def epsilon_delta_stored_block_name ((statements EpsilonStatementList)
+(def epsilon_delta_stored_block_name ((pool EpsilonDeltaPool) (statements EpsilonStatementList)
   (terminalIdentity Int)) Bytes
   (match statements
-    (NoEpsilonStatements (epsilon_emit_generated "block_end" terminalIdentity))
+    (NoEpsilonStatements (epsilon_pool_generated pool "block_end" terminalIdentity))
     ((MoreEpsilonStatements statement rest)
       (match statement
-        ((EpsilonLetStatement start end name typeValue initializer) (epsilon_emit_generated "block" start))
-        ((EpsilonAssignmentStatement start end target value) (epsilon_emit_generated "block" start))
-        ((EpsilonPostfixStatement start end expression) (epsilon_emit_generated "block" start))
-        ((EpsilonAssertStatement start end expression) (epsilon_emit_generated "block" start))))))
+        ((EpsilonLetStatement start end name typeValue initializer) (epsilon_pool_generated pool "block" start))
+        ((EpsilonAssignmentStatement start end target value) (epsilon_pool_generated pool "block" start))
+        ((EpsilonPostfixStatement start end expression) (epsilon_pool_generated pool "block" start))
+        ((EpsilonAssertStatement start end expression) (epsilon_pool_generated pool "block" start))))))
 
 (def epsilon_delta_stored_block_call ((context EpsilonDeltaContext)
   (names EpsilonDeltaCaptures) (statements EpsilonStatementList) (terminalIdentity Int)
   (store Bytes) (output Bytes)) Bytes
-  (epsilon_emit_call (epsilon_delta_stored_block_name statements terminalIdentity)
-    (epsilon_emit_spaced (epsilon_delta_receiver_text context "ep_receiver ep_floor" "ep_floor")
-      (epsilon_emit_spaced (epsilon_delta_stored_capture_values (epsilon_delta_context_source context) names)
-        (epsilon_emit_spaced store output)))))
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (match pool
+      ((EpsilonDeltaPoolAt ascii digits2 atoms pnames gen steps steps2 bind places mach ops)
+        (match pnames
+          ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+            (match mach
+              ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
+                (epsilon_pool_call pool (epsilon_delta_stored_block_name pool statements terminalIdentity)
+                  (epsilon_pool_spaced pool (epsilon_delta_receiver_text context recv_floor_arg ep_floor)
+                    (epsilon_pool_spaced pool (epsilon_delta_stored_capture_values pool (epsilon_delta_context_source context) names)
+                      (epsilon_pool_spaced pool store output))))))))))))
 
 (def epsilon_delta_stored_following_names ((context EpsilonDeltaContext) (names EpsilonDeltaCaptures)
   (statement EpsilonStatement)) EpsilonDeltaCaptures
@@ -76,34 +83,42 @@
           ((EpsilonDeltaUnsupported offset) (EpsilonDeltaBlockUnsupported offset))
           ((EpsilonDeltaInternal offset) (EpsilonDeltaBlockInternal offset)))
         (let coordinate Int (epsilon_delta_stored_statement_coordinate statement)
-          (match (epsilon_delta_stored_chunk context
-            (epsilon_delta_stored_following_names context names statement) rest terminal terminalIdentity
-            (epsilon_emit_generated "stmt_store" coordinate)
-            (epsilon_emit_generated "stmt_output" coordinate)
-            (- budget 1))
-            ((EpsilonDeltaBlockCompiled continuation definitions)
-              (match (epsilon_delta_stored_statement context statement continuation store output)
-                ((EpsilonDeltaCompiled body) (EpsilonDeltaBlockCompiled body definitions))
-                ((EpsilonDeltaRejected reason offset) (EpsilonDeltaBlockRejected reason offset))
-                ((EpsilonDeltaUnsupported offset) (EpsilonDeltaBlockUnsupported offset))
-                ((EpsilonDeltaInternal offset) (EpsilonDeltaBlockInternal offset))))
-            ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaBlockRejected reason offset))
-            ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaBlockUnsupported offset))
-            ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaBlockInternal offset))))))))
+          (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+            (match (epsilon_delta_stored_chunk context
+              (epsilon_delta_stored_following_names context names statement) rest terminal terminalIdentity
+              (epsilon_pool_gen_stmt_store pool coordinate)
+              (epsilon_pool_gen_stmt_output pool coordinate)
+              (- budget 1))
+              ((EpsilonDeltaBlockCompiled continuation definitions)
+                (match (epsilon_delta_stored_statement context statement continuation store output)
+                  ((EpsilonDeltaCompiled body) (EpsilonDeltaBlockCompiled body definitions))
+                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaBlockRejected reason offset))
+                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaBlockUnsupported offset))
+                  ((EpsilonDeltaInternal offset) (EpsilonDeltaBlockInternal offset))))
+              ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaBlockRejected reason offset))
+              ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaBlockUnsupported offset))
+              ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaBlockInternal offset)))))))))
 
 (def epsilon_delta_stored_blocks ((context EpsilonDeltaContext)
   (names EpsilonDeltaCaptures) (statements EpsilonStatementList)
   (terminal EpsilonOptionalTerminal) (terminalIdentity Int)) EpsilonDeltaCompilation
-  (match (epsilon_delta_stored_chunk context names statements terminal terminalIdentity
-    "ep_store" "ep_output" (epsilon_delta_stored_block_chunk_size))
-    ((EpsilonDeltaBlockCompiled body definitions)
-      (let signature Bytes (epsilon_emit_spaced (epsilon_delta_receiver_text context "(ep_receiver EpsilonRuntimePlace) (ep_floor Int)" "(ep_floor Int)")
-        (epsilon_emit_spaced
-          (epsilon_delta_stored_capture_signature (epsilon_delta_context_source context) names)
-          "(ep_store EpsilonRuntimeStore) (ep_output Bytes)"))
-        (let definition Bytes (epsilon_delta_stored_function
-          (epsilon_delta_stored_block_name statements terminalIdentity) signature body)
-          (EpsilonDeltaCompiled (bytes_concat definition definitions)))))
-    ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
-    ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
-    ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset))))
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (match pool
+      ((EpsilonDeltaPoolAt ascii digits2 atoms pnames gen steps steps2 bind places mach ops)
+        (match pnames
+          ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+            (match mach
+              ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
+                (match (epsilon_delta_stored_chunk context names statements terminal terminalIdentity
+                  ep_store ep_output (epsilon_delta_stored_block_chunk_size))
+                  ((EpsilonDeltaBlockCompiled body definitions)
+                    (let signature Bytes (epsilon_pool_spaced pool (epsilon_delta_receiver_text context recv_floor_sig floor_sig)
+                      (epsilon_pool_spaced pool
+                        (epsilon_delta_stored_capture_signature pool (epsilon_delta_context_source context) names)
+                        store_out_sig))
+                      (let definition Bytes (epsilon_delta_stored_function pool
+                        (epsilon_delta_stored_block_name pool statements terminalIdentity) signature body)
+                        (EpsilonDeltaCompiled (bytes_concat definition definitions)))))
+                  ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
+                  ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
+                  ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset)))))))))))

@@ -3,7 +3,7 @@
 (def epsilon_delta_stored_return ((context EpsilonDeltaContext)
   (expression EpsilonOptionalExpression) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match expression
-    (NoEpsilonExpression (EpsilonDeltaCompiled (epsilon_emit_stored_resultless store output)))
+    (NoEpsilonExpression (EpsilonDeltaCompiled (epsilon_emit_stored_resultless (epsilon_delta_context_pool context) store output)))
     ((SomeEpsilonExpression value) (epsilon_delta_stored_expression context value store output))))
 
 (def epsilon_delta_stored_continuation ((context EpsilonDeltaContext)
@@ -16,29 +16,30 @@
 
 (def epsilon_delta_stored_arms ((context EpsilonDeltaContext)
   (arms EpsilonArmList) (coordinate Int)) EpsilonDeltaCompilation
-  (match arms
-    (NoEpsilonArms (EpsilonDeltaCompiled
-      (epsilon_emit_stored_trap 9 (epsilon_emit_generated "output" coordinate))))
-    ((MoreEpsilonArms arm rest)
-      (match arm
-        ((EpsilonArmSyntax start end pattern continuation)
-          (match (epsilon_delta_stored_continuation context continuation
-            (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate))
-            ((EpsilonDeltaCompiled selected)
-              (match (epsilon_delta_stored_arms context rest coordinate)
-                ((EpsilonDeltaCompiled otherwise)
-                  (epsilon_delta_arm_selector context pattern
-                    (epsilon_emit_generated "scalar" coordinate) selected otherwise))
-                ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-                ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
-            ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-            ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (match arms
+      (NoEpsilonArms (EpsilonDeltaCompiled
+        (epsilon_emit_stored_trap pool 9 (epsilon_pool_gen_output pool coordinate))))
+      ((MoreEpsilonArms arm rest)
+        (match arm
+          ((EpsilonArmSyntax start end pattern continuation)
+            (match (epsilon_delta_stored_continuation context continuation
+              (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate))
+              ((EpsilonDeltaCompiled selected)
+                (match (epsilon_delta_stored_arms context rest coordinate)
+                  ((EpsilonDeltaCompiled otherwise)
+                    (epsilon_delta_arm_selector context pattern
+                      (epsilon_pool_gen_scalar pool coordinate) selected otherwise))
+                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                  ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))
 
 ; In a checked closed enum, the source start uniquely identifies a member.
 ; Require the entire declaration span before using that start to select an arm.
-(def epsilon_delta_stored_case_starts ((owner EpsilonName) (members EpsilonDataMemberList)
+(def epsilon_delta_stored_case_starts ((pool EpsilonDeltaPool) (owner EpsilonName) (members EpsilonDataMemberList)
   (subject Bytes) (first Bytes)) Bytes
   (match members
     (NoEpsilonDataMembers "(- 0 1)")
@@ -46,128 +47,166 @@
       (match item
         ((EpsilonFieldMember start end name typeValue) "(- 0 1)")
         ((EpsilonCaseMember start end name parameters)
-          (let test Bytes (epsilon_emit_call "epsilon_compiled_case_is"
-            (epsilon_emit_spaced subject (epsilon_emit_spaced
-              (epsilon_delta_span (epsilon_name_start owner) (epsilon_name_end owner))
-              (epsilon_emit_spaced (epsilon_delta_span start end) first))))
-            (epsilon_emit_if test (epsilon_emit_decimal start)
-              (epsilon_delta_stored_case_starts owner rest subject "0"))))))))
+          (match pool
+            ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+              (match gen
+                ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+                  (match ops
+                    ((EpsilonPoolOpsAt case_is sum_matches sum_matched sum_missed release_since read_call from_pure index_val view_val eval_val sum_val field_4)
+                      (let test Bytes (epsilon_pool_call pool case_is
+                        (epsilon_pool_spaced pool subject (epsilon_pool_spaced pool
+                          (epsilon_pool_span pool (epsilon_name_start owner) (epsilon_name_end owner))
+                          (epsilon_pool_spaced pool (epsilon_pool_span pool start end) first))))
+                        (epsilon_pool_if pool test (epsilon_pool_decimal pool start)
+                          (epsilon_delta_stored_case_starts pool owner rest subject zero_tok))))))))))))))
 
-(def epsilon_delta_stored_subject ((kind EpsilonTransitionSubjectKind) (coordinate Int)
+(def epsilon_delta_stored_subject ((pool EpsilonDeltaPool) (kind EpsilonTransitionSubjectKind) (coordinate Int)
   (subject Bytes) (arms Bytes)) EpsilonDeltaCompilation
   (match kind
     (EpsilonScalarTransitionSubject
-      (EpsilonDeltaCompiled (epsilon_emit_stored_scalar_then coordinate subject arms)))
+      (EpsilonDeltaCompiled (epsilon_emit_stored_scalar_then pool coordinate subject arms)))
     ((EpsilonSumTransitionSubject owner)
       (match owner
         ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaInternal coordinate))
         ((EpsilonMachineDeclaration start end name inputs returnType body) (EpsilonDeltaInternal coordinate))
         ((EpsilonDataDeclaration start end name members)
           (if (epsilon_delta_is_closed_enum members)
-            (let scalar Bytes (epsilon_emit_generated "scalar" coordinate)
-              (let key Bytes (epsilon_delta_stored_case_starts name members
-                (epsilon_emit_generated "value" coordinate) "1")
-                (let checked Bytes (epsilon_emit_if (epsilon_emit_call "lt" (epsilon_emit_spaced scalar "0"))
-                  (epsilon_emit_stored_internal end) arms)
-                  (EpsilonDeltaCompiled (epsilon_emit_stored_value_then coordinate subject
-                    (epsilon_emit_call "let" (epsilon_emit_spaced scalar (epsilon_emit_spaced "Int"
-                      (epsilon_emit_spaced key checked)))))))))
+            (match pool
+              ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+                (match atoms
+                  ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+                    (match gen
+                      ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+                        (match bind
+                          ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+                            (let scalar Bytes (epsilon_pool_gen_scalar pool coordinate)
+                              (let key Bytes (epsilon_delta_stored_case_starts pool name members
+                                (epsilon_pool_gen_value pool coordinate) one_tok)
+                                (let checked Bytes (epsilon_pool_if pool (epsilon_pool_call pool "lt" (epsilon_pool_spaced pool scalar zero_tok))
+                                  (epsilon_emit_stored_internal pool end) arms)
+                                  (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool coordinate subject
+                                    (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool scalar (epsilon_pool_spaced pool int_tok
+                                      (epsilon_pool_spaced pool key checked)))))))))))))))))
             (EpsilonDeltaUnsupported coordinate)))))))
 
-(def epsilon_delta_is_first_case ((members EpsilonDataMemberList) (caseStart Int)) Bytes
-  (match members
-    (NoEpsilonDataMembers "0")
-    ((MoreEpsilonDataMembers item rest)
-      (match item
-        ((EpsilonFieldMember start end name typeValue) "0")
-        ((EpsilonCaseMember start end name payload)
-          (if (eq start caseStart) "1" "0"))))))
+(def epsilon_delta_is_first_case ((pool EpsilonDeltaPool) (members EpsilonDataMemberList) (caseStart Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match gen
+        ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+          (match bind
+            ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+              (match members
+                (NoEpsilonDataMembers zero_tok)
+                ((MoreEpsilonDataMembers item rest)
+                  (match item
+                    ((EpsilonFieldMember start end name typeValue) zero_tok)
+                    ((EpsilonCaseMember start end name payload)
+                      (if (eq start caseStart) one_tok zero_tok))))))))))))
 
-(def epsilon_delta_stored_sum_valid ((source EpsilonSourceView)
+(def epsilon_delta_stored_sum_valid ((pool EpsilonDeltaPool) (source EpsilonSourceView)
   (catalog EpsilonResolutionCatalog) (owner EpsilonName) (members EpsilonDataMemberList)
   (subject Bytes) (first Bytes)) Bytes
-  (match members
-    (NoEpsilonDataMembers "0")
-    ((MoreEpsilonDataMembers item rest)
-      (match item
-        ((EpsilonFieldMember start end name typeValue) "0")
-        ((EpsilonCaseMember start end name payload)
-          (let params Bytes (epsilon_delta_parameters_descriptor source catalog
-            (epsilon_optional_payload_parameters payload))
-            (let check Bytes (epsilon_emit_call "epsilon_compiled_sum_case_matches"
-              (epsilon_emit_spaced subject (epsilon_emit_spaced
-                (epsilon_delta_span (epsilon_name_start owner) (epsilon_name_end owner))
-                (epsilon_emit_spaced (epsilon_delta_span start end)
-                  (epsilon_emit_spaced first params)))))
-              (epsilon_emit_match check
-                (bytes_concat
-                  (epsilon_emit_case "(EpsilonCompiledSumMatched ep_valid_payloads)" "1")
-                  (epsilon_emit_case "EpsilonCompiledSumMissed"
-                    (epsilon_delta_stored_sum_valid source catalog owner rest subject "0")))))))))))
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match gen
+        ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+          (match bind
+            ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+              (match ops
+                ((EpsilonPoolOpsAt case_is sum_matches sum_matched sum_missed release_since read_call from_pure index_val view_val eval_val sum_val field_4)
+                  (match members
+                    (NoEpsilonDataMembers zero_tok)
+                    ((MoreEpsilonDataMembers item rest)
+                      (match item
+                        ((EpsilonFieldMember start end name typeValue) zero_tok)
+                        ((EpsilonCaseMember start end name payload)
+                          (let params Bytes (epsilon_delta_parameters_descriptor pool source catalog
+                            (epsilon_optional_payload_parameters payload))
+                            (let check Bytes (epsilon_pool_call pool sum_matches
+                              (epsilon_pool_spaced pool subject (epsilon_pool_spaced pool
+                                (epsilon_pool_span pool (epsilon_name_start owner) (epsilon_name_end owner))
+                                (epsilon_pool_spaced pool (epsilon_pool_span pool start end)
+                                  (epsilon_pool_spaced pool first params)))))
+                              (epsilon_pool_match pool check
+                                (bytes_concat
+                                  (epsilon_pool_case pool sum_matched one_tok)
+                                  (epsilon_pool_case pool sum_missed
+                                    (epsilon_delta_stored_sum_valid pool source catalog owner rest subject zero_tok)))))))))))))))))))
 
-(def epsilon_delta_stored_bind_payloads ((source EpsilonSourceView)
+(def epsilon_delta_stored_bind_payloads ((pool EpsilonDeltaPool) (source EpsilonSourceView)
   (patStart Int) (names EpsilonNameList) (payloads Bytes)
   (store Bytes) (finalStore Bytes) (continuation Bytes)) Bytes
-  (match names
-    (NoEpsilonNames
-      (epsilon_emit_match payloads
-        (bytes_concat
-          (epsilon_emit_case "NoEpsilonRuntimePayloads"
-            (epsilon_emit_call "let" (epsilon_emit_spaced finalStore
-              (epsilon_emit_spaced "EpsilonRuntimeStore" (epsilon_emit_spaced store continuation)))))
-          (epsilon_emit_case "(MoreEpsilonRuntimePayloads ep_extra ep_extra_rest)"
-            (epsilon_emit_stored_internal patStart)))))
-    ((MoreEpsilonNames name rest)
-      (let valName Bytes (epsilon_emit_generated "payload_val" (epsilon_name_start name))
-        (let restPayloads Bytes (epsilon_emit_generated "payload_rest" (epsilon_name_start name))
-          (let nextStore Bytes (epsilon_emit_generated "binder_store" (epsilon_name_start name))
-            (let binderHome Bytes (epsilon_delta_binder_home_name source patStart name)
-              (epsilon_emit_match payloads
-                (bytes_concat
-                  (epsilon_emit_case "NoEpsilonRuntimePayloads"
-                    (epsilon_emit_stored_internal patStart))
-                  (epsilon_emit_case
-                    (epsilon_emit_call "MoreEpsilonRuntimePayloads"
-                      (epsilon_emit_spaced valName restPayloads))
-                    (epsilon_emit_match
-                      (epsilon_emit_call "epsilon_runtime_allocate"
-                        (epsilon_emit_spaced valName store))
-                      (epsilon_emit_case
-                        (epsilon_emit_call "EpsilonRuntimeAllocated"
-                          (epsilon_emit_spaced binderHome nextStore))
-                        (epsilon_delta_stored_bind_payloads source patStart rest
-                          restPayloads nextStore finalStore continuation)))))))))))))
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms pnames gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (match pnames
+            ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+              (match names
+                (NoEpsilonNames
+                  (epsilon_pool_match pool payloads
+                    (bytes_concat
+                      (epsilon_pool_case pool "NoEpsilonRuntimePayloads"
+                        (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool finalStore
+                          (epsilon_pool_spaced pool store_type (epsilon_pool_spaced pool store continuation)))))
+                      (epsilon_pool_case pool "(MoreEpsilonRuntimePayloads ep_extra ep_extra_rest)"
+                        (epsilon_emit_stored_internal pool patStart)))))
+                ((MoreEpsilonNames name rest)
+                  (let valName Bytes (epsilon_pool_generated pool "payload_val" (epsilon_name_start name))
+                    (let restPayloads Bytes (epsilon_pool_generated pool "payload_rest" (epsilon_name_start name))
+                      (let nextStore Bytes (epsilon_pool_generated pool "binder_store" (epsilon_name_start name))
+                        (let binderHome Bytes (epsilon_delta_binder_home_name pool source patStart name)
+                          (epsilon_pool_match pool payloads
+                            (bytes_concat
+                              (epsilon_pool_case pool "NoEpsilonRuntimePayloads"
+                                (epsilon_emit_stored_internal pool patStart))
+                              (epsilon_pool_case pool
+                                (epsilon_pool_call pool "MoreEpsilonRuntimePayloads"
+                                  (epsilon_pool_spaced pool valName restPayloads))
+                                (epsilon_pool_match pool
+                                  (epsilon_pool_call pool "epsilon_runtime_allocate"
+                                    (epsilon_pool_spaced pool valName store))
+                                  (epsilon_pool_case pool
+                                    (epsilon_pool_call pool "EpsilonRuntimeAllocated"
+                                      (epsilon_pool_spaced pool binderHome nextStore))
+                                    (epsilon_delta_stored_bind_payloads pool source patStart rest
+                                      restPayloads nextStore finalStore continuation)))))))))))))))))))
 
 (def epsilon_delta_stored_sum_arm_case ((context EpsilonDeltaContext)
   (ownerName EpsilonName) (members EpsilonDataMemberList) (armStart Int)
   (pattern EpsilonPattern) (caseValue EpsilonResolvedSumCase)
   (continuation EpsilonContinuation) (otherwise Bytes) (coordinate Int)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration writes)
+    ((EpsilonDeltaContextAt source catalog references declaration writes pool)
       (match caseValue
         ((EpsilonResolvedSumCaseSyntax caseStart caseEnd caseName caseParams)
           (match pattern
             ((EpsilonCasePattern patStart patEnd patOwner patName binder)
-              (let finalStore Bytes (epsilon_emit_generated "arm_store" armStart)
+              (let finalStore Bytes (epsilon_pool_generated pool "arm_store" armStart)
                 (match (epsilon_delta_stored_continuation context continuation
-                  finalStore (epsilon_emit_generated "output" coordinate))
+                  finalStore (epsilon_pool_gen_output pool coordinate))
                   ((EpsilonDeltaCompiled selected)
-                    (let armPayloads Bytes (epsilon_emit_generated "arm_payloads" armStart)
-                      (let names EpsilonNameList (match binder
-                        (NoEpsilonBinder NoEpsilonNames)
-                        ((SomeEpsilonBinder bStart bEnd binderNames) binderNames))
-                        (let bound Bytes (epsilon_delta_stored_bind_payloads source patStart names
-                          armPayloads (epsilon_emit_generated "store" coordinate) finalStore selected)
-                          (let params Bytes (epsilon_delta_parameters_descriptor source catalog caseParams)
-                            (let test Bytes (epsilon_emit_call "epsilon_compiled_sum_case_matches"
-                              (epsilon_emit_spaced (epsilon_emit_generated "value" coordinate)
-                                (epsilon_emit_spaced (epsilon_delta_span (epsilon_name_start ownerName) (epsilon_name_end ownerName))
-                                  (epsilon_emit_spaced (epsilon_delta_span caseStart caseEnd)
-                                    (epsilon_emit_spaced (epsilon_delta_is_first_case members caseStart) params)))))
-                              (EpsilonDeltaCompiled (epsilon_emit_match test
-                                (bytes_concat
-                                  (epsilon_emit_case (epsilon_emit_call "EpsilonCompiledSumMatched" armPayloads) bound)
-                                  (epsilon_emit_case "EpsilonCompiledSumMissed" otherwise))))))))))
+                    (match pool
+                      ((EpsilonDeltaPoolAt ascii digits2 atoms pnames gen steps steps2 bind places mach ops)
+                        (match ops
+                          ((EpsilonPoolOpsAt case_is sum_matches sum_matched sum_missed release_since read_call from_pure index_val view_val eval_val sum_val field_4)
+                            (let armPayloads Bytes (epsilon_pool_generated pool "arm_payloads" armStart)
+                              (let names EpsilonNameList (match binder
+                                (NoEpsilonBinder NoEpsilonNames)
+                                ((SomeEpsilonBinder bStart bEnd binderNames) binderNames))
+                                (let bound Bytes (epsilon_delta_stored_bind_payloads pool source patStart names
+                                  armPayloads (epsilon_pool_gen_store pool coordinate) finalStore selected)
+                                  (let params Bytes (epsilon_delta_parameters_descriptor pool source catalog caseParams)
+                                    (let test Bytes (epsilon_pool_call pool sum_matches
+                                      (epsilon_pool_spaced pool (epsilon_pool_gen_value pool coordinate)
+                                        (epsilon_pool_spaced pool (epsilon_pool_span pool (epsilon_name_start ownerName) (epsilon_name_end ownerName))
+                                          (epsilon_pool_spaced pool (epsilon_pool_span pool caseStart caseEnd)
+                                            (epsilon_pool_spaced pool (epsilon_delta_is_first_case pool members caseStart) params)))))
+                                      (EpsilonDeltaCompiled (epsilon_pool_match pool test
+                                        (bytes_concat
+                                          (epsilon_pool_case pool (epsilon_pool_call pool "EpsilonCompiledSumMatched" armPayloads) bound)
+                                          (epsilon_pool_case pool sum_missed otherwise))))))))))))))
                   ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                   ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                   ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))
@@ -179,41 +218,46 @@
 (def epsilon_delta_stored_sum_arms ((context EpsilonDeltaContext)
   (ownerName EpsilonName) (ownerEnd Int) (members EpsilonDataMemberList)
   (arms EpsilonArmList) (coordinate Int)) EpsilonDeltaCompilation
-  (match arms
-    (NoEpsilonArms (EpsilonDeltaCompiled (epsilon_emit_stored_internal ownerEnd)))
-    ((MoreEpsilonArms arm rest)
-      (match arm
-        ((EpsilonArmSyntax armStart armEnd pattern continuation)
-          (match context
-            ((EpsilonDeltaContextAt source catalog references declaration writes)
-              (match (epsilon_runtime_find_complete_transition_pattern pattern references)
-                (NoEpsilonTransitionPatternKind (EpsilonDeltaInternal armStart))
-                ((OneEpsilonTransitionPatternKind kind)
-                  (match kind
-                    ((EpsilonScalarPatternSelector selector) (EpsilonDeltaInternal armStart))
-                    (EpsilonTransitionWildcard
-                      (epsilon_delta_stored_continuation context continuation
-                        (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate)))
-                    ((EpsilonSumCasePattern patternOwner caseValue)
-                      (match (epsilon_delta_stored_sum_arms context ownerName ownerEnd members rest coordinate)
-                        ((EpsilonDeltaCompiled otherwise)
-                          (epsilon_delta_stored_sum_arm_case context ownerName members armStart
-                            pattern caseValue continuation otherwise coordinate))
-                        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-                        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))))))))
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (match arms
+      (NoEpsilonArms (EpsilonDeltaCompiled (epsilon_emit_stored_internal pool ownerEnd)))
+      ((MoreEpsilonArms arm rest)
+        (match arm
+          ((EpsilonArmSyntax armStart armEnd pattern continuation)
+            (match context
+              ((EpsilonDeltaContextAt source catalog references declaration writes pool2)
+                (match (epsilon_runtime_find_complete_transition_pattern pattern references)
+                  (NoEpsilonTransitionPatternKind (EpsilonDeltaInternal armStart))
+                  ((OneEpsilonTransitionPatternKind kind)
+                    (match kind
+                      ((EpsilonScalarPatternSelector selector) (EpsilonDeltaInternal armStart))
+                      (EpsilonTransitionWildcard
+                        (epsilon_delta_stored_continuation context continuation
+                          (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate)))
+                      ((EpsilonSumCasePattern patternOwner caseValue)
+                        (match (epsilon_delta_stored_sum_arms context ownerName ownerEnd members rest coordinate)
+                          ((EpsilonDeltaCompiled otherwise)
+                            (epsilon_delta_stored_sum_arm_case context ownerName members armStart
+                              pattern caseValue continuation otherwise coordinate))
+                          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))))))))
 
 (def epsilon_delta_stored_sum_transition ((context EpsilonDeltaContext)
   (ownerName EpsilonName) (ownerEnd Int) (members EpsilonDataMemberList)
   (arms EpsilonArmList) (coordinate Int) (subjectText Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration writes)
+    ((EpsilonDeltaContextAt source catalog references declaration writes pool)
       (match (epsilon_delta_stored_sum_arms context ownerName ownerEnd members arms coordinate)
         ((EpsilonDeltaCompiled armText)
-          (let valid Bytes (epsilon_delta_stored_sum_valid source catalog ownerName members
-            (epsilon_emit_generated "value" coordinate) "1")
-            (EpsilonDeltaCompiled (epsilon_emit_stored_value_then coordinate subjectText
-              (epsilon_emit_if valid armText (epsilon_emit_stored_internal ownerEnd))))))
+          (match pool
+            ((EpsilonDeltaPoolAt ascii digits2 atoms pnames gen steps steps2 bind places mach ops)
+              (match bind
+                ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+                  (let valid Bytes (epsilon_delta_stored_sum_valid pool source catalog ownerName members
+                    (epsilon_pool_gen_value pool coordinate) one_tok)
+                    (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool coordinate subjectText
+                      (epsilon_pool_if pool valid armText (epsilon_emit_stored_internal pool ownerEnd))))))))))
         ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
         ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
@@ -223,7 +267,7 @@
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let coordinate Int (epsilon_expression_start subject)
     (match context
-      ((EpsilonDeltaContextAt source catalog references declaration writes)
+      ((EpsilonDeltaContextAt source catalog references declaration writes pool)
         (match (epsilon_runtime_find_transition_subject terminal references)
           (NoEpsilonTransitionSubjectReference (EpsilonDeltaInternal coordinate))
           ((OneEpsilonTransitionSubjectReference kind)
@@ -238,7 +282,7 @@
                         (if (epsilon_delta_is_closed_enum members)
                           (match (epsilon_delta_stored_arms context arms coordinate)
                             ((EpsilonDeltaCompiled armText)
-                              (epsilon_delta_stored_subject kind coordinate subjectText armText))
+                              (epsilon_delta_stored_subject pool kind coordinate subjectText armText))
                             ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                             ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                             ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
@@ -252,7 +296,7 @@
                     ((EpsilonDeltaCompiled subjectText)
                       (match (epsilon_delta_stored_arms context arms coordinate)
                         ((EpsilonDeltaCompiled armText)
-                          (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then operand coordinate
+                          (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand coordinate
                             subjectText store output armText)))
                         ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
@@ -264,7 +308,7 @@
 (def epsilon_delta_stored_terminal ((context EpsilonDeltaContext)
   (terminal EpsilonOptionalTerminal) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match terminal
-    (NoEpsilonTerminal (EpsilonDeltaCompiled (epsilon_emit_stored_resultless store output)))
+    (NoEpsilonTerminal (EpsilonDeltaCompiled (epsilon_emit_stored_resultless (epsilon_delta_context_pool context) store output)))
     ((SomeEpsilonTerminal value)
       (match value
         ((EpsilonReturnTerminal start end expression)
@@ -272,96 +316,112 @@
         ((EpsilonTransitionTerminal start end subject arms)
           (epsilon_delta_stored_transition context value subject arms store output))))))
 
-(def epsilon_delta_bind_let ((source EpsilonSourceView) (capture EpsilonDeltaCapture)
+(def epsilon_delta_bind_let ((pool EpsilonDeltaPool) (source EpsilonSourceView) (capture EpsilonDeltaCapture)
   (value Bytes) (coordinate Int) (store Bytes) (output Bytes) (continuation Bytes)) Bytes
-  (match capture
-    ((EpsilonDeltaValueCapture name)
-      (epsilon_emit_call "let" (epsilon_emit_spaced
-        (epsilon_emit_spaced (epsilon_compiled_parameter_name source name) "EpsilonRuntimeValue")
-        (epsilon_emit_spaced value (epsilon_emit_stored_stmt_alias_effects coordinate store output continuation)))))
-    ((EpsilonDeltaHomeCapture name)
-      (epsilon_emit_match (epsilon_emit_call "epsilon_runtime_allocate" (epsilon_emit_spaced value store))
-        (epsilon_emit_case (epsilon_emit_call "EpsilonRuntimeAllocated"
-          (epsilon_emit_spaced (epsilon_delta_home_name source name) (epsilon_emit_generated "stmt_store" coordinate)))
-          (epsilon_emit_call "let" (epsilon_emit_spaced (epsilon_emit_spaced (epsilon_emit_generated "stmt_output" coordinate) "Bytes")
-            (epsilon_emit_spaced output continuation))))))))
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms pnames gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (match pnames
+            ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+              (match steps2
+                ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+                  (match mach
+                    ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
+                      (match capture
+                        ((EpsilonDeltaValueCapture name)
+                          (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool
+                            (epsilon_pool_spaced pool (epsilon_pool_param_name pool source name) val_type)
+                            (epsilon_pool_spaced pool value (epsilon_emit_stored_stmt_alias_effects pool coordinate store output continuation)))))
+                        ((EpsilonDeltaHomeCapture name)
+                          (bytes_concat alloc_call (bytes_concat value (bytes_concat sp (bytes_concat store
+                            (bytes_concat alloc_pat (bytes_concat (epsilon_pool_home_name pool source name)
+                              (bytes_concat sp (bytes_concat (epsilon_pool_gen_stmt_store pool coordinate)
+                                (bytes_concat rp_sp
+                                  (bytes_concat (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool
+                                    (epsilon_pool_spaced pool (epsilon_pool_gen_stmt_output pool coordinate) bytes_tok)
+                                    (epsilon_pool_spaced pool output continuation)))
+                                    (bytes_concat rp_nl rp))))))))))))))))))))))))
 
 (def epsilon_delta_stored_let ((context EpsilonDeltaContext) (name EpsilonName) (typeValue EpsilonType)
   (initializer EpsilonExpression) (nextCoordinate Int) (continuation Bytes) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let capture EpsilonDeltaCapture (epsilon_delta_let_capture (epsilon_delta_context_writes context) name typeValue)
     (let source EpsilonSourceView (epsilon_delta_context_source context)
-      (if (epsilon_delta_is_total_scalar initializer 0)
-        (match (epsilon_delta_total_scalar context initializer)
-          ((EpsilonDeltaCompiled text) (EpsilonDeltaCompiled (epsilon_delta_bind_let source capture
-            (epsilon_emit_call "EpsilonRuntimeInteger" text) nextCoordinate store output continuation)))
-          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
-        (let coordinate Int (epsilon_expression_start initializer)
-          (match (epsilon_delta_stored_expression context initializer store output)
-            ((EpsilonDeltaCompiled text)
-              (EpsilonDeltaCompiled (epsilon_emit_stored_value_then coordinate text
-                (epsilon_delta_bind_let source capture (epsilon_emit_generated "value" coordinate) nextCoordinate
-                  (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate) continuation))))
+      (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+        (if (epsilon_delta_is_total_scalar initializer 0)
+          (match (epsilon_delta_total_scalar context initializer)
+            ((EpsilonDeltaCompiled text) (EpsilonDeltaCompiled (epsilon_delta_bind_let pool source capture
+              (epsilon_pool_rt_int pool text) nextCoordinate store output continuation)))
             ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
             ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))
+            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
+          (let coordinate Int (epsilon_expression_start initializer)
+            (match (epsilon_delta_stored_expression context initializer store output)
+              ((EpsilonDeltaCompiled text)
+                (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool coordinate text
+                  (epsilon_delta_bind_let pool source capture (epsilon_pool_gen_value pool coordinate) nextCoordinate
+                    (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate) continuation))))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))
 
 (def epsilon_delta_stored_assignment_fallback ((context EpsilonDeltaContext)
   (target EpsilonExpression) (value EpsilonExpression) (nextCoordinate Int) (continuation Bytes)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
-  (let targetCoordinate Int (epsilon_expression_start target)
-    (let valueCoordinate Int (epsilon_expression_start value)
-      (match (epsilon_delta_stored_expression context target store output)
-        ((EpsilonDeltaCompiled targetText)
-          (match (epsilon_delta_stored_expression context value
-            (epsilon_emit_generated "store" targetCoordinate) (epsilon_emit_generated "output" targetCoordinate))
-            ((EpsilonDeltaCompiled valueText)
-              (let write Bytes (epsilon_emit_call "epsilon_compiled_write"
-                (epsilon_emit_spaced (epsilon_emit_generated "place" targetCoordinate)
-                  (epsilon_emit_spaced (epsilon_emit_generated "value" valueCoordinate)
-                    (epsilon_emit_spaced (epsilon_emit_generated "store" valueCoordinate)
-                      (epsilon_emit_spaced (epsilon_emit_generated "output" valueCoordinate)
-                        (epsilon_emit_decimal targetCoordinate))))))
-                (EpsilonDeltaCompiled (epsilon_emit_stored_value_then targetCoordinate targetText
-                  (epsilon_emit_stored_value_then valueCoordinate valueText
-                    (epsilon_emit_stored_effect_then nextCoordinate write continuation))))))
-            ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-            ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
-        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (let targetCoordinate Int (epsilon_expression_start target)
+      (let valueCoordinate Int (epsilon_expression_start value)
+        (match (epsilon_delta_stored_expression context target store output)
+          ((EpsilonDeltaCompiled targetText)
+            (match (epsilon_delta_stored_expression context value
+              (epsilon_pool_gen_store pool targetCoordinate) (epsilon_pool_gen_output pool targetCoordinate))
+              ((EpsilonDeltaCompiled valueText)
+                (let write Bytes (epsilon_pool_call pool "epsilon_compiled_write"
+                  (epsilon_pool_spaced pool (epsilon_pool_gen_place pool targetCoordinate)
+                    (epsilon_pool_spaced pool (epsilon_pool_gen_value pool valueCoordinate)
+                      (epsilon_pool_spaced pool (epsilon_pool_gen_store pool valueCoordinate)
+                        (epsilon_pool_spaced pool (epsilon_pool_gen_output pool valueCoordinate)
+                          (epsilon_pool_decimal pool targetCoordinate))))))
+                  (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool targetCoordinate targetText
+                    (epsilon_emit_stored_value_then pool valueCoordinate valueText
+                      (epsilon_emit_stored_effect_then pool nextCoordinate write continuation))))))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))
 
 (def epsilon_delta_stored_assignment_place ((context EpsilonDeltaContext)
   (targetPlace Bytes) (targetCoordinate Int) (value EpsilonExpression)
   (nextCoordinate Int) (continuation Bytes) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
-  (if (epsilon_delta_is_total_scalar value 0)
-    (match (epsilon_delta_total_scalar context value)
-      ((EpsilonDeltaCompiled scalarText)
-        (let write Bytes (epsilon_emit_call "epsilon_compiled_write_place"
-          (epsilon_emit_spaced targetPlace
-            (epsilon_emit_spaced (epsilon_emit_call "EpsilonRuntimeInteger" scalarText)
-              (epsilon_emit_spaced store
-                (epsilon_emit_spaced output (epsilon_emit_decimal targetCoordinate))))))
-          (EpsilonDeltaCompiled (epsilon_emit_stored_effect_then nextCoordinate write continuation))))
-      ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-      ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-      ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
-    (let valueCoordinate Int (epsilon_expression_start value)
-      (match (epsilon_delta_stored_expression context value store output)
-        ((EpsilonDeltaCompiled valueText)
-          (let write Bytes (epsilon_emit_call "epsilon_compiled_write_place"
-            (epsilon_emit_spaced targetPlace
-              (epsilon_emit_spaced (epsilon_emit_generated "value" valueCoordinate)
-                (epsilon_emit_spaced (epsilon_emit_generated "store" valueCoordinate)
-                  (epsilon_emit_spaced (epsilon_emit_generated "output" valueCoordinate)
-                    (epsilon_emit_decimal targetCoordinate))))))
-            (EpsilonDeltaCompiled (epsilon_emit_stored_value_then valueCoordinate valueText
-              (epsilon_emit_stored_effect_then nextCoordinate write continuation)))))
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (if (epsilon_delta_is_total_scalar value 0)
+      (match (epsilon_delta_total_scalar context value)
+        ((EpsilonDeltaCompiled scalarText)
+          (let write Bytes (epsilon_pool_call pool "epsilon_compiled_write_place"
+            (epsilon_pool_spaced pool targetPlace
+              (epsilon_pool_spaced pool (epsilon_pool_rt_int pool scalarText)
+                (epsilon_pool_spaced pool store
+                  (epsilon_pool_spaced pool output (epsilon_pool_decimal pool targetCoordinate))))))
+            (EpsilonDeltaCompiled (epsilon_emit_stored_effect_then pool nextCoordinate write continuation))))
         ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
+      (let valueCoordinate Int (epsilon_expression_start value)
+        (match (epsilon_delta_stored_expression context value store output)
+          ((EpsilonDeltaCompiled valueText)
+            (let write Bytes (epsilon_pool_call pool "epsilon_compiled_write_place"
+              (epsilon_pool_spaced pool targetPlace
+                (epsilon_pool_spaced pool (epsilon_pool_gen_value pool valueCoordinate)
+                  (epsilon_pool_spaced pool (epsilon_pool_gen_store pool valueCoordinate)
+                    (epsilon_pool_spaced pool (epsilon_pool_gen_output pool valueCoordinate)
+                      (epsilon_pool_decimal pool targetCoordinate))))))
+              (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool valueCoordinate valueText
+                (epsilon_emit_stored_effect_then pool nextCoordinate write continuation)))))
+          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))
 
 (def epsilon_delta_stored_assignment ((context EpsilonDeltaContext)
   (target EpsilonExpression) (value EpsilonExpression) (nextCoordinate Int) (continuation Bytes)
@@ -380,34 +440,35 @@
 
 (def epsilon_delta_stored_statement ((context EpsilonDeltaContext)
   (statement EpsilonStatement) (continuation Bytes) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
-  (match statement
-    ((EpsilonLetStatement start end name typeValue initializer)
-      (epsilon_delta_stored_let context name typeValue initializer end continuation store output))
-    ((EpsilonAssignmentStatement start end target value)
-      (epsilon_delta_stored_assignment context target value end continuation store output))
-    ((EpsilonPostfixStatement start end expression)
-      (match (epsilon_delta_stored_expression context expression store output)
-        ((EpsilonDeltaCompiled text)
-          (EpsilonDeltaCompiled (epsilon_emit_stored_effect_then end text continuation)))
-        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
-    ((EpsilonAssertStatement start end expression)
-      (match (epsilon_delta_stored_expression context expression store output)
-        ((EpsilonDeltaCompiled text)
-          (let coordinate Int (epsilon_expression_start expression)
-            (let next Bytes (epsilon_emit_if
-              (epsilon_emit_call "eq" (epsilon_emit_spaced (epsilon_emit_generated "scalar" coordinate) "1"))
-              (epsilon_emit_stored_stmt_alias_effects end
-                (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate) continuation)
-              (epsilon_emit_if
-                (epsilon_emit_call "eq" (epsilon_emit_spaced (epsilon_emit_generated "scalar" coordinate) "0"))
-                (epsilon_emit_stored_trap 8 (epsilon_emit_generated "output" coordinate))
-                (epsilon_emit_stored_trap 7 (epsilon_emit_generated "output" coordinate))))
-              (EpsilonDeltaCompiled (epsilon_emit_stored_scalar_then coordinate text next)))))
-        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (match statement
+      ((EpsilonLetStatement start end name typeValue initializer)
+        (epsilon_delta_stored_let context name typeValue initializer end continuation store output))
+      ((EpsilonAssignmentStatement start end target value)
+        (epsilon_delta_stored_assignment context target value end continuation store output))
+      ((EpsilonPostfixStatement start end expression)
+        (match (epsilon_delta_stored_expression context expression store output)
+          ((EpsilonDeltaCompiled text)
+            (EpsilonDeltaCompiled (epsilon_emit_stored_effect_then pool end text continuation)))
+          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+      ((EpsilonAssertStatement start end expression)
+        (match (epsilon_delta_stored_expression context expression store output)
+          ((EpsilonDeltaCompiled text)
+            (let coordinate Int (epsilon_expression_start expression)
+              (let next Bytes (epsilon_pool_if pool
+                (epsilon_pool_eq pool (epsilon_pool_gen_scalar pool coordinate) "1")
+                (epsilon_emit_stored_stmt_alias_effects pool end
+                  (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate) continuation)
+                (epsilon_pool_if pool
+                  (epsilon_pool_eq pool (epsilon_pool_gen_scalar pool coordinate) "0")
+                  (epsilon_emit_stored_trap pool 8 (epsilon_pool_gen_output pool coordinate))
+                  (epsilon_emit_stored_trap pool 7 (epsilon_pool_gen_output pool coordinate))))
+                (EpsilonDeltaCompiled (epsilon_emit_stored_scalar_then pool coordinate text next)))))
+          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))
 
 (def epsilon_delta_stored_statement_coordinate ((statement EpsilonStatement)) Int
   (match statement
