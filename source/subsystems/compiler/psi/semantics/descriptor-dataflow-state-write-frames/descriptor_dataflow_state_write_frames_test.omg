@@ -251,51 +251,99 @@ public machine test_rank_table_and_root_destinations()
     assert_true(hit3.found && hit3.rank == 11u64);
     assert_true(!miss.found);
 
-    // WeakParams lattice: None -> One(p) -> same One(p) -> Multiple
-    let wp0: |rd|::WeakParams = |rd|::weak_params_none();
-    assert_true(!|rd|::weak_params_has_other_than(wp0, 2u64));
-    let wp1: |rd|::WeakParams = |rd|::weak_params_insert(wp0, 2u64);
-    assert_true(!|rd|::weak_params_has_other_than(wp1, 2u64));
-    assert_true(|rd|::weak_params_has_other_than(wp1, 3u64));
-    let wp1_same: |rd|::WeakParams = |rd|::weak_params_insert(wp1, 2u64);
-    assert_true(wp1_same.kind == 1u64 && !|rd|::weak_params_has_other_than(wp1_same, 2u64));
-    let wp2: |rd|::WeakParams = |rd|::weak_params_insert(wp1_same, 5u64);
-    assert_true(wp2.kind == 2u64 && |rd|::weak_params_has_other_than(wp2, 2u64));
+    mutable weak: |rd|::WeakParams;
+    assert_true(!|rd|::weak_params_has_other_than(weak, 2u64));
+    weak = |rd|::weak_params_insert(weak, 2u64);
+    assert_true(!|rd|::weak_params_has_other_than(weak, 2u64));
+    assert_true(|rd|::weak_params_has_other_than(weak, 3u64));
+    weak = |rd|::weak_params_insert(weak, 2u64);
+    assert_true(!|rd|::weak_params_has_other_than(weak, 2u64));
+    weak = |rd|::weak_params_insert(weak, 5u64);
+    assert_true(|rd|::weak_params_has_other_than(weak, 2u64));
+    assert_true(|rd|::weak_params_has_other_than(weak, 5u64));
 
-    // RootDestinations: weak + strong overlap rules on exact, prefix, and descendant paths
-    mutable dests: |rd|::RootDestinations;
-    |rd|::root_destinations_reset(@mutable dests);
-    let p_a: |rd|::DestPath = |rd|::dest_path_make(1u64, 10u64, 0u64, 0u64, 0u64);
-    let p_a_0: |rd|::DestPath = |rd|::dest_path_make(2u64, 10u64, 1u64, 0u64, 0u64);
-    let p_a_1: |rd|::DestPath = |rd|::dest_path_make(2u64, 10u64, 2u64, 0u64, 0u64);
-    let p_b: |rd|::DestPath = |rd|::dest_path_make(1u64, 20u64, 0u64, 0u64, 0u64);
+    mutable rows: [|rd|::Destination; 4];
+    let parent: |rd|::DestPath = |rd|::dest_path_make(1u64, 10u64, 0u64, 0u64, 0u64);
+    let first: |rd|::DestPath = |rd|::dest_path_make(2u64, 10u64, 1u64, 0u64, 0u64);
+    let second: |rd|::DestPath = |rd|::dest_path_make(2u64, 10u64, 2u64, 0u64, 0u64);
+    let sibling: |rd|::DestPath = |rd|::dest_path_make(1u64, 20u64, 0u64, 0u64, 0u64);
+    mutable count: u64 = record_write(@mutable rows[..], 0u64, second, false, 1u64);
+    assert_true(|rd|::root_destinations_accepts(@rows[..count], second, true, 1u64));
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], second, true, 2u64));
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], parent, true, 1u64));
+    assert_true(|rd|::root_destinations_accepts(@rows[..count], parent, false, 2u64));
 
-    // Weak write to [10, 1] by param 1: strong write to same path by param 1 is allowed, param 2 rejected
-    assert_true(|rd|::root_destinations_insert(@mutable dests, p_a_0, false, 1u64));
-    assert_true(|rd|::root_destinations_accepts(@dests, p_a_0, true, 1u64));
-    assert_true(!|rd|::root_destinations_accepts(@dests, p_a_0, true, 2u64));
-    // Strong write to ancestor [10] is rejected because sorted successor [10, 1] starts_with [10]
-    assert_true(!|rd|::root_destinations_accepts(@dests, p_a, true, 1u64));
-    // Weak write to ancestor [10] is allowed because strong_only has no descendant of [10]
-    assert_true(|rd|::root_destinations_accepts(@dests, p_a, false, 2u64));
+    count = record_write(@mutable rows[..], count, second, true, 1u64);
+    assert_true(count == 1u64);
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], second, true, 1u64));
+    assert_true(|rd|::root_destinations_accepts(@rows[..count], second, false, 1u64));
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], second, false, 2u64));
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], parent, false, 1u64));
+    assert_true(|rd|::root_destinations_accepts(@rows[..count], first, true, 2u64));
+    assert_true(|rd|::root_destinations_accepts(@rows[..count], sibling, true, 2u64));
 
-    // Promote [10, 1] to strong by param 1: duplicate strong rejected, weak by same param ok, other param rejected
-    assert_true(|rd|::root_destinations_insert(@mutable dests, p_a_0, true, 1u64));
-    assert_true(!|rd|::root_destinations_accepts(@dests, p_a_0, true, 1u64));
-    assert_true(|rd|::root_destinations_accepts(@dests, p_a_0, false, 1u64));
-    assert_true(!|rd|::root_destinations_accepts(@dests, p_a_0, false, 2u64));
-    // Weak write to ancestor [10] is now rejected because strong_only successor [10, 1] starts_with [10]
-    assert_true(!|rd|::root_destinations_accepts(@dests, p_a, false, 1u64));
+    // An earlier weak child cannot hide the strong one from a parent query.
+    count = record_write(@mutable rows[..], count, sibling, true, 2u64);
+    count = record_write(@mutable rows[..], count, first, false, 2u64);
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], parent, false, 1u64));
+    let child: |rd|::DestPath = |rd|::dest_path_make(2u64, 20u64, 1u64, 0u64, 0u64);
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], child, true, 2u64));
+    assert_true(!|rd|::root_destinations_accepts(@rows[..count], child, false, 2u64));
+}
 
-    // Sibling [10, 2] and disjoint [20] remain accepted
-    assert_true(|rd|::root_destinations_accepts(@dests, p_a_1, true, 2u64));
-    assert_true(|rd|::root_destinations_accepts(@dests, p_b, true, 2u64));
+machine record_write(
+    rows: @mutable [|rd|::Destination],
+    count: u64,
+    path: |rd|::DestPath,
+    strong: bool,
+    parameter: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= rows.length
+    crashes? Trap
+{
+    let outcome: |rd|::DestinationInsert = |rd|::root_destinations_insert(rows, count, path, strong, parameter);
+    assert_true(outcome.inserted);
+    outcome.count
+}
 
-    // Strong write to [20] blocks descendant [20, 1] for both strong and weak via prefix check
-    assert_true(|rd|::root_destinations_insert(@mutable dests, p_b, true, 2u64));
-    let p_b_1: |rd|::DestPath = |rd|::dest_path_make(2u64, 20u64, 1u64, 0u64, 0u64);
-    assert_true(!|rd|::root_destinations_accepts(@dests, p_b_1, true, 2u64));
-    assert_true(!|rd|::root_destinations_accepts(@dests, p_b_1, false, 2u64));
+public machine test_rejected_strong_destination_leaves_no_conflict()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    mutable rows: [|rd|::Destination; 17];
+    fill(@mutable rows[..16u64], 0u64);
+    let extra: |rd|::DestPath = |rd|::dest_path_make(1u64, 17u64, 0u64, 0u64, 0u64);
+    let child: |rd|::DestPath = |rd|::dest_path_make(2u64, 17u64, 1u64, 0u64, 0u64);
+    assert_true(|rd|::root_destinations_accepts(@rows[..16u64], child, false, 1u64));
+    let rejected: |rd|::DestinationInsert = |rd|::root_destinations_insert(@mutable rows[..16u64], 16u64, extra, true, 0u64);
+    assert_true(!rejected.inserted && rejected.count == 16u64);
+    assert_true(|rd|::root_destinations_accepts(@rows[..16u64], child, false, 1u64));
+
+    let existing: |rd|::DestPath = |rd|::dest_path_make(1u64, 8u64, 0u64, 0u64, 0u64);
+    assert_true(record_write(@mutable rows[..16u64], 16u64, existing, true, 0u64) == 16u64);
+    assert_true(!|rd|::root_destinations_accepts(@rows[..16u64], existing, false, 1u64));
+    assert_true(record_write(@mutable rows[..], 16u64, extra, true, 0u64) == 17u64);
+    assert_true(!|rd|::root_destinations_accepts(@rows[..], child, false, 1u64));
+
+    machine fill(
+        rows: @mutable [|rd|::Destination],
+        index: u64
+    )
+        requires index <= rows.length
+        crashes? Trap
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            true -> {
+                let path: |rd|::DestPath = |rd|::dest_path_make(1u64, index + 1u64, 0u64, 0u64, 0u64);
+                assert_true(record_write(rows, index, path, false, 0u64) == index + 1u64);
+                fill(rows, index + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
 }
 
 public machine test_flat_sorted_contents_map_and_root_range()

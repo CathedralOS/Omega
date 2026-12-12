@@ -1920,32 +1920,53 @@ impl WeakParams {
 }
 
 #[derive(Default)]
-struct DestEntry {
+struct DestinationEntry {
     strong: Option<usize>,
     weak: WeakParams,
 }
 
 #[derive(Default)]
 struct RootDestinations {
-    all: Vec<(Vec<DescriptorPathSegment>, DestEntry)>,
-    strong_only: Vec<Vec<DescriptorPathSegment>>,
+    rows: Vec<(Vec<DescriptorPathSegment>, DestinationEntry)>,
+    /// Sorted positions in `rows`. A strong path is stored only once.
+    strong_rows: Vec<usize>,
 }
 
 impl RootDestinations {
-    fn insert(&mut self, path: Vec<DescriptorPathSegment>, strong: bool, parameter: usize) {
-        if strong && let Err(index) = self.strong_only.binary_search(&path) {
-            self.strong_only.insert(index, path.clone());
-        }
-        let entry = match self
-            .all
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path.as_slice()))
-        {
-            Ok(index) => &mut self.all[index].1,
+    fn position(&self, path: &[DescriptorPathSegment]) -> Result<usize, usize> {
+        self.rows
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+    }
+
+    fn insert(
+        &mut self,
+        position: Result<usize, usize>,
+        path: std::borrow::Cow<'_, [DescriptorPathSegment]>,
+        strong: bool,
+        parameter: usize,
+    ) {
+        let index = match position {
+            Ok(index) => index,
             Err(index) => {
-                self.all.insert(index, (path, DestEntry::default()));
-                &mut self.all[index].1
+                self.rows
+                    .insert(index, (path.into_owned(), DestinationEntry::default()));
+                index
             }
         };
+        let shifted = position.is_err() && index + 1 < self.rows.len();
+        let entry = &mut self.rows[index].1;
+        if strong || shifted {
+            let start = self.strong_rows.partition_point(|&row| row < index);
+            if position.is_err() {
+                // A new row moved every later destination one slot to the right.
+                for row in &mut self.strong_rows[start..] {
+                    *row += 1;
+                }
+            }
+            if strong && entry.strong.is_none() {
+                self.strong_rows.insert(start, index);
+            }
+        }
         if strong {
             entry.strong = Some(parameter);
         } else {
@@ -1953,71 +1974,46 @@ impl RootDestinations {
         }
     }
 
-    fn accepts(&self, path: &[DescriptorPathSegment], strong: bool, parameter: usize) -> bool {
-        let exact_all = self
-            .all
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path));
-        if let Ok(index) = exact_all {
-            let entry = &self.all[index].1;
-            if strong {
-                if entry.strong.is_some() || entry.weak.has_other_than(parameter) {
+    fn accepts(
+        &self,
+        position: Result<usize, usize>,
+        path: &[DescriptorPathSegment],
+        strong: bool,
+        parameter: usize,
+    ) -> bool {
+        if self.rows.is_empty() || (!strong && self.strong_rows.is_empty()) {
+            return true;
+        }
+        let next = match position {
+            Ok(index) => {
+                let entry = &self.rows[index].1;
+                if strong {
+                    if entry.strong.is_some() || entry.weak.has_other_than(parameter) {
+                        return false;
+                    }
+                } else if entry.strong.is_some_and(|previous| previous != parameter) {
                     return false;
                 }
-            } else if let Some(strong_param) = entry.strong
-                && strong_param != parameter
+                index + 1
+            }
+            Err(index) => index,
+        };
+        for length in 0..path.len() {
+            if let Ok(index) = self.position(&path[..length])
+                && (strong || self.rows[index].1.strong.is_some())
             {
                 return false;
             }
         }
-        if strong {
-            for prefix_len in 0..path.len() {
-                let prefix = &path[..prefix_len];
-                if self
-                    .all
-                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(prefix))
-                    .is_ok()
-                {
-                    return false;
-                }
-            }
-            let next_index = match exact_all {
-                Ok(index) => index + 1,
-                Err(index) => index,
-            };
-            if self
-                .all
-                .get(next_index)
-                .is_some_and(|(next_path, _)| next_path.starts_with(path))
-            {
-                return false;
-            }
+        // All descendants are contiguous. A weak write need only check the
+        // first strong successor, even if weak children come before it.
+        let successor = if strong {
+            self.rows.get(next)
         } else {
-            for prefix_len in 0..path.len() {
-                let prefix = &path[..prefix_len];
-                if self
-                    .strong_only
-                    .binary_search_by(|existing| existing.as_slice().cmp(prefix))
-                    .is_ok()
-                {
-                    return false;
-                }
-            }
-            let next_index = match self
-                .strong_only
-                .binary_search_by(|existing| existing.as_slice().cmp(path))
-            {
-                Ok(index) => index + 1,
-                Err(index) => index,
-            };
-            if self
-                .strong_only
-                .get(next_index)
-                .is_some_and(|next_path| next_path.starts_with(path))
-            {
-                return false;
-            }
-        }
-        true
+            let start = self.strong_rows.partition_point(|&row| row < next);
+            self.strong_rows.get(start).map(|&index| &self.rows[index])
+        };
+        successor.is_none_or(|(candidate, _)| !candidate.starts_with(path))
     }
 }
 
@@ -2100,8 +2096,11 @@ impl DestinationOverlapTracker {
                         .chain(remaining.drain(..))
                         .chain(std::iter::once(destination))
                     {
-                        Self::root_destinations(&mut roots, write.location.root).insert(
-                            write.location.path,
+                        let destinations = Self::root_destinations(&mut roots, write.location.root);
+                        let position = destinations.position(&write.location.path);
+                        destinations.insert(
+                            position,
+                            std::borrow::Cow::Owned(write.location.path),
                             write.strong,
                             write.parameter,
                         );
@@ -2111,12 +2110,16 @@ impl DestinationOverlapTracker {
             }
             Self::Indexed(roots) => {
                 let destinations = Self::root_destinations(roots, location.root);
-                if !destinations.all.is_empty()
-                    && !destinations.accepts(&location.path, strong, parameter)
-                {
+                let position = destinations.position(&location.path);
+                if !destinations.accepts(position, &location.path, strong, parameter) {
                     return Err("two call writes overlap in the caller");
                 }
-                destinations.insert(location.path.clone(), strong, parameter);
+                destinations.insert(
+                    position,
+                    std::borrow::Cow::Borrowed(&location.path),
+                    strong,
+                    parameter,
+                );
             }
         }
         Ok(())
@@ -2169,6 +2172,47 @@ mod overlap_tracker_tests {
                 && (strong || *definite)
                 && (location.contains(previous) || previous.contains(location))
         })
+    }
+
+    #[test]
+    fn strong_destinations_follow_shuffled_insertions_and_upgrades() {
+        let mut tracker = DestinationOverlapTracker::new();
+        for field in 10..=18 {
+            tracker
+                .check_and_insert(&loc(1, &[field]), false, 0)
+                .unwrap();
+        }
+        // Insert a strong child, then shift its row with earlier weak and strong writes.
+        tracker.check_and_insert(&loc(1, &[4, 2]), true, 0).unwrap();
+        tracker
+            .check_and_insert(&loc(1, &[4, 1]), false, 1)
+            .unwrap();
+        tracker.check_and_insert(&loc(1, &[2]), true, 2).unwrap();
+        assert!(tracker.check_and_insert(&loc(1, &[4]), false, 1).is_err());
+        assert!(
+            tracker
+                .check_and_insert(&loc(1, &[4, 2, 1]), false, 0)
+                .is_err()
+        );
+        tracker
+            .check_and_insert(&loc(1, &[4, 1, 1]), false, 1)
+            .unwrap();
+
+        // Upgrade an existing weak path, then insert before it again.
+        tracker.check_and_insert(&loc(1, &[13]), true, 0).unwrap();
+        tracker
+            .check_and_insert(&loc(1, &[12, 1]), false, 1)
+            .unwrap();
+        assert!(
+            tracker
+                .check_and_insert(&loc(1, &[13, 1]), false, 0)
+                .is_err()
+        );
+        assert!(tracker.check_and_insert(&loc(1, &[13]), false, 2).is_err());
+        tracker.check_and_insert(&loc(1, &[13]), false, 0).unwrap();
+        tracker
+            .check_and_insert(&loc(1, &[14, 1]), false, 1)
+            .unwrap();
     }
 
     #[test]
