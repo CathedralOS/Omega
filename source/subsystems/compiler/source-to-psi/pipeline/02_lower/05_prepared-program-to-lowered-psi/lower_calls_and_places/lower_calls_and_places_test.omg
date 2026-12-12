@@ -1,0 +1,313 @@
+use calls.omg as c;
+use reads.omg as r;
+
+public trait Stage05LowerCallsAndPlacesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_call_argument_lanes_and_fast_paths()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable args: [|c|::CallArgSpec; 16];
+    // Arg 0: scalar
+    args[0u64] = |c|::CallArgSpec {
+        is_erased: false,
+        is_erased_record: false,
+        erased_proof_fields: 0u64,
+        is_borrow: false,
+        borrow_access: 0u64,
+        formal_access: 0u64,
+        is_record: false,
+        is_owned_temp: false,
+        has_lent_temp: false
+    };
+    // Arg 1: exclusive mutable borrow of owned temporary (with scalar result -> retires home)
+    args[1u64] = |c|::CallArgSpec {
+        is_erased: false,
+        is_erased_record: false,
+        erased_proof_fields: 0u64,
+        is_borrow: true,
+        borrow_access: |c|::access_mutable(),
+        formal_access: |c|::access_mutable(),
+        is_record: true,
+        is_owned_temp: true,
+        has_lent_temp: false
+    };
+    // Arg 2: erased record proof
+    args[2u64] = |c|::CallArgSpec {
+        is_erased: true,
+        is_erased_record: true,
+        erased_proof_fields: 0u64,
+        is_borrow: false,
+        borrow_access: 0u64,
+        formal_access: 0u64,
+        is_record: true,
+        is_owned_temp: false,
+        has_lent_temp: false
+    };
+    // Arg 3: owned record argument (retires staging home)
+    args[3u64] = |c|::CallArgSpec {
+        is_erased: false,
+        is_erased_record: false,
+        erased_proof_fields: 0u64,
+        is_borrow: false,
+        borrow_access: 0u64,
+        formal_access: 0u64,
+        is_record: true,
+        is_owned_temp: false,
+        has_lent_temp: false
+    };
+
+    // Crash-free, requires-free machine call returning scalar:
+    // Expect 0 call_storage_allocs, 0 loan_vec_allocs, 0 req_patch_ops, 0 extra_signature_clones!
+    let sig: |c|::CallSignatureSpec = |c|::CallSignatureSpec {
+        result_kind: |c|::result_scalar(),
+        result_rigid_id: 0u64,
+        must_crash: false,
+        result_uninhabited: false,
+        postcondition_false: false,
+        termination_silent: false,
+        requires_count: 0u64,
+        crash_route_count: 0u64,
+        theorem_count: 0u64,
+        boundary_normal_return: true,
+        observes_storage: false
+    };
+    let s: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_scalar(), 0u64, 0u64, sig, @args, 4u64);
+    assert_true(s.status == |c|::status_ok());
+    assert_true(s.op_kind == |c|::op_call_structural_scalar());
+    assert_true(!s.ended_path);
+    assert_true(s.actual_count == 3u64);
+    assert_true(s.scalar_count == 1u64);
+    assert_true(s.structural_count == 2u64);
+    assert_true(s.proof_count == 1u64);
+    assert_true(s.loan_count == 1u64);
+    assert_true(s.exclusive_loan_count == 1u64);
+    assert_true(s.home_retire_count == 2u64);
+    assert_true(s.call_storage_allocs == 0u64);
+    assert_true(s.loan_vec_allocs == 0u64);
+    assert_true(s.req_patch_ops == 0u64);
+    assert_true(s.extra_signature_clones == 0u64);
+
+    // Pure scalar call -> OperationKind::Call.
+    let pure_s: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_scalar(), 0u64, 0u64, sig, @args, 1u64);
+    assert_true(pure_s.status == |c|::status_ok());
+    assert_true(pure_s.op_kind == |c|::op_call());
+}
+
+public machine test_call_completion_no_normal_and_empty_result()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable args: [|c|::CallArgSpec; 16];
+    args[0u64] = |c|::CallArgSpec {
+        is_erased: false,
+        is_erased_record: false,
+        erased_proof_fields: 0u64,
+        is_borrow: true,
+        borrow_access: |c|::access_shared(),
+        formal_access: |c|::access_shared(),
+        is_record: true,
+        is_owned_temp: false,
+        has_lent_temp: false
+    };
+
+    // 1. Machine call with must_crash -> InvokeNoNormal, ended_path=true, no home retirement.
+    let no_norm_sig: |c|::CallSignatureSpec = |c|::CallSignatureSpec {
+        result_kind: |c|::result_unit(),
+        result_rigid_id: 0u64,
+        must_crash: true,
+        result_uninhabited: false,
+        postcondition_false: false,
+        termination_silent: false,
+        requires_count: 1u64,
+        crash_route_count: 2u64,
+        theorem_count: 0u64,
+        boundary_normal_return: false,
+        observes_storage: false
+    };
+    let s1: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_unit(), 0u64, 0u64, no_norm_sig, @args, 1u64);
+    assert_true(s1.status == |c|::status_ok());
+    assert_true(s1.op_kind == |c|::op_invoke_no_normal());
+    assert_true(s1.ended_path && !s1.emitted_eliminate_empty);
+    assert_true(s1.requirement_obligations == 1u64);
+    assert_true(s1.crash_obligations == 2u64);
+    assert_true(s1.call_storage_allocs == 1u64);
+    assert_true(s1.loan_vec_allocs == 1u64);
+    assert_true(s1.req_patch_ops == 1u64);
+
+    // 2. Selected callable returning uninhabited record -> CallMachine + EliminateEmpty!
+    let empty_sig: |c|::CallSignatureSpec = |c|::CallSignatureSpec {
+        result_kind: |c|::result_record(),
+        result_rigid_id: 0u64,
+        must_crash: false,
+        result_uninhabited: true,
+        postcondition_false: false,
+        termination_silent: false,
+        requires_count: 0u64,
+        crash_route_count: 0u64,
+        theorem_count: 0u64,
+        boundary_normal_return: true,
+        observes_storage: false
+    };
+    let s2: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_selected(), false, false, false, |c|::result_record(), 0u64, 0u64, empty_sig, @args, 1u64);
+    assert_true(s2.status == |c|::status_ok());
+    assert_true(s2.op_kind == |c|::op_call_machine());
+    assert_true(s2.ended_path && s2.emitted_eliminate_empty);
+
+    // 3. Boundary call without termination guarantee from terminating caller -> refused.
+    let silent_boundary: |c|::CallSignatureSpec = |c|::CallSignatureSpec {
+        result_kind: |c|::result_unit(),
+        result_rigid_id: 0u64,
+        must_crash: false,
+        result_uninhabited: false,
+        postcondition_false: false,
+        termination_silent: true,
+        requires_count: 0u64,
+        crash_route_count: 0u64,
+        theorem_count: 0u64,
+        boundary_normal_return: true,
+        observes_storage: false
+    };
+    let s3: |c|::CallLoweringSummary = |c|::lower_call(
+        |c|::target_boundary(),
+        false,
+        false,
+        false,
+        |c|::result_unit(),
+        0u64,
+        0u64,
+        silent_boundary,
+        @args,
+        0u64
+    );
+    assert_true(s3.status == |c|::status_err_boundary_termination());
+}
+
+public machine test_readable_contents_view_split_and_payload_read()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable steps: [|r|::PathStep; 16];
+    // Step 0: Field on plain record
+    steps[0u64] = |r|::PathStep {
+        kind: |r|::step_field(),
+        owner_shape: |r|::shape_plain_record(),
+        owner_access: |r|::access_shared(),
+        owner_copyable: true,
+        has_fixed_extent: false,
+        case_id: 0u64,
+        field_id: 1u64
+    };
+    // Step 1: Index on shared ElementView
+    steps[1u64] = |r|::PathStep {
+        kind: |r|::step_index(),
+        owner_shape: |r|::shape_element_view(),
+        owner_access: |r|::access_shared(),
+        owner_copyable: false,
+        has_fixed_extent: false,
+        case_id: 0u64,
+        field_id: 0u64
+    };
+    // Step 2: Field inside element
+    steps[2u64] = |r|::PathStep {
+        kind: |r|::step_field(),
+        owner_shape: |r|::shape_plain_record(),
+        owner_access: |r|::access_owned(),
+        owner_copyable: true,
+        has_fixed_extent: false,
+        case_id: 0u64,
+        field_id: 2u64
+    };
+
+    assert_true(|r|::readable_contents(|r|::access_shared(), @steps, 3u64));
+    assert_true(!|r|::readable_contents(|r|::access_write_only(), @steps, 3u64));
+
+    let split: |r|::ViewSplit = |r|::find_element_view_projection(@steps, 3u64);
+    assert_true(split.found && (split.position == 1u64) && !split.has_copyable_referent_suffix);
+    assert_true(|r|::check_element_view_static_suffix(@steps, 2u64, 3u64));
+
+    // Step 2 replaced with copyable Referent -> split finds copyable referent at offset 0.
+    steps[2u64] = |r|::PathStep {
+        kind: |r|::step_referent(),
+        owner_shape: |r|::shape_reference(),
+        owner_access: |r|::access_shared(),
+        owner_copyable: true,
+        has_fixed_extent: false,
+        case_id: 0u64,
+        field_id: 0u64
+    };
+    let split2: |r|::ViewSplit = |r|::find_element_view_projection(@steps, 3u64);
+    assert_true(split2.found && split2.has_copyable_referent_suffix && (split2.referent_rel_offset == 0u64));
+
+    // Write-only reference step blocks readability.
+    steps[2u64] = |r|::PathStep {
+        kind: |r|::step_referent(),
+        owner_shape: |r|::shape_reference(),
+        owner_access: |r|::access_write_only(),
+        owner_copyable: true,
+        has_fixed_extent: false,
+        case_id: 0u64,
+        field_id: 0u64
+    };
+    assert_true(!|r|::readable_contents(|r|::access_shared(), @steps, 3u64));
+
+    // Payload read planning.
+    assert_true(|r|::plan_payload_read(true, @steps, 2u64) == |r|::payload_use_bound_param());
+    assert_true(|r|::plan_payload_read(false, @steps, 2u64) == |r|::payload_read_projected());
+    steps[1u64] = |r|::PathStep {
+        kind: |r|::step_payload(),
+        owner_shape: |r|::shape_plain_record(),
+        owner_access: |r|::access_owned(),
+        owner_copyable: true,
+        has_fixed_extent: false,
+        case_id: 1u64,
+        field_id: 0u64
+    };
+    assert_true(|r|::plan_payload_read(false, @steps, 2u64) == |r|::payload_refuse_nested());
+}
+
+public machine test_structural_equal_and_collection_length_plans()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Byte sequence equality (0 cases, 0 heap vec allocs).
+    let p_byte: |r|::StructuralEqualPlan = |r|::plan_structural_equal(0u64, false, true, false, false, false);
+    assert_true((p_byte.kind == |r|::eq_byte_sequence()) && (p_byte.heap_vec_allocs == 0u64));
+
+    // 2. Payload-free copyable case equality -> single case membership test.
+    let p_case: |r|::StructuralEqualPlan = |r|::plan_structural_equal(3u64, true, true, false, false, false);
+    assert_true((p_case.kind == |r|::eq_single_case_membership()) && (p_case.membership_checks == 1u64));
+
+    // 3. General enum equality -> linear membership checks + stack temp array (0 heap allocs).
+    let p_enum: |r|::StructuralEqualPlan = |r|::plan_structural_equal(4u64, false, true, false, true, true);
+    assert_true((p_enum.kind == |r|::eq_enum_dispatch()) && (p_enum.membership_checks == 4u64) && (p_enum.stack_temp_homes == 2u64) && (p_enum.heap_vec_allocs == 0u64));
+
+    // 4. Collection length value-only path avoids cloning storage path.
+    let len_only: |r|::CollectionLengthPlan = |r|::plan_collection_length(true, true, false);
+    assert_true(len_only.uses_field_length_op && len_only.pops_final_segment && (len_only.path_clones == 0u64));
+
+    let len_with_src: |r|::CollectionLengthPlan = |r|::plan_collection_length(false, false, true);
+    assert_true(!len_with_src.uses_field_length_op && !len_with_src.pops_final_segment && (len_with_src.path_clones == 1u64));
+}
