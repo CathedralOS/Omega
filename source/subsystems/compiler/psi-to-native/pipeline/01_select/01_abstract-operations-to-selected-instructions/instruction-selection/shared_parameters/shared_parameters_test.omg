@@ -1,0 +1,196 @@
+use shared_parameters.omg as sp;
+
+public trait SharedParametersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_two_tier_root_solver_and_dominators()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    // 4 slots:
+    // - slot 0: entry invariant 77 + self-loop (0 -> 0) => Pass 1 resolves to Invariant(77)
+    // - slot 1: receives slot 0 + self-loop (1 -> 1) => Pass 1 resolves to Invariant(77)
+    // - slot 2: opaque external edge + loop back from slot 3 => fails Pass 1, becomes Anchor(2) in Pass 2
+    // - slot 3: receives slot 2 only => Pass 2 resolves to Anchor(2)
+    mutable slots: [|sp|::SlotDescriptor; 4];
+    slots[0u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: false,
+        edge_start: 0u32,
+        edge_count: 2u32
+    };
+    slots[1u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: false,
+        edge_start: 2u32,
+        edge_count: 2u32
+    };
+    slots[2u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: true,
+        edge_start: 4u32,
+        edge_count: 2u32
+    };
+    slots[3u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: false,
+        edge_start: 6u32,
+        edge_count: 1u32
+    };
+
+    mutable edges: [|sp|::SlotEdge; 7];
+    edges[0u64] = |sp|::SlotEdge { kind: |sp|::EDGE_INVARIANT, target_id: 77u32 };
+    edges[1u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
+    edges[2u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
+    edges[3u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 1u32 };
+    edges[4u64] = |sp|::SlotEdge { kind: |sp|::EDGE_OPAQUE, target_id: 0u32 };
+    edges[5u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 3u32 };
+    edges[6u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 2u32 };
+
+    mutable pass1: [|sp|::RootLatticeValue; 4];
+    mutable pass2: [|sp|::RootLatticeValue; 4];
+    mutable is_anchor: [bool; 4];
+    |sp|::solve_two_tier_roots(@slots[..], @edges[..], @mutable pass1[..], @mutable pass2[..], @mutable is_anchor[..]);
+
+    require_true(pass2[0u64].tag == |sp|::LATTICE_INVARIANT && pass2[0u64].root_id == 77u32);
+    require_true(pass2[1u64].tag == |sp|::LATTICE_INVARIANT && pass2[1u64].root_id == 77u32);
+    require_true(pass2[2u64].tag == |sp|::LATTICE_ANCHOR && pass2[2u64].root_id == 2u32);
+    require_true(pass2[3u64].tag == |sp|::LATTICE_ANCHOR && pass2[3u64].root_id == 2u32);
+    require_true(is_anchor[2u64] && !is_anchor[3u64]);
+
+    // Diamond CFG: 0 -> {1, 2}, 1 -> {3}, 2 -> {3}, plus unreachable block 4.
+    mutable succ_spans: [|sp|::CfgEdgeSpan; 5];
+    succ_spans[0u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 2u32 };
+    succ_spans[1u64] = |sp|::CfgEdgeSpan { start_index: 2u32, edge_count: 1u32 };
+    succ_spans[2u64] = |sp|::CfgEdgeSpan { start_index: 3u32, edge_count: 1u32 };
+    succ_spans[3u64] = |sp|::CfgEdgeSpan { start_index: 4u32, edge_count: 0u32 };
+    succ_spans[4u64] = |sp|::CfgEdgeSpan { start_index: 4u32, edge_count: 0u32 };
+
+    mutable succ_pool: [u32; 4];
+    succ_pool[0u64] = 1u32;
+    succ_pool[1u64] = 2u32;
+    succ_pool[2u64] = 3u32;
+    succ_pool[3u64] = 3u32;
+
+    mutable pred_spans: [|sp|::CfgEdgeSpan; 5];
+    pred_spans[0u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 };
+    pred_spans[1u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 1u32 };
+    pred_spans[2u64] = |sp|::CfgEdgeSpan { start_index: 1u32, edge_count: 1u32 };
+    pred_spans[3u64] = |sp|::CfgEdgeSpan { start_index: 2u32, edge_count: 2u32 };
+    pred_spans[4u64] = |sp|::CfgEdgeSpan { start_index: 4u32, edge_count: 0u32 };
+
+    mutable pred_pool: [u32; 4];
+    pred_pool[0u64] = 0u32;
+    pred_pool[1u64] = 0u32;
+    pred_pool[2u64] = 1u32;
+    pred_pool[3u64] = 2u32;
+
+    mutable reachable: [bool; 5];
+    mutable bfs_queue: [u32; 5];
+    mutable dom_bits: [u64; 5];
+    let live_blocks: u64 = |sp|::compute_dominators_64(
+        @succ_spans[..],
+        @succ_pool[..],
+        @pred_spans[..],
+        @pred_pool[..],
+        0u64,
+        @mutable reachable[..],
+        @mutable bfs_queue[..],
+        @mutable dom_bits[..]
+    );
+    require_true(live_blocks == 4u64);
+    require_true(|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 0u64, 3u64));
+    require_true(!|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 1u64, 3u64));
+    require_true(!|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 2u64, 3u64));
+    require_true(!|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 0u64, 4u64));
+}
+
+public machine test_noop_edge_clearing_and_invariance_rules()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    // Binding 0: self-noop to slot 10 (no conflicting write -> cleared).
+    // Binding 1: self-noop to slot 20 (conflicts with binding 2 writing slot 20 -> NOT cleared).
+    // Binding 2: non-noop write to slot 20.
+    // Binding 3: unused binding to slot 10 (does not block clearing binding 0).
+    mutable bindings: [|sp|::EdgeBindingCandidate; 4];
+    bindings[0u64] = |sp|::EdgeBindingCandidate {
+        destination_slot_id: 10u32,
+        is_unused: false,
+        is_self_noop: true
+    };
+    bindings[1u64] = |sp|::EdgeBindingCandidate {
+        destination_slot_id: 20u32,
+        is_unused: false,
+        is_self_noop: true
+    };
+    bindings[2u64] = |sp|::EdgeBindingCandidate {
+        destination_slot_id: 20u32,
+        is_unused: false,
+        is_self_noop: false
+    };
+    bindings[3u64] = |sp|::EdgeBindingCandidate {
+        destination_slot_id: 10u32,
+        is_unused: true,
+        is_self_noop: false
+    };
+
+    mutable cleared: [bool; 4];
+    let cleared_count: u64 = |sp|::filter_noop_edge_bindings(@bindings[..], @mutable cleared[..]);
+    require_true(cleared_count == 1u64);
+    require_true(cleared[0u64]);
+    require_true(!cleared[1u64]);
+    require_true(!cleared[2u64]);
+    require_true(!cleared[3u64]);
+
+    // Entry-invariant register & WholeValue invariant source checks.
+    require_true(|sp|::is_entry_invariant_register(0u32, false, false, false, |sp|::RegisterOriginKind::StructuralParameter));
+    require_true(!|sp|::is_entry_invariant_register(0u32, false, false, false, |sp|::RegisterOriginKind::Other));
+    require_true(|sp|::is_entry_invariant_register(1u32, true, false, false, |sp|::RegisterOriginKind::Other));
+    require_true(!|sp|::is_entry_invariant_register(1u32, true, true, false, |sp|::RegisterOriginKind::Other));
+
+    require_true(|sp|::is_whole_value_invariant_source(|sp|::StructuralAccessKind::SharedBorrow, true, true, false, false, |sp|::RegisterOriginKind::Other));
+    require_true(!|sp|::is_whole_value_invariant_source(|sp|::StructuralAccessKind::SharedBorrow, true, true, false, true, |sp|::RegisterOriginKind::Other));
+    require_true(!|sp|::is_whole_value_invariant_source(
+        |sp|::StructuralAccessKind::Owned,
+        true,
+        false,
+        false,
+        false,
+        |sp|::RegisterOriginKind::StructuralParameter
+    ));
+    require_true(|sp|::is_whole_value_invariant_source(
+        |sp|::StructuralAccessKind::MutableBorrow,
+        true,
+        false,
+        false,
+        false,
+        |sp|::RegisterOriginKind::AbiTransport
+    ));
+}

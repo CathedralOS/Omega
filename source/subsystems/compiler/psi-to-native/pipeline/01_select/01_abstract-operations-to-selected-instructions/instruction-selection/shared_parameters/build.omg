@@ -1,0 +1,8 @@
+use shared_parameters_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "shared_parameters" };
+    _ = builder.tests.group::<|tests|::SharedParametersTests::run>();
+}
