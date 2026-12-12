@@ -1,0 +1,8 @@
+use lower_machine_order_and_ranking_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_lower_machine_order_and_ranking" };
+    _ = builder.tests.group::<|tests|::Stage05LowerMachineOrderAndRankingTests::run>();
+}

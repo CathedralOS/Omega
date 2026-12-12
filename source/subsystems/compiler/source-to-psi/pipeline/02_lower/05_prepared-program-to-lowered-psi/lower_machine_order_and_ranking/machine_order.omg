@@ -1,0 +1,949 @@
+// Stage 05 machine-order speculative wave scheduler and walk refusal mapping.
+// Mirrors `lower/machine_order.rs` with flat reusable wave/next buffers and
+// zero-scan staleness fast paths when no caller-visible mutation occurred.
+
+public machine outcome_unchanged(
+) -> u64 {
+    0u64
+}
+
+public machine outcome_analysis_invariant(
+) -> u64 {
+    1u64
+}
+
+public machine outcome_local_only(
+) -> u64 {
+    2u64
+}
+
+public machine outcome_affects_callers(
+) -> u64 {
+    3u64
+}
+
+public machine site_machine(
+) -> u64 {
+    0u64
+}
+
+public machine site_operation(
+) -> u64 {
+    1u64
+}
+
+public machine site_edge(
+) -> u64 {
+    2u64
+}
+
+public machine reason_unestablished(
+) -> u64 {
+    1u64
+}
+
+public machine reason_violation(
+) -> u64 {
+    2u64
+}
+
+public machine reason_unsupported(
+) -> u64 {
+    3u64
+}
+
+public machine reason_foreign_identity(
+) -> u64 {
+    4u64
+}
+
+public machine affine_err_unavailable(
+) -> u64 {
+    1u64
+}
+
+public machine affine_err_linear_replacement(
+) -> u64 {
+    2u64
+}
+
+public machine affine_err_unconsumed(
+) -> u64 {
+    3u64
+}
+
+public machine affine_err_missing_active_case(
+) -> u64 {
+    4u64
+}
+
+public machine affine_err_unsupported(
+) -> u64 {
+    5u64
+}
+
+public machine affine_err_violation(
+) -> u64 {
+    6u64
+}
+
+public machine affine_err_malformed(
+) -> u64 {
+    7u64
+}
+
+public machine detail_unavailable(
+) -> u64 {
+    10u64
+}
+
+public machine detail_linear_replacement(
+) -> u64 {
+    20u64
+}
+
+public machine detail_unconsumed_exit(
+) -> u64 {
+    30u64
+}
+
+public machine detail_unconsumed_join(
+) -> u64 {
+    31u64
+}
+
+public machine detail_missing_active_case(
+) -> u64 {
+    40u64
+}
+
+public machine detail_unsupported(
+) -> u64 {
+    50u64
+}
+
+public machine detail_violation(
+) -> u64 {
+    60u64
+}
+
+public machine detail_malformed(
+) -> u64 {
+    70u64
+}
+
+public data WalkRefusal [copy] {
+    concerns_kind: u64;
+    concerns_id: u64;
+    reason_kind: u64;
+    detail_tag: u64;
+}
+
+public data OriginLookup [copy] {
+    found: bool;
+    origin_id: u64;
+}
+
+public machine walk_refusal_new(
+    error_kind: u64,
+    site_kind: u64,
+    site_id: u64,
+    at_join: bool
+) -> WalkRefusal {
+    let reason: u64 = match error_kind {
+        1u64 -> reason_unestablished(),
+        2u64 -> reason_violation(),
+        3u64 -> reason_violation(),
+        4u64 -> reason_unsupported(),
+        5u64 -> reason_unsupported(),
+        6u64 -> reason_violation(),
+        _ -> reason_foreign_identity()
+    };
+    let detail: u64 = match error_kind {
+        1u64 -> detail_unavailable(),
+        2u64 -> detail_linear_replacement(),
+        3u64 ->
+            match at_join {
+                true -> detail_unconsumed_join(),
+                false -> detail_unconsumed_exit()
+            },
+        4u64 -> detail_missing_active_case(),
+        5u64 -> detail_unsupported(),
+        6u64 -> detail_violation(),
+        _ -> detail_malformed()
+    };
+    WalkRefusal {
+        concerns_kind: site_kind,
+        concerns_id: site_id,
+        reason_kind: reason,
+        detail_tag: detail
+    }
+}
+
+public machine walk_refusal_origin(
+    refusal: WalkRefusal,
+    has_sources: bool,
+    op_origins: @[u64; 16],
+    op_count: u64,
+    edge_origins: @[u64; 16],
+    edge_count: u64
+) -> OriginLookup {
+    match has_sources {
+        false -> OriginLookup { found: false, origin_id: 0u64 },
+        true ->
+            match refusal.concerns_kind {
+                1u64 ->
+                    match (refusal.concerns_id < op_count) && (refusal.concerns_id < 16u64) {
+                        true -> OriginLookup { found: true, origin_id: op_origins[refusal.concerns_id] },
+                        false -> OriginLookup { found: false, origin_id: 0u64 }
+                    },
+                2u64 ->
+                    match (refusal.concerns_id < edge_count) && (refusal.concerns_id < 16u64) {
+                        true -> OriginLookup { found: true, origin_id: edge_origins[refusal.concerns_id] },
+                        false -> OriginLookup { found: false, origin_id: 0u64 }
+                    },
+                _ -> OriginLookup { found: false, origin_id: 0u64 }
+            }
+    }
+}
+
+// Machine scheduling slot (machine IDs are dense 0..count for flat indexing).
+public data MachineSpec [copy] {
+    has_advance: bool;
+    reads_known: bool;
+    read_start: u64;
+    read_len: u64;
+    apply_outcome: u64;
+}
+
+public data ScheduleSummary [copy] {
+    used_wave_mode: bool;
+    wave_count: u64;
+    replan_count: u64;
+    stale_scans: u64;
+    applied_count: u64;
+    committed_edits: u64;
+    dirty_count: u64;
+    mutated_caller_visible: u64;
+    round_builds: u64;
+}
+
+public machine can_wave_schedule(
+    specs: @[MachineSpec; 16],
+    count: u64,
+    workers: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (count >= 2u64) && (workers > 1u64) {
+        false -> false,
+        true ->
+            match (idx < count) && (idx < 16u64) {
+                false -> true,
+                true -> {
+                    let spec: MachineSpec = specs[idx];
+                    match spec.has_advance && spec.reads_known {
+                        false -> false,
+                        true -> can_wave_schedule(specs, count, workers, idx + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine reads_all_ready(
+    deps: @[u64; 64],
+    unapplied: @[bool; 16],
+    self_id: u64,
+    pos: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    match (pos < end) && (pos < 64u64) {
+        false -> true,
+        true -> {
+            let dep: u64 = deps[pos];
+            let dep_ready: bool = match dep == self_id {
+                true -> true,
+                false ->
+                    match dep < 16u64 {
+                        true -> !unapplied[dep],
+                        false -> true
+                    }
+            };
+            match dep_ready {
+                false -> false,
+                true -> reads_all_ready(deps, unapplied, self_id, pos + 1u64, end)
+            }
+        }
+    }
+}
+
+machine reads_any_mutated(
+    deps: @[u64; 64],
+    mutated: @[bool; 16],
+    pos: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    match (pos < end) && (pos < 64u64) {
+        false -> false,
+        true -> {
+            let dep: u64 = deps[pos];
+            let hit: bool = match dep < 16u64 {
+                true -> mutated[dep],
+                false -> false
+            };
+            match hit {
+                true -> true,
+                false -> reads_any_mutated(deps, mutated, pos + 1u64, end)
+            }
+        }
+    }
+}
+
+public data PartitionCounts [copy] {
+    wave_len: u64;
+    next_len: u64;
+}
+
+machine partition_wave_loop(
+    specs: @[MachineSpec; 16],
+    deps: @[u64; 64],
+    unapplied: @[bool; 16],
+    remaining: @[u64; 16],
+    rem_len: u64,
+    pos: u64,
+    wave: @mutable [u64; 16],
+    wave_len: u64,
+    next: @mutable [u64; 16],
+    next_len: u64
+) -> PartitionCounts
+    terminates?
+{
+    match (pos < rem_len) && (pos < 16u64) {
+        false -> PartitionCounts { wave_len: wave_len, next_len: next_len },
+        true -> {
+            let slot: u64 = remaining[pos];
+            let ready: bool = match slot < 16u64 {
+                true -> {
+                    let spec: MachineSpec = specs[slot];
+                    match spec.reads_known {
+                        false -> false,
+                        true ->
+                            match (spec.read_start <= 64u64) && (spec.read_len <= (64u64 - spec.read_start)) {
+                                true -> reads_all_ready(deps, unapplied, slot, spec.read_start, spec.read_start + spec.read_len),
+                                false -> false
+                            }
+                    }
+                },
+                false -> false
+            };
+            match ready {
+                true ->
+                    match wave_len < 16u64 {
+                        true -> {
+                            wave[wave_len] = slot;
+                            partition_wave_loop(specs, deps, unapplied, remaining, rem_len, pos + 1u64, wave, wave_len + 1u64, next, next_len)
+                        },
+                        false -> partition_wave_loop(specs, deps, unapplied, remaining, rem_len, pos + 1u64, wave, wave_len, next, next_len)
+                    },
+                false ->
+                    match next_len < 16u64 {
+                        true -> {
+                            next[next_len] = slot;
+                            partition_wave_loop(specs, deps, unapplied, remaining, rem_len, pos + 1u64, wave, wave_len, next, next_len + 1u64)
+                        },
+                        false -> partition_wave_loop(specs, deps, unapplied, remaining, rem_len, pos + 1u64, wave, wave_len, next, next_len)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_left_u64(
+    arr: @mutable [u64; 16],
+    len: u64,
+    pos: u64
+) -> u64
+    terminates?
+{
+    match (pos < 15u64) && ((pos + 1u64) < len) {
+        false ->
+            match len > 0u64 {
+                true -> len - 1u64,
+                false -> 0u64
+            },
+        true -> {
+            arr[pos] = arr[pos + 1u64];
+            shift_left_u64(arr, len, pos + 1u64)
+        }
+    }
+}
+
+machine copy_u64_slice(
+    dst: @mutable [u64; 16],
+    src: @[u64; 16],
+    len: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos < len) && (pos < 16u64) {
+        false -> true,
+        true -> {
+            dst[pos] = src[pos];
+            copy_u64_slice(dst, src, len, pos + 1u64)
+        }
+    }
+}
+
+machine count_stale_in_wave(
+    specs: @[MachineSpec; 16],
+    deps: @[u64; 64],
+    mutated: @[bool; 16],
+    wave: @[u64; 16],
+    wave_len: u64,
+    pos: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match (pos < wave_len) && (pos < 16u64) && (acc < 1000u64) {
+        false -> acc,
+        true -> {
+            let slot: u64 = wave[pos];
+            let is_stale: bool = match slot < 16u64 {
+                true -> {
+                    let spec: MachineSpec = specs[slot];
+                    match spec.reads_known {
+                        false -> true,
+                        true ->
+                            match (spec.read_start <= 64u64) && (spec.read_len <= (64u64 - spec.read_start)) {
+                                true -> reads_any_mutated(deps, mutated, spec.read_start, spec.read_start + spec.read_len),
+                                false -> true
+                            }
+                    }
+                },
+                false -> false
+            };
+            let next_acc: u64 = match is_stale {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_stale_in_wave(specs, deps, mutated, wave, wave_len, pos + 1u64, next_acc)
+        }
+    }
+}
+
+public data WaveApplyDelta [copy] {
+    applied: u64;
+    committed: u64;
+    dirty: u64;
+    mutated_added: u64;
+}
+
+machine apply_wave_loop(
+    specs: @[MachineSpec; 16],
+    wave: @[u64; 16],
+    wave_len: u64,
+    pos: u64,
+    unapplied: @mutable [bool; 16],
+    mutated: @mutable [bool; 16],
+    applied: u64,
+    committed: u64,
+    dirty: u64,
+    mutated_added: u64
+) -> WaveApplyDelta
+    terminates?
+{
+    match (pos < wave_len) && (pos < 16u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
+        false -> WaveApplyDelta {
+                applied: applied,
+                committed: committed,
+                dirty: dirty,
+                mutated_added: mutated_added
+            },
+        true -> {
+            let slot: u64 = wave[pos];
+            match slot < 16u64 {
+                false -> apply_wave_loop(specs, wave, wave_len, pos + 1u64, unapplied, mutated, applied, committed, dirty, mutated_added),
+                true -> {
+                    unapplied[slot] = false;
+                    let outcome: u64 = specs[slot].apply_outcome;
+                    let next_committed: u64 = match outcome == outcome_unchanged() {
+                        true -> committed,
+                        false -> committed + 1u64
+                    };
+                    let next_dirty: u64 = match (outcome == outcome_local_only()) || (outcome == outcome_affects_callers()) {
+                        true -> dirty + 1u64,
+                        false -> dirty
+                    };
+                    let next_mutated: u64 = match outcome == outcome_affects_callers() {
+                        true -> {
+                            mutated[slot] = true;
+                            mutated_added + 1u64
+                        },
+                        false -> mutated_added
+                    };
+                    apply_wave_loop(specs, wave, wave_len, pos + 1u64, unapplied, mutated, applied + 1u64, next_committed, next_dirty, next_mutated)
+                }
+            }
+        }
+    }
+}
+
+machine init_wave_state(
+    count: u64,
+    pos: u64,
+    remaining: @mutable [u64; 16],
+    unapplied: @mutable [bool; 16]
+) -> bool
+    terminates?
+{
+    match (pos < count) && (pos < 16u64) {
+        false -> true,
+        true -> {
+            remaining[pos] = pos;
+            unapplied[pos] = true;
+            init_wave_state(count, pos + 1u64, remaining, unapplied)
+        }
+    }
+}
+
+machine run_wave_schedule_loop(
+    specs: @[MachineSpec; 16],
+    deps: @[u64; 64],
+    remaining: @mutable [u64; 16],
+    rem_len: u64,
+    wave: @mutable [u64; 16],
+    next: @mutable [u64; 16],
+    unapplied: @mutable [bool; 16],
+    mutated: @mutable [bool; 16],
+    mutated_total: u64,
+    wave_count: u64,
+    replan_count: u64,
+    stale_scans: u64,
+    applied_count: u64,
+    committed_edits: u64,
+    dirty_count: u64,
+    round_builds: u64,
+    fuel: u64
+) -> ScheduleSummary
+    terminates?
+{
+    match (rem_len > 0u64) && (fuel > 0u64) && (wave_count < 1000u64) && (replan_count < 1000u64) && (stale_scans < 1000u64) && (applied_count < 1000u64)
+            && (committed_edits < 1000u64) && (dirty_count < 1000u64) && (round_builds < 1000u64) && (mutated_total < 1000u64) {
+        false ->
+            ScheduleSummary {
+                used_wave_mode: true,
+                wave_count: wave_count,
+                replan_count: replan_count,
+                stale_scans: stale_scans,
+                applied_count: applied_count,
+                committed_edits: committed_edits,
+                dirty_count: dirty_count,
+                mutated_caller_visible: mutated_total,
+                round_builds: round_builds
+            },
+        true -> {
+            let parts: PartitionCounts = partition_wave_loop(specs, deps, @$unapplied, @$remaining, rem_len, 0u64, wave, 0u64, next, 0u64);
+            let actual_wave_len: u64 = match (parts.wave_len == 0u64) && (parts.next_len > 0u64) {
+                true -> {
+                    wave[0u64] = next[0u64];
+                    1u64
+                },
+                false -> parts.wave_len
+            };
+            let actual_next_len: u64 = match (parts.wave_len == 0u64) && (parts.next_len > 0u64) {
+                true -> shift_left_u64(next, parts.next_len, 0u64),
+                false -> parts.next_len
+            };
+            // Fast path: when no machine has mutated in a caller-visible way,
+            // skip scanning every read set in the wave.
+            let stale_count: u64 = match mutated_total == 0u64 {
+                true -> 0u64,
+                false -> count_stale_in_wave(specs, deps, @$mutated, @$wave, actual_wave_len, 0u64, 0u64)
+            };
+            let next_scans: u64 = match mutated_total == 0u64 {
+                true -> stale_scans,
+                false -> stale_scans + 1u64
+            };
+            let next_rounds: u64 = match stale_count > 0u64 {
+                true -> round_builds + 1u64,
+                false -> round_builds
+            };
+            let next_replans: u64 = match stale_count <= (1000u64 - replan_count) {
+                true -> replan_count + stale_count,
+                false -> 1000u64
+            };
+            let delta: WaveApplyDelta = apply_wave_loop(specs, @$wave, actual_wave_len, 0u64, unapplied, mutated, 0u64, 0u64, 0u64, 0u64);
+            _ = copy_u64_slice(remaining, @$next, actual_next_len, 0u64);
+            let next_dirty: u64 = match stale_count > 0u64 {
+                true -> delta.dirty,
+                false ->
+                    match delta.dirty <= (1000u64 - dirty_count) {
+                        true -> dirty_count + delta.dirty,
+                        false -> 1000u64
+                    }
+            };
+            let next_applied: u64 = match delta.applied <= (1000u64 - applied_count) {
+                true -> applied_count + delta.applied,
+                false -> 1000u64
+            };
+            let next_committed: u64 = match delta.committed <= (1000u64 - committed_edits) {
+                true -> committed_edits + delta.committed,
+                false -> 1000u64
+            };
+            let next_mutated: u64 = match delta.mutated_added <= (1000u64 - mutated_total) {
+                true -> mutated_total + delta.mutated_added,
+                false -> 1000u64
+            };
+            run_wave_schedule_loop(
+                specs,
+                deps,
+                remaining,
+                actual_next_len,
+                wave,
+                next,
+                unapplied,
+                mutated,
+                next_mutated,
+                wave_count + 1u64,
+                next_replans,
+                next_scans,
+                next_applied,
+                next_committed,
+                next_dirty,
+                next_rounds,
+                fuel - 1u64
+            )
+        }
+    }
+}
+
+machine advance_entry_usable(
+    spec: MachineSpec,
+    deps: @[u64; 64],
+    changed: @[bool; 16],
+    changed_count: u64,
+    slot: u64
+) -> bool
+    terminates?
+{
+    match spec.has_advance {
+        false -> false,
+        true ->
+            match changed_count == 0u64 {
+                true -> true,
+                false -> {
+                    let self_unchanged: bool = match slot < 16u64 {
+                        true -> !changed[slot],
+                        false -> true
+                    };
+                    match self_unchanged && spec.reads_known {
+                        false -> false,
+                        true ->
+                            match (spec.read_start <= 64u64) && (spec.read_len <= (64u64 - spec.read_start)) {
+                                true -> !reads_any_mutated(deps, changed, spec.read_start, spec.read_start + spec.read_len),
+                                false -> false
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public data SeqEpochResult [copy] {
+    next_ordinal: u64;
+    replans: u64;
+    applied: u64;
+    committed: u64;
+    dirty: u64;
+    mutated_added: u64;
+    broke_for_callers: bool;
+}
+
+machine seq_in_place_prefix(
+    specs: @[MachineSpec; 16],
+    deps: @[u64; 64],
+    count: u64,
+    ordinal: u64,
+    changed: @mutable [bool; 16],
+    changed_count: u64,
+    applied: u64,
+    committed: u64,
+    dirty: u64,
+    mutated_added: u64
+) -> SeqEpochResult
+    terminates?
+{
+    match (ordinal < count) && (ordinal < 16u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
+        false ->
+            SeqEpochResult {
+                next_ordinal: ordinal,
+                replans: 0u64,
+                applied: applied,
+                committed: committed,
+                dirty: dirty,
+                mutated_added: mutated_added,
+                broke_for_callers: false
+            },
+        true -> {
+            let spec: MachineSpec = specs[ordinal];
+            match advance_entry_usable(spec, deps, @$changed, changed_count, ordinal) {
+                false ->
+                    SeqEpochResult {
+                        next_ordinal: ordinal,
+                        replans: 0u64,
+                        applied: applied,
+                        committed: committed,
+                        dirty: dirty,
+                        mutated_added: mutated_added,
+                        broke_for_callers: false
+                    },
+                true -> {
+                    let outcome: u64 = spec.apply_outcome;
+                    let next_committed: u64 = match outcome == outcome_unchanged() {
+                        true -> committed,
+                        false -> committed + 1u64
+                    };
+                    let next_dirty: u64 = match (outcome == outcome_local_only()) || (outcome == outcome_affects_callers()) {
+                        true -> dirty + 1u64,
+                        false -> dirty
+                    };
+                    let next_mutated: u64 = match outcome == outcome_affects_callers() {
+                        true -> {
+                            changed[ordinal] = true;
+                            mutated_added + 1u64
+                        },
+                        false -> mutated_added
+                    };
+                    let next_changed_count: u64 = match (outcome == outcome_affects_callers()) && (changed_count < 1000u64) {
+                        true -> changed_count + 1u64,
+                        false -> changed_count
+                    };
+                    seq_in_place_prefix(
+                        specs,
+                        deps,
+                        count,
+                        ordinal + 1u64,
+                        changed,
+                        next_changed_count,
+                        applied + 1u64,
+                        next_committed,
+                        next_dirty,
+                        next_mutated
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine seq_borrowed_round(
+    specs: @[MachineSpec; 16],
+    deps: @[u64; 64],
+    count: u64,
+    ordinal: u64,
+    changed: @mutable [bool; 16],
+    changed_count: u64,
+    replans: u64,
+    applied: u64,
+    committed: u64,
+    dirty: u64
+) -> SeqEpochResult
+    terminates?
+{
+    match (ordinal < count) && (ordinal < 16u64) && (replans < 1000u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) {
+        false ->
+            SeqEpochResult {
+                next_ordinal: ordinal,
+                replans: replans,
+                applied: applied,
+                committed: committed,
+                dirty: dirty,
+                mutated_added: 0u64,
+                broke_for_callers: false
+            },
+        true -> {
+            let spec: MachineSpec = specs[ordinal];
+            let usable: bool = advance_entry_usable(spec, deps, @$changed, changed_count, ordinal);
+            let next_replans: u64 = match usable {
+                true -> replans,
+                false -> replans + 1u64
+            };
+            let outcome: u64 = spec.apply_outcome;
+            match outcome == outcome_affects_callers() {
+                true -> {
+                    changed[ordinal] = true;
+                    SeqEpochResult {
+                        next_ordinal: ordinal + 1u64,
+                        replans: next_replans,
+                        applied: applied + 1u64,
+                        committed: committed + 1u64,
+                        dirty: dirty + 1u64,
+                        mutated_added: 1u64,
+                        broke_for_callers: true
+                    }
+                },
+                false -> {
+                    let next_committed: u64 = match outcome == outcome_unchanged() {
+                        true -> committed,
+                        false -> committed + 1u64
+                    };
+                    let next_dirty: u64 = match outcome == outcome_local_only() {
+                        true -> dirty + 1u64,
+                        false -> dirty
+                    };
+                    seq_borrowed_round(specs, deps, count, ordinal + 1u64, changed, changed_count, next_replans, applied + 1u64, next_committed, next_dirty)
+                }
+            }
+        }
+    }
+}
+
+machine run_sequential_loop(
+    specs: @[MachineSpec; 16],
+    deps: @[u64; 64],
+    count: u64,
+    ordinal: u64,
+    changed: @mutable [bool; 16],
+    changed_count: u64,
+    replan_count: u64,
+    applied_count: u64,
+    committed_edits: u64,
+    dirty_count: u64,
+    round_builds: u64,
+    fuel: u64
+) -> ScheduleSummary
+    terminates?
+{
+    match (ordinal < count) && (fuel > 0u64) && (replan_count < 1000u64) && (applied_count < 1000u64) && (committed_edits < 1000u64) && (dirty_count < 1000u64)
+            && (round_builds < 1000u64) && (changed_count < 1000u64) {
+        false ->
+            ScheduleSummary {
+                used_wave_mode: false,
+                wave_count: 0u64,
+                replan_count: replan_count,
+                stale_scans: 0u64,
+                applied_count: applied_count,
+                committed_edits: committed_edits,
+                dirty_count: dirty_count,
+                mutated_caller_visible: changed_count,
+                round_builds: round_builds
+            },
+        true -> {
+            let prefix: SeqEpochResult = seq_in_place_prefix(specs, deps, count, ordinal, changed, changed_count, 0u64, 0u64, 0u64, 0u64);
+            let mid_applied: u64 = match prefix.applied <= (1000u64 - applied_count) {
+                true -> applied_count + prefix.applied,
+                false -> 1000u64
+            };
+            let mid_committed: u64 = match prefix.committed <= (1000u64 - committed_edits) {
+                true -> committed_edits + prefix.committed,
+                false -> 1000u64
+            };
+            let mid_dirty: u64 = match prefix.dirty <= (1000u64 - dirty_count) {
+                true -> dirty_count + prefix.dirty,
+                false -> 1000u64
+            };
+            let mid_changed: u64 = match prefix.mutated_added <= (1000u64 - changed_count) {
+                true -> changed_count + prefix.mutated_added,
+                false -> 1000u64
+            };
+            match prefix.next_ordinal >= count {
+                true ->
+                    ScheduleSummary {
+                        used_wave_mode: false,
+                        wave_count: 0u64,
+                        replan_count: replan_count,
+                        stale_scans: 0u64,
+                        applied_count: mid_applied,
+                        committed_edits: mid_committed,
+                        dirty_count: mid_dirty,
+                        mutated_caller_visible: mid_changed,
+                        round_builds: round_builds
+                    },
+                false -> {
+                    let round: SeqEpochResult = seq_borrowed_round(specs, deps, count, prefix.next_ordinal, changed, mid_changed, 0u64, 0u64, 0u64, 0u64);
+                    let next_replans: u64 = match round.replans <= (1000u64 - replan_count) {
+                        true -> replan_count + round.replans,
+                        false -> 1000u64
+                    };
+                    let next_applied: u64 = match round.applied <= (1000u64 - mid_applied) {
+                        true -> mid_applied + round.applied,
+                        false -> 1000u64
+                    };
+                    let next_committed: u64 = match round.committed <= (1000u64 - mid_committed) {
+                        true -> mid_committed + round.committed,
+                        false -> 1000u64
+                    };
+                    let next_changed: u64 = match round.mutated_added <= (1000u64 - mid_changed) {
+                        true -> mid_changed + round.mutated_added,
+                        false -> 1000u64
+                    };
+                    run_sequential_loop(
+                        specs,
+                        deps,
+                        count,
+                        round.next_ordinal,
+                        changed,
+                        next_changed,
+                        next_replans,
+                        next_applied,
+                        next_committed,
+                        round.dirty,
+                        round_builds + 1u64,
+                        fuel - 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine plan_then_apply_from_advance_outcomes(
+    specs: @[MachineSpec; 16],
+    deps: @[u64; 64],
+    count: u64,
+    workers: u64
+) -> ScheduleSummary
+    terminates?
+{
+    match can_wave_schedule(specs, count, workers, 0u64) {
+        true -> {
+            mutable remaining: [u64; 16];
+            mutable wave: [u64; 16];
+            mutable next: [u64; 16];
+            mutable unapplied: [bool; 16];
+            mutable mutated: [bool; 16];
+            _ = init_wave_state(count, 0u64, @mutable remaining, @mutable unapplied);
+            run_wave_schedule_loop(
+                specs,
+                deps,
+                @mutable remaining,
+                count,
+                @mutable wave,
+                @mutable next,
+                @mutable unapplied,
+                @mutable mutated,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                32u64
+            )
+        },
+        false -> {
+            mutable changed: [bool; 16];
+            run_sequential_loop(specs, deps, count, 0u64, @mutable changed, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 32u64)
+        }
+    }
+}
