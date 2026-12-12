@@ -16,6 +16,11 @@ struct VregStampMap<V>(StampMap<V>);
 
 impl<V> VregStampMap<V> {
     #[inline]
+    fn new() -> Self {
+        Self(StampMap::new())
+    }
+
+    #[inline]
     fn with_capacity(cap: usize) -> Self {
         Self(StampMap::with_capacity(cap))
     }
@@ -55,34 +60,20 @@ impl<V> VregStampMap<V> {
     }
 }
 
-/// Generation-stamped O(1) set keyed by dense `VirtualRegisterId` with O(1) `remove` and `clear`.
-struct VregStampSet(StampMap<()>);
+#[inline]
+fn is_clean_within(clean_bits: &VregStampMap<u8>, key: VirtualRegisterId, max_width: u8) -> bool {
+    clean_bits.get(&key).is_some_and(|&bits| bits <= max_width)
+}
 
-impl VregStampSet {
-    #[inline]
-    fn with_capacity(cap: usize) -> Self {
-        Self(StampMap::with_capacity(cap))
-    }
-
-    #[inline]
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    #[inline]
-    fn insert(&mut self, key: VirtualRegisterId) -> bool {
-        self.0.insert(key.0, ()).is_none()
-    }
-
-    #[inline]
-    fn contains(&self, key: &VirtualRegisterId) -> bool {
-        self.0.contains_key(key.0)
-    }
-
-    #[inline]
-    fn remove(&mut self, key: &VirtualRegisterId) -> bool {
-        self.0.remove(key.0).is_some()
-    }
+#[inline]
+fn record_const_and_bits(
+    consts: &mut VregStampMap<u64>,
+    clean_bits: &mut VregStampMap<u8>,
+    dst: VirtualRegisterId,
+    value: u64,
+) {
+    consts.insert(dst, value);
+    clean_bits.insert(dst, (64 - value.leading_zeros()) as u8);
 }
 
 /// Records the first `(block, inst)` site folding a virtual register, with O(1)
@@ -93,9 +84,9 @@ struct FirstFoldMap {
 }
 
 impl FirstFoldMap {
-    fn with_capacity(cap: usize) -> Self {
+    fn new() -> Self {
         Self {
-            seen: StampMap::with_capacity(cap),
+            seen: StampMap::new(),
             entries: Vec::new(),
         }
     }
@@ -120,12 +111,12 @@ impl FirstFoldMap {
     }
 }
 
-/// Reusable per-block `(lhs, rhs) -> dst` cache for `ByteViewAddress` reassociation.
-struct BvaCache {
+/// Reusable per-block `(lhs, rhs) -> dst` table for `ByteViewAddress` reassociation.
+struct BvaTable {
     entries: Vec<((VirtualRegisterId, VirtualRegisterId), VirtualRegisterId)>,
 }
 
-impl BvaCache {
+impl BvaTable {
     fn new() -> Self {
         Self {
             entries: Vec::new(),
@@ -196,7 +187,7 @@ pub(super) fn fold_scalar_immediates(
                 .iter()
                 .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
     };
-    let mut def_counts: VregStampMap<usize> = VregStampMap::with_capacity(vreg_cap);
+    let mut def_counts: VregStampMap<u8> = VregStampMap::with_capacity(vreg_cap);
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -204,15 +195,15 @@ pub(super) fn fold_scalar_immediates(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    *def_counts.get_or_insert_with(op.virtual_register, || 0) += 1;
+                    let count = def_counts.get_or_insert_with(op.virtual_register, || 0);
+                    *count = count.saturating_add(1);
                 }
             }
         }
     }
-    let mut global_consts: VregStampMap<u64> = VregStampMap::with_capacity(vreg_cap);
-    let mut global_masked_mod64: VregStampMap<VirtualRegisterId> =
-        VregStampMap::with_capacity(vreg_cap);
-    let mut mask6_defs: VregStampMap<(usize, usize)> = VregStampMap::with_capacity(vreg_cap);
+    let mut global_consts: VregStampMap<u64> = VregStampMap::new();
+    let mut global_masked_mod64: VregStampMap<VirtualRegisterId> = VregStampMap::new();
+    let mut mask6_defs: VregStampMap<(usize, usize)> = VregStampMap::new();
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_idx, inst) in block.instructions.iter().enumerate() {
             let has_fixed_or_tied = inst
@@ -256,26 +247,19 @@ pub(super) fn fold_scalar_immediates(
         }
     }
 
-    let mut const_defs: VregStampMap<(usize, usize)> = VregStampMap::with_capacity(vreg_cap);
-    let mut folded_into = FirstFoldMap::with_capacity(vreg_cap);
-    let mut folded_mask6_into = FirstFoldMap::with_capacity(vreg_cap);
+    let mut const_defs: VregStampMap<(usize, usize)> = VregStampMap::new();
+    let mut folded_into = FirstFoldMap::new();
+    let mut folded_mask6_into = FirstFoldMap::new();
 
     let mut consts: VregStampMap<u64> = VregStampMap::with_capacity(vreg_cap);
     let mut clean_bits: VregStampMap<u8> = VregStampMap::with_capacity(vreg_cap);
-    let mut u8_clean = VregStampSet::with_capacity(vreg_cap);
-    let mut u16_clean = VregStampSet::with_capacity(vreg_cap);
-    let mut u32_clean = VregStampSet::with_capacity(vreg_cap);
-    let mut masked_mod64: VregStampMap<VirtualRegisterId> = VregStampMap::with_capacity(vreg_cap);
-    let mut linear_offset: VregStampMap<(VirtualRegisterId, u64)> =
-        VregStampMap::with_capacity(vreg_cap);
-    let mut indexed_bva = BvaCache::new();
+    let mut masked_mod64: VregStampMap<VirtualRegisterId> = VregStampMap::new();
+    let mut linear_offset: VregStampMap<(VirtualRegisterId, u64)> = VregStampMap::new();
+    let mut indexed_bva = BvaTable::new();
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
         consts.clear();
         clean_bits.clear();
-        u8_clean.clear();
-        u16_clean.clear();
-        u32_clean.clear();
         masked_mod64.clear();
         linear_offset.clear();
         indexed_bva.clear();
@@ -301,9 +285,9 @@ pub(super) fn fold_scalar_immediates(
                 inst.kind = kind;
                 inst.constraint = key;
                 inst.operands = make_operands(row, vregs);
-                inst.implicit_uses = row.implicit_uses.clone();
-                inst.implicit_defs = row.implicit_defs.clone();
-                inst.clobbers = row.clobbers.clone();
+                inst.implicit_uses.clone_from(&row.implicit_uses);
+                inst.implicit_defs.clone_from(&row.implicit_defs);
+                inst.clobbers.clone_from(&row.clobbers);
             };
             let has_fixed_or_tied = inst
                 .operands
@@ -323,24 +307,11 @@ pub(super) fn fold_scalar_immediates(
                         {
                             const_defs.insert(dst, (b_idx, i_idx));
                         }
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         if !multi_def_vregs.contains(&dst)
                             && let Some(v) = integer_value_to_u64(value)
                         {
-                            consts.insert(dst, v);
-                            clean_bits.insert(dst, (64 - v.leading_zeros()) as u8);
-                            if v <= 0xff {
-                                u8_clean.insert(dst);
-                            }
-                            if v <= 0xffff {
-                                u16_clean.insert(dst);
-                            }
-                            if v <= 0xffff_ffff {
-                                u32_clean.insert(dst);
-                            }
+                            record_const_and_bits(&mut consts, &mut clean_bits, dst, v);
                         } else {
                             consts.remove(&dst);
                         }
@@ -349,9 +320,6 @@ pub(super) fn fold_scalar_immediates(
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
                             if let Some(&v) = consts.get(&src) {
@@ -372,15 +340,6 @@ pub(super) fn fold_scalar_immediates(
                             } else {
                                 masked_mod64.remove(&dst);
                             }
-                            if u8_clean.contains(&src) {
-                                u8_clean.insert(dst);
-                            }
-                            if u16_clean.contains(&src) {
-                                u16_clean.insert(dst);
-                            }
-                            if u32_clean.contains(&src) {
-                                u32_clean.insert(dst);
-                            }
                         } else {
                             consts.remove(&dst);
                             linear_offset.remove(&dst);
@@ -393,9 +352,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let Some(&c) = consts.get(&src)
@@ -413,17 +369,7 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
@@ -442,9 +388,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(&c), Some(imm), Some(row)) =
@@ -462,17 +405,7 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
@@ -494,9 +427,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(&c), Some(imm), Some(row)) =
@@ -514,17 +444,7 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         }
                         continue;
@@ -535,9 +455,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
@@ -554,17 +471,7 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         }
                         continue;
@@ -575,9 +482,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
@@ -594,32 +498,13 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         } else if !multi_def_vregs.contains(&dst) {
                             let rem = 64u8.saturating_sub(shift);
                             let src_bits = clean_bits.get(&src).copied().unwrap_or(64);
                             let out_bits = src_bits.saturating_sub(shift).min(rem);
                             clean_bits.insert(dst, out_bits);
-                            if out_bits <= 8 {
-                                u8_clean.insert(dst);
-                            }
-                            if out_bits <= 16 {
-                                u16_clean.insert(dst);
-                            }
-                            if out_bits <= 32 {
-                                u32_clean.insert(dst);
-                            }
                         }
                         continue;
                     }
@@ -629,9 +514,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
@@ -648,17 +530,7 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         }
                         continue;
@@ -669,9 +541,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
@@ -688,17 +557,7 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         }
                         continue;
@@ -709,9 +568,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
@@ -728,18 +584,9 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                u32_clean.insert(dst);
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         } else if !multi_def_vregs.contains(&dst) {
-                            u32_clean.insert(dst);
                             clean_bits.insert(dst, 32);
                         }
                         continue;
@@ -750,9 +597,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
@@ -769,17 +613,7 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         }
                         continue;
@@ -790,9 +624,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(c), Some(row)) = (get_const(src, &consts), mat_row)
@@ -809,29 +640,10 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         } else if !multi_def_vregs.contains(&dst) {
                             clean_bits.insert(dst, (64 - mask.leading_zeros()) as u8);
-                            if mask <= 0xff {
-                                u8_clean.insert(dst);
-                            }
-                            if mask <= 0xffff {
-                                u16_clean.insert(dst);
-                            }
-                            if mask <= 0xffff_ffff {
-                                u32_clean.insert(dst);
-                            }
                         }
                         continue;
                     }
@@ -846,9 +658,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(c), Some(row)) = (get_const(src, &consts), mat_row)
@@ -865,17 +674,7 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         }
                         continue;
@@ -889,9 +688,6 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if let (Some(c), Some(row)) = (get_const(src, &consts), mat_row)
@@ -913,29 +709,10 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                         } else if !multi_def_vregs.contains(&dst) {
                             clean_bits.insert(dst, width);
-                            if width <= 8 {
-                                u8_clean.insert(dst);
-                            }
-                            if width <= 16 {
-                                u16_clean.insert(dst);
-                            }
-                            if width <= 32 {
-                                u32_clean.insert(dst);
-                            }
                         }
                         continue;
                     }
@@ -959,27 +736,14 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             consts.remove(&dst);
-                            u8_clean.remove(&dst);
-                            u16_clean.remove(&dst);
-                            u32_clean.remove(&dst);
                             clean_bits.remove(&dst);
                             linear_offset.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
-                        if clean_bits.get(&src).is_some_and(|&b| b <= width)
+                        if is_clean_within(&clean_bits, src, width)
                             && let Some(row) = copy_row
                             && is_untied(row, 2)
                         {
@@ -1002,23 +766,11 @@ pub(super) fn fold_scalar_immediates(
                             rewrite(inst, zext, keys.copy_i64, row, &[src, dst]);
                         }
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
+                        let out_bits = clean_bits.get(&src).copied().unwrap_or(64).min(width);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
-                            let out_bits = clean_bits.get(&src).copied().unwrap_or(64).min(width);
                             clean_bits.insert(dst, out_bits);
-                            if out_bits <= 8 {
-                                u8_clean.insert(dst);
-                            }
-                            if out_bits <= 16 {
-                                u16_clean.insert(dst);
-                            }
-                            if out_bits <= 32 {
-                                u32_clean.insert(dst);
-                            }
                         }
                         continue;
                     }
@@ -1035,9 +787,6 @@ pub(super) fn fold_scalar_immediates(
                             clean_bits.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
                                 clean_bits.insert(dst, 8);
-                                u8_clean.insert(dst);
-                                u16_clean.insert(dst);
-                                u32_clean.insert(dst);
                             }
                         }
                         continue;
@@ -1053,11 +802,8 @@ pub(super) fn fold_scalar_immediates(
                             let dst = dst_op.virtual_register;
                             consts.remove(&dst);
                             clean_bits.remove(&dst);
-                            u8_clean.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
                                 clean_bits.insert(dst, 16);
-                                u16_clean.insert(dst);
-                                u32_clean.insert(dst);
                             }
                         }
                         continue;
@@ -1073,11 +819,8 @@ pub(super) fn fold_scalar_immediates(
                             let dst = dst_op.virtual_register;
                             consts.remove(&dst);
                             clean_bits.remove(&dst);
-                            u8_clean.remove(&dst);
-                            u16_clean.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
                                 clean_bits.insert(dst, 32);
-                                u32_clean.insert(dst);
                             }
                         }
                         continue;
@@ -1099,15 +842,11 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                u8_clean.insert(dst);
-                                u16_clean.insert(dst);
-                                u32_clean.insert(dst);
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
-                        if u8_clean.contains(&src)
+                        if is_clean_within(&clean_bits, src, 8)
                             && let Some(row) = copy_row
                             && is_untied(row, 2)
                         {
@@ -1120,13 +859,10 @@ pub(super) fn fold_scalar_immediates(
                             );
                         }
                         consts.remove(&dst);
+                        let out_bits = clean_bits.get(&src).copied().unwrap_or(8).min(8);
                         clean_bits.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
-                            clean_bits
-                                .insert(dst, clean_bits.get(&src).copied().unwrap_or(8).min(8));
-                            u8_clean.insert(dst);
-                            u16_clean.insert(dst);
-                            u32_clean.insert(dst);
+                            clean_bits.insert(dst, out_bits);
                         }
                         continue;
                     }
@@ -1147,17 +883,11 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                u16_clean.insert(dst);
-                                u32_clean.insert(dst);
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
-                        if u16_clean.contains(&src)
+                        if is_clean_within(&clean_bits, src, 16)
                             && let Some(row) = copy_row
                             && is_untied(row, 2)
                         {
@@ -1170,16 +900,10 @@ pub(super) fn fold_scalar_immediates(
                             );
                         }
                         consts.remove(&dst);
+                        let out_bits = clean_bits.get(&src).copied().unwrap_or(16).min(16);
                         clean_bits.remove(&dst);
-                        u8_clean.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
-                            clean_bits
-                                .insert(dst, clean_bits.get(&src).copied().unwrap_or(16).min(16));
-                            if u8_clean.contains(&src) {
-                                u8_clean.insert(dst);
-                            }
-                            u16_clean.insert(dst);
-                            u32_clean.insert(dst);
+                            clean_bits.insert(dst, out_bits);
                         }
                         continue;
                     }
@@ -1200,19 +924,11 @@ pub(super) fn fold_scalar_immediates(
                                 &[dst],
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                u32_clean.insert(dst);
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
-                        if u32_clean.contains(&src)
+                        if is_clean_within(&clean_bits, src, 32)
                             && let Some(row) = copy_row
                             && is_untied(row, 2)
                         {
@@ -1225,19 +941,10 @@ pub(super) fn fold_scalar_immediates(
                             );
                         }
                         consts.remove(&dst);
+                        let out_bits = clean_bits.get(&src).copied().unwrap_or(32).min(32);
                         clean_bits.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
-                            clean_bits
-                                .insert(dst, clean_bits.get(&src).copied().unwrap_or(32).min(32));
-                            if u8_clean.contains(&src) {
-                                u8_clean.insert(dst);
-                            }
-                            if u16_clean.contains(&src) {
-                                u16_clean.insert(dst);
-                            }
-                            u32_clean.insert(dst);
+                            clean_bits.insert(dst, out_bits);
                         }
                         continue;
                     }
@@ -1247,19 +954,11 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         consts.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
                         masked_mod64.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
-                            if width <= 8 {
-                                u8_clean.insert(dst);
-                            }
-                            if width <= 16 {
-                                u16_clean.insert(dst);
-                            }
                             if width <= 32 {
-                                u32_clean.insert(dst);
+                                clean_bits.insert(dst, width);
                             }
                             if width == 6 && !multi_def_vregs.contains(&src) {
                                 masked_mod64.insert(dst, src);
@@ -1292,22 +991,9 @@ pub(super) fn fold_scalar_immediates(
                             );
                             consts.remove(&dst);
                             clean_bits.remove(&dst);
-                            u8_clean.remove(&dst);
-                            u16_clean.remove(&dst);
-                            u32_clean.remove(&dst);
                             masked_mod64.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
@@ -1333,27 +1019,20 @@ pub(super) fn fold_scalar_immediates(
                                 );
                                 consts.remove(&dst);
                                 clean_bits.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
                                 if !multi_def_vregs.contains(&dst) {
                                     consts.insert(dst, 0);
                                     clean_bits.insert(dst, 0);
-                                    u8_clean.insert(dst);
-                                    u16_clean.insert(dst);
-                                    u32_clean.insert(dst);
                                 }
                                 continue;
                             } else if c == u64::MAX
-                                || (c == 0xff && u8_clean.contains(&base))
-                                || (c == 0xffff && u16_clean.contains(&base))
-                                || (c == 0xffff_ffff && u32_clean.contains(&base))
                                 || (c > 0
                                     && c < u64::MAX
                                     && (c & (c + 1)) == 0
-                                    && clean_bits
-                                        .get(&base)
-                                        .is_some_and(|&b| b <= (c + 1).trailing_zeros() as u8))
+                                    && is_clean_within(
+                                        &clean_bits,
+                                        base,
+                                        (c + 1).trailing_zeros() as u8,
+                                    ))
                             {
                                 rewrite(
                                     inst,
@@ -1425,22 +1104,10 @@ pub(super) fn fold_scalar_immediates(
                         }
                         consts.remove(&dst);
                         clean_bits.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         if !multi_def_vregs.contains(&dst)
                             && let Some((_, c)) = pair
                         {
                             clean_bits.insert(dst, (64 - c.leading_zeros()) as u8);
-                            if c <= 0xff {
-                                u8_clean.insert(dst);
-                            }
-                            if c <= 0xffff {
-                                u16_clean.insert(dst);
-                            }
-                            if c <= 0xffff_ffff {
-                                u32_clean.insert(dst);
-                            }
                         }
                         continue;
                     }
@@ -1464,21 +1131,8 @@ pub(super) fn fold_scalar_immediates(
                             );
                             consts.remove(&dst);
                             clean_bits.remove(&dst);
-                            u8_clean.remove(&dst);
-                            u16_clean.remove(&dst);
-                            u32_clean.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
@@ -1512,9 +1166,6 @@ pub(super) fn fold_scalar_immediates(
                         }
                         consts.remove(&dst);
                         clean_bits.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         continue;
                     }
                     SelectedInstructionKind::BitwiseOrI64 if inst.operands.len() == 3 => {
@@ -1537,21 +1188,8 @@ pub(super) fn fold_scalar_immediates(
                             );
                             consts.remove(&dst);
                             clean_bits.remove(&dst);
-                            u8_clean.remove(&dst);
-                            u16_clean.remove(&dst);
-                            u32_clean.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, val);
-                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
-                                if val <= 0xff {
-                                    u8_clean.insert(dst);
-                                }
-                                if val <= 0xffff {
-                                    u16_clean.insert(dst);
-                                }
-                                if val <= 0xffff_ffff {
-                                    u32_clean.insert(dst);
-                                }
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
@@ -1585,9 +1223,6 @@ pub(super) fn fold_scalar_immediates(
                                 );
                                 consts.remove(&dst);
                                 clean_bits.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
                                 if !multi_def_vregs.contains(&dst) {
                                     consts.insert(dst, u64::MAX);
                                     clean_bits.insert(dst, 64);
@@ -1608,9 +1243,6 @@ pub(super) fn fold_scalar_immediates(
                         }
                         consts.remove(&dst);
                         clean_bits.remove(&dst);
-                        u8_clean.remove(&dst);
-                        u16_clean.remove(&dst);
-                        u32_clean.remove(&dst);
                         continue;
                     }
                     SelectedInstructionKind::WrappingMultiplyI64
@@ -1657,9 +1289,7 @@ pub(super) fn fold_scalar_immediates(
                                     &[base, dst],
                                 );
                                 consts.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
+                                clean_bits.remove(&dst);
                                 continue;
                             } else if c >= 2
                                 && c.is_power_of_two()
@@ -1676,9 +1306,7 @@ pub(super) fn fold_scalar_immediates(
                                     &[base, dst],
                                 );
                                 consts.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
+                                clean_bits.remove(&dst);
                                 continue;
                             }
                         }
@@ -1703,9 +1331,7 @@ pub(super) fn fold_scalar_immediates(
                                     &[lhs, dst],
                                 );
                                 consts.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
+                                clean_bits.remove(&dst);
                                 continue;
                             } else if (1..=63).contains(&c)
                                 && let Some(erow) = ext_row
@@ -1721,9 +1347,7 @@ pub(super) fn fold_scalar_immediates(
                                     &[lhs, dst],
                                 );
                                 consts.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
+                                clean_bits.remove(&dst);
                                 continue;
                             }
                         }
@@ -1748,9 +1372,7 @@ pub(super) fn fold_scalar_immediates(
                                     &[lhs, dst],
                                 );
                                 consts.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
+                                clean_bits.remove(&dst);
                                 continue;
                             } else if (1..=63).contains(&c)
                                 && let Some(erow) = ext_row
@@ -1766,21 +1388,10 @@ pub(super) fn fold_scalar_immediates(
                                     &[lhs, dst],
                                 );
                                 consts.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
+                                clean_bits.remove(&dst);
                                 if !multi_def_vregs.contains(&dst) {
                                     let out_bits = 64u8.saturating_sub(c as u8);
                                     clean_bits.insert(dst, out_bits);
-                                    if c >= 56 {
-                                        u8_clean.insert(dst);
-                                    }
-                                    if c >= 48 {
-                                        u16_clean.insert(dst);
-                                    }
-                                    if c >= 32 {
-                                        u32_clean.insert(dst);
-                                    }
                                 }
                                 continue;
                             }
@@ -1806,9 +1417,7 @@ pub(super) fn fold_scalar_immediates(
                                     &[lhs, dst],
                                 );
                                 consts.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
+                                clean_bits.remove(&dst);
                                 continue;
                             } else if (1..=63).contains(&c)
                                 && let Some(erow) = ext_row
@@ -1824,9 +1433,7 @@ pub(super) fn fold_scalar_immediates(
                                     &[lhs, dst],
                                 );
                                 consts.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
+                                clean_bits.remove(&dst);
                                 continue;
                             }
                         }
@@ -2215,9 +1822,6 @@ pub(super) fn fold_scalar_immediates(
                 ) {
                     consts.remove(&op.virtual_register);
                     clean_bits.remove(&op.virtual_register);
-                    u8_clean.remove(&op.virtual_register);
-                    u16_clean.remove(&op.virtual_register);
-                    u32_clean.remove(&op.virtual_register);
                     masked_mod64.remove(&op.virtual_register);
                     linear_offset.remove(&op.virtual_register);
                 }
