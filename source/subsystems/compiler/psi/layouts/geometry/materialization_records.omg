@@ -133,7 +133,14 @@ machine supplied_by_key_lower_bound(
     ensures result >= lower_bound, result <= upper_bound
     reaches none
 {
-    search_range(table, lower_bound, upper_bound, lower_bound, upper_bound, key)
+    match lower_bound == upper_bound {
+        true -> lower_bound,
+        false ->
+            match field_key_less_than(table.by_key[upper_bound - 1u64].key, key) {
+                true -> upper_bound,
+                false -> search_range(table, lower_bound, upper_bound, lower_bound, upper_bound, key)
+            }
+    }
 
     machine search_range(
         table: @SuppliedFieldsTable,
@@ -181,7 +188,14 @@ machine supplied_by_name_lower_bound(
     ensures result >= lower_bound, result <= upper_bound
     reaches none
 {
-    search_range(table, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
+    match lower_bound == upper_bound {
+        true -> lower_bound,
+        false ->
+            match table.by_name_id[upper_bound - 1u64] < name_id {
+                true -> upper_bound,
+                false -> search_range(table, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
+            }
+    }
 
     machine search_range(
         table: @SuppliedFieldsTable,
@@ -428,7 +442,14 @@ machine member_identity_key_lower_bound(
     ensures result >= lower_bound, result <= upper_bound
     reaches none
 {
-    search_range(scratch, lower_bound, upper_bound, lower_bound, upper_bound, key)
+    match lower_bound == upper_bound {
+        true -> lower_bound,
+        false ->
+            match field_key_less_than(scratch.keys[upper_bound - 1u64], key) {
+                true -> upper_bound,
+                false -> search_range(scratch, lower_bound, upper_bound, lower_bound, upper_bound, key)
+            }
+    }
 
     machine search_range(
         scratch: @MemberIdentityScratch,
@@ -476,7 +497,14 @@ machine member_identity_name_lower_bound(
     ensures result >= lower_bound, result <= upper_bound
     reaches none
 {
-    search_range(scratch, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
+    match lower_bound == upper_bound {
+        true -> lower_bound,
+        false ->
+            match scratch.names[upper_bound - 1u64] < name_id {
+                true -> upper_bound,
+                false -> search_range(scratch, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
+            }
+    }
 
     machine search_range(
         scratch: @MemberIdentityScratch,
@@ -1051,7 +1079,8 @@ machine planned_upper_bound(
     }
 }
 
-/// O(log N) range lookup for all planned entries matching `target`.
+/// O(1) empty/range/miss/single-entry fast path with O(log N) range lookup
+/// for all planned entries matching `target`.
 /// Mirrors `PlannedFieldEntries::get` / `get_mut`.
 public machine mr_planned_entries_range(
     table: @PlannedEntriesTable,
@@ -1060,16 +1089,45 @@ public machine mr_planned_entries_range(
     reaches none
 {
     let n: u64 = table.len;
-    match n <= MR_MAX_FIELDS {
-        false -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
-        true -> {
-            let start: u64 = planned_lower_bound(table, 0u64, n, target);
-            match start <= n {
-                true -> {
-                    let end: u64 = planned_upper_bound(table, start, n - start, target);
-                    PlannedEntryRange { found: start < end, start: start, end: end }
-                },
-                false -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 }
+    match n == 0u64 || n > MR_MAX_FIELDS {
+        true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
+        false -> {
+            let first_key: FieldIdentityKey = table.rows[0u64].key;
+            match field_key_less_than(target, first_key) {
+                true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
+                false -> {
+                    let last_key: FieldIdentityKey = table.rows[n - 1u64].key;
+                    match field_key_less_than(last_key, target) {
+                        true -> PlannedEntryRange { found: false, start: n, end: n },
+                        false -> {
+                            let start: u64 = match mr_key_eq(first_key, target) {
+                                true -> 0u64,
+                                false -> planned_lower_bound(table, 0u64, n, target)
+                            };
+                            match start < n {
+                                false -> PlannedEntryRange { found: false, start: n, end: n },
+                                true ->
+                                    match mr_key_eq(table.rows[start].key, target) {
+                                        false -> PlannedEntryRange { found: false, start: start, end: start },
+                                        true -> {
+                                            let next_index: u64 = start + 1u64;
+                                            match next_index < n {
+                                                false -> PlannedEntryRange { found: true, start: start, end: next_index },
+                                                true ->
+                                                    match mr_key_eq(table.rows[next_index].key, target) {
+                                                        false -> PlannedEntryRange { found: true, start: start, end: next_index },
+                                                        true -> {
+                                                            let end: u64 = planned_upper_bound(table, next_index, n - next_index, target);
+                                                            PlannedEntryRange { found: start < end, start: start, end: end }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -442,23 +442,57 @@ public machine validate_region_projection(
     }
 }
 
-// O(1) dense 0-based slot probe with O(log N) binary-search fallback over
-// slot-sorted `FieldAccessDescriptor` rows. Mirrors `ValidatedAccessFields::field_descriptor`.
+// O(1) empty/range/endpoint/dense 0-based slot probe with O(log N) binary-search
+// fallback over slot-sorted `FieldAccessDescriptor` rows.
+// Mirrors `ValidatedAccessFields::field_descriptor`.
 public machine find_field_descriptor_by_key(
     fields: @[FieldAccessDescriptor],
     key: AccessFieldKey
 ) -> u64
     reaches none
 {
-    let probe: u64 = key.slot as u64;
-    transition probe < fields.length {
-        true -> {
-            match access_field_key_equals(fields[probe].key, key) {
-                true -> probe,
-                false -> bsearch_descriptor(fields, key, 0u64, fields.length)
+    match fields.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first_slot: u32 = fields[0u64].key.slot;
+            match key.slot < first_slot {
+                true -> fields.length,
+                false ->
+                    match key.slot == first_slot {
+                        true ->
+                            match access_field_key_equals(fields[0u64].key, key) {
+                                true -> 0u64,
+                                false -> fields.length
+                            },
+                        false -> {
+                            let last_pos: u64 = fields.length - 1u64;
+                            let last_slot: u32 = fields[last_pos].key.slot;
+                            match key.slot > last_slot {
+                                true -> fields.length,
+                                false ->
+                                    match key.slot == last_slot {
+                                        true ->
+                                            match access_field_key_equals(fields[last_pos].key, key) {
+                                                true -> last_pos,
+                                                false -> fields.length
+                                            },
+                                        false -> {
+                                            let probe: u64 = key.slot as u64;
+                                            transition probe < fields.length {
+                                                true ->
+                                                    match access_field_key_equals(fields[probe].key, key) {
+                                                        true -> probe,
+                                                        false -> bsearch_descriptor(fields, key, 0u64, fields.length)
+                                                    },
+                                                false -> bsearch_descriptor(fields, key, 0u64, fields.length)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
-        },
-        false -> bsearch_descriptor(fields, key, 0u64, fields.length)
+        }
     }
 
     machine bsearch_descriptor(
@@ -500,23 +534,57 @@ public machine find_field_descriptor_by_key(
     }
 }
 
-// O(1) dense 0-based slot probe with O(log N) binary-search fallback over
-// slot-sorted `FieldRegion` rows. Mirrors `ValidatedAccessFields::field_region`.
+// O(1) empty/range/endpoint/dense 0-based slot probe with O(log N) binary-search
+// fallback over slot-sorted `FieldRegion` rows.
+// Mirrors `ValidatedAccessFields::field_region`.
 public machine find_field_region_by_key(
     regions: @[FieldRegion],
     key: AccessFieldKey
 ) -> u64
     reaches none
 {
-    let probe: u64 = key.slot as u64;
-    transition probe < regions.length {
-        true -> {
-            match access_field_key_equals(regions[probe].key, key) {
-                true -> probe,
-                false -> bsearch_region(regions, key, 0u64, regions.length)
+    match regions.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first_slot: u32 = regions[0u64].key.slot;
+            match key.slot < first_slot {
+                true -> regions.length,
+                false ->
+                    match key.slot == first_slot {
+                        true ->
+                            match access_field_key_equals(regions[0u64].key, key) {
+                                true -> 0u64,
+                                false -> regions.length
+                            },
+                        false -> {
+                            let last_pos: u64 = regions.length - 1u64;
+                            let last_slot: u32 = regions[last_pos].key.slot;
+                            match key.slot > last_slot {
+                                true -> regions.length,
+                                false ->
+                                    match key.slot == last_slot {
+                                        true ->
+                                            match access_field_key_equals(regions[last_pos].key, key) {
+                                                true -> last_pos,
+                                                false -> regions.length
+                                            },
+                                        false -> {
+                                            let probe: u64 = key.slot as u64;
+                                            transition probe < regions.length {
+                                                true ->
+                                                    match access_field_key_equals(regions[probe].key, key) {
+                                                        true -> probe,
+                                                        false -> bsearch_region(regions, key, 0u64, regions.length)
+                                                    },
+                                                false -> bsearch_region(regions, key, 0u64, regions.length)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
-        },
-        false -> bsearch_region(regions, key, 0u64, regions.length)
+        }
     }
 
     machine bsearch_region(
