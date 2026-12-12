@@ -43,6 +43,95 @@ struct Invocation {
     parameters: Vec<(usize, Token)>,
 }
 
+/// Open-addressed FNV-1a set of visited `Invocation` states without dense-ID maps,
+/// eliminating `O(V^2)` `Vec::insert` shifts during arrival-closure exploration while
+/// avoiding bucket allocations when a closure visits at most 8 states.
+#[derive(Default)]
+struct InvocationVisitedSet {
+    entries: Vec<Invocation>,
+    buckets: Vec<u32>,
+}
+
+impl InvocationVisitedSet {
+    const EMPTY: u32 = u32::MAX;
+    const LINEAR_THRESHOLD: usize = 8;
+
+    fn hash_invocation(invocation: &Invocation) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mix = |acc: &mut u64, value: u64| {
+            for byte in value.to_le_bytes() {
+                *acc ^= u64::from(byte);
+                *acc = acc.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        mix(&mut h, invocation.machine.get());
+        mix(&mut h, invocation.parameters.len() as u64);
+        for &(param, token) in &invocation.parameters {
+            mix(&mut h, param as u64);
+            match token {
+                Token::Acknowledgement => mix(&mut h, 1),
+                Token::Permit {
+                    machine,
+                    begin,
+                    completed,
+                } => {
+                    mix(&mut h, 2);
+                    mix(&mut h, machine.get());
+                    mix(&mut h, begin.get());
+                    mix(&mut h, u64::from(completed));
+                }
+            }
+        }
+        h
+    }
+
+    fn rebuild(&mut self, capacity: usize) {
+        let table_len = capacity.next_power_of_two().max(32);
+        self.buckets.clear();
+        self.buckets.resize(table_len, Self::EMPTY);
+        let mask = table_len - 1;
+        for (index, entry) in self.entries.iter().enumerate() {
+            let mut slot = (Self::hash_invocation(entry) as usize) & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = index as u32;
+        }
+    }
+
+    /// Returns `true` if `invocation` was not yet visited and records it.
+    fn insert(&mut self, invocation: &Invocation) -> bool {
+        if self.buckets.is_empty() {
+            if self.entries.iter().any(|existing| existing == invocation) {
+                return false;
+            }
+            self.entries.push(invocation.clone());
+            if self.entries.len() > Self::LINEAR_THRESHOLD {
+                self.rebuild(32);
+            }
+            return true;
+        }
+        if (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.rebuild(self.buckets.len() * 2);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (Self::hash_invocation(invocation) as usize) & mask;
+        loop {
+            let existing = self.buckets[slot];
+            if existing == Self::EMPTY {
+                let index = self.entries.len() as u32;
+                self.entries.push(invocation.clone());
+                self.buckets[slot] = index;
+                return true;
+            }
+            if &self.entries[existing as usize] == invocation {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 struct Root<'a> {
     registration: &'a TerminalInstalledInterruptRegistration,
     context: StructuralTypeId,
@@ -87,7 +176,9 @@ pub(super) fn validate(
         .iter()
         .map(|occurrence| (occurrence.application_index(), occurrence))
         .collect();
-    occurrences.sort_by_key(|(idx, _)| *idx);
+    if occurrences.len() > 1 && !occurrences.is_sorted_by_key(|(idx, _)| *idx) {
+        occurrences.sort_by_key(|(idx, _)| *idx);
+    }
     let mut write = 0;
     for read in 0..occurrences.len() {
         if write > 0 && occurrences[write - 1].0 == occurrences[read].0 {
@@ -266,10 +357,12 @@ pub(super) fn validate(
             )?;
         }
     }
-    associations.calls.sort_unstable();
+    if associations.calls.len() > 1 && !associations.calls.is_sorted() {
+        associations.calls.sort_unstable();
+    }
     associations.calls.dedup();
     invocations.require_associated_calls(&reached_machines, &associations.calls)?;
-    associations.helpers.sort_by_key(|row| {
+    let helper_key = |row: &AdmittedInstalledInterruptHelper| {
         (
             row.installation_machine(),
             row.installation(),
@@ -277,7 +370,10 @@ pub(super) fn validate(
             row.machine(),
             row.operation(),
         )
-    });
+    };
+    if associations.helpers.len() > 1 && !associations.helpers.is_sorted_by_key(helper_key) {
+        associations.helpers.sort_by_key(helper_key);
+    }
     associations.helpers.dedup();
     Ok(associations.helpers)
 }
@@ -296,11 +392,10 @@ fn check_closure<'a>(
     associations: &mut Associations,
 ) -> Result<(), String> {
     let mut pending = VecDeque::from([initial]);
-    let mut visited: Vec<Invocation> = Vec::new();
+    let mut visited = InvocationVisitedSet::default();
     while let Some(invocation) = pending.pop_front() {
-        match visited.binary_search(&invocation) {
-            Ok(_) => continue,
-            Err(pos) => visited.insert(pos, invocation.clone()),
+        if !visited.insert(&invocation) {
+            continue;
         }
         let body = bodies
             .get(invocation.machine)
@@ -1508,5 +1603,50 @@ mod tests {
         )
         .expect_err("non-[u64; 21] referent must be rejected");
         assert!(err.contains("[u64; 21]"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn invocation_visited_set_handles_growth_duplicates_and_distinct_tokens() {
+        let mut set = InvocationVisitedSet::default();
+        let mut expected = Vec::new();
+        for i in 1u64..=80 {
+            let machine = MachineId::new(i).unwrap();
+            let ack = Invocation {
+                machine,
+                parameters: vec![(0, Token::Acknowledgement)],
+            };
+            let permit_open = Invocation {
+                machine,
+                parameters: vec![(
+                    1,
+                    Token::Permit {
+                        machine,
+                        begin: OperationId::new(i * 2).unwrap(),
+                        completed: false,
+                    },
+                )],
+            };
+            let permit_done = Invocation {
+                machine,
+                parameters: vec![(
+                    1,
+                    Token::Permit {
+                        machine,
+                        begin: OperationId::new(i * 2).unwrap(),
+                        completed: true,
+                    },
+                )],
+            };
+            for inv in [&ack, &permit_open, &permit_done] {
+                assert!(set.insert(inv), "first insert must succeed");
+                assert!(!set.insert(inv), "immediate duplicate must be rejected");
+                expected.push(inv.clone());
+            }
+        }
+        assert_eq!(set.entries.len(), expected.len());
+        assert!(!set.buckets.is_empty());
+        for inv in &expected {
+            assert!(!set.insert(inv), "post-growth duplicate must be rejected");
+        }
     }
 }

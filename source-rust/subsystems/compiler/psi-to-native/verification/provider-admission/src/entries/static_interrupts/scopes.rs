@@ -40,12 +40,18 @@ pub(super) fn prepare(
     let mut scopes = Vec::new();
     let module = input.module();
     let mut ordered_entries: Vec<_> = entries.iter().collect();
-    ordered_entries.sort_unstable_by_key(|entry| (entry.machine, entry.operation));
+    if ordered_entries.len() > 1
+        && !ordered_entries.is_sorted_by_key(|entry| (entry.machine, entry.operation))
+    {
+        ordered_entries.sort_unstable_by_key(|entry| (entry.machine, entry.operation));
+    }
     let mut helper_roots = helpers
         .iter()
         .map(|helper| (helper.installation_machine(), helper.installation()))
         .collect::<Vec<_>>();
-    helper_roots.sort_unstable();
+    if helper_roots.len() > 1 && !helper_roots.is_sorted() {
+        helper_roots.sort_unstable();
+    }
     helper_roots.dedup();
 
     let calls = crate::selected_synchronous_call_graph(
@@ -71,25 +77,43 @@ pub(super) fn prepare(
         None
     };
     let assumed_calls = program_calls.as_ref().unwrap_or(&calls);
+    let callback_entries: Option<Vec<MachineId>> = (request.installation_assumptions.len() > 1
+        && request.callback_occurrences.len() > 8)
+        .then(|| {
+            let mut entries: Vec<MachineId> = request
+                .callback_occurrences
+                .iter()
+                .map(|row| row.callback_thunk_artifact().entry())
+                .collect();
+            if !entries.is_sorted() {
+                entries.sort_unstable();
+            }
+            entries.dedup();
+            entries
+        });
     let mut assumed_entries = Vec::new();
     for assumption in request.installation_assumptions {
         assumption.validate_description()?;
         if assumption.psi() != input.plan().psi || assumption.profile() != request.profile {
             return Err("installation assumption names another program or target".into());
         }
-        if assumption.entry() != request.bootstrap_entry
-            && !request
+        let known_callback_entry = match &callback_entries {
+            Some(indexed) => indexed.binary_search(&assumption.entry()).is_ok(),
+            None => request
                 .callback_occurrences
                 .iter()
-                .any(|row| row.callback_thunk_artifact().entry() == assumption.entry())
-        {
+                .any(|row| row.callback_thunk_artifact().entry() == assumption.entry()),
+        };
+        if assumption.entry() != request.bootstrap_entry && !known_callback_entry {
             return Err(
                 "installation assumption names no admitted semantic or callable entry".into(),
             );
         }
         assumed_entries.push(assumption.entry());
     }
-    assumed_entries.sort_unstable();
+    if assumed_entries.len() > 1 && !assumed_entries.is_sorted() {
+        assumed_entries.sort_unstable();
+    }
     assumed_entries.dedup();
     let assumed_entries = assumed_entries
         .into_iter()
@@ -100,6 +124,22 @@ pub(super) fn prepare(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let assumed_installations = assumed_installation_sites(module, &assumed_entries);
+    let service_ids: Option<Vec<ServiceId>> =
+        (module.interfaces.installed_interrupt_registrations.len() > 1
+            && module.interfaces.services.len() > 8)
+            .then(|| {
+                let mut ids: Vec<ServiceId> = module
+                    .interfaces
+                    .services
+                    .iter()
+                    .map(|service| service.id)
+                    .collect();
+                if !ids.is_sorted() {
+                    ids.sort_unstable();
+                }
+                ids.dedup();
+                ids
+            });
     for registration in &module.interfaces.installed_interrupt_registrations {
         let installation = (registration.machine, registration.operation);
         let first = ordered_entries
@@ -136,12 +176,15 @@ pub(super) fn prepare(
                 registration.service, boundary, declaration.published_service_ceiling
             )));
         }
-        if !module
-            .interfaces
-            .services
-            .iter()
-            .any(|service| service.id == registration.service)
-        {
+        let has_service = match &service_ids {
+            Some(indexed) => indexed.binary_search(&registration.service).is_ok(),
+            None => module
+                .interfaces
+                .services
+                .iter()
+                .any(|service| service.id == registration.service),
+        };
+        if !has_service {
             return Err(failure(format!(
                 "selected service {:?} has no declaration",
                 registration.service
