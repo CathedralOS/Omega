@@ -37,7 +37,7 @@ pub fn byte_predicate_requirement(
             ));
         }
     }
-    if clauses.len() > 1 {
+    if clauses.len() > 1 && !clauses.is_sorted() {
         clauses.sort();
     }
     match clauses.len() {
@@ -756,7 +756,7 @@ fn incoming_arguments(machine: &TerminalMachine) -> Option<Vec<IncomingArguments
             incoming.push((target, arguments));
         }
     }
-    if incoming.len() > 1 {
+    if incoming.len() > 1 && !incoming.is_sorted_by_key(|(target, _)| *target) {
         incoming.sort_by_key(|(target, _)| *target);
     }
     Some(incoming)
@@ -1237,7 +1237,7 @@ impl ScalarConstants {
             .into_iter()
             .map(|id| (id, ScalarConstantState::Unseen))
             .collect::<Vec<_>>();
-        if values.len() > 1 {
+        if values.len() > 1 && !values.is_sorted_by_key(|(id, _)| *id) {
             values.sort_unstable_by_key(|(id, _)| *id);
         }
         let valid = values.windows(2).all(|pair| pair[0].0 < pair[1].0);
@@ -1491,7 +1491,7 @@ impl<'machine> MachineScalarIndex<'machine> {
                     })
             })
             .collect();
-        if definitions.len() > 1 {
+        if definitions.len() > 1 && !definitions.is_sorted_by_key(|(value, ..)| *value) {
             definitions.sort_by_key(|(value, ..)| *value);
         }
         let mut parameters: Vec<_> = machine
@@ -1516,7 +1516,7 @@ impl<'machine> MachineScalarIndex<'machine> {
                     (parameter.id, machine.entry, ordinal, parameter.scalar_type)
                 }),
         );
-        if parameters.len() > 1 {
+        if parameters.len() > 1 && !parameters.is_sorted_by_key(|(value, _, _, _)| *value) {
             parameters.sort_by_key(|(value, _, _, _)| *value);
         }
         Self {
@@ -1590,7 +1590,7 @@ impl<'machine> MachineScalarIndex<'machine> {
                         .map(move |binding| (binding.target, block, binding.arguments))
                 })
                 .collect();
-            if incoming.len() > 1 {
+            if incoming.len() > 1 && !incoming.is_sorted_by_key(|(target, ..)| *target) {
                 incoming.sort_by_key(|(target, ..)| *target);
             }
             incoming

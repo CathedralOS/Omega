@@ -112,85 +112,92 @@ public machine proves(
     match is_index_term(left, index_mask) && is_index_term(right, index_mask) {
         false -> false,
         _ -> {
-            let empty_t: Term = term_unsigned(0u64);
-            mutable terms: [Term; 64] = [
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t,
-                empty_t
-            ];
-            let n0: u64 = add_term(@mutable terms[..], 0u64, left);
-            let n1: u64 = add_term(@mutable terms[..], n0, right);
-            let n2: u64 = add_rel_terms(relations, num_rels, @mutable terms[..], n1, 0u64);
-            let n_terms: u64 = add_lit_terms(literals, num_lits, @mutable terms[..], n2, 0u64);
+            let direct_hit: bool = (term_eq(left, right) && !strict) || (left.is_unsigned && right.is_unsigned && ((!strict && left.val <= right.val)
+                || (strict && left.val < right.val)));
+            match direct_hit {
+                true -> true,
+                false -> {
+                    let empty_t: Term = term_unsigned(0u64);
+                    mutable terms: [Term; 64] = [
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t,
+                        empty_t
+                    ];
+                    let n0: u64 = add_term(@mutable terms[..], 0u64, left);
+                    let n1: u64 = add_term(@mutable terms[..], n0, right);
+                    let n2: u64 = add_rel_terms(relations, num_rels, @mutable terms[..], n1, 0u64);
+                    let n_terms: u64 = add_lit_terms(literals, num_lits, @mutable terms[..], n2, 0u64);
 
-            // Reachability bitmasks over `terms[0..n_terms]`:
-            // `reach_le` = reachable with `<=`, `reach_lt` = reachable with `<`.
-            let start_bit: u64 = bit_u64(0u64);
-            let right_idx: u64 = find_term(@terms[..], n_terms, right, 0u64);
-            match right_idx >= n_terms {
-                true -> false,
-                _ -> relax_rounds(@terms[..], n_terms, relations, num_rels, literals, num_lits, start_bit, 0u64, right_idx, strict, 0u64)
+                    // Reachability bitmasks over `terms[0..n_terms]`:
+                    // `reach_le` = reachable with `<=`, `reach_lt` = reachable with `<`.
+                    let start_bit: u64 = bit_u64(0u64);
+                    let right_idx: u64 = find_term(@terms[..], n_terms, right, 0u64);
+                    match right_idx >= n_terms {
+                        true -> false,
+                        _ -> relax_rounds(@terms[..], n_terms, relations, num_rels, literals, num_lits, start_bit, 0u64, right_idx, strict, 0u64)
+                    }
+                }
             }
         }
     }
@@ -800,4 +807,256 @@ public machine validate_edge_bindings(
             _ -> true
         }
     }
+}
+
+// 1:1 Omega mirror of Rust's zero-alloc `for_each_alias` / `for_each_term_alias`
+// in `State::along`: projects source relations across edge parameter bindings
+// directly into `out_relations` without intermediate alias buffers.
+
+machine is_shadowed_by_param(
+    params: @[EdgeParam],
+    param_count: u64,
+    value_id: u64,
+    cursor: u64
+) -> bool
+    requires param_count <= params.length
+    requires cursor <= param_count
+    terminates by param_count - cursor
+{
+    transition cursor >= param_count {
+        true -> false,
+        false ->
+            match params[cursor].param_id == value_id {
+                true -> true,
+                false -> is_shadowed_by_param(params, param_count, value_id, cursor + 1u64)
+            }
+    }
+}
+
+machine append_relation_unique(
+    out_relations: @mutable [Relation],
+    out_count: u64,
+    candidate: Relation
+) -> u64
+    requires out_count <= out_relations.length
+    ensures result <= out_relations.length
+{
+    match relation_present_in_prefix(@out_relations[..], out_count, candidate, 0u64) {
+        true -> out_count,
+        false ->
+            match out_count < out_relations.length {
+                true -> {
+                    out_relations[out_count] = candidate;
+                    out_count + 1u64
+                },
+                false -> out_count
+            }
+    }
+}
+
+machine relation_present_in_prefix(
+    relations: @[Relation],
+    relation_count: u64,
+    target: Relation,
+    cursor: u64
+) -> bool
+    requires relation_count <= relations.length
+    requires cursor <= relation_count
+    terminates by relation_count - cursor
+{
+    transition cursor >= relation_count {
+        true -> false,
+        false ->
+            match relation_eq(relations[cursor], target) {
+                true -> true,
+                false -> relation_present_in_prefix(relations, relation_count, target, cursor + 1u64)
+            }
+    }
+}
+
+machine emit_right_binding_aliases(
+    left_term: Term,
+    right_value_id: u64,
+    strict: bool,
+    bindings: @[EdgeBinding],
+    binding_count: u64,
+    binding_cursor: u64,
+    out_relations: @mutable [Relation],
+    out_count: u64
+) -> u64
+    requires binding_count <= bindings.length
+    requires binding_cursor <= binding_count
+    requires out_count <= out_relations.length
+    ensures result <= out_relations.length
+    terminates by binding_count - binding_cursor
+{
+    transition binding_cursor >= binding_count {
+        true -> out_count,
+        false -> {
+            let binding: EdgeBinding = bindings[binding_cursor];
+            let next_count: u64 = match binding.arg_id == right_value_id {
+                true -> append_relation_unique(out_relations, out_count, Relation { left: left_term, right: term_value(binding.param_id), strict: strict }),
+                false -> out_count
+            };
+            emit_right_binding_aliases(left_term, right_value_id, strict, bindings, binding_count, binding_cursor + 1u64, out_relations, next_count)
+        }
+    }
+}
+
+machine emit_right_term_aliases(
+    left_term: Term,
+    orig_right: Term,
+    strict: bool,
+    params: @[EdgeParam],
+    param_count: u64,
+    bindings: @[EdgeBinding],
+    binding_count: u64,
+    out_relations: @mutable [Relation],
+    out_count: u64
+) -> u64
+    requires param_count <= params.length
+    requires binding_count <= bindings.length
+    requires out_count <= out_relations.length
+    ensures result <= out_relations.length
+{
+    match orig_right.is_unsigned {
+        true -> append_relation_unique(out_relations, out_count, Relation { left: left_term, right: orig_right, strict: strict }),
+        false -> {
+            let after_passthrough: u64 = match !is_shadowed_by_param(params, param_count, orig_right.val, 0u64) {
+                true -> append_relation_unique(out_relations, out_count, Relation { left: left_term, right: orig_right, strict: strict }),
+                false -> out_count
+            };
+            emit_right_binding_aliases(left_term, orig_right.val, strict, bindings, binding_count, 0u64, out_relations, after_passthrough)
+        }
+    }
+}
+
+machine emit_left_binding_aliases(
+    left_value_id: u64,
+    orig_right: Term,
+    strict: bool,
+    params: @[EdgeParam],
+    param_count: u64,
+    bindings: @[EdgeBinding],
+    binding_count: u64,
+    binding_cursor: u64,
+    out_relations: @mutable [Relation],
+    out_count: u64
+) -> u64
+    requires param_count <= params.length
+    requires binding_count <= bindings.length
+    requires binding_cursor <= binding_count
+    requires out_count <= out_relations.length
+    ensures result <= out_relations.length
+    terminates by binding_count - binding_cursor
+{
+    transition binding_cursor >= binding_count {
+        true -> out_count,
+        false -> {
+            let binding: EdgeBinding = bindings[binding_cursor];
+            let next_count: u64 = match binding.arg_id == left_value_id {
+                true ->
+                    emit_right_term_aliases(
+                        term_value(binding.param_id),
+                        orig_right,
+                        strict,
+                        params,
+                        param_count,
+                        bindings,
+                        binding_count,
+                        out_relations,
+                        out_count
+                    ),
+                false -> out_count
+            };
+            emit_left_binding_aliases(
+                left_value_id,
+                orig_right,
+                strict,
+                params,
+                param_count,
+                bindings,
+                binding_count,
+                binding_cursor + 1u64,
+                out_relations,
+                next_count
+            )
+        }
+    }
+}
+
+machine project_relations_loop(
+    source_relations: @[Relation],
+    relation_count: u64,
+    relation_cursor: u64,
+    params: @[EdgeParam],
+    param_count: u64,
+    bindings: @[EdgeBinding],
+    binding_count: u64,
+    out_relations: @mutable [Relation],
+    out_count: u64
+) -> u64
+    requires relation_count <= source_relations.length
+    requires relation_cursor <= relation_count
+    requires param_count <= params.length
+    requires binding_count <= bindings.length
+    requires out_count <= out_relations.length
+    ensures result <= out_relations.length
+    terminates by relation_count - relation_cursor
+{
+    transition relation_cursor >= relation_count {
+        true -> out_count,
+        false -> {
+            let rel: Relation = source_relations[relation_cursor];
+            let next_count: u64 = match rel.left.is_unsigned {
+                true -> emit_right_term_aliases(rel.left, rel.right, rel.strict, params, param_count, bindings, binding_count, out_relations, out_count),
+                false -> {
+                    let after_passthrough: u64 = match !is_shadowed_by_param(params, param_count, rel.left.val, 0u64) {
+                        true -> emit_right_term_aliases(rel.left, rel.right, rel.strict, params, param_count, bindings, binding_count, out_relations, out_count),
+                        false -> out_count
+                    };
+                    emit_left_binding_aliases(
+                        rel.left.val,
+                        rel.right,
+                        rel.strict,
+                        params,
+                        param_count,
+                        bindings,
+                        binding_count,
+                        0u64,
+                        out_relations,
+                        after_passthrough
+                    )
+                }
+            };
+            project_relations_loop(
+                source_relations,
+                relation_count,
+                relation_cursor + 1u64,
+                params,
+                param_count,
+                bindings,
+                binding_count,
+                out_relations,
+                next_count
+            )
+        }
+    }
+}
+
+public machine project_relations_along_edge(
+    source_relations: @[Relation],
+    relation_count: u64,
+    params: @[EdgeParam],
+    param_count: u64,
+    bindings: @[EdgeBinding],
+    binding_count: u64,
+    out_relations: @mutable [Relation]
+) -> u64
+    requires relation_count <= source_relations.length
+    requires param_count <= params.length
+    requires binding_count <= bindings.length
+    ensures result <= out_relations.length
+{
+    project_relations_loop(source_relations, relation_count, 0u64, params, param_count, bindings, binding_count, out_relations, 0u64)
 }

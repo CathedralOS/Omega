@@ -122,3 +122,68 @@ public machine test_storage_intersect_and_edge_bindings()
     require_true(!|so|::validate_edge_bindings(@params[..], 2u64, @bindings_dup[..], 2u64, @src_types[..], 2u64));
     require_true(!|so|::validate_edge_bindings(@params[..], 2u64, @bindings_ok[..], 1u64, @src_types[..], 2u64));
 }
+
+public machine test_proves_fast_paths_and_edge_relation_projection()
+    satisfies ScalarOrderingTests::run
+    crashes? Trap
+{
+    let empty_rels: [|so|::Relation; 1] = [|so|::Relation { left: |so|::term_unsigned(0u64), right: |so|::term_unsigned(0u64), strict: false }];
+    let empty_lits: [|so|::LiteralEntry; 1] = [|so|::LiteralEntry { value_id: 0u64, literal: 0u64 }];
+    let index_mask: u64 = |so|::bit_u64(1u64) | |so|::bit_u64(2u64);
+
+    // O(1) fast paths: reflexive non-strict and direct unsigned-constant comparisons.
+    require_true(|so|::proves(@empty_rels[..], 0u64, @empty_lits[..], 0u64, index_mask, |so|::term_value(1u64), |so|::term_value(1u64), false));
+    require_true(!|so|::proves(@empty_rels[..], 0u64, @empty_lits[..], 0u64, index_mask, |so|::term_value(1u64), |so|::term_value(1u64), true));
+    require_true(|so|::proves(@empty_rels[..], 0u64, @empty_lits[..], 0u64, index_mask, |so|::term_unsigned(4u64), |so|::term_unsigned(9u64), true));
+    require_true(|so|::proves(@empty_rels[..], 0u64, @empty_lits[..], 0u64, index_mask, |so|::term_unsigned(9u64), |so|::term_unsigned(9u64), false));
+    require_true(!|so|::proves(@empty_rels[..], 0u64, @empty_lits[..], 0u64, index_mask, |so|::term_unsigned(9u64), |so|::term_unsigned(9u64), true));
+    require_true(!|so|::proves(@empty_rels[..], 0u64, @empty_lits[..], 0u64, index_mask, |so|::term_unsigned(10u64), |so|::term_unsigned(9u64), false));
+
+    // Zero-alloc edge relation projection:
+    // Source relations: v1 < v2, v2 <= 10.
+    // Edge params: p10 (bound to v1), p2 (shadows v2 and bound to v1).
+    // Expected aliases:
+    // - v1 -> {v1, p10, p2}; v2 -> {} (shadowed by p2, no binding has arg_id == 2).
+    // So v1 < v2 produces 0 relations (v2 shadowed), while v1 <= 10 produces:
+    //   v1 <= 10, p10 <= 10, p2 <= 10.
+    let src_rels: [|so|::Relation; 2] = [
+        |so|::Relation {
+            left: |so|::term_value(1u64),
+            right: |so|::term_value(2u64),
+            strict: true
+        },
+        |so|::Relation {
+            left: |so|::term_value(1u64),
+            right: |so|::term_unsigned(10u64),
+            strict: false
+        }
+    ];
+    let edge_params: [|so|::EdgeParam; 2] = [
+        |so|::EdgeParam { param_id: 10u64, scalar_type: 1u32 },
+        |so|::EdgeParam { param_id: 2u64, scalar_type: 1u32 }
+    ];
+    let edge_bindings: [|so|::EdgeBinding; 2] = [
+        |so|::EdgeBinding { param_id: 10u64, arg_id: 1u64, scalar_type: 1u32 },
+        |so|::EdgeBinding { param_id: 2u64, arg_id: 1u64, scalar_type: 1u32 }
+    ];
+    let zero_rel: |so|::Relation = |so|::Relation {
+        left: |so|::term_unsigned(0u64),
+        right: |so|::term_unsigned(0u64),
+        strict: false
+    };
+    mutable projected: [|so|::Relation; 8] = [
+        zero_rel,
+        zero_rel,
+        zero_rel,
+        zero_rel,
+        zero_rel,
+        zero_rel,
+        zero_rel,
+        zero_rel
+    ];
+    let projected_count: u64 = |so|::project_relations_along_edge(@src_rels[..], 2u64, @edge_params[..], 2u64, @edge_bindings[..], 2u64, @mutable projected[..]);
+    require_true(projected_count == 3u64);
+    require_true(|so|::relation_eq(projected[0u64], |so|::Relation { left: |so|::term_value(1u64), right: |so|::term_unsigned(10u64), strict: false }));
+    require_true(|so|::relation_eq(projected[1u64], |so|::Relation { left: |so|::term_value(10u64), right: |so|::term_unsigned(10u64), strict: false }));
+    require_true(|so|::relation_eq(projected[2u64], |so|::Relation { left: |so|::term_value(2u64), right: |so|::term_unsigned(10u64), strict: false }));
+}

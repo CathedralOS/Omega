@@ -219,7 +219,7 @@ fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSe
         }
         return predicates;
     }
-    if bounds.len() > 1 {
+    if bounds.len() > 1 && !bounds.is_sorted_by_key(|row| row.0) {
         bounds.sort_unstable_by_key(|row| row.0);
     }
     let mut merged = Vec::<(u64, u8, u8)>::with_capacity(bounds.len());
