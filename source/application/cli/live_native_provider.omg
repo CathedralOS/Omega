@@ -120,9 +120,7 @@ machine close_provider_images(
 
 public machine can_run_native_calls(
     module: @|wire|::PsiModule
-) -> bool
-    terminates?
-{
+) -> bool {
     NativeProviderExecution::supported() && supported_operations(module, 1)
 }
 
@@ -320,9 +318,7 @@ machine integer_type(
     types: |native_frame|::NativeIntegerTypes,
     byte_count: u64,
     signed: bool
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition {
         byte_count == 1 && signed -> types.sint8_type,
         byte_count == 2 && signed -> types.sint16_type,
@@ -423,7 +419,8 @@ machine find_ticket(
     token: u64,
     index: u64
 ) -> u64
-    terminates?
+    requires index <= |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES
+    terminates by |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES - index
 {
     transition index < state.retained_provider_home_count && index < |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES {
         true -> {
@@ -446,7 +443,8 @@ machine settle_borrows(
     image: u64,
     index: u64
 ) -> bool
-    terminates?
+    requires index <= 16
+    terminates by 16 - index
 {
     transition {
         index == call.signature.parameter_count && call.completion.provider_instance == 0 -> true,
@@ -489,7 +487,8 @@ machine stage_arguments(
     call: @mutable NativeCall,
     argument_index: u64
 ) -> bool
-    terminates?
+    requires argument_index <= 16
+    terminates by 16 - argument_index
 {
     transition {
         argument_index == call.signature.parameter_count -> true,
