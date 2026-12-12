@@ -15,11 +15,14 @@ use work::{Bound, Paths};
 
 const SCHEDULE: WorkSchedule = WorkSchedule::CURRENT;
 const DEFAULT_LIMIT: u64 = 250_000;
-const MAX_DEPTH: usize = 80;
+const INLINE_DEPTH: usize = 80;
+const MAX_DEPTH: usize = 512;
+const DEEP_STACK_BYTES: usize = 64 * 1024 * 1024;
 const NOTE_LIMIT: usize = 8192;
 
 #[derive(Debug)]
 enum Failure {
+    Depth,
     Limit,
     Overflow,
     Unsupported(&'static str),
@@ -38,6 +41,7 @@ impl Fuel {
 struct Analysis<'module> {
     module: &'module TerminalModule,
     fuel: Fuel,
+    depth_limit: usize,
     stack: Vec<MachineId>,
     summaries: summaries::Summaries,
     chain: String,
@@ -45,6 +49,7 @@ struct Analysis<'module> {
     estimate: Option<String>,
     serial: usize,
     loops: Vec<(usize, Bound)>,
+    unresolved_input: bool,
 }
 
 struct Frame<'module> {
@@ -54,7 +59,7 @@ struct Frame<'module> {
     // Acyclic suffixes with no traversal cannot depend on scalar bindings.
     suffixes: Vec<Option<Paths>>,
     traversal: Option<Traversal>,
-    header_lengths: Vec<(semantic_vocabulary::PlaceId, u64)>,
+    header_lengths: Vec<(semantic_vocabulary::PlaceId, views::Length)>,
 }
 
 impl Analysis<'_> {
@@ -83,11 +88,11 @@ impl Analysis<'_> {
         &mut self,
         id: MachineId,
         arguments: &[Option<Number>],
-        lengths: &[Option<u64>],
+        lengths: &[Option<views::Length>],
         depth: usize,
     ) -> Result<Paths, Failure> {
-        if depth > MAX_DEPTH {
-            return Err(Failure::Limit);
+        if depth > self.depth_limit {
+            return Err(Failure::Depth);
         }
         if self.stack.contains(&id) {
             return Err(Failure::Unsupported(
@@ -131,9 +136,15 @@ impl Analysis<'_> {
             ));
         }
         let mut facts = Facts::default();
-        facts
-            .lengths
-            .bind(&machine.structural_parameters, lengths, &mut self.fuel)?;
+        facts.lengths.bind(
+            &machine.structural_parameters,
+            if depth == 0 {
+                views::Bindings::Entry(self.module)
+            } else {
+                views::Bindings::Transfer(lengths)
+            },
+            &mut self.fuel,
+        )?;
         self.fuel.pay(machine.parameters.len())?;
         for (index, parameter) in machine.parameters.iter().enumerate() {
             if !inputs::unsigned(parameter) {
@@ -145,15 +156,16 @@ impl Analysis<'_> {
                 if let Some(limit) = maximum
                     && actual.bound.maximum.is_none_or(|current| current > limit)
                 {
-                    actual.bound =
-                        Bound::input(format!("min({},{limit})", actual.bound), Some(limit));
+                    actual.bound = actual.bound.capped(limit);
                 }
                 actual
             } else {
-                Number::new(Bound::input(
-                    format!("m{}.arg{}", id.get(), index + 1),
-                    maximum,
-                ))
+                let label = format!("m{}.arg{}", id.get(), index + 1);
+                Number::new(if depth == 0 {
+                    Bound::input(label, maximum)
+                } else {
+                    Bound::unresolved(label, maximum)
+                })
             };
             number.transfer = None;
             facts.set(parameter.id, Some(number), &mut self.fuel)?;
@@ -184,6 +196,10 @@ impl Analysis<'_> {
 
     fn describe(&mut self, traversal: &Traversal, block: BlockId) -> Result<(), Failure> {
         let extent = &traversal.count;
+        self.unresolved_input |= !extent.resolved;
+        if self.notes.len() >= NOTE_LIMIT {
+            return Ok(());
+        }
         let at = format!("{} block {}", self.chain, block.get());
         let maximum = |bound: &Bound| {
             bound
@@ -194,7 +210,24 @@ impl Analysis<'_> {
             "traversal {at} ≤ {extent} (maximum {})",
             maximum(extent)
         ));
-        if let Some((serial, outer)) = self.loops.last() {
+        if let Some(((serial, outer), ancestors)) = self.loops.split_last() {
+            // A site in a callee runs once per enclosing traversal path.
+            // Keep the immediate pair separate for triangular counts.
+            self.fuel.pay(ancestors.len())?;
+            let mut prefix = String::new();
+            let mut multiplier = Some(1u64);
+            for (_, ancestor) in ancestors {
+                self.fuel.pay(ancestor.storage_steps()?)?;
+                let _ = write!(prefix, "{} × ", ancestor.factor());
+                if prefix.len() > NOTE_LIMIT {
+                    return Err(Failure::Limit);
+                }
+                multiplier = multiply_maxima(multiplier, ancestor.maximum)?;
+            }
+            let count = |value| -> Result<String, Failure> {
+                Ok(multiply_maxima(multiplier, value)?
+                    .map_or("unknown".into(), |total| total.to_string()))
+            };
             if traversal.parent == Some(*serial) && traversal.step == -1 {
                 let pairs = outer
                     .maximum
@@ -203,21 +236,33 @@ impl Analysis<'_> {
                         u64::try_from(product / 2).map_err(|_| Failure::Overflow)
                     })
                     .transpose()?;
-                let count = pairs.map_or("unknown".into(), |value| value.to_string());
-                self.note(&format!("triangular visits at {at} ≤ choose({outer}, 2) · maximum {count} unordered distinct index pairs (separate from scheduled work)"));
-            } else if extent.is_constant() {
-                let product = outer.times(extent)?;
-                self.note(&format!("fixed inner traversal at {at} ≤ {outer} × {extent} (inner visit bound {extent} per outer iteration, maximum {} visits per site)", maximum(&product)));
+                let count = count(pairs)?;
+                let visits = if ancestors.is_empty() {
+                    ""
+                } else {
+                    "visits to "
+                };
+                self.note(&format!("triangular visits at {at} ≤ {prefix}choose({outer}, 2) · maximum {count} {visits}unordered distinct index pairs (separate from scheduled work)"));
             } else {
-                let product = outer.times(extent)?;
-                self.note(&format!(
-                    "repeated traversal at {at} ≤ {outer} × {extent} (maximum {} visits per site)",
-                    maximum(&product)
-                ));
+                let visits = count(multiply_maxima(outer.maximum, extent.maximum)?)?;
+                let factors = format!("{prefix}{} × {}", outer.factor(), extent.factor());
+                if extent.is_constant() {
+                    self.note(&format!("fixed inner traversal at {at} ≤ {factors} (inner visit bound {extent} per outer iteration, maximum {visits} visits per site)"));
+                } else {
+                    self.note(&format!(
+                        "repeated traversal at {at} ≤ {factors} (maximum {visits} visits per site)"
+                    ));
+                }
             }
         }
         Ok(())
     }
+}
+
+fn multiply_maxima(left: Option<u64>, right: Option<u64>) -> Result<Option<u64>, Failure> {
+    left.zip(right)
+        .map(|(first, second)| first.checked_mul(second).ok_or(Failure::Overflow))
+        .transpose()
 }
 
 /// Analyze a published entry. The analysis limit pays for exploration, not Psi execution.
@@ -269,17 +314,6 @@ pub fn analyze(
     analysis_limit: Option<u64>,
 ) -> Report {
     let limit = analysis_limit.unwrap_or(DEFAULT_LIMIT).min(2_000_000);
-    let mut analysis = Analysis {
-        module,
-        fuel: Fuel(limit),
-        stack: vec![],
-        summaries: summaries::Summaries::default(),
-        chain: String::new(),
-        notes: String::new(),
-        estimate: None,
-        serial: 0,
-        loops: vec![],
-    };
     let mut output = format!(
         "Advisory Psi logical work · schedule {} · units per invocation under checked entry requirements\n",
         SCHEDULE.identity().marker()
@@ -292,11 +326,42 @@ pub fn analyze(
             conclusion: Conclusion::Incomplete,
         };
     };
+    let start = |remaining, depth_limit| Analysis {
+        module,
+        fuel: Fuel(remaining),
+        depth_limit,
+        stack: vec![],
+        summaries: summaries::Summaries::default(),
+        chain: String::new(),
+        notes: String::new(),
+        estimate: None,
+        serial: 0,
+        loops: vec![],
+        unresolved_input: false,
+    };
+    let mut analysis = start(limit, INLINE_DEPTH);
     analysis.chain = analysis.name(entry);
     let _ = writeln!(output, "Entry {}", analysis.chain);
-    let result = analysis.invoke(entry, &[], &[], 0).and_then(Paths::total);
+    let mut result = analysis.invoke(entry, &[], &[], 0).and_then(Paths::total);
+    if matches!(result, Err(Failure::Depth)) {
+        // A single retry on a bounded stack. Drop all partial facts and
+        // summaries. The first attempt has already spent part of the limit.
+        analysis = start(analysis.fuel.0, MAX_DEPTH);
+        analysis.chain = analysis.name(entry);
+        result = std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new()
+                .stack_size(DEEP_STACK_BYTES)
+                .spawn_scoped(scope, || {
+                    analysis.invoke(entry, &[], &[], 0).and_then(Paths::total)
+                })
+                .map_err(|_| Failure::Unsupported("analysis stack unavailable"))?;
+            worker
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+    }
     let conclusion = match &result {
-        Ok(bound) if analysis.notes.len() < NOTE_LIMIT => bound
+        Ok(bound) if !analysis.unresolved_input && analysis.notes.len() < NOTE_LIMIT => bound
             .maximum
             .map_or(Conclusion::Symbolic, Conclusion::Numeric),
         _ => Conclusion::Incomplete,
@@ -304,6 +369,9 @@ pub fn analyze(
     match result {
         Ok(bound) => {
             output.push_str(&analysis.notes);
+            if analysis.unresolved_input {
+                output.push_str("Comparison incomplete: unresolved traversal input origin\n");
+            }
             if let Some(maximum) = bound.maximum {
                 let _ = writeln!(
                     output,
@@ -329,6 +397,7 @@ pub fn analyze(
                 let _ = writeln!(output, "{estimate}");
             }
             let message = match reason {
+                Failure::Depth => "Unknown: analysis nesting limit exhausted".into(),
                 Failure::Limit => "Unknown: analysis limit exhausted".into(),
                 Failure::Overflow => "Unknown: logical work overflow".into(),
                 Failure::Unsupported(reason) => format!("Unknown: {reason}"),

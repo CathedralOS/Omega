@@ -1,5 +1,5 @@
 //! A deliberately small abstract domain for unsigned scalar transfers.
-use super::{Failure, work::Bound};
+use super::{Failure, views::Length, work::Bound};
 use semantic_vocabulary::{
     IntegerSign, IntegerValue, Proposition, ScalarTerm, ScalarType, ValueId,
 };
@@ -152,7 +152,8 @@ impl Facts {
             OperationKind::ByteSequenceLength { source }
             | OperationKind::ElementViewLength { source }
             | OperationKind::FixedArrayLength { source } => {
-                if let Some(length) = self.lengths.argument(source) {
+                let length = self.lengths.argument(source);
+                if let Some(Length::Exact(length)) = length {
                     return Some(Number::new(Bound::units(length)));
                 }
                 let capacity = if source.path.is_empty() {
@@ -172,10 +173,15 @@ impl Facts {
                 } else {
                     None
                 };
-                Some(Number::new(Bound::input(
-                    format!("length(m{}.op{})", machine.id.get(), operation.id.get()),
-                    capacity,
-                )))
+                Some(Number::new(match length {
+                    Some(Length::Input(index)) => {
+                        Bound::input(format!("length(view{index})"), capacity)
+                    }
+                    _ => Bound::unresolved(
+                        format!("length(m{}.op{})", machine.id.get(), operation.id.get()),
+                        capacity,
+                    ),
+                }))
             }
             OperationKind::ExactIntegerSubtract { left, right, .. }
             | OperationKind::ExactIntegerAdd { left, right, .. }

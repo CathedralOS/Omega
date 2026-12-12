@@ -1,7 +1,7 @@
 //! Successful, attribution-free calls within one report. The module, contracts
 //! and schedule are fixed for the lifetime of this table. A collision evicts
 //! only an optimization. Never allocate by a supplied machine ID.
-use super::{MachineId, Number, Paths};
+use super::{MachineId, Number, Paths, views::Length};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Context {
@@ -13,7 +13,7 @@ pub(super) struct Context {
 struct Summary {
     context: Context,
     arguments: Vec<Option<Number>>,
-    lengths: Vec<Option<u64>>,
+    lengths: Vec<Option<Length>>,
     paths: Paths,
     traversed: bool,
 }
@@ -32,7 +32,7 @@ impl Summaries {
         &self,
         context: Context,
         arguments: &[Option<Number>],
-        lengths: &[Option<u64>],
+        lengths: &[Option<Length>],
     ) -> Option<(Paths, bool)> {
         let hit = self.0.get(context.slot())?.as_ref()?;
         (hit.context == context && hit.arguments == arguments && hit.lengths == lengths)
@@ -43,7 +43,7 @@ impl Summaries {
         &mut self,
         context: Context,
         arguments: &[Option<Number>],
-        lengths: &[Option<u64>],
+        lengths: &[Option<Length>],
         paths: &Paths,
         traversed: bool,
     ) {

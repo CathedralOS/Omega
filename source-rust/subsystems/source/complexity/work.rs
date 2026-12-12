@@ -11,6 +11,7 @@ pub(super) struct Bound {
     term: String,
     offset: u64,
     pub maximum: Option<u64>,
+    pub resolved: bool,
 }
 
 impl fmt::Display for Bound {
@@ -36,6 +37,7 @@ impl Bound {
             term: String::new(),
             offset: amount,
             maximum: Some(amount),
+            resolved: true,
         }
     }
 
@@ -44,6 +46,21 @@ impl Bound {
             term,
             offset: 0,
             maximum,
+            resolved: true,
+        }
+    }
+
+    pub fn unresolved(term: String, maximum: Option<u64>) -> Self {
+        Self {
+            resolved: false,
+            ..Self::input(term, maximum)
+        }
+    }
+
+    pub fn capped(&self, limit: u64) -> Self {
+        Self {
+            resolved: self.resolved,
+            ..Self::input(format!("min({self},{limit})"), Some(limit))
         }
     }
 
@@ -60,10 +77,13 @@ impl Bound {
         if self.term.is_empty() {
             return Self::units(self.offset.saturating_sub(1));
         }
-        Self::input(
-            format!("max(0, {self} - 1)"),
-            self.maximum.map(|value| value.saturating_sub(1)),
-        )
+        Self {
+            resolved: self.resolved,
+            ..Self::input(
+                format!("max(0, {self} - 1)"),
+                self.maximum.map(|value| value.saturating_sub(1)),
+            )
+        }
     }
 
     fn compose(
@@ -85,6 +105,7 @@ impl Bound {
             term,
             offset,
             maximum,
+            resolved: self.resolved && other.resolved,
         })
     }
 
@@ -101,7 +122,7 @@ impl Bound {
         self.compose(other, u64::checked_add, term, offset)
     }
 
-    fn factor(&self) -> String {
+    pub fn factor(&self) -> String {
         if !self.term.is_empty() && self.offset != 0 {
             format!("({self})")
         } else {

@@ -86,8 +86,8 @@ impl Analysis<'_> {
         depth: usize,
         repeat: bool,
     ) -> Result<Paths, Failure> {
-        if depth > super::MAX_DEPTH {
-            return Err(Failure::Limit);
+        if depth > self.depth_limit {
+            return Err(Failure::Depth);
         }
         self.fuel.pay(1)?;
         let machine = frame.machine;
@@ -124,7 +124,7 @@ impl Analysis<'_> {
                     continue;
                 }
                 let mut number = facts.get(parameter.id).cloned().unwrap_or_else(|| {
-                    Number::new(Bound::input(
+                    Number::new(Bound::unresolved(
                         format!("m{}.v{}", machine.id.get(), parameter.id.get()),
                         None,
                     ))
@@ -214,7 +214,7 @@ impl Analysis<'_> {
                     "no quantitative iteration bound (termination alone is insufficient)",
                 ))?;
             if traversal.step == 1 {
-                let mut index = Number::new(Bound::input(
+                let mut index = Number::new(Bound::unresolved(
                     format!("m{}.v{}", machine.id.get(), traversal.counter.get()),
                     None,
                 ));
@@ -367,8 +367,11 @@ impl Analysis<'_> {
                     .iter()
                     .map(|view| facts.lengths.argument(view))
                     .collect();
-                next.lengths
-                    .bind(&destination.structural_parameters, &lengths, &mut self.fuel)?;
+                next.lengths.bind(
+                    &destination.structural_parameters,
+                    super::views::Bindings::Transfer(&lengths),
+                    &mut self.fuel,
+                )?;
                 self.fuel.pay(destination.parameters.len())?;
                 for (index, parameter) in destination.parameters.iter().enumerate() {
                     let actual = arguments
