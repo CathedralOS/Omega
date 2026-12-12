@@ -99,6 +99,33 @@ pub(crate) fn collect_foreign_call_operations(
     ops
 }
 
+fn collect_sorted_foreign_call_operations(
+    function: &SelectedFunction,
+) -> Vec<semantic_vocabulary::OperationId> {
+    if function.normalized_foreign_calls.is_empty() {
+        return Vec::new();
+    }
+    let mut ops = collect_foreign_call_operations(function);
+    if !ops.is_sorted() {
+        ops.sort_unstable();
+    }
+    ops.dedup();
+    ops
+}
+
+fn inst_in_sorted_foreign_call_ops(
+    foreign_call_ops: &[semantic_vocabulary::OperationId],
+    inst: &SelectedInstruction,
+) -> bool {
+    !foreign_call_ops.is_empty()
+        && !inst.provenance.operations.is_empty()
+        && inst
+            .provenance
+            .operations
+            .iter()
+            .any(|op| foreign_call_ops.binary_search(op).is_ok())
+}
+
 /// Whether `inst` carries provenance for any `NormalizedForeignCall` or its
 /// pinned scalar argument producers in `function`.
 pub(crate) fn belongs_to_normalized_foreign_call(
@@ -201,6 +228,7 @@ fn cleanup_inner(
             }
         }
 
+        let foreign_call_ops = collect_sorted_foreign_call_operations(function);
         let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
         let mut any_substituted = false;
         let mut visited = vec![false; function.blocks.len()];
@@ -215,6 +243,7 @@ fn cleanup_inner(
                 &view_places,
                 &cfg,
                 &mutability,
+                &foreign_call_ops,
                 &is_hoisted_vreg,
                 &mut available_words,
                 &mut visited,
@@ -235,6 +264,7 @@ fn cleanup_inner(
                 &base_view,
                 &view_places,
                 &mutability,
+                &foreign_call_ops,
                 &is_hoisted_vreg,
                 &mut available_words,
                 &mut substitutions,
@@ -283,14 +313,14 @@ fn cleanup_inner(
                             inst_accesses.of(inst.id),
                             &view_places,
                             offset,
-                        ) && !belongs_to_normalized_foreign_call(function, inst)
+                        ) && !inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
                     }
                     SelectedInstructionKind::CopyI64 => {
                         inst_accesses.of(inst.id).is_empty()
                             && inst.provenance.work.is_empty()
                             && inst.provenance.obligations.is_empty()
                             && inst.provenance.edges.is_empty()
-                            && !belongs_to_normalized_foreign_call(function, inst)
+                            && !inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
                     }
                     _ => false,
                 };
@@ -638,9 +668,14 @@ impl DescriptorMutability {
                 }
             }
         }
-        result.written_places.sort_unstable();
+        if !result.written_places.is_sorted() {
+            result.written_places.sort_unstable();
+        }
         result.written_places.dedup();
-        if !result.aliases.is_empty() && !result.written_places.is_empty() {
+        if !result.has_opaque_write
+            && !result.aliases.is_empty()
+            && !result.written_places.is_empty()
+        {
             let mut extra = Vec::new();
             for &(access_place, root_place) in &result.aliases {
                 if result.written_places.binary_search(&access_place).is_ok() {
@@ -656,7 +691,9 @@ impl DescriptorMutability {
                 result.written_places.dedup();
             }
         }
-        result.written_slots.sort_unstable();
+        if !result.written_slots.is_sorted() {
+            result.written_slots.sort_unstable();
+        }
         result.written_slots.dedup();
         result
     }
@@ -1156,6 +1193,7 @@ fn reuse_in_dom_tree(
     view_places: &[PlaceId],
     cfg: &CfgDominators,
     mutability: &DescriptorMutability,
+    foreign_call_ops: &[semantic_vocabulary::OperationId],
     is_hoisted_vreg: &[bool],
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
     visited: &mut [bool],
@@ -1171,25 +1209,50 @@ fn reuse_in_dom_tree(
         base_view,
         view_places,
         mutability,
+        foreign_call_ops,
         is_hoisted_vreg,
         available_words,
         substitutions,
         any_substituted,
     );
 
-    if cfg.dom_children[block_idx].is_empty() {
+    let children = &cfg.dom_children[block_idx];
+    if children.is_empty() {
         return;
     }
 
     // Only function-wide immutable descriptor words survive across arbitrary
     // CFG paths between a dominator and its dominated children.
-    let propagated: Vec<(DescriptorWordKey, VirtualRegisterId)> = available_words
-        .iter()
-        .copied()
-        .filter(|&((place, slot_opt, _), _)| mutability.is_function_immutable(place, slot_opt))
-        .collect();
+    available_words
+        .retain(|&((place, slot_opt, _), _)| mutability.is_function_immutable(place, slot_opt));
 
-    for &child_idx in &cfg.dom_children[block_idx] {
+    if children.len() == 1 {
+        reuse_in_dom_tree(
+            children[0],
+            function,
+            inst_accesses,
+            usage,
+            base_view,
+            view_places,
+            cfg,
+            mutability,
+            foreign_call_ops,
+            is_hoisted_vreg,
+            available_words,
+            visited,
+            substitutions,
+            any_substituted,
+        );
+        return;
+    }
+
+    let propagated = if available_words.is_empty() {
+        Vec::new()
+    } else {
+        available_words.clone()
+    };
+
+    for &child_idx in children {
         let mut child_available = propagated.clone();
         reuse_in_dom_tree(
             child_idx,
@@ -1200,6 +1263,7 @@ fn reuse_in_dom_tree(
             view_places,
             cfg,
             mutability,
+            foreign_call_ops,
             is_hoisted_vreg,
             &mut child_available,
             visited,
@@ -1218,6 +1282,7 @@ fn reuse_in_block(
     base_view: &[Option<(PlaceId, Option<LocalStorageSlotId>)>],
     view_places: &[PlaceId],
     mutability: &DescriptorMutability,
+    foreign_call_ops: &[semantic_vocabulary::OperationId],
     is_hoisted_vreg: &[bool],
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
     substitutions: &mut [Option<VirtualRegisterId>],
@@ -1259,7 +1324,7 @@ fn reuse_in_block(
                 let key = (place, slot_opt, offset);
                 if let Some(&(_, existing)) = available_words.iter().find(|&&(k, _)| k == key)
                     && same_register_class(function, existing, dst)
-                    && !belongs_to_normalized_foreign_call(function, inst)
+                    && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                 {
                     substitutions[dst.0 as usize] = Some(existing);
                     *any_substituted = true;
@@ -1291,19 +1356,22 @@ fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
         return places;
     };
     let types = &structural.structural_types;
-    let is_borrowed_descriptor_type = |ty_id| {
-        types.iter().any(|decl| {
-            decl.id == ty_id
-                && matches!(
-                    decl.shape,
-                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
-                        | StructuralTypeShape::ElementView {
-                            access: Some(_),
-                            ..
-                        }
-                )
-        })
-    };
+    let mut borrowed_descriptor_types: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
+    for decl in types {
+        if matches!(
+            decl.shape,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+                | StructuralTypeShape::ElementView {
+                    access: Some(_),
+                    ..
+                }
+        ) {
+            borrowed_descriptor_types.push(decl.id);
+        }
+    }
+    if !borrowed_descriptor_types.is_sorted() {
+        borrowed_descriptor_types.sort_unstable();
+    }
 
     for param in &structural.parameters {
         if terminal_semantics::descriptor_parameter_access(&param.semantic, types.iter()).is_some()
@@ -1318,20 +1386,27 @@ fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
             }
         }
     }
-    for decl in &structural.structural_places {
-        match decl.kind {
-            StructuralPlaceKind::OperationResult {
-                structural_type, ..
+    if !borrowed_descriptor_types.is_empty() {
+        for decl in &structural.structural_places {
+            match decl.kind {
+                StructuralPlaceKind::OperationResult {
+                    structural_type, ..
+                }
+                | StructuralPlaceKind::ByteSequenceLiteral {
+                    structural_type, ..
+                } if borrowed_descriptor_types
+                    .binary_search(&structural_type)
+                    .is_ok() =>
+                {
+                    places.push(decl.id);
+                }
+                _ => {}
             }
-            | StructuralPlaceKind::ByteSequenceLiteral {
-                structural_type, ..
-            } if is_borrowed_descriptor_type(structural_type) => {
-                places.push(decl.id);
-            }
-            _ => {}
         }
     }
-    places.sort_unstable();
+    if !places.is_sorted() {
+        places.sort_unstable();
+    }
     places.dedup();
     places
 }
@@ -1343,6 +1418,12 @@ struct InstructionAccessIndex {
 
 impl InstructionAccessIndex {
     fn new(function: &SelectedFunction) -> Self {
+        if function.memory_accesses.is_empty() {
+            return Self {
+                offsets: Vec::new(),
+                access_indices: Vec::new(),
+            };
+        }
         let max_id = function
             .memory_accesses
             .iter()
@@ -1357,14 +1438,15 @@ impl InstructionAccessIndex {
         for i in 0..max_id {
             offsets[i + 1] = offsets[i] + counts[i];
         }
-        let mut cursors = offsets.clone();
+        // Reuse `counts` as write cursors to avoid an extra `max_id + 1` Vec clone.
+        counts.copy_from_slice(&offsets[..max_id]);
         let total = offsets[max_id] as usize;
         let mut access_indices = vec![0usize; total];
         for (access_idx, access) in function.memory_accesses.iter().enumerate() {
             let idx = access.instruction.0 as usize;
-            let pos = cursors[idx] as usize;
+            let pos = counts[idx] as usize;
             access_indices[pos] = access_idx;
-            cursors[idx] += 1;
+            counts[idx] += 1;
         }
         Self {
             offsets,
@@ -1461,7 +1543,12 @@ fn compute_base_views(
             }
         }
     }
-    edge_bindings.sort_unstable_by_key(|&(param, _)| param);
+    if copy_edges.is_empty() && edge_bindings.is_empty() {
+        return base_view;
+    }
+    if !edge_bindings.is_empty() {
+        edge_bindings.sort_unstable_by_key(|&(param, _)| param);
+    }
 
     // Propagate immutable view bases through SSA copies and uniform block parameters.
     loop {
@@ -2441,6 +2528,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
         return false;
     }
 
+    let foreign_call_ops = collect_sorted_foreign_call_operations(function);
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
     let edge_transported = collect_edge_transported_registers(function);
@@ -2479,6 +2567,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
 
     struct CseContext<'a> {
         function: &'a SelectedFunction,
+        foreign_call_ops: &'a [semantic_vocabulary::OperationId],
         inst_accesses: &'a InstructionAccessIndex,
         usage: &'a RegisterUsage,
         edge_transported: &'a [bool],
@@ -2572,7 +2661,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
 
             if ctx.inst_accesses.of(inst.id).is_empty()
                 && let Some((expr, dst)) = pure_expr_of(inst, ctx.usage, ctx.substitutions)
-                && !belongs_to_normalized_foreign_call(ctx.function, inst)
+                && !inst_in_sorted_foreign_call_ops(ctx.foreign_call_ops, inst)
                 && ctx.usage.is_ssa_value(dst)
                 && !is_entry_fixed(ctx.function, dst)
                 && !ctx.usage.has_tied_use(dst)
@@ -2693,7 +2782,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
         };
         scan_block(block_idx, ctx, dom_exprs);
         for &child in &ctx.cfg.dom_children[block_idx] {
-            if is_call_free_from_idom(block_idx, child, ctx) {
+            if dom_exprs.is_empty() || is_call_free_from_idom(block_idx, child, ctx) {
                 walk_dom_tree(child, ctx, dom_exprs, visited);
             } else {
                 let mut empty = Vec::new();
@@ -2709,6 +2798,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
 
     let mut ctx = CseContext {
         function,
+        foreign_call_ops: &foreign_call_ops,
         inst_accesses: &inst_accesses,
         usage: &usage,
         edge_transported: &edge_transported,
