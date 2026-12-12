@@ -36,21 +36,50 @@ public machine retained_input_debt_flags(
     }
 }
 
-// Mirrors `input_contents_origins` handling of `unknown_contents` entries.
+// A symbolic array contributes element loans only through a shared input.
 public machine symbolic_array_unknown_check(
     unknown_kind: u64,
     formal_access: u64,
     ends_with_unknown_contents: bool,
     is_fixed_array: bool
 ) -> u64 {
-    transition (unknown_kind != UNKNOWN_SYMBOLIC_ARRAY) {
-        true -> SYM_APPEND_DIRECT,
-        false -> {
-            let can_expand: bool = formal_access == ACCESS_SHARED && ends_with_unknown_contents && is_fixed_array;
-            transition (can_expand) {
-                true -> SYM_EXPAND_ELEMENT,
-                false -> SYM_REJECT
-            }
+    transition {
+        unknown_kind != UNKNOWN_SYMBOLIC_ARRAY -> SYM_APPEND_DIRECT,
+        formal_access != ACCESS_SHARED || !ends_with_unknown_contents || !is_fixed_array -> SYM_REJECT,
+        _ -> SYM_EXPAND_ELEMENT
+    }
+}
+
+// Read ancestor types from the symbolic element steps already on this
+// path. The formal itself is the only carrier absent from the steps.
+public machine input_contents_step(
+    unknown_kind: u64,
+    formal_access: u64,
+    ends_with_unknown_contents: bool,
+    is_fixed_array: bool,
+    formal_type: u64,
+    element_prefix: @[u64],
+    element_type: u64
+) -> u64 {
+    let action: u64 = symbolic_array_unknown_check(unknown_kind, formal_access, ends_with_unknown_contents, is_fixed_array);
+    transition {
+        action != SYM_EXPAND_ELEMENT -> action,
+        formal_type == element_type -> SYM_REJECT,
+        _ -> check_prefix(element_prefix, element_type, 0u64)
+    }
+
+    machine check_prefix(
+        prefix: @[u64],
+        element: u64,
+        index: u64
+    ) -> u64
+        requires index <= prefix.length
+        terminates by prefix.length - index
+    {
+        transition {
+            index == prefix.length -> SYM_EXPAND_ELEMENT,
+            prefix[index] == element -> SYM_REJECT,
+            _ -> check_prefix(prefix, element, index + 1u64)
         }
     }
 }

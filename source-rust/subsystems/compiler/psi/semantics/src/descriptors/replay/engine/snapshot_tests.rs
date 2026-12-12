@@ -705,6 +705,84 @@ fn reference_type(
     }
 }
 
+#[test]
+fn retained_debts_follow_symbolic_elements_without_reentering_the_same_carrier() {
+    use crate::descriptor_lifetimes::StructuralTypeIndex;
+    use terminal_psi::{ArrayExtent, StructuralMultiplicity, StructuralParameterDeclaration};
+
+    let array = |id, element| StructuralTypeDeclaration {
+        shape: StructuralTypeShape::FixedArray {
+            element: StructuralTypeId::new(element).unwrap(),
+            length: ArrayExtent::Parameter {
+                owner: MachineId::new(1).unwrap(),
+                value: ValueId::new(1).unwrap(),
+            },
+        },
+        ..scalar_type(id)
+    };
+    let scalar = scalar_type(1);
+    let reference = reference_type(2, scalar.id, StructuralAccess::SharedBorrow);
+    let types = [
+        scalar,
+        reference,
+        array(3, 2),
+        array(4, 3),
+        array(5, 5),
+        array(6, 5),
+    ];
+    let index = StructuralTypeIndex::new(&types);
+    let parameter = |position: u32, carrier, access| StructuralParameterDeclaration {
+        place: PlaceId::new(u64::from(position) + 1).unwrap(),
+        position,
+        structural_type: StructuralTypeId::new(carrier).unwrap(),
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    let collect = |formals: &[StructuralParameterDeclaration]| {
+        let debts = retained_input_debts_indexed(&index, formals);
+        assert!(debts == retained_parameter_debts(&types, formals.iter().enumerate()));
+        debts
+    };
+    let shared = StructuralAccess::SharedBorrow;
+    let debts = collect(&[
+        parameter(0, 2, StructuralAccess::Owned),
+        parameter(1, 4, shared),
+        parameter(2, 4, StructuralAccess::WriteOnlyBorrow),
+    ])
+    .unwrap();
+    assert_eq!(debts.len(), 4);
+    assert!(
+        matches!(&debts[0].origin, DescriptorStoredOrigin::IncomingSlot { position: 0, path } if path.is_empty())
+    );
+    assert!(matches!(
+        debts[1].origin,
+        DescriptorStoredOrigin::Parameter { position: 1, .. }
+    ));
+    let DescriptorStoredOrigin::IncomingContents {
+        position: 1, steps, ..
+    } = &debts[2].origin
+    else {
+        panic!("the shared array must retain its nested reference");
+    };
+    assert_eq!(
+        steps,
+        &[
+            DescriptorContentsStep::any_element(types[2].id),
+            DescriptorContentsStep::any_element(types[1].id),
+        ]
+    );
+    assert!(matches!(
+        debts[3].origin,
+        DescriptorStoredOrigin::Parameter { position: 2, .. }
+    ));
+    assert!(collect(&[parameter(0, 4, StructuralAccess::MutableBorrow)]).is_none());
+    assert!(collect(&[parameter(0, 5, shared)]).is_none());
+    assert!(collect(&[parameter(0, 6, shared)]).is_none());
+}
+
 fn bare_machine(
     id: MachineId,
     places: Vec<DescriptorPlace>,
