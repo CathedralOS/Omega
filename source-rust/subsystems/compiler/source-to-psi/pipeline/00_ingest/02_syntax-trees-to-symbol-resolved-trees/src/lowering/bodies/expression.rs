@@ -57,8 +57,9 @@ pub(crate) mod match_dispatch {
         dispatch: syntax::TableMatchExpression,
     ) -> Result<ExpressionHandle, Diagnostic> {
         let source = syntax_expressions(syntax_trees);
-        let mut captures = Vec::new();
-        for &capture in source.match_captures(dispatch) {
+        let source_captures = source.match_captures(dispatch);
+        let mut captures = Vec::with_capacity(source_captures.len());
+        for &capture in source_captures {
             let subject = lower_expression_into_table(
                 lowerer,
                 syntax_trees,
@@ -69,8 +70,9 @@ pub(crate) mod match_dispatch {
         }
         let subjects = expression_table(lowerer)
             .insert_match_captures(captures.iter().map(|&(_, resolved)| resolved));
-        let mut arms = Vec::new();
-        for arm in source.match_arms(dispatch.arms) {
+        let source_arms = source.match_arms(dispatch.arms);
+        let mut arms = Vec::with_capacity(source_arms.len());
+        for arm in source_arms {
             let components = source.match_patterns(arm.patterns);
             if !components.is_empty() && components.len() != captures.len() {
                 return Err(Diagnostic::error(
@@ -190,8 +192,9 @@ pub(crate) mod match_dispatch {
         let subject_binding =
             lower_expression_into_table(lowerer, syntax_trees, pattern.subject_binding)?;
         let head = lower_expression_into_table(lowerer, syntax_trees, pattern.head)?;
-        let mut fields = Vec::new();
-        for field in syntax_trees.expressions.match_fields(pattern.fields) {
+        let source_fields = syntax_trees.expressions.match_fields(pattern.fields);
+        let mut fields = Vec::with_capacity(source_fields.len());
+        for field in source_fields {
             use crate::source_resolved::expression::MatchFieldAction;
             let action = match &field.action {
                 syntax::MatchFieldAction::Bind(binding) => {
@@ -228,15 +231,19 @@ pub(crate) mod match_dispatch {
         let guard = lower_expression_into_table(lowerer, syntax_trees, pattern.guard);
         lowerer.expression_match_captures.pop();
         let guard = guard?;
-        let saved =
-            expression_table(lowerer).insert(ExpressionNode::SavedSubject(TableSavedSubject {
-                component: Default::default(),
-                capture,
-                pattern_head: head,
-            }));
+        let mut saved = None;
         let mut condition = ExpressionHandle::invalid();
         for field in &fields {
             if let MatchFieldAction::Equal(expected) = field.action {
+                let saved = *saved.get_or_insert_with(|| {
+                    expression_table(lowerer).insert(ExpressionNode::SavedSubject(
+                        TableSavedSubject {
+                            component: Default::default(),
+                            capture,
+                            pattern_head: head,
+                        },
+                    ))
+                });
                 let projected = expression_table(lowerer).insert(ExpressionNode::Member(
                     TableMemberExpression {
                         receiver: saved,
@@ -316,18 +323,16 @@ pub(crate) fn lower_expression_into_table(
         return Ok(ExpressionHandle::invalid());
     }
     let source_span = syntax_trees.expressions.source_span(expression);
+    let node = syntax_trees.expressions.expression(expression);
     let lowered = if let Some((name, _)) = lowerer.match_subject_temp(expression) {
         reference_temp(lowerer, DiagnosticName::generated(name))
     } else {
-        lower_expression_node_into_table(
-            lowerer,
-            syntax_trees,
-            syntax_trees.expressions.expression(expression),
-        )?
+        lower_expression_node_into_table(lowerer, syntax_trees, node)?
     };
     retain_authored_expression(lowerer, lowered, source_span);
     if lowerer.current_authored_expression_exposure.is_none()
-        && match syntax_trees.expressions.expression(expression) {
+        && (lowerer.alias_expansion_depth > 0 || !lowerer.alias_definition_references.is_empty())
+        && match node {
             syntax::expression::ExpressionNode::Call(_) => {
                 lowerer.alias_definition_references.contains(&source_span)
             }
@@ -579,12 +584,32 @@ fn lower_nonbinary_expression_node_into_table(
                     argument,
                 );
             }
-            let machine_arguments = call
-                .machine_arguments
-                .iter()
-                .map(|argument| lower_static_machine_argument(lowerer, syntax_trees, argument))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_boxed_slice();
+            let machine_arguments = if call.machine_arguments.is_empty() {
+                Box::default()
+            } else {
+                call.machine_arguments
+                    .iter()
+                    .map(|argument| lower_static_machine_argument(lowerer, syntax_trees, argument))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_boxed_slice()
+            };
+            let lifetime_arguments = if call.lifetime_arguments.is_empty() {
+                Box::default()
+            } else {
+                call.lifetime_arguments
+                    .iter()
+                    .map(|name| lower_name(syntax_trees, name))
+                    .collect()
+            };
+            let evidence_arguments = if call.evidence_arguments.is_empty() {
+                Box::default()
+            } else {
+                call.evidence_arguments
+                    .iter()
+                    .map(|value| lower_name(syntax_trees, value))
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice()
+            };
             Ok(
                 expression_table(lowerer).insert(ExpressionNode::Call(Box::new(
                     TableCallExpression {
@@ -596,19 +621,10 @@ fn lower_nonbinary_expression_node_into_table(
                         callback_result_relation: SymbolHandle::invalid(),
                         target: lower_name(syntax_trees, &call.target),
                         requirement_application,
-                        lifetime_arguments: call
-                            .lifetime_arguments
-                            .iter()
-                            .map(|name| lower_name(syntax_trees, name))
-                            .collect(),
+                        lifetime_arguments,
                         machine_arguments,
                         arguments,
-                        evidence_arguments: call
-                            .evidence_arguments
-                            .iter()
-                            .map(|value| lower_name(syntax_trees, value))
-                            .collect::<Vec<_>>()
-                            .into_boxed_slice(),
+                        evidence_arguments,
                         operational_acknowledgement: call.operational_acknowledgement,
                     },
                 ))),
@@ -697,27 +713,36 @@ fn lower_nonbinary_expression_node_into_table(
             members: path,
             application: path_application,
         } => {
-            let mut members = HandleSpan::empty();
-            for member in syntax_trees
+            let source_members = syntax_trees
                 .expressions
-                .identifier_path_members(path.to_owned())
-            {
+                .identifier_path_members(path.to_owned());
+            let mut members = HandleSpan::empty();
+            for member in source_members {
                 expression_table(lowerer)
                     .push_name_path_member(&mut members, lower_name(syntax_trees, member));
             }
             let member_symbols =
                 expression_table(lowerer).reserve_name_path_member_symbols(members.count());
-            let static_application = if path_application.is_some() {
-                let selection = syntax::expression::StaticMachineArgument {
-                    path: syntax_trees
-                        .expressions
-                        .identifier_path_members(path.to_owned())
-                        .to_vec()
+            let static_application = if let Some(application) = path_application.as_deref() {
+                let selection = StaticMachineArgument {
+                    authored_selection: None,
+                    authored_selection_target: None,
+                    type_reference: arena::Handle::invalid(),
+                    path: source_members
+                        .iter()
+                        .map(|value| lower_name(syntax_trees, value))
+                        .collect::<Vec<_>>()
                         .into_boxed_slice(),
-                    application: path_application.clone(),
-                    ..Default::default()
+                    application: Some(Box::new(lower_static_symbol_application(
+                        lowerer,
+                        syntax_trees,
+                        application,
+                    )?)),
+                    const_literal: None,
+                    evidence_projection: None,
+                    symbol: SymbolHandle::invalid(),
+                    signature_free_requirement: None,
                 };
-                let selection = lower_static_machine_argument(lowerer, syntax_trees, &selection)?;
                 expression_table(lowerer).insert_static_member(selection)
             } else {
                 arena::Handle::invalid()
@@ -898,6 +923,50 @@ fn lower_applied_requirement_qualifier(
     Ok((receiver, application))
 }
 
+fn lower_static_symbol_application(
+    lowerer: &mut Lowerer,
+    syntax_trees: &syntax::SyntaxTrees,
+    application: &syntax::expression::StaticSymbolApplication,
+) -> Result<StaticSymbolApplication, Diagnostic> {
+    let member = if application.member.is_valid() {
+        let source = syntax_expressions(syntax_trees)
+            .static_member(application.member)
+            .ok_or_else(|| {
+                Diagnostic::error("qualified static member has no owning syntax record")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+            })?;
+        let member = lower_static_machine_argument(lowerer, syntax_trees, source)?;
+        expression_table(lowerer).insert_static_member(member)
+    } else {
+        arena::Handle::invalid()
+    };
+    let lifetime_arguments = if application.lifetime_arguments.is_empty() {
+        Box::default()
+    } else {
+        application
+            .lifetime_arguments
+            .iter()
+            .map(|value| lower_name(syntax_trees, value))
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    };
+    let arguments = if application.arguments.is_empty() {
+        Box::default()
+    } else {
+        application
+            .arguments
+            .iter()
+            .map(|argument| lower_static_machine_argument(lowerer, syntax_trees, argument))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_boxed_slice()
+    };
+    Ok(StaticSymbolApplication {
+        member,
+        lifetime_arguments,
+        arguments,
+    })
+}
+
 pub(crate) fn lower_static_machine_argument(
     lowerer: &mut Lowerer,
     syntax_trees: &syntax::SyntaxTrees,
@@ -912,54 +981,33 @@ pub(crate) fn lower_static_machine_argument(
     } else {
         arena::Handle::invalid()
     };
-    Ok(StaticMachineArgument {
-        authored_selection: None,
-        authored_selection_target: None,
-        type_reference,
-        path: argument
+    let path = if argument.path.is_empty() {
+        Box::default()
+    } else {
+        argument
             .path
             .iter()
             .map(|value| lower_name(syntax_trees, value))
             .collect::<Vec<_>>()
-            .into_boxed_slice(),
-        application: argument
-            .application
-            .as_ref()
-            .map(|application| {
-                Ok::<_, Diagnostic>(Box::new(StaticSymbolApplication {
-                    member: if application.member.is_valid() {
-                        let source = syntax_expressions(syntax_trees)
-                            .static_member(application.member)
-                            .ok_or_else(|| {
-                                Diagnostic::error(
-                                    "qualified static member has no owning syntax record",
-                                )
-                                .with_refusal_kind(
-                                    diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
-                                )
-                            })?;
-                        let member = lower_static_machine_argument(lowerer, syntax_trees, source)?;
-                        expression_table(lowerer).insert_static_member(member)
-                    } else {
-                        arena::Handle::invalid()
-                    },
-                    lifetime_arguments: application
-                        .lifetime_arguments
-                        .iter()
-                        .map(|value| lower_name(syntax_trees, value))
-                        .collect::<Vec<_>>()
-                        .into_boxed_slice(),
-                    arguments: application
-                        .arguments
-                        .iter()
-                        .map(|argument| {
-                            lower_static_machine_argument(lowerer, syntax_trees, argument)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
-                        .into_boxed_slice(),
-                }))
-            })
-            .transpose()?,
+            .into_boxed_slice()
+    };
+    let application = argument
+        .application
+        .as_deref()
+        .map(|application| {
+            Ok::<_, Diagnostic>(Box::new(lower_static_symbol_application(
+                lowerer,
+                syntax_trees,
+                application,
+            )?))
+        })
+        .transpose()?;
+    Ok(StaticMachineArgument {
+        authored_selection: None,
+        authored_selection_target: None,
+        type_reference,
+        path,
+        application,
         const_literal: argument.const_literal.clone(),
         evidence_projection: argument.evidence_projection.as_ref().map(|projection| {
             Box::new(EvidenceProjection {

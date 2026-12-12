@@ -1,0 +1,148 @@
+use expression_lowering.omg as el;
+
+public trait Stage02BodyLoweringTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. SavedSubject lookup finds the innermost matching (capture, head) pair and validates arity.
+public machine test_match_capture_stack_and_arity()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable captures: [|el|::MatchArmCaptureEntry; 3];
+    captures[0u64] = |el|::MatchArmCaptureEntry {
+        syntax_capture: 10u32,
+        syntax_head: 1u32,
+        resolved_capture: 100u32,
+        resolved_head: 200u32
+    };
+    captures[1u64] = |el|::MatchArmCaptureEntry {
+        syntax_capture: 20u32,
+        syntax_head: 2u32,
+        resolved_capture: 101u32,
+        resolved_head: 201u32
+    };
+    captures[2u64] = |el|::MatchArmCaptureEntry {
+        syntax_capture: 10u32,
+        syntax_head: 1u32,
+        resolved_capture: 300u32,
+        resolved_head: 400u32
+    };
+
+    // Innermost capture (index 2) shadows outer capture (index 0).
+    let inner: |el|::SavedSubjectLookup = |el|::resolve_saved_subject_capture(@captures[..], 10u32, 1u32);
+    assert_equal_bool(inner.found, true);
+    assert_equal_u32(inner.resolved_capture, 300u32);
+    assert_equal_u32(inner.resolved_head, 400u32);
+
+    // Non-matching head does not alias.
+    let miss: |el|::SavedSubjectLookup = |el|::resolve_saved_subject_capture(@captures[..], 10u32, 2u32);
+    assert_equal_bool(miss.found, false);
+
+    assert_equal_bool(|el|::validate_match_arm_pattern_arity(0u32, 2u32), true);
+    assert_equal_bool(|el|::validate_match_arm_pattern_arity(2u32, 2u32), true);
+    assert_equal_bool(|el|::validate_match_arm_pattern_arity(1u32, 2u32), false);
+}
+
+// 2. Destructure pattern condition synthesis allocates SavedSubject lazily only for equality fields.
+public machine test_destructure_condition_plan_and_lazy_saved_subject()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pure bind/waive pattern without guard -> no SavedSubject, trivial true condition.
+    mutable bind_only: [u8; 2];
+    bind_only[0u64] = |el|::FIELD_ACTION_BIND;
+    bind_only[1u64] = |el|::FIELD_ACTION_WAIVE;
+
+    let trivial: |el|::DestructureConditionPlan = |el|::plan_destructure_condition(@bind_only[..], false);
+    assert_equal_bool(trivial.needs_saved_subject, false);
+    assert_equal_u32(trivial.equality_count, 0u32);
+    assert_equal_u32(trivial.and_join_count, 0u32);
+    assert_equal_bool(trivial.needs_trivial_true, true);
+
+    // Pure bind/waive pattern with guard -> still no SavedSubject, guard alone is the condition.
+    let guard_only: |el|::DestructureConditionPlan = |el|::plan_destructure_condition(@bind_only[..], true);
+    assert_equal_bool(guard_only.needs_saved_subject, false);
+    assert_equal_u32(guard_only.and_join_count, 0u32);
+    assert_equal_bool(guard_only.needs_trivial_true, false);
+
+    // Two equality fields + guard -> needs SavedSubject, 2 equalities + 1 guard = 2 And joins.
+    mutable with_eqs: [u8; 3];
+    with_eqs[0u64] = |el|::FIELD_ACTION_EQUAL;
+    with_eqs[1u64] = |el|::FIELD_ACTION_BIND;
+    with_eqs[2u64] = |el|::FIELD_ACTION_EQUAL;
+
+    let complex: |el|::DestructureConditionPlan = |el|::plan_destructure_condition(@with_eqs[..], true);
+    assert_equal_bool(complex.needs_saved_subject, true);
+    assert_equal_u32(complex.equality_count, 2u32);
+    assert_equal_u32(complex.and_join_count, 2u32);
+    assert_equal_bool(complex.needs_trivial_true, false);
+}
+
+// 3. Projected alias expression gating and private expression exposure resolution.
+public machine test_projected_alias_and_exposure_classification()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|el|::should_record_projected_alias_expression(true, |el|::EXPR_KIND_CALL, 1u32, true), false);
+    assert_equal_bool(|el|::should_record_projected_alias_expression(false, |el|::EXPR_KIND_CALL, 0u32, true), true);
+    assert_equal_bool(|el|::should_record_projected_alias_expression(false, |el|::EXPR_KIND_CALL, 2u32, false), false);
+    assert_equal_bool(|el|::should_record_projected_alias_expression(false, |el|::EXPR_KIND_BINARY, 1u32, false), true);
+    assert_equal_bool(|el|::should_record_projected_alias_expression(false, |el|::EXPR_KIND_INDEXED, 0u32, true), false);
+    assert_equal_bool(|el|::should_record_projected_alias_expression(false, |el|::EXPR_KIND_OTHER, 2u32, true), false);
+
+    assert_equal_u32(|el|::resolve_private_expression_exposure(true) as u32, |el|::EXPOSURE_PUBLIC_INTERFACE as u32);
+    assert_equal_u32(|el|::resolve_private_expression_exposure(false) as u32, |el|::EXPOSURE_PRIVATE_IMPL as u32);
+}
+
+// 4. Atomic result custody validation and unary/binary operator lowering tags.
+public machine test_atomic_custody_and_operator_lowering()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|el|::validate_atomic_result_custody(true, true, false), true);
+    assert_equal_bool(|el|::validate_atomic_result_custody(true, true, true), false);
+    assert_equal_bool(|el|::validate_atomic_result_custody(false, false, false), false);
+    assert_equal_bool(|el|::validate_atomic_result_custody(true, false, true), true);
+
+    assert_equal_u32(|el|::lower_unary_operator_tag(|el|::UNARY_DEREFERENCE) as u32, |el|::UNARY_DEREFERENCE as u32);
+    assert_equal_u32(|el|::lower_unary_operator_tag(9u8) as u32, |el|::OPERATOR_INVALID as u32);
+    assert_equal_u32(|el|::lower_binary_operator_tag(|el|::BINARY_SUBTRACT) as u32, |el|::BINARY_SUBTRACT as u32);
+    assert_equal_u32(|el|::lower_binary_operator_tag(40u8) as u32, |el|::OPERATOR_INVALID as u32);
+}

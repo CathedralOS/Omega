@@ -1,0 +1,197 @@
+// Stage 02 expression lowering: match arm capture resolution, destructure
+// pattern condition synthesis, projected alias & exposure classification,
+// atomic custody validation, and operator lowering.
+
+public const FIELD_ACTION_BIND: u8 = 0u8;
+public const FIELD_ACTION_EQUAL: u8 = 1u8;
+public const FIELD_ACTION_WAIVE: u8 = 2u8;
+
+public const EXPR_KIND_CALL: u8 = 0u8;
+public const EXPR_KIND_BINARY: u8 = 1u8;
+public const EXPR_KIND_UNARY: u8 = 2u8;
+public const EXPR_KIND_INDEXED: u8 = 3u8;
+public const EXPR_KIND_OTHER: u8 = 4u8;
+
+public const EXPOSURE_PRIVATE_IMPL: u8 = 0u8;
+public const EXPOSURE_PUBLIC_INTERFACE: u8 = 1u8;
+
+public const UNARY_BITWISE_NOT: u8 = 0u8;
+public const UNARY_DEREFERENCE: u8 = 1u8;
+public const UNARY_LOGICAL_NOT: u8 = 2u8;
+
+public const BINARY_ADD: u8 = 0u8;
+public const BINARY_AND: u8 = 1u8;
+public const BINARY_BITWISE_AND: u8 = 2u8;
+public const BINARY_BITWISE_OR: u8 = 3u8;
+public const BINARY_BITWISE_XOR: u8 = 4u8;
+public const BINARY_DIVIDE: u8 = 5u8;
+public const BINARY_EQUAL: u8 = 6u8;
+public const BINARY_GREATER: u8 = 7u8;
+public const BINARY_GREATER_OR_EQUAL: u8 = 8u8;
+public const BINARY_LESS: u8 = 9u8;
+public const BINARY_LESS_OR_EQUAL: u8 = 10u8;
+public const BINARY_MODULO: u8 = 11u8;
+public const BINARY_MULTIPLY: u8 = 12u8;
+public const BINARY_NOT_EQUAL: u8 = 13u8;
+public const BINARY_OR: u8 = 14u8;
+public const BINARY_SHIFT_LEFT: u8 = 15u8;
+public const BINARY_SHIFT_RIGHT: u8 = 16u8;
+public const BINARY_SUBTRACT: u8 = 17u8;
+public const OPERATOR_INVALID: u8 = 255u8;
+
+public data MatchArmCaptureEntry [copy] {
+    syntax_capture: u32;
+    syntax_head: u32;
+    resolved_capture: u32;
+    resolved_head: u32;
+}
+
+public data SavedSubjectLookup [copy] {
+    found: bool;
+    resolved_capture: u32;
+    resolved_head: u32;
+}
+
+public data DestructureConditionPlan [copy] {
+    needs_saved_subject: bool;
+    equality_count: u32;
+    and_join_count: u32;
+    needs_trivial_true: bool;
+}
+
+machine find_capture_reverse(
+    captures: @[MatchArmCaptureEntry],
+    limit: u64,
+    target_capture: u32,
+    target_head: u32
+) -> SavedSubjectLookup
+    requires limit <= captures.length
+    terminates by limit
+{
+    match limit == 0u64 {
+        true -> SavedSubjectLookup { found: false, resolved_capture: 0u32, resolved_head: 0u32 },
+        false -> {
+            let idx: u64 = limit - 1u64;
+            let entry: MatchArmCaptureEntry = captures[idx];
+            match entry.syntax_capture == target_capture && entry.syntax_head == target_head {
+                true -> SavedSubjectLookup {
+                        found: true,
+                        resolved_capture: entry.resolved_capture,
+                        resolved_head: entry.resolved_head
+                    },
+                false -> find_capture_reverse(captures, idx, target_capture, target_head)
+            }
+        }
+    }
+}
+
+public machine resolve_saved_subject_capture(
+    captures: @[MatchArmCaptureEntry],
+    target_capture: u32,
+    target_head: u32
+) -> SavedSubjectLookup {
+    find_capture_reverse(captures, captures.length, target_capture, target_head)
+}
+
+public machine validate_match_arm_pattern_arity(
+    component_count: u32,
+    capture_count: u32
+) -> bool {
+    component_count == 0u32 || component_count == capture_count
+}
+
+machine count_equal_field_actions(
+    field_actions: @[u8],
+    index: u64,
+    count: u32
+) -> u32
+    requires index <= field_actions.length
+    terminates by field_actions.length - index
+{
+    match index < field_actions.length {
+        false -> count,
+        true -> {
+            let next_count: u32 = match field_actions[index] == FIELD_ACTION_EQUAL {
+                true -> count +% 1u32,
+                false -> count
+            };
+            count_equal_field_actions(field_actions, index + 1u64, next_count)
+        }
+    }
+}
+
+public machine plan_destructure_condition(
+    field_actions: @[u8],
+    has_guard: bool
+) -> DestructureConditionPlan {
+    let eq_count: u32 = count_equal_field_actions(field_actions, 0u64, 0u32);
+    let guard_term: u32 = match has_guard {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let total_terms: u32 = eq_count +% guard_term;
+    let and_joins: u32 = match total_terms > 1u32 {
+        true -> total_terms - 1u32,
+        false -> 0u32
+    };
+    DestructureConditionPlan {
+        needs_saved_subject: eq_count > 0u32,
+        equality_count: eq_count,
+        and_join_count: and_joins,
+        needs_trivial_true: total_terms == 0u32
+    }
+}
+
+public machine should_record_projected_alias_expression(
+    has_exposure: bool,
+    expr_kind: u8,
+    alias_expansion_depth: u32,
+    in_alias_def_refs: bool
+) -> bool {
+    match has_exposure {
+        true -> false,
+        false ->
+            match expr_kind == EXPR_KIND_CALL {
+                true -> in_alias_def_refs,
+                false -> {
+                    let is_op: bool = expr_kind == EXPR_KIND_BINARY || expr_kind == EXPR_KIND_UNARY || expr_kind == EXPR_KIND_INDEXED;
+                    is_op && alias_expansion_depth > 0u32
+                }
+            }
+    }
+}
+
+public machine resolve_private_expression_exposure(
+    is_public_constant_extent_probe: bool
+) -> u8 {
+    match is_public_constant_extent_probe {
+        true -> EXPOSURE_PUBLIC_INTERFACE,
+        false -> EXPOSURE_PRIVATE_IMPL
+    }
+}
+
+public machine validate_atomic_result_custody(
+    custody_valid_for_ordering: bool,
+    has_structural_result: bool,
+    has_result_expr: bool
+) -> bool {
+    custody_valid_for_ordering && !(has_structural_result && has_result_expr)
+}
+
+public machine lower_unary_operator_tag(
+    syntax_op: u8
+) -> u8 {
+    match syntax_op <= UNARY_LOGICAL_NOT {
+        true -> syntax_op,
+        false -> OPERATOR_INVALID
+    }
+}
+
+public machine lower_binary_operator_tag(
+    syntax_op: u8
+) -> u8 {
+    match syntax_op <= BINARY_SUBTRACT {
+        true -> syntax_op,
+        false -> OPERATOR_INVALID
+    }
+}
