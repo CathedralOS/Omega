@@ -415,7 +415,11 @@ pub(in crate::names) fn assign_type_reference_symbols(
     } else {
         Vec::new()
     };
-    cleanup_entries.sort_by_key(|(entry, _)| entry.arena_index());
+    if cleanup_entries.len() > 1
+        && !cleanup_entries.is_sorted_by_key(|(entry, _)| entry.arena_index())
+    {
+        cleanup_entries.sort_by_key(|(entry, _)| entry.arena_index());
+    }
     let slot_table = TraitParameterSlotTable::of(program, symbols);
     let type_constraints = &program.tables.types.constraints;
     let data_type_parameters = &mut program.tables.declarations.data_type_parameters;

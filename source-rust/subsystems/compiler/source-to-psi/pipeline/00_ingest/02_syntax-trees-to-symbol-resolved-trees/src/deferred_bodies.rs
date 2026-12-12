@@ -50,8 +50,12 @@ impl PendingPositions {
                 position,
             ));
         }
-        by_symbol.sort_unstable();
-        by_symbol.dedup_by_key(|(key, _)| *key);
+        if by_symbol.len() > 1 && !by_symbol.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            if !by_symbol.is_sorted() {
+                by_symbol.sort_unstable();
+            }
+            by_symbol.dedup_by_key(|(key, _)| *key);
+        }
         Self(by_symbol)
     }
 
@@ -987,7 +991,9 @@ impl DeferredResolvedFrontier {
             taken_slot_order[position] = Some(ordered_count);
             ordered_count += 1;
         }
-        taken.sort_unstable();
+        if taken.len() > 1 && !taken.is_sorted() {
+            taken.sort_unstable();
+        }
         let Self {
             mut syntax,
             trees,

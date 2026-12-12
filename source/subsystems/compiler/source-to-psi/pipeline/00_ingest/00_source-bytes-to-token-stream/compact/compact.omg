@@ -300,49 +300,50 @@ public machine stream_push_raw(
 }
 
 public machine stream_push_string_literal(
-    s: @mutable CompactTokenStream,
+    stream: @mutable CompactTokenStream,
     start: u32,
     bytes: @[u8; 32],
-    byte_len: u64
-) -> bool
-    terminates?
-{
-    let n: u64 = s.token_len;
-    let dlen: u64 = s.decoded_len;
-    let blen: u64 = s.decoded_byte_len;
-    transition !s.finished && n < COMPACT_MAX_TOKENS && dlen < COMPACT_MAX_LITERALS && byte_len <= 32u64 && blen <= COMPACT_MAX_LITERAL_BYTES
-            && byte_len <= COMPACT_MAX_LITERAL_BYTES - blen {
+    byte_length: u64
+) -> bool {
+    let token_count: u64 = stream.token_len;
+    let decoded_count: u64 = stream.decoded_len;
+    let decoded_byte_count: u64 = stream.decoded_byte_len;
+    transition !stream.finished && token_count < COMPACT_MAX_TOKENS && decoded_count < COMPACT_MAX_LITERALS && byte_length <= 32u64 && decoded_byte_count <= COMPACT_MAX_LITERAL_BYTES
+            && byte_length <= COMPACT_MAX_LITERAL_BYTES - decoded_byte_count {
         false -> false,
         _ -> {
-            copy_bytes(s, blen, bytes, byte_len, 0u64);
-            s.decoded_entries[dlen] = DecodedLiteralEntry {
-                token_index: n as u32,
-                byte_start: blen as u32,
-                byte_end: (blen + byte_len) as u32
+            copy_bytes(stream, decoded_byte_count, bytes, byte_length, 0u64);
+            stream.decoded_entries[decoded_count] = DecodedLiteralEntry {
+                token_index: token_count as u32,
+                byte_start: decoded_byte_count as u32,
+                byte_end: (decoded_byte_count + byte_length) as u32
             };
-            s.decoded_len = dlen + 1u64;
-            s.decoded_byte_len = blen + byte_len;
-            s.kinds[n] = KIND_STRING_LITERAL;
-            s.starts[n] = start;
-            s.token_len = n + 1u64;
+            stream.decoded_len = decoded_count + 1u64;
+            stream.decoded_byte_len = decoded_byte_count + byte_length;
+            stream.kinds[token_count] = KIND_STRING_LITERAL;
+            stream.starts[token_count] = start;
+            stream.token_len = token_count + 1u64;
             true
         }
     }
 
     machine copy_bytes(
-        s: @mutable CompactTokenStream,
-        base: u64,
+        stream: @mutable CompactTokenStream,
+        base_offset: u64,
         bytes: @[u8; 32],
-        len: u64,
-        i: u64
+        byte_length: u64,
+        byte_index: u64
     )
-        requires base <= COMPACT_MAX_LITERAL_BYTES && len <= COMPACT_MAX_LITERAL_BYTES - base && len <= 32u64
-        terminates?
+        requires base_offset <= COMPACT_MAX_LITERAL_BYTES
+            && byte_length <= COMPACT_MAX_LITERAL_BYTES - base_offset
+            && byte_length <= 32u64
+            && byte_index <= byte_length
+        terminates by byte_length - byte_index
     {
-        transition i < len {
+        transition byte_index < byte_length {
             true -> {
-                s.decoded_bytes[base + i] = bytes[i];
-                copy_bytes(s, base, bytes, len, i + 1u64)
+                stream.decoded_bytes[base_offset + byte_index] = bytes[byte_index];
+                copy_bytes(stream, base_offset, bytes, byte_length, byte_index + 1u64)
             },
             _ -> {
             }
@@ -376,57 +377,68 @@ public machine stream_span(
 
 // Fail-closed O(log k) binary search for a string literal's decoded byte slice.
 public machine stream_literal_bytes(
-    s: @CompactTokenStream,
-    index: u64
-) -> LiteralBytesSlice
-    terminates?
-{
-    let n: u64 = match s.token_len <= COMPACT_MAX_TOKENS {
-        true -> s.token_len,
+    stream: @CompactTokenStream,
+    token_index: u64
+) -> LiteralBytesSlice {
+    let token_count: u64 = match stream.token_len <= COMPACT_MAX_TOKENS {
+        true -> stream.token_len,
         _ -> COMPACT_MAX_TOKENS
     };
-    let dlen: u64 = match s.decoded_len <= COMPACT_MAX_LITERALS {
-        true -> s.decoded_len,
+    let decoded_count: u64 = match stream.decoded_len <= COMPACT_MAX_LITERALS {
+        true -> stream.decoded_len,
         _ -> COMPACT_MAX_LITERALS
     };
-    transition index < n && dlen > 0u64 {
+    transition token_index < token_count && decoded_count > 0u64 {
         false -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
         _ -> {
-            transition s.kinds[index] == KIND_STRING_LITERAL {
+            transition stream.kinds[token_index] == KIND_STRING_LITERAL {
                 false -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
-                _ -> bsearch(s, 0u64, dlen, index as u32)
+                _ -> search_decoded_entries(stream, 0u64, decoded_count, token_index as u32)
             }
         }
     }
 
-    machine bsearch(
-        s: @CompactTokenStream,
-        lo: u64,
-        hi: u64,
-        target: u32
+    machine search_decoded_entries(
+        stream: @CompactTokenStream,
+        low_index: u64,
+        remaining_span: u64,
+        target_token_index: u32
     ) -> LiteralBytesSlice
-        requires lo <= hi && hi <= COMPACT_MAX_LITERALS
-        terminates?
+        requires low_index <= COMPACT_MAX_LITERALS && remaining_span <= COMPACT_MAX_LITERALS - low_index
+        terminates by remaining_span
     {
-        transition lo < hi {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: u32 = s.decoded_entries[mid].token_index;
-                transition cur == target {
-                    true -> LiteralBytesSlice {
-                            found: true,
-                            byte_start: s.decoded_entries[mid].byte_start,
-                            byte_end: s.decoded_entries[mid].byte_end
-                        },
-                    _ -> {
-                        transition cur < target {
-                            true -> bsearch(s, mid + 1u64, hi, target),
-                            _ -> bsearch(s, lo, mid, target)
+        transition remaining_span == 0u64 {
+            true -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
+            false -> {
+                let remaining_after_mid: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span <= remaining_after_mid && half_span <= COMPACT_MAX_LITERALS - low_index {
+                    false -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        transition middle_index >= COMPACT_MAX_LITERALS {
+                            true -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
+                            false -> {
+                                let entry_token_index: u32 = stream.decoded_entries[middle_index].token_index;
+                                transition entry_token_index == target_token_index {
+                                    true ->
+                                        LiteralBytesSlice {
+                                            found: true,
+                                            byte_start: stream.decoded_entries[middle_index].byte_start,
+                                            byte_end: stream.decoded_entries[middle_index].byte_end
+                                        },
+                                    _ -> {
+                                        transition entry_token_index < target_token_index {
+                                            true -> search_decoded_entries(stream, middle_index + 1u64, remaining_after_mid - half_span, target_token_index),
+                                            _ -> search_decoded_entries(stream, low_index, half_span, target_token_index)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            },
-            _ -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 }
+            }
         }
     }
 }
