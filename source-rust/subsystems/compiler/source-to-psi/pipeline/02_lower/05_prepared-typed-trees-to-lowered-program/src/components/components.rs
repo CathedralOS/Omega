@@ -516,6 +516,18 @@ fn share_sub_loop_entries(
     components: &mut Components,
 ) -> Checked<()> {
     let mut scc_members = Vec::new();
+    let mut exit_eligible = Vec::new();
+    let mut internal_edge_offsets = Vec::new();
+    let mut internal_edge_values: Vec<(usize, bool)> = Vec::new();
+    // Flat 1-based intrusive singly-linked reverse edge lists (`0` = empty).
+    let mut eff_rev_head: Vec<usize> = Vec::new();
+    let mut eff_rev_nodes: Vec<(usize, usize)> = Vec::new();
+    let mut reaches = Vec::new();
+    let mut in_sub = Vec::new();
+    let mut tainted = Vec::new();
+    let mut worklist = Vec::new();
+    let mut sub_members = Vec::new();
+    let mut exiting_targets = Vec::new();
     for component in 0..components.component_count() {
         let (members, cyclic) = components.component_members(component);
         if !cyclic || members.len() < 2 {
@@ -531,8 +543,12 @@ fn share_sub_loop_entries(
         scc_members.clear();
         scc_members.extend_from_slice(members);
         let count = scc_members.len();
-        let mut exit_eligible = vec![false; count];
-        let mut internal_edges: Vec<Vec<(usize, bool)>> = vec![Vec::new(); count];
+        exit_eligible.clear();
+        exit_eligible.resize(count, false);
+        internal_edge_offsets.clear();
+        internal_edge_offsets.reserve(count + 1);
+        internal_edge_offsets.push(0);
+        internal_edge_values.clear();
         for (local, &id) in scc_members.iter().enumerate() {
             let caller = index(id);
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
@@ -540,6 +556,7 @@ fn share_sub_loop_entries(
             let eligible = !calls.has_designated[caller] && can_exit_loop_frame(body, signature);
             exit_eligible[local] = eligible;
             let inputs = eligible.then(|| unchanged_inputs(body, signature));
+            let row_start = internal_edge_values.len();
             for site in calls.calls(caller) {
                 if !components.same_component(caller, index(site.callee)) {
                     continue;
@@ -550,48 +567,62 @@ fn share_sub_loop_entries(
                 let cuttable = inputs
                     .as_deref()
                     .is_some_and(|inputs| call_borrows_inputs(site, inputs, signature));
-                if let Some((_, edge_cuttable)) = internal_edges[local]
+                if let Some((_, edge_cuttable)) = internal_edge_values[row_start..]
                     .iter_mut()
                     .find(|(target, _)| *target == callee_local)
                 {
                     *edge_cuttable &= cuttable;
                 } else {
-                    internal_edges[local].push((callee_local, cuttable));
+                    internal_edge_values.push((callee_local, cuttable));
                 }
             }
+            internal_edge_offsets.push(internal_edge_values.len());
         }
         // Reverse edges of intra-component ordinary calls; full-component
         // anchors have none.
-        let mut eff_rev: Vec<Vec<usize>> = vec![Vec::new(); count];
+        eff_rev_head.clear();
+        eff_rev_head.resize(count, 0);
+        eff_rev_nodes.clear();
         for (local, &id) in scc_members.iter().enumerate() {
             let Some(sub) = components.shrunk_members(id) else {
                 continue;
             };
             if sub.is_empty() {
-                for &(callee_local, _) in &internal_edges[local] {
-                    eff_rev[callee_local].push(local);
+                for &(callee_local, _) in &internal_edge_values
+                    [internal_edge_offsets[local]..internal_edge_offsets[local + 1]]
+                {
+                    let head = eff_rev_head[callee_local];
+                    eff_rev_nodes.push((local, head));
+                    eff_rev_head[callee_local] = eff_rev_nodes.len();
                 }
             } else {
                 for &member in sub {
                     let member_local = scc_members
                         .binary_search(&member)
                         .expect("sub-loop member must be in component");
-                    for &(callee_local, _) in &internal_edges[member_local] {
-                        if sub.binary_search(&scc_members[callee_local]).is_err()
-                            && !eff_rev[callee_local].contains(&local)
-                        {
-                            eff_rev[callee_local].push(local);
+                    for &(callee_local, _) in &internal_edge_values[internal_edge_offsets
+                        [member_local]
+                        ..internal_edge_offsets[member_local + 1]]
+                    {
+                        if sub.binary_search(&scc_members[callee_local]).is_err() {
+                            let head = eff_rev_head[callee_local];
+                            // Because `local` increases strictly, any duplicate for this
+                            // `local` is already at the head of `callee_local`'s list.
+                            if head == 0 || eff_rev_nodes[head - 1].0 != local {
+                                eff_rev_nodes.push((local, head));
+                                eff_rev_head[callee_local] = eff_rev_nodes.len();
+                            }
                         }
                     }
                 }
             }
         }
-        let mut reaches = vec![false; count];
-        let mut in_sub = vec![false; count];
-        let mut tainted = vec![false; count];
-        let mut worklist = Vec::with_capacity(count);
-        let mut sub_members = Vec::with_capacity(count);
-        let mut exiting_targets = Vec::with_capacity(count);
+        reaches.clear();
+        reaches.resize(count, false);
+        in_sub.clear();
+        in_sub.resize(count, false);
+        tainted.clear();
+        tainted.resize(count, false);
         for external_entries in [false, true] {
             for m_idx in 0..count {
                 let machine = scc_members[m_idx];
@@ -609,7 +640,10 @@ fn share_sub_loop_entries(
                 worklist.clear();
                 worklist.push(m_idx);
                 while let Some(node) = worklist.pop() {
-                    for &pred in &eff_rev[node] {
+                    let mut rev_handle = eff_rev_head[node];
+                    while let Some(rev_index) = rev_handle.checked_sub(1) {
+                        let (pred, next_handle) = eff_rev_nodes[rev_index];
+                        rev_handle = next_handle;
                         if !std::mem::replace(&mut reaches[pred], true) {
                             worklist.push(pred);
                         }
@@ -623,7 +657,9 @@ fn share_sub_loop_entries(
                 let mut sub_count = 1usize;
                 while let Some(node) = worklist.pop() {
                     let node_tainted = tainted[node];
-                    for &(callee, cuttable) in &internal_edges[node] {
+                    for &(callee, cuttable) in &internal_edge_values
+                        [internal_edge_offsets[node]..internal_edge_offsets[node + 1]]
+                    {
                         // Keep targets of non-cuttable edges (and anything they
                         // reach) inside the sub-loop so local borrows never
                         // cross an exiting call.
@@ -649,14 +685,17 @@ fn share_sub_loop_entries(
                 for (local, &id) in scc_members.iter().enumerate() {
                     if in_sub[local] {
                         sub_members.push(id);
-                        for &(callee, _) in &internal_edges[local] {
+                        for &(callee, _) in &internal_edge_values
+                            [internal_edge_offsets[local]..internal_edge_offsets[local + 1]]
+                        {
                             if !in_sub[callee] && !exiting_targets.contains(&callee) {
                                 exiting_targets.push(callee);
                             }
                         }
                     }
                 }
-                let self_loop = internal_edges[m_idx]
+                let self_loop = internal_edge_values
+                    [internal_edge_offsets[m_idx]..internal_edge_offsets[m_idx + 1]]
                     .iter()
                     .any(|&(callee, _)| callee == m_idx);
                 if sub_members.len() == 1 && !self_loop {
@@ -665,7 +704,9 @@ fn share_sub_loop_entries(
                     components.retain_sub_loop(machine, &sub_members);
                 }
                 for &target in &exiting_targets {
-                    eff_rev[target].push(m_idx);
+                    let head = eff_rev_head[target];
+                    eff_rev_nodes.push((m_idx, head));
+                    eff_rev_head[target] = eff_rev_nodes.len();
                 }
             }
         }

@@ -472,3 +472,22 @@ public machine test_cycle_invariant_const_inputs()
     require_true(!|ci|::should_run_cycle_const_discovery(false, true));
     require_true(|ci|::should_run_cycle_const_discovery(true, true));
 }
+
+public machine test_intrusive_rev_edge_dedup_and_backward_reachability()
+    satisfies Stage05LoweringComponentsTests::run
+    crashes? Trap
+{
+    // Reverse graph: 2 <- 1 <- 0, and 3 isolated. Duplicate push (2 <- 1) is deduped at head.
+    mutable rev_heads: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let empty_edge: |gr|::IntrusiveRevEdge = |gr|::IntrusiveRevEdge { predecessor: 0u32, next_handle: 0u32 };
+    mutable rev_nodes: [|gr|::IntrusiveRevEdge; 4] = [empty_edge, empty_edge, empty_edge, empty_edge];
+    let c1: u64 = |gr|::push_intrusive_rev_edge_dedup(@mutable rev_heads[..], @mutable rev_nodes[..], 0u64, 2u64, 1u32);
+    let c2: u64 = |gr|::push_intrusive_rev_edge_dedup(@mutable rev_heads[..], @mutable rev_nodes[..], c1, 2u64, 1u32);
+    let c3: u64 = |gr|::push_intrusive_rev_edge_dedup(@mutable rev_heads[..], @mutable rev_nodes[..], c2, 1u64, 0u32);
+    require_true(c1 == 1u64 && c2 == 1u64 && c3 == 2u64);
+
+    mutable reaches: [bool; 4] = [false, false, false, false];
+    mutable worklist: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    |gr|::mark_backward_reachable_intrusive(@rev_heads[..], @rev_nodes[..], 2u64, @mutable reaches [..], @mutable worklist[..]);
+    require_true(reaches [0u64] && reaches [1u64] && reaches [2u64] && !reaches [3u64]);
+}

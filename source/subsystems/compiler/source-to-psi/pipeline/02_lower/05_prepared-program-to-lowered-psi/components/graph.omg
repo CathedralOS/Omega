@@ -1133,3 +1133,118 @@ public machine unranked_cycle_member(
         }
     }
 }
+
+// 1:1 Omega mirror of Rust `components.rs` flat 1-based intrusive reverse-edge
+// lists (`eff_rev_head` + `eff_rev_nodes`) with O(1) head-dedup push and backward
+// reachability traversal.
+public data IntrusiveRevEdge [copy] {
+    predecessor: u32;
+    next_handle: u32;
+}
+
+public machine push_intrusive_rev_edge_dedup(
+    rev_heads: @mutable [u32],
+    rev_nodes: @mutable [IntrusiveRevEdge],
+    node_count: u64,
+    target_slot: u64,
+    predecessor_slot: u32
+) -> u64
+    requires node_count <= rev_nodes.length
+    ensures result <= rev_nodes.length
+{
+    transition target_slot < rev_heads.length && node_count < rev_nodes.length && node_count < 1000000u64 {
+        false -> node_count,
+        true -> {
+            let head_handle: u64 = rev_heads[target_slot] as u64;
+            let already_at_head: bool = match head_handle > 0u64 && head_handle - 1u64 < rev_nodes.length {
+                true -> rev_nodes[head_handle - 1u64].predecessor == predecessor_slot,
+                false -> false
+            };
+            transition already_at_head {
+                true -> node_count,
+                false -> {
+                    rev_nodes[node_count] = IntrusiveRevEdge {
+                        predecessor: predecessor_slot,
+                        next_handle: head_handle as u32
+                    };
+                    rev_heads[target_slot] = (node_count + 1u64) as u32;
+                    node_count + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine traverse_intrusive_rev_list(
+    rev_nodes: @[IntrusiveRevEdge],
+    handle: u64,
+    reaches: @mutable [bool],
+    worklist: @mutable [u32],
+    work_len: u64,
+    remaining_steps: u64
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || handle == 0u64 || handle - 1u64 >= rev_nodes.length {
+        true -> work_len,
+        false -> {
+            let edge: IntrusiveRevEdge = rev_nodes[handle - 1u64];
+            let pred_slot: u64 = edge.predecessor as u64;
+            let next_work_len: u64 = match pred_slot < reaches.length && !reaches [pred_slot] && work_len < worklist.length {
+                true -> {
+                    reaches [pred_slot] = true;
+                    worklist[work_len] = edge.predecessor;
+                    work_len + 1u64
+                },
+                false -> work_len
+            };
+            traverse_intrusive_rev_list(rev_nodes, edge.next_handle as u64, reaches, worklist, next_work_len, remaining_steps - 1u64)
+        }
+    }
+}
+
+machine mark_intrusive_rev_worklist(
+    rev_heads: @[u32],
+    rev_nodes: @[IntrusiveRevEdge],
+    reaches: @mutable [bool],
+    worklist: @mutable [u32],
+    work_len: u64,
+    remaining_pops: u64
+)
+    requires work_len <= worklist.length
+    terminates by remaining_pops
+{
+    transition remaining_pops == 0u64 || work_len == 0u64 {
+        true -> {
+        },
+        false -> {
+            let node_slot: u64 = worklist[work_len - 1u64] as u64;
+            let next_work_len: u64 = match node_slot < rev_heads.length {
+                true -> traverse_intrusive_rev_list(rev_nodes, rev_heads[node_slot] as u64, reaches, worklist, work_len - 1u64, rev_nodes.length),
+                false -> work_len - 1u64
+            };
+            mark_intrusive_rev_worklist(rev_heads, rev_nodes, reaches, worklist, next_work_len, remaining_pops - 1u64)
+        }
+    }
+}
+
+public machine mark_backward_reachable_intrusive(
+    rev_heads: @[u32],
+    rev_nodes: @[IntrusiveRevEdge],
+    start_slot: u64,
+    reached: @mutable [bool],
+    worklist: @mutable [u32]
+) {
+    transition start_slot < reached.length && start_slot < 1000000u64 && worklist.length > 0u64 {
+        false -> {
+        },
+        true -> {
+            let pop_budget: u64 = reached.length;
+            reached[start_slot] = true;
+            worklist[0u64] = start_slot as u32;
+            mark_intrusive_rev_worklist(rev_heads, rev_nodes, reached, worklist, 1u64, pop_budget)
+        }
+    }
+}
