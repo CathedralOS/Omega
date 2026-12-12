@@ -120,6 +120,8 @@ impl Value {
     }
 }
 
+const NO_USER_NODE: u32 = u32::MAX;
+
 /// Dense indexes belong only to this invocation's scratch vectors. A queue
 /// revisits applications whose operands changed, not the whole equation set.
 /// Union by size bounds movement of each reverse dependency logarithmically.
@@ -127,7 +129,12 @@ struct Normalization {
     values: Vec<Value>,
     parents: Vec<usize>,
     sizes: Vec<usize>,
-    users: Vec<Vec<usize>>,
+    /// Flat intrusive singly-linked user lists per e-class root, eliminating
+    /// per-node `Vec<usize>` heap allocations and enabling O(1) splice on join.
+    user_head: Vec<u32>,
+    user_tail: Vec<u32>,
+    user_len: Vec<usize>,
+    user_nodes: Vec<(usize, u32)>,
     literals: Vec<Option<IeeeFloatValue>>,
     represented: Vec<bool>,
     /// Open-addressed power-of-two bucket table storing `id + 1` (0 = empty),
@@ -216,7 +223,10 @@ impl Normalization {
             values: Vec::new(),
             parents: Vec::new(),
             sizes: Vec::new(),
-            users: Vec::new(),
+            user_head: Vec::new(),
+            user_tail: Vec::new(),
+            user_len: Vec::new(),
+            user_nodes: Vec::new(),
             literals: Vec::new(),
             represented: Vec::new(),
             key_buckets: Vec::new(),
@@ -378,19 +388,52 @@ impl Normalization {
         }
         self.represented[left] |= self.represented[right];
         if gains_literal || gains_representation {
-            self.spend(self.users[left].len())?;
-            for index in 0..self.users[left].len() {
-                self.queue(self.users[left][index]);
+            self.spend(self.user_len[left])?;
+            let mut cursor = self.user_head[left];
+            while cursor != NO_USER_NODE {
+                let (user, next) = self.user_nodes[cursor as usize];
+                self.queue(user);
+                cursor = next;
             }
         }
-        let users = std::mem::take(&mut self.users[right]);
-        self.spend(users.len())?;
-        self.users[left].reserve(users.len());
-        for user in users {
-            self.queue(user);
-            self.users[left].push(user);
+        let right_count = self.user_len[right];
+        self.spend(right_count)?;
+        let right_head = self.user_head[right];
+        if right_head != NO_USER_NODE {
+            let right_tail = self.user_tail[right];
+            self.user_head[right] = NO_USER_NODE;
+            self.user_tail[right] = NO_USER_NODE;
+            self.user_len[right] = 0;
+            let mut cursor = right_head;
+            while cursor != NO_USER_NODE {
+                let (user, next) = self.user_nodes[cursor as usize];
+                self.queue(user);
+                cursor = next;
+            }
+            let left_tail = self.user_tail[left];
+            if left_tail == NO_USER_NODE {
+                self.user_head[left] = right_head;
+            } else {
+                self.user_nodes[left_tail as usize].1 = right_head;
+            }
+            self.user_tail[left] = right_tail;
+            self.user_len[left] += right_count;
         }
         Ok(())
+    }
+
+    #[inline]
+    fn push_user(&mut self, class_root: usize, user_id: usize) {
+        let node_idx = self.user_nodes.len() as u32;
+        self.user_nodes.push((user_id, NO_USER_NODE));
+        let prev_tail = self.user_tail[class_root];
+        if prev_tail == NO_USER_NODE {
+            self.user_head[class_root] = node_idx;
+        } else {
+            self.user_nodes[prev_tail as usize].1 = node_idx;
+        }
+        self.user_tail[class_root] = node_idx;
+        self.user_len[class_root] += 1;
     }
 
     fn intern(&mut self, value: Value) -> Result<usize, FloatMeaningNormalizationError> {
@@ -416,7 +459,9 @@ impl Normalization {
         let id = self.values.len();
         self.parents.push(id);
         self.sizes.push(1);
-        self.users.push(Vec::new());
+        self.user_head.push(NO_USER_NODE);
+        self.user_tail.push(NO_USER_NODE);
+        self.user_len.push(0);
         self.queued.push(false);
         self.literals.push(match &key {
             Value::Literal(value) => Some(*value),
@@ -427,7 +472,7 @@ impl Normalization {
         if let Value::Application { operands, .. } = &key {
             for operand in operands {
                 if let Operand::Meaning(source) = operand {
-                    self.users[*source].push(id);
+                    self.push_user(*source, id);
                 }
             }
         }
