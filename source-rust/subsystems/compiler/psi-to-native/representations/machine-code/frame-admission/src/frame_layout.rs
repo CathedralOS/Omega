@@ -353,7 +353,9 @@ pub fn stable_address_loans(
         }
     }
     if loans.len() > 1 {
-        loans.sort_unstable();
+        if !loans.is_sorted() {
+            loans.sort_unstable();
+        }
         loans.dedup();
     }
     loans
@@ -566,7 +568,9 @@ fn reconstruct_storage_functions(
         }
     }
     if unit_groups.len() > 1 {
-        unit_groups.sort_unstable_by_key(|&(unit, _)| unit);
+        if !unit_groups.is_sorted_by_key(|&(unit, _)| unit) {
+            unit_groups.sort_unstable_by_key(|&(unit, _)| unit);
+        }
         if unit_groups.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(NonAuthoritativeCalleeSaveStorageError::NonCanonicalStorage);
         }

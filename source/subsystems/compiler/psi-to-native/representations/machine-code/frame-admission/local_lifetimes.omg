@@ -1,0 +1,1171 @@
+// Backward byte-range liveness and greedy stack-slot overlay coloring for
+// directly accessed physical frame homes.
+// Ported 1:1 from `frame-admission/src/frame_layout/local_lifetimes.rs` with
+// hoisted reusable `LifetimeSolveScratch` and static termination proofs.
+
+public const MAX_LIFETIME_BLOCKS: u64 = 16u64;
+public const MAX_LIFETIME_PREDS_PER_BLOCK: u64 = 8u64;
+public const MAX_LIFETIME_ACCESSES: u64 = 32u64;
+public const MAX_LIFETIME_BOUNDARIES: u64 = 64u64;
+public const MAX_LIFETIME_RANGES: u64 = 64u64;
+public const MAX_OVERLAY_SLOTS: u64 = 16u64;
+
+public const FIRST_WRITE_NONE: u8 = 0u8;
+public const FIRST_WRITE_READ: u8 = 1u8;
+public const FIRST_WRITE_WRITE: u8 = 2u8;
+
+public data LocalAccess [copy] {
+    block_index: u64;
+    point: u64;
+    byte_start: u32;
+    byte_end: u32;
+    is_write: bool;
+}
+
+public data OccupiedRange [copy] {
+    start_point: u64;
+    end_point: u64;
+}
+
+public data LocalLifetime {
+    access_count: u64;
+    accesses: [LocalAccess; 32];
+    occupied_count: u64;
+    occupied: [OccupiedRange; 64];
+    pinned: bool;
+}
+
+public data PredecessorGraph {
+    block_count: u64;
+    pred_counts: [u64; 16];
+    preds: [u64; 128]; // flat `[block_index * 8 + pred_offset]`
+    block_offsets: [u64; 17];
+}
+
+public data LifetimeSolveScratch {
+    boundary_count: u64;
+    boundaries: [u32; 64];
+    first_write: [u8; 16];
+    live_in: [bool; 16];
+    live_out: [bool; 16];
+    pending_count: u64;
+    pending: [u64; 16];
+    has_block_end: [bool; 16];
+    block_end: [u64; 16];
+    merged_count: u64;
+    merged: [OccupiedRange; 64];
+}
+
+public data OverlaySlotGeometry [copy] {
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data OverlayColoringResult {
+    has_any_sharing: bool;
+    has_backing: [bool; 16];
+    backing_slot: [u64; 16];
+}
+
+public machine local_lifetime_init(
+    lifetime: @mutable LocalLifetime
+) {
+    lifetime.access_count = 0u64;
+    lifetime.occupied_count = 0u64;
+    lifetime.pinned = false;
+}
+
+public machine local_lifetime_push_access(
+    lifetime: @mutable LocalLifetime,
+    access: LocalAccess
+) -> bool {
+    let count: u64 = lifetime.access_count;
+    match count < MAX_LIFETIME_ACCESSES {
+        false -> false,
+        true -> {
+            lifetime.accesses[count] = access;
+            lifetime.access_count = count + 1u64;
+            true
+        }
+    }
+}
+
+public machine local_lifetime_push_occupied(
+    lifetime: @mutable LocalLifetime,
+    start_point: u64,
+    end_point: u64
+) -> bool {
+    let count: u64 = lifetime.occupied_count;
+    match count < MAX_LIFETIME_RANGES {
+        false -> false,
+        true -> {
+            lifetime.occupied[count] = OccupiedRange { start_point: start_point, end_point: end_point };
+            lifetime.occupied_count = count + 1u64;
+            true
+        }
+    }
+}
+
+public machine predecessor_graph_init(
+    graph: @mutable PredecessorGraph,
+    block_count: u64
+)
+    requires block_count <= MAX_LIFETIME_BLOCKS
+{
+    graph.block_count = block_count;
+    graph.block_offsets[block_count] = block_count * 8u64;
+    clear_counts(graph, 0u64, block_count);
+
+    machine clear_counts(
+        graph: @mutable PredecessorGraph,
+        block_index: u64,
+        block_count: u64
+    )
+        requires block_index <= block_count && block_count <= MAX_LIFETIME_BLOCKS
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                graph.pred_counts[block_index] = 0u64;
+                graph.block_offsets[block_index] = block_index * 8u64;
+                clear_counts(graph, block_index + 1u64, block_count)
+            }
+        }
+    }
+}
+
+public machine predecessor_graph_add_edge(
+    graph: @mutable PredecessorGraph,
+    from_block: u64,
+    to_block: u64
+) -> bool {
+    match from_block < graph.block_count && to_block < graph.block_count && to_block < MAX_LIFETIME_BLOCKS {
+        false -> false,
+        true -> {
+            let count: u64 = graph.pred_counts[to_block];
+            match count < MAX_LIFETIME_PREDS_PER_BLOCK {
+                false -> false,
+                true -> {
+                    graph.preds[to_block * MAX_LIFETIME_PREDS_PER_BLOCK + count] = from_block;
+                    graph.pred_counts[to_block] = count + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `local_lifetimes.rs::Lifetime::disjoint` over sorted inclusive ranges.
+public machine lifetimes_disjoint(
+    left: @LocalLifetime,
+    right: @LocalLifetime
+) -> bool {
+    let left_count: u64 = match left.occupied_count <= MAX_LIFETIME_RANGES {
+        true -> left.occupied_count,
+        false -> MAX_LIFETIME_RANGES
+    };
+    let right_count: u64 = match right.occupied_count <= MAX_LIFETIME_RANGES {
+        true -> right.occupied_count,
+        false -> MAX_LIFETIME_RANGES
+    };
+    scan(left, left_count, right, right_count, 0u64, 0u64)
+
+    machine scan(
+        left: @LocalLifetime,
+        left_count: u64,
+        right: @LocalLifetime,
+        right_count: u64,
+        left_index: u64,
+        right_index: u64
+    ) -> bool
+        requires left_index <= left_count && left_count <= MAX_LIFETIME_RANGES
+        requires right_index <= right_count && right_count <= MAX_LIFETIME_RANGES
+        terminates by left_count - left_index + (right_count - right_index)
+    {
+        transition left_index < left_count && right_index < right_count {
+            false -> true,
+            true -> {
+                let left_range: OccupiedRange = left.occupied[left_index];
+                let right_range: OccupiedRange = right.occupied[right_index];
+                transition right_range.end_point < left_range.start_point {
+                    true -> scan(left, left_count, right, right_count, left_index, right_index + 1u64),
+                    false -> {
+                        transition right_range.start_point <= left_range.end_point {
+                            true -> false,
+                            false -> scan(left, left_count, right, right_count, left_index + 1u64, right_index)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine access_comes_before(
+    left: LocalAccess,
+    right: LocalAccess
+) -> bool {
+    left.block_index < right.block_index || (left.block_index == right.block_index && left.point < right.point)
+}
+
+machine sort_accesses(
+    accesses: @mutable [LocalAccess; 32],
+    count: u64
+)
+    requires count <= MAX_LIFETIME_ACCESSES
+{
+    match count > 1u64 {
+        true -> outer(accesses, count, 1u64),
+        false -> {
+        }
+    }
+
+    machine outer(
+        accesses: @mutable [LocalAccess; 32],
+        count: u64,
+        outer_index: u64
+    )
+        requires outer_index <= count && count <= MAX_LIFETIME_ACCESSES
+        terminates by count - outer_index
+    {
+        transition outer_index < count {
+            false -> {
+            },
+            true -> {
+                let key: LocalAccess = accesses[outer_index];
+                insert_sorted(accesses, outer_index, key);
+                outer(accesses, count, outer_index + 1u64)
+            }
+        }
+    }
+
+    machine insert_sorted(
+        accesses: @mutable [LocalAccess; 32],
+        hole_index: u64,
+        key: LocalAccess
+    )
+        requires hole_index < MAX_LIFETIME_ACCESSES
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            false -> {
+                accesses[0u64] = key;
+            },
+            true -> {
+                let prev_index: u64 = hole_index - 1u64;
+                let prev_val: LocalAccess = accesses[prev_index];
+                transition access_comes_before(key, prev_val) {
+                    false -> {
+                        accesses[hole_index] = key;
+                    },
+                    true -> {
+                        accesses[hole_index] = prev_val;
+                        insert_sorted(accesses, prev_index, key)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_boundaries_u32(
+    values: @mutable [u32; 64],
+    count: u64
+)
+    requires count <= MAX_LIFETIME_BOUNDARIES
+{
+    match count > 1u64 {
+        true -> outer(values, count, 1u64),
+        false -> {
+        }
+    }
+
+    machine outer(
+        values: @mutable [u32; 64],
+        count: u64,
+        outer_index: u64
+    )
+        requires outer_index <= count && count <= MAX_LIFETIME_BOUNDARIES
+        terminates by count - outer_index
+    {
+        transition outer_index < count {
+            false -> {
+            },
+            true -> {
+                let key: u32 = values[outer_index];
+                insert_sorted(values, outer_index, key);
+                outer(values, count, outer_index + 1u64)
+            }
+        }
+    }
+
+    machine insert_sorted(
+        values: @mutable [u32; 64],
+        hole_index: u64,
+        key: u32
+    )
+        requires hole_index < MAX_LIFETIME_BOUNDARIES
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            false -> {
+                values[0u64] = key;
+            },
+            true -> {
+                let prev_index: u64 = hole_index - 1u64;
+                let prev_val: u32 = values[prev_index];
+                transition key < prev_val {
+                    false -> {
+                        values[hole_index] = key;
+                    },
+                    true -> {
+                        values[hole_index] = prev_val;
+                        insert_sorted(values, prev_index, key)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dedup_boundaries_u32(
+    values: @mutable [u32; 64],
+    count: u64
+) -> u64
+    requires count <= MAX_LIFETIME_BOUNDARIES
+    ensures result <= count
+{
+    transition count <= 1u64 {
+        true -> count,
+        false -> step(values, count, 1u64, 1u64)
+    }
+
+    machine step(
+        values: @mutable [u32; 64],
+        count: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires read_index <= count && write_index <= read_index && write_index >= 1u64 && count <= MAX_LIFETIME_BOUNDARIES
+        ensures result <= count
+        terminates by count - read_index
+    {
+        transition read_index < count {
+            false -> write_index,
+            true -> {
+                let current_val: u32 = values[read_index];
+                let prev_val: u32 = values[write_index - 1u64];
+                transition current_val != prev_val {
+                    true -> {
+                        values[write_index] = current_val;
+                        step(values, count, read_index + 1u64, write_index + 1u64)
+                    },
+                    false -> step(values, count, read_index + 1u64, write_index)
+                }
+            }
+        }
+    }
+}
+
+machine range_comes_before(
+    left: OccupiedRange,
+    right: OccupiedRange
+) -> bool {
+    left.start_point < right.start_point || (left.start_point == right.start_point && left.end_point < right.end_point)
+}
+
+machine sort_occupied_ranges(
+    ranges: @mutable [OccupiedRange; 64],
+    count: u64
+)
+    requires count <= MAX_LIFETIME_RANGES
+{
+    match count > 1u64 {
+        true -> outer(ranges, count, 1u64),
+        false -> {
+        }
+    }
+
+    machine outer(
+        ranges: @mutable [OccupiedRange; 64],
+        count: u64,
+        outer_index: u64
+    )
+        requires outer_index <= count && count <= MAX_LIFETIME_RANGES
+        terminates by count - outer_index
+    {
+        transition outer_index < count {
+            false -> {
+            },
+            true -> {
+                let key: OccupiedRange = ranges[outer_index];
+                insert_sorted(ranges, outer_index, key);
+                outer(ranges, count, outer_index + 1u64)
+            }
+        }
+    }
+
+    machine insert_sorted(
+        ranges: @mutable [OccupiedRange; 64],
+        hole_index: u64,
+        key: OccupiedRange
+    )
+        requires hole_index < MAX_LIFETIME_RANGES
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            false -> {
+                ranges[0u64] = key;
+            },
+            true -> {
+                let prev_index: u64 = hole_index - 1u64;
+                let prev_val: OccupiedRange = ranges[prev_index];
+                transition range_comes_before(key, prev_val) {
+                    false -> {
+                        ranges[hole_index] = key;
+                    },
+                    true -> {
+                        ranges[hole_index] = prev_val;
+                        insert_sorted(ranges, prev_index, key)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `local_lifetimes.rs::Lifetime::solve` using hoisted reusable scratch.
+public machine solve_local_lifetime(
+    lifetime: @mutable LocalLifetime,
+    graph: @PredecessorGraph,
+    entry_block: u64,
+    scratch: @mutable LifetimeSolveScratch
+) {
+    let block_count: u64 = match graph.block_count <= MAX_LIFETIME_BLOCKS {
+        true -> graph.block_count,
+        false -> MAX_LIFETIME_BLOCKS
+    };
+    let access_count: u64 = match lifetime.access_count <= MAX_LIFETIME_ACCESSES {
+        true -> lifetime.access_count,
+        false -> MAX_LIFETIME_ACCESSES
+    };
+    transition lifetime.pinned || access_count == 0u64 || block_count == 0u64 || entry_block >= block_count {
+        true -> {
+        },
+        false -> {
+            sort_accesses(@mutable lifetime.accesses, access_count);
+            collect_boundaries(lifetime, access_count, scratch, 0u64);
+            let raw_boundaries: u64 = access_count * 2u64;
+            sort_boundaries_u32(@mutable scratch.boundaries, raw_boundaries);
+            let boundary_count: u64 = dedup_boundaries_u32(@mutable scratch.boundaries, raw_boundaries);
+            scratch.boundary_count = boundary_count;
+            transition boundary_count < 2u64 {
+                true -> {
+                },
+                false -> {
+                    let segment_count: u64 = boundary_count - 1u64;
+                    let pinned_by_entry: bool = solve_segments(lifetime, access_count, graph, block_count, entry_block, scratch, 0u64, segment_count);
+                    transition pinned_by_entry {
+                        true -> {
+                            lifetime.pinned = true;
+                        },
+                        false -> {
+                            let occupied_count: u64 = match lifetime.occupied_count <= MAX_LIFETIME_RANGES {
+                                true -> lifetime.occupied_count,
+                                false -> MAX_LIFETIME_RANGES
+                            };
+                            sort_occupied_ranges(@mutable lifetime.occupied, occupied_count);
+                            let merged_count: u64 = merge_occupied(lifetime, occupied_count, scratch, 0u64, 0u64);
+                            copy_merged_back(lifetime, scratch, 0u64, merged_count);
+                            lifetime.occupied_count = merged_count;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_boundaries(
+        lifetime: @LocalLifetime,
+        access_count: u64,
+        scratch: @mutable LifetimeSolveScratch,
+        access_index: u64
+    )
+        requires access_index <= access_count && access_count <= MAX_LIFETIME_ACCESSES
+        terminates by access_count - access_index
+    {
+        transition access_index < access_count {
+            false -> {
+            },
+            true -> {
+                let acc: LocalAccess = lifetime.accesses[access_index];
+                scratch.boundaries[access_index * 2u64] = acc.byte_start;
+                scratch.boundaries[access_index * 2u64 + 1u64] = acc.byte_end;
+                collect_boundaries(lifetime, access_count, scratch, access_index + 1u64)
+            }
+        }
+    }
+
+    machine reset_segment_scratch(
+        scratch: @mutable LifetimeSolveScratch,
+        block_index: u64,
+        block_count: u64
+    )
+        requires block_index <= block_count && block_count <= MAX_LIFETIME_BLOCKS
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                scratch.first_write[block_index] = FIRST_WRITE_NONE;
+                scratch.live_in[block_index] = false;
+                scratch.live_out[block_index] = false;
+                scratch.has_block_end[block_index] = false;
+                scratch.block_end[block_index] = 0u64;
+                reset_segment_scratch(scratch, block_index + 1u64, block_count)
+            }
+        }
+    }
+
+    machine seed_segment_accesses(
+        lifetime: @LocalLifetime,
+        access_count: u64,
+        block_count: u64,
+        byte_pos: u32,
+        scratch: @mutable LifetimeSolveScratch,
+        access_index: u64
+    )
+        requires access_index <= access_count && access_count <= MAX_LIFETIME_ACCESSES && block_count <= MAX_LIFETIME_BLOCKS
+        terminates by access_count - access_index
+    {
+        transition access_index < access_count {
+            false -> {
+            },
+            true -> {
+                let acc: LocalAccess = lifetime.accesses[access_index];
+                match acc.block_index < block_count && acc.byte_start <= byte_pos && byte_pos < acc.byte_end {
+                    true -> {
+                        match scratch.first_write[acc.block_index] == FIRST_WRITE_NONE {
+                            true -> {
+                                match acc.is_write {
+                                    true -> {
+                                        scratch.first_write[acc.block_index] = FIRST_WRITE_WRITE;
+                                    },
+                                    false -> {
+                                        scratch.first_write[acc.block_index] = FIRST_WRITE_READ;
+                                        scratch.live_in[acc.block_index] = true;
+                                        let p_count: u64 = scratch.pending_count;
+                                        match p_count < MAX_LIFETIME_BLOCKS {
+                                            true -> {
+                                                scratch.pending[p_count] = acc.block_index;
+                                                scratch.pending_count = p_count + 1u64;
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                seed_segment_accesses(lifetime, access_count, block_count, byte_pos, scratch, access_index + 1u64)
+            }
+        }
+    }
+
+    machine propagate_preds_for_block(
+        graph: @PredecessorGraph,
+        block_count: u64,
+        target_block: u64,
+        pred_index: u64,
+        pred_count: u64,
+        scratch: @mutable LifetimeSolveScratch
+    )
+        requires target_block < MAX_LIFETIME_BLOCKS && block_count <= MAX_LIFETIME_BLOCKS
+        requires pred_index <= pred_count && pred_count <= MAX_LIFETIME_PREDS_PER_BLOCK
+        terminates by pred_count - pred_index
+    {
+        transition pred_index < pred_count {
+            false -> {
+            },
+            true -> {
+                let pred_block: u64 = graph.preds[target_block * MAX_LIFETIME_PREDS_PER_BLOCK + pred_index];
+                match pred_block < block_count {
+                    true -> {
+                        scratch.live_out[pred_block] = true;
+                        match !scratch.live_in[pred_block] && scratch.first_write[pred_block] == FIRST_WRITE_NONE {
+                            true -> {
+                                scratch.live_in[pred_block] = true;
+                                let p_count: u64 = scratch.pending_count;
+                                match p_count < MAX_LIFETIME_BLOCKS {
+                                    true -> {
+                                        scratch.pending[p_count] = pred_block;
+                                        scratch.pending_count = p_count + 1u64;
+                                    },
+                                    false -> {
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                propagate_preds_for_block(graph, block_count, target_block, pred_index + 1u64, pred_count, scratch)
+            }
+        }
+    }
+
+    // Each block enters `pending` at most once (guarded by `live_in`), so
+    // `MAX_LIFETIME_BLOCKS` pops always drain the worklist completely.
+    machine drain_pending(
+        graph: @PredecessorGraph,
+        block_count: u64,
+        scratch: @mutable LifetimeSolveScratch,
+        remaining_steps: u64
+    )
+        requires block_count <= MAX_LIFETIME_BLOCKS && remaining_steps <= MAX_LIFETIME_BLOCKS
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && scratch.pending_count > 0u64 && scratch.pending_count <= MAX_LIFETIME_BLOCKS {
+            false -> {
+            },
+            true -> {
+                let next_count: u64 = scratch.pending_count - 1u64;
+                scratch.pending_count = next_count;
+                let popped_block: u64 = scratch.pending[next_count];
+                match popped_block < block_count {
+                    true -> {
+                        let raw_pred_count: u64 = graph.pred_counts[popped_block];
+                        match raw_pred_count <= MAX_LIFETIME_PREDS_PER_BLOCK {
+                            true -> propagate_preds_for_block(graph, block_count, popped_block, 0u64, raw_pred_count, scratch),
+                            false -> propagate_preds_for_block(graph, block_count, popped_block, 0u64, MAX_LIFETIME_PREDS_PER_BLOCK, scratch)
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                drain_pending(graph, block_count, scratch, remaining_steps - 1u64)
+            }
+        }
+    }
+
+    machine init_block_ends(
+        graph: @PredecessorGraph,
+        block_count: u64,
+        scratch: @mutable LifetimeSolveScratch,
+        block_index: u64
+    )
+        requires block_index <= block_count && block_count <= MAX_LIFETIME_BLOCKS
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                match scratch.live_out[block_index] {
+                    true -> {
+                        let next_off: u64 = graph.block_offsets[block_index + 1u64];
+                        match next_off > 0u64 {
+                            true -> {
+                                scratch.has_block_end[block_index] = true;
+                                scratch.block_end[block_index] = next_off - 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                init_block_ends(graph, block_count, scratch, block_index + 1u64)
+            }
+        }
+    }
+
+    machine emit_reverse_accesses(
+        lifetime: @mutable LocalLifetime,
+        graph: @PredecessorGraph,
+        block_count: u64,
+        byte_pos: u32,
+        scratch: @mutable LifetimeSolveScratch,
+        remaining: u64
+    )
+        requires remaining <= MAX_LIFETIME_ACCESSES && block_count <= MAX_LIFETIME_BLOCKS
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> {
+            },
+            true -> {
+                let access_index: u64 = remaining - 1u64;
+                let acc: LocalAccess = lifetime.accesses[access_index];
+                match acc.block_index < block_count && acc.byte_start <= byte_pos && byte_pos < acc.byte_end {
+                    true -> {
+                        let base_off: u64 = graph.block_offsets[acc.block_index];
+                        match base_off <= 4611686018427387903u64 && acc.point <= 4611686018427387903u64 {
+                            true -> {
+                                let point: u64 = base_off + acc.point;
+                                match acc.is_write {
+                                    true -> {
+                                        let end_point: u64 = match scratch.has_block_end[acc.block_index] {
+                                            true -> scratch.block_end[acc.block_index],
+                                            false -> point
+                                        };
+                                        scratch.has_block_end[acc.block_index] = false;
+                                        _ = local_lifetime_push_occupied(lifetime, point, end_point);
+                                    },
+                                    false -> {
+                                        match !scratch.has_block_end[acc.block_index] {
+                                            true -> {
+                                                scratch.has_block_end[acc.block_index] = true;
+                                                scratch.block_end[acc.block_index] = point;
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                emit_reverse_accesses(lifetime, graph, block_count, byte_pos, scratch, access_index)
+            }
+        }
+    }
+
+    machine emit_live_in_prefixes(
+        lifetime: @mutable LocalLifetime,
+        graph: @PredecessorGraph,
+        block_count: u64,
+        scratch: @LifetimeSolveScratch,
+        block_index: u64
+    )
+        requires block_index <= block_count && block_count <= MAX_LIFETIME_BLOCKS
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                match scratch.has_block_end[block_index] {
+                    true -> {
+                        _ = local_lifetime_push_occupied(lifetime, graph.block_offsets[block_index], scratch.block_end[block_index]);
+                    },
+                    false -> {
+                    }
+                };
+                emit_live_in_prefixes(lifetime, graph, block_count, scratch, block_index + 1u64)
+            }
+        }
+    }
+
+    machine solve_segments(
+        lifetime: @mutable LocalLifetime,
+        access_count: u64,
+        graph: @PredecessorGraph,
+        block_count: u64,
+        entry_block: u64,
+        scratch: @mutable LifetimeSolveScratch,
+        segment_index: u64,
+        segment_count: u64
+    ) -> bool
+        requires access_count <= MAX_LIFETIME_ACCESSES && block_count <= MAX_LIFETIME_BLOCKS && entry_block < block_count
+        requires segment_index <= segment_count && segment_count < MAX_LIFETIME_BOUNDARIES
+        terminates by segment_count - segment_index
+    {
+        transition segment_index < segment_count {
+            false -> false,
+            true -> {
+                let byte_pos: u32 = scratch.boundaries[segment_index];
+                scratch.pending_count = 0u64;
+                reset_segment_scratch(scratch, 0u64, block_count);
+                seed_segment_accesses(lifetime, access_count, block_count, byte_pos, scratch, 0u64);
+                drain_pending(graph, block_count, scratch, MAX_LIFETIME_BLOCKS);
+                transition scratch.live_in[entry_block] {
+                    true -> true,
+                    false -> {
+                        init_block_ends(graph, block_count, scratch, 0u64);
+                        emit_reverse_accesses(lifetime, graph, block_count, byte_pos, scratch, access_count);
+                        emit_live_in_prefixes(lifetime, graph, block_count, scratch, 0u64);
+                        solve_segments(lifetime, access_count, graph, block_count, entry_block, scratch, segment_index + 1u64, segment_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine merge_occupied(
+        lifetime: @LocalLifetime,
+        occupied_count: u64,
+        scratch: @mutable LifetimeSolveScratch,
+        range_index: u64,
+        merged_count: u64
+    ) -> u64
+        requires range_index <= occupied_count && occupied_count <= MAX_LIFETIME_RANGES
+        requires merged_count <= range_index && merged_count <= MAX_LIFETIME_RANGES
+        ensures result <= occupied_count
+        terminates by occupied_count - range_index
+    {
+        transition range_index < occupied_count {
+            false -> merged_count,
+            true -> {
+                let current_range: OccupiedRange = lifetime.occupied[range_index];
+                transition merged_count > 0u64 {
+                    true -> {
+                        let last_index: u64 = merged_count - 1u64;
+                        let last_range: OccupiedRange = scratch.merged[last_index];
+                        let contiguous_limit: u64 = match last_range.end_point < 18446744073709551615u64 {
+                            true -> last_range.end_point + 1u64,
+                            false -> last_range.end_point
+                        };
+                        transition current_range.start_point <= contiguous_limit {
+                            true -> {
+                                let new_end: u64 = match current_range.end_point > last_range.end_point {
+                                    true -> current_range.end_point,
+                                    false -> last_range.end_point
+                                };
+                                scratch.merged[last_index] = OccupiedRange { start_point: last_range.start_point, end_point: new_end };
+                                merge_occupied(lifetime, occupied_count, scratch, range_index + 1u64, merged_count)
+                            },
+                            false -> {
+                                scratch.merged[merged_count] = current_range;
+                                merge_occupied(lifetime, occupied_count, scratch, range_index + 1u64, merged_count + 1u64)
+                            }
+                        }
+                    },
+                    false -> {
+                        scratch.merged[0u64] = current_range;
+                        merge_occupied(lifetime, occupied_count, scratch, range_index + 1u64, 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_merged_back(
+        lifetime: @mutable LocalLifetime,
+        scratch: @LifetimeSolveScratch,
+        range_index: u64,
+        merged_count: u64
+    )
+        requires range_index <= merged_count && merged_count <= MAX_LIFETIME_RANGES
+        terminates by merged_count - range_index
+    {
+        transition range_index < merged_count {
+            false -> {
+            },
+            true -> {
+                lifetime.occupied[range_index] = scratch.merged[range_index];
+                copy_merged_back(lifetime, scratch, range_index + 1u64, merged_count)
+            }
+        }
+    }
+}
+
+machine candidate_comes_before(
+    slots: @[OverlaySlotGeometry; 16],
+    left_slot: u64,
+    right_slot: u64
+) -> bool
+    requires left_slot < MAX_OVERLAY_SLOTS && right_slot < MAX_OVERLAY_SLOTS
+{
+    let left_geo: OverlaySlotGeometry = slots[left_slot];
+    let right_geo: OverlaySlotGeometry = slots[right_slot];
+    left_geo.byte_size > right_geo.byte_size || (left_geo.byte_size == right_geo.byte_size && (left_geo.alignment > right_geo.alignment || (left_geo.alignment == right_geo.alignment
+        && left_slot < right_slot)))
+}
+
+// Mirrors `local_lifetimes.rs::color`: sorts non-pinned non-empty slots by
+// `(byte_size DESC, alignment DESC, slot_index ASC)` and greedily groups
+// pairwise-disjoint slots under the first backing home with >= size and alignment.
+public machine color_local_storage_overlays(
+    slots: @[OverlaySlotGeometry; 16],
+    lifetimes: @[LocalLifetime; 16],
+    slot_count: u64,
+    result: @mutable OverlayColoringResult
+)
+    requires slot_count <= MAX_OVERLAY_SLOTS
+{
+    mutable candidates: [u64; 16];
+    mutable group_counts: [u64; 16];
+    mutable group_members: [u64; 256]; // flat `[group_index * 16 + member_offset]`
+
+    clear_result(result, 0u64, MAX_OVERLAY_SLOTS);
+    let candidate_count: u64 = collect_candidates(lifetimes, slot_count, @mutable candidates, 0u64, 0u64);
+    match candidate_count > 1u64 {
+        true -> sort_candidates(slots, @mutable candidates, candidate_count, 1u64),
+        false -> {
+        }
+    };
+    let group_count: u64 = assign_groups(slots, lifetimes, @candidates, candidate_count, 0u64, 0u64, @mutable group_counts, @mutable group_members, result);
+    result.has_any_sharing = any_group_shared(@group_counts, group_count, 0u64);
+    transition !result.has_any_sharing {
+        true -> clear_result(result, 0u64, MAX_OVERLAY_SLOTS),
+        false -> {
+        }
+    }
+
+    machine clear_result(
+        result: @mutable OverlayColoringResult,
+        slot_index: u64,
+        limit: u64
+    )
+        requires slot_index <= limit && limit <= MAX_OVERLAY_SLOTS
+        terminates by limit - slot_index
+    {
+        transition slot_index < limit {
+            false -> {
+                result.has_any_sharing = false;
+            },
+            true -> {
+                result.has_backing[slot_index] = false;
+                result.backing_slot[slot_index] = 0u64;
+                clear_result(result, slot_index + 1u64, limit)
+            }
+        }
+    }
+
+    machine collect_candidates(
+        lifetimes: @[LocalLifetime; 16],
+        slot_count: u64,
+        candidates: @mutable [u64; 16],
+        slot_index: u64,
+        candidate_count: u64
+    ) -> u64
+        requires slot_index <= slot_count && slot_count <= MAX_OVERLAY_SLOTS && candidate_count <= slot_index
+        ensures result <= slot_count
+        terminates by slot_count - slot_index
+    {
+        transition slot_index < slot_count {
+            false -> candidate_count,
+            true -> {
+                let eligible: bool = !lifetimes[slot_index].pinned && lifetimes[slot_index].occupied_count > 0u64;
+                transition eligible {
+                    true -> {
+                        candidates[candidate_count] = slot_index;
+                        collect_candidates(lifetimes, slot_count, candidates, slot_index + 1u64, candidate_count + 1u64)
+                    },
+                    false -> collect_candidates(lifetimes, slot_count, candidates, slot_index + 1u64, candidate_count)
+                }
+            }
+        }
+    }
+
+    machine sort_candidates(
+        slots: @[OverlaySlotGeometry; 16],
+        candidates: @mutable [u64; 16],
+        candidate_count: u64,
+        outer_index: u64
+    )
+        requires outer_index <= candidate_count && candidate_count <= MAX_OVERLAY_SLOTS
+        terminates by candidate_count - outer_index
+    {
+        transition outer_index < candidate_count {
+            false -> {
+            },
+            true -> {
+                let key_slot: u64 = candidates[outer_index];
+                match key_slot < MAX_OVERLAY_SLOTS {
+                    true -> insert_candidate(slots, candidates, outer_index, key_slot),
+                    false -> {
+                    }
+                };
+                sort_candidates(slots, candidates, candidate_count, outer_index + 1u64)
+            }
+        }
+    }
+
+    machine insert_candidate(
+        slots: @[OverlaySlotGeometry; 16],
+        candidates: @mutable [u64; 16],
+        hole_index: u64,
+        key_slot: u64
+    )
+        requires hole_index < MAX_OVERLAY_SLOTS && key_slot < MAX_OVERLAY_SLOTS
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            false -> {
+                candidates[0u64] = key_slot;
+            },
+            true -> {
+                let prev_index: u64 = hole_index - 1u64;
+                let prev_slot: u64 = candidates[prev_index];
+                transition prev_slot < MAX_OVERLAY_SLOTS && candidate_comes_before(slots, key_slot, prev_slot) {
+                    false -> {
+                        candidates[hole_index] = key_slot;
+                    },
+                    true -> {
+                        candidates[hole_index] = prev_slot;
+                        insert_candidate(slots, candidates, prev_index, key_slot)
+                    }
+                }
+            }
+        }
+    }
+
+    machine group_all_disjoint(
+        lifetimes: @[LocalLifetime; 16],
+        candidate_slot: u64,
+        group_index: u64,
+        member_count: u64,
+        group_members: @[u64; 256],
+        member_offset: u64
+    ) -> bool
+        requires candidate_slot < MAX_OVERLAY_SLOTS && group_index < MAX_OVERLAY_SLOTS
+        requires member_offset <= member_count && member_count <= MAX_OVERLAY_SLOTS
+        terminates by member_count - member_offset
+    {
+        transition member_offset < member_count {
+            false -> true,
+            true -> {
+                let member_slot: u64 = group_members[group_index * MAX_OVERLAY_SLOTS + member_offset];
+                transition member_slot < MAX_OVERLAY_SLOTS && lifetimes_disjoint(@lifetimes[candidate_slot], @lifetimes[member_slot]) {
+                    false -> false,
+                    true -> group_all_disjoint(lifetimes, candidate_slot, group_index, member_count, group_members, member_offset + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_compatible_group(
+        slots: @[OverlaySlotGeometry; 16],
+        lifetimes: @[LocalLifetime; 16],
+        candidate_slot: u64,
+        group_count: u64,
+        group_counts: @[u64; 16],
+        group_members: @[u64; 256],
+        group_index: u64
+    ) -> u64
+        requires candidate_slot < MAX_OVERLAY_SLOTS && group_index <= group_count && group_count <= MAX_OVERLAY_SLOTS
+        ensures result <= group_count
+        terminates by group_count - group_index
+    {
+        transition group_index < group_count {
+            false -> group_count,
+            true -> {
+                let member_count: u64 = group_counts[group_index];
+                let home_slot: u64 = group_members[group_index * MAX_OVERLAY_SLOTS];
+                let fits_home: bool = member_count > 0u64 && member_count < MAX_OVERLAY_SLOTS && home_slot < MAX_OVERLAY_SLOTS && slots[home_slot].byte_size >= slots[candidate_slot].byte_size
+                    && slots[home_slot].alignment >= slots[candidate_slot].alignment;
+                transition fits_home {
+                    false -> find_compatible_group(slots, lifetimes, candidate_slot, group_count, group_counts, group_members, group_index + 1u64),
+                    true -> {
+                        transition group_all_disjoint(lifetimes, candidate_slot, group_index, member_count, group_members, 0u64) {
+                            true -> group_index,
+                            false -> find_compatible_group(slots, lifetimes, candidate_slot, group_count, group_counts, group_members, group_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine assign_groups(
+        slots: @[OverlaySlotGeometry; 16],
+        lifetimes: @[LocalLifetime; 16],
+        candidates: @[u64; 16],
+        candidate_count: u64,
+        candidate_index: u64,
+        group_count: u64,
+        group_counts: @mutable [u64; 16],
+        group_members: @mutable [u64; 256],
+        coloring: @mutable OverlayColoringResult
+    ) -> u64
+        requires candidate_index <= candidate_count && candidate_count <= MAX_OVERLAY_SLOTS
+        requires group_count <= candidate_index && group_count <= MAX_OVERLAY_SLOTS
+        ensures result <= candidate_count
+        terminates by candidate_count - candidate_index
+    {
+        transition candidate_index < candidate_count {
+            false -> group_count,
+            true -> {
+                let candidate_slot: u64 = candidates[candidate_index];
+                transition candidate_slot < MAX_OVERLAY_SLOTS {
+                    false ->
+                        assign_groups(slots, lifetimes, candidates, candidate_count, candidate_index + 1u64, group_count, group_counts, group_members, coloring),
+                    true -> {
+                        let matched_group: u64 = find_compatible_group(slots, lifetimes, candidate_slot, group_count, group_counts, group_members, 0u64);
+                        transition matched_group < group_count {
+                            true -> {
+                                let member_count: u64 = group_counts[matched_group];
+                                let home_slot: u64 = group_members[matched_group * MAX_OVERLAY_SLOTS];
+                                match member_count < MAX_OVERLAY_SLOTS {
+                                    true -> {
+                                        group_members[matched_group * MAX_OVERLAY_SLOTS + member_count] = candidate_slot;
+                                        group_counts[matched_group] = member_count + 1u64;
+                                        coloring.has_backing[candidate_slot] = true;
+                                        coloring.backing_slot[candidate_slot] = home_slot;
+                                    },
+                                    false -> {
+                                    }
+                                };
+                                assign_groups(
+                                    slots,
+                                    lifetimes,
+                                    candidates,
+                                    candidate_count,
+                                    candidate_index + 1u64,
+                                    group_count,
+                                    group_counts,
+                                    group_members,
+                                    coloring
+                                )
+                            },
+                            false -> {
+                                group_members[group_count * MAX_OVERLAY_SLOTS] = candidate_slot;
+                                group_counts[group_count] = 1u64;
+                                assign_groups(
+                                    slots,
+                                    lifetimes,
+                                    candidates,
+                                    candidate_count,
+                                    candidate_index + 1u64,
+                                    group_count + 1u64,
+                                    group_counts,
+                                    group_members,
+                                    coloring
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine any_group_shared(
+        group_counts: @[u64; 16],
+        group_count: u64,
+        group_index: u64
+    ) -> bool
+        requires group_index <= group_count && group_count <= MAX_OVERLAY_SLOTS
+        terminates by group_count - group_index
+    {
+        transition group_index < group_count {
+            false -> false,
+            true -> {
+                transition group_counts[group_index] > 1u64 {
+                    true -> true,
+                    false -> any_group_shared(group_counts, group_count, group_index + 1u64)
+                }
+            }
+        }
+    }
+}

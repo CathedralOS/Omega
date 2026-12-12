@@ -1,8 +1,10 @@
 use frame_admission_test.omg as test;
+use local_lifetimes_test.omg as ll_test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "frame_admission" };
     _ = builder.tests.group::<|test|::FrameAdmissionTests::run>();
+    _ = builder.tests.group::<|ll_test|::LocalLifetimesTests::run, |ll_test|::with_local_lifetimes_bufs>();
 }
