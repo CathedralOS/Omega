@@ -1,0 +1,669 @@
+// Stage 07 (`07_checked-program-to-psi`) package-callable witness binding retention.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selection_publication/package_callables.rs`.
+//
+// Adopts the same early exit when no package opening binds a named witness,
+// hoisted callable-contract checks outside inner witness loops, and deduplicated
+// `(callable_symbol, state_symbol, witness_symbol)` binding retention.
+
+public data PackageOpeningRow [copy] {
+    state_symbol: u64;
+    witness_start: u64;
+    witness_count: u64;
+}
+
+public data WitnessRefRow [copy] {
+    is_named: bool;
+    symbol: u64;
+}
+
+public data PackageProjectionRow [copy] {
+    opening_index: u64;
+    result_type_id: u64;
+    is_callable: bool;
+    callable_symbol: u64;
+}
+
+public data PackageRepackRow [copy] {
+    field_start: u64;
+    field_count: u64;
+    substitution_symbol_start: u64;
+    substitution_symbol_count: u64;
+}
+
+public data RepackFieldRow [copy] {
+    field_type_id: u64;
+    is_callable: bool;
+    callable_symbol: u64;
+}
+
+public data TypeMentionRow [copy] {
+    type_id: u64;
+    symbol: u64;
+}
+
+public data WitnessOwnerPair [copy] {
+    witness_symbol: u64;
+    state_symbol: u64;
+}
+
+public data RetainedCallableBinding [copy] {
+    callable_symbol: u64;
+    state_symbol: u64;
+    witness_symbol: u64;
+}
+
+public data RetainBindingsSummary [copy] {
+    owner_pair_count: u64;
+    binding_count: u64;
+}
+
+machine contains_owner_pair_loop(
+    owner_pairs: @[WitnessOwnerPair],
+    pair_count: u64,
+    pair_index: u64,
+    witness_symbol: u64,
+    state_symbol: u64
+) -> bool
+    requires pair_count <= owner_pairs.length
+    requires pair_index <= pair_count
+    terminates by pair_count - pair_index
+{
+    match pair_index < pair_count {
+        false -> false,
+        true -> {
+            let pair: WitnessOwnerPair = owner_pairs[pair_index];
+            match pair.witness_symbol == witness_symbol && pair.state_symbol == state_symbol {
+                true -> true,
+                false -> contains_owner_pair_loop(owner_pairs, pair_count, pair_index + 1u64, witness_symbol, state_symbol)
+            }
+        }
+    }
+}
+
+machine collect_opening_witnesses_loop(
+    witness_refs: @[WitnessRefRow],
+    witness_end: u64,
+    witness_index: u64,
+    state_symbol: u64,
+    owner_pairs: @mutable [WitnessOwnerPair],
+    pair_count: u64
+) -> u64
+    requires witness_end <= witness_refs.length
+    requires witness_index <= witness_end
+    requires pair_count <= owner_pairs.length
+    ensures result <= owner_pairs.length
+    terminates by witness_end - witness_index
+{
+    match witness_index < witness_end {
+        false -> pair_count,
+        true -> {
+            let witness_ref: WitnessRefRow = witness_refs[witness_index];
+            match witness_ref.is_named && !contains_owner_pair_loop(owner_pairs, pair_count, 0u64, witness_ref.symbol, state_symbol) && pair_count < owner_pairs.length {
+                true -> {
+                    owner_pairs[pair_count] = WitnessOwnerPair {
+                        witness_symbol: witness_ref.symbol,
+                        state_symbol: state_symbol
+                    };
+                    collect_opening_witnesses_loop(witness_refs, witness_end, witness_index + 1u64, state_symbol, owner_pairs, pair_count + 1u64)
+                },
+                false -> collect_opening_witnesses_loop(witness_refs, witness_end, witness_index + 1u64, state_symbol, owner_pairs, pair_count)
+            }
+        }
+    }
+}
+
+machine collect_all_opening_owners_loop(
+    openings: @[PackageOpeningRow],
+    opening_count: u64,
+    opening_index: u64,
+    witness_refs: @[WitnessRefRow],
+    owner_pairs: @mutable [WitnessOwnerPair],
+    pair_count: u64
+) -> u64
+    requires opening_count <= openings.length
+    requires opening_index <= opening_count
+    requires pair_count <= owner_pairs.length
+    ensures result <= owner_pairs.length
+    terminates by opening_count - opening_index
+{
+    match opening_index < opening_count {
+        false -> pair_count,
+        true -> {
+            let opening: PackageOpeningRow = openings[opening_index];
+            let next_count: u64 = match opening.witness_start <= witness_refs.length && opening.witness_count <= witness_refs.length - opening.witness_start {
+                false -> pair_count,
+                true ->
+                    collect_opening_witnesses_loop(
+                        witness_refs,
+                        opening.witness_start + opening.witness_count,
+                        opening.witness_start,
+                        opening.state_symbol,
+                        owner_pairs,
+                        pair_count
+                    )
+            };
+            collect_all_opening_owners_loop(openings, opening_count, opening_index + 1u64, witness_refs, owner_pairs, next_count)
+        }
+    }
+}
+
+machine type_mentions_symbol_loop(
+    mentions: @[TypeMentionRow],
+    mention_count: u64,
+    mention_index: u64,
+    type_id: u64,
+    symbol: u64
+) -> bool
+    requires mention_count <= mentions.length
+    requires mention_index <= mention_count
+    terminates by mention_count - mention_index
+{
+    match mention_index < mention_count {
+        false -> false,
+        true -> {
+            let row: TypeMentionRow = mentions[mention_index];
+            match row.type_id == type_id && row.symbol == symbol {
+                true -> true,
+                false -> type_mentions_symbol_loop(mentions, mention_count, mention_index + 1u64, type_id, symbol)
+            }
+        }
+    }
+}
+
+machine contains_retained_binding_loop(
+    bindings: @[RetainedCallableBinding],
+    binding_count: u64,
+    binding_index: u64,
+    callable_symbol: u64,
+    state_symbol: u64,
+    witness_symbol: u64
+) -> bool
+    requires binding_count <= bindings.length
+    requires binding_index <= binding_count
+    terminates by binding_count - binding_index
+{
+    match binding_index < binding_count {
+        false -> false,
+        true -> {
+            let row: RetainedCallableBinding = bindings[binding_index];
+            match row.callable_symbol == callable_symbol && row.state_symbol == state_symbol && row.witness_symbol == witness_symbol {
+                true -> true,
+                false -> contains_retained_binding_loop(bindings, binding_count, binding_index + 1u64, callable_symbol, state_symbol, witness_symbol)
+            }
+        }
+    }
+}
+
+machine record_callable_binding(
+    mentions: @[TypeMentionRow],
+    mention_count: u64,
+    field_type_id: u64,
+    callable_symbol: u64,
+    state_symbol: u64,
+    witness_symbol: u64,
+    out_bindings: @mutable [RetainedCallableBinding],
+    binding_count: u64
+) -> u64
+    requires mention_count <= mentions.length
+    requires binding_count <= out_bindings.length
+    ensures result <= out_bindings.length
+{
+    match type_mentions_symbol_loop(mentions, mention_count, 0u64, field_type_id, witness_symbol) && !contains_retained_binding_loop(
+            out_bindings,
+            binding_count,
+            0u64,
+            callable_symbol,
+            state_symbol,
+            witness_symbol
+        ) && binding_count < out_bindings.length {
+        true -> {
+            out_bindings[binding_count] = RetainedCallableBinding {
+                callable_symbol: callable_symbol,
+                state_symbol: state_symbol,
+                witness_symbol: witness_symbol
+            };
+            binding_count + 1u64
+        },
+        false -> binding_count
+    }
+}
+
+machine process_projection_witnesses_loop(
+    witness_refs: @[WitnessRefRow],
+    witness_end: u64,
+    witness_index: u64,
+    mentions: @[TypeMentionRow],
+    mention_count: u64,
+    field_type_id: u64,
+    callable_symbol: u64,
+    state_symbol: u64,
+    out_bindings: @mutable [RetainedCallableBinding],
+    binding_count: u64
+) -> u64
+    requires witness_end <= witness_refs.length
+    requires witness_index <= witness_end
+    requires mention_count <= mentions.length
+    requires binding_count <= out_bindings.length
+    ensures result <= out_bindings.length
+    terminates by witness_end - witness_index
+{
+    match witness_index < witness_end {
+        false -> binding_count,
+        true -> {
+            let witness_ref: WitnessRefRow = witness_refs[witness_index];
+            let next_count: u64 = match witness_ref.is_named {
+                false -> binding_count,
+                true ->
+                    record_callable_binding(
+                        mentions,
+                        mention_count,
+                        field_type_id,
+                        callable_symbol,
+                        state_symbol,
+                        witness_ref.symbol,
+                        out_bindings,
+                        binding_count
+                    )
+            };
+            process_projection_witnesses_loop(
+                witness_refs,
+                witness_end,
+                witness_index + 1u64,
+                mentions,
+                mention_count,
+                field_type_id,
+                callable_symbol,
+                state_symbol,
+                out_bindings,
+                next_count
+            )
+        }
+    }
+}
+
+machine process_projections_loop(
+    projections: @[PackageProjectionRow],
+    projection_count: u64,
+    projection_index: u64,
+    openings: @[PackageOpeningRow],
+    opening_count: u64,
+    witness_refs: @[WitnessRefRow],
+    mentions: @[TypeMentionRow],
+    mention_count: u64,
+    out_bindings: @mutable [RetainedCallableBinding],
+    binding_count: u64
+) -> u64
+    requires projection_count <= projections.length
+    requires projection_index <= projection_count
+    requires opening_count <= openings.length
+    requires mention_count <= mentions.length
+    requires binding_count <= out_bindings.length
+    ensures result <= out_bindings.length
+    terminates by projection_count - projection_index
+{
+    match projection_index < projection_count {
+        false -> binding_count,
+        true -> {
+            let proj: PackageProjectionRow = projections[projection_index];
+            let next_count: u64 = match proj.is_callable && proj.opening_index < opening_count {
+                false -> binding_count,
+                true -> {
+                    let opening: PackageOpeningRow = openings[proj.opening_index];
+                    match opening.witness_start <= witness_refs.length && opening.witness_count <= witness_refs.length - opening.witness_start {
+                        false -> binding_count,
+                        true ->
+                            process_projection_witnesses_loop(
+                                witness_refs,
+                                opening.witness_start + opening.witness_count,
+                                opening.witness_start,
+                                mentions,
+                                mention_count,
+                                proj.result_type_id,
+                                proj.callable_symbol,
+                                opening.state_symbol,
+                                out_bindings,
+                                binding_count
+                            )
+                    }
+                }
+            };
+            process_projections_loop(
+                projections,
+                projection_count,
+                projection_index + 1u64,
+                openings,
+                opening_count,
+                witness_refs,
+                mentions,
+                mention_count,
+                out_bindings,
+                next_count
+            )
+        }
+    }
+}
+
+machine collect_repack_callable_fields_loop(
+    repack_fields: @[RepackFieldRow],
+    field_end: u64,
+    field_index: u64,
+    callable_scratch: @mutable [RepackFieldRow],
+    written_count: u64
+) -> u64
+    requires field_end <= repack_fields.length
+    requires field_index <= field_end
+    requires written_count <= callable_scratch.length
+    ensures result <= callable_scratch.length
+    terminates by field_end - field_index
+{
+    match field_index < field_end {
+        false -> written_count,
+        true -> {
+            let field: RepackFieldRow = repack_fields[field_index];
+            match field.is_callable && written_count < callable_scratch.length {
+                true -> {
+                    callable_scratch[written_count] = field;
+                    collect_repack_callable_fields_loop(repack_fields, field_end, field_index + 1u64, callable_scratch, written_count + 1u64)
+                },
+                false -> collect_repack_callable_fields_loop(repack_fields, field_end, field_index + 1u64, callable_scratch, written_count)
+            }
+        }
+    }
+}
+
+machine apply_repack_fields_for_owner_loop(
+    callable_scratch: @[RepackFieldRow],
+    callable_count: u64,
+    callable_index: u64,
+    mentions: @[TypeMentionRow],
+    mention_count: u64,
+    state_symbol: u64,
+    witness_symbol: u64,
+    out_bindings: @mutable [RetainedCallableBinding],
+    binding_count: u64
+) -> u64
+    requires callable_count <= callable_scratch.length
+    requires callable_index <= callable_count
+    requires mention_count <= mentions.length
+    requires binding_count <= out_bindings.length
+    ensures result <= out_bindings.length
+    terminates by callable_count - callable_index
+{
+    match callable_index < callable_count {
+        false -> binding_count,
+        true -> {
+            let field: RepackFieldRow = callable_scratch[callable_index];
+            let next_count: u64 = record_callable_binding(
+                mentions,
+                mention_count,
+                field.field_type_id,
+                field.callable_symbol,
+                state_symbol,
+                witness_symbol,
+                out_bindings,
+                binding_count
+            );
+            apply_repack_fields_for_owner_loop(
+                callable_scratch,
+                callable_count,
+                callable_index + 1u64,
+                mentions,
+                mention_count,
+                state_symbol,
+                witness_symbol,
+                out_bindings,
+                next_count
+            )
+        }
+    }
+}
+
+machine apply_repack_for_symbol_owners_loop(
+    owner_pairs: @[WitnessOwnerPair],
+    owner_pair_count: u64,
+    owner_index: u64,
+    target_symbol: u64,
+    callable_scratch: @[RepackFieldRow],
+    callable_count: u64,
+    mentions: @[TypeMentionRow],
+    mention_count: u64,
+    out_bindings: @mutable [RetainedCallableBinding],
+    binding_count: u64
+) -> u64
+    requires owner_pair_count <= owner_pairs.length
+    requires owner_index <= owner_pair_count
+    requires callable_count <= callable_scratch.length
+    requires mention_count <= mentions.length
+    requires binding_count <= out_bindings.length
+    ensures result <= out_bindings.length
+    terminates by owner_pair_count - owner_index
+{
+    match owner_index < owner_pair_count {
+        false -> binding_count,
+        true -> {
+            let pair: WitnessOwnerPair = owner_pairs[owner_index];
+            let next_count: u64 = match pair.witness_symbol == target_symbol {
+                false -> binding_count,
+                true ->
+                    apply_repack_fields_for_owner_loop(
+                        callable_scratch,
+                        callable_count,
+                        0u64,
+                        mentions,
+                        mention_count,
+                        pair.state_symbol,
+                        target_symbol,
+                        out_bindings,
+                        binding_count
+                    )
+            };
+            apply_repack_for_symbol_owners_loop(
+                owner_pairs,
+                owner_pair_count,
+                owner_index + 1u64,
+                target_symbol,
+                callable_scratch,
+                callable_count,
+                mentions,
+                mention_count,
+                out_bindings,
+                next_count
+            )
+        }
+    }
+}
+
+machine process_repack_symbols_loop(
+    substitution_symbols: @[u64],
+    symbol_end: u64,
+    symbol_index: u64,
+    owner_pairs: @[WitnessOwnerPair],
+    owner_pair_count: u64,
+    callable_scratch: @[RepackFieldRow],
+    callable_count: u64,
+    mentions: @[TypeMentionRow],
+    mention_count: u64,
+    out_bindings: @mutable [RetainedCallableBinding],
+    binding_count: u64
+) -> u64
+    requires symbol_end <= substitution_symbols.length
+    requires symbol_index <= symbol_end
+    requires owner_pair_count <= owner_pairs.length
+    requires callable_count <= callable_scratch.length
+    requires mention_count <= mentions.length
+    requires binding_count <= out_bindings.length
+    ensures result <= out_bindings.length
+    terminates by symbol_end - symbol_index
+{
+    match symbol_index < symbol_end {
+        false -> binding_count,
+        true -> {
+            let symbol: u64 = substitution_symbols[symbol_index];
+            let next_count: u64 = apply_repack_for_symbol_owners_loop(
+                owner_pairs,
+                owner_pair_count,
+                0u64,
+                symbol,
+                callable_scratch,
+                callable_count,
+                mentions,
+                mention_count,
+                out_bindings,
+                binding_count
+            );
+            process_repack_symbols_loop(
+                substitution_symbols,
+                symbol_end,
+                symbol_index + 1u64,
+                owner_pairs,
+                owner_pair_count,
+                callable_scratch,
+                callable_count,
+                mentions,
+                mention_count,
+                out_bindings,
+                next_count
+            )
+        }
+    }
+}
+
+machine process_repacks_loop(
+    repacks: @[PackageRepackRow],
+    repack_count: u64,
+    repack_index: u64,
+    repack_fields: @[RepackFieldRow],
+    substitution_symbols: @[u64],
+    owner_pairs: @[WitnessOwnerPair],
+    owner_pair_count: u64,
+    mentions: @[TypeMentionRow],
+    mention_count: u64,
+    callable_scratch: @mutable [RepackFieldRow],
+    out_bindings: @mutable [RetainedCallableBinding],
+    binding_count: u64
+) -> u64
+    requires repack_count <= repacks.length
+    requires repack_index <= repack_count
+    requires owner_pair_count <= owner_pairs.length
+    requires mention_count <= mentions.length
+    requires binding_count <= out_bindings.length
+    ensures result <= out_bindings.length
+    terminates by repack_count - repack_index
+{
+    match repack_index < repack_count {
+        false -> binding_count,
+        true -> {
+            let repack: PackageRepackRow = repacks[repack_index];
+            let next_count: u64 = match repack.field_start <= repack_fields.length && repack.field_count <= repack_fields.length - repack.field_start
+                    && repack.substitution_symbol_start <= substitution_symbols.length && repack.substitution_symbol_count <= substitution_symbols.length - repack.substitution_symbol_start {
+                false -> binding_count,
+                true -> {
+                    let callable_count: u64 = collect_repack_callable_fields_loop(
+                        repack_fields,
+                        repack.field_start + repack.field_count,
+                        repack.field_start,
+                        callable_scratch,
+                        0u64
+                    );
+                    match callable_count == 0u64 {
+                        true -> binding_count,
+                        false ->
+                            process_repack_symbols_loop(
+                                substitution_symbols,
+                                repack.substitution_symbol_start + repack.substitution_symbol_count,
+                                repack.substitution_symbol_start,
+                                owner_pairs,
+                                owner_pair_count,
+                                callable_scratch,
+                                callable_count,
+                                mentions,
+                                mention_count,
+                                out_bindings,
+                                binding_count
+                            )
+                    }
+                }
+            };
+            process_repacks_loop(
+                repacks,
+                repack_count,
+                repack_index + 1u64,
+                repack_fields,
+                substitution_symbols,
+                owner_pairs,
+                owner_pair_count,
+                mentions,
+                mention_count,
+                callable_scratch,
+                out_bindings,
+                next_count
+            )
+        }
+    }
+}
+
+public machine retain_bindings(
+    openings: @[PackageOpeningRow],
+    opening_count: u64,
+    witness_refs: @[WitnessRefRow],
+    projections: @[PackageProjectionRow],
+    projection_count: u64,
+    repacks: @[PackageRepackRow],
+    repack_count: u64,
+    repack_fields: @[RepackFieldRow],
+    substitution_symbols: @[u64],
+    mentions: @[TypeMentionRow],
+    mention_count: u64,
+    owner_scratch: @mutable [WitnessOwnerPair],
+    callable_scratch: @mutable [RepackFieldRow],
+    out_bindings: @mutable [RetainedCallableBinding]
+) -> RetainBindingsSummary
+    requires opening_count <= openings.length
+    requires projection_count <= projections.length
+    requires repack_count <= repacks.length
+    requires mention_count <= mentions.length
+    ensures result.owner_pair_count <= owner_scratch.length
+    ensures result.binding_count <= out_bindings.length
+{
+    match opening_count == 0u64 {
+        true -> RetainBindingsSummary { owner_pair_count: 0u64, binding_count: 0u64 },
+        false -> {
+            let owner_pair_count: u64 = collect_all_opening_owners_loop(openings, opening_count, 0u64, witness_refs, owner_scratch, 0u64);
+            match owner_pair_count == 0u64 {
+                true -> RetainBindingsSummary { owner_pair_count: 0u64, binding_count: 0u64 },
+                false -> {
+                    let after_projections: u64 = process_projections_loop(
+                        projections,
+                        projection_count,
+                        0u64,
+                        openings,
+                        opening_count,
+                        witness_refs,
+                        mentions,
+                        mention_count,
+                        out_bindings,
+                        0u64
+                    );
+                    let total_bindings: u64 = process_repacks_loop(
+                        repacks,
+                        repack_count,
+                        0u64,
+                        repack_fields,
+                        substitution_symbols,
+                        owner_scratch,
+                        owner_pair_count,
+                        mentions,
+                        mention_count,
+                        callable_scratch,
+                        out_bindings,
+                        after_projections
+                    );
+                    RetainBindingsSummary {
+                        owner_pair_count: owner_pair_count,
+                        binding_count: total_bindings
+                    }
+                }
+            }
+        }
+    }
+}

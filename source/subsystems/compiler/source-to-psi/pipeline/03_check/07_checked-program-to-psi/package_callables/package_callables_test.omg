@@ -1,0 +1,154 @@
+// Parity and behavioral tests for `stage07_package_callables`.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selection_publication/package_callables.rs`.
+
+use package_callables.omg as pc;
+
+public data Trap {}
+
+public trait Stage07PackageCallablesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_empty_and_unnamed_openings_short_circuit()
+    satisfies Stage07PackageCallablesTests::run
+    crashes? Trap
+{
+    let openings: [|pc|::PackageOpeningRow; 1] = [|pc|::PackageOpeningRow { state_symbol: 10u64, witness_start: 0u64, witness_count: 1u64 }];
+    let unnamed_witness: [|pc|::WitnessRefRow; 1] = [|pc|::WitnessRefRow { is_named: false, symbol: 0u64 }];
+    let projections: [|pc|::PackageProjectionRow; 1] = [|pc|::PackageProjectionRow { opening_index: 0u64, result_type_id: 1u64, is_callable: true, callable_symbol: 99u64 }];
+    let repacks: [|pc|::PackageRepackRow; 1] = [|pc|::PackageRepackRow { field_start: 0u64, field_count: 0u64, substitution_symbol_start: 0u64, substitution_symbol_count: 0u64 }];
+    let repack_fields: [|pc|::RepackFieldRow; 1] = [|pc|::RepackFieldRow { field_type_id: 0u64, is_callable: false, callable_symbol: 0u64 }];
+    let subst_symbols: [u64; 1] = [0u64];
+    let mentions: [|pc|::TypeMentionRow; 1] = [|pc|::TypeMentionRow { type_id: 1u64, symbol: 0u64 }];
+    mutable owner_scratch: [|pc|::WitnessOwnerPair; 8];
+    mutable callable_scratch: [|pc|::RepackFieldRow; 8];
+    mutable out_bindings: [|pc|::RetainedCallableBinding; 8];
+
+    let empty_res: |pc|::RetainBindingsSummary = |pc|::retain_bindings(
+        @openings[..],
+        0u64,
+        @unnamed_witness[..],
+        @projections[..],
+        1u64,
+        @repacks[..],
+        1u64,
+        @repack_fields[..],
+        @subst_symbols[..],
+        @mentions[..],
+        1u64,
+        @mutable owner_scratch[..],
+        @mutable callable_scratch[..],
+        @mutable out_bindings[..]
+    );
+    require_true(empty_res.owner_pair_count == 0u64);
+    require_true(empty_res.binding_count == 0u64);
+
+    let unnamed_res: |pc|::RetainBindingsSummary = |pc|::retain_bindings(
+        @openings[..],
+        1u64,
+        @unnamed_witness[..],
+        @projections[..],
+        1u64,
+        @repacks[..],
+        1u64,
+        @repack_fields[..],
+        @subst_symbols[..],
+        @mentions[..],
+        1u64,
+        @mutable owner_scratch[..],
+        @mutable callable_scratch[..],
+        @mutable out_bindings[..]
+    );
+    require_true(unnamed_res.owner_pair_count == 0u64);
+    require_true(unnamed_res.binding_count == 0u64);
+}
+
+public machine test_projected_and_repacked_bindings_deduplicate()
+    satisfies Stage07PackageCallablesTests::run
+    crashes? Trap
+{
+    // Opening 0 in state 10 binds named witness 200 (duplicated to test dedup) and 201.
+    let openings: [|pc|::PackageOpeningRow; 1] = [|pc|::PackageOpeningRow { state_symbol: 10u64, witness_start: 0u64, witness_count: 3u64 }];
+    let witnesses: [|pc|::WitnessRefRow; 3] = [
+        |pc|::WitnessRefRow { is_named: true, symbol: 200u64 },
+        |pc|::WitnessRefRow { is_named: true, symbol: 200u64 },
+        |pc|::WitnessRefRow { is_named: true, symbol: 201u64 }
+    ];
+    // Projection 0 is non-callable (skipped); Projection 1 is callable 500 with type 1 mentioning 200.
+    let projections: [|pc|::PackageProjectionRow; 2] = [
+        |pc|::PackageProjectionRow {
+            opening_index: 0u64,
+            result_type_id: 1u64,
+            is_callable: false,
+            callable_symbol: 999u64
+        },
+        |pc|::PackageProjectionRow {
+            opening_index: 0u64,
+            result_type_id: 1u64,
+            is_callable: true,
+            callable_symbol: 500u64
+        }
+    ];
+    // Repack 0 has a non-callable field and callable 600 (type 2 mentioning 201); subst mentions 201 & 200.
+    let repacks: [|pc|::PackageRepackRow; 1] = [|pc|::PackageRepackRow { field_start: 0u64, field_count: 2u64, substitution_symbol_start: 0u64, substitution_symbol_count: 2u64 }];
+    let repack_fields: [|pc|::RepackFieldRow; 2] = [
+        |pc|::RepackFieldRow {
+            field_type_id: 3u64,
+            is_callable: false,
+            callable_symbol: 777u64
+        },
+        |pc|::RepackFieldRow {
+            field_type_id: 2u64,
+            is_callable: true,
+            callable_symbol: 600u64
+        }
+    ];
+    let subst_symbols: [u64; 2] = [201u64, 200u64];
+    let mentions: [|pc|::TypeMentionRow; 2] = [
+        |pc|::TypeMentionRow { type_id: 1u64, symbol: 200u64 },
+        |pc|::TypeMentionRow { type_id: 2u64, symbol: 201u64 }
+    ];
+    mutable owner_scratch: [|pc|::WitnessOwnerPair; 8];
+    mutable callable_scratch: [|pc|::RepackFieldRow; 8];
+    mutable out_bindings: [|pc|::RetainedCallableBinding; 8];
+
+    let summary: |pc|::RetainBindingsSummary = |pc|::retain_bindings(
+        @openings[..],
+        1u64,
+        @witnesses[..],
+        @projections[..],
+        2u64,
+        @repacks[..],
+        1u64,
+        @repack_fields[..],
+        @subst_symbols[..],
+        @mentions[..],
+        2u64,
+        @mutable owner_scratch[..],
+        @mutable callable_scratch[..],
+        @mutable out_bindings[..]
+    );
+    require_true(summary.owner_pair_count == 2u64);
+    require_true(summary.binding_count == 2u64);
+    require_true(out_bindings[0u64].callable_symbol == 500u64);
+    require_true(out_bindings[0u64].state_symbol == 10u64);
+    require_true(out_bindings[0u64].witness_symbol == 200u64);
+    require_true(out_bindings[1u64].callable_symbol == 600u64);
+    require_true(out_bindings[1u64].state_symbol == 10u64);
+    require_true(out_bindings[1u64].witness_symbol == 201u64);
+}
