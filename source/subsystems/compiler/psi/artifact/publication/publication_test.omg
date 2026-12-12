@@ -421,15 +421,87 @@ public machine test_machine_provenance_dense_and_tail_append_fast_paths(
     require_true(e3.found && e3.name.len == 4u32);
     require_true(!e0.found);
 
-    // Ascending + out-of-order caller insertion with duplicate preservation.
+    // Ascending + out-of-order caller insertion with head prepend, interior insert,
+    // head/tail duplicate preservation, and out-of-range miss checks.
     require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 10u64, 2u64));
     require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 20u64, 10u64));
     require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 15u64, 3u64));
+    require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 5u64, 1u64));
+    require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 5u64, 2u64));
+    require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 20u64, 1u64));
     require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 10u64, 1u64));
-    require_true(bufs.prov_a.caller_count == 3u64);
+    require_true(bufs.prov_a.caller_count == 4u64);
 
+    let a5: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_a, 5u64);
     let a20: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_a, 20u64);
     let a15: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_a, 15u64);
+    let a12: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_a, 12u64);
+    require_true(a5.found && a5.machine == 1u64 && a5.name.len == 2u32);
     require_true(a20.found && a20.machine == 2u64 && a20.name.len == 3u32);
     require_true(a15.found && a15.machine == 3u64 && a15.name.len == 4u32);
+    require_true(!a12.found);
+
+    // Entry custody & calling location dense base-offset + sparse interior/endpoint lookups.
+    |pe|::pub_init(@mutable bufs.pub_a, false);
+    let path_a: [u8; 5] = "a.omg";
+    let path_ts: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @path_a[..]);
+    require_true(|pe|::pub_push_entry_custody(
+        @mutable bufs.pub_a,
+        |pe|::DeclarationOwnerRow {
+            declaration: 10u32,
+            is_ok: true,
+            custody: |pe|::custody_simple(|pe|::CUSTODY_TOOLCHAIN),
+            err_msg: |mp|::text_span_empty()
+        }
+    ));
+    require_true(|pe|::pub_push_entry_custody(
+        @mutable bufs.pub_a,
+        |pe|::DeclarationOwnerRow {
+            declaration: 11u32,
+            is_ok: true,
+            custody: |pe|::custody_simple(|pe|::CUSTODY_UNOWNED_USER),
+            err_msg: |mp|::text_span_empty()
+        }
+    ));
+    require_true(|pe|::pub_push_entry_custody(
+        @mutable bufs.pub_a,
+        |pe|::DeclarationOwnerRow {
+            declaration: 20u32,
+            is_ok: true,
+            custody: |pe|::custody_simple(|pe|::CUSTODY_TOOLCHAIN),
+            err_msg: |mp|::text_span_empty()
+        }
+    ));
+    require_true(|pe|::pub_push_calling_location(
+        @mutable bufs.pub_a,
+        |pe|::CallingLocationRow {
+            declaration: 10u32,
+            location: |pe|::CallingRelationshipLocation { path: path_ts, line: 1u32, column: 2u32 }
+        }
+    ));
+    require_true(|pe|::pub_push_calling_location(
+        @mutable bufs.pub_a,
+        |pe|::CallingLocationRow {
+            declaration: 15u32,
+            location: |pe|::CallingRelationshipLocation { path: path_ts, line: 3u32, column: 4u32 }
+        }
+    ));
+    require_true(|pe|::pub_push_calling_location(
+        @mutable bufs.pub_a,
+        |pe|::CallingLocationRow {
+            declaration: 20u32,
+            location: |pe|::CallingRelationshipLocation { path: path_ts, line: 5u32, column: 6u32 }
+        }
+    ));
+    |pe|::pub_canonicalize(@mutable bufs.pub_a);
+    let c10: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@bufs.pub_a, 10u32);
+    let c11: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@bufs.pub_a, 11u32);
+    let c20: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@bufs.pub_a, 20u32);
+    let c15: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@bufs.pub_a, 15u32);
+    require_true(c10.found && c11.found && c11.custody.kind == |pe|::CUSTODY_UNOWNED_USER && c20.found && !c15.found);
+    let l10: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@bufs.pub_a, 10u32);
+    let l15: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@bufs.pub_a, 15u32);
+    let l20: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@bufs.pub_a, 20u32);
+    let l12: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@bufs.pub_a, 12u32);
+    require_true(l10.found && l10.location.line == 1u32 && l15.found && l15.location.line == 3u32 && l20.found && l20.location.line == 5u32 && !l12.found);
 }

@@ -330,18 +330,16 @@ impl PublishedEntryMetadata {
         declaration: terminal_psi::TerminalIdentityIndex,
     ) -> Option<&CallingRelationshipLocation> {
         let first = self.calling_locations.first()?;
-        if declaration < first.0 {
+        if declaration <= first.0 {
+            return (declaration == first.0).then_some(&first.1);
+        }
+        let last_index = self.calling_locations.len() - 1;
+        let last = &self.calling_locations[last_index];
+        if declaration >= last.0 {
+            return (declaration == last.0).then_some(&last.1);
+        }
+        if last_index <= 1 {
             return None;
-        }
-        if declaration == first.0 {
-            return Some(&first.1);
-        }
-        let last = self.calling_locations.last()?;
-        if declaration > last.0 {
-            return None;
-        }
-        if declaration == last.0 {
-            return Some(&last.1);
         }
         if let Ok(offset) = usize::try_from(declaration.0 - first.0.0)
             && let Some(candidate) = self.calling_locations.get(offset)
@@ -349,11 +347,10 @@ impl PublishedEntryMetadata {
         {
             return Some(&candidate.1);
         }
-        let index = self
-            .calling_locations
+        let offset = self.calling_locations[1..last_index]
             .binary_search_by_key(&declaration, |row| row.0)
             .ok()?;
-        Some(&self.calling_locations[index].1)
+        Some(&self.calling_locations[1 + offset].1)
     }
 
     pub fn require_calling_custody(&self) -> Result<(), String> {
@@ -393,18 +390,24 @@ impl PublishedEntryMetadata {
     ) -> Result<DeclarationCustody, String> {
         let missing = || "selected declaration has no authenticated source custody".to_owned();
         let first = rows.first().ok_or_else(missing)?;
-        if declaration < first.0 {
+        if declaration <= first.0 {
+            return if declaration == first.0 {
+                first.1.clone()
+            } else {
+                Err(missing())
+            };
+        }
+        let last_index = rows.len() - 1;
+        let last = &rows[last_index];
+        if declaration >= last.0 {
+            return if declaration == last.0 {
+                last.1.clone()
+            } else {
+                Err(missing())
+            };
+        }
+        if last_index <= 1 {
             return Err(missing());
-        }
-        if declaration == first.0 {
-            return first.1.clone();
-        }
-        let last = rows.last().ok_or_else(missing)?;
-        if declaration > last.0 {
-            return Err(missing());
-        }
-        if declaration == last.0 {
-            return last.1.clone();
         }
         if let Ok(offset) = usize::try_from(declaration.0 - first.0.0)
             && let Some(candidate) = rows.get(offset)
@@ -412,10 +415,10 @@ impl PublishedEntryMetadata {
         {
             return candidate.1.clone();
         }
-        let index = rows
+        let offset = rows[1..last_index]
             .binary_search_by_key(&declaration, |row| row.0)
             .map_err(|_| missing())?;
-        rows[index].1.clone()
+        rows[1 + offset].1.clone()
     }
 }
 

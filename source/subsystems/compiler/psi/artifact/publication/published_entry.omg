@@ -634,7 +634,8 @@ machine find_owner_row(
                                 err_msg: first.err_msg
                             },
                         _ -> {
-                            let last: DeclarationOwnerRow = rows[count - 1u64];
+                            let last_idx: u64 = count - 1u64;
+                            let last: DeclarationOwnerRow = rows[last_idx];
                             match declaration > last.declaration {
                                 true -> missing,
                                 _ ->
@@ -645,21 +646,57 @@ machine find_owner_row(
                                                 custody: last.custody,
                                                 err_msg: last.err_msg
                                             },
-                                        _ -> {
-                                            let slot_index: u64 = lb(rows, declaration, 0u64, count);
-                                            match slot_index < count && slot_index < PUB_MAX_OWNERS && rows[slot_index].declaration == declaration {
-                                                true -> {
-                                                    let row: DeclarationOwnerRow = rows[slot_index];
-                                                    CustodyLookup {
-                                                        found: true,
-                                                        is_ok: row.is_ok,
-                                                        custody: row.custody,
-                                                        err_msg: row.err_msg
+                                        _ ->
+                                            match last_idx <= 1u64 {
+                                                true -> missing,
+                                                _ -> {
+                                                    let offset: u64 = (declaration - first.declaration) as u64;
+                                                    match offset < count && offset < PUB_MAX_OWNERS {
+                                                        true -> {
+                                                            let candidate: DeclarationOwnerRow = rows[offset];
+                                                            match candidate.declaration == declaration {
+                                                                true ->
+                                                                    CustodyLookup {
+                                                                        found: true,
+                                                                        is_ok: candidate.is_ok,
+                                                                        custody: candidate.custody,
+                                                                        err_msg: candidate.err_msg
+                                                                    },
+                                                                _ -> {
+                                                                    let slot_index: u64 = lb(rows, declaration, 1u64, last_idx - 1u64);
+                                                                    match slot_index < count && slot_index < PUB_MAX_OWNERS && rows[slot_index].declaration == declaration {
+                                                                        true -> {
+                                                                            let row: DeclarationOwnerRow = rows[slot_index];
+                                                                            CustodyLookup {
+                                                                                found: true,
+                                                                                is_ok: row.is_ok,
+                                                                                custody: row.custody,
+                                                                                err_msg: row.err_msg
+                                                                            }
+                                                                        },
+                                                                        _ -> missing
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            let slot_index: u64 = lb(rows, declaration, 1u64, last_idx - 1u64);
+                                                            match slot_index < count && slot_index < PUB_MAX_OWNERS && rows[slot_index].declaration == declaration {
+                                                                true -> {
+                                                                    let row: DeclarationOwnerRow = rows[slot_index];
+                                                                    CustodyLookup {
+                                                                        found: true,
+                                                                        is_ok: row.is_ok,
+                                                                        custody: row.custody,
+                                                                        err_msg: row.err_msg
+                                                                    }
+                                                                },
+                                                                _ -> missing
+                                                            }
+                                                        }
                                                     }
-                                                },
-                                                _ -> missing
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }
@@ -753,22 +790,49 @@ public machine pub_calling_relationship_location(
                     match declaration == first.declaration {
                         true -> LocationLookup { found: true, location: first.location },
                         _ -> {
-                            let last: CallingLocationRow = m.calling_locations[lc - 1u64];
+                            let last_idx: u64 = lc - 1u64;
+                            let last: CallingLocationRow = m.calling_locations[last_idx];
                             match declaration > last.declaration {
                                 true -> missing,
                                 _ ->
                                     match declaration == last.declaration {
                                         true -> LocationLookup { found: true, location: last.location },
-                                        _ -> {
-                                            let slot_index: u64 = lb(m, declaration, 0u64, lc);
-                                            match slot_index < lc && slot_index < PUB_MAX_LOCATIONS && m.calling_locations[slot_index].declaration == declaration {
-                                                true -> LocationLookup {
-                                                        found: true,
-                                                        location: m.calling_locations[slot_index].location
-                                                    },
-                                                _ -> missing
+                                        _ ->
+                                            match last_idx <= 1u64 {
+                                                true -> missing,
+                                                _ -> {
+                                                    let offset: u64 = (declaration - first.declaration) as u64;
+                                                    match offset < lc && offset < PUB_MAX_LOCATIONS {
+                                                        true -> {
+                                                            let candidate: CallingLocationRow = m.calling_locations[offset];
+                                                            match candidate.declaration == declaration {
+                                                                true -> LocationLookup { found: true, location: candidate.location },
+                                                                _ -> {
+                                                                    let slot_index: u64 = lb(m, declaration, 1u64, last_idx - 1u64);
+                                                                    match slot_index < lc && slot_index < PUB_MAX_LOCATIONS && m.calling_locations[slot_index].declaration == declaration {
+                                                                        true ->
+                                                                            LocationLookup {
+                                                                                found: true,
+                                                                                location: m.calling_locations[slot_index].location
+                                                                            },
+                                                                        _ -> missing
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            let slot_index: u64 = lb(m, declaration, 1u64, last_idx - 1u64);
+                                                            match slot_index < lc && slot_index < PUB_MAX_LOCATIONS && m.calling_locations[slot_index].declaration == declaration {
+                                                                true -> LocationLookup {
+                                                                        found: true,
+                                                                        location: m.calling_locations[slot_index].location
+                                                                    },
+                                                                _ -> missing
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }
