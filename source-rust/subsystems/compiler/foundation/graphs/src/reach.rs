@@ -2,8 +2,8 @@
 //! Selection and authority stay with the caller; an unresolved row or cycle
 //! never supplies an empty service set.
 
-pub struct ReachRow<T> {
-    pub fixed: Vec<T>,
+pub struct ReachRow<Item> {
+    pub fixed: Vec<Item>,
     pub dependencies: Vec<Option<usize>>,
 }
 
@@ -13,30 +13,48 @@ pub enum ReachResolutionError {
     Unresolved(Vec<(usize, usize)>),
 }
 
+fn canonicalize<Item: Ord>(items: &mut Vec<Item>) {
+    if items.len() > 1 {
+        items.sort_unstable();
+        items.dedup();
+    }
+}
+
 /// Keep each result in its input position. A row is canonicalized once, after
 /// its children complete, and its contribution is copied only to its parents.
-pub fn resolve<T: Ord + Clone>(
-    mut rows: Vec<ReachRow<T>>,
-) -> Result<Vec<Vec<T>>, ReachResolutionError> {
+pub fn resolve<Item: Ord + Clone>(
+    mut rows: Vec<ReachRow<Item>>,
+) -> Result<Vec<Vec<Item>>, ReachResolutionError> {
+    if rows.iter().all(|row| row.dependencies.is_empty()) {
+        return Ok(rows
+            .into_iter()
+            .map(|mut row| {
+                canonicalize(&mut row.fixed);
+                row.fixed
+            })
+            .collect());
+    }
+
     let count = rows.len();
-    let mut parent_counts = vec![0usize; count];
+    let mut parent_offsets = vec![0usize; count + 1];
+    // Slot zero stays zero. Each following slot holds a degree, then a
+    // write cursor that advances from the row's start to its exclusive end.
+    let parent_cursors = &mut parent_offsets[1..];
     let mut remaining = Vec::with_capacity(count);
     let mut ready = Vec::with_capacity(count);
-    let mut total_edges = 0usize;
 
     for (position, row) in rows.iter_mut().enumerate() {
         row.dependencies.sort_unstable();
         row.dependencies
             .dedup_by(|left, right| left.is_some() && left == right);
         for dependency in row.dependencies.iter().flatten().copied() {
-            let Some(degree) = parent_counts.get_mut(dependency) else {
+            let Some(degree) = parent_cursors.get_mut(dependency) else {
                 return Err(ReachResolutionError::InvalidDependency {
                     row: position,
                     dependency,
                 });
             };
             *degree += 1;
-            total_edges += 1;
         }
         remaining.push(row.dependencies.len());
         if row.dependencies.is_empty() {
@@ -44,22 +62,18 @@ pub fn resolve<T: Ord + Clone>(
         }
     }
 
-    // Build a flat CSR parent adjacency table (2 allocations total instead of `count` Vecs).
-    let mut parent_offsets = Vec::with_capacity(count + 1);
-    let mut offset = 0usize;
-    parent_offsets.push(0);
-    for degree in &mut parent_counts {
-        let start = offset;
-        offset += *degree;
-        *degree = start;
-        parent_offsets.push(offset);
+    let mut total_edges = 0usize;
+    for cursor in parent_cursors.iter_mut() {
+        let degree = *cursor;
+        *cursor = total_edges;
+        total_edges += degree;
     }
     let mut parent_edges = vec![0usize; total_edges];
     for (position, row) in rows.iter().enumerate() {
         for dependency in row.dependencies.iter().flatten().copied() {
-            let slot = parent_counts[dependency];
-            parent_edges[slot] = position;
-            parent_counts[dependency] = slot + 1;
+            let cursor = &mut parent_cursors[dependency];
+            parent_edges[*cursor] = position;
+            *cursor += 1;
         }
     }
 
@@ -67,8 +81,7 @@ pub fn resolve<T: Ord + Clone>(
     while head < ready.len() {
         let position = ready[head];
         head += 1;
-        // Gather from already-canonicalized children once `position` is ready rather than
-        // repeatedly extending every parent `Vec` during child notification.
+        // A pass-through row inherits its child's canonical order.
         if rows[position].fixed.is_empty() && rows[position].dependencies.len() == 1 {
             if let Some(dependency) = rows[position].dependencies[0] {
                 let inherited = rows[dependency].fixed.clone();
@@ -88,10 +101,7 @@ pub fn resolve<T: Ord + Clone>(
                     resolved.extend_from_slice(&rows[dependency].fixed);
                 }
             }
-            if resolved.len() > 1 {
-                resolved.sort_unstable();
-                resolved.dedup();
-            }
+            canonicalize(&mut resolved);
             rows[position].fixed = resolved;
         }
         let edge_start = parent_offsets[position];
@@ -129,6 +139,13 @@ mod tests {
     }
 
     #[test]
+    fn independent_rows_keep_input_order_and_canonicalize_each_set() {
+        assert_eq!(resolve::<u32>(vec![]), Ok(vec![]));
+        let result = resolve(vec![row(&[9, 3, 9], &[]), row(&[], &[]), row(&[0], &[])]);
+        assert_eq!(result, Ok(vec![vec![3, 9], vec![], vec![0]]));
+    }
+
+    #[test]
     fn staggered_children_keep_the_earlier_contribution() {
         let result = resolve(vec![
             row(&[], &[Some(1), Some(2)]),
@@ -161,6 +178,17 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(result, [vec![1, 3, 9], vec![1, 3, 9], vec![1, 3, 9]]);
+    }
+
+    #[test]
+    fn resolved_edges_leave_each_missing_dependency_outstanding() {
+        let result = resolve(vec![
+            row(&[11], &[]),
+            row(&[], &[Some(3), None, Some(0), None, Some(0)]),
+            row(&[], &[Some(0)]),
+            row(&[22], &[]),
+        ]);
+        assert_eq!(result, Err(ReachResolutionError::Unresolved(vec![(1, 2)])));
     }
 
     #[test]
