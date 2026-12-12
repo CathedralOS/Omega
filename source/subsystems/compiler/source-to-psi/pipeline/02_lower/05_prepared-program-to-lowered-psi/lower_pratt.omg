@@ -2275,8 +2275,7 @@ public machine lower_qualified_atom(
                 true -> {
                     prog.mods.active_fid = dfid;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
             let fty: u16 = match m.type_len > 0 {
@@ -2367,8 +2366,7 @@ public machine lower_qualified_atom(
                 true -> {
                     ir.val_elem_types[fi_br] = |psi|::TY_FIELD_INFO;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let ctx_v: u64 = match fi_br > 0 {
                 true -> |lcor|::emit_val_inst_local(|psi|::OP_READ, |psi|::TY_BORROW_MUT, ctx_p, 0, 0, pos, ir),
@@ -2396,8 +2394,7 @@ public machine lower_qualified_atom(
                 true -> {
                     ir.val_elem_types[fv_br] = fty;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             mutable arg_vals: [u64; 32];
             arg_vals[0] = ctx_v;
@@ -2574,8 +2571,7 @@ public machine lower_qualified_atom(
                 true -> {
                     ir.val_elem_types[vid] = rt.type_id;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition vid > 0 && a.next_tok < 4095 {
                 true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: a.next_tok + 1 },
@@ -5446,7 +5442,10 @@ machine resolve_atom(
     {
         transition k1 {
             |lex|::TOK_EQ2 ->
-                match i < 4092 && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_ARROW {
+                match i < 4092 && (|lcor|::tok_kind(ts, i + 3) == |lex|::TOK_ARROW || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_PIPE2 || |lcor|::tok_kind(
+                        ts,
+                        i + 3
+                    ) == |lex|::TOK_AMP2 || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LT || |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE) {
                     true -> lower_type_guard_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
                     _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
                 },
@@ -5539,7 +5538,9 @@ machine resolve_atom(
             _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
         }
     }
-    // Resolve a closed scalar type binder before emitting a static guard.
+    // Equality on a closed type parameter is static. Resolve the complete
+    // RHS through the same instantiation table as the parameter, preserving
+    // nominal declarations, element types and constant arguments.
     machine lower_type_guard_atom(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -5560,26 +5561,134 @@ machine resolve_atom(
         let slot: u64 = |mono|::find_non_lt_gparam(src, prog, sub.template_decl, |arena|::GPARAM_TYPE, pos, len);
         transition slot > 0 && slot <= 16 && slot <= (sub.arg_count as u64) && |lcor|::lookup_place(src, ir, pos, len) == 0 {
             true -> {
-                let rhs_pos: u64 = |lcor|::tok_abs_start(ts, i + 2, base);
-                let rhs_len: u64 = |lcor|::tok_len(ts, i + 2);
-                let rhs: u16 = |mcor|::resolve_fast_builtin(src, rhs_pos, rhs_len);
+                let first: u64 = i + 2;
+                let qualified: bool = |lcor|::tok_kind(ts, first) == |lex|::TOK_PIPE && first < 4089 && |lcor|::tok_kind(ts, first + 1) == |lex|::TOK_IDENT
+                    && |lcor|::tok_kind(ts, first + 2) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, first + 3) == |lex|::TOK_COLON2;
+                let name: u64 = match qualified {
+                    true -> first + 4,
+                    _ -> first
+                };
+                let next: u64 = match name < 4093 && |lcor|::tok_kind(ts, name + 1) == |lex|::TOK_LT {
+                    true -> |llfp|::scan_angle_close(ts, name + 1, base).next_tok,
+                    _ -> name + 1
+                };
+                let boundary: u16 = |lcor|::tok_kind(ts, next);
+                let start: u64 = |lcor|::tok_abs_start(ts, first, base);
+                let name_len: u64 = |lcor|::tok_len(ts, first);
+                let shadowed: bool = !qualified && (|lcor|::lookup_place(src, ir, start, name_len) != 0 || |lcor|::lookup_const_decl(src, prog, start, name_len) != 0);
                 let lhs: u16 = sub.arg_types[slot - 1];
-                let lhs_scalar: bool = lhs == |psi|::TY_BOOL || |psi|::int_bit_width(lhs) > 0;
-                let rhs_scalar: bool = rhs == |psi|::TY_BOOL || |psi|::int_bit_width(rhs) > 0;
-                let rhs_is_type: bool = |lcor|::lookup_place(src, ir, rhs_pos, rhs_len) == 0 && |lcor|::lookup_const_decl(src, prog, rhs_pos, rhs_len) == 0;
-                transition sub.arg_kinds[slot - 1] == |arena|::GPARAM_TYPE && lhs_scalar && rhs_scalar && rhs_is_type {
+                transition sub.arg_kinds[slot - 1] == |arena|::GPARAM_TYPE && closed_identity(prog, mono, lhs) && !shadowed && |lcor|::tok_kind(ts, name) == |lex|::TOK_IDENT
+                        && next > name && next < |lex|::TOK_LAST && (boundary == |lex|::TOK_ARROW || boundary == |lex|::TOK_PIPE2 || boundary == |lex|::TOK_AMP2) {
                     true -> {
-                        let equal: u64 = match lhs == rhs {
-                            true -> 1,
+                        let last: u64 = |lcor|::tok_abs_start(ts, next - 1, base);
+                        let size: u64 = |lcor|::tok_len(ts, next - 1);
+                        let span: u64 = match start <= last && last < src.length && size <= src.length - last {
+                            true -> last + size - start,
                             _ -> 0
                         };
-                        let v: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_BOOL, 0, 0, equal, pos, ir);
-                        |lcor|::ExprResult { val_id: v, type_id: |psi|::TY_BOOL, next_tok: i + 3 }
+                        let depth: u64 = mono.cur_depth;
+                        let rhs: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, start, span, @sub, depth);
+                        transition rhs.ok && closed_identity(prog, mono, rhs.type_id) {
+                            true -> {
+                                let equal: u64 = match lhs == rhs.type_id {
+                                    true -> 1,
+                                    _ -> 0
+                                };
+                                let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_BOOL, 0, 0, equal, pos, ir);
+                                |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_BOOL, next_tok: next }
+                            },
+                            _ -> |lcor|::err_expr_d(ir, 164, pos)
+                        }
                     },
                     _ -> |lcor|::err_expr_d(ir, 164, pos)
                 }
             },
             _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
+        }
+
+        // Array and borrow carriers lose shape, including when they are
+        // arguments of an application. Require a closed key at each level.
+        machine closed_identity(
+            prog: @|pops|::ProgramArena,
+            mono: @|mcor|::MonoTable,
+            ty: u16
+        ) -> bool
+            terminates?
+        {
+            mutable types: [u16; 16];
+            mutable slots: [u8; 16];
+            mutable checked: [u64; 64];
+            types[0] = ty;
+            walk(prog, mono, @mutable types, @mutable slots, @mutable checked, 0)
+        }
+        // Visit the substitution DAG with a frame per nesting level.
+        // A bit marks a complete proof for a declaration in this arena.
+        machine walk(
+            prog: @|pops|::ProgramArena,
+            mono: @|mcor|::MonoTable,
+            types: @mutable [u16; 16],
+            slots: @mutable [u8; 16],
+            checked: @mutable [u64; 64],
+            depth: u64
+        ) -> bool
+            requires depth < 16
+            terminates?
+        {
+            let ty: u16 = types[depth];
+            let declaration: u64 = |psi|::data_decl_id(ty);
+            let word: u64 = declaration >> 6;
+            let bit: u64 = 1u64 << (declaration & 63);
+            transition {
+                ty == |psi|::TY_BOOL || |psi|::int_bit_width(ty) > 0 || (word < 64 && (checked[word] & bit) != 0) ->
+                    finish(prog, mono, types, slots, checked, depth),
+                declaration > 0 && declaration <= prog.decl_count && declaration < |arena|::MAX_DECLS && word < 64 -> {
+                    let definition: |ptab|::Decl = prog.decls[declaration];
+                    transition {
+                        definition.kind != |arena|::DECL_DATA || (definition.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 -> false,
+                        definition.mono_origin_decl == 0 && definition.name_len > 0 -> finish(prog, mono, types, slots, checked, depth),
+                        definition.mono_origin_decl > 0 -> {
+                            let arguments: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, declaration);
+                            let slot: u64 = slots[depth] as u64;
+                            transition {
+                                arguments.template_decl != definition.mono_origin_decl || arguments.arg_count == 0 || arguments.arg_count > 16 -> false,
+                                slot == (arguments.arg_count as u64) -> {
+                                    checked[word] = checked[word] | bit;
+                                    finish(prog, mono, types, slots, checked, depth)
+                                },
+                                slot < 16 && arguments.arg_kinds[slot] == |arena|::GPARAM_CONST -> {
+                                    slots[depth] = (slot + 1) as u8;
+                                    walk(prog, mono, types, slots, checked, depth)
+                                },
+                                slot < 16 && arguments.arg_kinds[slot] == |arena|::GPARAM_TYPE && depth < 15 -> {
+                                    slots[depth] = (slot + 1) as u8;
+                                    slots[depth + 1] = 0;
+                                    types[depth + 1] = arguments.arg_types[slot];
+                                    walk(prog, mono, types, slots, checked, depth + 1)
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+        machine finish(
+            prog: @|pops|::ProgramArena,
+            mono: @|mcor|::MonoTable,
+            types: @mutable [u16; 16],
+            slots: @mutable [u8; 16],
+            checked: @mutable [u64; 64],
+            depth: u64
+        ) -> bool
+            terminates?
+        {
+            transition {
+                depth == 0 -> true,
+                depth > 0 && depth < 16 -> walk(prog, mono, types, slots, checked, depth - 1),
+                _ -> false
+            }
         }
     }
 
