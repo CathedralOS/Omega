@@ -1,0 +1,240 @@
+use entry_effects.omg as ee;
+
+public trait EntryEffectsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_attach_and_validate_x86_64_private_bridge_and_physical_shim()
+    satisfies EntryEffectsTests::run
+    crashes? Trap
+{
+    // Entry bridge at offset 0 (size 16), call rel32 field at offset 4 (next_pc = 8).
+    // Target body at offset 16 => rel32 = +8 (0x08, 0x00, 0x00, 0x00).
+    let final_text: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        8u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let privates: [|ee|::PrivateEntryRow; 1] = [|ee|::PrivateEntryRow { symbol_found: true, symbol_handle_matches: true, symbol_offset: 0u64, symbol_size: 16u64, function_text_offset: 0u64, function_byte_count: 16u64, entry_effects_digest: 111u64, has_entry_bridge: true, bridge_footprint_digest: 222u64, bridge_bytes_valid: true, bridge_call_field_offset: 4u64, body_symbol_valid: true, body_symbol_is_text_func: true, body_symbol_offset: 16u64, body_symbol_size: 8u64, private_text_offset: 16u64, body_text_offset: 0u64, body_byte_count: 8u64 }];
+    mutable regions: [|ee|::ExecutableRegionRow; 2] = [
+        |ee|::ExecutableRegionRow {
+            origin: |ee|::REGION_ORIGIN_COMPILER_FUNCTION,
+            section_offset: 0u64,
+            byte_count: 16u64,
+            has_entry_effects: false,
+            entry_effects_digest: 0u64,
+            has_footprint: false,
+            footprint_digest: 0u64
+        },
+        |ee|::ExecutableRegionRow {
+            origin: |ee|::REGION_ORIGIN_COMPILER_FUNCTION,
+            section_offset: 24u64,
+            byte_count: 8u64,
+            has_entry_effects: false,
+            entry_effects_digest: 0u64,
+            has_footprint: false,
+            footprint_digest: 0u64
+        }
+    ];
+    let shim: |ee|::PhysicalShimRow = |ee|::PhysicalShimRow {
+        present: true,
+        surface: |ee|::ENTRY_SURFACE_PHYSICAL,
+        symbol_offset: 24u64,
+        has_generated_evidence: true,
+        generated_footprint_digest: 333u64,
+        generated_effects_digest: 444u64,
+        stack_switch_bytes_valid: true
+    };
+    assert_true(|ee|::attach_entry_effects(@privates[..], @mutable regions[..], shim) == |ee|::STATUS_OK);
+    assert_true(|ee|::validate_entry_effects(|ee|::ARCH_X86_64, @final_text[..], @privates[..], @regions[..], shim) == |ee|::STATUS_OK);
+    // Negative twin: corrupt call displacement byte at offset 4.
+    let bad_text: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        12u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|ee|::validate_entry_effects(|ee|::ARCH_X86_64, @bad_text[..], @privates[..], @regions[..], shim) == |ee|::STATUS_CALL_TARGET_MISMATCH);
+}
+
+public machine test_aarch64_bl_relocation_and_wasm_refusal()
+    satisfies EntryEffectsTests::run
+    crashes? Trap
+{
+    // AArch64 `bl +4 words` (+16 bytes): opcode 0x94000004 (LE: 04 00 00 94) at offset 4 => target 20.
+    // Backward `bl -1 word` (-4 bytes): opcode 0x97ffffff (LE: ff ff ff 97) at offset 8 => target 4.
+    let text: [u8; 24] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        4u8,
+        0u8,
+        0u8,
+        148u8,
+        255u8,
+        255u8,
+        255u8,
+        151u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|ee|::validate_body_call_target(|ee|::ARCH_AARCH64, @text[..], 0u64, 4u64, 20u64) == |ee|::STATUS_OK);
+    assert_true(|ee|::validate_body_call_target(|ee|::ARCH_AARCH64, @text[..], 0u64, 8u64, 4u64) == |ee|::STATUS_OK);
+    assert_true(|ee|::validate_body_call_target(|ee|::ARCH_AARCH64, @text[..], 0u64, 8u64, 8u64) == |ee|::STATUS_CALL_TARGET_MISMATCH);
+    assert_true(|ee|::validate_body_call_target(|ee|::ARCH_WASM64, @text[..], 0u64, 4u64, 20u64) == |ee|::STATUS_UNSUPPORTED_ARCH);
+}
+
+public machine test_hosted_read_byte_declaration_positive_and_negative_twins()
+    satisfies EntryEffectsTests::run
+    crashes? Trap
+{
+    let valid_bounded: |ee|::HostedReadByteDecl = |ee|::HostedReadByteDecl {
+        is_sum: true,
+        case_count: 2u32,
+        empty_field_count: 0u32,
+        byte_field_count: 1u32,
+        decl_identity_present: true,
+        empty_identity_present: true,
+        byte_identity_present: true,
+        field_identity_present: true,
+        empty_case_id: 1u32,
+        byte_case_id: 2u32,
+        empty_identity_id: 2u32,
+        byte_identity_id: 3u32,
+        field_erased: false,
+        field_type_kind: |ee|::FIELD_TYPE_BOUNDED_INT,
+        int_is_address: false,
+        int_is_signed: true,
+        int_bits: 32u32,
+        bounds_min: 0i64,
+        bounds_max: 255i64
+    };
+    let narrow_bounds: |ee|::HostedReadByteDecl = |ee|::HostedReadByteDecl {
+        is_sum: true,
+        case_count: 2u32,
+        empty_field_count: 0u32,
+        byte_field_count: 1u32,
+        decl_identity_present: true,
+        empty_identity_present: true,
+        byte_identity_present: true,
+        field_identity_present: true,
+        empty_case_id: 1u32,
+        byte_case_id: 2u32,
+        empty_identity_id: 2u32,
+        byte_identity_id: 3u32,
+        field_erased: false,
+        field_type_kind: |ee|::FIELD_TYPE_BOUNDED_INT,
+        int_is_address: false,
+        int_is_signed: true,
+        int_bits: 32u32,
+        bounds_min: 0i64,
+        bounds_max: 127i64
+    };
+    let unsigned_scalar: |ee|::HostedReadByteDecl = |ee|::HostedReadByteDecl {
+        is_sum: true,
+        case_count: 2u32,
+        empty_field_count: 0u32,
+        byte_field_count: 1u32,
+        decl_identity_present: true,
+        empty_identity_present: true,
+        byte_identity_present: true,
+        field_identity_present: true,
+        empty_case_id: 1u32,
+        byte_case_id: 2u32,
+        empty_identity_id: 2u32,
+        byte_identity_id: 3u32,
+        field_erased: false,
+        field_type_kind: |ee|::FIELD_TYPE_SCALAR_INT,
+        int_is_address: false,
+        int_is_signed: false,
+        int_bits: 32u32,
+        bounds_min: 0i64,
+        bounds_max: 255i64
+    };
+    assert_true(|ee|::hosted_read_byte_declaration_is_valid(valid_bounded));
+    assert_true(!|ee|::hosted_read_byte_declaration_is_valid(narrow_bounds));
+    assert_true(!|ee|::hosted_read_byte_declaration_is_valid(unsigned_scalar));
+}

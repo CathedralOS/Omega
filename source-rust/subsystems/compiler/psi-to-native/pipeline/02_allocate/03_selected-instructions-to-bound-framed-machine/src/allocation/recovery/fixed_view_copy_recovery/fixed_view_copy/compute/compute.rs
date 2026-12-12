@@ -28,7 +28,7 @@ use site::build_site_copies;
 use source_exit::build_source_exit_copies;
 
 pub(super) fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
-    if values.last().is_some_and(|last| *last < value) {
+    if values.last().is_none_or(|last| *last < value) {
         values.push(value);
         return true;
     }

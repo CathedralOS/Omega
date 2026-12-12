@@ -357,12 +357,14 @@ impl IpraContext {
         callee_saved.extend_slice(&preservation.convention.callee_saved);
         let model = environment.physical().model();
         let reserved = environment.reservations().reserved_units();
+        let mut reserved_units = UnitBitSet::default();
+        reserved_units.extend_slice(reserved);
 
         let mut allocatable_units = UnitBitSet::default();
         for view in &model.views {
             if view.allocatable {
                 for &unit in view.units.iter().chain(&view.write_units) {
-                    if reserved.binary_search(&unit).is_err() {
+                    if !reserved_units.contains(unit) {
                         allocatable_units.insert(unit);
                     }
                 }
@@ -407,7 +409,7 @@ impl IpraContext {
                         .units
                         .iter()
                         .chain(&view.write_units)
-                        .all(|unit| reserved.binary_search(unit).is_err())
+                        .all(|&unit| !reserved_units.contains(unit))
                     && available.binary_search(&view_id).is_ok()
                 {
                     base_views.push(view_id);
@@ -564,10 +566,18 @@ fn is_abi_argument_view_name(target: target::NativeTarget, name: &str) -> bool {
     }
 }
 
+fn hash_machine_id(machine: MachineId) -> usize {
+    let mut mixed = machine.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
 /// Exact finalized clobbered physical register units per acyclic internal callee.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct IpraClobberTable {
     clobbers: Vec<(MachineId, Vec<RegisterUnitId>)>,
+    buckets: Vec<usize>,
 }
 
 impl IpraClobberTable {
@@ -577,28 +587,79 @@ impl IpraClobberTable {
 
     pub(crate) fn clear(&mut self) {
         self.clobbers.clear();
+        self.buckets.clear();
     }
 
     pub(crate) fn get(&self, machine: MachineId) -> Option<&[RegisterUnitId]> {
-        self.clobbers
-            .binary_search_by_key(&machine, |&(m, _)| m)
-            .ok()
-            .map(|pos| self.clobbers[pos].1.as_slice())
+        if self.buckets.is_empty() {
+            return self
+                .clobbers
+                .iter()
+                .find(|&&(entry_machine, _)| entry_machine == machine)
+                .map(|(_, units)| units.as_slice());
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = hash_machine_id(machine) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                return None;
+            }
+            let (entry_machine, units) = &self.clobbers[entry - 1];
+            if *entry_machine == machine {
+                return Some(units.as_slice());
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 
     fn insert(&mut self, machine: MachineId, units: Vec<RegisterUnitId>) {
-        if self
-            .clobbers
-            .last()
-            .is_none_or(|&(last_machine, _)| last_machine < machine)
-        {
+        if self.buckets.is_empty() {
+            if let Some((_, stored_units)) = self
+                .clobbers
+                .iter_mut()
+                .find(|(entry_machine, _)| *entry_machine == machine)
+            {
+                *stored_units = units;
+                return;
+            }
             self.clobbers.push((machine, units));
+            if self.clobbers.len() > 8 {
+                self.rehash(32);
+            }
             return;
         }
-        match self.clobbers.binary_search_by_key(&machine, |&(m, _)| m) {
-            Ok(pos) => self.clobbers[pos].1 = units,
-            Err(pos) => self.clobbers.insert(pos, (machine, units)),
+        if (self.clobbers.len() + 1) * 2 > self.buckets.len() {
+            self.rehash(self.buckets.len() * 2);
         }
+        let mask = self.buckets.len() - 1;
+        let mut slot = hash_machine_id(machine) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                self.clobbers.push((machine, units));
+                self.buckets[slot] = self.clobbers.len();
+                return;
+            }
+            if self.clobbers[entry - 1].0 == machine {
+                self.clobbers[entry - 1].1 = units;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn rehash(&mut self, bucket_count: usize) {
+        let mask = bucket_count - 1;
+        let mut buckets = vec![0usize; bucket_count];
+        for (entry_index, &(machine, _)) in self.clobbers.iter().enumerate() {
+            let mut slot = hash_machine_id(machine) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = entry_index + 1;
+        }
+        self.buckets = buckets;
     }
 
     /// Computes and records the exact physical register units clobbered by an
@@ -836,8 +897,10 @@ pub(crate) fn refine_caller_legality<'a>(
 
     // 4. Deduplicate refined candidate slices per `(class_id, site_idx, is_write)`.
     let model = physical.model();
-    let mut site_candidates =
-        std::collections::BTreeMap::<(u16, usize, bool), Arc<[RegisterViewId]>>::new();
+    let class_count = ctx.available_by_class.len();
+    let site_count = narrowed_sites.len();
+    let mut site_candidates: Vec<Option<Arc<[RegisterViewId]>>> =
+        vec![None; class_count * site_count * 2];
 
     let mut refined_vregs = Vec::with_capacity(legality.virtual_registers.len());
     for (v_legality, v_range) in legality
@@ -874,17 +937,18 @@ pub(crate) fn refine_caller_legality<'a>(
                     new_spans.push(span.clone());
                     continue;
                 }
+                let class_idx = usize::from(v_legality.class.0);
+                if class_idx >= class_count {
+                    new_spans.push(span.clone());
+                    continue;
+                }
                 let is_write = v_range
                     .occurrences
                     .iter()
                     .any(|occ| occ.point == span.start && occ.access != RegisterOperandAccess::Use);
-                let key = (v_legality.class.0, site_idx, is_write);
-                let refined_cands = site_candidates.entry(key).or_insert_with(|| {
-                    let base = ctx
-                        .available_by_class
-                        .get(usize::from(v_legality.class.0))
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]);
+                let cache_slot = (class_idx * site_count + site_idx) * 2 + usize::from(is_write);
+                let refined_cands = site_candidates[cache_slot].get_or_insert_with(|| {
+                    let base = ctx.available_by_class[class_idx].as_slice();
                     let filtered: Vec<RegisterViewId> = base
                         .iter()
                         .copied()
