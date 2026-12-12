@@ -258,29 +258,24 @@ machine binary_search_key_step(
     count: u64,
     target: SymbolKey,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo == hi {
+    match lo == hi {
         true -> count,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < keys.length {
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < keys.length {
                 true -> {
                     let mid_key: SymbolKey = keys[mid];
                     match key_eq(mid_key, target) {
                         true -> mid,
                         false ->
                             match key_lt(mid_key, target) {
-                                true ->
-                                    match mid < hi {
-                                        true -> binary_search_key_step(keys, count, target, mid + 1u64, hi, fuel - 1u64),
-                                        false -> count
-                                    },
-                                false -> binary_search_key_step(keys, count, target, lo, mid, fuel - 1u64)
+                                true -> binary_search_key_step(keys, count, target, mid + 1u64, hi),
+                                false -> binary_search_key_step(keys, count, target, lo, mid)
                             }
                     }
                 },
@@ -298,7 +293,7 @@ public machine lowered_contains_key(
 ) -> bool {
     match (lowered_mask & key_bit(target.arena_index)) == 0u64 {
         true -> false,
-        false -> binary_search_key_step(lowered_keys, lowered_count, target, 0u64, lowered_count, 64u64) < lowered_count
+        false -> binary_search_key_step(lowered_keys, lowered_count, target, 0u64, lowered_count) < lowered_count
     }
 }
 
@@ -428,25 +423,20 @@ machine partition_point_rows_step(
     rows: @[ReferenceRow],
     target: SymbolKey,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo == hi {
+    match lo == hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < rows.length {
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < rows.length {
                 true ->
                     match key_lt(rows[mid].referenced, target) {
-                        true ->
-                            match mid < hi {
-                                true -> partition_point_rows_step(rows, target, mid + 1u64, hi, fuel - 1u64),
-                                false -> hi
-                            },
-                        false -> partition_point_rows_step(rows, target, lo, mid, fuel - 1u64)
+                        true -> partition_point_rows_step(rows, target, mid + 1u64, hi),
+                        false -> partition_point_rows_step(rows, target, lo, mid)
                     },
                 false -> lo
             }
@@ -495,7 +485,7 @@ public machine referenced_outside(
         true -> false,
         false -> {
             let target: SymbolKey = symbol_key(symbol);
-            let start: u64 = partition_point_rows_step(rows, target, 0u64, row_count, 64u64);
+            let start: u64 = partition_point_rows_step(rows, target, 0u64, row_count);
             match start <= row_count {
                 true -> any_outside_run_step(rows, row_count, target, lowered_keys, lowered_count, lowered_mask, start),
                 false -> false
@@ -551,7 +541,7 @@ machine scan_unit_refs_step(
                     let sym: SymbolHandleSpec = refs[ref_start + offset];
                     match sym.valid && (target_mask & key_bit(sym.arena_index)) != 0u64 {
                         true -> {
-                            let pos: u64 = binary_search_key_step(target_keys, target_count, symbol_key(sym), 0u64, target_count, 64u64);
+                            let pos: u64 = binary_search_key_step(target_keys, target_count, symbol_key(sym), 0u64, target_count);
                             match pos < target_count && pos < found.length {
                                 true -> {
                                     found[pos] = true;

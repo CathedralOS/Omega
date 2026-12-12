@@ -188,27 +188,46 @@ machine unwrap_carrier_loop(
     non_exact: u64,
     expanding: @mutable [u64; 16],
     exp_len: u64,
-    fuel: u64
+    visited_mask: u64,
+    rem_unvisited: u64
 ) -> UnwrapCarrierResult
-    terminates by fuel
+    requires rem_unvisited <= 16u64
+    terminates by rem_unvisited
 {
-    match (fuel > 0u64) && (current < node_count) && (current < 16u64) {
+    match (rem_unvisited > 0u64) && (current < node_count) && (current < 16u64) {
         false -> UnwrapCarrierResult {
                 status: policy_err_invalid_handle(),
                 atom_kind: 0u64,
                 total_non_exact: non_exact
             },
         true -> {
+            let bit: u64 = 1u64 << current;
             let node: LogicalTypeNode = nodes[current];
             match node.kind {
-                1u64 -> {
-                    let next_non_exact: u64 = match (non_exact < 1000u64) && (node.extra_non_exact <= (1000u64 - non_exact)) {
-                        true -> non_exact + node.extra_non_exact,
-                        false -> 1000u64
-                    };
-                    unwrap_carrier_loop(nodes, node_count, node.next_type, next_non_exact, expanding, exp_len, fuel - 1u64)
-                },
-                2u64 -> unwrap_carrier_loop(nodes, node_count, node.next_type, non_exact, expanding, exp_len, fuel - 1u64),
+                1u64 ->
+                    match (visited_mask & bit) != 0u64 {
+                        true -> UnwrapCarrierResult {
+                                status: policy_err_invalid_handle(),
+                                atom_kind: 0u64,
+                                total_non_exact: non_exact
+                            },
+                        false -> {
+                            let next_non_exact: u64 = match (non_exact < 1000u64) && (node.extra_non_exact <= (1000u64 - non_exact)) {
+                                true -> non_exact + node.extra_non_exact,
+                                false -> 1000u64
+                            };
+                            unwrap_carrier_loop(nodes, node_count, node.next_type, next_non_exact, expanding, exp_len, visited_mask | bit, rem_unvisited - 1u64)
+                        }
+                    },
+                2u64 ->
+                    match (visited_mask & bit) != 0u64 {
+                        true -> UnwrapCarrierResult {
+                                status: policy_err_invalid_handle(),
+                                atom_kind: 0u64,
+                                total_non_exact: non_exact
+                            },
+                        false -> unwrap_carrier_loop(nodes, node_count, node.next_type, non_exact, expanding, exp_len, visited_mask | bit, rem_unvisited - 1u64)
+                    },
                 3u64 -> UnwrapCarrierResult {
                         status: policy_ok(),
                         atom_kind: tnode_builtin_fixed_int(),
@@ -232,15 +251,32 @@ machine unwrap_carrier_loop(
                                 total_non_exact: non_exact
                             },
                         false ->
-                            match exp_len < 16u64 {
-                                true -> {
-                                    expanding[exp_len] = node.symbol_id;
-                                    unwrap_carrier_loop(nodes, node_count, node.next_type, non_exact, expanding, exp_len + 1u64, fuel - 1u64)
-                                },
-                                false -> UnwrapCarrierResult {
+                            match (visited_mask & bit) != 0u64 {
+                                true -> UnwrapCarrierResult {
                                         status: policy_err_alias_cycle(),
                                         atom_kind: 0u64,
                                         total_non_exact: non_exact
+                                    },
+                                false ->
+                                    match exp_len < 16u64 {
+                                        true -> {
+                                            expanding[exp_len] = node.symbol_id;
+                                            unwrap_carrier_loop(
+                                                nodes,
+                                                node_count,
+                                                node.next_type,
+                                                non_exact,
+                                                expanding,
+                                                exp_len + 1u64,
+                                                visited_mask | bit,
+                                                rem_unvisited - 1u64
+                                            )
+                                        },
+                                        false -> UnwrapCarrierResult {
+                                                status: policy_err_alias_cycle(),
+                                                atom_kind: 0u64,
+                                                total_non_exact: non_exact
+                                            }
                                     }
                             }
                     },
@@ -266,7 +302,7 @@ public machine validate_arithmetic_policies(
         true -> policy_ok(),
         false -> {
             mutable expanding: [u64; 16];
-            let unwrapped: UnwrapCarrierResult = unwrap_carrier_loop(nodes, node_count, base_type, non_exact, @mutable expanding, 0u64, 16u64);
+            let unwrapped: UnwrapCarrierResult = unwrap_carrier_loop(nodes, node_count, base_type, non_exact, @mutable expanding, 0u64, 0u64, 16u64);
             match unwrapped.status != policy_ok() {
                 true -> unwrapped.status,
                 false ->

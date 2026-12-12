@@ -595,21 +595,29 @@ public machine find_static_reach_owner_loop(
     metas: @[SymbolMeta; 16],
     meta_count: u64,
     current: u64,
-    fuel: u64
+    visited_mask: u64,
+    rem_unvisited: u64
 ) -> ReachResult
-    terminates by fuel
+    requires rem_unvisited <= 16u64
+    terminates by rem_unvisited
 {
-    match current == invalid_handle() || fuel == 0u64 {
+    match current == invalid_handle() || rem_unvisited == 0u64 {
         true -> ReachResult { found: false, position: 0u64 },
         false -> {
             let idx: u64 = find_symbol_meta_loop(metas, meta_count, 0u64, current);
             match idx >= 16u64 {
                 true -> ReachResult { found: false, position: 0u64 },
                 false -> {
-                    let meta: SymbolMeta = metas[idx];
-                    match meta.static_param_pos_valid {
-                        true -> ReachResult { found: true, position: meta.static_param_pos },
-                        false -> find_static_reach_owner_loop(metas, meta_count, meta.parent, fuel - 1u64)
+                    let bit: u64 = 1u64 << idx;
+                    match (visited_mask & bit) != 0u64 {
+                        true -> ReachResult { found: false, position: 0u64 },
+                        false -> {
+                            let meta: SymbolMeta = metas[idx];
+                            match meta.static_param_pos_valid {
+                                true -> ReachResult { found: true, position: meta.static_param_pos },
+                                false -> find_static_reach_owner_loop(metas, meta_count, meta.parent, visited_mask | bit, rem_unvisited - 1u64)
+                            }
+                        }
                     }
                 }
             }
@@ -833,7 +841,7 @@ public machine evaluate_rigid_call(
                                                         true -> inv.receiver,
                                                         false -> inv.target
                                                     };
-                                                    let reach: ReachResult = find_static_reach_owner_loop(metas, meta_count, reach_start, 16u64);
+                                                    let reach: ReachResult = find_static_reach_owner_loop(metas, meta_count, reach_start, 0u64, 16u64);
                                                     RigidCallResult {
                                                         status: status_ok(),
                                                         error_code: 0u64,

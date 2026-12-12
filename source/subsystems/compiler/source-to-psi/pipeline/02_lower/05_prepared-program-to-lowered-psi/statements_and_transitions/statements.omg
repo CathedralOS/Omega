@@ -33,23 +33,54 @@ public data ConstCheckResult [copy] {
     out_len: u64;
 }
 
+machine zero_ref_visited(
+    visited: @mutable [u64; 16],
+    idx: u64
+)
+    requires idx <= 16u64
+    terminates by 16u64 - idx
+{
+    match idx < 16u64 {
+        false -> {
+        },
+        true -> {
+            visited[idx] = 0u64;
+            zero_ref_visited(visited, idx + 1u64)
+        }
+    }
+}
+
 machine peel_unary_ref(
     nodes: @[TypeRefNode],
     cur: u64,
-    fuel: u64
+    visited: @mutable [u64; 16],
+    rem_unvisited: u64
 ) -> u64
     requires cur < nodes.length
+    requires rem_unvisited <= 1024u64
     ensures result < nodes.length
-    terminates by fuel
+    terminates by rem_unvisited
 {
-    match fuel == 0u64 {
+    match rem_unvisited == 0u64 || cur >= 1024u64 {
         true -> cur,
         false -> {
-            let n: TypeRefNode = nodes[cur];
-            let is_unary: bool = n.kind == TREF_REFERENCE || n.kind == TREF_FIXED_ARRAY || n.kind == TREF_SLICE || n.kind == TREF_CONSTRAINED;
-            match is_unary && n.child < nodes.length {
-                true -> peel_unary_ref(nodes, n.child, fuel - 1u64),
-                false -> cur
+            let raw_word: u64 = cur >> 6u64;
+            let word_idx: u64 = match raw_word < 16u64 {
+                true -> raw_word,
+                false -> 0u64
+            };
+            let bit_mask: u64 = 1u64 << (cur & 63u64);
+            match (visited[word_idx] & bit_mask) != 0u64 {
+                true -> cur,
+                false -> {
+                    visited[word_idx] = visited[word_idx] | bit_mask;
+                    let n: TypeRefNode = nodes[cur];
+                    let is_unary: bool = n.kind == TREF_REFERENCE || n.kind == TREF_FIXED_ARRAY || n.kind == TREF_SLICE || n.kind == TREF_CONSTRAINED;
+                    match is_unary && n.child < nodes.length {
+                        true -> peel_unary_ref(nodes, n.child, visited, rem_unvisited - 1u64),
+                        false -> cur
+                    }
+                }
             }
         }
     }
@@ -170,7 +201,9 @@ public machine collect_type_const_checks(
     match is_mathematical || !is_relevant || type_is_inferred || names_indexed_data || root >= nodes.length {
         true -> ConstCheckResult { used_work_stack: false, out_len: 0u64 },
         false -> {
-            let peeled: u64 = peel_unary_ref(nodes, root, 64u64);
+            mutable visited: [u64; 16];
+            zero_ref_visited(@mutable visited, 0u64);
+            let peeled: u64 = peel_unary_ref(nodes, root, @mutable visited, 1024u64);
             let node: TypeRefNode = nodes[peeled];
             match node.kind {
                 0u64 -> ConstCheckResult { used_work_stack: false, out_len: 0u64 },

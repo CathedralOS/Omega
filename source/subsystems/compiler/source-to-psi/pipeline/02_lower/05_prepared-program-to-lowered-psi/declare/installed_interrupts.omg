@@ -190,25 +190,20 @@ machine partition_point_decls_step(
     target_idx: u32,
     target_gen: u32,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo == hi {
+    match lo == hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < decls.length {
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < decls.length {
                 true ->
                     match sym_decl_lt(decls[mid].arena_index, decls[mid].generation, target_idx, target_gen) {
-                        true ->
-                            match mid < hi {
-                                true -> partition_point_decls_step(decls, target_idx, target_gen, mid + 1u64, hi, fuel - 1u64),
-                                false -> hi
-                            },
-                        false -> partition_point_decls_step(decls, target_idx, target_gen, lo, mid, fuel - 1u64)
+                        true -> partition_point_decls_step(decls, target_idx, target_gen, mid + 1u64, hi),
+                        false -> partition_point_decls_step(decls, target_idx, target_gen, lo, mid)
                     },
                 false -> lo
             }
@@ -224,7 +219,7 @@ public machine lookup_unique_by_symbol(
     arena_index: u32,
     generation: u32
 ) -> UniqueLookupResult {
-    let start: u64 = partition_point_decls_step(sorted_decls, arena_index, generation, 0u64, count, 64u64);
+    let start: u64 = partition_point_decls_step(sorted_decls, arena_index, generation, 0u64, count);
     match start < count && start < sorted_decls.length {
         false -> UniqueLookupResult { found: false, body_id: 0u64, contract_id: 0u64 },
         true -> {
