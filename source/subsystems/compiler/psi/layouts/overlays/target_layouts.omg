@@ -229,13 +229,18 @@ public machine overlapping_fields_intersects(
                     match pair_eq(target, first) {
                         true -> true,
                         false -> {
-                            let last: OverlapPair = pairs[len - 1u64];
+                            let last_idx: u64 = len - 1u64;
+                            let last: OverlapPair = pairs[last_idx];
                             match pair_lt(last, target) {
                                 true -> false,
                                 false ->
                                     match pair_eq(target, last) {
                                         true -> true,
-                                        false -> pair_bsearch_step(pairs, 0u64, len, target)
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> false,
+                                                false -> pair_bsearch_step(pairs, 1u64, last_idx - 1u64, target)
+                                            }
                                     }
                             }
                         }
@@ -324,7 +329,11 @@ public machine overlapping_fields_siblings_count(
                 false -> {
                     let start: u64 = match field == first_a {
                         true -> 0u64,
-                        false -> siblings_partition_point(pairs, 0u64, len, field)
+                        false ->
+                            match len == 2u64 {
+                                true -> 1u64,
+                                false -> siblings_partition_point(pairs, 1u64, len - 1u64, field)
+                            }
                     };
                     transition start <= len {
                         true -> count_siblings_step(pairs, start, len, field, 0u64),
@@ -393,13 +402,18 @@ public machine realization_overlay_group(
                     match field == first.field {
                         true -> first.group,
                         false -> {
-                            let last: TargetOverlayMember = members[len - 1u64];
+                            let last_idx: u64 = len - 1u64;
+                            let last: TargetOverlayMember = members[last_idx];
                             match field > last.field {
                                 true -> TARGET_GROUP_NOT_FOUND,
                                 false ->
                                     match field == last.field {
                                         true -> last.group,
-                                        false -> overlay_group_bsearch_step(members, 0u64, len, field)
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> TARGET_GROUP_NOT_FOUND,
+                                                false -> overlay_group_bsearch_step(members, 1u64, last_idx - 1u64, field)
+                                            }
                                     }
                             }
                         }

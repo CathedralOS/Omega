@@ -381,8 +381,33 @@ public machine extent_rights_contains(
     set: @ExtentRights,
     right_id: u64
 ) -> bool {
-    match set.count <= EXTENT_RIGHTS_MAX {
-        true -> bsearch(@set.rights[0u64..set.count], right_id, 0u64, set.count),
+    match set.count > 0u64 && set.count <= EXTENT_RIGHTS_MAX {
+        true -> {
+            let first: u64 = set.rights[0u64];
+            match right_id < first {
+                true -> false,
+                _ ->
+                    match right_id == first {
+                        true -> true,
+                        _ -> {
+                            let last_idx: u64 = set.count - 1u64;
+                            let last: u64 = set.rights[last_idx];
+                            match right_id > last {
+                                true -> false,
+                                _ ->
+                                    match right_id == last {
+                                        true -> true,
+                                        _ ->
+                                            match last_idx <= 1u64 {
+                                                true -> false,
+                                                _ -> bsearch(@set.rights[0u64..set.count], right_id, 1u64, last_idx - 1u64)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
         _ -> false
     }
 
