@@ -297,37 +297,156 @@ public machine test_interleaved_target_sets_beyond_sixteen()
     }
 }
 
+machine known(
+    origins: u64
+) -> |fptr|::ReplacementValue {
+    |fptr|::ReplacementValue::Known { origins: origins }
+}
+
+machine merge_known(
+    origins: u64
+) -> |fptr|::ReplacementEdit {
+    |fptr|::ReplacementEdit::Merge { value: known(origins) }
+}
+
+machine wrote_replacements(
+    result: |fptr|::ReplacementWrite,
+    expected: u64
+) -> bool {
+    match result {
+        |fptr|::ReplacementWrite::Written { count as actual } -> (actual == expected),
+        _ -> false
+    }
+}
+
+machine unchanged(
+    result: |fptr|::ReplacementWrite
+) -> bool {
+    match result {
+        |fptr|::ReplacementWrite::Unchanged -> true,
+        _ -> false
+    }
+}
+
+machine has_origins(
+    result: |fptr|::ReplacementLookup,
+    expected: u64
+) -> bool {
+    match result {
+        |fptr|::ReplacementLookup::Found { value as value } ->
+            match value {
+                |fptr|::ReplacementValue::Known { origins as actual } -> (actual == expected),
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
 public machine test_flat_payload_replacement_map()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap
 {
     let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(10u64);
     let incoming: |fptr|::PayloadTargetKey = |fptr|::incoming_key(5u64);
+    let frozen: |fptr|::PayloadTargetKey = |fptr|::frozen_storage_key(10u64, 1u64);
+    mutable rows: [|fptr|::PayloadReplacementEntry; 2];
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 0u64, incoming, merge_known(4u64)), 1u64));
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, merge_known(1u64)), 2u64));
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 2u64, live, merge_known(2u64)), 2u64));
+    assert_true(
+        match |fptr|::replacement_map_edit(@mutable rows[..], 2u64, frozen, merge_known(8u64)) {
+            |fptr|::ReplacementWrite::InsufficientSpace -> true,
+            _ -> false
+        }
+    );
+    assert_true(has_origins(|fptr|::replacement_map_get(@rows[..], live), 3u64));
 
-    mutable map: |fptr|::FlatPayloadReplacementMap;
-    assert_true(|fptr|::replacement_map_merge(@mutable map, incoming, true, 4u64));
-    assert_true(|fptr|::replacement_map_merge(@mutable map, live, true, 1u64));
-    assert_true(|fptr|::replacement_map_merge(@mutable map, live, true, 2u64));
-    assert_true(map.len == 2u64);
-    let combined: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, live);
-    assert_true(combined.found && combined.known && combined.origins_mask == 3u64);
+    let unknown: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::Merge { value: |fptr|::ReplacementValue::Unknown };
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 2u64, live, unknown), 2u64));
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 2u64, live, merge_known(8u64)), 2u64));
+    assert_true(
+        match |fptr|::replacement_map_get(@rows[..], live) {
+            |fptr|::ReplacementLookup::Found { value as value } ->
+                match value {
+                    |fptr|::ReplacementValue::Unknown -> true,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    let overwrite: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::Overwrite { value: known(8u64) };
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 2u64, live, overwrite), 2u64));
+    assert_true(has_origins(|fptr|::replacement_map_get(@rows[..], live), 8u64));
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 2u64, live, |fptr|::ReplacementEdit::Remove), 1u64));
+    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, |fptr|::ReplacementEdit::Remove)));
+    assert_true(
+        match |fptr|::replacement_map_get(@rows[..1u64], live) {
+            |fptr|::ReplacementLookup::Missing -> true,
+            _ -> false
+        }
+    );
+    assert_true(has_origins(|fptr|::replacement_map_get(@rows[..1u64], incoming), 4u64));
+}
 
-    // Merging None (unknown) into a known entry absorbs to unknown.
-    assert_true(|fptr|::replacement_map_merge(@mutable map, live, false, 0u64));
-    let unknown: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, live);
-    assert_true(unknown.found && (!unknown.known) && unknown.origins_mask == 0u64);
+public machine test_omit_only_matching_nonempty_replacements()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    mutable rows: [|fptr|::PayloadReplacementEntry; 1];
+    let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(1u64);
+    let empty: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::OmitRedundant { installed: known(0u64) };
+    let matching: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::OmitRedundant { installed: known(4u64) };
+    let unknown: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::OmitRedundant { installed: |fptr|::ReplacementValue::Unknown };
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 0u64, live, merge_known(0u64)), 1u64));
+    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, empty)));
+    assert_true(has_origins(|fptr|::replacement_map_get(@rows[..], live), 0u64));
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, merge_known(4u64)), 1u64));
+    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, unknown)));
+    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, empty)));
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, matching), 0u64));
+    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 0u64, live, matching)));
+}
 
-    // Overwrite insert replaces unknown entry back to known mask.
-    assert_true(|fptr|::replacement_map_insert(@mutable map, live, true, 8u64));
-    let overwritten: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, live);
-    assert_true(overwritten.found && overwritten.known && overwritten.origins_mask == 8u64);
+public machine test_replacements_beyond_sixteen()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    mutable rows: [|fptr|::PayloadReplacementEntry; 18];
+    fill(@mutable rows[..], 0u64);
+    let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(8u64);
+    let frozen: |fptr|::PayloadTargetKey = |fptr|::frozen_storage_key(8u64, 1u64);
+    let matching: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::OmitRedundant { installed: known(8u64) };
+    mutable no_edit: |fptr|::ReplacementEdit;
+    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 17u64, live, no_edit)));
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 17u64, frozen, merge_known(8u64)), 18u64));
+    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 18u64, frozen, matching)));
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 18u64, live, matching), 17u64));
+    assert_true(has_origins(|fptr|::replacement_map_get(@rows[..17u64], frozen), 8u64));
+    assert_true(has_origins(|fptr|::replacement_map_get(@rows[..17u64], |fptr|::live_storage_key(17u64)), 17u64));
+    assert_true(
+        match |fptr|::replacement_map_get(@rows[..17u64], live) {
+            |fptr|::ReplacementLookup::Missing -> true,
+            _ -> false
+        }
+    );
 
-    // Removing redundant entry leaves remaining entry intact; removing missing entry returns false.
-    assert_true(|fptr|::replacement_map_remove(@mutable map, live));
-    assert_true(!|fptr|::replacement_map_remove(@mutable map, live));
-    assert_true(map.len == 1u64);
-    let removed: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, live);
-    assert_true(!removed.found);
-    let retained: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, incoming);
-    assert_true(retained.found && retained.known && retained.origins_mask == 4u64);
+    machine fill(
+        entries: @mutable [|fptr|::PayloadReplacementEntry],
+        count: u64
+    )
+        requires count <= 17u64 && entries.length == 18u64
+        crashes? Trap
+        terminates by 17u64 - count
+    {
+        transition count < 17u64 {
+            true -> {
+                let location: u64 = 17u64 - count;
+                let key: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(location);
+                assert_true(wrote_replacements(|fptr|::replacement_map_edit(entries, count, key, merge_known(location)), count + 1u64));
+                fill(entries, count + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
 }

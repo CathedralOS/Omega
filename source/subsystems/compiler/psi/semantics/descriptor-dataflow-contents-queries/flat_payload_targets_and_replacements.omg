@@ -1,7 +1,5 @@
-// 1:1 Omega port of flat sorted `PayloadTargetSet` (`extend_sorted_targets`)
-// and `PayloadReplacementMap` (`insert_replacement`, `merge_replacement`,
-// `get_replacement`, `remove_replacement`) from
-// `descriptors/dataflow/contents_queries.rs`.
+// Flat sorted payload targets and replacements from
+// descriptors/dataflow/contents_queries.rs.
 // Target kinds: 0 = Storage, 1 = Incoming.
 // `completed_cut == 0` represents `completed: None` (live);
 // `completed_cut > 0` represents `completed: Some(cut)` (frozen).
@@ -156,237 +154,216 @@ public machine target_set_has_frozen(
     }
 }
 
+public data ReplacementValue [copy] {
+    case Unknown;
+    case Known(origins: u64);
+}
+
 public data PayloadReplacementEntry [copy] {
     target: PayloadTargetKey;
-    known: bool;
-    origins_mask: u64;
-}
-
-public data FlatPayloadReplacementMap [copy] {
-    entries: [PayloadReplacementEntry; 16];
-    len: u64;
-}
-
-machine repl_lower_bound(
-    xs: @[PayloadReplacementEntry],
-    lo: u64,
-    span: u64,
-    key: PayloadTargetKey
-) -> u64
-    requires lo <= xs.length && span <= xs.length - lo
-    reaches none
-    terminates by span
-{
-    match (span == 0u64) {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match (half <= span_m1 && half < xs.length - lo) {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match (target_key_lt(xs[mid].target, key)) {
-                        true -> repl_lower_bound(xs, mid + 1u64, span_m1 - half, key),
-                        false -> repl_lower_bound(xs, lo, half, key)
-                    }
-                },
-                false -> lo
-            }
-        }
-    }
-}
-
-machine repl_shift_right(
-    map: @mutable FlatPayloadReplacementMap,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < 16u64
-    reaches none
-    terminates by cur - pos
-{
-    transition (cur > pos) {
-        false -> {
-        },
-        true -> {
-            let prev: u64 = cur - 1u64;
-            map.entries[cur] = map.entries[prev];
-            repl_shift_right(map, pos, prev)
-        }
-    }
-}
-
-machine repl_shift_left(
-    map: @mutable FlatPayloadReplacementMap,
-    cur: u64,
-    last: u64
-)
-    requires last < 16u64 && cur <= last
-    reaches none
-    terminates by last - cur
-{
-    transition (cur < last) {
-        false -> {
-        },
-        true -> {
-            map.entries[cur] = map.entries[cur + 1u64];
-            repl_shift_left(map, cur + 1u64, last)
-        }
-    }
-}
-
-machine repl_insert_new_at(
-    map: @mutable FlatPayloadReplacementMap,
-    pos: u64,
-    entry: PayloadReplacementEntry
-) -> bool {
-    let len: u64 = map.len;
-    transition (len < 16u64 && pos <= len) {
-        false -> false,
-        true -> {
-            repl_shift_right(map, pos, len);
-            map.entries[pos] = entry;
-            map.len = len + 1u64;
-            true
-        }
-    }
-}
-
-public machine replacement_map_insert(
-    map: @mutable FlatPayloadReplacementMap,
-    target: PayloadTargetKey,
-    known: bool,
-    origins_mask: u64
-) -> bool {
-    let len: u64 = map.len;
-    let entry: PayloadReplacementEntry = PayloadReplacementEntry {
-        target: target,
-        known: known,
-        origins_mask: match (known) {
-            true -> origins_mask,
-            false -> 0u64
-        }
-    };
-    transition (len <= 16u64) {
-        false -> false,
-        true -> {
-            let pos: u64 = repl_lower_bound(map.entries[0u64..len], 0u64, len, target);
-            transition (pos < len) {
-                true -> {
-                    transition (target_key_eq(map.entries[pos].target, target)) {
-                        true -> {
-                            map.entries[pos] = entry;
-                            true
-                        },
-                        false -> repl_insert_new_at(map, pos, entry)
-                    }
-                },
-                false -> repl_insert_new_at(map, pos, entry)
-            }
-        }
-    }
-}
-
-public machine replacement_map_merge(
-    map: @mutable FlatPayloadReplacementMap,
-    target: PayloadTargetKey,
-    known: bool,
-    origins_mask: u64
-) -> bool {
-    let len: u64 = map.len;
-    let fresh: PayloadReplacementEntry = PayloadReplacementEntry {
-        target: target,
-        known: known,
-        origins_mask: match (known) {
-            true -> origins_mask,
-            false -> 0u64
-        }
-    };
-    transition (len <= 16u64) {
-        false -> false,
-        true -> {
-            let pos: u64 = repl_lower_bound(map.entries[0u64..len], 0u64, len, target);
-            transition (pos < len) {
-                true -> {
-                    transition (target_key_eq(map.entries[pos].target, target)) {
-                        true -> {
-                            let existing: PayloadReplacementEntry = map.entries[pos];
-                            transition (existing.known && known) {
-                                true -> {
-                                    map.entries[pos] = PayloadReplacementEntry {
-                                        target: target,
-                                        known: true,
-                                        origins_mask: existing.origins_mask | origins_mask
-                                    };
-                                    true
-                                },
-                                false -> {
-                                    map.entries[pos] = PayloadReplacementEntry { target: target, known: false, origins_mask: 0u64 };
-                                    true
-                                }
-                            }
-                        },
-                        false -> repl_insert_new_at(map, pos, fresh)
-                    }
-                },
-                false -> repl_insert_new_at(map, pos, fresh)
-            }
-        }
-    }
+    value: ReplacementValue;
 }
 
 public data ReplacementLookup [copy] {
-    found: bool;
-    known: bool;
-    origins_mask: u64;
+    case Missing;
+    case Found(value: ReplacementValue);
 }
 
-public machine replacement_map_get(
-    map: FlatPayloadReplacementMap,
+public data ReplacementEdit [copy] {
+    case None;
+    case Remove;
+    case OmitRedundant(installed: ReplacementValue);
+    case Overwrite(value: ReplacementValue);
+    case Merge(value: ReplacementValue);
+}
+
+public data ReplacementWrite [copy] {
+    case InsufficientSpace;
+    case Unchanged;
+    case Written(count: u64);
+}
+
+// Search only the occupied, strictly ordered prefix. Ascending writes
+// and repeated updates of the last target need no binary search.
+machine replacement_position(
+    entries: @[PayloadReplacementEntry],
     target: PayloadTargetKey
-) -> ReplacementLookup {
-    let len: u64 = map.len;
-    transition (len <= 16u64) {
-        false -> ReplacementLookup { found: false, known: false, origins_mask: 0u64 },
-        true -> {
-            let pos: u64 = repl_lower_bound(map.entries[0u64..len], 0u64, len, target);
-            transition (pos < len) {
-                true -> {
-                    let e: PayloadReplacementEntry = map.entries[pos];
-                    transition (target_key_eq(e.target, target)) {
-                        true -> ReplacementLookup { found: true, known: e.known, origins_mask: e.origins_mask },
-                        false -> ReplacementLookup { found: false, known: false, origins_mask: 0u64 }
-                    }
-                },
-                false -> ReplacementLookup { found: false, known: false, origins_mask: 0u64 }
+) -> u64
+    ensures result <= entries.length
+{
+    transition {
+        entries.length == 0u64 -> 0u64,
+        target_key_lt(entries[entries.length - 1u64].target, target) -> entries.length,
+        target_key_eq(entries[entries.length - 1u64].target, target) -> (entries.length - 1u64),
+        _ -> lower_bound(entries, target, 0u64, entries.length - 1u64)
+    }
+
+    machine lower_bound(
+        entries: @[PayloadReplacementEntry],
+        target: PayloadTargetKey,
+        start: u64,
+        span: u64
+    ) -> u64
+        requires start <= entries.length && span <= entries.length - start
+        ensures result <= entries.length
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> start,
+            false -> {
+                let remaining: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= remaining && half < entries.length - start {
+                    true -> {
+                        let middle: u64 = start + half;
+                        transition target_key_lt(entries[middle].target, target) {
+                            true -> lower_bound(entries, target, middle + 1u64, remaining - half),
+                            false -> lower_bound(entries, target, start, half)
+                        }
+                    },
+                    false -> start
+                }
             }
         }
     }
 }
 
-public machine replacement_map_remove(
-    map: @mutable FlatPayloadReplacementMap,
+public machine replacement_map_get(
+    entries: @[PayloadReplacementEntry],
     target: PayloadTargetKey
+) -> ReplacementLookup {
+    let position: u64 = replacement_position(entries, target);
+    transition position < entries.length && target_key_eq(entries[position].target, target) {
+        true -> ReplacementLookup::Found { value: entries[position].value },
+        false -> ReplacementLookup::Missing
+    }
+}
+
+machine merge_origins(
+    previous: ReplacementValue,
+    incoming: ReplacementValue
+) -> ReplacementValue {
+    match previous {
+        ReplacementValue::Unknown -> ReplacementValue::Unknown,
+        ReplacementValue::Known { origins as left } ->
+            match incoming {
+                ReplacementValue::Unknown -> ReplacementValue::Unknown,
+                ReplacementValue::Known { origins as right } -> ReplacementValue::Known { origins: left | right }
+            }
+    }
+}
+
+machine redundant(
+    previous: ReplacementValue,
+    installed: ReplacementValue
 ) -> bool {
-    let len: u64 = map.len;
-    transition (len > 0u64 && len <= 16u64) {
-        false -> false,
+    match previous {
+        ReplacementValue::Unknown -> false,
+        ReplacementValue::Known { origins as pending } ->
+            match installed {
+                ReplacementValue::Unknown -> false,
+                ReplacementValue::Known { origins as current } -> (pending != 0u64 && pending == current)
+            }
+    }
+}
+
+// Pass OmitRedundant only after matching the source and destination of a
+// value transfer. An unknown or empty set never proves a redundant write.
+public machine replacement_map_edit(
+    entries: @mutable [PayloadReplacementEntry],
+    count: u64,
+    target: PayloadTargetKey,
+    edit: ReplacementEdit
+) -> ReplacementWrite {
+    transition count <= entries.length {
+        false -> ReplacementWrite::InsufficientSpace,
         true -> {
-            let pos: u64 = repl_lower_bound(map.entries[0u64..len], 0u64, len, target);
-            transition (pos < len) {
-                true -> {
-                    transition (target_key_eq(map.entries[pos].target, target)) {
-                        true -> {
-                            let last: u64 = len - 1u64;
-                            repl_shift_left(map, pos, last);
-                            map.len = last;
-                            true
+            let position: u64 = replacement_position(entries[..count], target);
+            transition {
+                position < count && target_key_eq(entries[position].target, target) -> {
+                    let previous: ReplacementValue = entries[position].value;
+                    match edit {
+                        ReplacementEdit::None -> ReplacementWrite::Unchanged,
+                        ReplacementEdit::Remove -> remove(entries, position, count - 1u64),
+                        ReplacementEdit::OmitRedundant { installed as installed } -> {
+                            transition target.kind == 0u64 && target.completed_cut == 0u64 && redundant(previous, installed) {
+                                true -> remove(entries, position, count - 1u64),
+                                false -> ReplacementWrite::Unchanged
+                            }
                         },
-                        false -> false
+                        ReplacementEdit::Overwrite { value as incoming } -> {
+                            entries[position].value = incoming;
+                            ReplacementWrite::Written { count: count }
+                        },
+                        ReplacementEdit::Merge { value as incoming } -> {
+                            entries[position].value = merge_origins(previous, incoming);
+                            ReplacementWrite::Written { count: count }
+                        }
                     }
                 },
-                false -> false
+                _ ->
+                    match edit {
+                        ReplacementEdit::None -> ReplacementWrite::Unchanged,
+                        ReplacementEdit::Remove -> ReplacementWrite::Unchanged,
+                        ReplacementEdit::OmitRedundant { installed as installed } -> ReplacementWrite::Unchanged,
+                        ReplacementEdit::Overwrite { value as incoming } -> insert(entries, position, count, target, incoming),
+                        ReplacementEdit::Merge { value as incoming } -> insert(entries, position, count, target, incoming)
+                    }
             }
+        }
+    }
+
+    machine insert(
+        entries: @mutable [PayloadReplacementEntry],
+        position: u64,
+        count: u64,
+        target: PayloadTargetKey,
+        value: ReplacementValue
+    ) -> ReplacementWrite
+        requires position <= count && count <= entries.length
+    {
+        transition count < entries.length {
+            true -> {
+                shift_right(entries, position, count);
+                entries[position] = PayloadReplacementEntry { target: target, value: value };
+                ReplacementWrite::Written { count: count + 1u64 }
+            },
+            false -> ReplacementWrite::InsufficientSpace
+        }
+    }
+
+    machine shift_right(
+        entries: @mutable [PayloadReplacementEntry],
+        position: u64,
+        cursor: u64
+    )
+        requires position <= cursor && cursor < entries.length
+        terminates by cursor - position
+    {
+        transition cursor > position {
+            true -> {
+                entries[cursor] = entries[cursor - 1u64];
+                shift_right(entries, position, cursor - 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine remove(
+        entries: @mutable [PayloadReplacementEntry],
+        cursor: u64,
+        last: u64
+    ) -> ReplacementWrite
+        requires cursor <= last && last < entries.length
+        terminates by last - cursor
+    {
+        transition cursor < last {
+            true -> {
+                entries[cursor] = entries[cursor + 1u64];
+                remove(entries, cursor + 1u64, last)
+            },
+            false -> ReplacementWrite::Written { count: last }
         }
     }
 }

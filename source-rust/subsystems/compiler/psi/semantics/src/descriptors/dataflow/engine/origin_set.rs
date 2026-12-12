@@ -130,9 +130,9 @@ impl OriginSet {
         true
     }
 
-    /// The state join owns both inputs. Move their origins, including any nested
-    /// descriptor paths, and reuse an existing set when only one key is added.
-    pub(super) fn into_union(self, other: Self) -> Self {
+    /// State joins and replacement merges own both inputs. Move nested
+    /// paths and reuse an existing set when only one key is added.
+    pub(in crate::descriptors::dataflow) fn into_union(self, other: Self) -> Self {
         match (self, other) {
             (Self::Empty, set) | (set, Self::Empty) => set,
             (Self::One(origin), mut set) | (mut set, Self::One(origin)) => {
