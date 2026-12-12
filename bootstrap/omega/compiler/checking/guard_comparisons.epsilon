@@ -1935,24 +1935,24 @@ machine OmegaScalarCompiler::guard_offset_order(
     let origin: i32 = self.immutable_value_source(subject);
     transition (omega_unsigned_width(self.cell_types[49152 + origin]) > 0) &&
         ((origin == subject) || (self.stable_predicate(self.value_states[subject], origin) == 1)) {
-        true -> subject_sum(origin, slack)
+        true -> subject_sum(origin)
         _ -> return 0
     }
-    machine subject_sum(sub: i32, slack: i32) {
+    machine subject_sum(sub: i32) {
         transition self.value_kinds[sub] {
-            OmegaCheckedValueKind::ExactAddition -> subject_addends(self.parser.binary_expressions[self.value_payloads[sub]], slack)
-            OmegaCheckedValueKind::ExactWordArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], slack)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], slack)
+            OmegaCheckedValueKind::ExactAddition -> subject_addends(self.parser.binary_expressions[self.value_payloads[sub]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
             _ -> return 0
         }
     }
-    machine subject_word(row: OmegaBinaryExpressionSyntax, slack: i32) {
+    machine subject_word(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> subject_addends(row, slack)
+            OmegaBinaryOperatorKind::Add -> subject_addends(row)
             _ -> return 0
         }
     }
-    machine subject_addends(row: OmegaBinaryExpressionSyntax, slack: i32) {
+    machine subject_addends(row: OmegaBinaryExpressionSyntax) {
         return (self.match_offset_pair(index, row.left, row.right, slack) == 1) ||
             (self.match_offset_pair(index, row.right, row.left, slack) == 1);
     }
