@@ -861,7 +861,8 @@ machine selected_elf_locator(
                     let version_offset: u64 = specification.imp_ver_off[import_index] as u64;
                     let version_end: u64 = version_offset + (specification.imp_ver_len[import_index] as u64);
                     let pool_end: u64 = specification.pool_len as u64;
-                    transition pool_end <= 2048 && object_end <= pool_end && symbol_end <= pool_end && version_end <= pool_end {
+                    transition pool_end <= 2048 && object_offset <= object_end && object_end <= pool_end && symbol_offset <= symbol_end && symbol_end <= pool_end
+                            && version_offset <= version_end && version_end <= pool_end {
                         true ->
                             |pw_cod|::native_provider_locator(
                                 @specification.pool[object_offset..object_end],
