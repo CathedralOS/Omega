@@ -4820,21 +4820,6 @@ public machine cli_run_source_psi(
     |sa_cor|::cli_run_source_psi(src, budget, ts, prog, ir, cs, psi_mod, psi_buf, exec_st)
 }
 
-public machine cli_stream_begin_batch(
-    src: @[u8],
-    pkg_id: u16,
-    is_gen: u8,
-    path_s: u64,
-    path_l: u64,
-    win_s: u64,
-    win_l: u64,
-    prog: @mutable |pops|::ProgramArena
-) -> u64
-    terminates?
-{
-    |sa_cor|::cli_stream_begin_batch(src, pkg_id, is_gen, path_s, path_l, win_s, win_l, prog)
-}
-
 public machine cli_stream_emit_body(
     target: u8,
     prog: @|pops|::ProgramArena,
@@ -4908,17 +4893,6 @@ public machine cli_stream_reset_mono(
     |sa_cor|::cli_stream_reset_mono(ms)
 }
 
-public machine cli_stream_resolve_const(
-    src: @[u8],
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    sidx: @|pops|::StreamDeclIndex
-)
-    terminates?
-{
-    |sa_cor|::cli_stream_resolve_const(src, ts, prog, sidx)
-}
-
 public machine cli_stream_resolve_layouts(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena
@@ -4926,18 +4900,6 @@ public machine cli_stream_resolve_layouts(
     terminates?
 {
     |sa_cor|::cli_stream_resolve_layouts(src, prog)
-}
-
-public machine cli_stream_scan_item(
-    src: @[u8],
-    item_s: u64,
-    item_e: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
-) -> bool
-    terminates?
-{
-    |sa_cor|::cli_stream_scan_item(src, item_s, item_e, ts, prog)
 }
 
 public machine cli_stream_skip_ws(

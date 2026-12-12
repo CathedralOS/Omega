@@ -368,79 +368,112 @@ public machine scan_use(
         transition {
             !alias_legal -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_s),
             is_builtin -> fail_zero_kind(prog, |arena|::CHK_IMPORT_BUILTIN_ALIAS, eff_s),
-            _ -> do_push(src, next_i, p_s, p_l, r_s, r_l, rel_s, rel_l, a_s, a_l, eff_s, eff_l, prog)
+            _ -> {
+                let binding: ImportBinding = ImportBinding {
+                    path_start: p_s,
+                    path_len: p_l,
+                    alias_start: a_s,
+                    alias_len: a_l,
+                    root_start: r_s,
+                    root_len: r_l,
+                    rel_start: rel_s,
+                    rel_len: rel_l,
+                    effective_start: eff_s,
+                    effective_len: eff_l
+                };
+                transition install_import(src, binding, prog) {
+                    true -> next_i,
+                    _ -> 0
+                }
+            }
         }
     }
+}
 
-    machine do_push(
-        src: @[u8],
-        next_i: u64,
-        p_s: u64,
-        p_l: u64,
-        r_s: u64,
-        r_l: u64,
-        rel_s: u64,
-        rel_l: u64,
-        a_s: u64,
-        a_l: u64,
-        eff_s: u64,
-        eff_l: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64 {
-        let imp: |ptab|::Import = |ptab|::Import {
-            file_id: 0,
-            path_start: p_s,
-            path_len: p_l,
-            alias_start: a_s,
-            alias_len: a_l
-        };
-        let k_fnd: [u8; 14] = "foundation.omg";
-        let k_uns: [u8; 10] = "unsafe.omg";
-        let k_acc: [u8; 10] = "access.omg";
-        let k_atm: [u8; 10] = "atomic.omg";
-        let in_b: bool = p_s < 1000000000 && p_l < 1000000000 && p_s <= src.length && p_l <= src.length - p_s;
-        let is_fnd: bool = in_b && p_l >= 14 && span_eq_lit(src, p_s + (p_l - 14), 14, @k_fnd[..]);
-        let is_uns: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_uns[..]);
-        let is_acc: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_acc[..]);
-        let is_atm: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_atm[..]);
-        let ok: bool = |arena|::push_import(prog, imp, p_s);
-        let imp_id: u64 = prog.import_count;
-        transition ok && imp_id > 0 && imp_id < |arena|::MAX_IMPORTS {
-            true -> {
-                let import_handle: u32 = imp_id as u32;
-                |arena|::set_import_meta(prog, imp_id, r_s, r_l, rel_s, rel_l, eff_s, eff_l);
-                match is_fnd {
-                    true -> {
-                        prog.proof_import_id = import_handle;
-                    },
-                    _ -> {
-                    }
-                };
-                match is_uns {
-                    true -> {
-                        prog.unsafe_import_id = import_handle;
-                    },
-                    _ -> {
-                    }
-                };
-                match is_acc {
-                    true -> {
-                        prog.access_import_id = import_handle;
-                    },
-                    _ -> {
-                    }
-                };
-                match is_atm {
-                    true -> {
-                        prog.atomic_import_id = import_handle;
-                    },
-                    _ -> {
-                    }
-                };
-                next_i
-            },
-            _ -> 0
-        }
+// Validated file-local names, independent of the lexer and its token window.
+// The first batch and later batches install exactly the same binding.
+public data ImportBinding [copy] {
+    path_start: u64;
+    path_len: u64;
+    alias_start: u64;
+    alias_len: u64;
+    root_start: u64;
+    root_len: u64;
+    rel_start: u64;
+    rel_len: u64;
+    effective_start: u64;
+    effective_len: u64;
+}
+
+public machine install_import(
+    src: @[u8],
+    binding: ImportBinding,
+    prog: @mutable |pops|::ProgramArena
+) -> bool {
+    let p_s: u64 = binding.path_start;
+    let p_l: u64 = binding.path_len;
+    let imp: |ptab|::Import = |ptab|::Import {
+        file_id: 0,
+        path_start: p_s,
+        path_len: p_l,
+        alias_start: binding.alias_start,
+        alias_len: binding.alias_len
+    };
+    let k_fnd: [u8; 14] = "foundation.omg";
+    let k_uns: [u8; 10] = "unsafe.omg";
+    let k_acc: [u8; 10] = "access.omg";
+    let k_atm: [u8; 10] = "atomic.omg";
+    let in_b: bool = p_s < 1000000000 && p_l < 1000000000 && p_s <= src.length && p_l <= src.length - p_s;
+    let is_fnd: bool = in_b && p_l >= 14 && span_eq_lit(src, p_s + (p_l - 14), 14, @k_fnd[..]);
+    let is_uns: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_uns[..]);
+    let is_acc: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_acc[..]);
+    let is_atm: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_atm[..]);
+    let ok: bool = |arena|::push_import(prog, imp, p_s);
+    let imp_id: u64 = prog.import_count;
+    transition ok && imp_id > 0 && imp_id < |arena|::MAX_IMPORTS {
+        true -> {
+            let import_handle: u32 = imp_id as u32;
+            |arena|::set_import_meta(
+                prog,
+                imp_id,
+                binding.root_start,
+                binding.root_len,
+                binding.rel_start,
+                binding.rel_len,
+                binding.effective_start,
+                binding.effective_len
+            );
+            match is_fnd {
+                true -> {
+                    prog.proof_import_id = import_handle;
+                },
+                _ -> {
+                }
+            };
+            match is_uns {
+                true -> {
+                    prog.unsafe_import_id = import_handle;
+                },
+                _ -> {
+                }
+            };
+            match is_acc {
+                true -> {
+                    prog.access_import_id = import_handle;
+                },
+                _ -> {
+                }
+            };
+            match is_atm {
+                true -> {
+                    prog.atomic_import_id = import_handle;
+                },
+                _ -> {
+                }
+            };
+            true
+        },
+        _ -> false
     }
 }
 
