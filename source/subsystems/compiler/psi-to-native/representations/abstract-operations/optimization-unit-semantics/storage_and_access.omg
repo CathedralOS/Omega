@@ -141,6 +141,76 @@ machine find_type_idx_loop(
     }
 }
 
+public machine find_type_idx(
+    types: @[LoanTypeDecl],
+    type_id: u64
+) -> u64
+    ensures result <= types.length
+{
+    match type_id > 0u64 && type_id - 1u64 < types.length && types[type_id - 1u64].type_id == type_id {
+        true -> type_id - 1u64,
+        false -> find_type_idx_loop(types, type_id, 0u64)
+    }
+}
+
+machine find_sorted_machine_span(
+    machine_ids: @[u64],
+    machine_count: u64,
+    target_machine_id: u64,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires machine_count <= machine_ids.length && low_index <= machine_count && span_length <= machine_count - low_index
+    ensures result <= machine_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> machine_count,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= machine_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_machine: u64 = machine_ids[mid_index];
+                    match mid_machine == target_machine_id {
+                        true -> mid_index,
+                        false -> {
+                            match mid_machine < target_machine_id {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let step_count: u64 = half_span + 1u64;
+                                    let remaining_span: u64 = span_length - step_count;
+                                    match next_low <= machine_count && remaining_span <= machine_count - next_low {
+                                        true -> find_sorted_machine_span(machine_ids, machine_count, target_machine_id, next_low, remaining_span),
+                                        false -> machine_count
+                                    }
+                                },
+                                false -> find_sorted_machine_span(machine_ids, machine_count, target_machine_id, low_index, half_span)
+                            }
+                        }
+                    }
+                },
+                false -> machine_count
+            }
+        }
+    }
+}
+
+// Mirrors `descriptor_results.rs::UnitFlowAdapter::find_function`.
+public machine find_sorted_machine_index(
+    machine_ids: @[u64],
+    machine_count: u64,
+    target_machine_id: u64
+) -> u64
+    requires machine_count <= machine_ids.length
+    ensures result <= machine_count
+{
+    match target_machine_id > 0u64 && target_machine_id - 1u64 < machine_count && machine_ids[target_machine_id - 1u64] == target_machine_id {
+        true -> target_machine_id - 1u64,
+        false -> find_sorted_machine_span(machine_ids, machine_count, target_machine_id, 0u64, machine_count)
+    }
+}
+
 machine check_fields_ready(
     types: @[LoanTypeDecl],
     fields: @[LoanFieldDecl],
@@ -166,7 +236,7 @@ machine check_fields_ready(
                                 _ ->
                                     match f.field_kind == FIELD_STRUCTURAL {
                                         true -> {
-                                            let c_idx: u64 = find_type_idx_loop(types, f.child_type_id, 0u64);
+                                            let c_idx: u64 = find_type_idx(types, f.child_type_id);
                                             match c_idx < types.length && c_idx < MAX_TYPES {
                                                 true -> memo.loan_free[c_idx],
                                                 _ -> false
@@ -236,7 +306,7 @@ machine eval_type_loan_free_step(
                         _ ->
                             match decl.shape_kind == SHAPE_FIXED_ARRAY {
                                 true -> {
-                                    let e_idx: u64 = find_type_idx_loop(types, decl.element_type_id, 0u64);
+                                    let e_idx: u64 = find_type_idx(types, decl.element_type_id);
                                     match e_idx < types.length && e_idx < MAX_TYPES {
                                         true -> memo.loan_free[e_idx],
                                         _ -> false
@@ -316,11 +386,9 @@ machine loan_free_fixpoint(
         true ->
             match loan_free_sweep_types(types, fields, cases, n, 0u64, false, memo) {
                 true -> loan_free_fixpoint(types, fields, cases, n, rem - 1u64, memo),
-                _ -> {
-                }
+                _ -> {}
             },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -344,10 +412,9 @@ public machine storage_cannot_retain_loan(
             loan_free_fixpoint(types, fields, cases, n, n + 1u64, memo);
             memo.computed = true;
         },
-        _ -> {
-        }
+        _ -> {}
     };
-    let idx: u64 = find_type_idx_loop(types, type_id, 0u64);
+    let idx: u64 = find_type_idx(types, type_id);
     match idx < n {
         true -> memo.loan_free[idx],
         _ -> false

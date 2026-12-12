@@ -223,7 +223,7 @@ where
     ) -> Option<()> {
         if self.slot_kind == kernel::DescriptorSlotKind::References
             && let abstract_operations::AbstractBoundaryResult::Structural(result) = result
-            && let Some(declaration) = self.boundaries.iter().find(|row| row.id == boundary)
+            && let Some(declaration) = find_boundary_machine_ref(self.boundaries, boundary)
         {
             if declaration.declaration.as_ref().is_some_and(|head| {
                 head.execution.placement_operation()

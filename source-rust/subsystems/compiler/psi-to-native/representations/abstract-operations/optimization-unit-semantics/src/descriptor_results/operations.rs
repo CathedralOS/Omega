@@ -18,15 +18,7 @@ where
 
         if let Some(guarantees) = scalar_call_guarantees(
             operation,
-            &|identity| {
-                let mut matching = self
-                    .functions
-                    .iter()
-                    .copied()
-                    .filter(|candidate| candidate.machine == identity);
-                let candidate = matching.next()?;
-                matching.next().is_none().then_some(candidate)
-            },
+            &|identity| self.find_function(identity),
             &|value| {
                 self.scalar_expressions
                     .expression(value)
@@ -327,13 +319,15 @@ where
             // Target lowering refuses any construction whose roster has no constant
             // pool bytes, so no other backing reaches native code under this origin.
             O::EstablishStructuralArray { result, .. }
-                if self.types.iter().any(|row| {
-                    row.id == result.structural_type
-                        && matches!(
+                if self
+                    .type_index
+                    .find(result.structural_type)
+                    .is_some_and(|row| {
+                        matches!(
                             row.shape,
                             StructuralTypeShape::ElementView { access: None, .. }
                         )
-                }) =>
+                    }) =>
             {
                 let destination = DescriptorLocation::whole(result.place);
                 step.definitions.push(destination.clone());
@@ -981,10 +975,10 @@ where
             step.may_escape = true;
         }
         if (kernel::is_descriptor(self.types.iter(), result.structural_type)
-            || self.types.iter().any(|ty| {
-                ty.id == result.structural_type
-                    && matches!(ty.shape, StructuralTypeShape::Reference { .. })
-            }))
+            || self
+                .type_index
+                .find(result.structural_type)
+                .is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::Reference { .. })))
             && let Some(origins) = self.graph.originations.get_mut(&position)
         {
             origins.retain(|(location, _)| location != &destination);
