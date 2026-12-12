@@ -255,15 +255,41 @@ public machine tree_find(
     tree: @CapturedTree,
     path: Path32
 ) -> u64 {
-    transition (tree.len <= 16u64) {
-        true -> {
-            let slot: u64 = bsearch_slot_loop(@tree.entries, 0u64, tree.len, path);
-            transition (slot < tree.len && slot < 16u64 && cmp_path32(tree.entries[slot].path, path) == 1u64) {
-                true -> slot,
-                false -> NONE_SLOT
+    match tree.len == 0u64 || tree.len > 16u64 {
+        true -> NONE_SLOT,
+        false -> {
+            let first_ord: u64 = cmp_path32(tree.entries[0u64].path, path);
+            match first_ord == 1u64 {
+                true -> 0u64,
+                false ->
+                    match first_ord == 2u64 {
+                        true -> NONE_SLOT,
+                        false -> {
+                            let last_index: u64 = tree.len - 1u64;
+                            match last_index == 0u64 {
+                                true -> NONE_SLOT,
+                                false -> {
+                                    let last_ord: u64 = cmp_path32(tree.entries[last_index].path, path);
+                                    match last_ord == 1u64 {
+                                        true -> last_index,
+                                        false ->
+                                            match last_ord == 0u64 || last_index <= 1u64 {
+                                                true -> NONE_SLOT,
+                                                false -> {
+                                                    let slot: u64 = bsearch_slot_loop(@tree.entries, 1u64, last_index - 1u64, path);
+                                                    match slot < tree.len && slot < 16u64 && cmp_path32(tree.entries[slot].path, path) == 1u64 {
+                                                        true -> slot,
+                                                        false -> NONE_SLOT
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
-        },
-        false -> NONE_SLOT
+        }
     }
 }
 

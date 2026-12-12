@@ -62,10 +62,29 @@ impl record_storage::Record for CapturedSourceTree {
 
 impl CapturedSourceTree {
     fn get(&self, path: &Path) -> Option<&CapturedSourceNode> {
-        self.entries
+        let (first, first_node) = self.entries.first()?;
+        match first.as_path().cmp(path) {
+            std::cmp::Ordering::Equal => return Some(first_node),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.entries.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let (last, last_node) = &self.entries[last_index];
+        match last.as_path().cmp(path) {
+            std::cmp::Ordering::Equal => return Some(last_node),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        self.entries[1..last_index]
             .binary_search_by(|(existing, _)| existing.as_path().cmp(path))
             .ok()
-            .map(|slot| &self.entries[slot].1)
+            .map(|slot| &self.entries[slot + 1].1)
     }
 
     /// Resolves an already-canonical relative file or directory entry directly in
@@ -138,9 +157,22 @@ impl CapturedSourceTree {
     ) -> impl Iterator<Item = (&'a Path, &'a CapturedSourceNode)> {
         let start = if prefix.as_os_str().is_empty() {
             0
+        } else if let Some((first, _)) = self.entries.first() {
+            if first.as_path() >= prefix {
+                0
+            } else {
+                let last_index = self.entries.len() - 1;
+                if self.entries[last_index].0.as_path() < prefix {
+                    self.entries.len()
+                } else if last_index <= 1 {
+                    1
+                } else {
+                    1 + self.entries[1..last_index]
+                        .partition_point(|(path, _)| path.as_path() < prefix)
+                }
+            }
         } else {
-            self.entries
-                .partition_point(|(path, _)| path.as_path() < prefix)
+            0
         };
         self.entries[start..]
             .iter()
