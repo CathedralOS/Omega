@@ -72,16 +72,17 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
     let enters_with_user_gs = machine
         .hardware_entry()
         .is_some_and(AssemblyHardwareEntry::enters_with_user_gs);
-    let has_swapgs = machine.operations().any(|op| {
-        matches!(
-            op.kind,
-            OperationKind::RegisterAccess {
-                event: RegisterAccessEvent::SwapGsBase,
-                ..
-            }
-        )
-    });
-    if !has_swapgs && !enters_with_user_gs {
+    if !enters_with_user_gs
+        && !machine.operations().any(|op| {
+            matches!(
+                op.kind,
+                OperationKind::RegisterAccess {
+                    event: RegisterAccessEvent::SwapGsBase,
+                    ..
+                }
+            )
+        })
+    {
         return Ok(());
     }
 
@@ -100,7 +101,9 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
             .map(|(i, b)| (b.id, i))
             .collect();
         // Stable sort preserves first-match semantics of `Iterator::position`.
-        entries.sort_by_key(|&(id, _)| id);
+        if !entries.is_sorted_by_key(|&(id, _)| id) {
+            entries.sort_by_key(|&(id, _)| id);
+        }
         entries
     };
     let block_index = |id: BlockId| -> Option<usize> {

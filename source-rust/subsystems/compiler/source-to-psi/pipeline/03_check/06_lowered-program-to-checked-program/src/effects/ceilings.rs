@@ -201,7 +201,7 @@ fn service_row(
     Ok(())
 }
 
-fn services(envelope: &TerminalCallableEnvelope) -> Vec<ServiceId> {
+fn services_match(envelope: &TerminalCallableEnvelope, expected: &[ServiceId]) -> bool {
     envelope
         .invocations
         .iter()
@@ -209,7 +209,7 @@ fn services(envelope: &TerminalCallableEnvelope) -> Vec<ServiceId> {
             Entry::Service(service) => Some(*service),
             Entry::Parameter(_) | Entry::ProjectedParameter { .. } => None,
         })
-        .collect()
+        .eq(expected.iter().copied())
 }
 
 fn machine_envelope<'a>(
@@ -316,8 +316,12 @@ fn envelope_for<'a>(
 
 fn union<T: Ord>(into: &mut Vec<T>, values: impl IntoIterator<Item = T>) {
     into.extend(values);
-    into.sort_unstable();
-    into.dedup();
+    if into.len() > 1 {
+        if !into.is_sorted() {
+            into.sort_unstable();
+        }
+        into.dedup();
+    }
 }
 
 #[derive(Default)]
@@ -929,7 +933,9 @@ fn validate_check_form_envelopes(
         .iter()
         .map(|(machine, _)| *machine)
         .collect::<Vec<_>>();
-    undeclared.sort_unstable();
+    if undeclared.len() > 1 && !undeclared.is_sorted() {
+        undeclared.sort_unstable();
+    }
     let module = &elaboration.module;
     for row in rows {
         let machine = module
@@ -968,7 +974,7 @@ fn validate_check_form_envelopes(
         )
         .map_err(|reason| fault(row.machine, reason))?;
         if row.envelope.service_reach != machine.published_service_ceiling
-            || services(&row.envelope) != machine.published_synchronous_entries
+            || !services_match(&row.envelope, &machine.published_synchronous_entries)
             || row.envelope.suspends != machine.published_may_suspend
             || row.envelope.blocks != machine.published_may_block
         {
@@ -985,9 +991,14 @@ fn validate_requirement_envelopes(
     elaboration: &terminal_check_tables::program::Elaboration,
 ) -> Checked<()> {
     use terminal_check_tables::contracts::{Ceiling, StaticServiceCeiling};
+    if elaboration.requirement_ceilings.is_empty() && elaboration.requirements.is_empty() {
+        return Ok(());
+    }
     let module = &elaboration.module;
     let mut requirements = elaboration.requirements.clone();
-    requirements.sort_unstable();
+    if requirements.len() > 1 && !requirements.is_sorted() {
+        requirements.sort_unstable();
+    }
     let declarations = crate::static_contracts::requirement_declarations(elaboration)?;
     for (id, row) in elaboration.requirement_ceilings.iter() {
         let declaration = declarations.get(id).and_then(|source| *source);
@@ -1191,8 +1202,12 @@ fn judge_axes(
                 })?;
                 required.push(service);
                 required.extend_from_slice(&declaration.parents);
-                required.sort_unstable();
-                required.dedup();
+                if required.len() > 1 {
+                    if !required.is_sorted() {
+                        required.sort_unstable();
+                    }
+                    required.dedup();
+                }
             }
             if required
                 .iter()
@@ -1259,7 +1274,7 @@ fn judge_axes(
                 false,
             )?;
             if envelope.service_reach != machine.published_service_ceiling
-                || services(envelope) != machine.published_synchronous_entries
+                || !services_match(envelope, &machine.published_synchronous_entries)
             {
                 return Err(fault(
                     machine.id,
@@ -1302,7 +1317,7 @@ fn judge_axes(
             false,
         )?;
         if envelope.service_reach != boundary.published_service_ceiling
-            || services(envelope) != boundary.published_synchronous_entries
+            || !services_match(envelope, &boundary.published_synchronous_entries)
         {
             return Err(fault(
                 first,
@@ -1348,8 +1363,12 @@ fn judge_axes(
             {
                 ceiling.extend(dependency.upper_bound.iter().copied());
             }
-            ceiling.sort_unstable();
-            ceiling.dedup();
+            if ceiling.len() > 1 {
+                if !ceiling.is_sorted() {
+                    ceiling.sort_unstable();
+                }
+                ceiling.dedup();
+            }
             Cow::Owned(ceiling)
         };
         if envelope.service_reach.as_slice() != root_ceiling.as_ref() {
@@ -1917,8 +1936,12 @@ fn fixed_refinement_reach(
             }
         }
     }
-    fixed.sort_unstable();
-    fixed.dedup();
+    if fixed.len() > 1 {
+        if !fixed.is_sorted() {
+            fixed.sort_unstable();
+        }
+        fixed.dedup();
+    }
     Ok(fixed)
 }
 
@@ -2148,8 +2171,12 @@ fn direct_reach_excluding_parameters(
             }
         }
     }
-    services.sort_unstable();
-    services.dedup();
+    if services.len() > 1 {
+        if !services.is_sorted() {
+            services.sort_unstable();
+        }
+        services.dedup();
+    }
     Ok(services)
 }
 

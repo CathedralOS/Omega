@@ -153,6 +153,21 @@ public machine test_gs_regime_syscall_swapgs_diamond_and_violations()
         @mutable worklist[..]
     );
     require_true(conflict_err.error_code == 4u8 && conflict_err.site_id == 99u32);
+
+    // No-swapgs fast path returns OK without touching entry_states.
+    let ops_plain: [|gs|::GsOp; 1] = [|gs|::GsOp { kind: 3u8, op_id: 30u32 }];
+    states[0u64] = 9u8;
+    let plain_ok: |gs|::GsCheckResult = |gs|::validate_gs_regime(
+        3u64,
+        0u64,
+        false,
+        @blocks2[..],
+        @ops_plain[..],
+        @succs2[..],
+        @mutable states[..],
+        @mutable worklist[..]
+    );
+    require_true(plain_ok.error_code == 0u8 && states[0u64] == 9u8);
 }
 
 public machine test_fx_control_save_restore_invalidation_and_join()
@@ -245,6 +260,21 @@ public machine test_fx_control_save_restore_invalidation_and_join()
     let blocks_mut: [|fx|::FxBlock; 1] = [|fx|::FxBlock { op_start: 0u32, op_end: 5u32, term_kind: 0u8, edge_id: 50u32, succ_start: 0u32, succ_end: 0u32 }];
     let r2: |fx|::FxCheckResult = |fx|::validate_fx_control(1u64, 0u64, @blocks_mut[..], @ops_mut[..], @succs[..], @mutable states[..], @mutable worklist[..]);
     require_true(r2.error_code == 1u8 && r2.site_id == 103u32 && r2.source_fxrstor_op == 102u32);
+
+    // No-fxrstor fast path returns OK without touching entry_states.
+    let ops_plain: [|fx|::FxOp; 1] = [|fx|::FxOp { kind: 4u8, op_id: 200u32, image_slot: 0u32, root_mask: 0u64, is_exclusive_static: false }];
+    let blocks_plain: [|fx|::FxBlock; 1] = [|fx|::FxBlock { op_start: 0u32, op_end: 1u32, term_kind: 0u8, edge_id: 60u32, succ_start: 0u32, succ_end: 0u32 }];
+    states[0u64] = |fx|::FxState { control: 9u8, arbitrary_op: 0u32, canonical_images: 0u64 };
+    let r3: |fx|::FxCheckResult = |fx|::validate_fx_control(
+        1u64,
+        0u64,
+        @blocks_plain[..],
+        @ops_plain[..],
+        @succs[..],
+        @mutable states[..],
+        @mutable worklist[..]
+    );
+    require_true(r3.error_code == 0u8 && states[0u64].control == 9u8);
 }
 
 public machine test_operational_reachable_return_and_must_effect_dataflow()

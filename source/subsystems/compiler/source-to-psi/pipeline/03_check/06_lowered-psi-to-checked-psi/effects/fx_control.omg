@@ -342,6 +342,23 @@ machine fx_worklist_loop(
     }
 }
 
+machine has_fxrstor_op(
+    ops: @[FxOp],
+    op_index: u64
+) -> bool
+    requires op_index <= ops.length
+    terminates by ops.length - op_index
+{
+    transition op_index == ops.length {
+        true -> false,
+        false ->
+            match ops[op_index].kind == FX_OP_FXRSTOR {
+                true -> true,
+                false -> has_fxrstor_op(ops, op_index + 1u64)
+            }
+    }
+}
+
 public machine validate_fx_control(
     block_count: u64,
     entry_idx: u64,
@@ -356,13 +373,22 @@ public machine validate_fx_control(
     requires block_count <= entry_states.length
     requires worklist.length > 0u64
 {
-    _ = clear_fx_states(block_count, 0u64, entry_states);
-    match entry_idx < block_count && entry_idx < entry_states.length && entry_idx <= 4294967295u64 {
-        false -> FxCheckResult { error_code: 0u8, site_id: 0u32, source_fxrstor_op: 0u32 },
-        true -> {
-            entry_states[entry_idx] = FxState { control: 1u8, arbitrary_op: 0u32, canonical_images: 0u64 };
-            worklist[0u64] = entry_idx as u32;
-            fx_worklist_loop(1024u64, 1u64, block_count, blocks, ops, succs, entry_states, worklist)
+    match !has_fxrstor_op(ops, 0u64) {
+        true -> FxCheckResult { error_code: 0u8, site_id: 0u32, source_fxrstor_op: 0u32 },
+        false -> {
+            _ = clear_fx_states(block_count, 0u64, entry_states);
+            match entry_idx < block_count && entry_idx < entry_states.length && entry_idx <= 4294967295u64 {
+                false -> FxCheckResult { error_code: 0u8, site_id: 0u32, source_fxrstor_op: 0u32 },
+                true -> {
+                    entry_states[entry_idx] = FxState { control: 1u8, arbitrary_op: 0u32, canonical_images: 0u64 };
+                    worklist[0u64] = entry_idx as u32;
+                    let step_bound: u64 = match block_count <= 139748061164466300u64 {
+                        true -> 66u64 * block_count + 1u64,
+                        false -> 18446744073709551615u64
+                    };
+                    fx_worklist_loop(step_bound, 1u64, block_count, blocks, ops, succs, entry_states, worklist)
+                }
+            }
         }
     }
 }
