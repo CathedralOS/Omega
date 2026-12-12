@@ -1,5 +1,7 @@
 # Choosing when to share an intermediate value
 
+The [byte benchmark](byte_measurements.md) compares the extractor's proposal with the retained sequence. It counts unknown encodings and unresolved placements separately. Selection charges temporary copies for external outputs before it commits a rewrite.
+
 A multiply used twice can be computed once or folded into two instructions. The best choice for a second value in the same block can be different. The extractor compares complete schedules even when all paths rejoin at a single output. The [stage entry](../../optimize_selected_instructions.rs) runs the surrounding rewrites. The [graph pass](mod.rs) builds, rewrites and extracts each eligible region.
 
 ## Decision
