@@ -1,0 +1,186 @@
+use ieee_float_arithmetic.omg as ifa;
+
+public trait IeeeFloatArithmeticTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_residency_caps_op_classification_and_barrier_propagation()
+    satisfies IeeeFloatArithmeticTests::run
+    crashes? Trap
+{
+    let arm_caps: |ifa|::FloatResidencyCaps = |ifa|::target_float_residency_caps(|ifa|::ARCH_AARCH64, |ifa|::FMT_MACHO);
+    require_true(arm_caps.max_pure_vec_live == 12u64 && arm_caps.max_live_gpr_shadows == 12u64 && arm_caps.max_float64_block_params == 6u64);
+
+    let win_caps: |ifa|::FloatResidencyCaps = |ifa|::target_float_residency_caps(|ifa|::ARCH_X86_64, |ifa|::FMT_COFF);
+    require_true(win_caps.max_pure_vec_live == 6u64 && win_caps.max_float64_block_params == 6u64 && win_caps.max_float64_entry_params == 4u64);
+
+    let sysv_caps: |ifa|::FloatResidencyCaps = |ifa|::target_float_residency_caps(|ifa|::ARCH_X86_64, |ifa|::FMT_ELF);
+    require_true(sysv_caps.max_float64_block_params == 4u64 && sysv_caps.max_float64_intra_block == 3u64 && sysv_caps.max_float64_entry_params == 2u64);
+
+    require_true(|ifa|::is_register_float_placement(true, 1u64, true, 0u32, 8u32, 8u32));
+    require_true(!|ifa|::is_register_float_placement(true, 1u64, true, 0u32, 16u32, 16u32));
+    require_true(|ifa|::classify_supported_float_op(true, |ifa|::FLOAT_OP_ADD, 2u64) == |ifa|::SUPPORTED_BINARY);
+    require_true(|ifa|::classify_supported_float_op(true, |ifa|::FLOAT_OP_SQUARE_ROOT, 1u64) == |ifa|::SUPPORTED_UNARY);
+    require_true(|ifa|::classify_supported_float_op(true, |ifa|::FLOAT_OP_COMPARE_ORDERED, 2u64) == |ifa|::SUPPORTED_COMPARE);
+    require_true(|ifa|::classify_supported_float_op(false, |ifa|::FLOAT_OP_ADD, 2u64) == |ifa|::SUPPORTED_NONE);
+
+    // CFG: B0 -> {B1, B2}, B1 (barrier) -> B3, B2 (clean) -> B3.
+    // B3 is reachable after a barrier through B1; B0, B1, B2 are clean at entry.
+    let blocks: [|ifa|::CfgBlockSuccessors; 4] = [
+        |ifa|::CfgBlockSuccessors { succ_start: 0u64, succ_count: 2u64 },
+        |ifa|::CfgBlockSuccessors { succ_start: 2u64, succ_count: 1u64 },
+        |ifa|::CfgBlockSuccessors { succ_start: 3u64, succ_count: 1u64 },
+        |ifa|::CfgBlockSuccessors { succ_start: 4u64, succ_count: 0u64 }
+    ];
+    let succ_pool: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    let has_barrier: [bool; 4] = [false, true, false, false];
+    mutable after_barrier: [bool; 4];
+    let rounds: u64 = |ifa|::propagate_barrier_to_block_entries(@blocks[..], @succ_pool[..], @has_barrier[..], @mutable after_barrier[..]);
+    require_true(rounds >= 1u64);
+    require_true(!after_barrier[0u64] && !after_barrier[1u64] && !after_barrier[2u64] && after_barrier[3u64]);
+}
+
+public machine test_interval_pressure_packer_float64_propagation_and_shadow_eviction()
+    satisfies IeeeFloatArithmeticTests::run
+    crashes? Trap
+{
+    // Greedy interval pressure packing with cap=2:
+    // - v10: [0, 4] (admitted, pressure=1 on 0..=4)
+    // - v11: [1, 3] (admitted, pressure=2 on 1..=3)
+    // - v12: [2, 5] (rejected: pressure[2] == 2)
+    // - v13: [4, 5] (admitted: pressure[4] == 1 < 2, pressure[5] == 0 < 2)
+    let intervals: [|ifa|::IntraBlockFloatInterval; 4] = [
+        |ifa|::IntraBlockFloatInterval {
+            value_id: 12u32,
+            def_index: 2u32,
+            last_use_index: 5u32,
+            eligible: true
+        },
+        |ifa|::IntraBlockFloatInterval {
+            value_id: 10u32,
+            def_index: 0u32,
+            last_use_index: 4u32,
+            eligible: true
+        },
+        |ifa|::IntraBlockFloatInterval {
+            value_id: 13u32,
+            def_index: 4u32,
+            last_use_index: 5u32,
+            eligible: true
+        },
+        |ifa|::IntraBlockFloatInterval {
+            value_id: 11u32,
+            def_index: 1u32,
+            last_use_index: 3u32,
+            eligible: true
+        }
+    ];
+    mutable pressure: [u64; 6];
+    mutable selected: [u32; 4];
+    let packed_count: u64 = |ifa|::pack_intra_block_float_candidates(@intervals[..], 6u64, 2u64, @mutable pressure[..], @mutable selected[..]);
+    require_true(packed_count == 3u64);
+    require_true(selected[0u64] == 10u32 && selected[1u64] == 11u32 && selected[2u64] == 13u32);
+
+    // Backward FP-use propagation: slot 0 -> slot 1 -> slot 2 (has_fp_use=true), slot 3 unsupported.
+    mutable cands: [|ifa|::Float64CandidateRow; 4] = [
+        |ifa|::Float64CandidateRow {
+            value_id: 1u32,
+            origin_kind: |ifa|::ORIGIN_ENTRY_PARAM,
+            block_index: 0u32,
+            def_index: 0u32,
+            last_use_index: 0u32,
+            used_in_other_block: false,
+            has_fp_use: false,
+            unsupported: false
+        },
+        |ifa|::Float64CandidateRow {
+            value_id: 2u32,
+            origin_kind: |ifa|::ORIGIN_BLOCK_PARAM,
+            block_index: 1u32,
+            def_index: 0u32,
+            last_use_index: 0u32,
+            used_in_other_block: false,
+            has_fp_use: false,
+            unsupported: false
+        },
+        |ifa|::Float64CandidateRow {
+            value_id: 3u32,
+            origin_kind: |ifa|::ORIGIN_BLOCK_PARAM,
+            block_index: 2u32,
+            def_index: 0u32,
+            last_use_index: 0u32,
+            used_in_other_block: false,
+            has_fp_use: true,
+            unsupported: false
+        },
+        |ifa|::Float64CandidateRow {
+            value_id: 4u32,
+            origin_kind: |ifa|::ORIGIN_INTRA_BLOCK,
+            block_index: 2u32,
+            def_index: 1u32,
+            last_use_index: 2u32,
+            used_in_other_block: false,
+            has_fp_use: false,
+            unsupported: true
+        }
+    ];
+    let edges: [|ifa|::Float64BindingEdge; 3] = [
+        |ifa|::Float64BindingEdge { arg_slot: 0u32, param_slot: 1u32 },
+        |ifa|::Float64BindingEdge { arg_slot: 1u32, param_slot: 2u32 },
+        |ifa|::Float64BindingEdge { arg_slot: 3u32, param_slot: 2u32 }
+    ];
+    let prop_rounds: u64 = |ifa|::propagate_float64_fp_uses(@edges[..], @mutable cands[..]);
+    require_true(prop_rounds >= 2u64);
+    require_true(cands[0u64].has_fp_use && cands[1u64].has_fp_use && cands[2u64].has_fp_use && !cands[3u64].has_fp_use);
+
+    // FIFO GPR shadow eviction preserving vec_only entries when cap=2.
+    mutable live: [|ifa|::LiveFloatEntry; 5];
+    let n1: u64 = |ifa|::insert_live_float_with_shadow_cap(
+        @mutable live[..],
+        0u64,
+        |ifa|::LiveFloatEntry { value_id: 1u32, register_id: 10u32, vec_only: true },
+        2u64
+    );
+    let n2: u64 = |ifa|::insert_live_float_with_shadow_cap(
+        @mutable live[..],
+        n1,
+        |ifa|::LiveFloatEntry { value_id: 2u32, register_id: 11u32, vec_only: false },
+        2u64
+    );
+    let n3: u64 = |ifa|::insert_live_float_with_shadow_cap(
+        @mutable live[..],
+        n2,
+        |ifa|::LiveFloatEntry { value_id: 3u32, register_id: 12u32, vec_only: false },
+        2u64
+    );
+    // Inserting 3rd shadow evicts shadow value_id=2 while keeping vec_only value_id=1.
+    let n4: u64 = |ifa|::insert_live_float_with_shadow_cap(
+        @mutable live[..],
+        n3,
+        |ifa|::LiveFloatEntry { value_id: 4u32, register_id: 13u32, vec_only: false },
+        2u64
+    );
+    require_true(n4 == 3u64);
+    require_true(live[0u64].value_id == 1u32 && live[1u64].value_id == 3u32 && live[2u64].value_id == 4u32);
+}

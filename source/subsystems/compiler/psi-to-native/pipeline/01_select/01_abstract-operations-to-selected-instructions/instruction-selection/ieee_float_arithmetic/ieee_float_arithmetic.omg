@@ -1,0 +1,664 @@
+/*
+ieee_float_arithmetic.omg:
+1:1 Omega port of the scalar IEEE-754 float residency planner and live-register
+shadow tracker in
+`instruction-selection/src/instruction_selection/selection/scalar_graph/arithmetic/ieee_float_arithmetic.rs`:
+- Target residency caps (`target_float_residency_caps`)
+- Supported float op classification (`classify_supported_float_op`) and
+  register float placement validation (`is_register_float_placement`)
+- CFG barrier reachability propagation (`propagate_barrier_to_block_entries`)
+- Greedy ascending-`def_index` intra-block interval pressure packing
+  (`pack_intra_block_float_candidates`)
+- `FLOAT64` backward FP-use propagation and bounded selection
+  (`propagate_float64_fp_uses`, `select_float64_candidates`)
+- `LiveFloatRegisters` FIFO shadow eviction (`insert_live_float_with_shadow_cap`)
+
+Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` bound.
+*/
+
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_OTHER: u8 = 2u8;
+
+public const FMT_ELF: u8 = 0u8;
+public const FMT_MACHO: u8 = 1u8;
+public const FMT_COFF: u8 = 2u8;
+
+public const FLOAT_OP_OTHER: u8 = 0u8;
+public const FLOAT_OP_ADD: u8 = 1u8;
+public const FLOAT_OP_SUBTRACT: u8 = 2u8;
+public const FLOAT_OP_MULTIPLY: u8 = 3u8;
+public const FLOAT_OP_DIVIDE: u8 = 4u8;
+public const FLOAT_OP_MINIMUM: u8 = 5u8;
+public const FLOAT_OP_MAXIMUM: u8 = 6u8;
+public const FLOAT_OP_SQUARE_ROOT: u8 = 7u8;
+public const FLOAT_OP_CONVERT_FORMAT: u8 = 8u8;
+public const FLOAT_OP_COMPARE_ORDERED: u8 = 9u8;
+
+public const SUPPORTED_NONE: u8 = 0u8;
+public const SUPPORTED_BINARY: u8 = 1u8;
+public const SUPPORTED_UNARY: u8 = 2u8;
+public const SUPPORTED_COMPARE: u8 = 3u8;
+
+public const ORIGIN_BLOCK_PARAM: u8 = 0u8;
+public const ORIGIN_ENTRY_PARAM: u8 = 1u8;
+public const ORIGIN_INTRA_BLOCK: u8 = 2u8;
+
+public data FloatResidencyCaps [copy] {
+    max_pure_vec_live: u64;
+    max_entry_vec_params: u64;
+    max_live_gpr_shadows: u64;
+    max_float64_block_params: u64;
+    max_float64_intra_block: u64;
+    max_float64_entry_params: u64;
+}
+
+public data CfgBlockSuccessors [copy] {
+    succ_start: u64;
+    succ_count: u64;
+}
+
+public data IntraBlockFloatInterval [copy] {
+    value_id: u32;
+    def_index: u32;
+    last_use_index: u32;
+    eligible: bool;
+}
+
+public data Float64CandidateRow [copy] {
+    value_id: u32;
+    origin_kind: u8;
+    block_index: u32;
+    def_index: u32;
+    last_use_index: u32;
+    used_in_other_block: bool;
+    has_fp_use: bool;
+    unsupported: bool;
+}
+
+public data Float64BindingEdge [copy] {
+    arg_slot: u32;
+    param_slot: u32;
+}
+
+public data LiveFloatEntry [copy] {
+    value_id: u32;
+    register_id: u32;
+    vec_only: bool;
+}
+
+// Mirrors target residency cap constants (lines 24-41, 767-770, 1129-1145).
+public machine target_float_residency_caps(
+    architecture: u8,
+    object_format: u8
+) -> FloatResidencyCaps {
+    match architecture == ARCH_X86_64 {
+        false ->
+            FloatResidencyCaps {
+                max_pure_vec_live: 12u64,
+                max_entry_vec_params: 4u64,
+                max_live_gpr_shadows: 12u64,
+                max_float64_block_params: 6u64,
+                max_float64_intra_block: 6u64,
+                max_float64_entry_params: 4u64
+            },
+        true ->
+            match object_format == FMT_COFF {
+                true ->
+                    FloatResidencyCaps {
+                        max_pure_vec_live: 6u64,
+                        max_entry_vec_params: 4u64,
+                        max_live_gpr_shadows: 4u64,
+                        max_float64_block_params: 6u64,
+                        max_float64_intra_block: 6u64,
+                        max_float64_entry_params: 4u64
+                    },
+                false ->
+                    FloatResidencyCaps {
+                        max_pure_vec_live: 6u64,
+                        max_entry_vec_params: 4u64,
+                        max_live_gpr_shadows: 4u64,
+                        max_float64_block_params: 4u64,
+                        max_float64_intra_block: 3u64,
+                        max_float64_entry_params: 2u64
+                    }
+            }
+    }
+}
+
+// Mirrors `is_register_float_placement` (lines 305-315).
+public machine is_register_float_placement(
+    is_float_class: bool,
+    location_count: u64,
+    is_single_register: bool,
+    value_byte_offset: u32,
+    location_byte_size: u32,
+    shape_byte_size: u32
+) -> bool {
+    is_float_class && location_count == 1u64 && is_single_register && value_byte_offset == 0u32 && location_byte_size == shape_byte_size && (location_byte_size == 4u32
+        || location_byte_size == 8u32)
+}
+
+// Mirrors `classify_supported_float_op` (lines 381-421).
+public machine classify_supported_float_op(
+    supports_target: bool,
+    op_kind: u8,
+    argument_count: u64
+) -> u8 {
+    match supports_target {
+        false -> SUPPORTED_NONE,
+        true ->
+            match op_kind == FLOAT_OP_ADD || op_kind == FLOAT_OP_SUBTRACT || op_kind == FLOAT_OP_MULTIPLY || op_kind == FLOAT_OP_DIVIDE || op_kind == FLOAT_OP_MINIMUM
+                    || op_kind == FLOAT_OP_MAXIMUM {
+                true ->
+                    match argument_count == 2u64 {
+                        true -> SUPPORTED_BINARY,
+                        false -> SUPPORTED_NONE
+                    },
+                false ->
+                    match op_kind == FLOAT_OP_SQUARE_ROOT || op_kind == FLOAT_OP_CONVERT_FORMAT {
+                        true ->
+                            match argument_count == 1u64 {
+                                true -> SUPPORTED_UNARY,
+                                false -> SUPPORTED_NONE
+                            },
+                        false ->
+                            match op_kind == FLOAT_OP_COMPARE_ORDERED && argument_count == 2u64 {
+                                true -> SUPPORTED_COMPARE,
+                                false -> SUPPORTED_NONE
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of Step 3 barrier reachability propagation in `ScalarFloatPlan::analyze` (lines 610-657).
+public machine propagate_barrier_to_block_entries(
+    blocks: @[CfgBlockSuccessors],
+    succ_pool: @[u64],
+    block_has_barrier: @[bool],
+    after_barrier_at_entry: @mutable [bool]
+) -> u64
+    requires
+    blocks.length <= 256u64
+    requires
+    blocks.length == block_has_barrier.length
+    requires
+    blocks.length == after_barrier_at_entry.length
+{
+    init_false(after_barrier_at_entry, 0u64);
+    let max_rounds: u64 = blocks.length + 1u64;
+    fixpoint(blocks, succ_pool, block_has_barrier, after_barrier_at_entry, 0u64, max_rounds)
+
+    machine init_false(
+        flags: @mutable [bool],
+        block_index: u64
+    )
+        requires block_index <= flags.length
+        terminates by flags.length - block_index
+    {
+        transition (block_index < flags.length) {
+            false -> {
+            },
+            true -> {
+                flags[block_index] = false;
+                init_false(flags, block_index + 1u64)
+            }
+        }
+    }
+
+    machine mark_succs(
+        succ_pool: @[u64],
+        succ_start: u64,
+        succ_count: u64,
+        after_barrier: @mutable [bool],
+        edge_index: u64,
+        changed: bool
+    ) -> bool
+        requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
+        requires edge_index <= succ_count
+        terminates by succ_count - edge_index
+    {
+        transition (edge_index < succ_count) {
+            false -> changed,
+            true -> {
+                let target: u64 = succ_pool[succ_start + edge_index];
+                let marked: bool = match target < after_barrier.length && !after_barrier[target] {
+                    true -> {
+                        after_barrier[target] = true;
+                        true
+                    },
+                    false -> changed
+                };
+                mark_succs(succ_pool, succ_start, succ_count, after_barrier, edge_index + 1u64, marked)
+            }
+        }
+    }
+
+    machine sweep_blocks(
+        blocks: @[CfgBlockSuccessors],
+        succ_pool: @[u64],
+        block_has_barrier: @[bool],
+        after_barrier: @mutable [bool],
+        block_index: u64,
+        changed: bool
+    ) -> bool
+        requires
+        blocks.length == block_has_barrier.length &&
+        blocks.length == after_barrier.length
+        requires block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        transition (block_index < blocks.length) {
+            false -> changed,
+            true -> {
+                let propagates: bool = after_barrier[block_index] || block_has_barrier[block_index];
+                match propagates {
+                    false -> sweep_blocks(blocks, succ_pool, block_has_barrier, after_barrier, block_index + 1u64, changed),
+                    true -> {
+                        let span: CfgBlockSuccessors = blocks[block_index];
+                        transition span.succ_start <= succ_pool.length && span.succ_count <= succ_pool.length - span.succ_start {
+                            false -> sweep_blocks(blocks, succ_pool, block_has_barrier, after_barrier, block_index + 1u64, changed),
+                            true -> {
+                                let next_changed: bool = mark_succs(succ_pool, span.succ_start, span.succ_count, after_barrier, 0u64, changed);
+                                sweep_blocks(blocks, succ_pool, block_has_barrier, after_barrier, block_index + 1u64, next_changed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fixpoint(
+        blocks: @[CfgBlockSuccessors],
+        succ_pool: @[u64],
+        block_has_barrier: @[bool],
+        after_barrier: @mutable [bool],
+        rounds_done: u64,
+        budget: u64
+    ) -> u64
+        requires
+        blocks.length <= 256u64
+        requires
+        blocks.length == block_has_barrier.length &&
+        blocks.length == after_barrier.length
+        requires rounds_done <= 257u64 && budget <= 257u64 && rounds_done + budget <= 257u64
+        terminates by budget
+    {
+        transition (budget == 0u64) {
+            true -> rounds_done,
+            false -> {
+                let changed: bool = sweep_blocks(blocks, succ_pool, block_has_barrier, after_barrier, 0u64, false);
+                match changed {
+                    false -> rounds_done + 1u64,
+                    true -> fixpoint(blocks, succ_pool, block_has_barrier, after_barrier, rounds_done + 1u64, budget - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the greedy ascending-`def_index` interval pressure packer used in
+// `ScalarFloatPlan::analyze` (lines 783-800) and `analyze_float64_values` (lines 1180-1202).
+public machine pack_intra_block_float_candidates(
+    intervals: @[IntraBlockFloatInterval],
+    block_inst_count: u64,
+    pressure_cap: u64,
+    pressure_scratch: @mutable [u64],
+    selected_out: @mutable [u32]
+) -> u64
+    requires intervals.length <= 64u64
+    requires block_inst_count <= 256u64 && block_inst_count <= pressure_scratch.length
+    requires intervals.length <= selected_out.length
+{
+    match pressure_cap == 0u64 || block_inst_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            zero_pressure(pressure_scratch, block_inst_count, 0u64);
+            mutable visited: [bool; 64];
+            init_visited(@mutable visited[..], 0u64);
+            let max_selected: u64 = selected_out.length;
+            pack_loop(intervals, block_inst_count, pressure_cap, @mutable visited[..], pressure_scratch, selected_out, max_selected, 0u64, intervals.length)
+        }
+    }
+
+    machine zero_pressure(
+        pressure: @mutable [u64],
+        count: u64,
+        inst_index: u64
+    )
+        requires count <= pressure.length && inst_index <= count
+        terminates by count - inst_index
+    {
+        transition (inst_index < count) {
+            false -> {
+            },
+            true -> {
+                pressure[inst_index] = 0u64;
+                zero_pressure(pressure, count, inst_index + 1u64)
+            }
+        }
+    }
+
+    machine init_visited(
+        visited: @mutable [bool],
+        slot_index: u64
+    )
+        requires slot_index <= visited.length
+        terminates by visited.length - slot_index
+    {
+        transition (slot_index < visited.length) {
+            false -> {
+            },
+            true -> {
+                visited[slot_index] = false;
+                init_visited(visited, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine find_next_earliest(
+        intervals: @[IntraBlockFloatInterval],
+        visited: @[bool],
+        scan_index: u64,
+        has_best: bool,
+        best_index: u64
+    ) -> u64
+        requires intervals.length <= 64u64 && visited.length == 64u64
+        requires scan_index <= intervals.length
+        requires !has_best || best_index < intervals.length
+        terminates by intervals.length - scan_index
+    {
+        transition (scan_index < intervals.length) {
+            false ->
+                match has_best {
+                    true -> best_index,
+                    false -> 64u64
+                },
+            true -> {
+                let row: IntraBlockFloatInterval = intervals[scan_index];
+                match visited[scan_index] || !row.eligible {
+                    true -> find_next_earliest(intervals, visited, scan_index + 1u64, has_best, best_index),
+                    false -> {
+                        let take_current: bool = match !has_best {
+                            true -> true,
+                            false -> row.def_index < intervals[best_index].def_index
+                        };
+                        match take_current {
+                            true -> find_next_earliest(intervals, visited, scan_index + 1u64, true, scan_index),
+                            false -> find_next_earliest(intervals, visited, scan_index + 1u64, has_best, best_index)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine range_fits(
+        pressure: @[u64],
+        cap: u64,
+        cursor: u64,
+        end_exclusive: u64
+    ) -> bool
+        requires cursor <= end_exclusive && end_exclusive <= pressure.length
+        terminates by end_exclusive - cursor
+    {
+        transition (cursor < end_exclusive) {
+            false -> true,
+            true ->
+                match pressure[cursor] < cap {
+                    false -> false,
+                    true -> range_fits(pressure, cap, cursor + 1u64, end_exclusive)
+                }
+        }
+    }
+
+    machine bump_range(
+        pressure: @mutable [u64],
+        cursor: u64,
+        end_exclusive: u64
+    )
+        requires cursor <= end_exclusive && end_exclusive <= pressure.length
+        terminates by end_exclusive - cursor
+    {
+        transition (cursor < end_exclusive) {
+            false -> {
+            },
+            true -> {
+                let current: u64 = pressure[cursor];
+                let next_val: u64 = match current < 18446744073709551615u64 {
+                    true -> current + 1u64,
+                    false -> current
+                };
+                pressure[cursor] = next_val;
+                bump_range(pressure, cursor + 1u64, end_exclusive)
+            }
+        }
+    }
+
+    machine pack_loop(
+        intervals: @[IntraBlockFloatInterval],
+        block_inst_count: u64,
+        cap: u64,
+        visited: @mutable [bool],
+        pressure: @mutable [u64],
+        selected_out: @mutable [u32],
+        max_selected: u64,
+        selected_count: u64,
+        remaining: u64
+    ) -> u64
+        requires intervals.length <= 64u64 && visited.length == 64u64
+        requires block_inst_count >= 1u64 && block_inst_count <= 256u64 && block_inst_count <= pressure.length
+        requires max_selected == selected_out.length && selected_count <= max_selected
+        terminates by remaining
+    {
+        transition (remaining == 0u64) {
+            true -> selected_count,
+            false -> {
+                let best_index: u64 = find_next_earliest(intervals, @visited[..], 0u64, false, 0u64);
+                match best_index < intervals.length && best_index < 64u64 {
+                    false -> selected_count,
+                    true -> {
+                        visited[best_index] = true;
+                        let item: IntraBlockFloatInterval = intervals[best_index];
+                        let start: u64 = item.def_index as u64;
+                        let raw_end: u64 = item.last_use_index as u64;
+                        let clamped_end: u64 = match raw_end < block_inst_count {
+                            true -> raw_end,
+                            false -> block_inst_count - 1u64
+                        };
+                        let range_valid: bool = start <= clamped_end && clamped_end < block_inst_count && clamped_end + 1u64 <= pressure.length;
+                        let next_selected: u64 = match range_valid {
+                            false -> selected_count,
+                            true ->
+                                match range_fits(@pressure[..], cap, start, clamped_end + 1u64) && selected_count < max_selected {
+                                    false -> selected_count,
+                                    true -> {
+                                        bump_range(pressure, start, clamped_end + 1u64);
+                                        selected_out[selected_count] = item.value_id;
+                                        selected_count + 1u64
+                                    }
+                                }
+                        };
+                        pack_loop(intervals, block_inst_count, cap, visited, pressure, selected_out, max_selected, next_selected, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `analyze_float64_values` backward FP-use propagation (lines 1114-1127).
+public machine propagate_float64_fp_uses(
+    binding_edges: @[Float64BindingEdge],
+    candidates: @mutable [Float64CandidateRow]
+) -> u64
+    requires candidates.length <= 256u64
+{
+    match binding_edges.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let max_rounds: u64 = candidates.length + 1u64;
+            fixpoint(binding_edges, candidates, 0u64, max_rounds)
+        }
+    }
+
+    machine sweep_edges(
+        binding_edges: @[Float64BindingEdge],
+        candidates: @mutable [Float64CandidateRow],
+        edge_index: u64,
+        changed: bool
+    ) -> bool
+        requires edge_index <= binding_edges.length
+        terminates by binding_edges.length - edge_index
+    {
+        transition (edge_index < binding_edges.length) {
+            false -> changed,
+            true -> {
+                let edge: Float64BindingEdge = binding_edges[edge_index];
+                let arg_slot: u64 = edge.arg_slot as u64;
+                let param_slot: u64 = edge.param_slot as u64;
+                let should_propagate: bool = arg_slot < candidates.length && param_slot < candidates.length && !candidates[arg_slot].unsupported
+                    && !candidates[param_slot].unsupported && candidates[param_slot].has_fp_use && !candidates[arg_slot].has_fp_use;
+                match should_propagate {
+                    true -> {
+                        candidates[arg_slot].has_fp_use = true;
+                        sweep_edges(binding_edges, candidates, edge_index + 1u64, true)
+                    },
+                    false -> sweep_edges(binding_edges, candidates, edge_index + 1u64, changed)
+                }
+            }
+        }
+    }
+
+    machine fixpoint(
+        binding_edges: @[Float64BindingEdge],
+        candidates: @mutable [Float64CandidateRow],
+        rounds_done: u64,
+        budget: u64
+    ) -> u64
+        requires candidates.length <= 256u64
+        requires rounds_done <= 257u64 && budget <= 257u64 && rounds_done + budget <= 257u64
+        terminates by budget
+    {
+        transition (budget == 0u64) {
+            true -> rounds_done,
+            false -> {
+                let changed: bool = sweep_edges(binding_edges, candidates, 0u64, false);
+                match changed {
+                    false -> rounds_done + 1u64,
+                    true -> fixpoint(binding_edges, candidates, rounds_done + 1u64, budget - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `LiveFloatRegisters::insert_with_shadow_cap` FIFO eviction (lines 1390-1414).
+public machine insert_live_float_with_shadow_cap(
+    entries: @mutable [LiveFloatEntry],
+    entry_count: u64,
+    new_entry: LiveFloatEntry,
+    max_shadows: u64
+) -> u64
+    requires entry_count <= entries.length && entries.length >= 1u64
+    ensures result <= entries.length
+{
+    let max_capacity: u64 = entries.length;
+    let shadow_count: u64 = match new_entry.vec_only {
+        true -> 0u64,
+        false -> count_shadows(@entries[..], entry_count, 0u64, 0u64)
+    };
+    let count_after_evict: u64 = match !new_entry.vec_only && shadow_count >= max_shadows {
+        false -> entry_count,
+        true -> {
+            let evict_index: u64 = find_first_shadow(@entries[..], entry_count, 0u64);
+            remove_at_if_valid(entries, entry_count, max_capacity, evict_index)
+        }
+    };
+    match count_after_evict < max_capacity {
+        true -> {
+            entries[count_after_evict] = new_entry;
+            count_after_evict + 1u64
+        },
+        false -> count_after_evict
+    }
+
+    machine count_shadows(
+        entries: @[LiveFloatEntry],
+        count: u64,
+        entry_index: u64,
+        acc: u64
+    ) -> u64
+        requires count <= entries.length && entry_index <= count && acc <= entry_index
+        terminates by count - entry_index
+    {
+        transition (entry_index < count) {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match !entries[entry_index].vec_only {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_shadows(entries, count, entry_index + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine find_first_shadow(
+        entries: @[LiveFloatEntry],
+        count: u64,
+        entry_index: u64
+    ) -> u64
+        requires count <= entries.length && entry_index <= count
+        terminates by count - entry_index
+    {
+        transition (entry_index < count) {
+            false -> count,
+            true ->
+                match !entries[entry_index].vec_only {
+                    true -> entry_index,
+                    false -> find_first_shadow(entries, count, entry_index + 1u64)
+                }
+        }
+    }
+
+    machine shift_left(
+        entries: @mutable [LiveFloatEntry],
+        count: u64,
+        write_index: u64
+    )
+        requires count <= entries.length && write_index < count
+        terminates by count - write_index
+    {
+        transition (write_index + 1u64 < count) {
+            false -> {
+            },
+            true -> {
+                entries[write_index] = entries[write_index + 1u64];
+                shift_left(entries, count, write_index + 1u64)
+            }
+        }
+    }
+
+    machine remove_at_if_valid(
+        entries: @mutable [LiveFloatEntry],
+        entry_count: u64,
+        max_capacity: u64,
+        evict_index: u64
+    ) -> u64
+        requires max_capacity == entries.length && entry_count <= max_capacity
+        ensures result <= max_capacity
+    {
+        match evict_index < entry_count {
+            false -> entry_count,
+            true -> {
+                shift_left(entries, entry_count, evict_index);
+                entry_count - 1u64
+            }
+        }
+    }
+}
