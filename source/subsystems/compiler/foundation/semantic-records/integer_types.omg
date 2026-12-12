@@ -530,6 +530,85 @@ public machine int_type_compare_with(
     }
 }
 
+// Interpret an admitted compact operand using its carrier, including signed
+// sub-word values stored in the low bits of an interpreter slot.
+public machine int_type_from_bits(
+    integer_type: IntegerType,
+    bits: u64
+) -> OptIntegerVal {
+    let width: u64 = integer_type.width.bits as u64;
+    transition {
+        !int_type_has_closed_bits(integer_type) || width == 0 || width > 64 -> none_val(),
+        integer_type.sign == |ic|::SIGN_SIGNED -> some_val(int_val_s(sign_extend_u64(bits, width))),
+        _ -> some_val(int_val_u(bits & |br|::bit_width_mask_u64(width)))
+    }
+}
+
+public machine int_val_bits(
+    value: IntegerVal
+) -> u64 {
+    transition value.is_signed {
+        true -> i64_to_u64_bits(value.signed_val),
+        _ -> value.unsigned_val
+    }
+}
+
+machine absolute_value(
+    value: IntegerVal
+) -> u64 {
+    transition value.is_signed && value.signed_val < 0i64 {
+        true -> 0u64 -% i64_to_u64_bits(value.signed_val),
+        _ -> int_val_bits(value)
+    }
+}
+
+public machine int_type_exact_mul(
+    integer_type: IntegerType,
+    left: IntegerVal,
+    right: IntegerVal
+) -> OptIntegerVal {
+    let negative: bool = (left.signed_val < 0i64) != (right.signed_val < 0i64);
+    let bound: OptIntegerVal = match negative {
+        true -> int_type_minimum_value(integer_type),
+        _ -> int_type_maximum_value(integer_type)
+    };
+    let factor: u64 = absolute_value(left);
+    transition {
+        !bound.some || !int_type_admits_val(integer_type, left) || !int_type_admits_val(integer_type, right) -> none_val(),
+        factor != 0 && absolute_value(right) > absolute_value(bound.value) / factor -> none_val(),
+        _ -> int_type_from_bits(integer_type, int_val_bits(left) *% int_val_bits(right))
+    }
+}
+
+// Quotient and remainder share a definedness condition and truncate toward
+// zero. Work in magnitudes so even the signed minimum has a representation.
+public machine int_type_exact_div_rem(
+    integer_type: IntegerType,
+    left: IntegerVal,
+    right: IntegerVal,
+    remainder: bool
+) -> OptIntegerVal {
+    let minimum: OptIntegerVal = int_type_minimum_value(integer_type);
+    let divisor: u64 = absolute_value(right);
+    transition {
+        divisor == 0 || !minimum.some || !int_type_admits_val(integer_type, left) || !int_type_admits_val(integer_type, right) -> none_val(),
+        left.is_signed && left.signed_val == minimum.value.signed_val && right.signed_val == -1i64 -> none_val(),
+        _ -> {
+            let dividend: u64 = absolute_value(left);
+            let absolute: u64 = match remainder {
+                true -> dividend % divisor,
+                _ -> dividend / divisor
+            };
+            let negative: bool = (left.signed_val < 0i64) != (!remainder && right.signed_val < 0i64);
+            let bits: u64 = match negative {
+                true -> 0u64 -% absolute,
+                _ -> absolute
+            };
+            int_type_from_bits(integer_type, bits)
+        }
+    }
+}
+
 public machine int_type_exact_add(
     t: IntegerType,
     a: IntegerVal,

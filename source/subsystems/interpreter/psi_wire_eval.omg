@@ -728,15 +728,10 @@ public machine append_checked_ir_to_psi(
         let oslot: u64 = m.op_count + 1;
         let a0_is_val: bool = inst.op == 7 || inst.op == 8 || inst.op == 24 || inst.op == 59 || inst.op == 60 || inst.op == 96 || inst.op == 97
             || inst.op == 104;
-        let a0_ty_raw: u16 = match a0_is_val && inst.arg0 > 0 && inst.arg0 < 1024 {
-            true -> ir.vals[inst.arg0].type_id,
-            _ -> 0
+        let a0_ty: u16 = match a0_is_val {
+            true -> operand_type(prog, ir, inst.arg0),
+            _ -> |psi|::TY_NONE
         };
-        let a0_vid: u64 = match a0_is_val {
-            true -> inst.arg0,
-            _ -> 0
-        };
-        let a0_ty: u16 = |pw_cod|::ir_unqual_scalar_ty(prog, ir, a0_vid, |pw_cod|::strip_ir_domains(prog, a0_ty_raw), 0);
         let a0_is_at: bool = (inst.op >= 71 && inst.op <= 75) && inst.arg0 > 0 && inst.arg0 < |psi|::MAX_PLACES;
         let a0_pty: u16 = match a0_is_at {
             true -> |psi|::strip_domains(prog, ir.places[inst.arg0].type_id),
@@ -999,6 +994,17 @@ public machine append_checked_ir_to_psi(
                 _ -> 0
             }
         }
+        machine operand_type(
+            program: @|pops|::ProgramArena,
+            body: @|psi|::TerminalMachine,
+            operand: u64
+        ) -> u16 {
+            transition operand > 0 && operand < |psi|::MAX_VALS {
+                true -> |pw_cod|::ir_unqual_scalar_ty(program, body, operand, body.vals[operand].type_id, 0),
+                _ -> |psi|::TY_NONE
+            }
+        }
+
         machine compute_raw_imm(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
@@ -1092,6 +1098,8 @@ public machine append_checked_ir_to_psi(
                     },
                 43 -> pack_op43(prog, ir, inst),
                 24 -> signed_w,
+                26 -> shift_immediate(prog, ir, inst),
+                27 -> shift_immediate(prog, ir, inst),
                 59 -> signed_w,
                 60 -> signed_w,
                 7 ->
@@ -1158,6 +1166,16 @@ public machine append_checked_ir_to_psi(
                 97 -> ((a0_ty as u64) << 16) | 256u64 | (inst.imm & 255),
                 104 -> ((a0_ty as u64) << 16) | (inst.imm & 65535),
                 _ -> inst.imm
+            }
+            // The count has its own width and sign. Existing modules with
+            // no count type use the original unsigned slot representation.
+            machine shift_immediate(
+                program: @|pops|::ProgramArena,
+                body: @|psi|::TerminalMachine,
+                instruction: |psi|::Inst
+            ) -> u64 {
+                let count_type: u16 = operand_type(program, body, instruction.arg1);
+                ((count_type as u64) << 16) | (instruction.imm & 255)
             }
             machine pack_reflect_query_imm(
                 prog: @|pops|::ProgramArena,
