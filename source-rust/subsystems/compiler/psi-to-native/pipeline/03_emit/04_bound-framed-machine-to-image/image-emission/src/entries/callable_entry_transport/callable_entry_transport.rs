@@ -92,9 +92,9 @@ fn check_entry_contract(
     match bridge {
         Some(bridge)
             if needs_bridge
-                && bridge.request() == &request
                 && bridge.installed_interrupt() == installed.map(|(_, plan)| plan)
-                && bridge.complete_effects() == effects =>
+                && bridge.complete_effects() == effects
+                && bridge.request() == &request =>
         {
             crate::published_entry_bytes::verify_entry_bridge_bytes(bridge, bridge.bytes())
                 .map_err(Error::NativeEntryBridge)

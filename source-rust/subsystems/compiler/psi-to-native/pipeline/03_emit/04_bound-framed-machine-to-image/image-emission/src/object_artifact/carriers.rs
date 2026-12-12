@@ -100,12 +100,12 @@ impl ObjectArtifact {
             diagnostics::Diagnostic::error("entry has no current function or calling contract")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
         };
-        let function = self
-            .emission_facts()
-            .program
-            .functions
-            .iter()
-            .find(|row| row.machine == self.entry)
+        let functions = &self.emission_facts().program.functions;
+        let function = usize::try_from(self.entry.get().saturating_sub(1))
+            .ok()
+            .and_then(|index| functions.get(index))
+            .filter(|row| row.machine == self.entry)
+            .or_else(|| functions.iter().find(|row| row.machine == self.entry))
             .ok_or_else(absent)?;
         let abi = self
             .physical_facts()
@@ -184,7 +184,9 @@ impl ObjectArtifact {
         }
         let mut rows = Vec::new();
         collect(self, &mut rows);
-        rows.sort_unstable_by_key(|row| (row.entry(), row.installation(), row.condition_tag()));
+        if rows.len() > 1 {
+            rows.sort_unstable_by_key(|row| (row.entry(), row.installation(), row.condition_tag()));
+        }
         rows
     }
 
@@ -316,6 +318,12 @@ impl ObjectArtifact {
     }
 
     pub fn function_on_machine(&self, machine: MachineId) -> Option<&ObjectFunction> {
+        if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
+            && let Some(function) = self.functions.get(index)
+            && function.machine == machine
+        {
+            return Some(function);
+        }
         self.functions
             .iter()
             .find(|function| function.machine == machine)
