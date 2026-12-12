@@ -14,8 +14,9 @@ pub fn collect_root_bindings(
 ) -> Result<Vec<RootBinding>, Vec<Diagnostic>> {
     let mut bindings: Vec<RootBinding> = Vec::with_capacity(executed.len());
     let mut diagnostics = Vec::new();
+    let mut candidates = Vec::new();
     for binding in executed {
-        let slot = binding.slot.clone();
+        let slot = binding.slot.as_str();
         let (implementation, implementation_symbol) = match &binding.implementation {
             RootBindingSelection::Described(described) => {
                 if slot != described.slot {
@@ -47,10 +48,10 @@ pub fn collect_root_bindings(
                             .with_source_span(binding.source_span),
                     ]
                 })?;
-                (described.machine_name.clone(), selected)
+                (described.machine_name.as_str(), selected)
             }
             RootBindingSelection::AuthoredPath(implementation) => {
-                let implementation = implementation.clone();
+                let implementation = implementation.as_str();
                 let occurrence = typed.symbols.rejoin_product_occurrence(binding.source_span);
                 if occurrence.span.start != occurrence.span.end
                     && typed
@@ -67,25 +68,31 @@ pub fn collect_root_bindings(
                     );
                     continue;
                 }
-                let scope = super::ProductScope::new(typed, occurrence, &implementation);
-                let mut candidates = typed
-                    .machines()
-                    .iter()
-                    .filter(|machine| typed.symbols.symbol_source_is_selected(machine.symbol))
-                    .filter(|machine| scope.contains(typed, machine.symbol, machine.is_public))
-                    .collect::<Vec<_>>();
-                if candidates
-                    .iter()
-                    .any(|machine| typed.symbols.display_path(machine.symbol, "::") == scope.path)
-                {
-                    candidates.retain(|machine| {
-                        typed.symbols.display_path(machine.symbol, "::") == scope.path
-                    });
+                let scope = super::ProductScope::new(typed, occurrence, implementation);
+                candidates.clear();
+                candidates.extend(
+                    typed
+                        .machines()
+                        .iter()
+                        .filter(|machine| typed.symbols.symbol_source_is_selected(machine.symbol))
+                        .filter(|machine| scope.contains(typed, machine.symbol, machine.is_public)),
+                );
+                if candidates.len() > 1 {
+                    let exact_candidates: Vec<_> = candidates
+                        .iter()
+                        .copied()
+                        .filter(|machine| {
+                            typed.symbols.display_path(machine.symbol, "::") == scope.path
+                        })
+                        .collect();
+                    if !exact_candidates.is_empty() {
+                        candidates = exact_candidates;
+                    }
                 }
                 match candidates.as_slice() {
                     [machine] => (implementation, machine.symbol),
                     [] => {
-                        let probe = super::ProductScope::probe(&implementation);
+                        let probe = super::ProductScope::probe(implementation);
                         let message = if typed.machines().iter().any(|machine| {
                             machine.name.as_str() == probe
                                 || typed.symbols.display_path(machine.symbol, "::") == probe
@@ -131,8 +138,8 @@ pub fn collect_root_bindings(
             continue;
         }
         bindings.push(RootBinding {
-            slot,
-            implementation,
+            slot: slot.to_owned(),
+            implementation: implementation.to_owned(),
             implementation_symbol,
             source_span: Some(binding.source_span),
         });

@@ -1,0 +1,154 @@
+use authored_defaults.omg as defaults;
+use root_bindings.omg as bindings;
+
+public trait CompilerDriverRootBindingsAndAuthoredDefaultsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal()
+    satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
+    crashes? Trap
+{
+    let candidates: [|bindings|::MachineBindingCandidate; 3] = [
+        |bindings|::MachineBindingCandidate {
+            symbol_id: 10u64,
+            is_selected: true,
+            in_scope: true,
+            display_path_id: 100u64,
+            name_id: 50u64
+        },
+        |bindings|::MachineBindingCandidate {
+            symbol_id: 20u64,
+            is_selected: true,
+            in_scope: true,
+            display_path_id: 200u64,
+            name_id: 50u64
+        },
+        |bindings|::MachineBindingCandidate {
+            symbol_id: 30u64,
+            is_selected: true,
+            in_scope: false,
+            display_path_id: 300u64,
+            name_id: 60u64
+        }
+    ];
+
+    // Exact path disambiguates when >1 scoped candidates match
+    let reqs_ok: [|bindings|::RootBindingRequest; 2] = [
+        |bindings|::RootBindingRequest {
+            slot_id: 1u64,
+            mode: |bindings|::BINDING_MODE_AUTHORED_PATH,
+            described_slot_id: 0u64,
+            described_rejoin_ok: false,
+            described_symbol_id: 0u64,
+            has_non_empty_span: true,
+            occurrence_source_selected: true,
+            scope_path_id: 200u64,
+            probe_id: 50u64
+        },
+        |bindings|::RootBindingRequest {
+            slot_id: 2u64,
+            mode: |bindings|::BINDING_MODE_DESCRIBED,
+            described_slot_id: 2u64,
+            described_rejoin_ok: true,
+            described_symbol_id: 10u64,
+            has_non_empty_span: false,
+            occurrence_source_selected: true,
+            scope_path_id: 0u64,
+            probe_id: 0u64
+        }
+    ];
+    mutable table: |bindings|::AdmittedRootBindingTable;
+    let status: u8 = |bindings|::collect_root_bindings(reqs_ok[0u64..2u64], candidates[0u64..3u64], @mutable table);
+    require_true(status == |bindings|::ROOT_BIND_OK && table.count == 2u64);
+    require_true(table.rows[0u64].implementation_symbol_id == 20u64);
+    require_true(table.rows[1u64].implementation_symbol_id == 10u64);
+
+    // Negative twin 1: duplicate root slot refuses
+    let dup_reqs: [|bindings|::RootBindingRequest; 2] = [reqs_ok[0u64], reqs_ok[0u64]];
+    mutable dup_table: |bindings|::AdmittedRootBindingTable;
+    require_true(|bindings|::collect_root_bindings(dup_reqs[0u64..2u64], candidates[0u64..3u64], @mutable dup_table) == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
+
+    // Negative twin 2: out-of-scope existing machine yields package-visibility error
+    let invisible_req: [|bindings|::RootBindingRequest; 1] = [|bindings|::RootBindingRequest { slot_id: 3u64, mode: |bindings|::BINDING_MODE_AUTHORED_PATH, described_slot_id: 0u64, described_rejoin_ok: false, described_symbol_id: 0u64, has_non_empty_span: true, occurrence_source_selected: true, scope_path_id: 300u64, probe_id: 60u64 }];
+    mutable inv_table: |bindings|::AdmittedRootBindingTable;
+    require_true(|bindings|::collect_root_bindings(invisible_req[0u64..1u64], candidates[2u64..3u64], @mutable inv_table) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
+}
+
+public machine test_authored_defaults_harvest_and_conflict_refusals()
+    satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
+    crashes? Trap
+{
+    let good_stmts: [|defaults|::AuthoredDefaultStatement; 2] = [
+        |defaults|::AuthoredDefaultStatement {
+            is_call_statement: true,
+            target_is_select_provider: true,
+            target_resolved_to_machine: false,
+            static_argument_count: 2u64,
+            value_argument_count: 1u64,
+            slot_has_application: false,
+            provider_has_application: false,
+            slot_resolved: true,
+            provider_resolved: true,
+            subject_declaration_id: 100u64,
+            provider_symbol_id: 500u64
+        },
+        |defaults|::AuthoredDefaultStatement {
+            is_call_statement: true,
+            target_is_select_provider: true,
+            target_resolved_to_machine: false,
+            static_argument_count: 2u64,
+            value_argument_count: 1u64,
+            slot_has_application: false,
+            provider_has_application: false,
+            slot_resolved: true,
+            provider_resolved: true,
+            subject_declaration_id: 100u64,
+            provider_symbol_id: 500u64
+        }
+    ];
+    mutable harvested: |defaults|::HarvestedDefaultTable;
+    let status: u8 = |defaults|::harvest_authored_defaults(good_stmts[0u64..2u64], @mutable harvested);
+    require_true(status == |defaults|::DEFAULT_OK && harvested.count == 2u64);
+
+    // Negative twin 1: two different providers for same slot conflict
+    let conflict_stmts: [|defaults|::AuthoredDefaultStatement; 2] = [
+        good_stmts[0u64],
+        |defaults|::AuthoredDefaultStatement {
+            is_call_statement: true,
+            target_is_select_provider: true,
+            target_resolved_to_machine: false,
+            static_argument_count: 2u64,
+            value_argument_count: 1u64,
+            slot_has_application: false,
+            provider_has_application: false,
+            slot_resolved: true,
+            provider_resolved: true,
+            subject_declaration_id: 100u64,
+            provider_symbol_id: 501u64
+        }
+    ];
+    mutable conflict_out: |defaults|::HarvestedDefaultTable;
+    require_true(|defaults|::harvest_authored_defaults(conflict_stmts[0u64..2u64], @mutable conflict_out) == |defaults|::DEFAULT_CONFLICTING_PROVIDERS);
+
+    // Negative twin 2: explicit composition mode (2 value args) refuses
+    mutable explicit_mode: |defaults|::AuthoredDefaultStatement = good_stmts[0u64];
+    explicit_mode.value_argument_count = 2u64;
+    require_true(|defaults|::validate_authored_default_statement(explicit_mode) == |defaults|::DEFAULT_EXPLICIT_COMPOSITION_MODE);
+}

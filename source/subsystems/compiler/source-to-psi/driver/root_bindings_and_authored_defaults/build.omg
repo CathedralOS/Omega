@@ -1,0 +1,8 @@
+use root_bindings_and_authored_defaults_test.omg as binding_default_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_root_bindings_and_authored_defaults" };
+    _ = builder.tests.group::<|binding_default_tests|::CompilerDriverRootBindingsAndAuthoredDefaultsTests::run>();
+}
