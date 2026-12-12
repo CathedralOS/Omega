@@ -9,6 +9,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_relations.omg as crel;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_arith.omg as cari;
 
 machine atomic_type_size(
     prog: @|pops|::ProgramArena,
@@ -1284,7 +1285,29 @@ public machine check_recast_inst(
                 true -> cs.val_lo[lo_v] * esz,
                 _ -> 0
             };
-            let align_ok: bool = dst_al <= si.align && (dst_al <= esz || (is_sub && lo_ok && lo_bytes % dst_al == 0));
+            let src_lid: u64 = cs.place_loan_id[src_pid] as u64;
+            let root_pid: u64 = match src_lid > 0 && src_lid < 32 && cs.loan_root_is_recast[src_lid] == 0 {
+                true -> cs.loan_root[src_lid] as u64,
+                _ -> 0
+            };
+            let root_align: u64 = match root_pid > 0 && root_pid < |psi|::MAX_PLACES && dst_al > 0 && (cs.loan_byte_lo[src_lid] % dst_al) == 0 {
+                true -> place_pointee_info(prog, ir, root_pid).align,
+                _ -> 1
+            };
+            let base_align: u64 = match root_align > si.align {
+                true -> root_align,
+                _ -> si.align
+            };
+            let lo_mod_need: u64 = match dst_al > 0 && esz > 0 && (dst_al % esz) == 0 {
+                true -> dst_al / esz,
+                _ -> 0
+            };
+            let lo_mod_res: |cint|::SmOpt = match is_sub && !lo_ok && lo_mod_need > 0 && lo_v > 0 && lo_v < 1024 {
+                true -> |cari|::const_mod_residue(ir, cs, lo_v, lo_mod_need, idx),
+                _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
+            };
+            let lo_aligned: bool = (lo_ok && dst_al > 0 && (lo_bytes % dst_al) == 0) || (lo_mod_res.ok && lo_mod_res.val.mag == 0);
+            let align_ok: bool = dst_al <= base_align && (dst_al <= esz || (is_sub && lo_aligned));
             let geom_ok: bool = si.ok && dst_sz > 0 && want_el > 0 && slice_len_proved_eq(ir, di, want_el, cs) && align_ok;
             let same_ty: bool = ei.tid != 0 && ei.tid == dst_pt;
             let is_mut: bool = dst_acc == |psi|::ACCESS_MUT;
@@ -1371,15 +1394,38 @@ public machine check_recast_inst(
             requires lo_v < |psi|::MAX_VALS, hi_v < |psi|::MAX_VALS
             terminates?
         {
-            let hdi: u64 = ir.vals[hi_v].def_inst;
-            let ldi: u64 = ir.vals[lo_v].def_inst;
+            let lo_eff: u64 = peel_cast_nn(ir, lo_v);
+            let hi_eff: u64 = peel_cast_nn(ir, hi_v);
+            let hdi: u64 = match hi_eff > 0 && hi_eff < |psi|::MAX_VALS {
+                true -> ir.vals[hi_eff].def_inst,
+                _ -> 0
+            };
+            let ldi: u64 = match lo_eff > 0 && lo_eff < |psi|::MAX_VALS {
+                true -> ir.vals[lo_eff].def_inst,
+                _ -> 0
+            };
             let lo_pid: u64 = match ldi > 0 && ldi < 1024 && ir.insts[ldi].op == |psi|::OP_READ {
                 true -> ir.insts[ldi].arg0,
                 _ -> 0
             };
             transition hdi > 0 && hdi < 1024 && ir.insts[hdi].op == |psi|::OP_ADD_TRAP {
-                true -> chk_add(ir, lo_v, lo_pid, ir.insts[hdi].arg0, ir.insts[hdi].arg1, want_n, cs),
+                true -> chk_add(ir, lo_eff, lo_pid, ir.insts[hdi].arg0, ir.insts[hdi].arg1, want_n, cs),
                 _ -> false
+            }
+            machine peel_cast_nn(
+                ir: @|psi|::TerminalMachine,
+                v: u64
+            ) -> u64
+                terminates?
+            {
+                let d: u64 = match v > 0 && v < |psi|::MAX_VALS {
+                    true -> ir.vals[v].def_inst,
+                    _ -> 0
+                };
+                match d > 0 && d < |psi|::MAX_INSTS && ir.insts[d].op == |psi|::OP_CAST && ir.insts[d].arg0 > 0 && ir.insts[d].arg0 < |psi|::MAX_VALS {
+                    true -> ir.insts[d].arg0,
+                    _ -> v
+                }
             }
             machine chk_add(
                 ir: @|psi|::TerminalMachine,
@@ -3069,8 +3115,17 @@ machine erased_byte_binding(
     };
     transition di > 0 && di < |psi|::MAX_INSTS {
         true -> {
-            let loan: |psi|::Inst = ir.insts[di];
-            match loan.op == |psi|::OP_REBORROW && loan.arg1 == |psi|::FIELD_WHOLE && loan.arg0 > 0 && loan.arg0 < |psi|::MAX_PLACES && ir.borrowed_array_params[loan.arg0] {
+            let loan0: |psi|::Inst = ir.insts[di];
+            let peeled_di: u64 = match (loan0.op == |psi|::OP_STRIP_DOMAIN || loan0.op == |psi|::OP_ADMIT_DOMAIN) && loan0.arg0 > 0 && loan0.arg0 < |psi|::MAX_VALS {
+                true -> |psi|::defining_inst(ir, loan0.arg0, di),
+                _ -> di
+            };
+            let loan: |psi|::Inst = match peeled_di > 0 && peeled_di < |psi|::MAX_INSTS {
+                true -> ir.insts[peeled_di],
+                _ -> loan0
+            };
+            let whole_ref: bool = (loan.op == |psi|::OP_REBORROW && loan.arg1 == |psi|::FIELD_WHOLE) || loan.op == |psi|::OP_READ || loan.op == |psi|::OP_MOVE;
+            match whole_ref && loan.arg0 > 0 && loan.arg0 < |psi|::MAX_PLACES && ir.borrowed_array_params[loan.arg0] {
                 true -> loan.arg0,
                 _ -> place
             }
@@ -3144,9 +3199,16 @@ public machine update_byte_inputs(
         requires idx < |psi|::MAX_INSTS
         terminates?
     {
-        let obs: |psi|::Inst = ir.insts[idx];
+        let obs_idx: u64 = match |psi|::defining_inst(ir, value, idx + 1) {
+            0 -> idx,
+            found -> found
+        };
+        let obs: |psi|::Inst = match obs_idx > 0 && obs_idx < |psi|::MAX_INSTS {
+            true -> ir.insts[obs_idx],
+            _ -> ir.insts[idx]
+        };
         let input: u64 = match obs.op == |psi|::OP_BYTE_OBS && obs.dst == value && (obs.imm == 1 || obs.imm == 4) {
-            true -> exclusive_byte_input(prog, ir, obs.arg0, idx, true),
+            true -> exclusive_byte_input(prog, ir, obs.arg0, obs_idx, true),
             _ -> 0
         };
         match obs.imm == 4 {
