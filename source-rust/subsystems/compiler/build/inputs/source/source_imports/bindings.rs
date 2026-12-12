@@ -176,7 +176,9 @@ pub(crate) fn pending_build_imports(
         .iter()
         .map(|binding| (binding.occurrence.source.0, binding.occurrence.ordinal))
         .collect::<Vec<_>>();
-    selected.sort_unstable();
+    if selected.len() > 1 && !selected.is_sorted() {
+        selected.sort_unstable();
+    }
     let mut pending = Vec::new();
     for (_, roots) in storage.source_roots.iter() {
         if !storage.sources.source_is_selected(roots.source_id) {
@@ -197,8 +199,16 @@ pub(crate) fn pending_build_imports(
             }
         }
     }
-    pending.sort_unstable_by(|a, b| (a.source.0, &a.target).cmp(&(b.source.0, &b.target)));
-    pending.dedup_by(|a, b| a.source == b.source && a.target == b.target);
+    if pending.len() > 1
+        && !pending
+            .windows(2)
+            .all(|pair| (pair[0].source.0, &pair[0].target) < (pair[1].source.0, &pair[1].target))
+    {
+        if !pending.is_sorted_by(|a, b| (a.source.0, &a.target) <= (b.source.0, &b.target)) {
+            pending.sort_unstable_by(|a, b| (a.source.0, &a.target).cmp(&(b.source.0, &b.target)));
+        }
+        pending.dedup_by(|a, b| a.source == b.source && a.target == b.target);
+    }
     pending
 }
 
@@ -224,21 +234,37 @@ pub(crate) fn retain_import_bindings(
                 .expect("parsed roots retain their source-map instance")
         })
         .collect::<Vec<_>>();
-    sources.sort_by(|left, right| {
-        left.path
-            .cmp(&right.path)
-            .then_with(|| {
-                scope_order(left.dependency_scope).cmp(&scope_order(right.dependency_scope))
-            })
-            .then_with(|| left.source_id.0.cmp(&right.source_id.0))
-    });
-    sources.dedup_by_key(|file| file.source_id);
+    if sources.len() > 1 {
+        let cmp_source = |left: &&source_admission::SourceFile,
+                          right: &&source_admission::SourceFile| {
+            left.path
+                .cmp(&right.path)
+                .then_with(|| {
+                    scope_order(left.dependency_scope).cmp(&scope_order(right.dependency_scope))
+                })
+                .then_with(|| left.source_id.0.cmp(&right.source_id.0))
+        };
+        if !sources
+            .windows(2)
+            .all(|pair| cmp_source(&pair[0], &pair[1]).is_lt())
+        {
+            if !sources.is_sorted_by(|left, right| cmp_source(left, right).is_le()) {
+                sources.sort_by(cmp_source);
+            }
+            sources.dedup_by_key(|file| file.source_id);
+        }
+    }
     let mut imports = storage
         .resolved_imports
         .iter()
         .filter(|import| storage.sources.source_is_selected(import.occurrence.source))
         .collect::<Vec<_>>();
-    imports.sort_by_key(|import| (import.occurrence.source.0, import.occurrence.ordinal));
+    if imports.len() > 1
+        && !imports
+            .is_sorted_by_key(|import| (import.occurrence.source.0, import.occurrence.ordinal))
+    {
+        imports.sort_by_key(|import| (import.occurrence.source.0, import.occurrence.ordinal));
+    }
     bindings.reserve(imports.len());
     let mut previous: Option<(&ImportOccurrence, &source_admission::SourceFile)> = None;
     for import in imports {
@@ -248,11 +274,16 @@ pub(crate) fn retain_import_bindings(
             .get(occurrence.source)
             .expect("selected importer retains its source-map instance");
         let position = sources.partition_point(|source| source.path < import.path);
-        let run_end = sources[position..]
-            .iter()
-            .position(|source| source.path != import.path)
-            .map(|offset| position + offset)
-            .unwrap_or(sources.len());
+        let run_end = if position == sources.len() || sources[position].path != import.path {
+            position
+        } else if position + 1 == sources.len() || sources[position + 1].path != import.path {
+            position + 1
+        } else {
+            sources[position + 2..]
+                .iter()
+                .position(|source| source.path != import.path)
+                .map_or(sources.len(), |offset| position + 2 + offset)
+        };
         let mut candidates = sources[position..run_end]
             .iter()
             .copied()

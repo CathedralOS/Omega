@@ -284,7 +284,11 @@ fn required_source_members(
         })?;
         required_members.push(relative.to_path_buf());
     }
-    required_members.sort_unstable();
-    required_members.dedup();
+    if required_members.len() > 1 && !required_members.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !required_members.is_sorted() {
+            required_members.sort_unstable();
+        }
+        required_members.dedup();
+    }
     Ok(required_members)
 }

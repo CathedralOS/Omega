@@ -223,7 +223,9 @@ fn derive<'a>(
     field(&mut digest, b"OMEGA-LANGUAGE-DEFAULT-BUILD-SEMANTICS-V1\0");
     snapshot(&mut digest, capture)?;
     let mut edges = dependencies.into_iter().collect::<Vec<_>>();
-    edges.sort_unstable();
+    if edges.len() > 1 && !edges.is_sorted() {
+        edges.sort_unstable();
+    }
     if edges
         .windows(2)
         .any(|pair| pair[0].purpose == pair[1].purpose && pair[0].alias == pair[1].alias)
@@ -238,8 +240,12 @@ fn derive<'a>(
         field(&mut digest, &edge.resolution);
     }
     let mut core = core.into_iter().collect::<Vec<_>>();
-    core.sort();
-    core.dedup();
+    if core.len() > 1 && !core.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !core.is_sorted() {
+            core.sort_unstable();
+        }
+        core.dedup();
+    }
     digest.update(&(core.len() as u64).to_le_bytes());
     for identity in core {
         field(&mut digest, &identity);
@@ -266,7 +272,9 @@ fn snapshot(
                 .map(|path| (path, entry))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    if entries.len() > 1 && !entries.is_sorted_by(|left, right| left.0 <= right.0) {
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+    }
     digest.update(&(entries.len() as u64).to_le_bytes());
     for (path, entry) in entries {
         field(digest, &path);

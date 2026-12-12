@@ -559,10 +559,12 @@ pub(crate) fn commitment_for_retained_entries(
         [] => 0u64,
         [(_, length)] => (*length <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES).then_some(*length)?,
         _ => {
-            if !distinct_content.is_sorted() {
-                distinct_content.sort_unstable();
+            if !distinct_content.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !distinct_content.is_sorted() {
+                    distinct_content.sort_unstable();
+                }
+                distinct_content.dedup();
             }
-            distinct_content.dedup();
             let mut total = 0u64;
             for (_, length) in distinct_content {
                 total = total
