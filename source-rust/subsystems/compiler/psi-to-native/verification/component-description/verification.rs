@@ -408,10 +408,17 @@ impl VerifiedComponent {
             identity_text(module, candidate.provider_identity),
             identity_text(module, candidate.candidate_identity),
         );
-        self.description
-            .exports
-            .iter()
-            .any(|surface| surface.identity == export)
+        if self.description.exports.len() > 8 {
+            self.description
+                .exports
+                .binary_search_by(|surface| surface.identity.as_str().cmp(export.as_str()))
+                .is_ok()
+        } else {
+            self.description
+                .exports
+                .iter()
+                .any(|surface| surface.identity == export)
+        }
     }
 }
 
@@ -445,13 +452,14 @@ pub fn verify_component(
             description.frontier,
         ));
     }
-    for assumption in &description.assumptions {
-        if let AcceptedComponentAssumptions::Exact(accepted) = &request.accepted_assumptions
-            && !accepted.contains(assumption)
-        {
-            return Err(ComponentVerificationRejection::UnacceptedAssumption(
-                *assumption,
-            ));
+    if let AcceptedComponentAssumptions::Exact(accepted) = &request.accepted_assumptions {
+        let accepted_roster = AssumptionRoster::new(accepted);
+        for &assumption in &description.assumptions {
+            if !accepted_roster.contains(assumption) {
+                return Err(ComponentVerificationRejection::UnacceptedAssumption(
+                    assumption,
+                ));
+            }
         }
     }
 
@@ -461,12 +469,13 @@ pub fn verify_component(
         ))
     })?;
 
-    check_entries(&description, &inventory)?;
+    let assumption_roster = AssumptionRoster::new(&description.assumptions);
+    check_entries(&description, &inventory, &assumption_roster)?;
     check_exports(&description, &inventory)?;
-    let sealed = check_outgoing(&description, &inventory)?;
+    let sealed = check_outgoing_with_roster(&description, &inventory, &assumption_roster)?;
     check_providers(&description, module, &inventory, &sealed)?;
     check_service_bounds(&description, &inventory)?;
-    check_custody(&description, &inventory)?;
+    check_custody(&description, &inventory, &assumption_roster)?;
     check_imports(&description)?;
     check_obligations(&description, &inventory)?;
 
@@ -485,7 +494,7 @@ pub fn verify_component(
 }
 
 macro_rules! check_derived_roster {
-    ($description:expr, $inventory:expr, $rows:ident, $evidence:ident, $unexpected:ident, $missing:ident) => {{
+    ($description:expr, $inventory:expr, $assumptions:expr, $rows:ident, $evidence:ident, $unexpected:ident, $missing:ident) => {{
         let mut derived: Vec<(u8, &str)> = $inventory
             .$rows
             .iter()
@@ -505,7 +514,7 @@ macro_rules! check_derived_roster {
                     }
                 }
                 $evidence::AssumptionBound(digest) => {
-                    require_bound_assumption(&$description.assumptions, digest)?;
+                    $assumptions.require_bound(digest)?;
                 }
             }
             seen.push(key);
@@ -526,10 +535,12 @@ macro_rules! check_derived_roster {
 fn check_entries(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
+    assumptions: &AssumptionRoster<'_>,
 ) -> Result<(), ComponentVerificationRejection> {
     check_derived_roster!(
         description,
         inventory,
+        assumptions,
         entries,
         EntryEvidence,
         UnexpectedDerivedEntry,
@@ -572,10 +583,21 @@ fn check_exports(
     Ok(())
 }
 
+#[cfg(test)]
 fn check_outgoing(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
 ) -> Result<Vec<(String, [u8; 32])>, ComponentVerificationRejection> {
+    let assumptions = AssumptionRoster::new(&description.assumptions);
+    check_outgoing_with_roster(description, inventory, &assumptions)
+}
+
+fn check_outgoing_with_roster(
+    description: &ComponentDescription,
+    inventory: &DerivedInventory,
+    assumptions: &AssumptionRoster<'_>,
+) -> Result<Vec<(String, [u8; 32])>, ComponentVerificationRejection> {
+    use std::borrow::Cow;
     let mut provider_requirements: Vec<([u8; 32], Vec<&str>)> = description
         .providers
         .iter()
@@ -606,7 +628,7 @@ fn check_outgoing(
     let provider_requirements = dedup_providers;
 
     // Physical premises bind one exact operation derived from the module.
-    let mut derived_keys: Vec<((OutgoingAuthorityClass, String), Option<[u8; 32]>)> =
+    let mut derived_keys: Vec<((OutgoingAuthorityClass, Cow<'_, str>), Option<[u8; 32]>)> =
         Vec::with_capacity(
             inventory.called_requirement_identities.len()
                 + inventory.port_writes.len()
@@ -617,7 +639,7 @@ fn check_outgoing(
         derived_keys.push((
             (
                 OutgoingAuthorityClass::BoundaryRequirement,
-                requirement.clone(),
+                Cow::Borrowed(requirement.as_str()),
             ),
             None,
         ));
@@ -625,7 +647,7 @@ fn check_outgoing(
     for &(service, port, value) in &inventory.port_writes {
         let identity = format!("port-write:{}:{port}:{value}", service.get());
         derived_keys.push((
-            (OutgoingAuthorityClass::PortSpaceWrite, identity),
+            (OutgoingAuthorityClass::PortSpaceWrite, Cow::Owned(identity)),
             Some(crate::inventory::port_mechanism_assumption(
                 service, port, value,
             )),
@@ -638,7 +660,7 @@ fn check_outgoing(
             operation.catalog_tag()
         );
         derived_keys.push((
-            (OutgoingAuthorityClass::RegisterAccess, identity),
+            (OutgoingAuthorityClass::RegisterAccess, Cow::Owned(identity)),
             Some(crate::inventory::register_mechanism_assumption(
                 service, operation,
             )),
@@ -646,7 +668,10 @@ fn check_outgoing(
     }
     for service in &inventory.concrete_service_reach {
         let identity = format!("service-ceiling:{}", service.get());
-        derived_keys.push(((OutgoingAuthorityClass::ServiceCeiling, identity), None));
+        derived_keys.push((
+            (OutgoingAuthorityClass::ServiceCeiling, Cow::Owned(identity)),
+            None,
+        ));
     }
     derived_keys.sort_by(|a, b| a.0.cmp(&b.0));
     derived_keys.dedup_by(|a, b| a.0 == b.0);
@@ -656,7 +681,7 @@ fn check_outgoing(
         let expected = derived_keys
             .binary_search_by(|((c, id), _)| {
                 c.cmp(&row.class)
-                    .then_with(|| id.as_str().cmp(&row.identity))
+                    .then_with(|| id.as_ref().cmp(row.identity.as_str()))
             })
             .ok()
             .map(|idx| &derived_keys[idx].1);
@@ -694,10 +719,10 @@ fn check_outgoing(
                 OutgoingEvidence::PhysicalMechanism(assumption),
                 true,
             ) if expected == Some(&Some(assumption)) => {
-                require_bound_assumption(&description.assumptions, assumption)?;
+                assumptions.require_bound(assumption)?;
             }
             (_, OutgoingEvidence::AssumptionBound(assumption), false) => {
-                require_bound_assumption(&description.assumptions, assumption)?;
+                assumptions.require_bound(assumption)?;
             }
             (_, _, false) => {
                 return Err(ComponentVerificationRejection::UnexpectedDerivedAuthority(
@@ -721,11 +746,11 @@ fn check_outgoing(
     described_keys.dedup();
     for ((class, identity), _) in derived_keys {
         if described_keys
-            .binary_search(&(class, identity.as_str()))
+            .binary_search(&(class, identity.as_ref()))
             .is_err()
         {
             return Err(ComponentVerificationRejection::MissingOutgoingAuthority(
-                identity,
+                identity.into_owned(),
             ));
         }
     }
@@ -816,6 +841,7 @@ fn check_providers(
     let mut claimed_requirements: FlatUniqueSet<&str> = FlatUniqueSet::with_capacity(called.len());
     let mut seen_plan_digests: FlatUniqueSet<[u8; 32]> =
         FlatUniqueSet::with_capacity(description.providers.len());
+    let mut export_index: Option<CheckedExportIndex<'_>> = None;
     for provider in &description.providers {
         if !seen_plan_digests.insert(provider.plan_digest) {
             return Err(ComponentVerificationRejection::InconsistentProviderClosure(
@@ -874,10 +900,17 @@ fn check_providers(
                         ));
                     }
                 }
-            } else if !is_checked_export(module, &plan, row) {
-                return Err(ComponentVerificationRejection::SmuggledProviderRequirement(
-                    requirement.to_owned(),
-                ));
+            } else {
+                let indexed = if module.interfaces.provider_candidates.len() > 8 {
+                    Some(&*export_index.get_or_insert_with(|| CheckedExportIndex::build(module)))
+                } else {
+                    None
+                };
+                if !is_checked_export(module, &plan, row, indexed) {
+                    return Err(ComponentVerificationRejection::SmuggledProviderRequirement(
+                        requirement.to_owned(),
+                    ));
+                }
             }
             if !claimed_requirements.insert(requirement) {
                 return Err(ComponentVerificationRejection::InconsistentProviderClosure(
@@ -988,10 +1021,88 @@ impl<T: Ord + Eq + std::hash::Hash> FlatUniqueSet<T> {
     }
 }
 
+struct CheckedExportIndex<'module> {
+    by_key: Vec<(
+        (&'module str, &'module str, &'module str),
+        &'module terminal_psi::ProviderCandidateConformance,
+    )>,
+}
+
+impl<'module> CheckedExportIndex<'module> {
+    fn build(module: &'module terminal_psi::TerminalModule) -> Self {
+        let mut by_key = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .filter_map(|candidate| {
+                let req = module
+                    .identities
+                    .text(candidate.source_requirement_identity)?;
+                let provider = module.identities.text(candidate.provider_identity)?;
+                let machine = module
+                    .identities
+                    .text(candidate.source_candidate_identity)?;
+                Some(((req, provider, machine), candidate))
+            })
+            .collect::<Vec<_>>();
+        if by_key.len() > 1 {
+            by_key.sort_unstable_by_key(|&(key, _)| key);
+        }
+        Self { by_key }
+    }
+
+    fn candidates(
+        &self,
+        requirement: &str,
+        provider: &str,
+        machine: &str,
+    ) -> &[(
+        (&'module str, &'module str, &'module str),
+        &'module terminal_psi::ProviderCandidateConformance,
+    )] {
+        let key = (requirement, provider, machine);
+        let start = self.by_key.partition_point(|&(k, _)| k < key);
+        let len = self.by_key[start..].partition_point(|&(k, _)| k == key);
+        &self.by_key[start..start + len]
+    }
+}
+
+fn candidate_matches_checked_export(
+    module: &terminal_psi::TerminalModule,
+    candidate: &terminal_psi::ProviderCandidateConformance,
+    machine: &str,
+    package: Option<[u8; 32]>,
+) -> bool {
+    candidate
+        .source_candidate_package_identity
+        .map(|identity| identity.digest())
+        == package
+        && module
+            .identities
+            .text(candidate.provider_declaration.identity())
+            .is_some_and(|identity| !identity.is_empty())
+        && module
+            .machine(candidate.candidate)
+            .and_then(|body| body.declaration.as_ref())
+            .is_some_and(|declaration| {
+                module.identities.text(declaration.callable)
+                    == module.identities.text(candidate.candidate_identity)
+                    && module.identities.text(
+                        declaration
+                            .specialization
+                            .as_ref()
+                            .map_or(declaration.callable, |specialization| {
+                                specialization.template_callable
+                            }),
+                    ) == Some(machine)
+            })
+}
+
 fn is_checked_export(
     module: &terminal_psi::TerminalModule,
     plan: &ProviderPlanInput<'_>,
     row: &ProviderPlanInputRow<'_>,
+    index: Option<&CheckedExportIndex<'_>>,
 ) -> bool {
     let Some((machine, package)) = row.checked_adapter else {
         return false;
@@ -1002,51 +1113,42 @@ fn is_checked_export(
     {
         return false;
     }
-    let mut candidates = module
-        .interfaces
-        .provider_candidates
-        .iter()
-        .filter(|candidate| {
-            module
-                .identities
-                .text(candidate.source_requirement_identity)
-                == Some(row.requirement)
-                && module.identities.text(candidate.provider_identity) == Some(plan.provider)
-                && module.identities.text(candidate.source_candidate_identity) == Some(machine)
-                && candidate
-                    .source_candidate_package_identity
-                    .map(|identity| identity.digest())
-                    == package
-                && module
+    if let Some(index) = index {
+        let mut candidates = index
+            .candidates(row.requirement, plan.provider, machine)
+            .iter()
+            .map(|&(_, candidate)| candidate)
+            .filter(|candidate| {
+                candidate_matches_checked_export(module, candidate, machine, package)
+            });
+        candidates.next().is_some() && candidates.next().is_none()
+    } else {
+        let mut candidates = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .filter(|candidate| {
+                module
                     .identities
-                    .text(candidate.provider_declaration.identity())
-                    .is_some_and(|identity| !identity.is_empty())
-                && module
-                    .machine(candidate.candidate)
-                    .and_then(|body| body.declaration.as_ref())
-                    .is_some_and(|declaration| {
-                        module.identities.text(declaration.callable)
-                            == module.identities.text(candidate.candidate_identity)
-                            && module.identities.text(
-                                declaration
-                                    .specialization
-                                    .as_ref()
-                                    .map_or(declaration.callable, |specialization| {
-                                        specialization.template_callable
-                                    }),
-                            ) == Some(machine)
-                    })
-        });
-    candidates.next().is_some() && candidates.next().is_none()
+                    .text(candidate.source_requirement_identity)
+                    == Some(row.requirement)
+                    && module.identities.text(candidate.provider_identity) == Some(plan.provider)
+                    && module.identities.text(candidate.source_candidate_identity) == Some(machine)
+                    && candidate_matches_checked_export(module, candidate, machine, package)
+            });
+        candidates.next().is_some() && candidates.next().is_none()
+    }
 }
 
 fn check_custody(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
+    assumptions: &AssumptionRoster<'_>,
 ) -> Result<(), ComponentVerificationRejection> {
     check_derived_roster!(
         description,
         inventory,
+        assumptions,
         custody,
         CustodyEvidence,
         UnexpectedDerivedCustody,
@@ -1162,16 +1264,41 @@ fn check_obligations(
     Ok(())
 }
 
-fn require_bound_assumption(
-    roster: &[[u8; 32]],
-    digest: [u8; 32],
-) -> Result<(), ComponentVerificationRejection> {
-    if !roster.contains(&digest) {
-        return Err(ComponentVerificationRejection::UnboundAssumptionReference(
-            digest,
-        ));
+enum AssumptionRoster<'a> {
+    Linear(&'a [[u8; 32]]),
+    SortedBorrowed(&'a [[u8; 32]]),
+    SortedOwned(Vec<[u8; 32]>),
+}
+
+impl<'a> AssumptionRoster<'a> {
+    fn new(roster: &'a [[u8; 32]]) -> Self {
+        if roster.len() <= 8 {
+            Self::Linear(roster)
+        } else if roster.is_sorted() {
+            Self::SortedBorrowed(roster)
+        } else {
+            let mut sorted = roster.to_vec();
+            sorted.sort_unstable();
+            Self::SortedOwned(sorted)
+        }
     }
-    Ok(())
+
+    fn contains(&self, digest: [u8; 32]) -> bool {
+        match self {
+            Self::Linear(slice) => slice.contains(&digest),
+            Self::SortedBorrowed(slice) => slice.binary_search(&digest).is_ok(),
+            Self::SortedOwned(vec) => vec.binary_search(&digest).is_ok(),
+        }
+    }
+
+    fn require_bound(&self, digest: [u8; 32]) -> Result<(), ComponentVerificationRejection> {
+        if !self.contains(digest) {
+            return Err(ComponentVerificationRejection::UnboundAssumptionReference(
+                digest,
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1263,5 +1390,18 @@ mod outgoing_premises {
         assert!(!seen.insert(20u32));
         assert!(!seen.insert(10u32));
         assert_eq!(seen.entries.len(), 3);
+
+        // Verify sorted and unsorted assumption rosters agree across the threshold.
+        let mut digests: Vec<[u8; 32]> = (1u8..=12).map(|b| [b; 32]).collect();
+        let sorted_roster = AssumptionRoster::new(&digests);
+        assert!(matches!(sorted_roster, AssumptionRoster::SortedBorrowed(_)));
+        assert!(sorted_roster.contains([7; 32]));
+        assert!(!sorted_roster.contains([99; 32]));
+        digests.reverse();
+        let unsorted_roster = AssumptionRoster::new(&digests);
+        assert!(matches!(unsorted_roster, AssumptionRoster::SortedOwned(_)));
+        assert!(unsorted_roster.contains([1; 32]));
+        assert!(unsorted_roster.contains([12; 32]));
+        assert!(!unsorted_roster.contains([99; 32]));
     }
 }

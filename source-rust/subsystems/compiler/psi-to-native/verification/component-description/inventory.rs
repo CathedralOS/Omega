@@ -306,56 +306,60 @@ pub fn derive_component_inventory(
     register_accesses.sort_unstable();
     register_accesses.dedup();
 
-    let mut declarations: Vec<(BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration)> =
-        module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .map(|declaration| (declaration.id, declaration))
-            .collect();
-    declarations.sort_by_key(|(id, _)| *id);
-    let mut write = 0;
-    for read in 0..declarations.len() {
-        if write > 0 && declarations[write - 1].0 == declarations[read].0 {
-            declarations[write - 1] = declarations[read];
-        } else {
-            declarations[write] = declarations[read];
-            write += 1;
-        }
-    }
-    declarations.truncate(write);
-
     let mut called_requirement_identities = Vec::new();
-    for boundary in &called_boundaries {
-        let index = declarations
-            .binary_search_by_key(boundary, |(id, _)| *id)
-            .map_err(|_| DescribeError::UndeclaredBoundary(*boundary))?;
-        let declaration = declarations[index].1;
-        called_requirement_identities.push(identity_text(module, declaration.identity).to_string());
-        for schema in &declaration.program_local_root_introductions {
-            custody.push(CustodyConstraint {
-                kind: CustodyKind::ProgramLocalRootIntroduction,
-                identity: format!(
-                    "root-introduction:{}:{}",
-                    identity_text(module, declaration.identity),
-                    schema.argument_index,
-                ),
-                evidence: CustodyEvidence::ModuleDerived,
-            });
+    if !called_boundaries.is_empty() {
+        let mut declarations: Vec<(BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration)> =
+            module
+                .interfaces
+                .boundary_machines
+                .iter()
+                .map(|declaration| (declaration.id, declaration))
+                .collect();
+        declarations.sort_by_key(|(id, _)| *id);
+        let mut write = 0;
+        for read in 0..declarations.len() {
+            if write > 0 && declarations[write - 1].0 == declarations[read].0 {
+                declarations[write - 1] = declarations[read];
+            } else {
+                declarations[write] = declarations[read];
+                write += 1;
+            }
         }
-        for (index, _guarantee) in declaration.content_guarantees.iter().enumerate() {
-            custody.push(CustodyConstraint {
-                kind: CustodyKind::BoundaryContentGuarantee,
-                identity: format!(
-                    "content-guarantee:{}:{index}",
-                    identity_text(module, declaration.identity)
-                ),
-                evidence: CustodyEvidence::ModuleDerived,
-            });
+        declarations.truncate(write);
+
+        called_requirement_identities.reserve(called_boundaries.len());
+        for boundary in &called_boundaries {
+            let index = declarations
+                .binary_search_by_key(boundary, |(id, _)| *id)
+                .map_err(|_| DescribeError::UndeclaredBoundary(*boundary))?;
+            let declaration = declarations[index].1;
+            called_requirement_identities
+                .push(identity_text(module, declaration.identity).to_string());
+            for schema in &declaration.program_local_root_introductions {
+                custody.push(CustodyConstraint {
+                    kind: CustodyKind::ProgramLocalRootIntroduction,
+                    identity: format!(
+                        "root-introduction:{}:{}",
+                        identity_text(module, declaration.identity),
+                        schema.argument_index,
+                    ),
+                    evidence: CustodyEvidence::ModuleDerived,
+                });
+            }
+            for (index, _guarantee) in declaration.content_guarantees.iter().enumerate() {
+                custody.push(CustodyConstraint {
+                    kind: CustodyKind::BoundaryContentGuarantee,
+                    identity: format!(
+                        "content-guarantee:{}:{index}",
+                        identity_text(module, declaration.identity)
+                    ),
+                    evidence: CustodyEvidence::ModuleDerived,
+                });
+            }
         }
+        called_requirement_identities.sort();
+        called_requirement_identities.dedup();
     }
-    called_requirement_identities.sort();
-    called_requirement_identities.dedup();
 
     for input in &module.access.access_view_inputs {
         custody.push(CustodyConstraint {
