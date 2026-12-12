@@ -149,7 +149,9 @@ pub fn optimized_catalog_graph<'function, 'boundary>(
         types,
         callables,
         operation,
-        kernel::DescriptorSlotKind::Views,
+        // Match DescriptorAnalysis::for_native_returned_views. A later
+        // view may be drawn from an earlier call's returned reference.
+        kernel::DescriptorSlotKind::BorrowedStorage,
         |_, _| false,
     )
 }

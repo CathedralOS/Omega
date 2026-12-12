@@ -57,7 +57,31 @@ impl DescriptorAnalysis<'_> {
             // The call has no result value on a normal continuation.
             return Ok(Vec::new());
         }
-        if !summary.result.unknown().is_empty() {
+        // Native consumers need just the views in the returned value.
+        // Other reference slots participate in deriving their backing,
+        // but are not additional backing alternatives for those views.
+        let views = if self.replay.follows_current_returns {
+            let result_type = *machine
+                .place_types
+                .get(&result)
+                .ok_or("descriptor result has no declared type")?;
+            Some(
+                DescriptorSlotKind::Views
+                    .owned_inventory_template_indexed(&self.replay.type_index, result_type)
+                    .ok_or("descriptor result view inventory is unresolved")?,
+            )
+        } else {
+            None
+        };
+        let requested = |path: &[DescriptorPathSegment]| {
+            views.is_none_or(|inventory| {
+                inventory
+                    .sorted_slot_indices
+                    .binary_search_by(|&index| inventory.slots[index as usize].as_slice().cmp(path))
+                    .is_ok()
+            })
+        };
+        if summary.result.unknown().iter().any(|path| requested(path)) {
             return Err("callee descriptor result has no established origin");
         }
         let mut origins = super::super::engine::OriginSet::new();
@@ -66,6 +90,9 @@ impl DescriptorAnalysis<'_> {
             .slots()
             .ok_or("callee has no normal descriptor result summary")?
         {
+            if !requested(&slot.path) {
+                continue;
+            }
             for origin in &slot.origins {
                 origins.extend(
                     self.replay
