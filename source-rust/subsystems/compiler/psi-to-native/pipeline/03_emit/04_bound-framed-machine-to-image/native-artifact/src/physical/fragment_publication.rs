@@ -21,8 +21,10 @@ pub(super) struct FragmentPublicationBinding {
 impl FragmentPublicationBinding {
     pub(super) fn validate_object(&self, object: &ObjectArtifact) -> Result<(), &'static str> {
         if !object.publication().same_text(&self.publication)
-            || object.call_origins() != &self.call_origins
-            || object.foreign_call_plans() != &self.foreign_call_plans
+            || (!Arc::ptr_eq(object.call_origins(), &self.call_origins)
+                && object.call_origins() != &self.call_origins)
+            || (!Arc::ptr_eq(object.foreign_call_plans(), &self.foreign_call_plans)
+                && object.foreign_call_plans() != &self.foreign_call_plans)
         {
             return Err(
                 "fragment publication object differs from its independently admitted bytes or evidence",
@@ -45,14 +47,18 @@ impl FragmentPublicationBinding {
         &self,
         object: &ObjectArtifact,
     ) -> Result<(), &'static str> {
-        let reconstructed = self
-            .foreign_call_plans
-            .calls
-            .iter()
-            .map(|plan| image_emission::place_foreign_call(plan, self.text_section()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "fragment publication foreign call custody failed physical span checks")?;
-        if reconstructed != object.foreign_calls() {
+        let expected = object.foreign_calls();
+        let text = self.text_section();
+        let mut matches = self.foreign_call_plans.calls.len() == expected.len();
+        for (index, plan) in self.foreign_call_plans.calls.iter().enumerate() {
+            let placed = image_emission::place_foreign_call(plan, text).map_err(
+                |_| "fragment publication foreign call custody failed physical span checks",
+            )?;
+            if matches && expected.get(index) != Some(&placed) {
+                matches = false;
+            }
+        }
+        if !matches {
             return Err("native physical evidence foreign calls differ from fragment projection");
         }
         Ok(())
@@ -70,8 +76,10 @@ impl FragmentPublicationBinding {
 impl PartialEq for FragmentPublicationBinding {
     fn eq(&self, other: &Self) -> bool {
         self.publication.same_text(&other.publication)
-            && self.call_origins == other.call_origins
-            && self.foreign_call_plans == other.foreign_call_plans
+            && (Arc::ptr_eq(&self.call_origins, &other.call_origins)
+                || self.call_origins == other.call_origins)
+            && (Arc::ptr_eq(&self.foreign_call_plans, &other.foreign_call_plans)
+                || self.foreign_call_plans == other.foreign_call_plans)
     }
 }
 

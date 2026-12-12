@@ -1,0 +1,517 @@
+// Native artifact component product verification, fragment object publication
+// and receiver-binding custody, fragment physical scope replay, settlement
+// identity framing, and runtime component provisions validation.
+//
+// Mirrors:
+// - `native-artifact/src/component_product.rs`
+// - `native-artifact/src/fragment_object_publication.rs`
+// - `native-artifact/src/physical/fragment_publication.rs`
+// - `native-artifact/src/physical/derivation/settlement_identity.rs`
+// - `native-artifact/src/runtime_provisions.rs`
+
+public const MAX_ITEMS: u64 = 16u64;
+
+public const PROFILE_HOSTED: u8 = 0u8;
+public const PROFILE_UEFI_X64: u8 = 1u8;
+
+public const SETTLEMENT_HOSTED_UNIT: u8 = 1u8;
+public const SETTLEMENT_HOSTED_STRUCTURAL: u8 = 2u8;
+public const SETTLEMENT_ADMITTED_BOUNDARY_TRAIT: u8 = 3u8;
+public const SETTLEMENT_ADMITTED_PROVIDER: u8 = 4u8;
+public const SETTLEMENT_INSTALLED_INTERNAL: u8 = 5u8;
+
+public const CUSTODY_UNIT: u8 = 1u8;
+public const CUSTODY_SCALAR: u8 = 2u8;
+
+public const ERR_OK: u8 = 0u8;
+public const ERR_BODY_MISMATCH: u8 = 1u8;
+public const ERR_RECEIPT_MISMATCH: u8 = 2u8;
+public const ERR_COHORT_ENTRY_FORBIDDEN: u8 = 3u8;
+public const ERR_ACCESS_VIEW_CUSTODY: u8 = 4u8;
+public const ERR_RECEIVER_BINDING: u8 = 5u8;
+public const ERR_RUNTIME_MISMATCH: u8 = 6u8;
+public const ERR_FRAGMENT_DETACHED: u8 = 7u8;
+public const ERR_FOREIGN_SPAN_FAILED: u8 = 8u8;
+public const ERR_FOREIGN_CALL_MISMATCH: u8 = 9u8;
+public const ERR_SETTLEMENT_IMMEDIATE_RANGE: u8 = 10u8;
+public const ERR_COMPONENT_ROSTER_MISMATCH: u8 = 11u8;
+public const ERR_COMPONENT_IMPORT_NON_UNIQUE: u8 = 12u8;
+public const ERR_COMPONENT_CALL_UNSETTLED: u8 = 13u8;
+public const ERR_PROCESS_ADJACENCY: u8 = 14u8;
+
+// ---------------------------------------------------------------------------
+// 1. Component product & receipt verification (`component_product.rs`)
+// ---------------------------------------------------------------------------
+
+public machine validate_component_product_body(
+    image_psi: u64,
+    selection_provider: u64,
+    image_entry: u64,
+    selection_candidate: u64,
+    image_target: u32,
+    application_target: u32
+) -> u8 {
+    match image_psi != selection_provider || image_entry != selection_candidate || image_target != application_target {
+        true -> ERR_BODY_MISMATCH,
+        _ -> ERR_OK
+    }
+}
+
+public machine validate_component_receipt(
+    filename_matches: bool,
+    recomputed_locator: u64,
+    expected_locator: u64
+) -> u8 {
+    match !filename_matches || recomputed_locator != expected_locator {
+        true -> ERR_RECEIPT_MISMATCH,
+        _ -> ERR_OK
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Fragment object publication (`fragment_object_publication.rs`)
+// ---------------------------------------------------------------------------
+
+public machine validate_cohort_fragment_request(
+    has_program_entry: bool,
+    has_physical_entry: bool
+) -> u8 {
+    match has_program_entry || has_physical_entry {
+        true -> ERR_COHORT_ENTRY_FORBIDDEN,
+        _ -> ERR_OK
+    }
+}
+
+public data AccessViewLoanRow [copy] {
+    input_id: u64;
+    referent_type: u64;
+    path_empty: bool;
+    quals_empty: bool;
+}
+
+public data PrivateRamRecipeRow [copy] {
+    input_id: u64;
+    schema_type: u64;
+}
+
+machine check_access_view_pairs_loop(
+    loans: @[AccessViewLoanRow; 16],
+    recipes: @[PrivateRamRecipeRow; 16],
+    remaining: u64
+) -> u8
+    requires remaining <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ERR_OK,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            let loan: AccessViewLoanRow = loans[idx];
+            let recipe: PrivateRamRecipeRow = recipes[idx];
+            match (loan.input_id != recipe.input_id || loan.referent_type != recipe.schema_type || !loan.path_empty || !loan.quals_empty) {
+                true -> ERR_ACCESS_VIEW_CUSTODY,
+                _ -> check_access_view_pairs_loop(loans, recipes, idx)
+            }
+        }
+    }
+}
+
+public machine validate_access_view_custody(
+    loans: @[AccessViewLoanRow; 16],
+    loan_count: u64,
+    recipes: @[PrivateRamRecipeRow; 16],
+    recipe_count: u64,
+    supports_hosted_receiver: bool,
+    realization_matches_object: bool
+) -> u8
+    requires loan_count <= MAX_ITEMS
+    requires recipe_count <= MAX_ITEMS
+{
+    // O(1) length and hosted-receiver profile guards run before scanning loan/recipe pairs.
+    match (loan_count != recipe_count || (recipe_count > 0u64 && (!supports_hosted_receiver || !realization_matches_object))) {
+        true -> ERR_ACCESS_VIEW_CUSTODY,
+        _ -> check_access_view_pairs_loop(loans, recipes, loan_count)
+    }
+}
+
+public data EmittedReceiverSpec [copy] {
+    has_admitted_settlement: bool;
+    owner_profile: u8;
+    has_hosted_binding: bool;
+    has_physical_binding: bool;
+    physical_semantic_entry_matches: bool;
+    physical_contract_matches: bool;
+    physical_plan_matches: bool;
+    physical_stack_matches: bool;
+    physical_machine_matches_object: bool;
+    hosted_source_matches: bool;
+    hosted_contract_matches: bool;
+}
+
+public machine validate_emitted_receiver_binding(
+    spec: EmittedReceiverSpec
+) -> u8 {
+    match !spec.has_admitted_settlement {
+        true ->
+            match !spec.has_hosted_binding && !spec.has_physical_binding {
+                true -> ERR_OK,
+                _ -> ERR_RECEIVER_BINDING
+            },
+        _ ->
+            match spec.owner_profile {
+                1u8 ->
+                    match (!spec.has_hosted_binding && spec.has_physical_binding && spec.physical_semantic_entry_matches && spec.physical_contract_matches
+                            && spec.physical_plan_matches && spec.physical_stack_matches && spec.physical_machine_matches_object) {
+                        true -> ERR_OK,
+                        _ -> ERR_RECEIVER_BINDING
+                    },
+                _ ->
+                    match spec.has_hosted_binding && spec.hosted_source_matches && spec.hosted_contract_matches {
+                        true -> ERR_OK,
+                        _ -> ERR_RECEIVER_BINDING
+                    }
+            }
+    }
+}
+
+public machine validate_runtime_matches_entry(
+    has_runtime: bool,
+    runtime_entry: u64,
+    checked_entry: u64,
+    runtime_sig: u64,
+    checked_sig: u64,
+    runtime_slot: u64,
+    checked_slot: u64,
+    ram_matches: bool
+) -> u8 {
+    match (!has_runtime || runtime_entry != checked_entry || runtime_sig != checked_sig || runtime_slot != checked_slot || !ram_matches) {
+        true -> ERR_RUNTIME_MISMATCH,
+        _ -> ERR_OK
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Fragment physical scope & streaming custody replay (`fragment_publication.rs`)
+// ---------------------------------------------------------------------------
+
+public machine validate_fragment_scope_headers(
+    origins_psi: u64,
+    plans_psi: u64,
+    text_psi: u64,
+    origins_target: u32,
+    plans_target: u32,
+    text_target: u32,
+    origins_phys_id: u64,
+    plans_phys_id: u64,
+    final_plan_psi: u64,
+    projection_terminal: u64,
+    object_psi: u64
+) -> u8 {
+    match (origins_psi != text_psi || plans_psi != text_psi || origins_target != text_target || plans_target != text_target || origins_phys_id != plans_phys_id
+            || final_plan_psi != projection_terminal || object_psi != projection_terminal) {
+        true -> ERR_FRAGMENT_DETACHED,
+        _ -> ERR_OK
+    }
+}
+
+public data ForeignCallPlanRow [copy] {
+    span_valid: bool;
+    placed_fingerprint: u64;
+}
+
+machine replay_foreign_calls_loop(
+    plans: @[ForeignCallPlanRow; 16],
+    plan_count: u64,
+    expected: @[u64; 16],
+    expected_count: u64,
+    idx: u64,
+    remaining: u64,
+    all_matched: bool
+) -> u8
+    requires plan_count <= MAX_ITEMS
+    requires expected_count <= MAX_ITEMS
+    requires idx <= MAX_ITEMS
+    requires remaining <= MAX_ITEMS
+    requires idx + remaining <= plan_count
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true ->
+            match all_matched {
+                true -> ERR_OK,
+                _ -> ERR_FOREIGN_CALL_MISMATCH
+            },
+        _ -> {
+            let p: ForeignCallPlanRow = plans[idx];
+            match !p.span_valid {
+                true -> ERR_FOREIGN_SPAN_FAILED,
+                _ -> {
+                    let next_matched: bool = match all_matched && idx < expected_count {
+                        true -> expected[idx] == p.placed_fingerprint,
+                        _ -> false
+                    };
+                    replay_foreign_calls_loop(plans, plan_count, expected, expected_count, idx + 1u64, remaining - 1u64, next_matched)
+                }
+            }
+        }
+    }
+}
+
+public machine replay_foreign_call_custody(
+    plans: @[ForeignCallPlanRow; 16],
+    plan_count: u64,
+    expected: @[u64; 16],
+    expected_count: u64
+) -> u8
+    requires plan_count <= MAX_ITEMS
+    requires expected_count <= MAX_ITEMS
+{
+    // Zero-allocation streaming check preserving exact span-error precedence over mismatch.
+    replay_foreign_calls_loop(plans, plan_count, expected, expected_count, 0u64, plan_count, plan_count == expected_count)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Settlement identity version/family framing (`settlement_identity.rs`)
+// ---------------------------------------------------------------------------
+
+public data SettlementFraming [copy] {
+    valid: bool;
+    domain_version: u8;
+    family_tag: u8;
+}
+
+public machine classify_settlement_framing(
+    kind: u8
+) -> SettlementFraming {
+    match kind {
+        1u8 -> SettlementFraming { valid: true, domain_version: 1u8, family_tag: 1u8 },
+        2u8 -> SettlementFraming { valid: true, domain_version: 3u8, family_tag: 1u8 },
+        3u8 -> SettlementFraming { valid: true, domain_version: 7u8, family_tag: 2u8 },
+        4u8 -> SettlementFraming { valid: true, domain_version: 4u8, family_tag: 3u8 },
+        5u8 -> SettlementFraming { valid: true, domain_version: 6u8, family_tag: 4u8 },
+        _ -> SettlementFraming { valid: false, domain_version: 0u8, family_tag: 0u8 }
+    }
+}
+
+public machine validate_hosted_builtin_i32_immediate(
+    is_signed: bool,
+    value: i64
+) -> u8 {
+    match !is_signed || value < -2147483648i64 || value > 2147483647i64 {
+        true -> ERR_SETTLEMENT_IMMEDIATE_RANGE,
+        _ -> ERR_OK
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Runtime component provisions & imports (`runtime_provisions.rs`)
+// ---------------------------------------------------------------------------
+
+public data ComponentProductRow [copy] {
+    locator: u64;
+    receiver_psi: u64;
+    selection_id: u64;
+    application_id: u64;
+    artifact_id: u64;
+    authority_id: u64;
+}
+
+public data ComponentReceiptRow [copy] {
+    product: ComponentProductRow;
+    parent_dir_id: u64;
+    contents_valid: bool;
+}
+
+machine check_receipts_match_loop(
+    receipts: @[ComponentReceiptRow; 16],
+    components: @[ComponentProductRow; 16],
+    remaining: u64
+) -> u8
+    requires remaining <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ERR_OK,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            let r: ComponentProductRow = receipts[idx].product;
+            let c: ComponentProductRow = components[idx];
+            match (r.locator != c.locator || r.selection_id != c.selection_id || r.application_id != c.application_id || r.artifact_id != c.artifact_id
+                    || r.authority_id != c.authority_id) {
+                true -> ERR_COMPONENT_ROSTER_MISMATCH,
+                _ -> check_receipts_match_loop(receipts, components, idx)
+            }
+        }
+    }
+}
+
+public machine record_component_publications(
+    already_recorded: bool,
+    receipts: @[ComponentReceiptRow; 16],
+    receipt_count: u64,
+    components: @[ComponentProductRow; 16],
+    component_count: u64
+) -> u8
+    requires receipt_count <= MAX_ITEMS
+    requires component_count <= MAX_ITEMS
+{
+    match already_recorded || receipt_count != component_count {
+        true -> ERR_COMPONENT_ROSTER_MISMATCH,
+        _ -> check_receipts_match_loop(receipts, components, receipt_count)
+    }
+}
+
+machine count_matching_products_loop(
+    components: @[ComponentProductRow; 16],
+    remaining: u64,
+    locator: u64,
+    object_psi: u64,
+    found_one: bool
+) -> bool
+    requires remaining <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> found_one,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            let c: ComponentProductRow = components[idx];
+            match c.locator == locator && c.receiver_psi == object_psi {
+                true ->
+                    match found_one {
+                        false -> count_matching_products_loop(components, idx, locator, object_psi, true),
+                        true -> false
+                    },
+                _ -> count_matching_products_loop(components, idx, locator, object_psi, found_one)
+            }
+        }
+    }
+}
+
+machine check_imports_loop(
+    import_locators: @[u64; 16],
+    remaining: u64,
+    components: @[ComponentProductRow; 16],
+    component_count: u64,
+    object_psi: u64
+) -> u8
+    requires remaining <= MAX_ITEMS
+    requires component_count <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ERR_OK,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match count_matching_products_loop(components, component_count, import_locators[idx], object_psi, false) {
+                true -> check_imports_loop(import_locators, idx, components, component_count, object_psi),
+                _ -> ERR_COMPONENT_IMPORT_NON_UNIQUE
+            }
+        }
+    }
+}
+
+machine contains_u64_loop(
+    items: @[u64; 16],
+    remaining: u64,
+    needle: u64
+) -> bool
+    requires remaining <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match items[idx] == needle {
+                true -> true,
+                _ -> contains_u64_loop(items, idx, needle)
+            }
+        }
+    }
+}
+
+machine check_calls_loop(
+    call_bindings: @[u64; 16],
+    remaining: u64,
+    host_bindings: @[u64; 16],
+    host_count: u64
+) -> u8
+    requires remaining <= MAX_ITEMS
+    requires host_count <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ERR_OK,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match contains_u64_loop(host_bindings, host_count, call_bindings[idx]) {
+                true -> check_calls_loop(call_bindings, idx, host_bindings, host_count),
+                _ -> ERR_COMPONENT_CALL_UNSETTLED
+            }
+        }
+    }
+}
+
+public machine validate_component_imports(
+    object_psi: u64,
+    import_locators: @[u64; 16],
+    import_count: u64,
+    call_bindings: @[u64; 16],
+    call_count: u64,
+    host_bindings: @[u64; 16],
+    host_count: u64,
+    components: @[ComponentProductRow; 16],
+    component_count: u64
+) -> u8
+    requires import_count <= MAX_ITEMS
+    requires call_count <= MAX_ITEMS
+    requires host_count <= MAX_ITEMS
+    requires component_count <= MAX_ITEMS
+{
+    let imp_status: u8 = check_imports_loop(import_locators, import_count, components, component_count, object_psi);
+    match imp_status != ERR_OK {
+        true -> imp_status,
+        _ -> check_calls_loop(call_bindings, call_count, host_bindings, host_count)
+    }
+}
+
+machine check_process_receipts_loop(
+    receipts: @[ComponentReceiptRow; 16],
+    remaining: u64,
+    root_dir_id: u64
+) -> u8
+    requires remaining <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ERR_OK,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            let r: ComponentReceiptRow = receipts[idx];
+            match r.parent_dir_id != root_dir_id || !r.contents_valid {
+                true -> ERR_PROCESS_ADJACENCY,
+                _ -> check_process_receipts_loop(receipts, idx, root_dir_id)
+            }
+        }
+    }
+}
+
+public machine validate_component_process_inputs(
+    component_count: u64,
+    receipts: @[ComponentReceiptRow; 16],
+    receipt_count: u64,
+    root_dir_id: u64
+) -> u8
+    requires component_count <= MAX_ITEMS
+    requires receipt_count <= MAX_ITEMS
+{
+    match component_count == 0u64 {
+        true -> ERR_OK,
+        _ ->
+            match receipt_count != component_count {
+                true -> ERR_COMPONENT_ROSTER_MISMATCH,
+                _ -> check_process_receipts_loop(receipts, receipt_count, root_dir_id)
+            }
+    }
+}

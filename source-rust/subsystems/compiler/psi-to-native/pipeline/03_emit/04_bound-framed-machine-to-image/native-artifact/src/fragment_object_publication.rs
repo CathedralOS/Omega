@@ -119,6 +119,11 @@ pub fn publish_fragment_object(
     }
     if let Some(entry) = request.program_entry {
         if entry.access_view_establishments().len() != entry.private_entry_ram().len()
+            || (!entry.private_entry_ram().is_empty()
+                && !(program_entry_contracts::hosted_receiver::supports_hosted_receiver_profile(
+                    entry.source().target_slot().owner,
+                ) && entry.source().target_slot().owner.native_realization()
+                    == Some(object.target())))
             || entry
                 .access_view_establishments()
                 .iter()
@@ -129,11 +134,6 @@ pub fn publish_fragment_object(
                         || !loan.referent.path.is_empty()
                         || !loan.referent.qualifications.is_empty()
                 })
-            || !entry.private_entry_ram().is_empty()
-                && !(program_entry_contracts::hosted_receiver::supports_hosted_receiver_profile(
-                    entry.source().target_slot().owner,
-                ) && entry.source().target_slot().owner.native_realization()
-                    == Some(object.target()))
         {
             return Err(native_artifact_error(
                 "ProgramEntry access-view custody",
@@ -225,19 +225,16 @@ fn validate_emitted_receiver_binding(
         };
     };
     if settlement.source().target_slot().owner == target::TargetProfile::UefiX64 {
+        let admitted_contract = settlement
+            .storage_entry()
+            .and_then(|storage| storage.physical_contract());
         return if binding.is_none()
             && object.physical_entry_binding().is_some_and(|binding| {
                 binding.semantic_entry() == settlement.checked_entry().terminal_entry()
-                    && settlement
-                        .storage_entry()
-                        .and_then(|storage| storage.physical_contract())
-                        == Some(binding.requirements().contract())
+                    && admitted_contract == Some(binding.requirements().contract())
                     && settlement.physical_calling_plan().map(|plan| plan.plan())
                         == Some(binding.plan())
-                    && settlement
-                        .storage_entry()
-                        .and_then(|storage| storage.physical_contract())
-                        .and_then(|contract| contract.guaranteed_entry_stack())
+                    && admitted_contract.and_then(|contract| contract.guaranteed_entry_stack())
                         == Some(binding.arrival_stack())
             })
             && settlement.physical_entry_machine() == Some(object.entry())

@@ -1,0 +1,301 @@
+use provisions_and_fragments.omg as paf;
+
+public trait ProvisionsAndFragmentsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_fragment_publication_and_settlement_framing()
+    satisfies ProvisionsAndFragmentsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Component product body + receipt verification.
+    require_true(|paf|::validate_component_product_body(10u64, 10u64, 2u64, 2u64, 1u32, 1u32) == |paf|::ERR_OK);
+    require_true(|paf|::validate_component_product_body(10u64, 11u64, 2u64, 2u64, 1u32, 1u32) == |paf|::ERR_BODY_MISMATCH);
+    require_true(|paf|::validate_component_receipt(true, 99u64, 99u64) == |paf|::ERR_OK);
+    require_true(|paf|::validate_component_receipt(false, 99u64, 99u64) == |paf|::ERR_RECEIPT_MISMATCH);
+
+    // Cohort request forbids program_entry / physical_entry.
+    require_true(|paf|::validate_cohort_fragment_request(false, false) == |paf|::ERR_OK);
+    require_true(|paf|::validate_cohort_fragment_request(true, false) == |paf|::ERR_COHORT_ENTRY_FORBIDDEN);
+
+    // Access-view custody checks.
+    let empty_loan: |paf|::AccessViewLoanRow = |paf|::AccessViewLoanRow {
+        input_id: 0u64,
+        referent_type: 0u64,
+        path_empty: true,
+        quals_empty: true
+    };
+    let empty_rec: |paf|::PrivateRamRecipeRow = |paf|::PrivateRamRecipeRow { input_id: 0u64, schema_type: 0u64 };
+    let loans: [|paf|::AccessViewLoanRow; 16] = [
+        |paf|::AccessViewLoanRow {
+            input_id: 7u64,
+            referent_type: 42u64,
+            path_empty: true,
+            quals_empty: true
+        },
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan,
+        empty_loan
+    ];
+    let recipes: [|paf|::PrivateRamRecipeRow; 16] = [
+        |paf|::PrivateRamRecipeRow { input_id: 7u64, schema_type: 42u64 },
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec,
+        empty_rec
+    ];
+    require_true(|paf|::validate_access_view_custody(@loans, 1u64, @recipes, 1u64, true, true) == |paf|::ERR_OK);
+    require_true(|paf|::validate_access_view_custody(@loans, 1u64, @recipes, 1u64, false, true) == |paf|::ERR_ACCESS_VIEW_CUSTODY);
+
+    // Emitted receiver binding (none, UEFI physical, hosted).
+    let uefi_ok: |paf|::EmittedReceiverSpec = |paf|::EmittedReceiverSpec {
+        has_admitted_settlement: true,
+        owner_profile: |paf|::PROFILE_UEFI_X64,
+        has_hosted_binding: false,
+        has_physical_binding: true,
+        physical_semantic_entry_matches: true,
+        physical_contract_matches: true,
+        physical_plan_matches: true,
+        physical_stack_matches: true,
+        physical_machine_matches_object: true,
+        hosted_source_matches: false,
+        hosted_contract_matches: false
+    };
+    require_true(|paf|::validate_emitted_receiver_binding(uefi_ok) == |paf|::ERR_OK);
+    mutable uefi_bad: |paf|::EmittedReceiverSpec = uefi_ok;
+    uefi_bad.physical_stack_matches = false;
+    require_true(|paf|::validate_emitted_receiver_binding(uefi_bad) == |paf|::ERR_RECEIVER_BINDING);
+
+    // Streaming foreign call custody replay preserves span-error precedence over mismatch.
+    let empty_plan: |paf|::ForeignCallPlanRow = |paf|::ForeignCallPlanRow { span_valid: true, placed_fingerprint: 0u64 };
+    let good_plans: [|paf|::ForeignCallPlanRow; 16] = [
+        |paf|::ForeignCallPlanRow { span_valid: true, placed_fingerprint: 111u64 },
+        |paf|::ForeignCallPlanRow { span_valid: true, placed_fingerprint: 222u64 },
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan
+    ];
+    let expected: [u64; 16] = [
+        111u64,
+        222u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    require_true(|paf|::replay_foreign_call_custody(@good_plans, 2u64, @expected, 2u64) == |paf|::ERR_OK);
+    require_true(|paf|::replay_foreign_call_custody(@good_plans, 2u64, @expected, 1u64) == |paf|::ERR_FOREIGN_CALL_MISMATCH);
+
+    mutable bad_span_plans: [|paf|::ForeignCallPlanRow; 16] = good_plans;
+    bad_span_plans[1u64].span_valid = false;
+    require_true(|paf|::replay_foreign_call_custody(@bad_span_plans, 2u64, @expected, 1u64) == |paf|::ERR_FOREIGN_SPAN_FAILED);
+
+    // Settlement identity framing & i32 immediate bounds.
+    let f_bt: |paf|::SettlementFraming = |paf|::classify_settlement_framing(|paf|::SETTLEMENT_ADMITTED_BOUNDARY_TRAIT);
+    require_true(f_bt.valid && f_bt.domain_version == 7u8 && f_bt.family_tag == 2u8);
+    require_true(|paf|::validate_hosted_builtin_i32_immediate(true, -2147483648i64) == |paf|::ERR_OK);
+    require_true(|paf|::validate_hosted_builtin_i32_immediate(true, 2147483648i64) == |paf|::ERR_SETTLEMENT_IMMEDIATE_RANGE);
+    require_true(|paf|::validate_hosted_builtin_i32_immediate(false, 1i64) == |paf|::ERR_SETTLEMENT_IMMEDIATE_RANGE);
+}
+
+public machine test_runtime_provisions_and_component_imports()
+    satisfies ProvisionsAndFragmentsTests::run
+    crashes? Trap
+    reaches none
+{
+    let empty_prod: |paf|::ComponentProductRow = |paf|::ComponentProductRow {
+        locator: 0u64,
+        receiver_psi: 0u64,
+        selection_id: 0u64,
+        application_id: 0u64,
+        artifact_id: 0u64,
+        authority_id: 0u64
+    };
+    let prod0: |paf|::ComponentProductRow = |paf|::ComponentProductRow {
+        locator: 500u64,
+        receiver_psi: 10u64,
+        selection_id: 1u64,
+        application_id: 2u64,
+        artifact_id: 3u64,
+        authority_id: 4u64
+    };
+    let components: [|paf|::ComponentProductRow; 16] = [
+        prod0,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod
+    ];
+    let empty_rcpt: |paf|::ComponentReceiptRow = |paf|::ComponentReceiptRow {
+        product: empty_prod,
+        parent_dir_id: 0u64,
+        contents_valid: false
+    };
+    let receipts: [|paf|::ComponentReceiptRow; 16] = [
+        |paf|::ComponentReceiptRow { product: prod0, parent_dir_id: 77u64, contents_valid: true },
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt,
+        empty_rcpt
+    ];
+
+    require_true(|paf|::record_component_publications(false, @receipts, 1u64, @components, 1u64) == |paf|::ERR_OK);
+    // Double-recording is rejected.
+    require_true(|paf|::record_component_publications(true, @receipts, 1u64, @components, 1u64) == |paf|::ERR_COMPONENT_ROSTER_MISMATCH);
+
+    // Component imports & foreign calls match uniquely.
+    let imports: [u64; 16] = [
+        500u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let calls: [u64; 16] = [
+        800u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let host: [u64; 16] = [
+        800u64,
+        801u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    require_true(|paf|::validate_component_imports(10u64, @imports, 1u64, @calls, 1u64, @host, 2u64, @components, 1u64) == |paf|::ERR_OK);
+    // Wrong receiver_psi fails unique product check.
+    require_true(|paf|::validate_component_imports(11u64, @imports, 1u64, @calls, 1u64, @host, 2u64, @components, 1u64) == |paf|::ERR_COMPONENT_IMPORT_NON_UNIQUE);
+    // Missing host settlement fails call check.
+    require_true(|paf|::validate_component_imports(10u64, @imports, 1u64, @calls, 1u64, @host, 0u64, @components, 1u64) == |paf|::ERR_COMPONENT_CALL_UNSETTLED);
+
+    // Process input directory adjacency check.
+    require_true(|paf|::validate_component_process_inputs(1u64, @receipts, 1u64, 77u64) == |paf|::ERR_OK);
+    require_true(|paf|::validate_component_process_inputs(1u64, @receipts, 1u64, 88u64) == |paf|::ERR_PROCESS_ADJACENCY);
+}
