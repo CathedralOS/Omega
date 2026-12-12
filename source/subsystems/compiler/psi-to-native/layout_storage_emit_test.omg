@@ -15,6 +15,7 @@ use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_plan.omg as xplan;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as a64words;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_ops.omg as a64ops;
@@ -76,6 +77,33 @@ machine register_layout_type(
     prog.types[tid].byte_size = byte_size;
     prog.types[tid].align = align;
     ((|psi|::TY_LAYOUT_BASE as u64) + tid) as u16
+}
+
+// A 12-byte event at [rbp-20] may be immediately below a pointer at
+// [rbp-8]. Its second incoming word ends in four bytes of ABI padding.
+machine sysv_partial_parameter_preserves_adjacent_pointer(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    cs.ok = true;
+    let event: u16 = register_layout_type(prog, 1, 12, 4);
+    ir.places[1] = |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: event, byte_offset: 20, .. };
+    |obuf|::reset_output(out);
+    let regs: |xops|::ArgCursor = |xplan|::spill_one_param(prog, ir, 1, |obuf|::ABI_SYSV64, 1, 0, out);
+    require_true(regs.ok && regs.reg_k == 3 && regs.stk_k == 0);
+    // mov dword ptr [rbp-12], eax with no REX.W prefix.
+    require_true(out.len == 10 && out.bytes[7] == 137 && out.bytes[8] == 69 && out.bytes[9] == 244);
+    |obuf|::reset_output(out);
+    let stack: |xops|::ArgCursor = |xplan|::spill_one_param(prog, ir, 1, |obuf|::ABI_SYSV64, 5, 0, out);
+    require_true(stack.ok && stack.reg_k == 5 && stack.stk_k == 2);
+    require_true(out.len == 15 && out.bytes[12] == 137 && out.bytes[13] == 69 && out.bytes[14] == 244);
 }
 
 // Positive + negative twin for `is_record_or_layout`, `type_byte_size`, and `plan_needs_sret`.

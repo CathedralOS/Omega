@@ -1604,8 +1604,18 @@ public machine spill_one_param(
                     reg_k: reg_k,
                     stk_k: stk_k + 1
                 },
-            // SysV64 9..=16B aggregate: 2 regs if 2 fit, else 2 stack qwords.
-            sz <= 16 && off > 8 && reg_k + 2 <= reg_cnt ->
+            // SysV rounds the argument up to two words, but the local place
+            // owns only sz bytes. Keep the ABI padding out of its neighbor.
+            sz > 8 && sz < 16 && off >= sz && reg_k + 2 <= reg_cnt -> {
+                let tail_reg: u8 = |ra|::abi_arg_reg(arch, reg_k + 1);
+                |xops|::ArgCursor {
+                    ok: tail_reg != |ra|::REG_NONE && |xops|::emit_param_spill_typed(out, off, abi, reg_k, |psi|::TY_U64) && x64_mov_rr(out, 0, tail_reg)
+                        && emit_rax_store_exact(out, off - 8, sz - 8),
+                    reg_k: reg_k + 2,
+                    stk_k: stk_k
+                }
+            },
+            sz == 16 && off >= sz && reg_k + 2 <= reg_cnt ->
                 |xops|::ArgCursor {
                     ok: |xops|::emit_param_spill_typed(out, off, abi, reg_k, |psi|::TY_U64) && |xops|::emit_param_spill_typed(
                         out,
@@ -1617,17 +1627,17 @@ public machine spill_one_param(
                     reg_k: reg_k + 2,
                     stk_k: stk_k
                 },
-            sz <= 16 && off > 8 && stk_k <= |xops|::X64_STACK_WORDS - 2 ->
+            sz > 8 && sz <= 16 && off >= sz && stk_k <= |xops|::X64_STACK_WORDS - 2 ->
                 |xops|::ArgCursor {
                     ok: |xops|::emit_rbp_pos_load(out, 16 + shadow + stk_k * 8) && |xops|::emit_rbp_byte(out, 137, off) && |xops|::emit_rbp_pos_load(
                         out,
                         16 + shadow + (stk_k + 1) * 8
-                    ) && |xops|::emit_rbp_byte(out, 137, off - 8),
+                    ) && emit_rax_store_exact(out, off - 8, sz - 8),
                     reg_k: reg_k,
                     stk_k: stk_k + 2
                 },
             // SysV64 >16B aggregate: passed directly on stack in nw qwords.
-            nw > 0 && nw <= |xops|::X64_STACK_WORDS - stk_k ->
+            sz > 16 && off >= sz && nw > 0 && nw <= |xops|::X64_STACK_WORDS - stk_k ->
                 |xops|::ArgCursor {
                     ok: |xops|::emit_rbp_pos_lea_r10(out, 16 + shadow + stk_k * 8) && |xops|::emit_rbp_rex_byte(out, 76, 141, 157, off) && |xops|::emit_mem_copy(
                         out,
