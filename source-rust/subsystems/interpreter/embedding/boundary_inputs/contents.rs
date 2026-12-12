@@ -4,6 +4,23 @@ use crate::storage::record::storage::ConstructorStorage;
 use crate::storage::structural_storage::contents::{self, StorageLeafKind};
 use crate::{TerminalBoundaryStorageValue, TerminalStorageContents};
 
+fn partition_point_sorted<T>(entries: &[T], mut predicate: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = entries.first() else {
+        return 0;
+    };
+    if !predicate(first) {
+        return 0;
+    }
+    let last_index = entries.len() - 1;
+    if predicate(&entries[last_index]) {
+        return entries.len();
+    }
+    if last_index <= 1 {
+        return 1;
+    }
+    1 + entries[1..last_index].partition_point(predicate)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalStructuralContents {
     pub argument_index: u32,
@@ -248,9 +265,9 @@ impl TerminalExecution<'_> {
                     structural_type,
                     ..
                 } => {
-                    let values = values
+                    let start = partition_point_sorted(values, |value| value.path < leaf.path);
+                    let values = values[start..]
                         .iter()
-                        .skip(values.partition_point(|value| value.path < leaf.path))
                         .take_while(|value| value.path.starts_with(&leaf.path))
                         .map(|value| match &value.contents {
                             TerminalStorageContents::Scalar { value, .. } => Ok(value.clone()),
@@ -356,15 +373,21 @@ impl TerminalExecution<'_> {
             return Err(malformed()
                 .in_argument_preparation("sequence contents have no complete immutable roster"));
         }
+        let mut value_cursor = 0usize;
         let elements = ImmutableStructuralSequence::from_values(
             length,
             (0..length).map(|index| {
                 let index = u64::try_from(index).map_err(|_| malformed())?;
                 let prefix = [Path::FixedIndex(index)];
-                let start =
-                    values.partition_point(|value| value.path.as_slice() < prefix.as_slice());
+                let start = value_cursor
+                    + partition_point_sorted(&values[value_cursor..], |value| {
+                        value.path.as_slice() < prefix.as_slice()
+                    });
                 let end = start
-                    + values[start..].partition_point(|value| value.path.starts_with(&prefix));
+                    + partition_point_sorted(&values[start..], |value| {
+                        value.path.starts_with(&prefix)
+                    });
+                value_cursor = end;
                 let child = crate::TerminalStructuralValue::minted(
                     self.local_structural_identities.allocate_staged(cursor)?,
                     element,

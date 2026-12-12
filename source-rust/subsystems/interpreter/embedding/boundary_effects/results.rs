@@ -418,7 +418,8 @@ pub(crate) fn requires_materialized_host_custody(
     }
     let mut visited = vec![root];
     while let Some(current) = pending.pop() {
-        let last = visited[visited.len() - 1];
+        let last_index = visited.len() - 1;
+        let last = visited[last_index];
         if current > last {
             visited.push(current);
         } else if current == last {
@@ -429,10 +430,12 @@ pub(crate) fn requires_materialized_host_custody(
                 visited.insert(0, current);
             } else if current == first {
                 continue;
+            } else if last_index <= 1 {
+                visited.insert(1, current);
             } else {
-                match visited.binary_search(&current) {
+                match visited[1..last_index].binary_search(&current) {
                     Ok(_) => continue,
-                    Err(insert_index) => visited.insert(insert_index, current),
+                    Err(offset) => visited.insert(offset + 1, current),
                 }
             }
         }

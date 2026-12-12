@@ -205,15 +205,19 @@ impl TerminalExecution<'_> {
                 std::cmp::Ordering::Equal => return Ok(true),
                 std::cmp::Ordering::Greater => {}
             }
-            let Some(last) = captured.last() else {
+            let last_index = captured.len() - 1;
+            if last_index == 0 {
                 return Ok(false);
-            };
-            match target.cmp(&last.key()) {
+            }
+            match target.cmp(&captured[last_index].key()) {
                 std::cmp::Ordering::Greater => return Ok(false),
                 std::cmp::Ordering::Equal => return Ok(true),
                 std::cmp::Ordering::Less => {}
             }
-            Ok(captured
+            if last_index <= 1 {
+                return Ok(false);
+            }
+            Ok(captured[1..last_index]
                 .binary_search_by(|row| row.key().cmp(&target))
                 .is_ok())
         })

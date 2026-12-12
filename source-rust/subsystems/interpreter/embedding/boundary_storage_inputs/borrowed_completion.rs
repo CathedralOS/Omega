@@ -12,8 +12,9 @@ use semantic_vocabulary::CanonicalStructuralPathSegment;
 use std::sync::Arc;
 use terminal_psi::StructuralAccess;
 
-/// Advances a strictly-ascending slice cursor to `target_path`, taking an O(1)
-/// fast path when lockstep and galloping via `partition_point` over gaps.
+/// Advances a strictly-ascending slice cursor to `target_path`, taking O(1)
+/// endpoint fast paths when lockstep or out-of-range and galloping over interior
+/// gaps via `partition_point`.
 fn advance_sorted_by_path<'entry, Entry, PathOf>(
     remaining: &mut &'entry [Entry],
     target_path: &[CanonicalStructuralPathSegment],
@@ -22,17 +23,38 @@ fn advance_sorted_by_path<'entry, Entry, PathOf>(
 where
     PathOf: Fn(&Entry) -> &[CanonicalStructuralPathSegment],
 {
-    if let Some((first, tail)) = remaining.split_first() {
-        match entry_path(first).cmp(target_path) {
-            std::cmp::Ordering::Equal => {
-                *remaining = tail;
-                return Some(first);
-            }
-            std::cmp::Ordering::Greater => return None,
-            std::cmp::Ordering::Less => {}
+    let (first, tail) = remaining.split_first()?;
+    match entry_path(first).cmp(target_path) {
+        std::cmp::Ordering::Equal => {
+            *remaining = tail;
+            return Some(first);
         }
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
     }
-    let skip_count = remaining.partition_point(|entry| entry_path(entry) < target_path);
+    let last_index = remaining.len() - 1;
+    if last_index == 0 {
+        *remaining = &[];
+        return None;
+    }
+    match entry_path(&remaining[last_index]).cmp(target_path) {
+        std::cmp::Ordering::Less => {
+            *remaining = &[];
+            return None;
+        }
+        std::cmp::Ordering::Equal => {
+            let hit = &remaining[last_index];
+            *remaining = &[];
+            return Some(hit);
+        }
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        *remaining = &remaining[1..];
+        return None;
+    }
+    let skip_count =
+        1 + remaining[1..last_index].partition_point(|entry| entry_path(entry) < target_path);
     *remaining = &remaining[skip_count..];
     if let Some((first, tail)) = remaining.split_first()
         && entry_path(first) == target_path
@@ -42,6 +64,23 @@ where
     } else {
         None
     }
+}
+
+fn partition_point_sorted<T>(entries: &[T], mut predicate: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = entries.first() else {
+        return 0;
+    };
+    if !predicate(first) {
+        return 0;
+    }
+    let last_index = entries.len() - 1;
+    if predicate(&entries[last_index]) {
+        return entries.len();
+    }
+    if last_index <= 1 {
+        return 1;
+    }
+    1 + entries[1..last_index].partition_point(predicate)
 }
 
 pub(crate) fn stage(
@@ -308,8 +347,10 @@ pub(crate) fn stage(
                     length,
                 } => {
                     let prefix_length = leaf.path.len();
-                    let relative_start = buffer.values[byte_array_value_cursor..]
-                        .partition_point(|value| value.path.as_slice() <= leaf.path.as_slice());
+                    let relative_start = partition_point_sorted(
+                        &buffer.values[byte_array_value_cursor..],
+                        |value| value.path.as_slice() <= leaf.path.as_slice(),
+                    );
                     let start_index = byte_array_value_cursor + relative_start;
                     let byte_count = usize::try_from(*length).map_err(|_| malformed())?;
                     byte_array_value_cursor = start_index
