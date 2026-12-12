@@ -104,6 +104,38 @@ impl ExtentKind {
         })
     }
 
+    fn gap_matches<D: ImageDigest>(
+        &self,
+        base_address: u64,
+        bytes: &[u8],
+        section_offset: usize,
+        byte_count: usize,
+        actual: Option<&PlacedGap<D>>,
+    ) -> Result<bool, Diagnostic> {
+        let address = base_address
+            .checked_add(section_offset as u64)
+            .ok_or_else(|| {
+                Diagnostic::error(format!("final {} gap address overflows", self.name))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+            })?;
+        let Some(actual) = actual else {
+            return Ok(false);
+        };
+        if actual.section_offset != section_offset
+            || actual.address != address
+            || actual.byte_count != byte_count
+        {
+            return Ok(false);
+        }
+        let gap_bytes = &bytes[section_offset..section_offset + byte_count];
+        if actual.byte_report_fingerprint != byte_report_fingerprint(gap_bytes) {
+            return Ok(false);
+        }
+        Ok(*actual.byte_digest.as_bytes() == digest_bytes(self.gap_domain, gap_bytes))
+    }
+
     /// Place `regions`, sorted by offset, over `bytes` at `base_address`.
     /// `extent_name` names the extent in placement diagnostics. Each placed
     /// region is built by `place` from its row, address and byte evidence.
@@ -228,9 +260,14 @@ impl ExtentKind {
                 return Err(region("is out of order or overlaps a preceding region"));
             }
             if start > cursor {
-                let expected: PlacedGap<G> =
-                    self.gap(base_address, bytes, cursor, start - cursor)?;
-                if gaps_ok && gaps.get(gap_index) != Some(&expected) {
+                let matched = self.gap_matches(
+                    base_address,
+                    bytes,
+                    cursor,
+                    start - cursor,
+                    gaps_ok.then(|| gaps.get(gap_index)).flatten(),
+                )?;
+                if gaps_ok && !matched {
                     gaps_ok = false;
                 }
                 gap_index += 1;
@@ -258,9 +295,14 @@ impl ExtentKind {
             cursor = end;
         }
         if cursor < bytes.len() {
-            let expected: PlacedGap<G> =
-                self.gap(base_address, bytes, cursor, bytes.len() - cursor)?;
-            if gaps_ok && gaps.get(gap_index) != Some(&expected) {
+            let matched = self.gap_matches(
+                base_address,
+                bytes,
+                cursor,
+                bytes.len() - cursor,
+                gaps_ok.then(|| gaps.get(gap_index)).flatten(),
+            )?;
+            if gaps_ok && !matched {
                 gaps_ok = false;
             }
             gap_index += 1;
