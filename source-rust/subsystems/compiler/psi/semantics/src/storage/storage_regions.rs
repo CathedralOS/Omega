@@ -3,46 +3,92 @@ use terminal_psi::{
     StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape, live_field_by_id,
 };
 
-pub(crate) struct StorageRegion {
-    pub path: Vec<StructuralPathSegment>,
-    pub indirect: bool,
-}
-
 pub(crate) fn crosses_unaliased_reference(path: &[StructuralPathSegment]) -> bool {
     path.iter()
         .skip(1)
         .any(|segment| *segment == StructuralPathSegment::Referent)
 }
 
-pub(crate) fn projected_storage_region<'a>(
-    declarations: impl crate::StructuralDeclarations<'a>,
-    root: StructuralTypeId,
-    path: &[StructuralPathSegment],
-    field: Option<StructuralFieldId>,
-) -> StorageRegion {
-    let static_length = path
-        .iter()
-        .position(|segment| {
-            matches!(
-                segment,
-                StructuralPathSegment::RuntimeIndex { .. }
-                    | StructuralPathSegment::RepresentationView { .. }
-                    | StructuralPathSegment::Referent
-            )
-        })
-        .unwrap_or(path.len());
-    let mut region = path[..static_length].to_vec();
-    if static_length == path.len()
-        && let Some(field) = field
-        && let Some(declaration) = crate::runtime_structural_path_tip(declarations, root, &region)
-        && let StructuralTypeShape::Record { fields, .. } = &declaration.shape
-        && let Some(field) = live_field_by_id(fields, field)
-    {
-        region.push(StructuralPathSegment::Field(field.identity));
+/// The first runtime selector bounds the write to its enclosing storage.
+/// Still check the entire path for crossings that invalidate the frame.
+pub(crate) fn projected_storage_region(
+    actual: &[StructuralPathSegment],
+    mut relative: Vec<StructuralPathSegment>,
+) -> Option<Vec<StructuralPathSegment>> {
+    let mut static_length = actual.len() + relative.len();
+    for (position, segment) in actual.iter().chain(&relative).enumerate() {
+        match segment {
+            StructuralPathSegment::Referent | StructuralPathSegment::RepresentationView { .. } => {
+                return None;
+            }
+            StructuralPathSegment::RuntimeIndex { .. } => {
+                static_length = static_length.min(position);
+            }
+            _ => {}
+        }
     }
-    StorageRegion {
-        path: region,
-        indirect: crosses_unaliased_reference(path),
+
+    if static_length <= actual.len() {
+        return Some(actual[..static_length].to_vec());
+    }
+    relative.truncate(static_length - actual.len());
+    if actual.is_empty() {
+        return Some(relative);
+    }
+    let mut region = Vec::with_capacity(static_length);
+    region.extend_from_slice(actual);
+    region.extend(relative);
+    Some(region)
+}
+
+#[test]
+fn write_regions_match_the_joined_path_for_every_split() {
+    use semantic_vocabulary::{ObligationId, StructuralCaseId, ValueId};
+    use terminal_psi::TerminalIdentityIndex;
+
+    let segments = [
+        StructuralPathSegment::Field(TerminalIdentityIndex(1)),
+        StructuralPathSegment::Case(StructuralCaseId::new(1).unwrap()),
+        StructuralPathSegment::FixedIndex(3),
+        StructuralPathSegment::FixedRange { start: 1, end: 4 },
+        StructuralPathSegment::AllElements,
+        StructuralPathSegment::RuntimeIndex {
+            index: ValueId::new(1).unwrap(),
+            obligation: ObligationId::new(1).unwrap(),
+        },
+        StructuralPathSegment::Referent,
+        StructuralPathSegment::RepresentationView {
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            stored_scalar: None,
+        },
+    ];
+    assert_eq!(projected_storage_region(&[], Vec::new()), Some(Vec::new()));
+    for mut combination in 0..segments.len().pow(3) {
+        let path: [_; 3] = std::array::from_fn(|_| {
+            let segment = segments[combination % segments.len()].clone();
+            combination /= segments.len();
+            segment
+        });
+        let unsupported = path.iter().any(|step| {
+            matches!(
+                step,
+                StructuralPathSegment::Referent | StructuralPathSegment::RepresentationView { .. }
+            )
+        });
+        let expected = (!unsupported).then(|| {
+            path.iter()
+                .take_while(|step| !matches!(step, StructuralPathSegment::RuntimeIndex { .. }))
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        for split in 0..=path.len() {
+            let (actual, relative) = path.split_at(split);
+            assert_eq!(
+                projected_storage_region(actual, relative.to_vec()),
+                expected,
+                "path {path:?} split at {split}"
+            );
+        }
     }
 }
 
