@@ -1,0 +1,8 @@
+use interrupts_quotients_and_math_callees_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_interrupts_quotients_and_math_callees" };
+    _ = builder.tests.group::<|tests|::Stage05InterruptsQuotientsAndMathCalleesTests::run>();
+}

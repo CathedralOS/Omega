@@ -1,0 +1,274 @@
+use installed_interrupts.omg as intr;
+use quotients.omg as quot;
+use mathematical_callees.omg as mcal;
+
+public trait Stage05InterruptsQuotientsAndMathCalleesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_installed_interrupts_owner_and_registration()
+    satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Nominal callback owner prefers valid receiving trait over declaring supertrait.
+    let o1: |intr|::CallbackOwner = |intr|::nominal_callback_owner(7u64, 2u64, 3u64, 1u64);
+    let o2: |intr|::CallbackOwner = |intr|::nominal_callback_owner(0u64, 0u64, 3u64, 1u64);
+    assert_true((o1.owner_symbol == 7u64) && (o1.arg_count == 2u64));
+    assert_true((o2.owner_symbol == 3u64) && (o2.arg_count == 1u64));
+
+    mutable reg: |intr|::InterruptRegistry = |intr|::empty_registry();
+    let blank_cb: |intr|::InstalledCallbackSpec = |intr|::empty_callback_spec();
+    mutable non_machine_cb: |intr|::InstalledCallbackSpec = blank_cb;
+    non_machine_cb.is_machine_param = false;
+    mutable recv_cb: |intr|::InstalledCallbackSpec = blank_cb;
+    recv_cb.receiving_trait = 77u64;
+    recv_cb.inbound_boundary_id = 51u64;
+    recv_cb.body_machine_id = 71u64;
+    let cbs: [|intr|::InstalledCallbackSpec; 4] = [non_machine_cb, blank_cb, recv_cb, blank_cb];
+
+    // Non-installer target refuses as ForeignIdentity (2), mirroring Rust unit test.
+    mutable bad_target: |intr|::InterruptInstallSpec = |intr|::default_install_spec();
+    bad_target.is_static_installer = false;
+    assert_true(|intr|::read_installed_interrupt(@mutable reg, bad_target, @cbs) == 2u64);
+
+    // Valid installation skips non-machine param, collects 2 callbacks with ordinals 0 & 1,
+    // and skips registrar arg allocation when registrar_arg_count == 0.
+    mutable ok_spec: |intr|::InterruptInstallSpec = |intr|::default_install_spec();
+    ok_spec.spec_count = 3u64;
+    assert_true(|intr|::read_installed_interrupt(@mutable reg, ok_spec, @cbs) == 0u64);
+    assert_true((reg.installed_count == 1u64) && (reg.last_callback_count == 2u64) && (reg.arg_vecs_allocated == 0u64));
+    assert_true((reg.last_callbacks[0u64].ordinal == 0u64) && (reg.last_callbacks[0u64].owner_symbol == 10u64));
+    assert_true((reg.last_callbacks[1u64].ordinal == 1u64) && (reg.last_callbacks[1u64].owner_symbol == 77u64));
+
+    // Native callback boundary with missing closed requirement -> ForeignIdentity (2).
+    assert_true(|intr|::record_native_callback_boundary(@mutable reg, false, @cbs, 3u64) == 2u64);
+    // Valid native callback boundary succeeds.
+    assert_true(|intr|::record_native_callback_boundary(@mutable reg, true, @cbs, 3u64) == 0u64);
+    assert_true(reg.native_callback_boundary_count == 1u64);
+}
+
+public machine test_quotient_family_and_pointwise_equivalence()
+    satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
+    crashes? Trap
+    terminates?
+{
+    let fam_ok: |quot|::QuotientFamilyLevels = |quot|::quotient_family_levels(2u64, 2u64, true, 5u64);
+    assert_true(fam_ok.valid && (fam_ok.max_level == 5u64));
+    let fam_bad: |quot|::QuotientFamilyLevels = |quot|::quotient_family_levels(2u64, 1u64, true, 5u64);
+    assert_true(!fam_bad.valid);
+
+    // Mix of direct laws (slots 0, 1) and pointwise laws with extra arrow binders (slots 2, 3).
+    let rows: [|quot|::EquivalenceLawInput; 4] = [
+        |quot|::EquivalenceLawInput {
+            row_present: true,
+            machine_read: true,
+            law_count: 1u64,
+            formal_count: 2u64,
+            prefix_matches_carrier: true,
+            base_statement_id: 10u64
+        },
+        |quot|::EquivalenceLawInput {
+            row_present: true,
+            machine_read: true,
+            law_count: 1u64,
+            formal_count: 1u64,
+            prefix_matches_carrier: true,
+            base_statement_id: 11u64
+        },
+        |quot|::EquivalenceLawInput {
+            row_present: true,
+            machine_read: true,
+            law_count: 1u64,
+            formal_count: 4u64,
+            prefix_matches_carrier: true,
+            base_statement_id: 12u64
+        },
+        |quot|::EquivalenceLawInput {
+            row_present: true,
+            machine_read: true,
+            law_count: 1u64,
+            formal_count: 5u64,
+            prefix_matches_carrier: true,
+            base_statement_id: 13u64
+        }
+    ];
+    let res: |quot|::EquivalenceResult = |quot|::check_equivalence(@rows, 100u64);
+    assert_true(res.status == 0u64);
+    assert_true((res.statements[0u64] == 10u64) && (res.statements[1u64] == 11u64));
+    assert_true((res.statements[2u64] == 100u64) && (res.statements[3u64] == 101u64));
+    assert_true((res.premise_counts[0u64] == 0u64) && (res.premise_counts[1u64] == 0u64) && (res.premise_counts[2u64] == 1u64) && (res.premise_counts[3u64] == 2u64));
+    // Pointwise laws (2) do NOT wastefully format refusal messages (only 2 direct laws do).
+    assert_true((res.pointwise_count == 2u64) && (res.refusals_formatted == 2u64));
+
+    // Unread law machine -> ForeignIdentity (2); wrong formal count -> Violation (1).
+    mutable bad_unread: [|quot|::EquivalenceLawInput; 4] = rows;
+    bad_unread[1u64].machine_read = false;
+    assert_true(|quot|::check_equivalence(@bad_unread, 100u64).status == 2u64);
+
+    mutable bad_arity: [|quot|::EquivalenceLawInput; 4] = rows;
+    bad_arity[3u64].formal_count = 2u64;
+    assert_true(|quot|::check_equivalence(@bad_arity, 100u64).status == 1u64);
+}
+
+public machine test_mathematical_function_and_open_callee_fast_fail()
+    satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
+    crashes? Trap
+    terminates?
+{
+    // State symbol resolves to parent machine when proof machine + return type + matching template args.
+    let state_call: |mcal|::MathFunctionCall = |mcal|::MathFunctionCall {
+        has_receiver: false,
+        evidence_arg_count: 0u64,
+        symbol_valid: true,
+        symbol_kind: 2u64,
+        symbol_id: 55u64,
+        parent_symbol: 42u64,
+        machine_found: true,
+        machine_args_empty: true,
+        is_math_template: false,
+        is_open_type_template: false,
+        is_proof_machine: true,
+        entry_has_return_type: true
+    };
+    assert_true(|mcal|::mathematical_function(state_call) == 42u64);
+
+    // Non-empty evidence arguments reject mathematical function recognition.
+    mutable ev_call: |mcal|::MathFunctionCall = state_call;
+    ev_call.evidence_arg_count = 1u64;
+    assert_true(|mcal|::mathematical_function(ev_call) == 0u64);
+
+    // Open mathematical callee checks suspend/block violation BEFORE building StaticInvocation.
+    let suspend_err: |mcal|::OpenCalleeOutcome = |mcal|::open_mathematical_callee(|mcal|::OpenCalleeCall {
+        is_open_type_template: true,
+        acknowledges_suspend: true,
+        acknowledges_block: false,
+        invocation_unsupported: true,
+        direct_selection_ok: true,
+        visible_ok: true,
+        applied_machine_id: 99u64
+    });
+    assert_true((suspend_err.status == 2u64) && !suspend_err.built_static_invocation);
+
+    // Extra dispatch without suspend/block builds invocation and reports ForeignIdentity (3).
+    let dispatch_err: |mcal|::OpenCalleeOutcome = |mcal|::open_mathematical_callee(|mcal|::OpenCalleeCall {
+        is_open_type_template: true,
+        acknowledges_suspend: false,
+        acknowledges_block: false,
+        invocation_unsupported: true,
+        direct_selection_ok: true,
+        visible_ok: true,
+        applied_machine_id: 99u64
+    });
+    assert_true((dispatch_err.status == 3u64) && dispatch_err.built_static_invocation);
+
+    // Valid open mathematical callee succeeds.
+    let open_ok: |mcal|::OpenCalleeOutcome = |mcal|::open_mathematical_callee(|mcal|::OpenCalleeCall {
+        is_open_type_template: true,
+        acknowledges_suspend: false,
+        acknowledges_block: false,
+        invocation_unsupported: false,
+        direct_selection_ok: true,
+        visible_ok: true,
+        applied_machine_id: 99u64
+    });
+    assert_true((open_ok.status == 1u64) && (open_ok.machine_id == 99u64));
+}
+
+public machine test_clause_receiver_and_executable_domain_tests()
+    satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Name precedence: proposition argument > universal binder > scope slot.
+    assert_true(|mcal|::clause_receiver_type(|mcal|::ClauseReceiverInput {
+        expr_kind: 1u64,
+        is_simple_single_name: true,
+        has_prop_arg: true,
+        prop_arg_type: 11u64,
+        has_universal_binder: true,
+        universal_binder_type: 22u64,
+        slot_found: true,
+        slot_type: 33u64,
+        in_mathematical_mode: false,
+        math_call_matched: false,
+        math_call_result_type: 0u64
+    }) == 11u64);
+
+    assert_true(|mcal|::clause_receiver_type(|mcal|::ClauseReceiverInput {
+        expr_kind: 1u64,
+        is_simple_single_name: true,
+        has_prop_arg: false,
+        prop_arg_type: 0u64,
+        has_universal_binder: true,
+        universal_binder_type: 22u64,
+        slot_found: true,
+        slot_type: 33u64,
+        in_mathematical_mode: false,
+        math_call_matched: false,
+        math_call_result_type: 0u64
+    }) == 22u64);
+
+    assert_true(|mcal|::clause_receiver_type(|mcal|::ClauseReceiverInput {
+        expr_kind: 2u64,
+        is_simple_single_name: false,
+        has_prop_arg: false,
+        prop_arg_type: 0u64,
+        has_universal_binder: false,
+        universal_binder_type: 0u64,
+        slot_found: false,
+        slot_type: 0u64,
+        in_mathematical_mode: true,
+        math_call_matched: true,
+        math_call_result_type: 44u64
+    }) == 44u64);
+
+    // Executable domain tests: empty fast path + applied vs plain definitions.
+    let items: [|mcal|::DomainTestItem; 4] = [
+        |mcal|::DomainTestItem {
+            has_application: true,
+            has_plain_definition: false,
+            carrier_ok: true
+        },
+        |mcal|::DomainTestItem {
+            has_application: false,
+            has_plain_definition: false,
+            carrier_ok: false
+        },
+        |mcal|::DomainTestItem {
+            has_application: false,
+            has_plain_definition: true,
+            carrier_ok: true
+        },
+        |mcal|::DomainTestItem {
+            has_application: true,
+            has_plain_definition: false,
+            carrier_ok: false
+        }
+    ];
+    let empty_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items, 0u64);
+    assert_true((empty_res.status == 0u64) && (empty_res.checked_count == 0u64));
+
+    let ok_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items, 3u64);
+    assert_true((ok_res.status == 0u64) && (ok_res.checked_count == 2u64) && (ok_res.formed_count == 1u64));
+
+    let err_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items, 4u64);
+    assert_true(err_res.status == 2u64);
+}
