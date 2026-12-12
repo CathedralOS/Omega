@@ -5553,6 +5553,45 @@ machine check_type_equality_clause_boundaries(
     require_true(!|index|::scan_file(@over_limit[..], ts, prog));
 }
 
+machine check_closed_type_guards(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let middle: @[u8] = "machine select<Kind>() -> u64 ensures result == 1 { transition { Kind == u8 || Kind == u64 || Kind == bool -> 1, _ -> 0 } } machine main() -> u64 { select::<u64>() }";
+    require_true(compile_and_check_mono(middle, ts, prog, mono, ir, cs));
+    let first: @[u8] = "machine select<Kind>() -> u64 ensures result == 1 { transition { Kind == u8 || Kind == u64 || Kind == bool -> 1, _ -> 0 } } machine main() -> u64 { select::<u8>() }";
+    require_true(compile_and_check_mono(first, ts, prog, mono, ir, cs));
+    let conjunction: @[u8] = "machine select<Kind>() -> u64 ensures result == 0 { transition { Kind == u8 && Kind == bool -> 1, _ -> 0 } } machine main() -> u64 { select::<u8>() }";
+    require_true(compile_and_check_mono(conjunction, ts, prog, mono, ir, cs));
+    let nominal: @[u8] = "data Header { id: u32; } machine select<Kind>() -> u64 ensures result == 1 { transition { Kind == Header -> 1, _ -> 0 } } machine main() -> u64 { select::<Header>() }";
+    require_true(compile_and_check_mono(nominal, ts, prog, mono, ir, cs));
+    let sibling: @[u8] = "data Header { id: u32; } data Other { id: u32; } machine select<Kind>() -> u64 ensures result == 0 { transition { Kind == Header -> 1, _ -> 0 } } machine main() -> u64 { select::<Other>() }";
+    require_true(compile_and_check_mono(sibling, ts, prog, mono, ir, cs));
+    let application: @[u8] = "data Bucket<Item, const Count: u64> { items: [Item; Count]; } machine select<Kind>() -> u64 ensures result == 1 { transition { Kind == Bucket<i32, 4> -> 1, _ -> 0 } } machine main() -> u64 { select::<Bucket<i32, 4>>() }";
+    require_true(compile_and_check_mono(application, ts, prog, mono, ir, cs));
+    let extent: @[u8] = "data Bucket<Item, const Count: u64> { items: [Item; Count]; } machine select<Kind>() -> u64 ensures result == 0 { transition { Kind == Bucket<i32, 4> -> 1, _ -> 0 } } machine main() -> u64 { select::<Bucket<i32, 5>>() }";
+    require_true(compile_and_check_mono(extent, ts, prog, mono, ir, cs));
+    let element: @[u8] = "data Bucket<Item, const Count: u64> { items: [Item; Count]; } machine select<Kind>() -> u64 ensures result == 0 { transition { Kind == Bucket<i32, 4> -> 1, _ -> 0 } } machine main() -> u64 { select::<Bucket<u32, 4>>() }";
+    require_true(compile_and_check_mono(element, ts, prog, mono, ir, cs));
+    let nested: @[u8] = "data Box<Value> { value: Value; } machine select<Kind>() -> u64 ensures result == 1 { transition { Kind == Box<Box<u32>> -> 1, _ -> 0 } } machine main() -> u64 { select::<Box<Box<u32>>>() }";
+    require_true(compile_and_check_mono(nested, ts, prog, mono, ir, cs));
+    let postcondition: @[u8] = "data Bucket<Item, const Count: u64> { items: [Item; Count]; } machine select<Kind>() -> u64 ensures result == 1 { transition { Kind == Bucket<i32, 4> -> 1, _ -> 0 } } machine main() -> u64 { select::<Bucket<i32, 5>>() }";
+    require_true(!compile_and_check_mono(postcondition, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let unknown: @[u8] = "machine select<Kind>() -> u64 ensures result == 0 { transition { Kind == Missing -> 1, _ -> 0 } } machine main() -> u64 { select::<i32>() }";
+    require_true(!compile_and_check_mono(unknown, ts, prog, mono, ir, cs) && ir.err_diag == 164);
+    let mixed: @[u8] = "const number: u64 = 2; machine select<Kind>() -> u64 ensures result == 0 { transition { Kind == number -> 1, _ -> 0 } } machine main() -> u64 { select::<u32>() }";
+    require_true(!compile_and_check_mono(mixed, ts, prog, mono, ir, cs) && ir.err_diag == 164);
+    let qualifier: @[u8] = "data Header { id: u32; } machine select<Kind>() -> u64 ensures result == 0 { transition { Kind == |absent|::Header -> 1, _ -> 0 } } machine main() -> u64 { select::<Header>() }";
+    require_true(!compile_and_check_mono(qualifier, ts, prog, mono, ir, cs) && ir.err_diag == 164);
+}
+
 machine check_m6_type_eq_nested_shr_and_depth_cap(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
