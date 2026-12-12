@@ -457,6 +457,32 @@ mod incoming_calls {
                     Ok((BlockId::new(20).unwrap(), 1))
                 );
             }
+            #[test]
+            fn source_operation_index_matches_linear_lookup() {
+                let mut source = source();
+                let function = &mut source.functions[0];
+                let index = super::super::super::SourceOperationIndex::new(function);
+                for raw in [1u64, 2, 3, 9] {
+                    let id = OperationId::new(raw).unwrap();
+                    assert_eq!(
+                        index.get(id).map(|(pos, _)| pos),
+                        source_operation_position(function, id)
+                    );
+                }
+                function.blocks[0].operations.push(constant(3));
+                let dup_index = super::super::super::SourceOperationIndex::new(function);
+                let id3 = OperationId::new(3).unwrap();
+                assert_eq!(
+                    dup_index.get(id3).map(|(pos, _)| pos),
+                    source_operation_position(function, id3)
+                );
+                assert_eq!(
+                    dup_index
+                        .get(OperationId::new(1).unwrap())
+                        .map(|(pos, _)| pos),
+                    source_operation_position(function, OperationId::new(1).unwrap())
+                );
+            }
         }
     }
 
@@ -470,9 +496,75 @@ mod incoming_calls {
         DescriptorContentsQuery, DescriptorLocation, DescriptorPosition, descriptor_location,
     };
     use terminal_semantics::descriptor_results::{
-        DescriptorActualInputs, DescriptorAnalysis, DescriptorInvocationOwner, DescriptorMachine,
-        DescriptorSourceOrigin, descriptor_contents_query, descriptor_machine,
+        DescriptorActualInputs, DescriptorAnalysis, DescriptorInvocation,
+        DescriptorInvocationOwner, DescriptorMachine, DescriptorSourceOrigin,
+        descriptor_contents_query, descriptor_machine,
     };
+
+    struct CallerInvocationIndex<'a> {
+        prepared: bool,
+        entries: Vec<(
+            DescriptorInvocationOwner,
+            DescriptorPosition,
+            &'a DescriptorInvocation,
+        )>,
+    }
+
+    impl<'a> CallerInvocationIndex<'a> {
+        fn new() -> Self {
+            Self {
+                prepared: false,
+                entries: Vec::new(),
+            }
+        }
+
+        fn reset(&mut self) {
+            self.prepared = false;
+            self.entries.clear();
+        }
+
+        fn lookup(
+            &mut self,
+            caller: Option<&'a DescriptorMachine>,
+            owner: DescriptorInvocationOwner,
+            callee: MachineId,
+        ) -> Result<Inputs, &'static str> {
+            let caller = caller.ok_or("selected caller has no reference-origin graph")?;
+            if !self.prepared {
+                self.entries.extend(
+                    caller
+                        .known_invocations()
+                        .map(|(position, call)| (call.owner, *position, call)),
+                );
+                if !self
+                    .entries
+                    .is_sorted_by_key(|(entry_owner, _, _)| *entry_owner)
+                {
+                    self.entries
+                        .sort_unstable_by_key(|(entry_owner, _, _)| *entry_owner);
+                }
+                self.prepared = true;
+            }
+            let start = self
+                .entries
+                .partition_point(|(entry_owner, _, _)| *entry_owner < owner);
+            let Some((_, position, call)) = self
+                .entries
+                .get(start)
+                .filter(|(entry_owner, _, _)| *entry_owner == owner)
+            else {
+                return Err("selected call has no unique reference-origin owner observation");
+            };
+            if self
+                .entries
+                .get(start + 1)
+                .is_some_and(|(next_owner, _, _)| *next_owner == owner)
+            {
+                return Err("selected call has no unique reference-origin owner observation");
+            }
+            validate_invocation(*position, call, owner, callee)
+        }
+    }
 
     pub(super) struct IncomingCalls {
         rows: Vec<IncomingCall>,
@@ -502,8 +594,10 @@ mod incoming_calls {
         ) -> Self {
             let mut rows = Vec::new();
             let mut source_sites: Option<SourceSites<'_>> = None;
+            let mut caller_invocations = CallerInvocationIndex::new();
             let source_sorted = source.functions.is_sorted_by_key(|body| body.machine);
             for caller in &targeted.functions {
+                caller_invocations.reset();
                 let mut cached_caller: Option<Option<&DescriptorMachine>> = None;
                 let mut caller_descriptor = || -> Option<&DescriptorMachine> {
                     *cached_caller.get_or_insert_with(|| descriptor_machine(graph, caller.machine))
@@ -518,7 +612,7 @@ mod incoming_calls {
                             let Some(callee) = target.machine() else {
                                 continue;
                             };
-                            let inputs = invocation(
+                            let inputs = caller_invocations.lookup(
                                 caller_descriptor(),
                                 DescriptorInvocationOwner::Operation(*psi_operation),
                                 callee,
@@ -567,7 +661,7 @@ mod incoming_calls {
                                         "cleanup target changes its original subject, callee, type or requirement evidence",
                                     );
                                 }
-                                let inputs = invocation(
+                                let inputs = caller_invocations.lookup(
                                     caller_graph,
                                     DescriptorInvocationOwner::Cleanup {
                                         edge,
@@ -747,6 +841,27 @@ mod incoming_calls {
             })
     }
 
+    fn validate_invocation(
+        position: DescriptorPosition,
+        call: &DescriptorInvocation,
+        owner: DescriptorInvocationOwner,
+        callee: MachineId,
+    ) -> Result<Inputs, &'static str> {
+        if call.callee() != Some(callee) {
+            return Err("selected target differs from the reference-origin call");
+        }
+        if matches!(owner, DescriptorInvocationOwner::Cleanup { .. })
+            && (call.arguments.iter().any(Option::is_none)
+                || call.argument_contents.iter().any(Option::is_none))
+        {
+            return Err(
+                "selected cleanup has incomplete owned argument or contents correspondence",
+            );
+        }
+        Ok(Inputs::Invocation { position, owner })
+    }
+
+    #[cfg(test)]
     fn invocation(
         caller: Option<&DescriptorMachine>,
         owner: DescriptorInvocationOwner,
@@ -759,21 +874,139 @@ mod incoming_calls {
         let (Some((position, call)), None) = (calls.next(), calls.next()) else {
             return Err("selected call has no unique reference-origin owner observation");
         };
-        if call.callee() != Some(callee) {
-            return Err("selected target differs from the reference-origin call");
+        validate_invocation(*position, call, owner, callee)
+    }
+
+    #[cfg(test)]
+    mod invocation_index_tests {
+        use super::{CallerInvocationIndex, Inputs, invocation};
+        use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId};
+        use terminal_semantics::descriptor_results::{
+            DescriptorInvocation, DescriptorInvocationOwner, DescriptorInvocationTarget,
+            DescriptorMachine, FlatIdMap, FlatIdSet, PrivateStorage,
+        };
+
+        fn empty_machine(id: u64) -> DescriptorMachine {
+            DescriptorMachine {
+                id: MachineId::new(id).unwrap(),
+                returns: None,
+                places: Vec::new(),
+                place_types: FlatIdMap::new(),
+                entry: (BlockId::new(1).unwrap(), 0),
+                flow: FlatIdMap::new(),
+                case_constructors: FlatIdMap::new(),
+                zeroed_case_roots: FlatIdMap::new(),
+                case_successors: FlatIdMap::new(),
+                originations: FlatIdMap::new(),
+                projections: FlatIdMap::new(),
+                contents_queries: Default::default(),
+                contents_transfers: FlatIdMap::new(),
+                payload_producers: FlatIdMap::new(),
+                payload_entry_predicates: None,
+                unsigned_index_literals: Vec::new(),
+                payload_scalar_definitions: FlatIdMap::new(),
+                payload_scalar_postconditions: FlatIdMap::new(),
+                payload_scalar_parameters: FlatIdMap::new(),
+                scalar_payload_reads: FlatIdMap::new(),
+                payload_edge_predicates: FlatIdMap::new(),
+                payload_scalar_bindings: FlatIdMap::new(),
+                scalar_payload_writes: FlatIdMap::new(),
+                payload_invalidations: FlatIdMap::new(),
+                private_storage: PrivateStorage::default(),
+                unresolved_contents_writes: FlatIdSet::new(),
+                storage_derivations: FlatIdSet::new(),
+                calls: FlatIdMap::new(),
+                normal_exits: Vec::new(),
+            }
         }
-        if matches!(owner, DescriptorInvocationOwner::Cleanup { .. })
-            && (call.arguments.iter().any(Option::is_none)
-                || call.argument_contents.iter().any(Option::is_none))
-        {
-            return Err(
-                "selected cleanup has incomplete owned argument or contents correspondence",
+
+        fn call(
+            owner: DescriptorInvocationOwner,
+            callee: MachineId,
+            incomplete_arg: bool,
+        ) -> DescriptorInvocation {
+            DescriptorInvocation {
+                owner,
+                target: DescriptorInvocationTarget::Machine(callee),
+                native_address_arguments: Vec::new(),
+                scalar_arguments: Vec::new(),
+                arguments: if incomplete_arg {
+                    vec![None]
+                } else {
+                    Vec::new()
+                },
+                argument_contents: Vec::new(),
+                result: None,
+            }
+        }
+
+        fn inputs_key(
+            result: Result<Inputs, &'static str>,
+        ) -> Result<((BlockId, u32), DescriptorInvocationOwner), &'static str> {
+            result.map(|inputs| match inputs {
+                Inputs::Invocation { position, owner } => (position, owner),
+                Inputs::Entry { .. } => unreachable!("expected invocation inputs"),
+            })
+        }
+
+        #[test]
+        fn caller_invocation_index_matches_linear_lookup() {
+            let mut machine = empty_machine(1);
+            let callee_a = MachineId::new(10).unwrap();
+            let callee_b = MachineId::new(20).unwrap();
+            let op1 = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
+            let op2 = DescriptorInvocationOwner::Operation(OperationId::new(2).unwrap());
+            let op_dup = DescriptorInvocationOwner::Operation(OperationId::new(3).unwrap());
+            let cleanup_ok = DescriptorInvocationOwner::Cleanup {
+                edge: EdgeId::new(5).unwrap(),
+                action_ordinal: 0,
+            };
+            let cleanup_bad = DescriptorInvocationOwner::Cleanup {
+                edge: EdgeId::new(5).unwrap(),
+                action_ordinal: 1,
+            };
+            let missing = DescriptorInvocationOwner::Operation(OperationId::new(99).unwrap());
+            let b1 = BlockId::new(1).unwrap();
+            machine
+                .calls
+                .insert((b1, 0), Some(vec![call(op2, callee_b, false)]));
+            machine.calls.insert(
+                (b1, 1),
+                Some(vec![
+                    call(op1, callee_a, false),
+                    call(cleanup_ok, callee_a, false),
+                    call(cleanup_bad, callee_a, true),
+                ]),
+            );
+            machine
+                .calls
+                .insert((b1, 2), Some(vec![call(op_dup, callee_a, false)]));
+            machine
+                .calls
+                .insert((b1, 3), Some(vec![call(op_dup, callee_a, false)]));
+
+            let mut index = CallerInvocationIndex::new();
+            for (owner, callee) in [
+                (op1, callee_a),
+                (op1, callee_b),
+                (op2, callee_b),
+                (op_dup, callee_a),
+                (cleanup_ok, callee_a),
+                (cleanup_bad, callee_a),
+                (missing, callee_a),
+            ] {
+                assert_eq!(
+                    inputs_key(index.lookup(Some(&machine), owner, callee)),
+                    inputs_key(invocation(Some(&machine), owner, callee)),
+                    "mismatch for owner={owner:?} callee={callee:?}"
+                );
+            }
+            index.reset();
+            assert_eq!(
+                inputs_key(index.lookup(None, op1, callee_a)),
+                inputs_key(invocation(None, op1, callee_a))
             );
         }
-        Ok(Inputs::Invocation {
-            position: *position,
-            owner,
-        })
     }
     fn selected_origin(
         origin: &target_operations::NativeCallOrigin,
@@ -869,8 +1102,78 @@ pub(crate) struct BackingGeometry<'a> {
     abstracted: &'a AbstractOperationPlan,
     selected: &'a post_allocation_machine::PostAllocationMachineProgram,
     graph: &'a [DescriptorMachine],
+    places_sorted: bool,
+    resident_views: Option<Vec<&'a terminal_psi::TerminalAccessViewPlan>>,
+    producer_machine: Option<MachineId>,
+    producer_entries: Vec<(
+        PlaceId,
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+    )>,
     analysis: DescriptorAnalysis<'a>,
     incoming: incoming_calls::IncomingCalls,
+}
+
+struct SourceOperationEntry<'a> {
+    id: semantic_vocabulary::OperationId,
+    position: Result<terminal_semantics::descriptor_lifetimes::DescriptorPosition, &'static str>,
+    operation: &'a abstract_operations::AbstractOperation,
+}
+
+struct SourceOperationIndex<'a> {
+    entries: Vec<SourceOperationEntry<'a>>,
+}
+
+impl<'a> SourceOperationIndex<'a> {
+    fn new(source: &'a abstract_operations::AbstractFunction) -> Self {
+        let mut entries = Vec::new();
+        for block in &source.blocks {
+            for (ordinal, row) in block.operations.iter().enumerate() {
+                let Some(id) = row.psi_operation() else {
+                    continue;
+                };
+                let position = u32::try_from(ordinal)
+                    .map(|ordinal| (block.block, ordinal))
+                    .map_err(|_| "source operation position exceeds descriptor range");
+                entries.push(SourceOperationEntry {
+                    id,
+                    position,
+                    operation: row,
+                });
+            }
+        }
+        if !entries.is_sorted_by_key(|entry| entry.id) {
+            entries.sort_by_key(|entry| entry.id);
+        }
+        Self { entries }
+    }
+
+    fn get(
+        &self,
+        operation: semantic_vocabulary::OperationId,
+    ) -> Result<
+        (
+            terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+            &'a abstract_operations::AbstractOperation,
+        ),
+        &'static str,
+    > {
+        let start = self.entries.partition_point(|entry| entry.id < operation);
+        let first = self
+            .entries
+            .get(start)
+            .filter(|entry| entry.id == operation)
+            .ok_or("source operation has no pre-operation position")?;
+        let position = first.position?;
+        if let Some(second) = self
+            .entries
+            .get(start + 1)
+            .filter(|entry| entry.id == operation)
+        {
+            let _ = second.position?;
+            return Err("source operation has no unique pre-operation position");
+        }
+        Ok((position, first.operation))
+    }
 }
 
 // Source operations keep their block-local identity through native realization.
@@ -942,9 +1245,14 @@ pub(crate) fn record_selected_formation_calls(
     };
     let graph_sorted = graph.is_sorted_by_key(|row| row.id);
     let abstracted_sorted = abstracted.functions.is_sorted_by_key(|row| row.machine);
+    let mut known_owners: Vec<DescriptorInvocationOwner> = Vec::new();
     for (fn_index, function) in targeted.functions.iter().enumerate() {
         let mut cached_caller_index: Option<usize> = None;
         let mut cached_source: Option<&abstract_operations::AbstractFunction> = None;
+        known_owners.clear();
+        let mut known_owners_ready = false;
+        let mut source_lookup_count: usize = 0;
+        let mut source_ops: Option<SourceOperationIndex<'_>> = None;
         for operation in function.graph.operations() {
             let target_operations::TargetUnitOperation::Call {
                 psi_operation,
@@ -977,13 +1285,18 @@ pub(crate) fn record_selected_formation_calls(
                 }
             };
             let caller = &mut graph[caller_index];
-            let owner = DescriptorInvocationOwner::Operation(*psi_operation);
-            if caller
-                .known_invocations()
-                .any(|(_, call)| call.owner == owner)
-            {
-                continue;
+            if !known_owners_ready {
+                known_owners.extend(caller.known_invocations().map(|(_, call)| call.owner));
+                if !known_owners.is_sorted() {
+                    known_owners.sort_unstable();
+                }
+                known_owners_ready = true;
             }
+            let owner = DescriptorInvocationOwner::Operation(*psi_operation);
+            let owner_insert_pos = match known_owners.binary_search(&owner) {
+                Ok(_) => continue,
+                Err(pos) => pos,
+            };
             let source = match cached_source {
                 Some(source) => source,
                 None => {
@@ -1011,7 +1324,17 @@ pub(crate) fn record_selected_formation_calls(
                     source
                 }
             };
-            let (position, source_op) = source_operation_entry(source, *psi_operation).ok()?;
+            let (position, source_op) = if let Some(index) = &source_ops {
+                index.get(*psi_operation).ok()?
+            } else if source_lookup_count == 0 {
+                source_lookup_count = 1;
+                source_operation_entry(source, *psi_operation).ok()?
+            } else {
+                let index = SourceOperationIndex::new(source);
+                let entry = index.get(*psi_operation).ok()?;
+                source_ops = Some(index);
+                entry
+            };
             let abstract_operations::AbstractOperation::BoundaryCall {
                 arguments: scalars,
                 structural_arguments: actuals,
@@ -1085,6 +1408,7 @@ pub(crate) fn record_selected_formation_calls(
             } else {
                 caller.insert_call(position, call)?;
             }
+            known_owners.insert(owner_insert_pos, owner);
         }
     }
     Some(())
@@ -1115,16 +1439,105 @@ impl<'a> BackingGeometry<'a> {
         targeted: &'a target_operations::TargetOperationPlan,
         graph: &'a [DescriptorMachine],
     ) -> Self {
+        let places_sorted = graph
+            .iter()
+            .all(|machine| machine.places.is_sorted_by_key(|row| row.place));
         Self {
             abstracted,
             selected,
             graph,
+            places_sorted,
+            resident_views: None,
+            producer_machine: None,
+            producer_entries: Vec::new(),
             incoming: incoming_calls::IncomingCalls::new(abstracted, targeted, graph),
             analysis: DescriptorAnalysis::with_reference_slots(
                 abstracted.structural_types.as_slice(),
                 graph,
             ),
         }
+    }
+
+    fn unique_resident_view(
+        &mut self,
+        carrier: semantic_vocabulary::StructuralTypeId,
+    ) -> Result<&'a terminal_psi::TerminalAccessViewPlan, &'static str> {
+        let views = self.abstracted.structural_types.access_views();
+        if views.len() <= 4 {
+            let mut plans = views.iter().filter(|plan| plan.carrier == carrier);
+            let (Some(plan), None) = (plans.next(), plans.next()) else {
+                return Err("resident backing has no unique retained placement");
+            };
+            return Ok(plan);
+        }
+        let sorted = self.resident_views.get_or_insert_with(|| {
+            let mut indexed: Vec<_> = views.iter().collect();
+            if !indexed.is_sorted_by_key(|plan| plan.carrier) {
+                indexed.sort_unstable_by_key(|plan| plan.carrier);
+            }
+            indexed
+        });
+        let start = sorted.partition_point(|plan| plan.carrier < carrier);
+        let Some(&plan) = sorted.get(start).filter(|plan| plan.carrier == carrier) else {
+            return Err("resident backing has no unique retained placement");
+        };
+        if sorted
+            .get(start + 1)
+            .is_some_and(|next| next.carrier == carrier)
+        {
+            return Err("resident backing has no unique retained placement");
+        }
+        Ok(plan)
+    }
+
+    fn unique_payload_producer(
+        &mut self,
+        machine: MachineId,
+        current: &DescriptorMachine,
+        result: PlaceId,
+    ) -> Result<terminal_semantics::descriptor_lifetimes::DescriptorPosition, &'static str> {
+        if current.payload_producers.len() <= 4 {
+            let mut positions = current
+                .payload_producers
+                .iter()
+                .filter(|(_, place)| **place == result);
+            let (Some((position, _)), None) = (positions.next(), positions.next()) else {
+                return Err("formation has no unique reference-origin position");
+            };
+            return Ok(*position);
+        }
+        if self.producer_machine != Some(machine) {
+            self.producer_entries.clear();
+            self.producer_entries.extend(
+                current
+                    .payload_producers
+                    .iter()
+                    .map(|(position, place)| (*place, *position)),
+            );
+            if !self.producer_entries.is_sorted_by_key(|(place, _)| *place) {
+                self.producer_entries
+                    .sort_unstable_by_key(|(place, _)| *place);
+            }
+            self.producer_machine = Some(machine);
+        }
+        let start = self
+            .producer_entries
+            .partition_point(|(place, _)| *place < result);
+        let Some(&(_, position)) = self
+            .producer_entries
+            .get(start)
+            .filter(|(place, _)| *place == result)
+        else {
+            return Err("formation has no unique reference-origin position");
+        };
+        if self
+            .producer_entries
+            .get(start + 1)
+            .is_some_and(|(next_place, _)| *next_place == result)
+        {
+            return Err("formation has no unique reference-origin position");
+        }
+        Ok(position)
     }
 
     pub(crate) fn proves(
@@ -1140,15 +1553,7 @@ impl<'a> BackingGeometry<'a> {
                 return Err("borrowed extent requires a successful View lifecycle");
             }
             abstract_operations::AccessReferenceBacking::Resident(resident) => {
-                let mut plans = self
-                    .abstracted
-                    .structural_types
-                    .access_views()
-                    .iter()
-                    .filter(|plan| plan.carrier == resident.carrier);
-                let (Some(plan), None) = (plans.next(), plans.next()) else {
-                    return Err("resident backing has no unique retained placement");
-                };
+                let plan = self.unique_resident_view(resident.carrier)?;
                 if plan.schema != resident.schema
                     || plan.placement.content_interpretation().commitment()
                         != resident.placement_commitment
@@ -1160,13 +1565,7 @@ impl<'a> BackingGeometry<'a> {
         };
         let current = descriptor_machine(self.graph, machine)
             .ok_or("formation machine has no reference-origin graph")?;
-        let mut positions = current
-            .payload_producers
-            .iter()
-            .filter(|(_, place)| **place == result);
-        let (Some((position, _)), None) = (positions.next(), positions.next()) else {
-            return Err("formation has no unique reference-origin position");
-        };
+        let position = self.unique_payload_producer(machine, current, result)?;
         let root = *current
             .place_types
             .get(&source.place)
@@ -1182,7 +1581,7 @@ impl<'a> BackingGeometry<'a> {
         for location in locations {
             let alternatives = self
                 .analysis
-                .symbolic_source_origins(machine, *position, &location)
+                .symbolic_source_origins(machine, position, &location)
                 .ok_or("formation source has no complete current backing origins")?;
             if alternatives.is_empty() {
                 return Err("formation source has no backing alternatives");
@@ -1217,12 +1616,17 @@ impl<'a> BackingGeometry<'a> {
         };
         let current = descriptor_machine(self.graph, machine)
             .ok_or("backing machine is absent from the reference-origin graph")?;
-        let definition = &current
-            .places
-            .iter()
-            .find(|row| row.place == source)
-            .ok_or("backing place is absent from the reference-origin graph")?
-            .definition;
+        let place_row = if self.places_sorted {
+            current
+                .places
+                .binary_search_by_key(&source, |row| row.place)
+                .ok()
+                .map(|index| &current.places[index])
+        } else {
+            current.places.iter().find(|row| row.place == source)
+        }
+        .ok_or("backing place is absent from the reference-origin graph")?;
+        let definition = &place_row.definition;
         if matches!(definition, DescriptorDefinition::Parameter { access, .. }
             if incoming_contents || *access != StructuralAccess::Owned)
         {
