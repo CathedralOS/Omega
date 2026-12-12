@@ -4,6 +4,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
+use psi_wire_sync.omg as sync_wire;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_progress.omg as progress;
 use psi_wire_eval.omg as pw_evl;
@@ -22,7 +23,7 @@ public machine encode_psi_module(
             out.err_code = |pw_cod|::PSI_ERR_INVOCATION_ONLY;
             false
         },
-        !|progress|::live_layout(m) || !|pw_cod|::progress_entry_matches(m) -> {
+        !|progress|::live_layout(m) || !|pw_cod|::progress_entry_matches(m) || !|sync_wire|::supported(m) -> {
             out.err_code = |pw_cod|::PSI_ERR_UNCHECKED;
             false
         },
@@ -333,10 +334,10 @@ public machine encode_psi_module(
     ) -> bool
         requires m.machine_count < |pw_cod|::PSI_MAX_MACHINES
     {
-        // Magic "PSITERM\0" + FORMAT_MARKER (321) + VOCABULARY_MARKER (143)
+        // Magic "PSITERM\0" + FORMAT_MARKER (321) + vocabulary selected from the live instructions
         let ok0: bool = |pw_cod|::w_u8(out, 80) && |pw_cod|::w_u8(out, 83) && |pw_cod|::w_u8(out, 73) && |pw_cod|::w_u8(out, 84) && |pw_cod|::w_u8(out, 69)
             && |pw_cod|::w_u8(out, 82) && |pw_cod|::w_u8(out, 77) && |pw_cod|::w_u8(out, 0) && |pw_cod|::w_u16(out, |pw_cod|::PSI_FORMAT_MARKER)
-            && |pw_cod|::w_u16(out, |pw_cod|::PSI_VOCAB_MARKER);
+            && |pw_cod|::w_u16(out, |sync_wire|::vocabulary(m));
         // 1. Entry optional callable:
         let ok1: bool = match ok0 {
             true ->
@@ -581,8 +582,15 @@ machine decode_psi_module_core(
     ) -> bool {
         let fmt: |pw_cod|::ReadU16 = |pw_cod|::r_u16(buf);
         let voc: |pw_cod|::ReadU16 = |pw_cod|::r_u16(buf);
-        transition fmt.ok && voc.ok && fmt.val == |pw_cod|::PSI_FORMAT_MARKER && voc.val == |pw_cod|::PSI_VOCAB_MARKER {
-            true -> read_entry(buf, out),
+        transition fmt.ok && voc.ok && fmt.val == |pw_cod|::PSI_FORMAT_MARKER && (voc.val == |pw_cod|::PSI_VOCAB_MARKER || voc.val == |sync_wire|::VOCABULARY) {
+            true -> {
+                transition {
+                    !read_entry(buf, out) -> false,
+                    voc.val != |sync_wire|::vocabulary(out) -> fail_d(buf, out, |pw_cod|::PSI_ERR_VERSION),
+                    !|sync_wire|::supported(out) -> fail_d(buf, out, |pw_cod|::PSI_ERR_UNCHECKED),
+                    _ -> true
+                }
+            },
             _ -> fail_d(buf, out, |pw_cod|::PSI_ERR_VERSION)
         }
     }
@@ -1510,6 +1518,16 @@ public machine psi_exec_step_or_host(
     st: @mutable |pw_cod|::PsiExecState
 ) -> |pw_cod|::PsiHostStep {
     |execution|::resume(m, st, |execution|::Mode::Host)
+}
+
+// Keep the module immutable across the batch. A service boundary, return,
+// fault or budget stop always ends the batch early.
+public machine psi_exec_until_host(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    additional: u64
+) -> |pw_cod|::PsiHostStep {
+    |execution|::resume_until(m, st, |execution|::Mode::Host, additional)
 }
 
 // Only a source-bound invocation can request Build effects.

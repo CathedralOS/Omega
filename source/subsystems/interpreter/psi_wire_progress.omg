@@ -3,6 +3,7 @@
 // entry. Pure computation can loop. A block pays for every call and for the
 // more expensive branch. Neither a work budget nor a single terminating
 // schedule proves that a retry can make progress.
+use psi_wire_sync.omg as sync_wire;
 use psi_wire_codec.omg as wire;
 
 const UNPROVED: u64 = 18446744073709551615u64;
@@ -336,11 +337,19 @@ machine settle(
     }
 }
 
+// The general interpreter has no certificate checker. Only the ordinary
+// vocabulary can enter it, including on a separately supplied resume state.
+public machine ordinary_execution(
+    module: @|wire|::PsiModule
+) -> bool {
+    module.ok && live_layout(module) && |wire|::progress_entry_matches(module) && |sync_wire|::vocabulary(module) == |wire|::PSI_VOCAB_MARKER
+}
+
 public machine observations_bounded(
     module: @|wire|::PsiModule
 ) -> bool {
     match {
-        module.op_count >= |wire|::PSI_MAX_OPS || !live_layout(module) || !|wire|::progress_entry_matches(module) -> false,
+        module.op_count >= |wire|::PSI_MAX_OPS || !ordinary_execution(module) -> false,
         !has_observation(module, module.op_count) -> true,
         _ -> analyze(module)
     }

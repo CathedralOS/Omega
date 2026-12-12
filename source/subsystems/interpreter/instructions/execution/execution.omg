@@ -3,9 +3,10 @@ use {compiler_psi}/psi.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
 use psi_wire_exec.omg as pw_exe;
+use psi_wire_progress.omg as progress;
 
-// Host and BuildRequests return control after one step. Application and
-// BuildPlan run until completion, exhaustion, or a service boundary.
+// By default Host and BuildRequests return control after one step.
+// Application and BuildPlan run until completion, exhaustion, or a service boundary.
 public data Mode [copy] {
     case Application;
     case Host;
@@ -18,12 +19,27 @@ public machine resume(
     st: @mutable |pw_cod|::PsiExecState,
     mode: Mode
 ) -> |pw_cod|::PsiHostStep {
+    resume_until(m, st, mode, 0)
+}
+
+// Host drivers may request more ordinary instructions per dispatch. Keep
+// Build requests single-step and check the immutable program once per call.
+public machine resume_until(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    mode: Mode,
+    additional: u64
+) -> |pw_cod|::PsiHostStep {
     let accepted: bool = match mode {
         Mode::BuildRequests -> m.build_invocation && m.ok,
         _ -> !m.build_invocation
     };
-    let budget: u64 = st.work_budget;
-    transition accepted {
+    let budget: u64 = match {
+        mode in Mode::Host && additional < 18446744073709551615u64 -> additional + 1,
+        mode in Mode::Host -> additional,
+        _ -> st.work_budget
+    };
+    transition accepted && |progress|::ordinary_execution(m) {
         true -> resume_operations(m, st, mode, budget),
         _ -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, 0)
     }
@@ -41,7 +57,7 @@ public machine resume(
             remaining == 0 || used >= st.work_budget || used >= 18446744073709551615u64 -> stopped(|pw_cod|::PSI_OUTCOME_PAUSED, 0),
             _ -> {
                 let result_step: |pw_cod|::PsiHostStep = run_step(m, st, mode, used);
-                transition result_step.status == 0 && (mode in Mode::Application || mode in Mode::BuildPlan) {
+                transition result_step.status == 0 && (mode in Mode::Application || mode in Mode::BuildPlan || (mode in Mode::Host && remaining > 1)) {
                     true -> resume_operations(m, st, mode, remaining - 1),
                     _ -> result_step
                 }
@@ -78,7 +94,7 @@ public machine resume(
         let f: u64 = st.frame_depth - 1;
         let bslot: u64 = st.frame_blk[f];
         let pc: u64 = st.frame_pc[f];
-        let step: |pw_cod|::PsiHostStep = match bslot < |pw_cod|::PSI_MAX_BLKS {
+        let step: |pw_cod|::PsiHostStep = match bslot > 0 && bslot <= m.blk_count && bslot < |pw_cod|::PSI_MAX_BLKS && pc <= m.blk_op_count[bslot] {
             true -> dispatch_block(m, st, mode, f, bslot, pc),
             _ -> |pw_cod|::PsiHostStep {
                     status: |pw_cod|::PSI_OUTCOME_FAULTED,
@@ -338,7 +354,7 @@ public machine resume(
     ) -> |pw_cod|::StepRes
         requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
     {
-        transition |pw_exe|::eval_simple_op(m, st, f, oidx) {
+        transition |pw_exe|::eval_simple_inner(m, st, f, oidx) {
             true -> |pw_cod|::StepRes { status: 0, exit_code: 0 },
             _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 }
         }

@@ -1,0 +1,216 @@
+use psi.omg;
+use sync-executable/producer.omg as base;
+use sync-executable/structured.omg;
+
+public trait StructuredProducerTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine node(
+    op: u8,
+    resource: u8
+) -> |structured|::Node {
+    |structured|::Node { op: op, resource: resource, flags: 0 }
+}
+
+machine same(
+    actual: @[u8],
+    expected: @[u8],
+    n: u64
+) -> bool
+    terminates by n
+{
+    transition {
+        n == 0 -> true,
+        n <= actual.length && n <= expected.length && actual[n - 1] == expected[n - 1] -> same(actual, expected, n - 1),
+        _ -> false
+    }
+}
+
+machine structured_golden()
+    satisfies StructuredProducerTests::run
+    crashes? Trap
+{
+    mutable image: |base|::Image;
+    mutable first: [|structured|::Node; 12];
+    first[0] = node(|psi|::OP_LOCK_ACQUIRE, 1);
+    first[1] = node(|psi|::OP_SYNC_CALLBACK, 3);
+    first[2] = node(|psi|::OP_LOCK_TRY, 2);
+    first[3] = node(|psi|::OP_LOCK_RELEASE, 2);
+    first[4] = node(|psi|::OP_RETURN, 0);
+    first[5] = node(|psi|::OP_RETURN, 0);
+    first[6] = node(|psi|::OP_IRQ_LOCK_USE, 2);
+    first[7] = node(|psi|::OP_LOCK_ACQUIRE, 2);
+    first[8] = node(|psi|::OP_LOCK_RELEASE, 2);
+    first[9] = node(|psi|::OP_RETURN, 0);
+    first[10] = node(|psi|::OP_LOCK_RELEASE, 1);
+    first[11] = node(|psi|::OP_RETURN, 0);
+    mutable second: [|structured|::Node; 5];
+    second[0] = node(|psi|::OP_LOCK_ACQUIRE, 2);
+    second[1] = node(|psi|::OP_SIGNAL_COMPLETE, 1);
+    second[2] = node(|psi|::OP_SIGNAL_WAIT, 1);
+    second[3] = node(|psi|::OP_LOCK_RELEASE, 2);
+    second[4] = node(|psi|::OP_RETURN, 0);
+    require_true(|structured|::begin_image(@mutable image, 2));
+    require_true(|structured|::append_worker(@mutable image, @first[..]));
+    require_true(image.bytes[8] == 0);
+    require_true(|structured|::append_worker(@mutable image, @second[..]));
+    let ranks: [u8; 15] = [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let expected: [u8; 45] = [
+        80,
+        83,
+        73,
+        83,
+        89,
+        78,
+        67,
+        2,
+        2,
+        12,
+        170,
+        1,
+        174,
+        3,
+        176,
+        2,
+        171,
+        2,
+        6,
+        0,
+        6,
+        0,
+        175,
+        2,
+        170,
+        2,
+        171,
+        2,
+        6,
+        0,
+        171,
+        1,
+        6,
+        0,
+        5,
+        170,
+        2,
+        172,
+        1,
+        173,
+        1,
+        171,
+        2,
+        6,
+        0
+    ];
+    require_true(|structured|::finish_image(@mutable image, ranks) == 45);
+    require_true(same(@image.bytes[..], @expected[..], 45) && same(@image.ranks[..], @ranks[..], 15));
+}
+
+machine reject(
+    nodes: @[|structured|::Node]
+)
+    crashes? Trap
+{
+    mutable image: |base|::Image;
+    mutable ranks: [u8; 15];
+    require_true(|structured|::begin_image(@mutable image, 1));
+    require_true(!|structured|::append_worker(@mutable image, nodes));
+    require_true(|structured|::finish_image(@mutable image, ranks) == 0 && image.bytes[8] == 0);
+}
+
+machine structured_shape()
+    satisfies StructuredProducerTests::run
+    crashes? Trap
+{
+    mutable rows: [|structured|::Node; 4];
+    rows[0] = node(|psi|::OP_RETURN, 0);
+    rows[1] = node(|psi|::OP_RETURN, 0);
+    rows[2] = node(|psi|::OP_RETURN, 0);
+    rows[3] = node(|psi|::OP_RETURN, 0);
+    reject(@rows[..0]);
+    reject(@rows[..2]);
+    rows[0] = node(|psi|::OP_RETURN, 1);
+    reject(@rows[..1]);
+    rows[0] = node(|psi|::OP_SIGNAL_WAIT, 1);
+    reject(@rows[..1]);
+    rows[0] = node(|psi|::OP_LOCK_TRY, 1);
+    reject(@rows[..2]);
+    reject(@rows[..4]);
+    rows[0] = node(|psi|::OP_SYNC_CALLBACK, 3);
+    reject(@rows[..2]);
+    rows[0] = node(|psi|::OP_IRQ_LOCK_USE, 1);
+    reject(@rows[..3]);
+    rows[1] = node(|psi|::OP_LOCK_ACQUIRE, 2);
+    reject(@rows[..4]);
+    rows[1] = node(|psi|::OP_LOCK_RELEASE, 1);
+    reject(@rows[..4]);
+}
+
+machine structured_bounds()
+    satisfies StructuredProducerTests::run
+    crashes? Trap
+{
+    mutable rows: [|structured|::Node; 65];
+    rows[1] = node(|psi|::OP_RETURN, 0);
+    rows[0] = node(|psi|::OP_LOCK_ACQUIRE, 0);
+    reject(@rows[..2]);
+    rows[0] = node(|psi|::OP_SIGNAL_COMPLETE, 16);
+    reject(@rows[..2]);
+    rows[0] = node(|psi|::OP_JUMP, 1);
+    reject(@rows[..2]);
+    rows[0] = |structured|::Node {
+        op: |psi|::OP_LOCK_ACQUIRE,
+        resource: 1,
+        flags: |psi|::INST_ERASED
+    };
+    reject(@rows[..2]);
+    fill(@mutable rows, 0);
+    rows[64] = node(|psi|::OP_RETURN, 0);
+    reject(@rows[..]);
+    rows[63] = node(|psi|::OP_RETURN, 0);
+    mutable image: |base|::Image;
+    mutable ranks: [u8; 15];
+    require_true(!|structured|::begin_image(@mutable image, 0));
+    require_true(!|structured|::begin_image(@mutable image, 17));
+    require_true(|structured|::begin_image(@mutable image, 1));
+    require_true(|structured|::append_worker(@mutable image, @rows[..64]));
+    require_true(|structured|::finish_image(@mutable image, ranks) == 138);
+    require_true(!|structured|::append_worker(@mutable image, @rows[64..]));
+    require_true(image.bytes[8] == 0);
+    require_true(|structured|::begin_image(@mutable image, 2));
+    require_true(|structured|::append_worker(@mutable image, @rows[64..]));
+    require_true(|structured|::finish_image(@mutable image, ranks) == 0);
+
+    machine fill(
+        rows: @mutable [|structured|::Node; 65],
+        i: u64
+    )
+        requires i <= 64
+        terminates by 64u64 - i
+    {
+        transition i < 64 {
+            true -> {
+                rows[i] = node(|psi|::OP_SIGNAL_COMPLETE, 15);
+                fill(rows, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}

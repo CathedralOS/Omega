@@ -1,0 +1,178 @@
+use psi.omg;
+use sync-executable/producer.omg;
+
+public trait ProducerTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine start_worker(
+    body: @mutable |psi|::TerminalMachine
+) {
+    |psi|::reset_terminal_machine(body);
+    body.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::open_block(body, 0);
+}
+
+machine emit(
+    body: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    resource: u64
+) {
+    _ = |psi|::push_inst(body, |psi|::Inst { op: opcode, type_id: |psi|::TY_UNIT, arg0: resource,.. }, 0);
+}
+
+machine end_worker(
+    body: @mutable |psi|::TerminalMachine
+) {
+    let last: u64 = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::close_block(body, last, 0);
+    body.ok = true;
+}
+
+machine same_bytes(
+    image: @|producer|::Image,
+    expected: @[u8; 31],
+    index: u64
+) -> bool
+    requires index <= 31
+    terminates by 31u64 - index
+{
+    transition {
+        index >= 31 -> true,
+        index < 31 && image.bytes[index] == expected[index] -> same_bytes(image, expected, index + 1),
+        _ -> false
+    }
+}
+
+machine two_workers()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable image: |producer|::Image;
+    mutable body: |psi|::TerminalMachine;
+    require_true(|producer|::begin_image(@mutable image, 2));
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_LOCK_ACQUIRE, 1);
+    emit(@mutable body, |psi|::OP_LOCK_ACQUIRE, 2);
+    emit(@mutable body, |psi|::OP_LOCK_RELEASE, 2);
+    emit(@mutable body, |psi|::OP_LOCK_RELEASE, 1);
+    end_worker(@mutable body);
+    require_true(|producer|::append_worker(@mutable image, @body));
+    require_true(image.bytes[8] == 0);
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_LOCK_ACQUIRE, 2);
+    emit(@mutable body, |psi|::OP_LOCK_RELEASE, 2);
+    emit(@mutable body, |psi|::OP_SIGNAL_COMPLETE, 1);
+    emit(@mutable body, |psi|::OP_SIGNAL_WAIT, 1);
+    end_worker(@mutable body);
+    require_true(|producer|::append_worker(@mutable image, @body));
+    let ranks: [u8; 15] = [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    require_true(|producer|::finish_image(@mutable image, ranks) == 31);
+    let expected: [u8; 31] = [
+        80,
+        83,
+        73,
+        83,
+        89,
+        78,
+        67,
+        1,
+        2,
+        5,
+        170,
+        1,
+        170,
+        2,
+        171,
+        2,
+        171,
+        1,
+        6,
+        0,
+        5,
+        170,
+        2,
+        171,
+        2,
+        172,
+        1,
+        173,
+        1,
+        6,
+        0
+    ];
+    require_true(same_bytes(@image, @expected, 0));
+    require_true(image.ranks[0] == 2 && image.ranks[1] == 1 && image.ranks[14] == 0);
+}
+
+machine unsupported_rows()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable image: |producer|::Image;
+    mutable body: |psi|::TerminalMachine;
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_SIGNAL_COMPLETE, 1);
+    end_worker(@mutable body);
+    require_true(|producer|::begin_image(@mutable image, 2));
+    require_true(|producer|::append_worker(@mutable image, @body));
+    body.insts[1].arg1 = 1;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    body.insts[1].arg1 = 0;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    mutable ranks: [u8; 15];
+    require_true(|producer|::finish_image(@mutable image, ranks) == 0 && image.bytes[8] == 0);
+    require_true(|producer|::begin_image(@mutable image, 1));
+    body.insts[1].op = |psi|::OP_LOCK_TRY;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::begin_image(@mutable image, 1));
+    body.insts[1].op = |psi|::OP_LOCK_ACQUIRE;
+    body.insts[1].arg0 = 257;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::begin_image(@mutable image, 1));
+    body.insts[1].arg0 = 1;
+    body.blocks[1].term_inst = 1;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::begin_image(@mutable image, 1));
+    body.blocks[1].term_inst = 2;
+    body.inst_flags[1] = |psi|::INST_ERASED;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+}
+
+// An unreleased acquisition is representable. Only the independent
+// certificate checker can reject this program on safety grounds.
+machine evidence_only()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable image: |producer|::Image;
+    mutable body: |psi|::TerminalMachine;
+    mutable ranks: [u8; 15];
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_LOCK_ACQUIRE, 15);
+    end_worker(@mutable body);
+    require_true(!|producer|::begin_image(@mutable image, 0));
+    require_true(!|producer|::begin_image(@mutable image, 17));
+    require_true(|producer|::begin_image(@mutable image, 2));
+    require_true(|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::finish_image(@mutable image, ranks) == 0);
+    require_true(|producer|::begin_image(@mutable image, 1));
+    require_true(|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::finish_image(@mutable image, ranks) == 14);
+    require_true(image.bytes[10] == 170 && image.bytes[11] == 15);
+}

@@ -1,0 +1,124 @@
+// PSISYNC v2 uses the v1 envelope and a complete prefix tree per worker.
+// This producer checks only representability. The independent checker owns
+// admission, including the meaning of each child and the proposed ranks.
+use psi.omg;
+use sync-executable/producer.omg as base;
+
+public data Node [copy] {
+    op: u8;
+    resource: u8;
+    flags: u8;
+}
+
+public machine begin_image(
+    image: @mutable |base|::Image,
+    workers: u64
+) -> bool {
+    let ok: bool = |base|::begin_image(image, workers);
+    image.bytes[7] = 2;
+    ok
+}
+
+machine invalidate(
+    image: @mutable |base|::Image
+) -> bool {
+    image.bytes[8] = 0;
+    image.expected = 0;
+    image.length = 0;
+    false
+}
+
+machine supported(
+    node: Node,
+    irq_lock: u8
+) -> bool {
+    transition {
+        node.flags != 0 -> false,
+        irq_lock != 0 -> {
+            node.op == |psi|::OP_LOCK_ACQUIRE && node.resource == irq_lock
+        },
+        node.op == |psi|::OP_RETURN -> {
+            node.resource == 0
+        },
+        _ -> {
+            node.op >= |psi|::OP_LOCK_ACQUIRE && node.op <= |psi|::OP_LOCK_TRY && node.resource >= 1 && node.resource <= 15
+        }
+    }
+}
+
+// Each row consumes one pending tree. A return adds no children, an
+// ordinary effect adds one, and a callback, interrupt or try adds two.
+// Reaching zero early would leave a suffix outside the worker.
+machine emit(
+    image: @mutable |base|::Image,
+    nodes: @[Node],
+    index: u64,
+    pending: u64,
+    irq_lock: u8
+) -> bool
+    requires index <= 64
+    terminates by 64u64 - index
+{
+    let offset: u64 = image.length;
+    transition {
+        index == nodes.length -> {
+            pending == 0
+        },
+        pending == 0 || pending > 64 -> false,
+        index < 64 && index < nodes.length && offset < |base|::CAPACITY - 1 -> {
+            let node: Node = nodes[index];
+            transition supported(node, irq_lock) {
+                true -> {
+                    image.bytes[offset] = node.op;
+                    image.bytes[offset + 1] = node.resource;
+                    image.length = offset + 2;
+                    transition node.op {
+                        |psi|::OP_RETURN -> emit(image, nodes, index + 1, pending - 1, 0),
+                        |psi|::OP_LOCK_TRY -> emit(image, nodes, index + 1, pending + 1, 0),
+                        |psi|::OP_SYNC_CALLBACK -> emit(image, nodes, index + 1, pending + 1, 0),
+                        |psi|::OP_IRQ_LOCK_USE -> emit(image, nodes, index + 1, pending + 1, node.resource),
+                        _ -> emit(image, nodes, index + 1, pending, 0)
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine append_worker(
+    image: @mutable |base|::Image,
+    nodes: @[Node]
+) -> bool {
+    let offset: u64 = image.length;
+    let written: u64 = image.written;
+    transition image.bytes[7] == 2 && written < 16 && written < image.expected && image.expected <= 16 && offset >= 9 && offset < |base|::CAPACITY
+            && nodes.length >= 1 && nodes.length <= 64 {
+        true -> {
+            image.bytes[offset] = nodes.length as u8;
+            image.length = offset + 1;
+            transition emit(image, nodes, 0, 1, 0) {
+                true -> {
+                    image.written = written + 1;
+                    true
+                },
+                _ -> invalidate(image)
+            }
+        },
+        _ -> invalidate(image)
+    }
+}
+
+public machine finish_image(
+    image: @mutable |base|::Image,
+    ranks: [u8; 15]
+) -> u64 {
+    transition image.bytes[7] == 2 {
+        true -> |base|::finish_image(image, ranks),
+        _ -> {
+            _ = invalidate(image);
+            0
+        }
+    }
+}

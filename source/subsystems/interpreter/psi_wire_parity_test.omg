@@ -9,7 +9,11 @@ use {compiler_psi}/psi.omg;
 use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use psi_wire.omg;
+use instructions/execution/execution.omg;
 use psi_wire_codec.omg as pw_cod;
+use psi_wire_exec.omg as pw_exec;
+use psi_wire_eval.omg as pw_eval;
+use psi_wire_sync.omg as sync_wire;
 use psi_memory.omg as pmem;
 use psi_host.omg as phost;
 use native_provider_abi.omg as provider_abi;
@@ -323,13 +327,16 @@ machine square_root_executes_at_declared_precision(
         payload: u64,
         expected: u64,
         check_nan: bool
-    ) -> bool {
+    ) -> bool
+        crashes? Trap
+    {
         let observation: u16 = match {
             check_nan -> |psi|::TY_BOOL,
             carrier == |psi|::TY_F32 -> |psi|::TY_U32,
             _ -> |psi|::TY_U64
         };
         reset_clean(prog, ir, cs, module, 1, observation);
+        prog.ok = true;
         let source: u64 = add_v(ir, |psi|::VAL_OP_RESULT, carrier);
         _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_FLOAT, type_id: carrier, dst: source, arg0: 0, arg1: 0, imm: payload, src_tok: 0 }, 0);
         let root: u64 = add_v(ir, |psi|::VAL_OP_RESULT, carrier);
@@ -360,6 +367,14 @@ machine square_root_executes_at_declared_precision(
         _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
         module.entry_machine_id = 1;
         let published: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module);
+        mutable bytes: |pw_cod|::PsiBuffer;
+        require_true(published && module.op_tag[2] == |pw_cod|::P_OP_FSQRT);
+        require_true(|psi_wire|::encode_psi_module(prog, module, @mutable bytes) && bytes.bytes[10] == 143);
+        bytes.bytes[10] = 144;
+        require_true(!|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, module));
+        bytes.bytes[10] = 143;
+        require_true(|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, module));
+        require_true(module.op_tag[2] == |pw_cod|::P_OP_FSQRT);
         let observed: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
         published && observed.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && observed.exit_code == expected
     }
@@ -478,8 +493,220 @@ machine run_host_io_check(
     }
 }
 
-// The wire representation omits synchronization annotations. Require a
-// closed check before appending even the first row of a pending body.
+// Every byte of the ordinary module must equal the single-entry reference
+// used by the independent checker. Operation ids are one-based.
+machine same_sync_image(
+    buf: @|pw_cod|::PsiBuffer,
+    i: u64
+) -> bool
+    requires i <= 238
+    terminates by 238 - i
+{
+    let expected: u8 = match i {
+        0 -> 80,
+        1 -> 83,
+        2 -> 73,
+        3 -> 84,
+        4 -> 69,
+        5 -> 82,
+        6 -> 77,
+        8 -> 65,
+        9 -> 1,
+        10 -> 144,
+        12 -> 1,
+        13 -> 1,
+        37 -> 1,
+        41 -> 1,
+        53 -> 2,
+        54 -> 2,
+        61 -> 1,
+        65 -> 1,
+        77 -> 4,
+        81 -> 1,
+        91 -> 188,
+        92 -> 1,
+        117 -> 2,
+        127 -> 189,
+        128 -> 1,
+        153 -> 3,
+        163 -> 190,
+        164 -> 2,
+        189 -> 4,
+        199 -> 191,
+        200 -> 2,
+        225 -> 13,
+        226 -> 1,
+        _ -> 0
+    };
+    transition {
+        i == 238 -> {
+            buf.len == 238
+        },
+        buf.bytes[i] != expected -> false,
+        _ -> same_sync_image(buf, i + 1)
+    }
+}
+
+machine saved_sync_effects(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    prog.ok = true;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_LOCK_ACQUIRE, type_id: |psi|::TY_UNIT, arg0: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_LOCK_RELEASE, type_id: |psi|::TY_UNIT, arg0: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SIGNAL_COMPLETE, type_id: |psi|::TY_UNIT, arg0: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SIGNAL_WAIT, type_id: |psi|::TY_UNIT, arg0: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 }, 0);
+    m.entry_machine_id = 1;
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m) && m.op_count == 4);
+    mutable buf: |pw_cod|::PsiBuffer;
+    require_true(|psi_wire|::encode_psi_module(prog, m, @mutable buf));
+    require_true(same_sync_image(@buf, 0));
+    require_true(|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    // Decoding preserves the effects for certificate checking. Even this
+    // balanced worker cannot run in the general interpreter.
+    mutable request: |pw_cod|::PsiBuffer;
+    require_true(|sync_wire|::admission_request(m, @mutable request));
+    require_true(request.ok && request.len == 20 && request.bytes[9] == 5 && request.bytes[10] == 170 && request.bytes[11] == 1 && request.bytes[12] == 171
+        && request.bytes[13] == 1 && request.bytes[14] == 172 && request.bytes[15] == 2 && request.bytes[16] == 173 && request.bytes[17] == 2
+        && request.bytes[18] == 6 && request.bytes[19] == 0);
+    reject_raw_sync(m, st);
+    require_true(!|sync_wire|::admission_request(m, @mutable request) && request.len == 0);
+    buf.bytes[164] = 3;
+    require_true(|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    let denied: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 64, st);
+    require_true(denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.steps_used == 0);
+    buf.bytes[164] = 2;
+    buf.bytes[10] = 143;
+    require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    buf.bytes[10] = 144;
+    // The internal scalar tag is never a legal saved operation.
+    buf.bytes[91] = |pw_cod|::P_OP_FSQRT;
+    require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    buf.bytes[91] = 188;
+    // Resource width, reserved operands, row identity, reach and suspend.
+    buf.bytes[93] = 1;
+    require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    buf.bytes[93] = 0;
+    buf.bytes[100] = 1;
+    require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    buf.bytes[100] = 0;
+    buf.bytes[81] = 2;
+    require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    buf.bytes[81] = 1;
+    buf.bytes[89] = 1;
+    require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    buf.bytes[89] = 0;
+    buf.bytes[116] = 1;
+    require_true(!|psi_wire|::decode_psi_module(@mutable buf, |pw_cod|::PSI_MAX_BYTES, m));
+    |pw_cod|::reset_psi_module(m);
+    ir.inst_flags[1] = |psi|::INST_ERASED;
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+}
+
+machine reject_raw_sync(
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    crashes? Trap
+{
+    let raw: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 64, st);
+    require_true(raw.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && raw.steps_used == 0);
+    mutable host: |pw_cod|::BuildPlanHost;
+    let build: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_build_module(m, 64, 7, st, @mutable host);
+    require_true(build.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && build.steps_used == 0);
+    require_true(!|psi_wire|::psi_exec_init_host(m, 64, false, 0, 0, 0, st));
+    require_true(!|pw_exec|::eval_simple_op(m, st, 0, 1));
+    // A stale frame at the terminator would skip every synchronization row.
+    st.frame_depth = 1;
+    st.frame_mid[0] = 1;
+    st.frame_blk[0] = 1;
+    st.frame_pc[0] = 4;
+    let stale: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(stale.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_depth == 1);
+    // A plain-looking first row cannot run if later rows require admission.
+    st.frame_pc[0] = 0;
+    st.frame_values[0] = |pw_cod|::FrameWindow { base: 0, count: 2 };
+    |pw_cod|::set_val(st, 0, 1, 7);
+    m.op_tag[1] = |pw_cod|::P_OP_INT_CONST;
+    m.op_dst[1] = 1;
+    m.op_res_ty[1] = |psi|::TY_U64;
+    m.op_imm[1] = 42;
+    require_true(!|pw_exec|::eval_simple_op(m, st, 0, 1) && |pw_cod|::get_val(st, 0, 1) == 7);
+    // Direct host primitives must also check the whole live module.
+    m.op_tag[1] = |pw_cod|::P_OP_CALL;
+    m.op_arg0[1] = |pw_cod|::HOST_BUILD_PRODUCT;
+    m.op_arg1[1] = 1;
+    m.op_imm[1] = 1;
+    m.call_args[1] = 1;
+    require_true(|psi_wire|::psi_host_read_arg(m, st, 0, 1, 0) == 0);
+    |psi_wire|::psi_host_write_ret(m, st, 0, 1, 99);
+    require_true(|pw_cod|::get_val(st, 0, 1) == 7);
+    |pw_cod|::reset_build_plan_host(@mutable host, 7);
+    let direct: |pw_cod|::StepRes = |pw_eval|::exec_build_host_call(m, st, 0, 1, @mutable host);
+    require_true(direct.status == |pw_cod|::PSI_OUTCOME_FAULTED && |pw_cod|::get_val(st, 0, 1) == 7);
+    // A manually assembled mixed module must fault before its first host effect.
+    m.op_tag[1] = |pw_cod|::P_OP_CALL_UNIT;
+    m.op_arg0[1] = |pw_cod|::HOST_SVC_CLOCK_NOW;
+    let mixed: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(mixed.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    let batch: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_until_host(m, st, 64);
+    require_true(batch.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    let application: |pw_cod|::PsiHostStep = |execution|::resume(m, st, |execution|::Mode::Application);
+    require_true(application.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    let plan: |pw_cod|::PsiHostStep = |execution|::resume(m, st, |execution|::Mode::BuildPlan);
+    require_true(plan.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    m.build_invocation = true;
+    m.op_build_request[1] = 1;
+    let request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_for_build(m, st);
+    require_true(request.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.frame_pc[0] == 0);
+    m.build_invocation = false;
+    mutable mem: |pmem|::PsiMemArena;
+    mutable env: |phost|::PsiHostEnv;
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
+    mutable cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(64);
+    cfg.has_entry_ram = true;
+    let start: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    require_true(start.host_err == |phost|::CHK_HOST_DENIED && mem.ext_count == 0);
+    env.stream_output = true;
+    env.stdout_len = 1;
+    let paused: |phost|::PsiHostRunResult = |phost|::PsiHostRunResult { outcome: |pw_cod|::PSI_OUTCOME_PAUSED, .. };
+    let resumed: |phost|::PsiHostRunResult = |phost|::psi_resume_after_output(m, paused, st, @mutable mem, @mutable env);
+    require_true(resumed.host_err == |phost|::CHK_HOST_DENIED && env.stdout_len == 1);
+    // An unknown tag after a live host call is not an ordinary vocabulary.
+    m.op_tag[2] = |pw_cod|::P_OP_INT_CONST;
+    m.op_tag[3] = |pw_cod|::P_OP_INT_CONST;
+    m.op_tag[4] = 255;
+    require_true(!|sync_wire|::supported(m));
+    let unknown: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(unknown.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    // Restrict direct dispatch to the live prefix, including after a re-load.
+    m.op_tag[4] = |pw_cod|::P_OP_INT_CONST;
+    m.op_tag[5] = |pw_cod|::P_OP_INT_CONST;
+    require_true(|pw_exec|::eval_simple_op(m, st, 0, 4));
+    require_true(!|pw_exec|::eval_simple_op(m, st, 0, 5));
+    st.frame_pc[0] = 5;
+    let past_end: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(past_end.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.frame_depth == 1);
+    st.frame_pc[0] = 0;
+    st.frame_blk[0] = 2;
+    m.blk_first_op[2] = 1;
+    m.blk_op_count[2] = 1;
+    let inactive: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(inactive.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.frame_pc[0] == 0);
+}
+
+// Require a closed check before appending a pending body.
 machine check_wire_requires_closed_verdict(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
@@ -1372,6 +1599,12 @@ machine fresh_execution_owns_activations(
     require_true(step.status == 0 && state.act_pool.count == 1);
     let paused: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
     require_true(paused.status == |pw_cod|::PSI_OUTCOME_PAUSED && state.act_pool.count == 1);
+    require_true(|psi_wire|::psi_exec_init_host(module, 1, false, 0, 0, 0, state));
+    let exhausted: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_until_host(module, state, 18446744073709551615u64);
+    require_true(exhausted.status == |pw_cod|::PSI_OUTCOME_PAUSED && state.steps == 1);
+    require_true(|psi_wire|::psi_exec_init_host(module, 2, false, 0, 0, 0, state));
+    let batch: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_until_host(module, state, 1);
+    require_true(batch.status == |pw_cod|::PSI_OUTCOME_RETURNED && batch.exit_code == 1 && state.steps == 2);
     let ordinary: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 2, state);
     require_true(ordinary.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && ordinary.exit_code == 1 && ordinary.steps_used == 2);
     mutable host: |pw_cod|::BuildPlanHost;
@@ -1819,6 +2052,33 @@ machine native_provider_record_writeback(
         let repeated: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
         let stable_request: bool = repeated.status == request.status && repeated.oidx == request.oidx && state.steps == request_step;
         let before: u64 = state.frame_mem_end[0] as u64;
+        // An outstanding provider reply cannot authorize a changed module.
+        let original: u8 = module.op_tag[second_call];
+        module.op_tag[second_call] = |pw_cod|::P_OP_SIGNAL_WAIT;
+        let changed: |phost|::PsiHostRunResult = |phost|::psi_resume_native_provider_with_host(
+            module,
+            suspended,
+            request,
+            "abcdefghABCDEFGH",
+            state,
+            @mutable memory,
+            @mutable environment
+        );
+        require_true(changed.host_err == |phost|::CHK_HOST_DENIED && state.pending_native_provider_step == request_step && (state.frame_mem_end[0] as u64) == before);
+        module.op_tag[second_call] = original;
+        // A stale frame must not complete a request through an inactive block,
+        // even if that block still points at the same live operation.
+        let live_block: u64 = state.frame_blk[0];
+        let live_pc: u64 = state.frame_pc[0];
+        require_true(request.frame == 0 && module.blk_count < 2047);
+        module.blk_first_op[2047] = request.oidx;
+        module.blk_op_count[2047] = 1;
+        state.frame_blk[0] = 2047;
+        state.frame_pc[0] = 0;
+        let stale: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "abcdefghABCDEFGH");
+        require_true(stale == |phost|::CHK_HOST_DENIED && state.pending_native_provider_step == request_step && (state.frame_mem_end[0] as u64) == before);
+        state.frame_blk[0] = live_block;
+        state.frame_pc[0] = live_pc;
         let short_result: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "short");
         let refused_without_allocation: bool = short_result == |phost|::CHK_HOST_DENIED && (state.frame_mem_end[0] as u64) == before;
         let completed: |phost|::PsiHostRunResult = |phost|::psi_resume_native_provider_with_host(

@@ -1,0 +1,108 @@
+// Closed PSITERM synchronization vocabulary. All other entries keep
+// vocabulary 143. An older reader must refuse a module containing effects.
+use {compiler_psi}/psi.omg;
+use psi_wire_codec.omg as wire;
+
+public const VOCABULARY: u16 = 144;
+
+public machine vocabulary(
+    m: @|wire|::PsiModule
+) -> u16 {
+    transition {
+        m.op_count >= |wire|::PSI_MAX_OPS -> 0,
+        _ -> scan(m, m.op_count)
+    }
+    machine scan(
+        m: @|wire|::PsiModule,
+        i: u64
+    ) -> u16
+        requires i < |wire|::PSI_MAX_OPS
+        terminates by i
+    {
+        transition {
+            i == 0 -> |wire|::PSI_VOCAB_MARKER,
+            |wire|::is_sync_op(m.op_tag[i]) -> VOCABULARY,
+            !|wire|::is_valid_psi_op_tag(m.op_tag[i]) -> 0,
+            _ -> scan(m, i - 1)
+        }
+    }
+}
+
+// A unit entry is the entire executable. In particular a second machine
+// cannot be mistaken for another worker without an actual launch protocol.
+public machine closed(
+    m: @|wire|::PsiModule
+) -> bool {
+    !m.build_invocation && m.machine_count == 1 && m.entry_machine_id > 0 && m.machine_ids[1] == m.entry_machine_id && m.machine_param_count[1] == 0
+        && m.machine_ret_ty[1] == |psi|::TY_UNIT && m.machine_first_blk[1] == 1 && m.machine_blk_count[1] == 1 && m.blk_count == 1 && m.blk_ids[1] == 1
+        && m.blk_first_op[1] == 1 && m.blk_op_count[1] == m.op_count && m.blk_term_tag[1] == |wire|::P_TERM_RETURN_UNIT && m.op_count > 0 && m.op_count <= 63
+        && rows(m, m.op_count)
+    machine rows(
+        m: @|wire|::PsiModule,
+        i: u64
+    ) -> bool
+        requires i <= 63
+        terminates by i
+    {
+        transition {
+            i == 0 -> true,
+            !|wire|::is_sync_op(m.op_tag[i]) -> false,
+            !|wire|::valid_sync_payload(m.op_dst[i], m.op_res_ty[i], m.op_arg0[i], m.op_arg1[i], m.op_imm[i]) -> false,
+            _ -> rows(m, i - 1)
+        }
+    }
+}
+
+public machine supported(
+    m: @|wire|::PsiModule
+) -> bool {
+    vocabulary(m) == |wire|::PSI_VOCAB_MARKER || closed(m)
+}
+
+// Return the complete PSISYNC v1 request before any guest instruction.
+// Only the checked kernel may execute it. The module carries no authority
+// to run and no caller-controlled acceptance flag.
+public machine admission_request(
+    m: @|wire|::PsiModule,
+    out: @mutable |wire|::PsiBuffer
+) -> bool {
+    |wire|::reset_psi_buffer(out);
+    transition {
+        !m.ok || m.entry_machine_id != 1 || !closed(m) -> false,
+        m.op_count <= 63 -> {
+            let count: u64 = m.op_count;
+            let ok: bool = |wire|::w_u8(out, 80) && |wire|::w_u8(out, 83) && |wire|::w_u8(out, 73) && |wire|::w_u8(out, 83) && |wire|::w_u8(out, 89)
+                && |wire|::w_u8(out, 78) && |wire|::w_u8(out, 67) && |wire|::w_u8(out, 1) && |wire|::w_u8(out, 1) && |wire|::w_u8(out, (count + 1) as u8)
+                && emit(m, out, 1);
+            out.ok = ok;
+            ok
+        },
+        _ -> false
+    }
+    machine emit(
+        m: @|wire|::PsiModule,
+        out: @mutable |wire|::PsiBuffer,
+        i: u64
+    ) -> bool
+        requires i <= 64
+        terminates by 64 - i
+    {
+        transition {
+            i > m.op_count -> |wire|::w_u8(out, |psi|::OP_RETURN) && |wire|::w_u8(out, 0),
+            i >= 64 || m.op_arg0[i] > 15 -> false,
+            _ -> {
+                let op: u8 = match m.op_tag[i] {
+                    |wire|::P_OP_LOCK_ACQUIRE -> |psi|::OP_LOCK_ACQUIRE,
+                    |wire|::P_OP_LOCK_RELEASE -> |psi|::OP_LOCK_RELEASE,
+                    |wire|::P_OP_SIGNAL_COMPLETE -> |psi|::OP_SIGNAL_COMPLETE,
+                    |wire|::P_OP_SIGNAL_WAIT -> |psi|::OP_SIGNAL_WAIT,
+                    _ -> 0
+                };
+                transition op != 0 && |wire|::w_u8(out, op) && |wire|::w_u8(out, m.op_arg0[i] as u8) {
+                    true -> emit(m, out, i + 1),
+                    _ -> false
+                }
+            }
+        }
+    }
+}

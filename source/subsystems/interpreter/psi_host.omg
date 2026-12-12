@@ -18,6 +18,7 @@ This file implements M27's authority-gated Psi host services (`PsiHostEnv`,
 use {compiler_psi}/psi.omg;
 use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
+use psi_wire_progress.omg as progress;
 use psi_memory.omg as pmem;
 
 // --- Capability Token Bits ---
@@ -1447,15 +1448,15 @@ machine pending_provider_request(
     let operation_index: u64 = request.oidx;
     transition request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER && !module.build_invocation && module.has_native_provider_calls && request_step != 0
             && request_step == state.steps && request_step == state.pending_native_provider_step && frame_index < |pw_cod|::PSI_MAX_FRAMES && state.frame_depth == frame_index + 1
-            && operation_index > 0 && operation_index <= module.op_count && operation_index < |pw_cod|::PSI_MAX_OPS {
+            && operation_index > 0 && operation_index <= module.op_count && operation_index < |pw_cod|::PSI_MAX_OPS && |progress|::ordinary_execution(module) {
         true -> {
             let block_index: u64 = state.frame_blk[frame_index];
             let program_counter: u64 = state.frame_pc[frame_index];
             let operation_tag: u8 = module.op_tag[operation_index];
             let is_call: bool = operation_tag == |pw_cod|::P_OP_CALL || operation_tag == |pw_cod|::P_OP_CALL_UNIT || operation_tag == |pw_cod|::P_OP_BOUND_CALL;
-            is_call && request.cid > 0 && request.cid == (module.op_native_provider_import[operation_index] as u64) && block_index > 0 && block_index < |pw_cod|::PSI_MAX_BLKS
-                && program_counter < |pw_cod|::PSI_MAX_OPS && program_counter < module.blk_op_count[block_index] && module.blk_first_op[block_index] <= operation_index
-                && program_counter == operation_index - module.blk_first_op[block_index]
+            is_call && request.cid > 0 && request.cid == (module.op_native_provider_import[operation_index] as u64) && block_index > 0 && block_index <= module.blk_count
+                && block_index < |pw_cod|::PSI_MAX_BLKS && program_counter < |pw_cod|::PSI_MAX_OPS && program_counter < module.blk_op_count[block_index]
+                && module.blk_first_op[block_index] <= operation_index && program_counter == operation_index - module.blk_first_op[block_index]
         },
         _ -> false
     }
@@ -2543,8 +2544,9 @@ public machine psi_run_module_with_host(
     env: @mutable PsiHostEnv
 ) -> PsiHostRunResult {
     mutable ram_slot: u64 = 0;
-    let ram_rc: u8 = match cfg.has_entry_ram {
-        true -> |pmem|::psi_mem_seed_entry_ram(mem, cfg.entry_ram_size, cfg.entry_ram_pos, cfg.entry_ram_val, @mutable ram_slot),
+    let ram_rc: u8 = match {
+        !|progress|::ordinary_execution(m) -> CHK_HOST_DENIED,
+        cfg.has_entry_ram -> |pmem|::psi_mem_seed_entry_ram(mem, cfg.entry_ram_size, cfg.entry_ram_pos, cfg.entry_ram_val, @mutable ram_slot),
         _ -> CHK_HOST_OK
     };
     transition ram_rc != CHK_HOST_OK {
@@ -2643,7 +2645,7 @@ public machine psi_resume_after_output(
     environment: @mutable PsiHostEnv
 ) -> PsiHostRunResult {
     transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK && output_pending(environment) && previous.steps_used == state.steps
-            && state.steps <= state.work_budget {
+            && state.steps <= state.work_budget && |progress|::ordinary_execution(module) {
         true -> {
             let remaining: u64 = state.work_budget - state.steps;
             environment.output_length = 0;
@@ -2675,7 +2677,9 @@ machine run_host_steps(
 ) -> PsiHostRunResult
     terminates by remaining_steps
 {
-    let s: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    // The interpreter charges st.work_budget on every guest step. This
+    // recursion bound only needs to decrease when control returns here.
+    let s: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_until_host(m, st, remaining_steps);
     transition s.status {
         0 -> {
             transition remaining_steps == 0 {

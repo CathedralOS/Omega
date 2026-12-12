@@ -6,6 +6,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_psi}/psi.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
+use psi_wire_progress.omg as progress;
 use scalar-operations/boolean_and_float_ops.omg as comparisons;
 use scalar-operations/float_result_policy.omg as floats;
 use scalar-operations/integer.omg as integers;
@@ -296,6 +297,22 @@ public machine eval_simple_op(
 ) -> bool
     requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
 {
+    transition {
+        oidx == 0 || oidx > m.op_count || !|progress|::ordinary_execution(m) -> false,
+        _ -> eval_simple_inner(m, st, f, oidx)
+    }
+}
+
+// Package-private. The dispatch loop checks the immutable module once on entry.
+// A direct call through eval_simple_op above must establish the same check.
+machine eval_simple_inner(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    f: u64,
+    oidx: u64
+) -> bool
+    requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+{
     let tag: u8 = m.op_tag[oidx];
     let rty: u16 = m.op_res_ty[oidx];
     let dst: u64 = m.op_dst[oidx];
@@ -312,6 +329,7 @@ public machine eval_simple_op(
             let layout_handle: u64 = |pw_cod|::mem_read_le(st, pv, 8);
             read_layout_field(m, st, f, dst, layout_handle, imm)
         },
+        |pw_cod|::is_sync_op(tag) -> false,
         tag <= 95 -> eval_lo(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv),
         _ -> eval_hi(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv)
     }
@@ -517,7 +535,7 @@ public machine eval_simple_op(
                 do_set_ptr(st, f, dst, pv, pf)
             },
             99 -> do_fpol(st, f, dst, rty, v0, v1, imm),
-            188 -> {
+            |pw_cod|::P_OP_FSQRT -> {
                 // Keep binary32 arithmetic at its own width. Convert only
                 // the wire carrier, preserving signed zero and subnormals.
                 transition {
