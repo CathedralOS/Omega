@@ -395,6 +395,7 @@ struct SpecializationIndex {
     symbol_flags: Vec<(u32, u8)>,
     closed_requirement_slots: Vec<usize>,
     closed_requirements_dirty: bool,
+    closed_requirements_revision: u64,
     has_generic_conformances: bool,
     reflection_targets: reflected_fields::ReflectionTargets,
     has_generic_definitions: bool,
@@ -529,6 +530,7 @@ impl SpecializationIndex {
             symbol_flags,
             closed_requirement_slots,
             closed_requirements_dirty: false,
+            closed_requirements_revision: program.applied_callable_signatures_revision(),
             has_generic_conformances,
             reflection_targets,
             has_generic_definitions,
@@ -580,6 +582,12 @@ impl SpecializationIndex {
         if !self.closed_requirements_dirty {
             return;
         }
+        self.closed_requirements_dirty = false;
+        let current_revision = program.applied_callable_signatures_revision();
+        if current_revision == self.closed_requirements_revision {
+            return;
+        }
+        self.closed_requirements_revision = current_revision;
         for slot in self.closed_requirement_slots.drain(..) {
             if let Some(entry) = self.symbol_flags.get_mut(slot) {
                 entry.1 &= !FLAG_CLOSED_REQUIREMENT;
@@ -594,7 +602,6 @@ impl SpecializationIndex {
                 self.closed_requirement_slots.push(slot);
             }
         }
-        self.closed_requirements_dirty = false;
     }
 
     pub(super) fn mark_closed_requirements_dirty(&mut self) {
@@ -731,11 +738,16 @@ fn close_entry(
         .ok_or(unserved(
             "the selected entry application has no ordinary machine body",
         ))?;
+    if machine.type_parameters.is_empty() && machine.conformance_bounds.is_empty() {
+        return Err(unserved(
+            "the selected entry application must supply every declared static parameter",
+        ));
+    }
     let parameters = program.machine_callable_parameters(machine);
     let arg_slice = program
         .expression_table
         .static_machine_application_arguments(application);
-    if parameters.is_empty() || parameters.len() != arg_slice.len() {
+    if parameters.len() != arg_slice.len() {
         return Err(unserved(
             "the selected entry application must supply every declared static parameter",
         ));
