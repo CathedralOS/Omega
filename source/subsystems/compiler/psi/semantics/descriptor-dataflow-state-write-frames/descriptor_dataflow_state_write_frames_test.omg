@@ -36,12 +36,6 @@ public machine test_alias_index_and_unknown_ancestor()
     assert_true(!|al|::may_redirect_for_root(1u64, 0u64, false, false));
     assert_true(|al|::may_redirect_for_root(1u64, 1u64, false, false));
 
-    // StorageResolution singular coordinate and unavailability
-    assert_true(|al|::resolution_singular_kind(0u64) == 1u64 && !|al|::resolution_is_unavailable(0u64));
-    assert_true(|al|::resolution_singular_kind(2u64) == 2u64 && !|al|::resolution_is_unavailable(2u64));
-    assert_true(|al|::resolution_singular_kind(3u64) == 0u64);
-    assert_true(|al|::resolution_singular_kind(4u64) == 1u64 && |al|::resolution_is_unavailable(4u64));
-
     let unknown: [u64; 1] = [4u64];
     assert_true(!|al|::has_unknown_ancestor(0u64, true, @unknown[..0u64]));
     assert_true(!|al|::has_unknown_ancestor(1u64, true, @unknown[..0u64]));
@@ -49,6 +43,48 @@ public machine test_alias_index_and_unknown_ancestor()
     assert_true(!|al|::has_unknown_ancestor(2u64, true, @unknown[..]));
     assert_true(!|al|::has_unknown_ancestor(3u64, true, @unknown[..]));
     assert_true(|al|::has_unknown_ancestor(4u64, true, @unknown[..]));
+}
+
+public machine test_resolved_coordinates_retain_their_handles()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    mutable missing: |al|::StorageResolution;
+    assert_true(|al|::local_coordinate(missing) == 0u64 && |al|::resolution_is_unavailable(missing));
+    let unique: |al|::StorageResolution = |al|::StorageResolution::Unique { location: 71u64 };
+    let captured: |al|::StorageResolution = |al|::StorageResolution::CapturedEntry { location: 71u64, entry: 35u64 };
+    let opaque: |al|::StorageResolution = |al|::StorageResolution::OpaqueLocation { location: 71u64 };
+    assert_true(|al|::local_coordinate(unique) == 71u64 && !|al|::resolution_is_unavailable(unique));
+    assert_true(|al|::local_coordinate(captured) == 71u64 && !|al|::resolution_is_unavailable(captured));
+    assert_true(|al|::local_coordinate(opaque) == 71u64 && |al|::resolution_is_unavailable(opaque));
+
+    let projected: |al|::StorageResolution = |al|::StorageResolution::Projected { origin: 81u64 };
+    let opaque_projection: |al|::StorageResolution = |al|::StorageResolution::OpaqueProjection { origin: 81u64 };
+    assert_true(|al|::local_coordinate(projected) == 0u64 && !|al|::resolution_is_unavailable(projected));
+    assert_true(|al|::local_coordinate(opaque_projection) == 0u64 && |al|::resolution_is_unavailable(opaque_projection));
+    assert_true(
+        match |al|::singular_coordinate(projected) {
+            |al|::StorageCoordinate::Projected { origin as address } -> address == 81u64,
+            _ -> false
+        }
+    );
+
+    let family: |al|::StorageResolution = |al|::StorageResolution::Alternatives;
+    let opaque_family: |al|::StorageResolution = |al|::StorageResolution::OpaqueAlternatives;
+    assert_true(|al|::local_coordinate(family) == 0u64 && !|al|::resolution_is_unavailable(family));
+    assert_true(|al|::local_coordinate(opaque_family) == 0u64 && |al|::resolution_is_unavailable(opaque_family));
+    let invalid: |al|::StorageResolution = |al|::StorageResolution::Unique { location: 0u64 };
+    assert_true(|al|::local_coordinate(invalid) == 0u64 && |al|::resolution_is_unavailable(invalid));
+    let missing_entry: |al|::StorageResolution = |al|::StorageResolution::CapturedEntry { location: 71u64, entry: 0u64 };
+    assert_true(|al|::local_coordinate(missing_entry) == 71u64 && |al|::resolution_is_unavailable(missing_entry));
+    let missing_origin: |al|::StorageResolution = |al|::StorageResolution::Projected { origin: 0u64 };
+    assert_true(|al|::resolution_is_unavailable(missing_origin));
+    assert_true(
+        match |al|::singular_coordinate(missing_origin) {
+            |al|::StorageCoordinate::Missing -> true,
+            _ -> false
+        }
+    );
 }
 
 public machine test_unknown_ancestors_across_words()

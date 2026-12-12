@@ -1063,6 +1063,22 @@ impl StorageResolution {
         }
     }
 
+    /// Move the resolved path when the caller owns the resolution. Captured
+    /// entries retain the local coordinate independently of their entry path.
+    pub(in crate::descriptors::dataflow) fn into_local_coordinate(
+        self,
+    ) -> Option<DescriptorLocation> {
+        match self {
+            Self::Unique(location)
+            | Self::CapturedEntry { location, .. }
+            | Self::OpaqueLocation(location, _) => Some(location),
+            Self::Projected(_)
+            | Self::OpaqueProjection(..)
+            | Self::Alternatives(_)
+            | Self::OpaqueAlternatives(..) => None,
+        }
+    }
+
     /// Slot transfers and unknown-contents packets use the original carrier
     /// for a singular projected address. A family has no single carrier.
     pub(in crate::descriptors::dataflow) fn slot_coordinate(
