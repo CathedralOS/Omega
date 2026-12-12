@@ -141,10 +141,7 @@ impl State {
                     .map(|loan| loan.site),
             )
             .collect();
-        if sites.len() > 1 {
-            sites.sort_unstable();
-            sites.dedup();
-        }
+        sort_dedup_if_needed(&mut sites);
         sites
     }
     fn assemble(&mut self, source: &Place, destination: &Place) {
@@ -228,10 +225,7 @@ impl State {
             .filter(|loan| loan.place.under(source) || source.under(&loan.place))
             .flat_map(|loan| std::iter::once(loan.origin).chain(loan.parents.iter().copied()))
             .collect();
-        if parents.len() > 1 {
-            parents.sort_unstable();
-            parents.dedup();
-        }
+        sort_dedup_if_needed(&mut parents);
         parents
     }
     fn formation_is_live(&self, origin: OperationId) -> bool {
@@ -262,10 +256,7 @@ impl State {
             self.retire_carriers(place);
             return Ok(());
         }
-        if ended.len() > 1 {
-            ended.sort_unstable();
-            ended.dedup();
-        }
+        sort_dedup_if_needed(&mut ended);
         if self
             .loans
             .iter()
@@ -291,6 +282,13 @@ impl State {
                 live.claim = binding.claim;
             }
         }
+    }
+}
+
+fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
+    if items.len() > 1 && !items.windows(2).all(|pair| pair[0] < pair[1]) {
+        items.sort_unstable();
+        items.dedup();
     }
 }
 
@@ -341,35 +339,52 @@ fn field_segment(
         .ok_or("activation transport field is absent")
 }
 
-fn referenced_subject(blocks: &[terminal_psi::Block], mut place: Place) -> Place {
-    let formations = blocks
-        .iter()
-        .map(|block| block.operations.len())
-        .sum::<usize>();
+fn build_establish_references(
+    blocks: &[terminal_psi::Block],
+) -> Vec<(PlaceId, &StructuralArgument)> {
+    let mut references = Vec::new();
+    for block in blocks {
+        for operation in &block.operations {
+            if let O::EstablishReference {
+                source,
+                storage: None,
+            } = &operation.kind
+                && let Some(result) = operation.result.structural()
+            {
+                references.push((result.place, source));
+            }
+        }
+    }
+    if references.len() > 1 {
+        if !references.is_sorted_by_key(|(place, _)| *place) {
+            // Preserve first-occurrence semantics across duplicate result places.
+            references.sort_by_key(|(place, _)| *place);
+        }
+        references.dedup_by_key(|(place, _)| *place);
+    }
+    references
+}
+
+fn referenced_subject(
+    establish_references: &[(PlaceId, &StructuralArgument)],
+    formations: usize,
+    mut place: Place,
+) -> Place {
+    if establish_references.is_empty() {
+        return place;
+    }
     for _ in 0..formations {
         let Some((P::Referent, rest)) = place.path.split_first() else {
             break;
         };
-        let source = blocks
-            .iter()
-            .flat_map(|block| &block.operations)
-            .find_map(|operation| match &operation.kind {
-                O::EstablishReference {
-                    source,
-                    storage: None,
-                } if operation
-                    .result
-                    .structural()
-                    .is_some_and(|result| result.place == place.root) =>
-                {
-                    Some(source)
-                }
-                _ => None,
-            });
-        let Some(source) = source else {
+        let Ok(entry_index) =
+            establish_references.binary_search_by_key(&place.root, |(root, _)| *root)
+        else {
             break;
         };
-        let mut path = source.path.clone();
+        let source = establish_references[entry_index].1;
+        let mut path = Vec::with_capacity(source.path.len() + rest.len());
+        path.extend_from_slice(&source.path);
         path.extend_from_slice(rest);
         place = Place {
             root: source.place,
@@ -451,46 +466,80 @@ impl<'module> ModuleActivation<'module> {
                 super::activation_claim_shape(module, operation).map(|shape| shape.claim_type)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if claim_types.len() > 1 {
-            claim_types.sort_unstable();
-            claim_types.dedup();
-        }
+        sort_dedup_if_needed(&mut claim_types);
         let mut known: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
-        if known.len() > 1 {
-            if !known.is_sorted() {
-                known.sort_unstable();
+        sort_dedup_if_needed(&mut known);
+        let machine_count = known.len();
+        let mut is_suspending = vec![false; machine_count];
+        let mut callers: Vec<Vec<usize>> = vec![Vec::new(); machine_count];
+        let mut worklist: Vec<usize> = Vec::new();
+        let mut machine_callees: Vec<usize> = Vec::new();
+        for machine in &module.machines {
+            let caller_slot = known
+                .binary_search(&machine.id)
+                .expect("module machine id is present in known");
+            if is_suspending[caller_slot] {
+                continue;
             }
-            known.dedup();
+            machine_callees.clear();
+            let mut directly_suspending = false;
+            'scan_machine: for block in &machine.blocks {
+                for operation in &block.operations {
+                    if operation.suspension_crossing.is_some()
+                        || matches!(operation.kind, O::BoundaryCall { .. })
+                    {
+                        directly_suspending = true;
+                        break 'scan_machine;
+                    }
+                    if let Some(callee) = operation.kind.direct_callee() {
+                        match known.binary_search(&callee) {
+                            Err(_) => {
+                                directly_suspending = true;
+                                break 'scan_machine;
+                            }
+                            Ok(callee_slot) => machine_callees.push(callee_slot),
+                        }
+                    }
+                }
+                for (_, actions) in block.terminator.cleanup_rosters() {
+                    for action in actions {
+                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
+                            action
+                        {
+                            match known.binary_search(&cleanup.cleanup_machine) {
+                                Err(_) => {
+                                    directly_suspending = true;
+                                    break 'scan_machine;
+                                }
+                                Ok(callee_slot) => machine_callees.push(callee_slot),
+                            }
+                        }
+                    }
+                }
+            }
+            if directly_suspending {
+                is_suspending[caller_slot] = true;
+                worklist.push(caller_slot);
+            } else {
+                for callee_slot in machine_callees.drain(..) {
+                    if callers[callee_slot].last() != Some(&caller_slot) {
+                        callers[callee_slot].push(caller_slot);
+                    }
+                }
+            }
         }
-        let mut suspending: Vec<MachineId> = Vec::new();
-        loop {
-            let additions: Vec<_> = module
-                .machines
-                .iter()
-                .filter(|machine| {
-                    suspending.binary_search(&machine.id).is_err()
-                        && (machine
-                            .blocks
-                            .iter()
-                            .flat_map(|block| &block.operations)
-                            .any(|operation| may_suspend(operation, &known, &suspending))
-                            || machine.blocks.iter().any(|block| {
-                                block.terminator.cleanup_rosters().flat_map(|(_, actions)| actions).any(|action| {
-                                    matches!(action, terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup)
-                                        if known.binary_search(&cleanup.cleanup_machine).is_err()
-                                            || suspending.binary_search(&cleanup.cleanup_machine).is_ok())
-                                })
-                            }))
-                })
-                .map(|machine| machine.id)
-                .collect();
-            if additions.is_empty() {
-                break;
+        while let Some(callee_slot) = worklist.pop() {
+            for &caller_slot in &callers[callee_slot] {
+                if !is_suspending[caller_slot] {
+                    is_suspending[caller_slot] = true;
+                    worklist.push(caller_slot);
+                }
             }
-            suspending.extend(additions);
-            if suspending.len() > 1 {
-                suspending.sort_unstable();
-                suspending.dedup();
+        }
+        let mut suspending = Vec::new();
+        for (machine_slot, &machine_id) in known.iter().enumerate() {
+            if is_suspending[machine_slot] {
+                suspending.push(machine_id);
             }
         }
         Ok(Self {
@@ -509,8 +558,7 @@ impl<'module> ModuleActivation<'module> {
             .filter(|operation| may_suspend(operation, &self.known, &self.suspending))
             .map(|operation| operation.id)
             .collect();
-        crossings.sort_unstable();
-        crossings.dedup();
+        sort_dedup_if_needed(&mut crossings);
         validate_flow(
             &self.module.types.structural_types,
             &machine.structural_parameters,
@@ -536,15 +584,12 @@ pub(crate) fn validate_flow(
     may_suspend: &dyn Fn(OperationId) -> bool,
     machine_may_suspend: &dyn Fn(MachineId) -> bool,
 ) -> Result<u64, &'static str> {
+    let mut visiting = Vec::new();
     if !claim_types.is_empty()
         && structural_parameters.iter().any(|parameter| {
+            visiting.clear();
             parameter.access == StructuralAccess::Owned
-                && contains_claim(
-                    types,
-                    parameter.structural_type,
-                    claim_types,
-                    &mut Vec::new(),
-                )
+                && contains_claim(types, parameter.structural_type, claim_types, &mut visiting)
         })
     {
         return Err("an owned activation claim cannot enter another activation");
@@ -566,7 +611,7 @@ pub(crate) fn validate_flow(
                 .map(|result| (result.place, result.structural_type)),
         )
         .collect();
-    if !roots.is_sorted_by_key(|(id, _)| *id) {
+    if roots.len() > 1 && !roots.is_sorted_by_key(|(id, _)| *id) {
         roots.sort_unstable_by_key(|(id, _)| *id);
     }
     if roots
@@ -583,12 +628,13 @@ pub(crate) fn validate_flow(
         .filter_map(|operation| operation.result.structural())
         .map(|result| result.place)
         .collect();
-    locals.sort_unstable();
-    locals.dedup();
+    sort_dedup_if_needed(&mut locals);
     let mut blocks_by_id: Vec<&terminal_psi::Block> = blocks.iter().collect();
-    if !blocks_by_id.is_sorted_by_key(|row| row.id) {
+    if blocks_by_id.len() > 1 && !blocks_by_id.is_sorted_by_key(|row| row.id) {
         blocks_by_id.sort_unstable_by_key(|row| row.id);
     }
+    let establish_references = build_establish_references(blocks);
+    let total_operations: usize = blocks.iter().map(|block| block.operations.len()).sum();
     let mut work = vec![(entry, State::default())];
     let mut seen: Vec<(semantic_vocabulary::BlockId, State)> = Vec::new();
     let mut maximum = 0;
@@ -603,7 +649,8 @@ pub(crate) fn validate_flow(
                 op.result.scalar()?.id,
                 (
                     referenced_subject(
-                        blocks,
+                        &establish_references,
+                        total_operations,
                         Place {
                             root: *source,
                             path: path.clone(),
@@ -614,7 +661,9 @@ pub(crate) fn validate_flow(
             ))
         })
         .collect();
-    observations.sort_unstable_by_key(|(value, _)| *value);
+    if observations.len() > 1 && !observations.is_sorted_by_key(|(value, _)| *value) {
+        observations.sort_unstable_by_key(|(value, _)| *value);
+    }
     while let Some((block, mut state)) = work.pop() {
         state.validate_paths(types, &roots, claim_types)?;
         let key = (block, state.clone());
@@ -971,7 +1020,9 @@ pub(crate) fn validate_flow(
                     // A local this activation established is activation-local
                     // storage; a store through a referent may reach survivor
                     // or provider storage (activation_storage.md, "Custody").
-                    if !state.sites(&Place::argument(value)).is_empty()
+                    let has_state = !state.live.is_empty() || !state.loans.is_empty();
+                    if has_state
+                        && state.has_site(&Place::argument(value))
                         && (locals.binary_search(destination).is_err()
                             || path.iter().any(|segment| matches!(segment, P::Referent)))
                     {
@@ -979,17 +1030,22 @@ pub(crate) fn validate_flow(
                             "activation-bearing store needs proof of activation-local destination storage",
                         );
                     }
-                    let mut path = path.clone();
-                    if let Some(field) = field {
-                        path.push(field_segment(types, *field)?);
+                    let field_seg = field
+                        .map(|field_id| field_segment(types, field_id))
+                        .transpose()?;
+                    if has_state {
+                        let mut path = path.clone();
+                        if let Some(segment) = field_seg {
+                            path.push(segment);
+                        }
+                        state.relocate(
+                            &Place::argument(value),
+                            &Place {
+                                root: *destination,
+                                path,
+                            },
+                        );
                     }
-                    state.relocate(
-                        &Place::argument(value),
-                        &Place {
-                            root: *destination,
-                            path,
-                        },
-                    );
                 }
                 O::StructuralLeafCopy { source, .. } | O::StructuralCaseLeafCopy { source, .. } => {
                     let path = match &operation.kind {
@@ -1023,11 +1079,13 @@ pub(crate) fn validate_flow(
                 O::TransformContent {
                     source, parents, ..
                 } => {
-                    if std::iter::once(source).chain(parents).any(|argument| {
-                        let from = Place::argument(argument);
-                        state.live.iter().any(|live| live.place.under(&from))
-                            || state.loans.iter().any(|loan| loan.place.under(&from))
-                    }) {
+                    if (!state.live.is_empty() || !state.loans.is_empty())
+                        && std::iter::once(source).chain(parents).any(|argument| {
+                            let from = Place::argument(argument);
+                            state.live.iter().any(|live| live.place.under(&from))
+                                || state.loans.iter().any(|loan| loan.place.under(&from))
+                        })
+                    {
                         return Err(
                             "activation-bearing content transformation exceeds this serial realization",
                         );
@@ -1040,36 +1098,41 @@ pub(crate) fn validate_flow(
                     source,
                     ..
                 } => {
-                    let mut path = path.clone();
-                    if let Some(field) = field {
-                        path.push(field_segment(types, *field)?);
+                    let field_seg = field
+                        .map(|field_id| field_segment(types, field_id))
+                        .transpose()?;
+                    if !state.live.is_empty() || !state.loans.is_empty() {
+                        let mut path = path.clone();
+                        if let Some(segment) = field_seg {
+                            path.push(segment);
+                        }
+                        let destination = Place {
+                            root: *destination,
+                            path,
+                        };
+                        let source = Place {
+                            root: *source,
+                            path: Vec::new(),
+                        };
+                        let parents = state.parents(&source);
+                        let captured: Vec<_> = state
+                            .sites(&source)
+                            .into_iter()
+                            .map(|site| Loan {
+                                site,
+                                place: destination.clone(),
+                                origin: operation.id,
+                                parents: parents.clone(),
+                            })
+                            .collect();
+                        if state.formation_is_live(operation.id) {
+                            return Err(
+                                "serial activation replay cannot conflate live occurrences of one loan formation",
+                            );
+                        }
+                        state.retire_carriers(&destination);
+                        state.loans.extend(captured);
                     }
-                    let destination = Place {
-                        root: *destination,
-                        path,
-                    };
-                    let source = Place {
-                        root: *source,
-                        path: Vec::new(),
-                    };
-                    let parents = state.parents(&source);
-                    let captured: Vec<_> = state
-                        .sites(&source)
-                        .into_iter()
-                        .map(|site| Loan {
-                            site,
-                            place: destination.clone(),
-                            origin: operation.id,
-                            parents: parents.clone(),
-                        })
-                        .collect();
-                    if state.formation_is_live(operation.id) {
-                        return Err(
-                            "serial activation replay cannot conflate live occurrences of one loan formation",
-                        );
-                    }
-                    state.retire_carriers(&destination);
-                    state.loans.extend(captured);
                 }
                 // Decomposition retires only the nominal wrapper.
                 // Activation claims and captured loans stay at their
@@ -1087,14 +1150,16 @@ pub(crate) fn validate_flow(
                         .result
                         .structural()
                         .ok_or("activation transport lost its result")?;
-                    state.relocate(
-                        &Place::argument(source),
-                        &Place {
-                            root: result.place,
-                            path: Vec::new(),
-                        },
-                    );
-                    state.rebind_claims(&result.claims, result.place);
+                    if !state.live.is_empty() || !state.loans.is_empty() {
+                        state.relocate(
+                            &Place::argument(source),
+                            &Place {
+                                root: result.place,
+                                path: Vec::new(),
+                            },
+                        );
+                        state.rebind_claims(&result.claims, result.place);
+                    }
                 }
                 O::ByteSequenceSubslice { source, .. }
                 | O::ElementViewSubslice { source, .. }
@@ -1103,29 +1168,35 @@ pub(crate) fn validate_flow(
                 | O::EstablishAccessReference { source, .. }
                 | O::EstablishElementView { source, .. }
                 | O::EstablishMutableElementView { source, .. } => {
-                    if state.formation_is_live(operation.id) {
-                        return Err(
-                            "serial activation replay cannot conflate live occurrences of one loan formation",
-                        );
-                    }
-                    let parents = state.parents(&Place::argument(source));
-                    for site in state.sites(&Place::argument(source)) {
-                        let result = operation
-                            .result
-                            .structural()
-                            .ok_or("activation loan lost its descriptor")?;
-                        state.loans.push(Loan {
-                            site,
-                            place: Place {
-                                root: result.place,
-                                path: Vec::new(),
-                            },
-                            origin: operation.id,
-                            parents: parents.clone(),
-                        });
+                    if !state.live.is_empty() || !state.loans.is_empty() {
+                        if state.formation_is_live(operation.id) {
+                            return Err(
+                                "serial activation replay cannot conflate live occurrences of one loan formation",
+                            );
+                        }
+                        let source_place = Place::argument(source);
+                        let sites = state.sites(&source_place);
+                        if !sites.is_empty() {
+                            let parents = state.parents(&source_place);
+                            let result = operation
+                                .result
+                                .structural()
+                                .ok_or("activation loan lost its descriptor")?;
+                            for site in sites {
+                                state.loans.push(Loan {
+                                    site,
+                                    place: Place {
+                                        root: result.place,
+                                        path: Vec::new(),
+                                    },
+                                    origin: operation.id,
+                                    parents: parents.clone(),
+                                });
+                            }
+                        }
                     }
                 }
-                O::ReleaseReference { source, path } => {
+                O::ReleaseReference { source, path } if !state.loans.is_empty() => {
                     let place = Place {
                         root: *source,
                         path: path.clone(),
@@ -1135,8 +1206,8 @@ pub(crate) fn validate_flow(
                 _ => {}
             }
             state.validate_paths(types, &roots, claim_types)?;
-            if let Some(result) = operation.result.structural()
-                && contains_claim(types, result.structural_type, claim_types, &mut Vec::new())
+            if !claim_types.is_empty()
+                && let Some(result) = operation.result.structural()
                 && !matches!(
                     operation.kind,
                     O::EstablishActivationClaim { .. }
@@ -1150,24 +1221,29 @@ pub(crate) fn validate_flow(
                         | O::EstablishStructuralLocal { .. }
                 )
             {
-                return Err(
-                    "activation-bearing result has no authenticated establishment or owned transport",
-                );
+                visiting.clear();
+                if contains_claim(types, result.structural_type, claim_types, &mut visiting) {
+                    return Err(
+                        "activation-bearing result has no authenticated establishment or owned transport",
+                    );
+                }
             }
-            let branch = crate::resource_bounds::ActivationClaimBranch::trunk();
-            let demand = crate::resource_bounds::compose_claim_bounds(
-                state
-                    .live
-                    .iter()
-                    .filter(|live| live.counts_demand)
-                    .map(|live| crate::resource_bounds::ClaimBoundRow {
-                        bound: Some(live.bound),
-                        alignment: 1,
-                        branch: &branch,
-                    }),
-            )
-            .map_err(|_| "activation co-live bound leaves closed stack demand open")?;
-            maximum = maximum.max(demand);
+            if !state.live.is_empty() {
+                let branch = crate::resource_bounds::ActivationClaimBranch::trunk();
+                let demand = crate::resource_bounds::compose_claim_bounds(
+                    state
+                        .live
+                        .iter()
+                        .filter(|live| live.counts_demand)
+                        .map(|live| crate::resource_bounds::ClaimBoundRow {
+                            bound: Some(live.bound),
+                            alignment: 1,
+                            branch: &branch,
+                        }),
+                )
+                .map_err(|_| "activation co-live bound leaves closed stack demand open")?;
+                maximum = maximum.max(demand);
+            }
         }
         if block.terminator.successor_edge_iter().next().is_none() && !state.live.is_empty() {
             return Err(
@@ -1186,25 +1262,29 @@ pub(crate) fn validate_flow(
                         .iter()
                         .find(|case| case.edge == edge)
                         .ok_or("activation case edge is absent")?;
-                    next.select(
-                        &referenced_subject(
-                            blocks,
-                            Place {
-                                root: *source,
-                                path: path.clone(),
-                            },
-                        ),
-                        case.case,
-                        true,
-                    );
+                    if !next.live.is_empty() {
+                        next.select(
+                            &referenced_subject(
+                                &establish_references,
+                                total_operations,
+                                Place {
+                                    root: *source,
+                                    path: path.clone(),
+                                },
+                            ),
+                            case.case,
+                            true,
+                        );
+                    }
                 }
                 Terminator::Conditional {
                     condition,
                     when_true,
                     ..
                 } => {
-                    if let Ok(index) =
-                        observations.binary_search_by_key(condition, |(value, _)| *value)
+                    if !next.live.is_empty()
+                        && let Ok(index) =
+                            observations.binary_search_by_key(condition, |(value, _)| *value)
                     {
                         let (place, case) = &observations[index].1;
                         next.select(place, *case, when_true.edge == edge);
@@ -1212,98 +1292,107 @@ pub(crate) fn validate_flow(
                 }
                 _ => {}
             }
-            let target_block = blocks
-                .iter()
-                .find(|block| block.id == target)
-                .ok_or("activation target block is absent")?;
-            let before = next.clone();
-            let mut captured = Vec::new();
-            for (argument, parameter) in arguments.iter().zip(&target_block.structural_parameters) {
-                let source = Place::argument(argument);
-                let destination = Place {
-                    root: parameter.place,
-                    path: Vec::new(),
-                };
-                captured.extend(
-                    before
-                        .loans
-                        .iter()
-                        .filter(|loan| loan.place.under(&source))
-                        .map(|loan| Loan {
-                            place: loan.place.relocated(&source, &destination),
-                            ..loan.clone()
-                        }),
-                );
-            }
-            for (argument, parameter) in arguments.iter().zip(&target_block.structural_parameters) {
-                if parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted {
-                    next.retire_carriers(&Place::argument(argument));
-                }
-            }
-            let actions = block
-                .terminator
-                .cleanup_rosters()
-                .find(|(candidate, _)| *candidate == edge)
-                .map_or(&[][..], |(_, actions)| actions);
-            for action in actions {
-                use terminal_psi::TerminalAffineCleanupAction as C;
-                let retired = match action {
-                    C::RetireHome(root) | C::DiscardRoot(root) => Place {
-                        root: *root,
+            let target_block = blocks_by_id
+                .binary_search_by_key(&target, |row| row.id)
+                .map(|block_index| blocks_by_id[block_index])
+                .map_err(|_| "activation target block is absent")?;
+            if !next.live.is_empty() || !next.loans.is_empty() {
+                let before = next.clone();
+                let mut captured = Vec::new();
+                for (argument, parameter) in
+                    arguments.iter().zip(&target_block.structural_parameters)
+                {
+                    let source = Place::argument(argument);
+                    let destination = Place {
+                        root: parameter.place,
                         path: Vec::new(),
-                    },
-                    C::DiscardResidual(discard) => Place {
-                        root: discard.place,
-                        path: discard.path.clone(),
-                    },
-                    C::InvokeOwned(cleanup) => {
-                        if machine_may_suspend(cleanup.cleanup_machine)
-                            && next.live.iter().any(|live| live.pending.is_some())
-                        {
-                            return Err(
-                                "activation claim cannot remain live across a possible suspension in nominal cleanup",
-                            );
-                        }
-                        let root = Place::argument(&cleanup.subject);
-                        if !next.sites(&root).is_empty() {
-                            return Err(
-                                "activation-bearing nominal cleanup needs explicit claim and loan disposition",
-                            );
-                        }
-                        root
-                    }
-                };
-                next.retire_carriers(&retired);
-            }
-            for (argument, parameter) in arguments.iter().zip(&target_block.structural_parameters) {
-                let source = Place::argument(argument);
-                let destination = Place {
-                    root: parameter.place,
-                    path: Vec::new(),
-                };
-                for (index, live) in before.live.iter().enumerate() {
-                    if live.place.under(&source) {
-                        next.live[index].place = live.place.relocated(&source, &destination);
-                    }
-                    if let Some((subject, case)) = &live.pending
-                        && subject.under(&source)
+                    };
+                    captured.extend(
+                        before
+                            .loans
+                            .iter()
+                            .filter(|loan| loan.place.under(&source))
+                            .map(|loan| Loan {
+                                place: loan.place.relocated(&source, &destination),
+                                ..loan.clone()
+                            }),
+                    );
+                }
+                for (argument, parameter) in
+                    arguments.iter().zip(&target_block.structural_parameters)
+                {
+                    if parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
                     {
-                        next.live[index].pending =
-                            Some((subject.relocated(&source, &destination), *case));
+                        next.retire_carriers(&Place::argument(argument));
                     }
                 }
-            }
-            next.loans.extend(captured);
-            for live in &mut next.live {
-                if let Some(binding) = block_entry_claims.iter().find(|binding| {
-                    binding.input == live.place.root && binding.path == live.place.path
-                }) {
-                    live.claim = binding.claim;
+                let actions = block
+                    .terminator
+                    .cleanup_rosters()
+                    .find(|(candidate, _)| *candidate == edge)
+                    .map_or(&[][..], |(_, actions)| actions);
+                for action in actions {
+                    use terminal_psi::TerminalAffineCleanupAction as C;
+                    let retired = match action {
+                        C::RetireHome(root) | C::DiscardRoot(root) => Place {
+                            root: *root,
+                            path: Vec::new(),
+                        },
+                        C::DiscardResidual(discard) => Place {
+                            root: discard.place,
+                            path: discard.path.clone(),
+                        },
+                        C::InvokeOwned(cleanup) => {
+                            if machine_may_suspend(cleanup.cleanup_machine)
+                                && next.live.iter().any(|live| live.pending.is_some())
+                            {
+                                return Err(
+                                    "activation claim cannot remain live across a possible suspension in nominal cleanup",
+                                );
+                            }
+                            let root = Place::argument(&cleanup.subject);
+                            if next.has_site(&root) {
+                                return Err(
+                                    "activation-bearing nominal cleanup needs explicit claim and loan disposition",
+                                );
+                            }
+                            root
+                        }
+                    };
+                    next.retire_carriers(&retired);
                 }
+                for (argument, parameter) in
+                    arguments.iter().zip(&target_block.structural_parameters)
+                {
+                    let source = Place::argument(argument);
+                    let destination = Place {
+                        root: parameter.place,
+                        path: Vec::new(),
+                    };
+                    for (live_index, live) in before.live.iter().enumerate() {
+                        if live.place.under(&source) {
+                            next.live[live_index].place =
+                                live.place.relocated(&source, &destination);
+                        }
+                        if let Some((subject, case)) = &live.pending
+                            && subject.under(&source)
+                        {
+                            next.live[live_index].pending =
+                                Some((subject.relocated(&source, &destination), *case));
+                        }
+                    }
+                }
+                next.loans.extend(captured);
+                for live in &mut next.live {
+                    if let Some(binding) = block_entry_claims.iter().find(|binding| {
+                        binding.input == live.place.root && binding.path == live.place.path
+                    }) {
+                        live.claim = binding.claim;
+                    }
+                }
+                sort_dedup_if_needed(&mut next.loans);
+                next.validate_paths(types, &roots, claim_types)?;
             }
-            next.loans.sort();
-            next.loans.dedup();
-            next.validate_paths(types, &roots, claim_types)?;
             work.push((target, next));
         }
     }

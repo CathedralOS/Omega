@@ -225,3 +225,69 @@ machine activation_flow_loan_closure_test()
     let close_parent: |fl|::StateOpResult = |fl|::state_close_loans(@mutable loans[..], close_child.count, parent_place);
     assert_true(close_parent.error == |fl|::FLOW_OK && close_parent.count == 0u64);
 }
+
+machine activation_flow_suspension_bfs_and_reference_lookup_test()
+    satisfies PsiSemanticsActivationStorageTests::run
+    crashes? Trap
+{
+    // Reverse-caller graph over 5 machines (slots 0..4):
+    //   slot 0 -> calls slot 1
+    //   slot 1 -> calls slot 2
+    //   slot 2 -> directly suspending (and also called by slot 1; slot 0 <-> slot 1 cycle)
+    //   slot 3 <-> slot 4 (non-suspending isolated cycle)
+    // Reverse caller adjacency:
+    //   callers[0] = [1]
+    //   callers[1] = [0]
+    //   callers[2] = [1]
+    //   callers[3] = [4]
+    //   callers[4] = [3]
+    mutable is_suspending: [bool; 5] = [false, false, true, false, false];
+    let caller_offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
+    let caller_slots: [u64; 5] = [1u64, 0u64, 1u64, 4u64, 3u64];
+    mutable worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let total_suspending: u64 = |fl|::propagate_suspending_machines(
+        @mutable is_suspending[..],
+        5u64,
+        @caller_offsets[..],
+        @caller_slots[..],
+        @mutable worklist[..]
+    );
+    assert_true(total_suspending == 3u64);
+    assert_true(is_suspending[0u64] && is_suspending[1u64] && is_suspending[2u64]);
+    assert_true(!is_suspending[3u64] && !is_suspending[4u64]);
+
+    // Sorted EstablishReference table:
+    //   root 10 -> root 1.seg0(7)
+    //   root 20 -> root 10.Referent
+    let references: [|fl|::EstablishReferenceRow; 2] = [
+        |fl|::EstablishReferenceRow {
+            result_root: 10u64,
+            source_place: |fl|::ActivationPlace { root: 1u64, depth: 1u8, seg0: 7u64, seg1: 0u64 }
+        },
+        |fl|::EstablishReferenceRow {
+            result_root: 20u64,
+            source_place: |fl|::ActivationPlace {
+                root: 10u64,
+                depth: 1u8,
+                seg0: |fl|::SEGMENT_REFERENT,
+                seg1: 0u64
+            }
+        }
+    ];
+
+    // Two-hop resolution: (root 20, [Referent, field 9]) -> (root 10, [Referent, field 9]) -> (root 1, [7, 9])
+    let start_place: |fl|::ActivationPlace = |fl|::ActivationPlace {
+        root: 20u64,
+        depth: 2u8,
+        seg0: |fl|::SEGMENT_REFERENT,
+        seg1: 9u64
+    };
+    let resolved_place: |fl|::ActivationPlace = |fl|::resolve_referenced_subject(@references[..], 2u64, start_place, 4u64);
+    assert_true(resolved_place.root == 1u64 && resolved_place.depth == 2u8 && resolved_place.seg0 == 7u64 && resolved_place.seg1 == 9u64);
+
+    // Non-referent place returns unchanged.
+    let plain_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 20u64, depth: 1u8, seg0: 5u64, seg1: 0u64 };
+    let unchanged_place: |fl|::ActivationPlace = |fl|::resolve_referenced_subject(@references[..], 2u64, plain_place, 4u64);
+    assert_true(|fl|::places_equal(unchanged_place, plain_place));
+}
