@@ -39,9 +39,13 @@ pub(crate) fn validate(
     reader.exact(0xa900_792a)?;
     reader.address(10, stack_top)?;
     reader.exact(0x9100_015f)?;
+    if recipes.len() > 8 {
+        return Err(fail());
+    }
     let mut next = allocation;
-    let mut residences = Vec::with_capacity(recipes.len());
-    for recipe in recipes {
+    let mut residences = [(0u64, 0u64); 8];
+    let mut observation_headers: [Vec<u8>; 8] = std::array::from_fn(|_| Vec::new());
+    for (index, recipe) in recipes.iter().enumerate() {
         let alignment = recipe.alignment();
         if !alignment.is_power_of_two() {
             return Err(fail());
@@ -53,23 +57,21 @@ pub(crate) fn validate(
         let header = original
             .checked_add(recipe.contents().len() as u64)
             .ok_or_else(fail)?;
-        next = header
-            .checked_add(recipe.observation_header().len() as u64)
-            .ok_or_else(fail)?;
-        residences.push((original, header));
+        let metadata = recipe.observation_header();
+        next = header.checked_add(metadata.len() as u64).ok_or_else(fail)?;
+        residences[index] = (original, header);
+        observation_headers[index] = metadata;
         reader.initialize(original, recipe.contents())?;
     }
     for ordinal in 0..recipes.len() {
-        if ordinal >= 8 {
-            return Err(fail());
-        }
         let selected = recipe_index_for_runtime_position(recipes, ordinal).ok_or_else(fail)?;
         reader.address(ordinal as u32, residences[selected].0)?;
     }
     reader.call(selected_entry)?;
-    for (recipe, &(original, header)) in recipes.iter().zip(&residences) {
-        let metadata = recipe.observation_header();
-        reader.initialize(header, &metadata)?;
+    for (index, recipe) in recipes.iter().enumerate() {
+        let (original, header) = residences[index];
+        let metadata = &observation_headers[index];
+        reader.initialize(header, metadata)?;
         for (source, count) in [
             (header, metadata.len()),
             (original, recipe.contents().len()),
@@ -159,7 +161,7 @@ fn validate_windows_arm64_rows(
     };
     let target = target::NativeTarget::windows_arm64();
     let fail = || invalid(target);
-    if recipes.is_empty() {
+    if recipes.is_empty() || recipes.len() > 8 {
         return Err(fail());
     }
     let (chunks, remainder) = bytes.as_chunks::<4>();
@@ -224,8 +226,8 @@ fn validate_windows_arm64_rows(
     reader.address(10, stack_top)?;
     reader.exact(0x9100_015f)?;
     let mut end = receiver;
-    let mut residences = Vec::with_capacity(recipes.len());
-    for recipe in recipes {
+    let mut residences = [(0u64, 0u64); 8];
+    for (index, recipe) in recipes.iter().enumerate() {
         let alignment = recipe.alignment;
         if !alignment.is_power_of_two() {
             return Err(fail());
@@ -240,7 +242,7 @@ fn validate_windows_arm64_rows(
         end = header
             .checked_add(recipe.observation_header.len() as u64)
             .ok_or_else(fail)?;
-        residences.push((original, header));
+        residences[index] = (original, header);
         reader.initialize(original, recipe.contents)?;
     }
     if end
@@ -253,9 +255,6 @@ fn validate_windows_arm64_rows(
         return Err(fail());
     }
     for ordinal in 0..recipes.len() {
-        if ordinal >= 8 {
-            return Err(fail());
-        }
         let selected = recipes
             .iter()
             .position(|recipe| recipe.runtime_position as usize == ordinal)
@@ -267,7 +266,7 @@ fn validate_windows_arm64_rows(
     reader.address(9, saved)?;
     reader.exact(0xf940_012a)?;
     reader.exact(0xd101_015f)?;
-    for (recipe, &(original, header)) in recipes.iter().zip(&residences) {
+    for (recipe, &(original, header)) in recipes.iter().zip(&residences[..recipes.len()]) {
         let metadata = &recipe.observation_header;
         reader.initialize(header, metadata)?;
         for (source, count) in [(header, metadata.len()), (original, recipe.contents.len())] {

@@ -290,15 +290,12 @@ pub(crate) fn pe_entry_points_to(
     let Some(pe) = word32(bytes, 0x3c).and_then(|pe| usize::try_from(pe).ok()) else {
         return false;
     };
-    let Some(signature_end) = pe.checked_add(4) else {
-        return false;
-    };
-    if bytes.get(pe..signature_end) != Some(b"PE\0\0") {
-        return false;
-    }
     let Some(coff) = pe.checked_add(4) else {
         return false;
     };
+    if bytes.get(pe..coff) != Some(b"PE\0\0") {
+        return false;
+    }
     if word16(bytes, coff) != Some(expected_machine) {
         return false;
     }
@@ -320,30 +317,32 @@ pub(crate) fn pe_entry_points_to(
     let Some(first_section) = optional.checked_add(usize::from(optional_size)) else {
         return false;
     };
+    let Some(sections_end) = usize::from(sections)
+        .checked_mul(40)
+        .and_then(|size| first_section.checked_add(size))
+        .filter(|end| *end <= bytes.len())
+    else {
+        return false;
+    };
     let mut text = None;
-    for index in 0..usize::from(sections) {
-        let Some(header) = first_section
-            .checked_add(index.saturating_mul(40))
-            .filter(|header| header.checked_add(40).is_some_and(|end| end <= bytes.len()))
-        else {
-            return false;
-        };
-        if bytes.get(header..header + 8) != Some(b".text\0\0\0") {
-            continue;
+    let mut header = first_section;
+    while header < sections_end {
+        if &bytes[header..header + 8] == b".text\0\0\0" {
+            if text.is_some() {
+                return false;
+            }
+            let Some(virtual_address) = word32(bytes, header + 12) else {
+                return false;
+            };
+            let Some(raw_size) = word32(bytes, header + 16) else {
+                return false;
+            };
+            let Some(raw_pointer) = word32(bytes, header + 20) else {
+                return false;
+            };
+            text = Some((virtual_address, raw_size, raw_pointer));
         }
-        if text.is_some() {
-            return false;
-        }
-        let Some(virtual_address) = word32(bytes, header + 12) else {
-            return false;
-        };
-        let Some(raw_size) = word32(bytes, header + 16) else {
-            return false;
-        };
-        let Some(raw_pointer) = word32(bytes, header + 20) else {
-            return false;
-        };
-        text = Some((virtual_address, raw_size, raw_pointer));
+        header += 40;
     }
     let Some((virtual_address, raw_size, raw_pointer)) = text else {
         return false;
@@ -373,12 +372,13 @@ pub(crate) fn elf_entry_points_to(
     fn word16(bytes: &[u8], offset: usize) -> Option<u16> {
         crate::codec_bytes::u16_at(bytes, offset)
     }
+    fn word32(bytes: &[u8], offset: usize) -> Option<u32> {
+        crate::codec_bytes::u32_at(bytes, offset)
+    }
     fn word64(bytes: &[u8], offset: usize) -> Option<u64> {
         crate::codec_bytes::u64_at(bytes, offset)
     }
-    if bytes.get(0..4) != Some(&[0x7f, b'E', b'L', b'F'])
-        || bytes.get(4) != Some(&2)
-        || bytes.get(5) != Some(&1)
+    if bytes.get(0..6) != Some(&[0x7f, b'E', b'L', b'F', 2, 1])
         || word16(bytes, 16) != Some(2)
         || word16(bytes, 18) != Some(machine)
     {
@@ -401,24 +401,21 @@ pub(crate) fn elf_entry_points_to(
     };
     let shim_file_offset = (0..header_count).find_map(|index| {
         let header = program_headers.checked_add(index.checked_mul(header_size)?)?;
-        let kind = bytes
-            .get(header..header.checked_add(4)?)
-            .and_then(|v| TryInto::<[u8; 4]>::try_into(v).ok())
-            .map(u32::from_le_bytes)?;
-        let flags = bytes
-            .get(header + 4..header.checked_add(8)?)
-            .and_then(|v| TryInto::<[u8; 4]>::try_into(v).ok())
-            .map(u32::from_le_bytes)?;
-        let segment_offset = word64(bytes, header + 8)?;
-        let segment_address = word64(bytes, header + 16)?;
-        let segment_file_size = word64(bytes, header + 32)?;
-        if kind != 1 || flags & 1 == 0 {
+        let kind = word32(bytes, header)?;
+        if kind != 1 {
             return None;
         }
+        let flags = word32(bytes, header.checked_add(4)?)?;
+        if flags & 1 == 0 {
+            return None;
+        }
+        let segment_address = word64(bytes, header.checked_add(16)?)?;
+        let segment_file_size = word64(bytes, header.checked_add(32)?)?;
         if entry < segment_address || entry >= segment_address.checked_add(segment_file_size)? {
             return None;
         }
-        let file_offset = segment_offset.checked_add(entry.checked_sub(segment_address)?)?;
+        let segment_offset = word64(bytes, header.checked_add(8)?)?;
+        let file_offset = segment_offset.checked_add(entry - segment_address)?;
         usize::try_from(file_offset).ok()
     });
     let Some(shim_file_offset) = shim_file_offset else {
@@ -478,8 +475,7 @@ pub(crate) fn main_points_to(
                 return false;
             }
             entry = crate::codec_bytes::u64_at(bytes, cursor + 8);
-        }
-        if command == 0x19 {
+        } else if command == 0x19 {
             if size < 72 {
                 return false;
             }
@@ -488,29 +484,20 @@ pub(crate) fn main_points_to(
             };
             if (sections as usize)
                 .checked_mul(80)
-                .and_then(|size| size.checked_add(72))
+                .and_then(|total| total.checked_add(72))
                 != Some(size)
             {
                 return false;
             }
-            for section in 0..sections as usize {
-                let Some(section) = section
-                    .checked_mul(80)
-                    .and_then(|delta| cursor.checked_add(72)?.checked_add(delta))
-                    .filter(|section| {
-                        section
-                            .checked_add(80)
-                            .is_some_and(|end_section| end_section <= end)
-                    })
-                else {
-                    return false;
-                };
-                if bytes.get(section..section + 16) == Some(b"__text\0\0\0\0\0\0\0\0\0\0") {
+            let mut section = cursor + 72;
+            while section < end {
+                if &bytes[section..section + 16] == b"__text\0\0\0\0\0\0\0\0\0\0" {
                     if text.is_some() {
                         return false;
                     }
                     text = word(bytes, section + 48).map(u64::from);
                 }
+                section += 80;
             }
         }
         cursor = end;

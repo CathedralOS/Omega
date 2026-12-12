@@ -153,12 +153,12 @@ public machine verify_aarch64_adrp_add(
                     let add_off: u64 = ((add_word >> 10u32) & 0xfffu32) as u64;
                     let page_target: U64Result = match (imm21 & 0x100000u32) == 0u32 {
                         true -> {
-                            let delta: u64 = (imm21 as u64) * 4096u64;
+                            let delta: u64 = (imm21 as u64) << 12u64;
                             checked_add_u64(page_base, delta)
                         },
                         false -> {
                             let mag_pages: u64 = 0x200000u64 - (imm21 as u64);
-                            let mag_bytes: u64 = mag_pages * 4096u64;
+                            let mag_bytes: u64 = mag_pages << 12u64;
                             match page_base >= mag_bytes {
                                 false -> U64Result { ok: false, value: 0u64 },
                                 true -> U64Result { ok: true, value: page_base - mag_bytes }
@@ -235,13 +235,13 @@ public machine verify_aarch64_branch26(
             let imm26: u32 = word & 0x03ffffffu32;
             match (imm26 & 0x02000000u32) == 0u32 {
                 true -> {
-                    let disp: u64 = (imm26 as u64) * 4u64;
+                    let disp: u64 = (imm26 as u64) << 2u64;
                     let target: U64Result = checked_add_u64(pc, disp);
                     target.ok && target.value == expected
                 },
                 false -> {
                     let mag_words: u64 = 0x04000000u64 - (imm26 as u64);
-                    let mag_bytes: u64 = mag_words * 4u64;
+                    let mag_bytes: u64 = mag_words << 2u64;
                     match pc >= mag_bytes {
                         false -> false,
                         true -> (pc - mag_bytes) == expected
