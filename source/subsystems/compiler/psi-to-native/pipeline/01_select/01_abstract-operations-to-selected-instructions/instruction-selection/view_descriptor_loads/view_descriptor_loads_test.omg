@@ -567,6 +567,40 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
     // Across the call in B1, reg 1 (live into B2) is live (and reg 0 is also live back around the loop!) -> 2 live across call, 2 peak live!
     require_true(peaks.peak_live_across_call == 2u64 && peaks.peak_live_fp == 2u64);
 
+    // Block-parameter masking: if reg 1 (bit 1) is a block parameter of B2, it does NOT propagate back across the call in B1.
+    let masked_loop_blocks: [|fch|::LoopBlockLivenessInfo; 2] = [
+        |fch|::LoopBlockLivenessInfo {
+            block_index: 1u64,
+            block_param_mask: 0u64,
+            block_use_mask: 1u64,
+            block_def_mask: 0u64,
+            edge_arg_mask: 0u64,
+            term_use_mask: 0u64,
+            inst_start: 0u32,
+            inst_count: 2u32
+        },
+        |fch|::LoopBlockLivenessInfo {
+            block_index: 2u64,
+            block_param_mask: 2u64,
+            block_use_mask: 2u64,
+            block_def_mask: 6u64,
+            edge_arg_mask: 0u64,
+            term_use_mask: 0u64,
+            inst_start: 2u32,
+            inst_count: 1u32
+        }
+    ];
+    let masked_peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks(
+        @blocks[..],
+        @succ_pool[..],
+        @in_loop[..],
+        @masked_loop_blocks[..],
+        @fp_insts[..],
+        @mutable live_in[..],
+        @mutable live_out[..]
+    );
+    require_true(masked_peaks.peak_live_across_call == 1u64 && masked_peaks.peak_live_fp == 2u64);
+
     // 3. Candidate prioritization & budget=1 deduplication:
     // cand 0: single-inst immediate (bits=0x3ff0...), uses=5
     // cand 1: MaterializeI64+BitsToFloat64 pair (bits=0x4000...), uses=1 -> prioritized FIRST!

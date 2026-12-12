@@ -116,25 +116,25 @@ pub(super) fn hoist_loop_float_constants(
         return false;
     };
 
-    // Collect natural loops ordered innermost-first.
+    // Collect natural loops ordered innermost-first using one reused worklist.
     let mut loops: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut in_body = vec![false; block_count];
+    let mut worklist: Vec<usize> = Vec::new();
     for h in 0..block_count {
         if !cfg.in_loop[h] || cfg.idom[h] == usize::MAX {
             continue;
         }
-        let back_sources: Vec<usize> = cfg
-            .preds(h)
-            .iter()
-            .copied()
-            .filter(|&p| cfg.dominates(h, p))
-            .collect();
-        if back_sources.is_empty() {
+        worklist.clear();
+        for &p in cfg.preds(h) {
+            if cfg.dominates(h, p) {
+                worklist.push(p);
+            }
+        }
+        if worklist.is_empty() {
             continue;
         }
         in_body[h] = true;
         let mut body = vec![h];
-        let mut worklist = back_sources;
         while let Some(u) = worklist.pop() {
             if !in_body[u] {
                 in_body[u] = true;
@@ -168,8 +168,9 @@ pub(super) fn hoist_loop_float_constants(
     let mut usage = RegisterUsage::new(function);
     let mut edge_transported = collect_edge_transported_registers(function);
 
-    // Build block-parameter membership per block for liveness analysis.
-    let mut block_param_vregs: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
+    // Build flat CSR block-parameter membership per block for liveness analysis.
+    let mut block_param_offsets: Vec<usize> = Vec::new();
+    let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
     let has_block_params = function
         .virtual_registers
         .iter()
@@ -187,24 +188,43 @@ pub(super) fn hoist_loop_float_constants(
         for (idx, b) in function.blocks.iter().enumerate() {
             id_to_idx[b.id.0 as usize] = idx;
         }
+        let mut param_counts = vec![0usize; block_count];
+        let mut total_params = 0usize;
         for vr in &function.virtual_registers {
             if let VirtualRegisterOrigin::BlockParameter { block, .. } = vr.origin
                 && let Some(&b_idx) = id_to_idx.get(block.0 as usize)
                 && b_idx < block_count
             {
-                block_param_vregs[b_idx].push(vr.id);
+                param_counts[b_idx] += 1;
+                total_params += 1;
             }
         }
-        for params in &mut block_param_vregs {
-            if !params.is_sorted() {
-                params.sort_unstable();
+        block_param_offsets.reserve(block_count + 1);
+        let mut cursor = 0usize;
+        for &count in &param_counts {
+            block_param_offsets.push(cursor);
+            cursor += count;
+        }
+        block_param_offsets.push(cursor);
+        block_param_vregs.resize(total_params, VirtualRegisterId(0));
+        let mut write_cursors = block_param_offsets[..block_count].to_vec();
+        for vr in &function.virtual_registers {
+            if let VirtualRegisterOrigin::BlockParameter { block, .. } = vr.origin
+                && let Some(&b_idx) = id_to_idx.get(block.0 as usize)
+                && b_idx < block_count
+            {
+                let slot = write_cursors[b_idx];
+                block_param_vregs[slot] = vr.id;
+                write_cursors[b_idx] = slot + 1;
             }
         }
     }
 
     let mut total_changed = false;
     let mut dirty = false;
-    let mut in_loop = vec![false; block_count];
+    let mut block_to_loop_pos = vec![u32::MAX; block_count];
+    let mut fp_reg_slot: Vec<u32> = Vec::new();
+    let mut touched_fp_regs: Vec<usize> = Vec::new();
 
     for (header, loop_blocks) in loops {
         if dirty {
@@ -216,13 +236,13 @@ pub(super) fn hoist_loop_float_constants(
         if header == entry_idx {
             continue;
         }
-        for &b in &loop_blocks {
-            in_loop[b] = true;
+        for (loop_pos, &b) in loop_blocks.iter().enumerate() {
+            block_to_loop_pos[b] = loop_pos as u32;
         }
         let mut unique_preheader: Option<usize> = None;
         let mut multiple_outside_preds = false;
         for &p in cfg.preds(header) {
-            if !in_loop[p] && cfg.idom[p] != usize::MAX {
+            if block_to_loop_pos[p] == u32::MAX && cfg.idom[p] != usize::MAX {
                 if unique_preheader.is_some() {
                     multiple_outside_preds = true;
                     break;
@@ -232,7 +252,7 @@ pub(super) fn hoist_loop_float_constants(
         }
         let Some(preheader) = unique_preheader.filter(|_| !multiple_outside_preds) else {
             for &b in &loop_blocks {
-                in_loop[b] = false;
+                block_to_loop_pos[b] = u32::MAX;
             }
             continue;
         };
@@ -243,7 +263,7 @@ pub(super) fn hoist_loop_float_constants(
             )
         {
             for &b in &loop_blocks {
-                in_loop[b] = false;
+                block_to_loop_pos[b] = u32::MAX;
             }
             continue;
         }
@@ -270,7 +290,7 @@ pub(super) fn hoist_loop_float_constants(
         }
         if loop_has_unsafe_barrier || (loop_has_machine_call && callee_saved_fp_regs == 0) {
             for &b in &loop_blocks {
-                in_loop[b] = false;
+                block_to_loop_pos[b] = u32::MAX;
             }
             continue;
         }
@@ -404,13 +424,15 @@ pub(super) fn hoist_loop_float_constants(
         }
         if candidates.is_empty() {
             for &b in &loop_blocks {
-                in_loop[b] = false;
+                block_to_loop_pos[b] = u32::MAX;
             }
             continue;
         }
 
         // Compute exact peak live FP/vector registers across `loop_blocks`
-        // (and peak live across any call in `loop_blocks`).
+        // (and peak live across any call in `loop_blocks`) using dense
+        // loop-local multi-word bitsets (1:1 generalization of
+        // `float_constant_hoist.omg::compute_loop_fp_liveness_and_peaks`).
         let fp_class = candidates[0].fp_class;
         let is_fp_or_vec = |reg: VirtualRegisterId| -> bool {
             function
@@ -429,143 +451,242 @@ pub(super) fn hoist_loop_float_constants(
                 })
         };
 
-        let mut live_in: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
-        let mut live_out: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
-        let mut block_use: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
-        let mut block_def: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
-        let mut edge_args_by_block: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
-
-        let insert_sorted = |vec: &mut Vec<VirtualRegisterId>, reg: VirtualRegisterId| {
-            if let Some(&last) = vec.last() {
-                match last.cmp(&reg) {
-                    std::cmp::Ordering::Less => {
-                        vec.push(reg);
-                        return;
-                    }
-                    std::cmp::Ordering::Equal => return,
-                    std::cmp::Ordering::Greater => {}
-                }
-            } else {
-                vec.push(reg);
-                return;
-            }
-            if let Err(insert_index) = vec.binary_search(&reg) {
-                vec.insert(insert_index, reg);
+        if fp_reg_slot.is_empty() {
+            fp_reg_slot.resize(vreg_count, u32::MAX);
+        }
+        touched_fp_regs.clear();
+        let assign_fp_slot = |reg: VirtualRegisterId,
+                              fp_reg_slot: &mut [u32],
+                              touched_fp_regs: &mut Vec<usize>| {
+            let reg_idx = reg.0 as usize;
+            if reg_idx < fp_reg_slot.len() && fp_reg_slot[reg_idx] == u32::MAX && is_fp_or_vec(reg)
+            {
+                fp_reg_slot[reg_idx] = touched_fp_regs.len() as u32;
+                touched_fp_regs.push(reg_idx);
             }
         };
 
         for &b in &loop_blocks {
-            let block = &function.blocks[b];
-            for &p in &block_param_vregs[b] {
-                if is_fp_or_vec(p) {
-                    insert_sorted(&mut block_def[b], p);
+            if has_block_params {
+                let param_start = block_param_offsets[b];
+                let param_end = block_param_offsets[b + 1];
+                for &p in &block_param_vregs[param_start..param_end] {
+                    assign_fp_slot(p, &mut fp_reg_slot, &mut touched_fp_regs);
                 }
             }
+            let block = &function.blocks[b];
             for inst in &block.instructions {
                 for op in &inst.operands {
-                    if !matches!(op.access, RegisterOperandAccess::Def)
-                        && is_fp_or_vec(op.virtual_register)
-                        && block_def[b].binary_search(&op.virtual_register).is_err()
-                    {
-                        insert_sorted(&mut block_use[b], op.virtual_register);
-                    }
-                }
-                for op in &inst.operands {
-                    if !matches!(op.access, RegisterOperandAccess::Use)
-                        && is_fp_or_vec(op.virtual_register)
-                    {
-                        insert_sorted(&mut block_def[b], op.virtual_register);
-                    }
+                    assign_fp_slot(op.virtual_register, &mut fp_reg_slot, &mut touched_fp_regs);
                 }
             }
             for op in &terminator_instruction(&block.terminator).operands {
-                if !matches!(op.access, RegisterOperandAccess::Def)
-                    && is_fp_or_vec(op.virtual_register)
-                    && block_def[b].binary_search(&op.virtual_register).is_err()
-                {
-                    insert_sorted(&mut block_use[b], op.virtual_register);
+                if !matches!(op.access, RegisterOperandAccess::Def) {
+                    assign_fp_slot(op.virtual_register, &mut fp_reg_slot, &mut touched_fp_regs);
                 }
             }
             for succ in terminator_successors(&block.terminator) {
                 for binding in &succ.bindings {
-                    if let SelectedValueTransport::Registers { argument, .. } = binding.transport
-                        && is_fp_or_vec(argument)
-                    {
-                        insert_sorted(&mut edge_args_by_block[b], argument);
-                        if block_def[b].binary_search(&argument).is_err() {
-                            insert_sorted(&mut block_use[b], argument);
-                        }
+                    if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
+                        assign_fp_slot(argument, &mut fp_reg_slot, &mut touched_fp_regs);
                     }
                 }
             }
-            live_in[b] = block_use[b].clone();
         }
 
-        let mut lv_changed = true;
-        while lv_changed {
-            lv_changed = false;
-            for &b in loop_blocks.iter().rev() {
-                let mut new_out: Vec<VirtualRegisterId> = Vec::new();
-                for &s in cfg.succs(b) {
-                    if in_loop[s] {
-                        for &r in &live_in[s] {
-                            if block_param_vregs[s].binary_search(&r).is_err() {
-                                insert_sorted(&mut new_out, r);
+        let loop_block_count = loop_blocks.len();
+        let word_count = touched_fp_regs.len().div_ceil(64);
+        let mut peak_live_fp = 0usize;
+        let mut peak_live_across_call = 0usize;
+
+        if word_count > 0 {
+            let total_words = loop_block_count * word_count;
+            let mut block_param_bits = vec![0u64; total_words];
+            let mut block_use_bits = vec![0u64; total_words];
+            let mut block_def_bits = vec![0u64; total_words];
+            let mut edge_arg_bits = vec![0u64; total_words];
+            let mut live_in_bits = vec![0u64; total_words];
+            let mut live_out_bits = vec![0u64; total_words];
+
+            for (loop_pos, &b) in loop_blocks.iter().enumerate() {
+                let row = loop_pos * word_count;
+                let block = &function.blocks[b];
+                if has_block_params {
+                    let param_start = block_param_offsets[b];
+                    let param_end = block_param_offsets[b + 1];
+                    for &p in &block_param_vregs[param_start..param_end] {
+                        let slot = fp_reg_slot[p.0 as usize];
+                        if slot != u32::MAX {
+                            let word = (slot as usize) >> 6;
+                            let mask = 1u64 << ((slot as usize) & 63);
+                            block_param_bits[row + word] |= mask;
+                            block_def_bits[row + word] |= mask;
+                        }
+                    }
+                }
+                for inst in &block.instructions {
+                    for op in &inst.operands {
+                        if !matches!(op.access, RegisterOperandAccess::Def) {
+                            let reg_idx = op.virtual_register.0 as usize;
+                            if let Some(&slot) = fp_reg_slot.get(reg_idx)
+                                && slot != u32::MAX
+                            {
+                                let word = (slot as usize) >> 6;
+                                let mask = 1u64 << ((slot as usize) & 63);
+                                if (block_def_bits[row + word] & mask) == 0 {
+                                    block_use_bits[row + word] |= mask;
+                                }
+                            }
+                        }
+                    }
+                    for op in &inst.operands {
+                        if !matches!(op.access, RegisterOperandAccess::Use) {
+                            let reg_idx = op.virtual_register.0 as usize;
+                            if let Some(&slot) = fp_reg_slot.get(reg_idx)
+                                && slot != u32::MAX
+                            {
+                                let word = (slot as usize) >> 6;
+                                let mask = 1u64 << ((slot as usize) & 63);
+                                block_def_bits[row + word] |= mask;
                             }
                         }
                     }
                 }
-                let mut new_in = block_use[b].clone();
-                for &r in &new_out {
-                    if block_def[b].binary_search(&r).is_err() {
-                        insert_sorted(&mut new_in, r);
+                for op in &terminator_instruction(&block.terminator).operands {
+                    if !matches!(op.access, RegisterOperandAccess::Def) {
+                        let reg_idx = op.virtual_register.0 as usize;
+                        if let Some(&slot) = fp_reg_slot.get(reg_idx)
+                            && slot != u32::MAX
+                        {
+                            let word = (slot as usize) >> 6;
+                            let mask = 1u64 << ((slot as usize) & 63);
+                            if (block_def_bits[row + word] & mask) == 0 {
+                                block_use_bits[row + word] |= mask;
+                            }
+                        }
                     }
                 }
-                if new_out != live_out[b] || new_in != live_in[b] {
-                    live_out[b] = new_out;
-                    live_in[b] = new_in;
-                    lv_changed = true;
+                for succ in terminator_successors(&block.terminator) {
+                    for binding in &succ.bindings {
+                        if let SelectedValueTransport::Registers { argument, .. } =
+                            binding.transport
+                        {
+                            let reg_idx = argument.0 as usize;
+                            if let Some(&slot) = fp_reg_slot.get(reg_idx)
+                                && slot != u32::MAX
+                            {
+                                let word = (slot as usize) >> 6;
+                                let mask = 1u64 << ((slot as usize) & 63);
+                                edge_arg_bits[row + word] |= mask;
+                                if (block_def_bits[row + word] & mask) == 0 {
+                                    block_use_bits[row + word] |= mask;
+                                }
+                            }
+                        }
+                    }
+                }
+                live_in_bits[row..row + word_count]
+                    .copy_from_slice(&block_use_bits[row..row + word_count]);
+            }
+
+            let mut lv_changed = true;
+            while lv_changed {
+                lv_changed = false;
+                for loop_pos in (0..loop_block_count).rev() {
+                    let b = loop_blocks[loop_pos];
+                    let row = loop_pos * word_count;
+                    for word in 0..word_count {
+                        let mut new_out_word = 0u64;
+                        for &s in cfg.succs(b) {
+                            let succ_pos = block_to_loop_pos[s];
+                            if succ_pos != u32::MAX {
+                                let succ_row = (succ_pos as usize) * word_count;
+                                new_out_word |= live_in_bits[succ_row + word]
+                                    & !block_param_bits[succ_row + word];
+                            }
+                        }
+                        let new_in_word = block_use_bits[row + word]
+                            | (new_out_word & !block_def_bits[row + word]);
+                        if new_out_word != live_out_bits[row + word]
+                            || new_in_word != live_in_bits[row + word]
+                        {
+                            live_out_bits[row + word] = new_out_word;
+                            live_in_bits[row + word] = new_in_word;
+                            lv_changed = true;
+                        }
+                    }
+                }
+            }
+
+            let mut live_words = vec![0u64; word_count];
+            for (loop_pos, &b) in loop_blocks.iter().enumerate() {
+                let row = loop_pos * word_count;
+                let block = &function.blocks[b];
+                let mut live_count = 0usize;
+                for word in 0..word_count {
+                    let bits = live_out_bits[row + word] | edge_arg_bits[row + word];
+                    live_words[word] = bits;
+                    live_count += bits.count_ones() as usize;
+                }
+                for op in &terminator_instruction(&block.terminator).operands {
+                    if !matches!(op.access, RegisterOperandAccess::Def) {
+                        let reg_idx = op.virtual_register.0 as usize;
+                        if let Some(&slot) = fp_reg_slot.get(reg_idx)
+                            && slot != u32::MAX
+                        {
+                            let word = (slot as usize) >> 6;
+                            let mask = 1u64 << ((slot as usize) & 63);
+                            if (live_words[word] & mask) == 0 {
+                                live_words[word] |= mask;
+                                live_count += 1;
+                            }
+                        }
+                    }
+                }
+                peak_live_fp = peak_live_fp.max(live_count);
+                for inst in block.instructions.iter().rev() {
+                    for op in &inst.operands {
+                        if matches!(op.access, RegisterOperandAccess::Def) {
+                            let reg_idx = op.virtual_register.0 as usize;
+                            if let Some(&slot) = fp_reg_slot.get(reg_idx)
+                                && slot != u32::MAX
+                            {
+                                let word = (slot as usize) >> 6;
+                                let mask = 1u64 << ((slot as usize) & 63);
+                                if (live_words[word] & mask) != 0 {
+                                    live_words[word] &= !mask;
+                                    live_count -= 1;
+                                }
+                            }
+                        }
+                    }
+                    if inst.kind.call_target().is_some() {
+                        peak_live_across_call = peak_live_across_call.max(live_count);
+                    }
+                    for op in &inst.operands {
+                        if !matches!(op.access, RegisterOperandAccess::Def) {
+                            let reg_idx = op.virtual_register.0 as usize;
+                            if let Some(&slot) = fp_reg_slot.get(reg_idx)
+                                && slot != u32::MAX
+                            {
+                                let word = (slot as usize) >> 6;
+                                let mask = 1u64 << ((slot as usize) & 63);
+                                if (live_words[word] & mask) == 0 {
+                                    live_words[word] |= mask;
+                                    live_count += 1;
+                                }
+                            }
+                        }
+                    }
+                    peak_live_fp = peak_live_fp.max(live_count);
                 }
             }
         }
 
-        let mut peak_live_fp = 0usize;
-        let mut peak_live_across_call = 0usize;
-        for &b in &loop_blocks {
-            let block = &function.blocks[b];
-            let mut live = live_out[b].clone();
-            for &arg in &edge_args_by_block[b] {
-                insert_sorted(&mut live, arg);
-            }
-            for op in &terminator_instruction(&block.terminator).operands {
-                if !matches!(op.access, RegisterOperandAccess::Def)
-                    && is_fp_or_vec(op.virtual_register)
-                {
-                    insert_sorted(&mut live, op.virtual_register);
-                }
-            }
-            peak_live_fp = peak_live_fp.max(live.len());
-            for inst in block.instructions.iter().rev() {
-                for op in &inst.operands {
-                    if matches!(op.access, RegisterOperandAccess::Def)
-                        && let Ok(pos) = live.binary_search(&op.virtual_register)
-                    {
-                        live.remove(pos);
-                    }
-                }
-                if inst.kind.call_target().is_some() {
-                    peak_live_across_call = peak_live_across_call.max(live.len());
-                }
-                for op in &inst.operands {
-                    if !matches!(op.access, RegisterOperandAccess::Def)
-                        && is_fp_or_vec(op.virtual_register)
-                    {
-                        insert_sorted(&mut live, op.virtual_register);
-                    }
-                }
-                peak_live_fp = peak_live_fp.max(live.len());
-            }
+        for &reg_idx in &touched_fp_regs {
+            fp_reg_slot[reg_idx] = u32::MAX;
         }
+        touched_fp_regs.clear();
 
         let budget = if loop_has_machine_call {
             callee_saved_fp_regs
@@ -581,7 +702,7 @@ pub(super) fn hoist_loop_float_constants(
         };
         if budget == 0 {
             for &b in &loop_blocks {
-                in_loop[b] = false;
+                block_to_loop_pos[b] = u32::MAX;
             }
             continue;
         }
@@ -638,7 +759,7 @@ pub(super) fn hoist_loop_float_constants(
         }
 
         for &b in &loop_blocks {
-            in_loop[b] = false;
+            block_to_loop_pos[b] = u32::MAX;
         }
         if hoist_actions.is_empty() {
             continue;
@@ -687,13 +808,30 @@ pub(super) fn hoist_loop_float_constants(
             }
         }
 
-        // Remove hoisted/deduplicated instructions from loop blocks in reverse index order.
+        // Remove hoisted/deduplicated instructions from each touched loop block in a single linear pass.
         if remove_positions.len() > 1 {
             remove_positions.sort_unstable();
             remove_positions.dedup();
         }
-        for &(b_idx, pos) in remove_positions.iter().rev() {
-            function.blocks[b_idx].instructions.remove(pos);
+        let mut rem_idx = 0usize;
+        while rem_idx < remove_positions.len() {
+            let b_idx = remove_positions[rem_idx].0;
+            let mut group_end = rem_idx + 1;
+            while group_end < remove_positions.len() && remove_positions[group_end].0 == b_idx {
+                group_end += 1;
+            }
+            let block_insts = &mut function.blocks[b_idx].instructions;
+            let mut drop_cursor = rem_idx;
+            let mut inst_pos = 0usize;
+            block_insts.retain(|_| {
+                let drop = drop_cursor < group_end && remove_positions[drop_cursor].1 == inst_pos;
+                if drop {
+                    drop_cursor += 1;
+                }
+                inst_pos += 1;
+                !drop
+            });
+            rem_idx = group_end;
         }
 
         // Append hoisted instructions to the end of `preheader`.
