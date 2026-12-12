@@ -85,10 +85,14 @@ pub(crate) fn declare(
     selected_calls: &[crate::compilation::SelectedSourceCall<'_>],
 ) -> Checked<()> {
     let selection_requests = selection_requests(typed, elaboration, selected_calls)?;
-    let mut logical_requirements = elaboration.requirements.clone();
-    if logical_requirements.len() > 1 && !logical_requirements.is_sorted() {
-        logical_requirements.sort_unstable();
-    }
+    let logical_requirements: std::borrow::Cow<'_, [MachineId]> =
+        if elaboration.requirements.len() <= 1 || elaboration.requirements.is_sorted() {
+            std::borrow::Cow::Borrowed(&elaboration.requirements)
+        } else {
+            let mut sorted = elaboration.requirements.clone();
+            sorted.sort_unstable();
+            std::borrow::Cow::Owned(sorted)
+        };
     let mut scope = ProofApplicationScope::default();
     let mut declarations = Vec::with_capacity(elaboration.module.machines.len());
     for machine in &elaboration.module.machines {
@@ -176,6 +180,39 @@ pub(crate) fn declare(
         candidate_boundaries.sort_unstable();
         candidate_boundaries.dedup();
     }
+    let access_view_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> =
+        if elaboration.module.access.access_view_plans.is_empty()
+            || !elaboration
+                .module
+                .interfaces
+                .boundary_machines
+                .iter()
+                .any(|boundary| {
+                    boundary.declaration.is_none()
+                        && boundary.kind != semantic_vocabulary::BoundaryRequirementKind::Operator
+                })
+        {
+            Vec::new()
+        } else {
+            let mut boundaries: Vec<_> = elaboration
+                .module
+                .access
+                .access_view_plans
+                .iter()
+                .flat_map(|plan| {
+                    plan.fields.iter().flat_map(|field| {
+                        field.operations.iter().map(|operation| operation.boundary)
+                    })
+                })
+                .collect();
+            if boundaries.len() > 1 {
+                if !boundaries.is_sorted() {
+                    boundaries.sort_unstable();
+                }
+                boundaries.dedup();
+            }
+            boundaries
+        };
     let mut boundary_declarations =
         Vec::with_capacity(elaboration.module.interfaces.boundary_machines.len());
     let mut boundary_headers =
@@ -203,20 +240,7 @@ pub(crate) fn declare(
                     .map_err(foreign)?,
                 )
             }
-            None if elaboration
-                .module
-                .access
-                .access_view_plans
-                .iter()
-                .any(|plan| {
-                    plan.fields.iter().any(|field| {
-                        field
-                            .operations
-                            .iter()
-                            .any(|operation| operation.boundary == boundary.id)
-                    })
-                }) =>
-            {
+            None if access_view_boundaries.binary_search(&boundary.id).is_ok() => {
                 ProofScopeDeclaration::Nominal(boundary.identity)
             }
             None => {
@@ -509,9 +533,9 @@ pub(crate) fn declare(
                     .filter(|row| row.id == identity)
                     .ok_or("proof storage has no exact structural type declaration")?;
                 if !row.no_code_affine_cleanup || !row.descriptor_cleanup || row.owns_linear_claim {
-                    linear_carrier = Some(
-                        "compiler evaluation retains a runtime carrier or cleanup duty".to_owned(),
-                    );
+                    linear_carrier.get_or_insert_with(|| {
+                        "compiler evaluation retains a runtime carrier or cleanup duty".to_owned()
+                    });
                 }
             }
             let name = elaboration
@@ -832,7 +856,7 @@ fn selection_requests(
 /// is a semantic dependency, not a new caller choice.
 struct SelectionReferences<'source> {
     typed: &'source TypedTrees,
-    supplier: symbols::SymbolHandle,
+    supplier_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
     requests: Vec<semantic_vocabulary::compiler_evaluation::DeclarationAuthorityRequest>,
     visited: Vec<(u32, u32)>,
     failed: Option<String>,
@@ -840,9 +864,10 @@ struct SelectionReferences<'source> {
 
 impl<'source> SelectionReferences<'source> {
     fn new(typed: &'source TypedTrees, supplier: symbols::SymbolHandle) -> Self {
+        let supplier_custody = typed.symbols.declaration_custody(supplier);
         Self {
             typed,
-            supplier,
+            supplier_custody,
             requests: Vec::new(),
             visited: Vec::new(),
             failed: None,
@@ -863,7 +888,7 @@ impl Extend<symbols::SymbolHandle> for SelectionReferences<'_> {
                 return;
             }
             match declaration_authority_request(
-                self.typed.symbols.declaration_custody(self.supplier),
+                self.supplier_custody,
                 self.typed.symbols.declaration_custody(symbol),
             ) {
                 Ok(Some(request)) => self.requests.push(request),
@@ -891,9 +916,14 @@ impl crate::source_state::references::TypedReferences for SelectionReferences<'_
             return false;
         }
         let key = (reference.arena_index(), reference.generation());
-        match self.visited.binary_search(&key) {
-            Ok(_) => return false,
-            Err(position) => self.visited.insert(position, key),
+        match self.visited.last() {
+            None => self.visited.push(key),
+            Some(&last) if key > last => self.visited.push(key),
+            Some(&last) if key == last => return false,
+            Some(_) => match self.visited.binary_search(&key) {
+                Ok(_) => return false,
+                Err(position) => self.visited.insert(position, key),
+            },
         }
         if self
             .typed
@@ -902,13 +932,13 @@ impl crate::source_state::references::TypedReferences for SelectionReferences<'_
         {
             return false;
         }
-        let aliases = self
+        let mut aliases = self
             .typed
             .type_reference_table
             .type_alias_applications(reference)
-            .cloned()
-            .collect::<Vec<_>>();
-        if !aliases.is_empty() {
+            .peekable();
+        if aliases.peek().is_some() {
+            let aliases = aliases.cloned().collect::<Vec<_>>();
             for alias in aliases {
                 self.extend([alias.declaration]);
                 for argument in self

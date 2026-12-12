@@ -1285,3 +1285,32 @@ public machine test_proof_scope_dense_probe_classification_and_ceiling_owner()
     fail_if(c_none.status != |psc|::CEILING_NONE);
     fail_if(c_cyc.status != |psc|::CEILING_ERR_CYCLE_OR_STALE);
 }
+
+public machine test_calling_roster_and_visited_type_refs_fast_paths()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let a: [u64; 3] = [10u64, 20u64, 30u64];
+    let b_ok: [u64; 3] = [10u64, 20u64, 30u64];
+    let b_mismatch: [u64; 3] = [10u64, 25u64, 30u64];
+    let b_dup: [u64; 3] = [10u64, 10u64, 30u64];
+    let b_short: [u64; 2] = [10u64, 20u64];
+    fail_if(|psc|::validate_sorted_signature_rosters(@a[0u64..0u64], @b_ok[0u64..0u64]) != |psc|::ROSTER_OK);
+    fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_ok[..]) != |psc|::ROSTER_OK);
+    fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_short[..]) != |psc|::ROSTER_ERR_LEN_MISMATCH);
+    fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_mismatch[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
+    fail_if(|psc|::validate_sorted_signature_rosters(@b_dup[..], @b_dup[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
+
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let r0: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], 0u64, 10u64);
+    fail_if(r0.status != |psc|::VISITED_NEW_TAIL || r0.new_count != 1u64);
+    let r1: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r0.new_count, 30u64);
+    fail_if(r1.status != |psc|::VISITED_NEW_TAIL || r1.new_count != 2u64);
+    let r2: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r1.new_count, 30u64);
+    fail_if(r2.status != |psc|::VISITED_ALREADY_SEEN || r2.new_count != 2u64);
+    let r3: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r2.new_count, 20u64);
+    fail_if(r3.status != |psc|::VISITED_NEW_BINARY || r3.new_count != 3u64);
+    let r4: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r3.new_count, 20u64);
+    fail_if(r4.status != |psc|::VISITED_ALREADY_SEEN || r4.new_count != 3u64);
+    fail_if(visited[0u64] != 10u64 || visited[1u64] != 20u64 || visited[2u64] != 30u64);
+}
