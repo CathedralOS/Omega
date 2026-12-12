@@ -59,6 +59,19 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
     let rounds: u64 = |ifa|::propagate_barrier_to_block_entries(@blocks[..], @succ_pool[..], @has_barrier[..], @mutable after_barrier[..]);
     require_true(rounds >= 1u64);
     require_true(!after_barrier[0u64] && !after_barrier[1u64] && !after_barrier[2u64] && after_barrier[3u64]);
+
+    // Loop backedge from B2 -> B1 marks B1 as after-barrier at entry while B0 stays clean.
+    let loop_blocks: [|ifa|::CfgBlockSuccessors; 3] = [
+        |ifa|::CfgBlockSuccessors { succ_start: 0u64, succ_count: 1u64 },
+        |ifa|::CfgBlockSuccessors { succ_start: 1u64, succ_count: 1u64 },
+        |ifa|::CfgBlockSuccessors { succ_start: 2u64, succ_count: 1u64 }
+    ];
+    let loop_succ_pool: [u64; 3] = [1u64, 2u64, 1u64];
+    let loop_barriers: [bool; 3] = [false, true, false];
+    mutable loop_after: [bool; 3];
+    let loop_visited: u64 = |ifa|::propagate_barrier_to_block_entries(@loop_blocks[..], @loop_succ_pool[..], @loop_barriers[..], @mutable loop_after[..]);
+    require_true(loop_visited == 2u64);
+    require_true(!loop_after[0u64] && loop_after[1u64] && loop_after[2u64]);
 }
 
 public machine test_interval_pressure_packer_float64_propagation_and_shadow_eviction()

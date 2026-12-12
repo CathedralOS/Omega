@@ -172,7 +172,8 @@ public machine classify_supported_float_op(
     }
 }
 
-// 1:1 port of Step 3 barrier reachability propagation in `ScalarFloatPlan::analyze` (lines 610-657).
+// 1:1 port of Step 3 barrier reachability propagation in `ScalarFloatPlan::analyze`
+// using an O(B + E) worklist BFS (returns popped block count; 0 when barrier-free).
 public machine propagate_barrier_to_block_entries(
     blocks: @[CfgBlockSuccessors],
     succ_pool: @[u64],
@@ -186,121 +187,121 @@ public machine propagate_barrier_to_block_entries(
     requires
     blocks.length == after_barrier_at_entry.length
 {
-    let any_barrier: bool = init_false_and_check_barriers(block_has_barrier, after_barrier_at_entry, 0u64, false);
-    match any_barrier {
-        false -> 0u64,
-        true -> {
-            let max_rounds: u64 = blocks.length + 1u64;
-            fixpoint(blocks, succ_pool, block_has_barrier, after_barrier_at_entry, 0u64, max_rounds)
-        }
+    mutable queued: [bool; 256];
+    mutable worklist: [u64; 256];
+    let seeded_tail: u64 = seed_barriers(block_has_barrier, after_barrier_at_entry, @mutable queued, @mutable worklist, 0u64, 0u64);
+    match seeded_tail == 0u64 {
+        true -> 0u64,
+        false -> walk_worklist(blocks, succ_pool, after_barrier_at_entry, @mutable queued, @mutable worklist, 0u64, seeded_tail)
     }
 
-    machine init_false_and_check_barriers(
+    machine seed_barriers(
         block_has_barrier: @[bool],
         flags: @mutable [bool],
+        queued: @mutable [bool; 256],
+        worklist: @mutable [u64; 256],
         block_index: u64,
-        any_barrier: bool
-    ) -> bool
-        requires block_has_barrier.length == flags.length && block_index <= flags.length
+        tail_index: u64
+    ) -> u64
+        requires block_has_barrier.length <= 256u64
+        requires block_has_barrier.length == flags.length
+        requires block_index <= flags.length && tail_index <= block_index
+        ensures result <= flags.length
         terminates by flags.length - block_index
     {
         transition (block_index < flags.length) {
-            false -> any_barrier,
+            false -> tail_index,
             true -> {
                 flags[block_index] = false;
-                init_false_and_check_barriers(block_has_barrier, flags, block_index + 1u64, any_barrier || block_has_barrier[block_index])
-            }
-        }
-    }
-
-    machine mark_succs(
-        succ_pool: @[u64],
-        succ_start: u64,
-        succ_count: u64,
-        after_barrier: @mutable [bool],
-        edge_index: u64,
-        changed: bool
-    ) -> bool
-        requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
-        requires edge_index <= succ_count
-        terminates by succ_count - edge_index
-    {
-        transition (edge_index < succ_count) {
-            false -> changed,
-            true -> {
-                let target: u64 = succ_pool[succ_start + edge_index];
-                let marked: bool = match target < after_barrier.length && !after_barrier[target] {
+                match block_has_barrier[block_index] {
                     true -> {
-                        after_barrier[target] = true;
-                        true
+                        queued[block_index] = true;
+                        worklist[tail_index] = block_index;
+                        seed_barriers(block_has_barrier, flags, queued, worklist, block_index + 1u64, tail_index + 1u64)
                     },
-                    false -> changed
-                };
-                mark_succs(succ_pool, succ_start, succ_count, after_barrier, edge_index + 1u64, marked)
-            }
-        }
-    }
-
-    machine sweep_blocks(
-        blocks: @[CfgBlockSuccessors],
-        succ_pool: @[u64],
-        block_has_barrier: @[bool],
-        after_barrier: @mutable [bool],
-        block_index: u64,
-        changed: bool
-    ) -> bool
-        requires
-        blocks.length == block_has_barrier.length &&
-        blocks.length == after_barrier.length
-        requires block_index <=
-        blocks.length
-        terminates by
-        blocks.length - block_index
-    {
-        transition (block_index < blocks.length) {
-            false -> changed,
-            true -> {
-                let propagates: bool = after_barrier[block_index] || block_has_barrier[block_index];
-                match propagates {
-                    false -> sweep_blocks(blocks, succ_pool, block_has_barrier, after_barrier, block_index + 1u64, changed),
-                    true -> {
-                        let span: CfgBlockSuccessors = blocks[block_index];
-                        transition span.succ_start <= succ_pool.length && span.succ_count <= succ_pool.length - span.succ_start {
-                            false -> sweep_blocks(blocks, succ_pool, block_has_barrier, after_barrier, block_index + 1u64, changed),
-                            true -> {
-                                let next_changed: bool = mark_succs(succ_pool, span.succ_start, span.succ_count, after_barrier, 0u64, changed);
-                                sweep_blocks(blocks, succ_pool, block_has_barrier, after_barrier, block_index + 1u64, next_changed)
-                            }
-                        }
+                    false -> {
+                        queued[block_index] = false;
+                        seed_barriers(block_has_barrier, flags, queued, worklist, block_index + 1u64, tail_index)
                     }
                 }
             }
         }
     }
 
-    machine fixpoint(
+    machine expand_succs(
+        succ_pool: @[u64],
+        succ_start: u64,
+        succ_count: u64,
+        after_barrier: @mutable [bool],
+        queued: @mutable [bool; 256],
+        worklist: @mutable [u64; 256],
+        edge_index: u64,
+        tail_index: u64
+    ) -> u64
+        requires after_barrier.length <= 256u64
+        requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
+        requires edge_index <= succ_count && tail_index <= after_barrier.length
+        ensures result <= after_barrier.length
+        terminates by succ_count - edge_index
+    {
+        transition (edge_index < succ_count) {
+            false -> tail_index,
+            true -> {
+                let target_block: u64 = succ_pool[succ_start + edge_index];
+                let next_tail: u64 = match target_block < after_barrier.length {
+                    true -> {
+                        after_barrier[target_block] = true;
+                        match !queued[target_block] && tail_index < after_barrier.length {
+                            true -> {
+                                queued[target_block] = true;
+                                worklist[tail_index] = target_block;
+                                tail_index + 1u64
+                            },
+                            false -> tail_index
+                        }
+                    },
+                    false -> tail_index
+                };
+                expand_succs(succ_pool, succ_start, succ_count, after_barrier, queued, worklist, edge_index + 1u64, next_tail)
+            }
+        }
+    }
+
+    machine walk_worklist(
         blocks: @[CfgBlockSuccessors],
         succ_pool: @[u64],
-        block_has_barrier: @[bool],
         after_barrier: @mutable [bool],
-        rounds_done: u64,
-        budget: u64
+        queued: @mutable [bool; 256],
+        worklist: @mutable [u64; 256],
+        head_index: u64,
+        tail_index: u64
     ) -> u64
         requires
-        blocks.length <= 256u64
-        requires
-        blocks.length == block_has_barrier.length &&
+        blocks.length <= 256u64 &&
         blocks.length == after_barrier.length
-        requires rounds_done <= 257u64 && budget <= 257u64 && rounds_done + budget <= 257u64
-        terminates by budget
+        requires head_index <= tail_index && tail_index <=
+        blocks.length
+        terminates by
+        blocks.length - head_index
     {
-        transition (budget == 0u64) {
-            true -> rounds_done,
-            false -> {
-                let changed: bool = sweep_blocks(blocks, succ_pool, block_has_barrier, after_barrier, 0u64, false);
-                match changed {
-                    false -> rounds_done + 1u64,
-                    true -> fixpoint(blocks, succ_pool, block_has_barrier, after_barrier, rounds_done + 1u64, budget - 1u64)
+        transition (head_index < tail_index) {
+            false -> head_index,
+            true -> {
+                let block_index: u64 = worklist[head_index];
+                let next_tail: u64 = match block_index < blocks.length {
+                    true -> {
+                        let span: CfgBlockSuccessors = blocks[block_index];
+                        match span.succ_start <= succ_pool.length && span.succ_count <= succ_pool.length - span.succ_start {
+                            true -> expand_succs(succ_pool, span.succ_start, span.succ_count, after_barrier, queued, worklist, 0u64, tail_index),
+                            false -> tail_index
+                        }
+                    },
+                    false -> tail_index
+                };
+                let next_head: u64 = head_index + 1u64;
+                match next_head <= next_tail {
+                    true -> walk_worklist(blocks, succ_pool, after_barrier, queued, worklist, next_head, next_tail),
+                    false -> next_head
                 }
             }
         }
@@ -494,35 +495,245 @@ public machine pack_intra_block_float_candidates(
     }
 }
 
-// 1:1 port of `analyze_float64_values` backward FP-use propagation (lines 1114-1127).
+// 1:1 port of `analyze_float64_values` backward FP-use propagation using
+// O(C + E) flat CSR reverse adjacency + worklist BFS (returns visited count).
 public machine propagate_float64_fp_uses(
     binding_edges: @[Float64BindingEdge],
     candidates: @mutable [Float64CandidateRow]
 ) -> u64
     requires candidates.length <= 256u64
 {
-    match binding_edges.length == 0u64 || !has_seeded_fp_use(@candidates[..], 0u64) {
+    match binding_edges.length == 0u64 {
         true -> 0u64,
         false -> {
-            let max_rounds: u64 = candidates.length + 1u64;
-            fixpoint(binding_edges, candidates, 0u64, max_rounds)
+            mutable worklist: [u64; 256];
+            let seeded_tail: u64 = seed_fp_candidates(@candidates[..], @mutable worklist, 0u64, 0u64);
+            match seeded_tail == 0u64 {
+                true -> 0u64,
+                false ->
+                    match binding_edges.length <= 256u64 {
+                        true -> {
+                            mutable reverse_offsets: [u64; 257];
+                            zero_offsets(@mutable reverse_offsets, candidates.length + 1u64, 0u64);
+                            let valid_edges: u64 = count_valid_reverse_edges(binding_edges, @candidates[..], @mutable reverse_offsets, 0u64, 0u64);
+                            match valid_edges == 0u64 {
+                                true -> 0u64,
+                                false -> {
+                                    mutable reverse_cursors: [u64; 256];
+                                    prefix_sum_reverse(@mutable reverse_offsets, @mutable reverse_cursors, candidates.length, 0u64);
+                                    mutable reverse_args: [u64; 256];
+                                    scatter_valid_reverse_edges(binding_edges, @candidates[..], @mutable reverse_cursors, @mutable reverse_args, 0u64);
+                                    bfs_reverse_fp_uses(@reverse_offsets, @reverse_args, candidates, @mutable worklist, 0u64, seeded_tail)
+                                }
+                            }
+                        },
+                        false -> {
+                            let max_rounds: u64 = candidates.length + 1u64;
+                            fixpoint(binding_edges, candidates, 0u64, max_rounds)
+                        }
+                    }
+            }
         }
     }
 
-    machine has_seeded_fp_use(
+    machine seed_fp_candidates(
         candidates: @[Float64CandidateRow],
-        candidate_index: u64
-    ) -> bool
-        requires candidate_index <= candidates.length
+        worklist: @mutable [u64; 256],
+        candidate_index: u64,
+        tail_index: u64
+    ) -> u64
+        requires candidates.length <= 256u64 && candidate_index <= candidates.length && tail_index <= candidate_index
+        ensures result <= candidates.length
         terminates by candidates.length - candidate_index
     {
         transition (candidate_index < candidates.length) {
-            false -> false,
+            false -> tail_index,
             true -> {
                 let row: Float64CandidateRow = candidates[candidate_index];
                 match !row.unsupported && row.has_fp_use {
-                    true -> true,
-                    false -> has_seeded_fp_use(candidates, candidate_index + 1u64)
+                    true -> {
+                        worklist[tail_index] = candidate_index;
+                        seed_fp_candidates(candidates, worklist, candidate_index + 1u64, tail_index + 1u64)
+                    },
+                    false -> seed_fp_candidates(candidates, worklist, candidate_index + 1u64, tail_index)
+                }
+            }
+        }
+    }
+
+    machine zero_offsets(
+        offsets: @mutable [u64; 257],
+        limit_count: u64,
+        slot_index: u64
+    )
+        requires limit_count <= 257u64 && slot_index <= limit_count
+        terminates by limit_count - slot_index
+    {
+        transition (slot_index < limit_count) {
+            false -> {},
+            true -> {
+                offsets[slot_index] = 0u64;
+                zero_offsets(offsets, limit_count, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine count_valid_reverse_edges(
+        binding_edges: @[Float64BindingEdge],
+        candidates: @[Float64CandidateRow],
+        reverse_offsets: @mutable [u64; 257],
+        edge_index: u64,
+        valid_count: u64
+    ) -> u64
+        requires candidates.length <= 256u64 && binding_edges.length <= 256u64
+        requires edge_index <= binding_edges.length && valid_count <= edge_index
+        terminates by binding_edges.length - edge_index
+    {
+        transition (edge_index < binding_edges.length) {
+            false -> valid_count,
+            true -> {
+                let edge: Float64BindingEdge = binding_edges[edge_index];
+                let arg_slot: u64 = edge.arg_slot as u64;
+                let param_slot: u64 = edge.param_slot as u64;
+                let is_valid: bool = arg_slot < candidates.length && param_slot < candidates.length && !candidates[arg_slot].unsupported && !candidates[param_slot].unsupported;
+                match is_valid {
+                    true -> {
+                        let offset_slot: u64 = param_slot + 1u64;
+                        match reverse_offsets[offset_slot] < 256u64 {
+                            true -> {
+                                reverse_offsets[offset_slot] = reverse_offsets[offset_slot] + 1u64;
+                                count_valid_reverse_edges(binding_edges, candidates, reverse_offsets, edge_index + 1u64, valid_count + 1u64)
+                            },
+                            false -> count_valid_reverse_edges(binding_edges, candidates, reverse_offsets, edge_index + 1u64, valid_count)
+                        }
+                    },
+                    false -> count_valid_reverse_edges(binding_edges, candidates, reverse_offsets, edge_index + 1u64, valid_count)
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_reverse(
+        offsets: @mutable [u64; 257],
+        cursors: @mutable [u64; 256],
+        candidate_count: u64,
+        candidate_index: u64
+    )
+        requires candidate_count <= 256u64 && candidate_index <= candidate_count
+        terminates by candidate_count - candidate_index
+    {
+        transition (candidate_index < candidate_count) {
+            false -> {},
+            true -> {
+                let running_total: u64 = offsets[candidate_index];
+                cursors[candidate_index] = running_total;
+                let degree: u64 = offsets[candidate_index + 1u64];
+                match running_total <= 256u64 && degree <= 256u64 - running_total {
+                    true -> {
+                        offsets[candidate_index + 1u64] = running_total + degree;
+                    },
+                    false -> {
+                        offsets[candidate_index + 1u64] = 256u64;
+                    }
+                };
+                prefix_sum_reverse(offsets, cursors, candidate_count, candidate_index + 1u64)
+            }
+        }
+    }
+
+    machine scatter_valid_reverse_edges(
+        binding_edges: @[Float64BindingEdge],
+        candidates: @[Float64CandidateRow],
+        reverse_cursors: @mutable [u64; 256],
+        reverse_args: @mutable [u64; 256],
+        edge_index: u64
+    )
+        requires candidates.length <= 256u64 && binding_edges.length <= 256u64 && edge_index <= binding_edges.length
+        terminates by binding_edges.length - edge_index
+    {
+        transition (edge_index < binding_edges.length) {
+            false -> {},
+            true -> {
+                let edge: Float64BindingEdge = binding_edges[edge_index];
+                let arg_slot: u64 = edge.arg_slot as u64;
+                let param_slot: u64 = edge.param_slot as u64;
+                match arg_slot < candidates.length && param_slot < candidates.length && !candidates[arg_slot].unsupported && !candidates[param_slot].unsupported {
+                    true -> {
+                        let write_slot: u64 = reverse_cursors[param_slot];
+                        match write_slot < 256u64 {
+                            true -> {
+                                reverse_args[write_slot] = arg_slot;
+                                reverse_cursors[param_slot] = write_slot + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_valid_reverse_edges(binding_edges, candidates, reverse_cursors, reverse_args, edge_index + 1u64)
+            }
+        }
+    }
+
+    machine expand_reverse_args(
+        reverse_args: @[u64; 256],
+        edge_cursor: u64,
+        edge_end: u64,
+        candidates: @mutable [Float64CandidateRow],
+        worklist: @mutable [u64; 256],
+        tail_index: u64
+    ) -> u64
+        requires candidates.length <= 256u64 && edge_cursor <= edge_end && edge_end <= 256u64 && tail_index <= candidates.length
+        ensures result <= candidates.length
+        terminates by edge_end - edge_cursor
+    {
+        transition (edge_cursor < edge_end) {
+            false -> tail_index,
+            true -> {
+                let arg_slot: u64 = reverse_args[edge_cursor];
+                let next_tail: u64 = match arg_slot < candidates.length && !candidates[arg_slot].has_fp_use && tail_index < candidates.length {
+                    true -> {
+                        candidates[arg_slot].has_fp_use = true;
+                        worklist[tail_index] = arg_slot;
+                        tail_index + 1u64
+                    },
+                    false -> tail_index
+                };
+                expand_reverse_args(reverse_args, edge_cursor + 1u64, edge_end, candidates, worklist, next_tail)
+            }
+        }
+    }
+
+    machine bfs_reverse_fp_uses(
+        reverse_offsets: @[u64; 257],
+        reverse_args: @[u64; 256],
+        candidates: @mutable [Float64CandidateRow],
+        worklist: @mutable [u64; 256],
+        head_index: u64,
+        tail_index: u64
+    ) -> u64
+        requires candidates.length <= 256u64 && head_index <= tail_index && tail_index <= candidates.length
+        terminates by candidates.length - head_index
+    {
+        transition (head_index < tail_index) {
+            false -> head_index,
+            true -> {
+                let param_slot: u64 = worklist[head_index];
+                let next_tail: u64 = match param_slot < candidates.length {
+                    true -> {
+                        let start_offset: u64 = reverse_offsets[param_slot];
+                        let end_offset: u64 = reverse_offsets[param_slot + 1u64];
+                        match start_offset <= end_offset && end_offset <= 256u64 {
+                            true -> expand_reverse_args(reverse_args, start_offset, end_offset, candidates, worklist, tail_index),
+                            false -> tail_index
+                        }
+                    },
+                    false -> tail_index
+                };
+                let next_head: u64 = head_index + 1u64;
+                match next_head <= next_tail {
+                    true -> bfs_reverse_fp_uses(reverse_offsets, reverse_args, candidates, worklist, next_head, next_tail),
+                    false -> next_head
                 }
             }
         }
