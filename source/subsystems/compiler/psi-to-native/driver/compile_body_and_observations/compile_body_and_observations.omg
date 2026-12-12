@@ -1,0 +1,244 @@
+/*
+psi-to-native/driver/compile_body_and_observations/compile_body_and_observations.omg:
+1:1 Omega port of native body compilation replay-custody validation, stage error
+classification, and pipeline observation counters from:
+- `source-rust/subsystems/compiler/psi-to-native/driver/compile_body.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/observations.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const STAGE_TARGET_BOUND_TO_ABSTRACT: u64 = 0u64;
+public const STAGE_ABSTRACT_TO_TARGET: u64 = 1u64;
+public const STAGE_INSTRUCTION_SELECTION: u64 = 2u64;
+public const STAGE_SELECTED_OPTIMIZATION: u64 = 3u64;
+public const STAGE_REGISTER_ALLOCATION: u64 = 4u64;
+public const STAGE_SELECTED_FORM_ENCODING: u64 = 5u64;
+public const STAGE_RESOLVED_LAYOUT: u64 = 6u64;
+public const STAGE_FRAGMENT_EMISSION: u64 = 7u64;
+public const STAGE_IMAGE_EMISSION: u64 = 8u64;
+public const NATIVE_STAGE_COUNT: u64 = 9u64;
+
+public const UNIT_APPLICATION: u64 = 0u64;
+public const UNIT_CALLABLE: u64 = 1u64;
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+public const ARCH_WASM64: u64 = 3u64;
+
+public const CUSTODY_OK_NONE: u64 = 0u64;
+public const CUSTODY_OK_RETAINED: u64 = 1u64;
+public const CUSTODY_REFUSE_MISMATCH: u64 = 2u64;
+public const CUSTODY_REFUSE_FOREIGN_PUBLICATION: u64 = 3u64;
+
+public const PHYSICAL_ERROR_SELECTED_OPTIMIZATION: u64 = 0u64;
+public const PHYSICAL_ERROR_REGISTER_ENVIRONMENT: u64 = 1u64;
+public const PHYSICAL_ERROR_SELECTION: u64 = 2u64;
+public const PHYSICAL_ERROR_REGISTER_ALLOCATION: u64 = 3u64;
+public const PHYSICAL_ERROR_ENCODING: u64 = 4u64;
+public const PHYSICAL_ERROR_LAYOUT: u64 = 5u64;
+public const PHYSICAL_ERROR_FUNCTION_RELATIVE_REALIZATION: u64 = 6u64;
+
+public const BODY_EMISSION_INSTALLATION: u64 = 0u64;
+public const BODY_EMISSION_PHYSICAL: u64 = 1u64;
+public const BODY_EMISSION_OBJECT: u64 = 2u64;
+
+public const SELECTION_ERR_REGISTER_ENVIRONMENT: u64 = 0u64;
+public const SELECTION_ERR_BODY_BINDINGS: u64 = 1u64;
+public const SELECTION_ERR_INSTALLATION: u64 = 2u64;
+public const SELECTION_ERR_OTHER: u64 = 3u64;
+
+public const ALLOCATION_ERR_FRAME: u64 = 0u64;
+public const ALLOCATION_ERR_OTHER: u64 = 1u64;
+
+public const ENCODING_ERR_ENCODING: u64 = 0u64;
+public const ENCODING_ERR_FRAME_PROTOCOL: u64 = 1u64;
+public const ENCODING_ERR_BODY_CONTRACT: u64 = 2u64;
+
+public const LAYOUT_ERR_LAYOUT: u64 = 0u64;
+public const LAYOUT_ERR_REALIZATION: u64 = 1u64;
+public const LAYOUT_ERR_OBJECT: u64 = 2u64;
+public const LAYOUT_ERR_OTHER: u64 = 3u64;
+
+public data NativeObservationRecord [copy] {
+    unit_kind: u64;
+    stage_counts: [u64; 9];
+    completed: bool;
+}
+
+public machine observation_reset(
+    record: @mutable NativeObservationRecord,
+    unit_kind: u64
+)
+    reaches none
+{
+    record.unit_kind = unit_kind;
+    record.completed = false;
+    zero_stage_counts(record, 0u64);
+
+    machine zero_stage_counts(
+        target: @mutable NativeObservationRecord,
+        stage_index: u64
+    )
+        reaches none
+        requires stage_index <= NATIVE_STAGE_COUNT
+        terminates by NATIVE_STAGE_COUNT - stage_index
+    {
+        match stage_index < NATIVE_STAGE_COUNT {
+            false -> {
+            },
+            true -> {
+                target.stage_counts[stage_index] = 0u64;
+                zero_stage_counts(target, stage_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine observation_enter(
+    record: @mutable NativeObservationRecord,
+    stage_index: u64
+)
+    reaches none
+{
+    match stage_index < NATIVE_STAGE_COUNT {
+        true -> {
+            let current: u64 = record.stage_counts[stage_index];
+            match current < 1000000000u64 {
+                true -> {
+                    record.stage_counts[stage_index] = current + 1u64;
+                },
+                false -> {
+                }
+            }
+        },
+        false -> {
+        }
+    }
+}
+
+public machine observation_complete(
+    record: @mutable NativeObservationRecord
+)
+    reaches none
+{
+    record.completed = true;
+}
+
+public machine validate_target_replay_custody(
+    retains_stage_inputs: bool,
+    has_target_replay: bool,
+    replay_belongs_to_facts: bool
+) -> u64
+    reaches none
+{
+    match retains_stage_inputs != has_target_replay {
+        true -> CUSTODY_REFUSE_MISMATCH,
+        false ->
+            match has_target_replay {
+                false -> CUSTODY_OK_NONE,
+                true ->
+                    match replay_belongs_to_facts {
+                        true -> CUSTODY_OK_RETAINED,
+                        false -> CUSTODY_REFUSE_FOREIGN_PUBLICATION
+                    }
+            }
+    }
+}
+
+public machine validate_physical_originals_custody(
+    has_target_replay: bool,
+    has_machine_replay: bool,
+    has_allocation_replay: bool
+) -> u64
+    reaches none
+{
+    match has_target_replay && has_machine_replay && has_allocation_replay {
+        true -> CUSTODY_OK_RETAINED,
+        false ->
+            match !has_target_replay && !has_machine_replay && !has_allocation_replay {
+                true -> CUSTODY_OK_NONE,
+                false -> CUSTODY_REFUSE_MISMATCH
+            }
+    }
+}
+
+public machine validate_layout_replay_custody(
+    has_originals: bool,
+    has_baseline_layout: bool,
+    has_relaxed_layout: bool,
+    originals_belong_to_relaxed_layout: bool
+) -> u64
+    reaches none
+{
+    match has_originals != has_baseline_layout {
+        true -> CUSTODY_REFUSE_MISMATCH,
+        false ->
+            match !has_originals {
+                true -> CUSTODY_OK_NONE,
+                false ->
+                    match has_relaxed_layout && originals_belong_to_relaxed_layout {
+                        true -> CUSTODY_OK_RETAINED,
+                        false -> CUSTODY_REFUSE_FOREIGN_PUBLICATION
+                    }
+            }
+    }
+}
+
+public machine physical_error_carries_unimplemented_optimization(
+    physical_error_kind: u64,
+    inner_has_unimplemented_optimization: bool
+) -> bool
+    reaches none
+{
+    let is_optimization_stage: bool = physical_error_kind == PHYSICAL_ERROR_SELECTED_OPTIMIZATION || physical_error_kind == PHYSICAL_ERROR_REGISTER_ALLOCATION
+        || physical_error_kind == PHYSICAL_ERROR_LAYOUT;
+    is_optimization_stage && inner_has_unimplemented_optimization
+}
+
+public machine route_selection_error(
+    selection_error_kind: u64
+) -> u64
+    reaches none
+{
+    match selection_error_kind == SELECTION_ERR_INSTALLATION {
+        true -> BODY_EMISSION_INSTALLATION,
+        false ->
+            match selection_error_kind == SELECTION_ERR_BODY_BINDINGS {
+                true -> BODY_EMISSION_OBJECT,
+                false -> BODY_EMISSION_PHYSICAL
+            }
+    }
+}
+
+public machine route_allocation_error(
+    allocation_error_kind: u64
+) -> u64
+    reaches none
+{
+    let _is_frame: bool = allocation_error_kind == ALLOCATION_ERR_FRAME;
+    BODY_EMISSION_PHYSICAL
+}
+
+public machine route_encoding_error(
+    encoding_error_kind: u64
+) -> u64
+    reaches none
+{
+    match encoding_error_kind == ENCODING_ERR_BODY_CONTRACT {
+        true -> BODY_EMISSION_OBJECT,
+        false -> BODY_EMISSION_PHYSICAL
+    }
+}
+
+public machine route_layout_error(
+    layout_error_kind: u64
+) -> u64
+    reaches none
+{
+    match layout_error_kind == LAYOUT_ERR_LAYOUT || layout_error_kind == LAYOUT_ERR_REALIZATION {
+        true -> BODY_EMISSION_PHYSICAL,
+        false -> BODY_EMISSION_OBJECT
+    }
+}

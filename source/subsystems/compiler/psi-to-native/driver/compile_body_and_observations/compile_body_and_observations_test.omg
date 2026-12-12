@@ -1,0 +1,77 @@
+use compile_body_and_observations.omg as body_mod;
+
+public trait NativeDriverCompileBodyAndObservationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_replay_custody_invariants_and_error_routing()
+    satisfies NativeDriverCompileBodyAndObservationsTests::run
+    crashes? Trap
+{
+    require_true(|body_mod|::validate_target_replay_custody(false, false, false) == |body_mod|::CUSTODY_OK_NONE);
+    require_true(|body_mod|::validate_target_replay_custody(true, true, true) == |body_mod|::CUSTODY_OK_RETAINED);
+    require_true(|body_mod|::validate_target_replay_custody(true, false, true) == |body_mod|::CUSTODY_REFUSE_MISMATCH);
+    require_true(|body_mod|::validate_target_replay_custody(true, true, false) == |body_mod|::CUSTODY_REFUSE_FOREIGN_PUBLICATION);
+
+    require_true(|body_mod|::validate_physical_originals_custody(false, false, false) == |body_mod|::CUSTODY_OK_NONE);
+    require_true(|body_mod|::validate_physical_originals_custody(true, true, true) == |body_mod|::CUSTODY_OK_RETAINED);
+    require_true(|body_mod|::validate_physical_originals_custody(true, false, true) == |body_mod|::CUSTODY_REFUSE_MISMATCH);
+
+    require_true(|body_mod|::validate_layout_replay_custody(false, false, false, false) == |body_mod|::CUSTODY_OK_NONE);
+    require_true(|body_mod|::validate_layout_replay_custody(true, true, true, true) == |body_mod|::CUSTODY_OK_RETAINED);
+    require_true(|body_mod|::validate_layout_replay_custody(true, false, true, true) == |body_mod|::CUSTODY_REFUSE_MISMATCH);
+    require_true(|body_mod|::validate_layout_replay_custody(true, true, false, true) == |body_mod|::CUSTODY_REFUSE_FOREIGN_PUBLICATION);
+    require_true(|body_mod|::validate_layout_replay_custody(true, true, true, false) == |body_mod|::CUSTODY_REFUSE_FOREIGN_PUBLICATION);
+
+    require_true(|body_mod|::physical_error_carries_unimplemented_optimization(|body_mod|::PHYSICAL_ERROR_SELECTED_OPTIMIZATION, true));
+    require_true(|body_mod|::physical_error_carries_unimplemented_optimization(|body_mod|::PHYSICAL_ERROR_REGISTER_ALLOCATION, true));
+    require_true(|body_mod|::physical_error_carries_unimplemented_optimization(|body_mod|::PHYSICAL_ERROR_LAYOUT, true));
+    require_true(!|body_mod|::physical_error_carries_unimplemented_optimization(|body_mod|::PHYSICAL_ERROR_ENCODING, true));
+    require_true(!|body_mod|::physical_error_carries_unimplemented_optimization(|body_mod|::PHYSICAL_ERROR_LAYOUT, false));
+
+    require_true(|body_mod|::route_selection_error(|body_mod|::SELECTION_ERR_INSTALLATION) == |body_mod|::BODY_EMISSION_INSTALLATION);
+    require_true(|body_mod|::route_selection_error(|body_mod|::SELECTION_ERR_BODY_BINDINGS) == |body_mod|::BODY_EMISSION_OBJECT);
+    require_true(|body_mod|::route_selection_error(|body_mod|::SELECTION_ERR_REGISTER_ENVIRONMENT) == |body_mod|::BODY_EMISSION_PHYSICAL);
+    require_true(|body_mod|::route_allocation_error(|body_mod|::ALLOCATION_ERR_FRAME) == |body_mod|::BODY_EMISSION_PHYSICAL);
+    require_true(|body_mod|::route_encoding_error(|body_mod|::ENCODING_ERR_BODY_CONTRACT) == |body_mod|::BODY_EMISSION_OBJECT);
+    require_true(|body_mod|::route_encoding_error(|body_mod|::ENCODING_ERR_ENCODING) == |body_mod|::BODY_EMISSION_PHYSICAL);
+    require_true(|body_mod|::route_layout_error(|body_mod|::LAYOUT_ERR_LAYOUT) == |body_mod|::BODY_EMISSION_PHYSICAL);
+    require_true(|body_mod|::route_layout_error(|body_mod|::LAYOUT_ERR_OBJECT) == |body_mod|::BODY_EMISSION_OBJECT);
+}
+
+public machine test_pipeline_observation_counters()
+    satisfies NativeDriverCompileBodyAndObservationsTests::run
+    crashes? Trap
+{
+    mutable obs: |body_mod|::NativeObservationRecord;
+    |body_mod|::observation_reset(@mutable obs, |body_mod|::UNIT_CALLABLE);
+    require_true(obs.unit_kind == |body_mod|::UNIT_CALLABLE && !obs.completed);
+
+    |body_mod|::observation_enter(@mutable obs, |body_mod|::STAGE_ABSTRACT_TO_TARGET);
+    |body_mod|::observation_enter(@mutable obs, |body_mod|::STAGE_INSTRUCTION_SELECTION);
+    |body_mod|::observation_enter(@mutable obs, |body_mod|::STAGE_FRAGMENT_EMISSION);
+    |body_mod|::observation_enter(@mutable obs, |body_mod|::STAGE_FRAGMENT_EMISSION);
+    |body_mod|::observation_complete(@mutable obs);
+
+    require_true(obs.completed);
+    require_true(obs.stage_counts[|body_mod|::STAGE_ABSTRACT_TO_TARGET] == 1u64);
+    require_true(obs.stage_counts[|body_mod|::STAGE_INSTRUCTION_SELECTION] == 1u64);
+    require_true(obs.stage_counts[|body_mod|::STAGE_FRAGMENT_EMISSION] == 2u64);
+    require_true(obs.stage_counts[|body_mod|::STAGE_IMAGE_EMISSION] == 0u64);
+}
