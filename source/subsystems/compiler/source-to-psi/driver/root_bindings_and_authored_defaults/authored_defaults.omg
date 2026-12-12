@@ -1,0 +1,159 @@
+/*
+source-to-psi/driver/root_bindings_and_authored_defaults/authored_defaults.omg:
+1:1 Omega port of authored `provider_defaults` statement validation and
+conflicting-provider detection from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_choices/authored_defaults.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const DEFAULT_OK: u8 = 0u8;
+public const DEFAULT_NOT_SELECT_PROVIDER_CALL: u8 = 1u8;
+public const DEFAULT_WRONG_STATIC_ARITY: u8 = 2u8;
+public const DEFAULT_EXPLICIT_COMPOSITION_MODE: u8 = 3u8;
+public const DEFAULT_APPLIED_OPERAND_REFUSED: u8 = 4u8;
+public const DEFAULT_UNRESOLVED_OPERAND: u8 = 5u8;
+public const DEFAULT_CONFLICTING_PROVIDERS: u8 = 6u8;
+public const DEFAULT_CAPACITY_EXCEEDED: u8 = 7u8;
+
+public const MAX_HARVESTED_DEFAULTS: u64 = 16u64;
+
+public data AuthoredDefaultStatement [copy] {
+    is_call_statement: bool;
+    target_is_select_provider: bool;
+    target_resolved_to_machine: bool;
+    static_argument_count: u64;
+    value_argument_count: u64;
+    slot_has_application: bool;
+    provider_has_application: bool;
+    slot_resolved: bool;
+    provider_resolved: bool;
+    subject_declaration_id: u64;
+    provider_symbol_id: u64;
+}
+
+public data HarvestedDefaultRow [copy] {
+    subject_declaration_id: u64;
+    provider_symbol_id: u64;
+}
+
+public data HarvestedDefaultTable [copy] {
+    status: u8;
+    count: u64;
+    rows: [HarvestedDefaultRow; 16];
+}
+
+public machine validate_authored_default_statement(
+    statement: AuthoredDefaultStatement
+) -> u8
+    reaches none
+{
+    match !statement.is_call_statement || !statement.target_is_select_provider || statement.target_resolved_to_machine {
+        true -> DEFAULT_NOT_SELECT_PROVIDER_CALL,
+        false ->
+            match statement.static_argument_count != 2u64 {
+                true -> DEFAULT_WRONG_STATIC_ARITY,
+                false ->
+                    match statement.value_argument_count != 1u64 {
+                        true -> DEFAULT_EXPLICIT_COMPOSITION_MODE,
+                        false ->
+                            match statement.slot_has_application || statement.provider_has_application {
+                                true -> DEFAULT_APPLIED_OPERAND_REFUSED,
+                                false ->
+                                    match !statement.slot_resolved || !statement.provider_resolved {
+                                        true -> DEFAULT_UNRESOLVED_OPERAND,
+                                        false -> DEFAULT_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine harvest_authored_defaults(
+    statements: @[AuthoredDefaultStatement],
+    output: @mutable HarvestedDefaultTable
+) -> u8
+    reaches none
+{
+    output.status = DEFAULT_OK;
+    output.count = 0u64;
+    let final_status: u8 = walk_statements(statements, 0u64, output);
+    output.status = final_status;
+    final_status
+
+    machine has_conflict(
+        output: @HarvestedDefaultTable,
+        subject_declaration_id: u64,
+        provider_symbol_id: u64
+    ) -> bool
+        reaches none
+    {
+        let bounded_count: u64 = match output.count <= MAX_HARVESTED_DEFAULTS {
+            true -> output.count,
+            false -> MAX_HARVESTED_DEFAULTS
+        };
+        scan(output, bounded_count, subject_declaration_id, provider_symbol_id)
+
+        machine scan(
+            output: @HarvestedDefaultTable,
+            remaining: u64,
+            subject_declaration_id: u64,
+            provider_symbol_id: u64
+        ) -> bool
+            reaches none
+            requires remaining <= MAX_HARVESTED_DEFAULTS
+            terminates by remaining
+        {
+            match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let row_index: u64 = remaining - 1u64;
+                    let existing: HarvestedDefaultRow = output.rows[row_index];
+                    match existing.subject_declaration_id == subject_declaration_id && existing.provider_symbol_id != provider_symbol_id {
+                        true -> true,
+                        false -> scan(output, row_index, subject_declaration_id, provider_symbol_id)
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_statements(
+        statements: @[AuthoredDefaultStatement],
+        statement_index: u64,
+        output: @mutable HarvestedDefaultTable
+    ) -> u8
+        reaches none
+        requires statement_index <= statements.length
+        terminates by statements.length - statement_index
+    {
+        match statement_index == statements.length {
+            true -> DEFAULT_OK,
+            false -> {
+                let statement: AuthoredDefaultStatement = statements[statement_index];
+                let stmt_status: u8 = validate_authored_default_statement(statement);
+                match stmt_status != DEFAULT_OK {
+                    true -> stmt_status,
+                    false ->
+                        match has_conflict(output, statement.subject_declaration_id, statement.provider_symbol_id) {
+                            true -> DEFAULT_CONFLICTING_PROVIDERS,
+                            false ->
+                                match output.count >= MAX_HARVESTED_DEFAULTS {
+                                    true -> DEFAULT_CAPACITY_EXCEEDED,
+                                    false -> {
+                                        let write_index: u64 = output.count;
+                                        output.rows[write_index] = HarvestedDefaultRow {
+                                            subject_declaration_id: statement.subject_declaration_id,
+                                            provider_symbol_id: statement.provider_symbol_id
+                                        };
+                                        output.count = write_index + 1u64;
+                                        walk_statements(statements, statement_index + 1u64, output)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
