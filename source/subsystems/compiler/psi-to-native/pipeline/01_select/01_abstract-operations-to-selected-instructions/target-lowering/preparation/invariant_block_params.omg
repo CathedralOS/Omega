@@ -1679,6 +1679,43 @@ machine renumber_surviving_positions_loop(
     }
 }
 
+machine has_non_entry_parameter_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    entry_block: u64,
+    cursor: u64
+) -> bool
+    requires parameter_count <= parameters.length && cursor <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> false,
+        _ ->
+            match parameters[cursor].block_index != entry_block {
+                true -> true,
+                _ -> has_non_entry_parameter_loop(parameters, parameter_count, entry_block, cursor + 1u64)
+            }
+    }
+}
+
+machine clear_resolved_flags_loop(
+    resolved_flags: @mutable [bool],
+    parameter_count: u64,
+    cursor: u64
+)
+    requires parameter_count <= resolved_flags.length && cursor <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> {
+        },
+        _ -> {
+            resolved_flags[cursor] = false;
+            clear_resolved_flags_loop(resolved_flags, parameter_count, cursor + 1u64)
+        }
+    }
+}
+
 // Complete 2-pass invariant block-parameter solver with same-block copy unwrapping,
 // order-independent snapshot chain/cycle guard, fail-closed whole-function audit,
 // and sequential `0..k` surviving parameter position renumbering.
@@ -1717,91 +1754,103 @@ public machine solve_invariant_block_parameters(
     requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
     requires parameter_count <= resolved_root_blocks.length && parameter_count <= output_positions.length
 {
-    let reachable_mask: u64 = compute_cfg_dominance(block_count, entry_block, edges, edge_count, dominator_masks);
-    match reachable_mask == 0u64 || block_count > 64u64 || block_count > dominator_masks.length {
+    match parameter_count == 0u64 {
         true -> EliminationSummary { eliminated_count: 0u64, surviving_count: 0u64 },
-        _ -> {
-            initialize_pass1_states_loop(
-                parameters,
-                parameter_count,
-                entry_block,
-                block_count,
-                reachable_mask,
-                edges,
-                edge_count,
-                edge_bindings,
-                binding_count,
-                is_scalar_mode,
-                eligible_flags,
-                incoming_valid_flags,
-                pass1_states,
-                0u64
-            );
-            pass1_fixpoint_loop(
-                parameters,
-                parameter_count,
-                @eligible_flags[..],
-                block_count,
-                reachable_mask,
-                edges,
-                edge_count,
-                edge_bindings,
-                binding_count,
-                copies,
-                copy_count,
-                is_scalar_mode,
-                pass1_states,
-                parameter_count + 1u64
-            );
-            initialize_pass2_states_loop(parameter_count, @incoming_valid_flags[..], @pass1_states[..], pass2_states, 0u64);
-            pass2_fixpoint_loop(
-                parameters,
-                parameter_count,
-                @eligible_flags[..],
-                @pass1_states[..],
-                block_count,
-                reachable_mask,
-                @dominator_masks[..],
-                edges,
-                edge_count,
-                edge_bindings,
-                binding_count,
-                copies,
-                copy_count,
-                is_scalar_mode,
-                pass2_states,
-                parameter_count + 1u64
-            );
-            select_resolved_roots_loop(
-                parameters,
-                parameter_count,
-                @pass1_states[..],
-                @pass2_states[..],
-                definition_sites,
-                definition_count,
-                block_count,
-                reachable_mask,
-                @dominator_masks[..],
-                resolved_flags,
-                resolved_roots,
-                resolved_root_blocks,
-                0u64
-            );
-            chain_guard_fixpoint_loop(parameters, parameter_count, incoming_valid_flags, resolved_flags, resolved_roots, parameter_count);
-            audit_all_uses_loop(
-                parameters,
-                parameter_count,
-                uses,
-                use_count,
-                block_count,
-                reachable_mask,
-                @dominator_masks[..],
-                resolved_flags,
-                resolved_roots,
-                @resolved_root_blocks[..],
-                0u64
-            );
-            renumber_surviving_positions_loop(parameters, parameter_count, @resolved_flags[..], output_positions, 0u64, 0u64, 0u64)
-        }
+        _ ->
+            match !has_non_entry_parameter_loop(parameters, parameter_count, entry_block, 0u64) {
+                true -> {
+                    clear_resolved_flags_loop(resolved_flags, parameter_count, 0u64);
+                    renumber_surviving_positions_loop(parameters, parameter_count, @resolved_flags[..], output_positions, 0u64, 0u64, 0u64)
+                },
+                _ -> {
+                    let reachable_mask: u64 = compute_cfg_dominance(block_count, entry_block, edges, edge_count, dominator_masks);
+                    match reachable_mask == 0u64 || block_count > 64u64 || block_count > dominator_masks.length {
+                        true -> EliminationSummary { eliminated_count: 0u64, surviving_count: 0u64 },
+                        _ -> {
+                            initialize_pass1_states_loop(
+                                parameters,
+                                parameter_count,
+                                entry_block,
+                                block_count,
+                                reachable_mask,
+                                edges,
+                                edge_count,
+                                edge_bindings,
+                                binding_count,
+                                is_scalar_mode,
+                                eligible_flags,
+                                incoming_valid_flags,
+                                pass1_states,
+                                0u64
+                            );
+                            pass1_fixpoint_loop(
+                                parameters,
+                                parameter_count,
+                                @eligible_flags[..],
+                                block_count,
+                                reachable_mask,
+                                edges,
+                                edge_count,
+                                edge_bindings,
+                                binding_count,
+                                copies,
+                                copy_count,
+                                is_scalar_mode,
+                                pass1_states,
+                                parameter_count + 1u64
+                            );
+                            initialize_pass2_states_loop(parameter_count, @incoming_valid_flags[..], @pass1_states[..], pass2_states, 0u64);
+                            pass2_fixpoint_loop(
+                                parameters,
+                                parameter_count,
+                                @eligible_flags[..],
+                                @pass1_states[..],
+                                block_count,
+                                reachable_mask,
+                                @dominator_masks[..],
+                                edges,
+                                edge_count,
+                                edge_bindings,
+                                binding_count,
+                                copies,
+                                copy_count,
+                                is_scalar_mode,
+                                pass2_states,
+                                parameter_count + 1u64
+                            );
+                            select_resolved_roots_loop(
+                                parameters,
+                                parameter_count,
+                                @pass1_states[..],
+                                @pass2_states[..],
+                                definition_sites,
+                                definition_count,
+                                block_count,
+                                reachable_mask,
+                                @dominator_masks[..],
+                                resolved_flags,
+                                resolved_roots,
+                                resolved_root_blocks,
+                                0u64
+                            );
+                            chain_guard_fixpoint_loop(parameters, parameter_count, incoming_valid_flags, resolved_flags, resolved_roots, parameter_count);
+                            audit_all_uses_loop(
+                                parameters,
+                                parameter_count,
+                                uses,
+                                use_count,
+                                block_count,
+                                reachable_mask,
+                                @dominator_masks[..],
+                                resolved_flags,
+                                resolved_roots,
+                                @resolved_root_blocks[..],
+                                0u64
+                            );
+                            renumber_surviving_positions_loop(parameters, parameter_count, @resolved_flags[..], output_positions, 0u64, 0u64, 0u64)
+                        }
+                    }
+                }
+            }
     }
 }
