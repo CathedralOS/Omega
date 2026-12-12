@@ -84,7 +84,25 @@ pub fn validate_final_initialized_data_relocation_envelope(
         data_relocation_count += 1;
     }
 
-    let check_data_offsets = |offsets: &mut dyn Iterator<Item = usize>| -> Result<(), Diagnostic> {
+    if data_relocation_count == 0 {
+        return verify_unchanged_span(
+            encoded_data_bytes,
+            final_data_bytes,
+            0,
+            encoded_data_bytes.len(),
+            |pos| {
+                format!(
+                    "final initialized-data byte {pos} changed outside a declared Absolute64 relocation slot"
+                )
+            },
+        );
+    }
+
+    fn check_data_offsets(
+        encoded_data_bytes: &[u8],
+        final_data_bytes: &[u8],
+        offsets: impl Iterator<Item = usize>,
+    ) -> Result<(), Diagnostic> {
         let mut cursor = 0usize;
         for offset in offsets {
             if offset < cursor {
@@ -117,14 +135,14 @@ pub fn validate_final_initialized_data_relocation_envelope(
                 )
             },
         )
-    };
+    }
 
     if in_order {
-        let mut ordered = relocations
+        let ordered = relocations
             .records()
             .filter(|(_, relocation)| relocation.section == SectionKind::Data)
             .map(|(_, relocation)| relocation.offset);
-        check_data_offsets(&mut ordered)?;
+        check_data_offsets(encoded_data_bytes, final_data_bytes, ordered)?;
     } else {
         let mut offsets = Vec::with_capacity(data_relocation_count);
         for (_, relocation) in relocations.records() {
@@ -133,7 +151,7 @@ pub fn validate_final_initialized_data_relocation_envelope(
             }
         }
         offsets.sort_unstable();
-        check_data_offsets(&mut offsets.into_iter())?;
+        check_data_offsets(encoded_data_bytes, final_data_bytes, offsets.into_iter())?;
     }
     Ok(())
 }
@@ -186,59 +204,74 @@ pub fn validate_final_text_relocation_envelope(
         text_relocation_count += 1;
     }
 
-    let check_text_spans =
-        |spans: &mut dyn Iterator<Item = (usize, usize, u64)>| -> Result<(), Diagnostic> {
-            let mut cursor = 0usize;
-            for (offset, end, mask) in spans {
-                if offset < cursor {
-                    return Err(Diagnostic::error(format!(
-                        "text relocation at byte {offset} overlaps another relocation field"
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    ));
-                }
-                verify_unchanged_span(
-                    encoded_text_bytes,
-                    final_compiler_text,
-                    cursor,
-                    offset,
-                    |pos| {
-                        format!(
-                            "final compiler .text byte {pos} changed outside its declared relocation field"
-                        )
-                    },
-                )?;
-                let mask_bytes = mask.to_le_bytes();
-                for (mask_index, byte_offset) in (offset..end).enumerate() {
-                    let changed_bits =
-                        encoded_text_bytes[byte_offset] ^ final_compiler_text[byte_offset];
-                    if changed_bits & !mask_bytes[mask_index] != 0 {
-                        return Err(Diagnostic::error(format!(
-                            "final compiler .text byte {byte_offset} changed outside its declared relocation field"
-                        ))
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        ));
-                    }
-                }
-                cursor = end;
+    if text_relocation_count == 0 {
+        return verify_unchanged_span(
+            encoded_text_bytes,
+            final_compiler_text,
+            0,
+            encoded_text_bytes.len(),
+            |pos| {
+                format!(
+                    "final compiler .text byte {pos} changed outside its declared relocation field"
+                )
+            },
+        );
+    }
+
+    fn check_text_spans(
+        encoded_text_bytes: &[u8],
+        final_compiler_text: &[u8],
+        spans: impl Iterator<Item = (usize, usize, u64)>,
+    ) -> Result<(), Diagnostic> {
+        let mut cursor = 0usize;
+        for (offset, end, mask) in spans {
+            if offset < cursor {
+                return Err(Diagnostic::error(format!(
+                    "text relocation at byte {offset} overlaps another relocation field"
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
             }
             verify_unchanged_span(
                 encoded_text_bytes,
                 final_compiler_text,
                 cursor,
-                encoded_text_bytes.len(),
+                offset,
                 |pos| {
                     format!(
                         "final compiler .text byte {pos} changed outside its declared relocation field"
                     )
                 },
-            )
-        };
+            )?;
+            let mask_bytes = mask.to_le_bytes();
+            for (mask_index, byte_offset) in (offset..end).enumerate() {
+                let changed_bits =
+                    encoded_text_bytes[byte_offset] ^ final_compiler_text[byte_offset];
+                if changed_bits & !mask_bytes[mask_index] != 0 {
+                    return Err(Diagnostic::error(format!(
+                        "final compiler .text byte {byte_offset} changed outside its declared relocation field"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ));
+                }
+            }
+            cursor = end;
+        }
+        verify_unchanged_span(
+            encoded_text_bytes,
+            final_compiler_text,
+            cursor,
+            encoded_text_bytes.len(),
+            |pos| {
+                format!(
+                    "final compiler .text byte {pos} changed outside its declared relocation field"
+                )
+            },
+        )
+    }
 
     if in_order {
-        let mut ordered = relocations
+        let ordered = relocations
             .records()
             .filter(|(_, relocation)| relocation.section == SectionKind::Text)
             .map(|(_, relocation)| {
@@ -249,7 +282,7 @@ pub fn validate_final_text_relocation_envelope(
                     geometry.mask,
                 )
             });
-        check_text_spans(&mut ordered)?;
+        check_text_spans(encoded_text_bytes, final_compiler_text, ordered)?;
     } else {
         let mut spans = Vec::with_capacity(text_relocation_count);
         for (_, relocation) in relocations.records() {
@@ -263,7 +296,7 @@ pub fn validate_final_text_relocation_envelope(
             }
         }
         spans.sort_unstable_by_key(|&(offset, _, _)| offset);
-        check_text_spans(&mut spans.into_iter())?;
+        check_text_spans(encoded_text_bytes, final_compiler_text, spans.into_iter())?;
     }
 
     Ok(())
