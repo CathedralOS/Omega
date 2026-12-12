@@ -1,0 +1,8 @@
+use providers_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_compile_time_constants_providers" };
+    _ = builder.tests.group::<|test|::CompileTimeConstantsProvidersTests::run>();
+}

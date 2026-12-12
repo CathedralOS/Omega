@@ -1,0 +1,99 @@
+use providers.omg as cp;
+
+public trait CompileTimeConstantsProvidersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_multi_target_agreement_and_dedup()
+    satisfies CompileTimeConstantsProvidersTests::run
+    crashes? Trap
+{
+    let id_a: |cp|::ProviderIdentity = |cp|::provider_identity(10u64, 1u64, 100u64, 1000u64);
+    let id_b: |cp|::ProviderIdentity = |cp|::provider_identity(20u64, 1u64, 200u64, 2000u64);
+
+    // Two targets (0 and 1), two boundaries (101 and 102) arriving out of order;
+    // boundary 101 appears twice on target 0 (later choice overwrites earlier, matching Rust).
+    let reqs: [|cp|::TargetRequirementRow; 5] = [
+        |cp|::target_requirement_checked(0u64, 102u64, |cp|::COMP_MODE_CHECKED, 2u64, id_b),
+        |cp|::target_requirement_checked(0u64, 101u64, |cp|::COMP_MODE_CHECKED, 1u64, id_a),
+        |cp|::target_requirement_checked(1u64, 101u64, |cp|::COMP_MODE_CHECKED, 1u64, id_a),
+        |cp|::target_requirement_checked(1u64, 102u64, |cp|::COMP_MODE_CHECKED, 2u64, id_b),
+        |cp|::target_requirement_checked(0u64, 101u64, |cp|::COMP_MODE_CHECKED, 1u64, id_a)
+    ];
+    mutable out_sel: [|cp|::ProviderSelectionRow; 8];
+    let res: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices(2u64, @reqs[..], @mutable out_sel[..]);
+    require_true(res.error == |cp|::PROV_ERR_NONE);
+    let sc: u64 = res.selection_count;
+    require_true(sc == 2u64);
+    require_true(out_sel[0u64].selection_id == 2u64);
+    require_true(out_sel[1u64].selection_id == 1u64);
+
+    // Fixed-point merge closure: first round grows 0 -> 2, second identical round converges at 2.
+    mutable supplied: [|cp|::ProviderSelectionRow; 8];
+    let after1: u64 = |cp|::merge_reached_selections(@out_sel[..], 2u64, @mutable supplied[..], 0u64);
+    require_true(after1 == 2u64);
+    let after2: u64 = |cp|::merge_reached_selections(@out_sel[..], 2u64, @mutable supplied[..], 2u64);
+    require_true(after2 == 2u64);
+
+    // Dispatch classification mirrors `bind`.
+    let d_ind: |cp|::DispatchOutcome = |cp|::classify_provider_dispatch(false, 2u64, 0u64, 2u64);
+    require_true(d_ind.kind == |cp|::DISPATCH_INDEPENDENT);
+    let d_wait: |cp|::DispatchOutcome = |cp|::classify_provider_dispatch(true, 0u64, 0u64, 0u64);
+    require_true(d_wait.kind == |cp|::DISPATCH_AWAITING_TARGET);
+    let d_sel: |cp|::DispatchOutcome = |cp|::classify_provider_dispatch(true, 2u64, 7u64, after2);
+    require_true(d_sel.kind == |cp|::DISPATCH_SELECTED && d_sel.anchor_target == 7u64 && d_sel.selection_count == 2u64);
+}
+
+public machine test_refusals_independent_disagreement_and_missing()
+    satisfies CompileTimeConstantsProvidersTests::run
+    crashes? Trap
+{
+    let id_a: |cp|::ProviderIdentity = |cp|::provider_identity(10u64, 1u64, 100u64, 1000u64);
+    let id_b: |cp|::ProviderIdentity = |cp|::provider_identity(11u64, 1u64, 100u64, 1000u64);
+    mutable out_sel: [|cp|::ProviderSelectionRow; 8];
+
+    // 1. Independent composition mode refused immediately.
+    let ind_reqs: [|cp|::TargetRequirementRow; 1] = [|cp|::target_requirement_checked(0u64, 5u64, |cp|::COMP_MODE_INDEPENDENT, 1u64, id_a)];
+    let r_ind: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices(1u64, @ind_reqs[..], @mutable out_sel[..]);
+    require_true(r_ind.error == |cp|::PROV_ERR_INDEPENDENT_PROVIDER && r_ind.offending_boundary == 5u64);
+
+    // 2. Two targets select different provider heads for boundary 5 -> disagreement.
+    let dis_reqs: [|cp|::TargetRequirementRow; 2] = [
+        |cp|::target_requirement_checked(0u64, 5u64, |cp|::COMP_MODE_CHECKED, 1u64, id_a),
+        |cp|::target_requirement_checked(1u64, 5u64, |cp|::COMP_MODE_CHECKED, 2u64, id_b)
+    ];
+    let r_dis: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices(2u64, @dis_reqs[..], @mutable out_sel[..]);
+    require_true(r_dis.error == |cp|::PROV_ERR_TARGET_DISAGREEMENT && r_dis.offending_target == 1u64 && r_dis.offending_boundary == 5u64);
+
+    // 3. Target 0 has checked provider, target 1 misses boundary 5 -> disagreement.
+    let half_reqs: [|cp|::TargetRequirementRow; 2] = [
+        |cp|::target_requirement_checked(0u64, 5u64, |cp|::COMP_MODE_CHECKED, 1u64, id_a),
+        |cp|::target_requirement_missing(1u64, 5u64)
+    ];
+    let r_half: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices(2u64, @half_reqs[..], @mutable out_sel[..]);
+    require_true(r_half.error == |cp|::PROV_ERR_TARGET_DISAGREEMENT && r_half.offending_target == 1u64);
+
+    // 4. Both targets lack a checked provider for boundary 5 -> missing checked provider on anchor.
+    let miss_reqs: [|cp|::TargetRequirementRow; 2] = [
+        |cp|::target_requirement_missing(0u64, 5u64),
+        |cp|::target_requirement_missing(1u64, 5u64)
+    ];
+    let r_miss: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices(2u64, @miss_reqs[..], @mutable out_sel[..]);
+    require_true(r_miss.error == |cp|::PROV_ERR_MISSING_CHECKED_PROVIDER && r_miss.offending_boundary == 5u64);
+}

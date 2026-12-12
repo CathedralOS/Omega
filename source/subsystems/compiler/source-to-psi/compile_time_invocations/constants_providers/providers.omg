@@ -1,0 +1,746 @@
+// Cross-target checked provider agreement and fixed-point binding closure for compile-time constants.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/providers.rs` 1:1.
+
+public const MAX_TARGETS: u64 = 16u64;
+public const MAX_BOUNDARIES: u64 = 64u64;
+public const MAX_REQUIREMENTS: u64 = 256u64;
+public const MAX_SELECTIONS: u64 = 128u64;
+
+public const COMP_MODE_CHECKED: u8 = 0u8;
+public const COMP_MODE_INDEPENDENT: u8 = 1u8;
+
+public const PROV_ERR_NONE: u8 = 0u8;
+public const PROV_ERR_NO_TARGETS: u8 = 1u8;
+public const PROV_ERR_INDEPENDENT_PROVIDER: u8 = 2u8;
+public const PROV_ERR_TARGET_DISAGREEMENT: u8 = 3u8;
+public const PROV_ERR_MISSING_CHECKED_PROVIDER: u8 = 4u8;
+public const PROV_ERR_CAPACITY: u8 = 5u8;
+
+public const DISPATCH_INDEPENDENT: u8 = 0u8;
+public const DISPATCH_SELECTED: u8 = 1u8;
+public const DISPATCH_AWAITING_TARGET: u8 = 2u8;
+
+public data ProviderIdentity [copy] {
+    value_head: u64;
+    package_id: u64;
+    applied_hash: u64;
+    application_identity: u64;
+}
+
+public data ProviderSelectionRow [copy] {
+    selection_id: u64;
+    identity: ProviderIdentity;
+}
+
+public data TargetRequirementRow [copy] {
+    target_index: u64;
+    boundary_id: u64;
+    has_checked: bool;
+    composition_mode: u8;
+    selection: ProviderSelectionRow;
+}
+
+public data ChoicesOutcome [copy] {
+    error: u8;
+    offending_target: u64;
+    offending_boundary: u64;
+    selection_count: u64;
+}
+
+public data DispatchOutcome [copy] {
+    kind: u8;
+    anchor_target: u64;
+    selection_count: u64;
+}
+
+data TargetBoundaryChoice [copy] {
+    target_index: u64;
+    boundary_id: u64;
+    order: u64;
+    identity: ProviderIdentity;
+}
+
+data ChoiceLookup [copy] {
+    found: bool;
+    identity: ProviderIdentity;
+}
+
+data CollectOutcome [copy] {
+    error: u8;
+    offending_target: u64;
+    offending_boundary: u64;
+    boundary_count: u64;
+    choice_count: u64;
+    selection_count: u64;
+}
+
+data AgreeOutcome [copy] {
+    error: u8;
+    offending_target: u64;
+    offending_boundary: u64;
+}
+
+public machine provider_identity(
+    value_head: u64,
+    package_id: u64,
+    applied_hash: u64,
+    application_identity: u64
+) -> ProviderIdentity {
+    ProviderIdentity {
+        value_head: value_head,
+        package_id: package_id,
+        applied_hash: applied_hash,
+        application_identity: application_identity
+    }
+}
+
+public machine provider_identity_eq(
+    left: ProviderIdentity,
+    right: ProviderIdentity
+) -> bool {
+    left.value_head == right.value_head && left.package_id == right.package_id && left.applied_hash == right.applied_hash && left.application_identity == right.application_identity
+}
+
+public machine selection_row_eq(
+    left: ProviderSelectionRow,
+    right: ProviderSelectionRow
+) -> bool {
+    left.selection_id == right.selection_id && provider_identity_eq(left.identity, right.identity)
+}
+
+public machine target_requirement_checked(
+    target_index: u64,
+    boundary_id: u64,
+    composition_mode: u8,
+    selection_id: u64,
+    identity: ProviderIdentity
+) -> TargetRequirementRow {
+    TargetRequirementRow {
+        target_index: target_index,
+        boundary_id: boundary_id,
+        has_checked: true,
+        composition_mode: composition_mode,
+        selection: ProviderSelectionRow { selection_id: selection_id, identity: identity }
+    }
+}
+
+public machine target_requirement_missing(
+    target_index: u64,
+    boundary_id: u64
+) -> TargetRequirementRow {
+    TargetRequirementRow {
+        target_index: target_index,
+        boundary_id: boundary_id,
+        has_checked: false,
+        composition_mode: COMP_MODE_CHECKED,
+        selection: ProviderSelectionRow {
+            selection_id: 0u64,
+            identity: provider_identity(0u64, 0u64, 0u64, 0u64)
+        }
+    }
+}
+
+machine selections_contains_loop(
+    selections: @[ProviderSelectionRow],
+    len: u64,
+    idx: u64,
+    target: ProviderSelectionRow
+) -> bool
+    requires len <= selections.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match selection_row_eq(selections[idx], target) {
+                true -> true,
+                false -> selections_contains_loop(selections, len, idx + 1u64, target)
+            }
+    }
+}
+
+machine insert_u64_sorted(
+    arr: @mutable [u64],
+    pos: u64,
+    val: u64
+)
+    requires pos < arr.length
+    reaches none
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            arr[0u64] = val;
+        },
+        false -> {
+            let prev: u64 = arr[pos - 1u64];
+            match val < prev {
+                true -> {
+                    arr[pos] = prev;
+                    insert_u64_sorted(arr, pos - 1u64, val)
+                },
+                false -> {
+                    arr[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    arr: @mutable [u64],
+    idx: u64,
+    len: u64
+)
+    requires len <= arr.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            let v: u64 = arr[idx];
+            insert_u64_sorted(arr, idx, v);
+            sort_u64_loop(arr, idx + 1u64, len)
+        }
+    }
+}
+
+machine dedup_u64_loop(
+    arr: @mutable [u64],
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= arr.length && len <= MAX_REQUIREMENTS && read_idx <= len && write_idx <= len && write_idx >= 1u64
+    ensures result <= len
+    reaches none
+    terminates by len - read_idx
+{
+    match read_idx == len {
+        true -> write_idx,
+        false -> {
+            let cur: u64 = arr[read_idx];
+            let prev: u64 = arr[write_idx - 1u64];
+            match cur == prev {
+                true -> dedup_u64_loop(arr, read_idx + 1u64, write_idx, len),
+                false ->
+                    match write_idx < len {
+                        true -> {
+                            arr[write_idx] = cur;
+                            dedup_u64_loop(arr, read_idx + 1u64, write_idx + 1u64, len)
+                        },
+                        false -> write_idx
+                    }
+            }
+        }
+    }
+}
+
+machine choice_lt(
+    a: TargetBoundaryChoice,
+    b: TargetBoundaryChoice
+) -> bool {
+    match a.target_index != b.target_index {
+        true -> a.target_index < b.target_index,
+        false ->
+            match a.boundary_id != b.boundary_id {
+                true -> a.boundary_id < b.boundary_id,
+                false -> a.order < b.order
+            }
+    }
+}
+
+machine insert_choice_sorted(
+    arr: @mutable [TargetBoundaryChoice],
+    pos: u64,
+    item: TargetBoundaryChoice
+)
+    requires pos < arr.length
+    reaches none
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            arr[0u64] = item;
+        },
+        false -> {
+            let prev: TargetBoundaryChoice = arr[pos - 1u64];
+            match choice_lt(item, prev) {
+                true -> {
+                    arr[pos] = prev;
+                    insert_choice_sorted(arr, pos - 1u64, item)
+                },
+                false -> {
+                    arr[pos] = item;
+                }
+            }
+        }
+    }
+}
+
+machine sort_choices_loop(
+    arr: @mutable [TargetBoundaryChoice],
+    idx: u64,
+    len: u64
+)
+    requires len <= arr.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            let item: TargetBoundaryChoice = arr[idx];
+            insert_choice_sorted(arr, idx, item);
+            sort_choices_loop(arr, idx + 1u64, len)
+        }
+    }
+}
+
+// Keeps the latest (highest `order`) entry per `(target_index, boundary_id)` pair,
+// matching `selected[slot].1 = ...` overwrite semantics in `constants/providers.rs`.
+machine dedup_choices_keep_last_loop(
+    arr: @mutable [TargetBoundaryChoice],
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= arr.length && len <= MAX_REQUIREMENTS && read_idx <= len && write_idx <= len && write_idx >= 1u64
+    ensures result <= len
+    reaches none
+    terminates by len - read_idx
+{
+    match read_idx == len {
+        true -> write_idx,
+        false -> {
+            let cur: TargetBoundaryChoice = arr[read_idx];
+            let prev: TargetBoundaryChoice = arr[write_idx - 1u64];
+            match cur.target_index == prev.target_index && cur.boundary_id == prev.boundary_id {
+                true -> {
+                    arr[write_idx - 1u64] = cur;
+                    dedup_choices_keep_last_loop(arr, read_idx + 1u64, write_idx, len)
+                },
+                false ->
+                    match write_idx < len {
+                        true -> {
+                            arr[write_idx] = cur;
+                            dedup_choices_keep_last_loop(arr, read_idx + 1u64, write_idx + 1u64, len)
+                        },
+                        false -> write_idx
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_target_choice(
+    arr: @[TargetBoundaryChoice],
+    lo: u64,
+    span: u64,
+    target_index: u64,
+    boundary_id: u64
+) -> ChoiceLookup
+    requires lo <= arr.length && span <= arr.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> ChoiceLookup {
+                found: false,
+                identity: provider_identity(0u64, 0u64, 0u64, 0u64)
+            },
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < arr.length - lo {
+                false -> ChoiceLookup {
+                        found: false,
+                        identity: provider_identity(0u64, 0u64, 0u64, 0u64)
+                    },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: TargetBoundaryChoice = arr[mid];
+                    match cur.target_index == target_index && cur.boundary_id == boundary_id {
+                        true -> ChoiceLookup { found: true, identity: cur.identity },
+                        false -> {
+                            let is_less: bool = match cur.target_index != target_index {
+                                true -> cur.target_index < target_index,
+                                false -> cur.boundary_id < boundary_id
+                            };
+                            match is_less {
+                                true -> lookup_target_choice(arr, mid + 1u64, span_m1 - half, target_index, boundary_id),
+                                false -> lookup_target_choice(arr, lo, half, target_index, boundary_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_requirements_loop(
+    requirements: @[TargetRequirementRow],
+    idx: u64,
+    target_count: u64,
+    boundaries: @mutable [u64],
+    b_count: u64,
+    choices: @mutable [TargetBoundaryChoice],
+    c_count: u64,
+    out_selections: @mutable [ProviderSelectionRow],
+    sel_count: u64
+) -> CollectOutcome
+    requires idx <= requirements.length
+        && requirements.length <= MAX_REQUIREMENTS
+        && boundaries.length == MAX_REQUIREMENTS
+        && choices.length == MAX_REQUIREMENTS
+        && b_count <= MAX_REQUIREMENTS
+        && c_count <= MAX_REQUIREMENTS
+        && sel_count <= out_selections.length
+        && out_selections.length <= MAX_SELECTIONS
+    ensures result.boundary_count <= MAX_REQUIREMENTS && result.choice_count <= MAX_REQUIREMENTS && result.selection_count <= out_selections.length
+    reaches none
+    terminates by requirements.length - idx
+{
+    match idx == requirements.length {
+        true ->
+            CollectOutcome {
+                error: PROV_ERR_NONE,
+                offending_target: 0u64,
+                offending_boundary: 0u64,
+                boundary_count: b_count,
+                choice_count: c_count,
+                selection_count: sel_count
+            },
+        false -> {
+            let row: TargetRequirementRow = requirements[idx];
+            match row.target_index < target_count && b_count < MAX_REQUIREMENTS {
+                false ->
+                    CollectOutcome {
+                        error: PROV_ERR_CAPACITY,
+                        offending_target: row.target_index,
+                        offending_boundary: row.boundary_id,
+                        boundary_count: b_count,
+                        choice_count: c_count,
+                        selection_count: sel_count
+                    },
+                true -> {
+                    boundaries[b_count] = row.boundary_id;
+                    let next_b: u64 = b_count + 1u64;
+                    match !row.has_checked {
+                        true ->
+                            collect_requirements_loop(requirements, idx + 1u64, target_count, boundaries, next_b, choices, c_count, out_selections, sel_count),
+                        false ->
+                            match row.composition_mode == COMP_MODE_INDEPENDENT {
+                                true ->
+                                    CollectOutcome {
+                                        error: PROV_ERR_INDEPENDENT_PROVIDER,
+                                        offending_target: row.target_index,
+                                        offending_boundary: row.boundary_id,
+                                        boundary_count: next_b,
+                                        choice_count: c_count,
+                                        selection_count: sel_count
+                                    },
+                                false ->
+                                    match c_count < MAX_REQUIREMENTS {
+                                        false ->
+                                            CollectOutcome {
+                                                error: PROV_ERR_CAPACITY,
+                                                offending_target: row.target_index,
+                                                offending_boundary: row.boundary_id,
+                                                boundary_count: next_b,
+                                                choice_count: c_count,
+                                                selection_count: sel_count
+                                            },
+                                        true -> {
+                                            choices[c_count] = TargetBoundaryChoice {
+                                                target_index: row.target_index,
+                                                boundary_id: row.boundary_id,
+                                                order: idx,
+                                                identity: row.selection.identity
+                                            };
+                                            let already: bool = selections_contains_loop(@out_selections[..], sel_count, 0u64, row.selection);
+                                            match already {
+                                                true ->
+                                                    collect_requirements_loop(
+                                                        requirements,
+                                                        idx + 1u64,
+                                                        target_count,
+                                                        boundaries,
+                                                        next_b,
+                                                        choices,
+                                                        c_count + 1u64,
+                                                        out_selections,
+                                                        sel_count
+                                                    ),
+                                                false ->
+                                                    match sel_count < out_selections.length {
+                                                        false ->
+                                                            CollectOutcome {
+                                                                error: PROV_ERR_CAPACITY,
+                                                                offending_target: row.target_index,
+                                                                offending_boundary: row.boundary_id,
+                                                                boundary_count: next_b,
+                                                                choice_count: c_count + 1u64,
+                                                                selection_count: sel_count
+                                                            },
+                                                        true -> {
+                                                            out_selections[sel_count] = row.selection;
+                                                            collect_requirements_loop(
+                                                                requirements,
+                                                                idx + 1u64,
+                                                                target_count,
+                                                                boundaries,
+                                                                next_b,
+                                                                choices,
+                                                                c_count + 1u64,
+                                                                out_selections,
+                                                                sel_count + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_other_targets_loop(
+    boundary_id: u64,
+    first: ChoiceLookup,
+    target_idx: u64,
+    target_count: u64,
+    choices: @[TargetBoundaryChoice],
+    choice_count: u64
+) -> AgreeOutcome
+    requires target_idx <= target_count && choice_count <= choices.length
+    reaches none
+    terminates by target_count - target_idx
+{
+    match target_idx == target_count {
+        true -> AgreeOutcome {
+                error: PROV_ERR_NONE,
+                offending_target: 0u64,
+                offending_boundary: 0u64
+            },
+        false -> {
+            let other: ChoiceLookup = lookup_target_choice(choices, 0u64, choice_count, target_idx, boundary_id);
+            let agrees: bool = (first.found && other.found && provider_identity_eq(first.identity, other.identity)) || (!first.found && !other.found);
+            match !agrees {
+                true -> AgreeOutcome {
+                        error: PROV_ERR_TARGET_DISAGREEMENT,
+                        offending_target: target_idx,
+                        offending_boundary: boundary_id
+                    },
+                false -> verify_other_targets_loop(boundary_id, first, target_idx + 1u64, target_count, choices, choice_count)
+            }
+        }
+    }
+}
+
+machine verify_boundaries_loop(
+    boundaries: @[u64],
+    b_idx: u64,
+    b_count: u64,
+    target_count: u64,
+    choices: @[TargetBoundaryChoice],
+    choice_count: u64
+) -> AgreeOutcome
+    requires target_count >= 1u64 && b_count <= boundaries.length && b_idx <= b_count && choice_count <= choices.length
+    reaches none
+    terminates by b_count - b_idx
+{
+    match b_idx == b_count {
+        true -> AgreeOutcome {
+                error: PROV_ERR_NONE,
+                offending_target: 0u64,
+                offending_boundary: 0u64
+            },
+        false -> {
+            let boundary_id: u64 = boundaries[b_idx];
+            let first: ChoiceLookup = lookup_target_choice(choices, 0u64, choice_count, 0u64, boundary_id);
+            let other_res: AgreeOutcome = verify_other_targets_loop(boundary_id, first, 1u64, target_count, choices, choice_count);
+            match other_res.error != PROV_ERR_NONE {
+                true -> other_res,
+                false ->
+                    match !first.found {
+                        true -> AgreeOutcome {
+                                error: PROV_ERR_MISSING_CHECKED_PROVIDER,
+                                offending_target: 0u64,
+                                offending_boundary: boundary_id
+                            },
+                        false -> verify_boundaries_loop(boundaries, b_idx + 1u64, b_count, target_count, choices, choice_count)
+                    }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `constants::providers::choices`:
+/// Rejects `Independent` providers, verifies every reached boundary agrees across all
+/// targets on the exact checked provider identity, requires the anchor target to have
+/// a unique checked implementation, and returns deduplicated selections.
+public machine resolve_provider_choices(
+    target_count: u64,
+    requirements: @[TargetRequirementRow],
+    out_selections: @mutable [ProviderSelectionRow]
+) -> ChoicesOutcome
+    requires target_count <= MAX_TARGETS && requirements.length <= MAX_REQUIREMENTS && out_selections.length <= MAX_SELECTIONS
+{
+    match target_count == 0u64 {
+        true -> ChoicesOutcome {
+                error: PROV_ERR_NO_TARGETS,
+                offending_target: 0u64,
+                offending_boundary: 0u64,
+                selection_count: 0u64
+            },
+        false -> {
+            mutable boundaries: [u64; 256];
+            mutable choices: [TargetBoundaryChoice; 256];
+            let collected: CollectOutcome = collect_requirements_loop(
+                requirements,
+                0u64,
+                target_count,
+                @mutable boundaries[..],
+                0u64,
+                @mutable choices[..],
+                0u64,
+                out_selections,
+                0u64
+            );
+            match collected.error != PROV_ERR_NONE {
+                true ->
+                    ChoicesOutcome {
+                        error: collected.error,
+                        offending_target: collected.offending_target,
+                        offending_boundary: collected.offending_boundary,
+                        selection_count: 0u64
+                    },
+                false -> {
+                    let unique_b: u64 = match collected.boundary_count == 0u64 {
+                        true -> 0u64,
+                        false -> {
+                            sort_u64_loop(@mutable boundaries[..], 0u64, collected.boundary_count);
+                            dedup_u64_loop(@mutable boundaries[..], 1u64, 1u64, collected.boundary_count)
+                        }
+                    };
+                    let unique_c: u64 = match collected.choice_count == 0u64 {
+                        true -> 0u64,
+                        false -> {
+                            sort_choices_loop(@mutable choices[..], 0u64, collected.choice_count);
+                            dedup_choices_keep_last_loop(@mutable choices[..], 1u64, 1u64, collected.choice_count)
+                        }
+                    };
+                    let verified: AgreeOutcome = verify_boundaries_loop(@boundaries[..], 0u64, unique_b, target_count, @choices[..], unique_c);
+                    match verified.error != PROV_ERR_NONE {
+                        true ->
+                            ChoicesOutcome {
+                                error: verified.error,
+                                offending_target: verified.offending_target,
+                                offending_boundary: verified.offending_boundary,
+                                selection_count: 0u64
+                            },
+                        false ->
+                            ChoicesOutcome {
+                                error: PROV_ERR_NONE,
+                                offending_target: 0u64,
+                                offending_boundary: 0u64,
+                                selection_count: collected.selection_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Merge newly reached selections into `supplied` and report whether the
+/// fixed-point closure grew (`true` -> continue binding, `false` -> converged).
+public machine merge_reached_selections(
+    reached: @[ProviderSelectionRow],
+    reached_count: u64,
+    supplied: @mutable [ProviderSelectionRow],
+    supplied_count: u64
+) -> u64
+    requires reached_count <= reached.length && supplied_count <= supplied.length && supplied.length <= MAX_SELECTIONS
+    ensures result <= supplied.length && supplied_count <= result
+{
+    merge_loop(reached, reached_count, 0u64, supplied, supplied_count)
+
+    machine merge_loop(
+        reached: @[ProviderSelectionRow],
+        reached_count: u64,
+        idx: u64,
+        supplied: @mutable [ProviderSelectionRow],
+        count: u64
+    ) -> u64
+        requires reached_count <= reached.length && idx <= reached_count && count <= supplied.length && supplied.length <= MAX_SELECTIONS
+        ensures result <= supplied.length && count <= result
+        reaches none
+        terminates by reached_count - idx
+    {
+        match idx == reached_count {
+            true -> count,
+            false -> {
+                let row: ProviderSelectionRow = reached[idx];
+                match selections_contains_loop(@supplied[..], count, 0u64, row) {
+                    true -> merge_loop(reached, reached_count, idx + 1u64, supplied, count),
+                    false ->
+                        match count < supplied.length {
+                            false -> count,
+                            true -> {
+                                supplied[count] = row;
+                                merge_loop(reached, reached_count, idx + 1u64, supplied, count + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of the `Dispatch` classification header in `constants::providers::bind`.
+public machine classify_provider_dispatch(
+    needs_selected_provider: bool,
+    target_count: u64,
+    anchor_target: u64,
+    reached_count: u64
+) -> DispatchOutcome {
+    match !needs_selected_provider {
+        true -> DispatchOutcome {
+                kind: DISPATCH_INDEPENDENT,
+                anchor_target: 0u64,
+                selection_count: 0u64
+            },
+        false ->
+            match target_count == 0u64 {
+                true -> DispatchOutcome {
+                        kind: DISPATCH_AWAITING_TARGET,
+                        anchor_target: 0u64,
+                        selection_count: 0u64
+                    },
+                false ->
+                    match reached_count == 0u64 {
+                        true -> DispatchOutcome {
+                                kind: DISPATCH_INDEPENDENT,
+                                anchor_target: 0u64,
+                                selection_count: 0u64
+                            },
+                        false -> DispatchOutcome {
+                                kind: DISPATCH_SELECTED,
+                                anchor_target: anchor_target,
+                                selection_count: reached_count
+                            }
+                    }
+            }
+    }
+}

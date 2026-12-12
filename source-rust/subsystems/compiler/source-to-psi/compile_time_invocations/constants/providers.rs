@@ -26,8 +26,9 @@ fn choices(
                 .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
         ]
     })?;
-    let mut targets = Vec::new();
-    let mut boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, String)> = Vec::new();
+    let mut targets = Vec::with_capacity(inputs.targets.len());
+    let mut boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, usize, String)> = Vec::new();
+    let mut boundary_order = 0usize;
     for &target in inputs.targets {
         let demand = PreparedTargetSupply::prepare(TargetSupplyRequest {
             purpose: SupplyPurpose::CompilerInvocation,
@@ -43,18 +44,15 @@ fn choices(
             target: Some(target),
             numeric_support: None,
         })?;
-        let mut selected: Vec<(semantic_vocabulary::BoundaryMachineId, _)> = Vec::new();
-        for requirement in demand.requirements() {
-            match boundaries.binary_search_by_key(&requirement.reached.boundary, |&(b, _)| b) {
-                Ok(slot) => boundaries[slot].1 = requirement.reached.name.clone(),
-                Err(slot) => boundaries.insert(
-                    slot,
-                    (
-                        requirement.reached.boundary,
-                        requirement.reached.name.clone(),
-                    ),
-                ),
-            }
+        let mut selected: Vec<(semantic_vocabulary::BoundaryMachineId, usize, _)> =
+            Vec::with_capacity(demand.requirements().len());
+        for (req_order, requirement) in demand.requirements().iter().enumerate() {
+            boundaries.push((
+                requirement.reached.boundary,
+                boundary_order,
+                requirement.reached.name.clone(),
+            ));
+            boundary_order += 1;
             let Some(provider) = requirement.chosen().and_then(|supply| supply.checked()) else {
                 continue;
             };
@@ -69,20 +67,43 @@ fn choices(
                     .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
                 ]);
             }
-            match selected.binary_search_by_key(&requirement.reached.boundary, |&(b, _)| b) {
-                Ok(slot) => selected[slot].1 = provider.provider_type.clone(),
-                Err(slot) => selected.insert(
-                    slot,
-                    (requirement.reached.boundary, provider.provider_type.clone()),
-                ),
-            }
+            selected.push((
+                requirement.reached.boundary,
+                req_order,
+                provider.provider_type.clone(),
+            ));
             if !selections.contains(provider) {
                 selections.push(provider.clone());
             }
         }
-        targets.push((target, selected));
+        selected.sort_unstable_by_key(|&(b, order, _)| (b, order));
+        // Retain the last (highest-order) entry per boundary, matching prior overwrite semantics.
+        let mut collapsed_selected: Vec<(semantic_vocabulary::BoundaryMachineId, _)> =
+            Vec::with_capacity(selected.len());
+        for (boundary, _, provider_type) in selected {
+            if let Some(last) = collapsed_selected.last_mut()
+                && last.0 == boundary
+            {
+                last.1 = provider_type;
+            } else {
+                collapsed_selected.push((boundary, provider_type));
+            }
+        }
+        targets.push((target, collapsed_selected));
     }
-    for (boundary, requirement) in boundaries {
+    boundaries.sort_unstable_by_key(|&(b, order, _)| (b, order));
+    let mut collapsed_boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, String)> =
+        Vec::with_capacity(boundaries.len());
+    for (boundary, _, name) in boundaries {
+        if let Some(last) = collapsed_boundaries.last_mut()
+            && last.0 == boundary
+        {
+            last.1 = name;
+        } else {
+            collapsed_boundaries.push((boundary, name));
+        }
+    }
+    for (boundary, requirement) in collapsed_boundaries {
         let (anchor, anchor_row) = &targets[0];
         let first = anchor_row
             .binary_search_by_key(&boundary, |&(b, _)| b)
