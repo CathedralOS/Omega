@@ -207,16 +207,24 @@ public machine sort_structural_producers(
     machine insertion_sort(
         rows: @mutable [StructuralProducer],
         len: u64,
-        i: u64
+        producer_index: u64
     )
-        requires len <= rows.length && i >= 1u64 && i <= len
-        terminates by len - i
+        requires len <= rows.length && producer_index >= 1u64 && producer_index <= len
+        terminates by len - producer_index
     {
-        transition i < len {
+        transition producer_index < len {
             true -> {
-                let key: StructuralProducer = rows[i];
-                shift_right(rows, i, key);
-                insertion_sort(rows, len, i + 1u64)
+                let prev_index: u64 = producer_index - 1u64;
+                let prev: StructuralProducer = rows[prev_index];
+                let key: StructuralProducer = rows[producer_index];
+                transition prev.place_id > key.place_id {
+                    true -> {
+                        rows[producer_index] = prev;
+                        shift_right(rows, prev_index, key);
+                        insertion_sort(rows, len, producer_index + 1u64)
+                    },
+                    _ -> insertion_sort(rows, len, producer_index + 1u64)
+                }
             },
             _ -> done()
         }

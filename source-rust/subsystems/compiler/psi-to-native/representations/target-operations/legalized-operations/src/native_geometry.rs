@@ -185,7 +185,11 @@ impl<'a> NativeGeometries<'a> {
             }
             catalogs.push((rows, bounds));
         }
-        if catalogs.len() > 1 {
+        if catalogs.len() > 1
+            && !catalogs
+                .windows(2)
+                .all(|pair| Self::key(pair[0].0, pair[0].1) < Self::key(pair[1].0, pair[1].1))
+        {
             if !catalogs.is_sorted_by_key(|(rows, bounds)| Self::key(rows, *bounds)) {
                 catalogs.sort_unstable_by_key(|(rows, bounds)| Self::key(rows, *bounds));
             }

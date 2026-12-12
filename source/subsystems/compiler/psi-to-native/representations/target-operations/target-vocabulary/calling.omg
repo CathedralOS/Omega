@@ -398,13 +398,38 @@ public machine validate_call_completion(
     receipts: @[CompletionReceiptSummary],
     claim_transfers: @[ClaimTransferSummary]
 ) -> u8 {
-    transition !all_unique_u64(source_claim_ids, 0u64) {
+    let claims_unique: bool = match source_claim_ids.length <= 1u64 {
+        true -> true,
+        _ ->
+            match is_strictly_ascending_u64(source_claim_ids, 1u64) {
+                true -> true,
+                _ -> all_unique_u64(source_claim_ids, 0u64)
+            }
+    };
+    transition !claims_unique {
         true -> SOURCE_ERR_COMPLETION_EVIDENCE,
         _ -> {
             transition receipts.length != claim_transfers.length {
                 true -> SOURCE_ERR_COMPLETION_EVIDENCE,
                 _ -> check_receipts(structural_count, receipts, claim_transfers, 0u64)
             }
+        }
+    }
+
+    machine is_strictly_ascending_u64(
+        ids: @[u64],
+        claim_index: u64
+    ) -> bool
+        requires ids.length >= 1u64 && claim_index >= 1u64 && claim_index <= ids.length
+        terminates by ids.length - claim_index
+    {
+        transition claim_index < ids.length {
+            true ->
+                match ids[claim_index - 1u64] < ids[claim_index] {
+                    true -> is_strictly_ascending_u64(ids, claim_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
         }
     }
 
