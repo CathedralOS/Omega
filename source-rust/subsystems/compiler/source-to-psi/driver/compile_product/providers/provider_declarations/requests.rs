@@ -197,16 +197,15 @@ pub(crate) fn collect_provider_records(
     executed: &[ExecutedProductSelection],
     operation: BuildOperation,
 ) -> Result<Vec<ProviderSelection>, Vec<Diagnostic>> {
-    let requests = declared
+    let has_declared = declared
         .iter()
-        .filter(|request| request.operation == operation)
-        .collect::<Vec<_>>();
+        .any(|request| request.operation == operation);
     let mut events = executed
         .iter()
         .enumerate()
         .filter(|(_, event)| event.request.operation == operation)
         .peekable();
-    if requests.is_empty() && events.peek().is_none() {
+    if !has_declared && events.peek().is_none() {
         return Ok(Vec::new());
     }
     let typed = context.typed;

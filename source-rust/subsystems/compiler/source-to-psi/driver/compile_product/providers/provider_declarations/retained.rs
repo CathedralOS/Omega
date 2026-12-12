@@ -92,8 +92,11 @@ pub(crate) fn rejoin_in_scope(
     scope: source_provenance::DependencyScope,
     defaults: bool,
 ) -> Result<Vec<ProviderSelection>, Vec<Diagnostic>> {
+    if retained.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut candidates = crate::source_symbols::SourceSpanCandidates::default();
-    let mut selections = Vec::new();
+    let mut selections = Vec::with_capacity(if defaults { 0 } else { retained.len() });
     for choice in retained {
         if defaults {
             let sources = typed.symbols.source_map();
@@ -288,11 +291,17 @@ fn rejoin_provider_selection(
         rejoined_provider
     };
     let named = |program: &TypedTrees, symbol| {
-        identity(
-            ProviderPlanningContext::new(program, scope),
+        let symbols = &program.symbols;
+        let canonical_path = symbols.display_path(symbol, "::");
+        ProviderSelectionIdentity {
             symbol,
-            &program.symbols.display_path(symbol, "::"),
-        )
+            application: Default::default(),
+            applied: false,
+            application_identity: None,
+            package: symbols.symbol_package_identity(symbol),
+            authored_path: canonical_path.clone(),
+            canonical_path,
+        }
     };
     let subject_identity = match &retained.subject {
         RetainedProviderSubject::Declaration {

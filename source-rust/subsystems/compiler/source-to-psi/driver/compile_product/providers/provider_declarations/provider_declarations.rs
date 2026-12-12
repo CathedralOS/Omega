@@ -71,12 +71,15 @@ pub(crate) fn form(
     }
     let (provider, record_constants) = record::for_slot(context, &slot, provider)?;
     let slot_kind = typed.symbols.get(slot.symbol).kind;
+    let slot_trait = if slot_kind == SymbolKind::Trait {
+        typed.trait_definition_by_symbol(slot.symbol)
+    } else {
+        None
+    };
     // A slot or provider with parameters is selected only as one
     // closed application of them, which its identity then states.
     if slot.application_identity.is_none()
-        && typed
-            .trait_definition_by_symbol(slot.symbol)
-            .is_some_and(|definition| !definition.type_parameters.is_empty())
+        && slot_trait.is_some_and(|definition| !definition.type_parameters.is_empty())
     {
         return Err(Diagnostic::error(format!(
             "no product route yet: provider slot `{}` requires its complete static application",
@@ -84,17 +87,11 @@ pub(crate) fn form(
         ))
         .with_refusal_kind(DriverRefusalKind::ProviderApplicationMismatch));
     }
-    let subject = if slot_kind == SymbolKind::Trait
-        && typed
-            .traits()
-            .iter()
-            .any(|definition| definition.symbol == slot.symbol && definition.is_boundary)
-    {
+    let subject = if slot_trait.is_some_and(|definition| definition.is_boundary) {
         ProviderSelectionSubject::BoundaryTrait(slot)
     } else if slot_kind == SymbolKind::Machine
-        && typed.machines().iter().any(|requirement| {
-            requirement.symbol == slot.symbol
-                && requirement.spelling.is_none()
+        && typed.machine(slot.symbol).is_some_and(|requirement| {
+            requirement.spelling.is_none()
                 && requirement.supply_mode
                     == source_declarations::MachineSupplyMode::TopLevelRequirement
         })
@@ -115,10 +112,7 @@ pub(crate) fn form(
         ))
         .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
     };
-    let implementation = typed
-        .conformances()
-        .iter()
-        .find(|definition| definition.symbol == provider.symbol);
+    let implementation = typed.conformance_by_symbol(provider.symbol);
     if implementation.is_none() {
         return Err(Diagnostic::error(format!(
             "provider selection `{}` is not a static operation record from a named implementation; a data type is not a provider value",
@@ -150,17 +144,30 @@ pub(crate) fn form(
                     .iter()
                     .all(|ordinal| usize::try_from(*ordinal).is_ok_and(|ordinal| ordinal < own))
         });
-        for row in &implementation.rows {
-            let inherited_without_lifetimes = typed
-                .trait_definition_by_symbol(row.declaring_trait)
-                .is_some_and(|declaring| declaring.lifetime_parameters.is_empty());
-            let direct = root.is_some_and(|root| root.symbol == row.declaring_trait);
-            if !spelled || !(direct || inherited_without_lifetimes) {
+        if !spelled {
+            if let Some(row) = implementation.rows.first() {
                 return Err(Diagnostic::error(format!(
                     "named provider `{}` requires an unsupported inherited declaring-trait lifetime application for `{}`; the exact parent substitution is not retained",
                     provider.authored_path, row.requirement_name,
                 ))
                 .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
+            }
+        } else {
+            for row in &implementation.rows {
+                let direct = root.is_some_and(|root| root.symbol == row.declaring_trait);
+                if direct {
+                    continue;
+                }
+                let inherited_without_lifetimes = typed
+                    .trait_definition_by_symbol(row.declaring_trait)
+                    .is_some_and(|declaring| declaring.lifetime_parameters.is_empty());
+                if !inherited_without_lifetimes {
+                    return Err(Diagnostic::error(format!(
+                        "named provider `{}` requires an unsupported inherited declaring-trait lifetime application for `{}`; the exact parent substitution is not retained",
+                        provider.authored_path, row.requirement_name,
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
+                }
             }
         }
     }
