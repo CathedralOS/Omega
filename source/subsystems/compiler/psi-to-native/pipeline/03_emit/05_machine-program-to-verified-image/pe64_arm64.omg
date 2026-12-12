@@ -349,6 +349,40 @@ machine copy_code_pe(
     }
 }
 
+// A runtime import is a single BL in the user code. The PE layout owns
+// thunk placement, so fixed and streamed writers resolve it only here.
+public machine patch_import_site(
+    layout: @|pe64|::Pe64LinkedLayout,
+    imports: @[u8; 36],
+    site: @mutable [u8],
+    position: u64,
+    target: u64
+) -> bool {
+    transition layout.ok && position <= |pe64|::PE_MAX_LINKED_CODE && (position & 3) == 0 && target < 36 && site.length == 4 && site[0] == 0 && site[1] == 0
+            && site[2] == 0 && site[3] == 148 {
+        true -> {
+            let slot: u64 = imports[target] as u64;
+            let origin: u64 = (layout.user_code_rva as u64) + position;
+            let thunk: u64 = match slot < |pe64|::PE_MAX_IMPORTS {
+                true -> layout.thunk_rvas[slot] as u64,
+                _ -> 0
+            };
+            transition thunk > 0 && thunk < origin && (thunk & 3) == 0 && (origin & 3) == 0 && origin <= 16777216 {
+                true -> {
+                    let word: u32 = |a64|::enc_bl(a64_bl_calc(thunk, origin));
+                    site[0] = (word & 255) as u8;
+                    site[1] = ((word >> 8) & 255) as u8;
+                    site[2] = ((word >> 16) & 255) as u8;
+                    site[3] = ((word >> 24) & 255) as u8;
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 public machine emit_pe64_arm64(
     out: @|obuf|::OutputBuffer,
     main_decl_id: u64,
@@ -379,8 +413,62 @@ public machine emit_pe64_arm64(
         requires out.len <= 65512
     {
         transition main_off < out.len && (main_off & 3) == 0 {
-            true -> build_img(out, main_off, img),
+            true ->
+                match out.has_dll_import != 0 {
+                    true -> build_linked_imports(out, main_off, img),
+                    _ -> build_img(out, main_off, img)
+                },
             _ -> false
+        }
+    }
+    machine build_linked_imports(
+        out: @|obuf|::OutputBuffer,
+        main_off: u64,
+        img: @mutable Pe64Arm64Image
+    ) -> bool {
+        mutable spec: |pe64|::PeLinkSpec;
+        |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, true, @mutable spec);
+        mutable imports: [u8; 36];
+        let populated: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec, out.dll_imp_mask, @mutable imports);
+        mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, PE64_ARM64_IMAGE_SIZE, 0);
+        img.dirty_end = PE64_ARM64_IMAGE_SIZE;
+        let layout: |pe64|::Pe64LinkedLayout = emit_pe64_arm64_linked(@spec, @out.bytes[..], out.len, main_off, @mutable view, @mutable img.bytes[..]);
+        let ok: bool = populated && layout.ok && view.ok && out.fixup_count <= 2048 && patch_imports(out, @layout, @imports, img, 0);
+        img.ok = ok;
+        img.len = match ok {
+            true -> view.len,
+            _ -> 0
+        };
+        ok
+    }
+    machine patch_imports(
+        out: @|obuf|::OutputBuffer,
+        layout: @|pe64|::Pe64LinkedLayout,
+        imports: @[u8; 36],
+        img: @mutable Pe64Arm64Image,
+        index: u64
+    ) -> bool
+        requires index <= 2048
+        terminates by 2048 - index
+    {
+        transition index < out.fixup_count && index < 2048 {
+            true -> {
+                let fixup: |obuf|::Fixup = out.fixups[index];
+                let position: u64 = fixup.patch_pos as u64;
+                let offset: u64 = (layout.user_code_file as u64) + position;
+                let ok: bool = fixup.kind != |a64|::FIXUP_A64_DLL_IMPORT || (position + 4 <= out.len && offset <= 66556 && patch_import_site(
+                    layout,
+                    imports,
+                    @mutable img.bytes[offset..offset + 4],
+                    position,
+                    fixup.target_id as u64
+                ));
+                transition ok {
+                    true -> patch_imports(out, layout, imports, img, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
     machine build_img(
@@ -421,7 +509,7 @@ public machine emit_pe64_arm64_debug(
     img: @mutable Pe64Arm64Image
 ) -> bool {
     reset_pe64_arm64(img);
-    transition out.ok && out.len > 0 && out.len <= 63464 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
+    transition out.ok && out.has_dll_import == 0 && out.len > 0 && out.len <= 63464 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, ut, lm, pdb_name, img),
         _ -> false
     }
@@ -855,19 +943,20 @@ public machine emit_pe64_arm64_linked(
             _ -> false
         }
     }
-    machine a64_bl_calc(
-        tgt_r: u64,
-        site_r: u64
-    ) -> u32 {
-        match tgt_r >= site_r && tgt_r <= 16777216 {
-            true -> ((tgt_r - site_r) >> 2) as u32,
-            _ ->
-                match site_r > tgt_r && site_r <= 16777216 {
-                    true ->
-                        ((0u32 as + |numeric_policy|::Wrapping) - ((((site_r - tgt_r) >> 2) as u32) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping,
-                    _ -> 0
-                }
-        }
+}
+
+machine a64_bl_calc(
+    tgt_r: u64,
+    site_r: u64
+) -> u32 {
+    match tgt_r >= site_r && tgt_r <= 16777216 {
+        true -> ((tgt_r - site_r) >> 2) as u32,
+        _ ->
+            match site_r > tgt_r && site_r <= 16777216 {
+                true ->
+                    ((0u32 as + |numeric_policy|::Wrapping) - ((((site_r - tgt_r) >> 2) as u32) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping,
+                _ -> 0
+            }
     }
 }
 
