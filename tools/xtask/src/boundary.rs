@@ -1499,6 +1499,34 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         &["omega", "compiler_foundation"],
         "compiler_math_kernel may only depend on omega and compiler_foundation",
     ),
+    // The hosted wire package consumes declaration codecs and optimization
+    // selections. Only the enclosing artifact codec consumes publication
+    // records and wire together. Neither layer can depend on its callers.
+    (
+        "source/subsystems/compiler/psi/artifact/wire",
+        &[
+            "omega",
+            "wire",
+            "psi_optimization_selections",
+            "psi_callable_encoding",
+            "psi_declaration_encoding",
+        ],
+        "artifact wire may only read portable wire, selection and encoding packages",
+    ),
+    (
+        "source/subsystems/compiler/psi/artifact/codec",
+        &[
+            "omega",
+            "wire",
+            "omega_source_text",
+            "omega_record_storage",
+            "psi_publication_records",
+            "psi_callable_encoding",
+            "psi_declaration_encoding",
+            "psi_artifact_wire",
+        ],
+        "the artifact codec must stay below its source and execution consumers",
+    ),
     // Match the protocol adapter before its enclosing Psi subsystem. The
     // standalone model has no dependency on its callers.
     (
@@ -1519,6 +1547,19 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "compiler_foundation",
         ],
         "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
+    ),
+    // Only checked publication imports the artifact writer in source-to-psi.
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/08_checked-psi-to-published-psi",
+        &[
+            "omega",
+            "compiler_foundation",
+            "compiler_psi",
+            "source_admission",
+            "psi_artifact_wire",
+            "psi_artifact_codec",
+        ],
+        "checked publication consumes checked Psi and the portable artifact writer",
     ),
     (
         "source/subsystems/compiler/source-to-psi",
@@ -1583,6 +1624,13 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+// The compiler build root registers packages on behalf of the publication
+// stage. Registration alone grants no import to the root or earlier stages.
+const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[(
+    "source/subsystems/compiler/source-to-psi/build.omg",
+    &["psi_artifact_wire", "psi_artifact_codec"],
+)];
+
 const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ("source/subsystems/source", "omega_source"),
     (
@@ -1605,6 +1653,22 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi/artifact/authorization",
         "psi_artifact_authorization",
+    ),
+    (
+        "source/subsystems/compiler/psi/artifact/callable-encoding",
+        "psi_callable_encoding",
+    ),
+    (
+        "source/subsystems/compiler/psi/artifact/declaration-encoding",
+        "psi_declaration_encoding",
+    ),
+    (
+        "source/subsystems/compiler/psi/artifact/wire",
+        "psi_artifact_wire",
+    ),
+    (
+        "source/subsystems/compiler/psi/artifact/codec",
+        "psi_artifact_codec",
     ),
     (
         "source/subsystems/compiler/psi/artifact/optimization-selections",
@@ -1826,6 +1890,9 @@ pub fn source_subsystem_violations(root: &Path) -> Vec<String> {
                 if let Some(&(_, pkg)) =
                     SOURCE_PACKAGE_DIRS.iter().find(|(dir, _)| *dir == resolved)
                     && !allowed.contains(&pkg)
+                    && !BUILD_ONLY_REGISTRATIONS
+                        .iter()
+                        .any(|(build, packages)| *build == rel && packages.contains(&pkg))
                 {
                     violations.push(format!(
                         "{rel}:{}: forbidden build.omg path dependency `{location}` (`{pkg}`) in `{owner}`: {reason}",
@@ -3174,6 +3241,135 @@ mod tests {
                 "{owner} -> {VERIFIED_OPTIMIZATION_INPUT}: {violations:?}"
             );
         }
+    }
+
+    #[test]
+    fn hosted_artifact_package_edges_are_directional_for_imports_and_build_paths() {
+        let root =
+            std::env::temp_dir().join(format!("omega-artifact-edges-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let compiler = root.join("source/subsystems/compiler");
+        let check = |owner: &str, dependency: &str, location: &str, permitted: bool| {
+            let package = compiler.join(owner);
+            fs::create_dir_all(&package).unwrap();
+            let source = package.join("reader.omg");
+            let build = package.join("build.omg");
+            fs::write(&source, format!("use {{{dependency}}}/records.omg;\n")).unwrap();
+            fs::write(
+                &build,
+                format!("let path = Source::Path {{ location: \"{location}\" }};\n"),
+            )
+            .unwrap();
+            let findings = source_subsystem_violations(&root);
+            fs::remove_file(source).unwrap();
+            fs::remove_file(build).unwrap();
+            if permitted {
+                assert!(findings.is_empty(), "{owner} -> {dependency}: {findings:?}");
+            } else {
+                for file in ["reader.omg:1", "build.omg:1"] {
+                    assert!(
+                        findings
+                            .iter()
+                            .any(|entry| entry.contains(file) && entry.contains(dependency)),
+                        "missing {owner}/{file} -> {dependency}: {findings:?}"
+                    );
+                }
+            }
+        };
+        let wire = "psi/artifact/wire";
+        let codec = "psi/artifact/codec";
+        for owner in [wire, codec] {
+            check(
+                owner,
+                "psi_declaration_encoding",
+                "../declaration-encoding",
+                true,
+            );
+            check(owner, "psi_callable_encoding", "../callable-encoding", true);
+            check(
+                owner,
+                "compiler_source_to_psi",
+                "../../../source-to-psi",
+                false,
+            );
+            check(
+                owner,
+                "compiler_psi_to_native",
+                "../../../psi-to-native",
+                false,
+            );
+        }
+        check(
+            wire,
+            "psi_optimization_selections",
+            "../optimization-selections",
+            true,
+        );
+        check(codec, "psi_publication_records", "../publication", true);
+        check(codec, "psi_artifact_wire", "../wire", true);
+        check(wire, "psi_artifact_codec", "../codec", false);
+        check(
+            codec,
+            "psi_optimization_selections",
+            "../optimization-selections",
+            false,
+        );
+        check(wire, "psi_publication_records", "../publication", false);
+        check(
+            "psi/artifact/declaration-encoding",
+            "psi_artifact_wire",
+            "../wire",
+            false,
+        );
+        check(
+            "psi/artifact/publication",
+            "psi_callable_encoding",
+            "../callable-encoding",
+            false,
+        );
+        let publisher = "source-to-psi/pipeline/03_check/08_checked-psi-to-published-psi";
+        let lowering = "source-to-psi/pipeline/02_lower";
+        let build = compiler.join("source-to-psi/build.omg");
+        fs::create_dir_all(build.parent().unwrap()).unwrap();
+        fs::write(
+            &build,
+            "let wire = Source::Path { location: \"../psi/artifact/wire\" };\n\
+             let codec = Source::Path { location: \"../psi/artifact/codec\" };\n\
+             let private = Source::Path { location: \"../psi/artifact/callable-encoding\" };\n\
+             use {psi_artifact_wire}/semantic_prefix.omg;\n",
+        )
+        .unwrap();
+        let findings = source_subsystem_violations(&root);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(
+            findings[0].contains("build.omg:3") && findings[0].contains("psi_callable_encoding")
+        );
+        assert!(findings[1].contains("build.omg:4") && findings[1].contains("psi_artifact_wire"));
+        fs::remove_file(build).unwrap();
+        for (package, directory) in [
+            ("psi_artifact_wire", "wire"),
+            ("psi_artifact_codec", "codec"),
+        ] {
+            check(
+                publisher,
+                package,
+                &format!("../../../../psi/artifact/{directory}"),
+                true,
+            );
+            check(
+                lowering,
+                package,
+                &format!("../../../psi/artifact/{directory}"),
+                false,
+            );
+        }
+        check(
+            publisher,
+            "psi_declaration_encoding",
+            "../../../../psi/artifact/declaration-encoding",
+            false,
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
