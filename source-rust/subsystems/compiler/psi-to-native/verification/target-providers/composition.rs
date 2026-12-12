@@ -234,6 +234,24 @@ pub fn validate_provider_composition_with_analyses(
         Ok(slot.map(|plan| slot_target(selected, plan, requirement)))
     };
 
+    let candidates_by_row: Option<Vec<(usize, usize, usize)>> = if candidates.len() > 8 {
+        let mut index: Vec<(usize, usize, usize)> = candidates
+            .iter()
+            .enumerate()
+            .map(|(i, candidate)| {
+                (
+                    (candidate.selected as *const ProviderPlan) as usize,
+                    (candidate.row as *const build_providers::plans::ProviderPlanRow) as usize,
+                    i,
+                )
+            })
+            .collect();
+        index.sort_unstable_by_key(|&(plan_ptr, row_ptr, _)| (plan_ptr, row_ptr));
+        Some(index)
+    } else {
+        None
+    };
+
     validate_selected_synchronous_composition(
         selected.plans(),
         Some(selected.plan_digests()),
@@ -295,14 +313,21 @@ pub fn validate_provider_composition_with_analyses(
 
         // The composition check hands back references into `selected.plans()`,
         // the same rows the candidates borrow, after rejecting repeated plans.
-        let matched = candidates
-            .iter()
-            .find(|candidate| {
+        let matched = if let Some(ref index) = candidates_by_row {
+            let key = (
+                (plan as *const ProviderPlan) as usize,
+                (row as *const build_providers::plans::ProviderPlanRow) as usize,
+            );
+            index
+                .binary_search_by_key(&key, |&(plan_ptr, row_ptr, _)| (plan_ptr, row_ptr))
+                .ok()
+                .map(|pos| &candidates[index[pos].2])
+        } else {
+            candidates.iter().find(|candidate| {
                 std::ptr::eq(candidate.selected, plan) && std::ptr::eq(candidate.row, row)
             })
-            .ok_or_else(|| {
-                failure("checked row lost its canonical selection association".into())
-            })?;
+        }
+        .ok_or_else(|| failure("checked row lost its canonical selection association".into()))?;
         for candidate in &matched.candidates {
             let inventory =
                 derive_provider_realization_inventory(module, &calls, candidate.candidate)
@@ -370,11 +395,34 @@ pub fn matching_folded_constant_dependencies<'plan>(
     if closure.dependencies.is_empty() {
         return Ok(Vec::new());
     }
-    let plans: Vec<_> = plans
+    let mut plans: Vec<_> = plans
         .into_iter()
         .filter(|plan| plan.target == target)
-        .map(|plan| (plan, plan.identity_digest()))
+        .map(|plan| (plan.identity_digest(), plan))
         .collect();
+    let plans_indexed = plans.len() > 8;
+    if plans_indexed {
+        plans.sort_unstable_by_key(|(digest, _)| *digest.as_bytes());
+    }
+    let candidates_by_site: Option<
+        Vec<(
+            semantic_vocabulary::BoundaryMachineId,
+            semantic_vocabulary::MachineId,
+            usize,
+        )>,
+    > = if module.interfaces.provider_candidates.len() > 8 {
+        let mut index: Vec<_> = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .enumerate()
+            .map(|(i, candidate)| (candidate.boundary, candidate.candidate, i))
+            .collect();
+        index.sort_unstable_by_key(|&(boundary, machine, _)| (boundary, machine));
+        Some(index)
+    } else {
+        None
+    };
     let mut matched = Vec::new();
     for dependency in closure
         .dependencies
@@ -387,10 +435,23 @@ pub fn matching_folded_constant_dependencies<'plan>(
             .ok_or("folded constant requirement identity is absent")?;
         let mut matches = 0;
         let mut preimage = None;
-        for &(plan, _) in plans
-            .iter()
-            .filter(|(_, digest)| digest.as_bytes() == &dependency.plan)
-        {
+        let matching_plans: &[(build_providers::plans::ProviderPlanDigest, &ProviderPlan)] =
+            if plans_indexed {
+                let start =
+                    plans.partition_point(|(digest, _)| digest.as_bytes() < &dependency.plan);
+                let end = start
+                    + plans[start..]
+                        .iter()
+                        .take_while(|(digest, _)| digest.as_bytes() == &dependency.plan)
+                        .count();
+                &plans[start..end]
+            } else {
+                &plans[..]
+            };
+        for &(digest, plan) in matching_plans {
+            if !plans_indexed && digest.as_bytes() != &dependency.plan {
+                continue;
+            }
             for row in plan
                 .rows
                 .iter()
@@ -403,22 +464,38 @@ pub fn matching_folded_constant_dependencies<'plan>(
                             machine_identity,
                             machine_package_identity,
                         },
-                    ) => module
-                        .interfaces
-                        .provider_candidates
-                        .iter()
-                        .any(|candidate| {
-                            candidate.boundary == association.boundary
-                                && candidate.candidate == association.machine
-                                && candidate.provider_declaration == association.declaration
-                                && candidate.source_requirement_identity == dependency.requirement
-                                && module.identities.text(candidate.provider_identity)
-                                    == Some(plan.provider_type.as_str())
-                                && module.identities.text(candidate.source_candidate_identity)
-                                    == Some(plan.identity_text(*machine_identity))
-                                && candidate.source_candidate_package_identity
-                                    == *machine_package_identity
-                        }),
+                    ) => {
+                        let candidate_matches =
+                            |candidate: &terminal_psi::ProviderCandidateConformance| {
+                                candidate.boundary == association.boundary
+                                    && candidate.candidate == association.machine
+                                    && candidate.provider_declaration == association.declaration
+                                    && candidate.source_requirement_identity
+                                        == dependency.requirement
+                                    && module.identities.text(candidate.provider_identity)
+                                        == Some(plan.provider_type.as_str())
+                                    && module.identities.text(candidate.source_candidate_identity)
+                                        == Some(plan.identity_text(*machine_identity))
+                                    && candidate.source_candidate_package_identity
+                                        == *machine_package_identity
+                            };
+                        if let Some(ref index) = candidates_by_site {
+                            let key = (association.boundary, association.machine);
+                            let start = index.partition_point(|&(b, m, _)| (b, m) < key);
+                            index[start..]
+                                .iter()
+                                .take_while(|&&(b, m, _)| (b, m) == key)
+                                .any(|&(_, _, i)| {
+                                    candidate_matches(&module.interfaces.provider_candidates[i])
+                                })
+                        } else {
+                            module
+                                .interfaces
+                                .provider_candidates
+                                .iter()
+                                .any(candidate_matches)
+                        }
+                    }
                     (None, build_providers::plans::ProviderBinding::CompilerIntrinsic { .. }) => {
                         true
                     }
