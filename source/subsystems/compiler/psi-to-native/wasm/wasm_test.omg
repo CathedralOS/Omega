@@ -4,6 +4,7 @@ use cfg_stackifier.omg as cfg;
 use leb128.omg as leb;
 use memory_arena_and_validator.omg as mav;
 use memory_layout.omg as mlay;
+use module_codec.omg as mc;
 use wit_and_wasi_p2.omg as wwp;
 
 public data WasmTestBufs {
@@ -17,6 +18,9 @@ public data WasmTestBufs {
     loop_stack: [u64; 8];
     layout_fields: [|mlay|::WasmFieldLayoutEntry; 8];
     sum_shared_fields: [|mlay|::WasmFieldLayoutEntry; 4];
+    module_bytes: [u8; 512];
+    section_scratch: [u8; 384];
+    body_scratch: [u8; 384];
 }
 
 public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap;
@@ -652,4 +656,177 @@ public machine test_wasm_structural_memory_layout_32_and_64(
     require_ok(bufs.sum_shared_fields[0u64].byte_offset == 4u64);
     require_ok(bufs.layout_fields[0u64].byte_offset == 8u64);
     require_ok(bufs.layout_fields[1u64].byte_offset == 8u64);
+}
+
+public machine test_wasm_module_binary_encoding_and_cabi_realloc_emit(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Verify uleb128_u32_len across all 1..5 byte LEB128 boundaries.
+    require_ok(|mc|::uleb128_u32_len(0u32) == 1u64);
+    require_ok(|mc|::uleb128_u32_len(127u32) == 1u64);
+    require_ok(|mc|::uleb128_u32_len(128u32) == 2u64);
+    require_ok(|mc|::uleb128_u32_len(16383u32) == 2u64);
+    require_ok(|mc|::uleb128_u32_len(16384u32) == 3u64);
+    require_ok(|mc|::uleb128_u32_len(2097151u32) == 3u64);
+    require_ok(|mc|::uleb128_u32_len(2097152u32) == 4u64);
+    require_ok(|mc|::uleb128_u32_len(0xFFFFFFFFu32) == 5u64);
+
+    // Synthesize the 102-op cabi_realloc body into `bufs.ops[..]`.
+    let cabi_res: |am|::EmitStreamResult = |cr|::build_cabi_realloc_body(@mutable bufs.ops[..]);
+    require_ok(cabi_res.ok && cabi_res.count == |cr|::CABI_REALLOC_OP_COUNT);
+
+    // Emit canonical Wasm header `\0asm\x01\x00\x00\x00`.
+    let h_res: |leb|::EncodeResult = |mc|::encode_wasm_header(@mutable bufs.module_bytes[..], 0u64);
+    require_ok(h_res.status == |leb|::CODEC_OK && h_res.next_cursor == 8u64);
+    require_ok(bufs.module_bytes[0u64] == 0x00u8 && bufs.module_bytes[1u64] == 0x61u8);
+    require_ok(bufs.module_bytes[2u64] == 0x73u8 && bufs.module_bytes[3u64] == 0x6Du8);
+    require_ok(bufs.module_bytes[4u64] == 0x01u8 && bufs.module_bytes[7u64] == 0x00u8);
+
+    // Type section: type 0 = cabi_realloc (i32, i32, i32, i32) -> (i32).
+    let val_pool: [u8; 5] = [
+        |am|::VALTYPE_I32,
+        |am|::VALTYPE_I32,
+        |am|::VALTYPE_I32,
+        |am|::VALTYPE_I32,
+        |am|::VALTYPE_I32
+    ];
+    let func_types: [|mc|::WasmFuncTypeSpan; 1] = [|mc|::WasmFuncTypeSpan { param_start: 0u64, param_count: 4u64, result_start: 4u64, result_count: 1u64 }];
+    let type_res: |leb|::EncodeResult = |mc|::encode_type_section(
+        @mutable bufs.module_bytes[..],
+        h_res.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @func_types[..],
+        1u64,
+        @val_pool[..]
+    );
+    require_ok(type_res.status == |leb|::CODEC_OK);
+    require_ok(bufs.module_bytes[8u64] == |mc|::SECTION_ID_TYPE);
+    // Payload: 1 (count) + 0x60 + 4 + 4*0x7F + 1 + 0x7F = 9 bytes; total section = 11 bytes -> cursor 19.
+    require_ok(type_res.next_cursor == 19u64);
+
+    // Function locals for cabi_realloc: [I32, I32, I64, I32, I32, I32] -> 3 compressed runs: (2,I32), (1,I64), (3,I32).
+    let locals_pool: [u8; 6] = [
+        |am|::VALTYPE_I32,
+        |am|::VALTYPE_I32,
+        |am|::VALTYPE_I64,
+        |am|::VALTYPE_I32,
+        |am|::VALTYPE_I32,
+        |am|::VALTYPE_I32
+    ];
+    require_ok(|mc|::count_local_runs(@locals_pool[..], 0u64, 6u64) == 3u32);
+
+    // Verify direct function body encoding header + trailing 0x0B end byte on cabi_realloc.
+    let single_body_res: |leb|::EncodeResult = |mc|::encode_function_body(
+        @mutable bufs.body_scratch[..],
+        0u64,
+        @locals_pool[..],
+        0u64,
+        6u64,
+        @bufs.ops[..],
+        0u64,
+        cabi_res.count
+    );
+    require_ok(single_body_res.status == |leb|::CODEC_OK && single_body_res.next_cursor > 100u64);
+    require_ok(bufs.body_scratch[0u64] == 3u8);
+    require_ok(bufs.body_scratch[1u64] == 2u8 && bufs.body_scratch[2u64] == |am|::VALTYPE_I32);
+    require_ok(bufs.body_scratch[3u64] == 1u8 && bufs.body_scratch[4u64] == |am|::VALTYPE_I64);
+    require_ok(bufs.body_scratch[5u64] == 3u8 && bufs.body_scratch[6u64] == |am|::VALTYPE_I32);
+    // First cabi_realloc op is `local.get 2` (0x20, 0x02).
+    require_ok(bufs.body_scratch[7u64] == 0x20u8 && bufs.body_scratch[8u64] == 0x02u8);
+    // Last byte of function body is `end` (0x0B).
+    match (single_body_res.next_cursor > 0u64) && (single_body_res.next_cursor <= bufs.body_scratch.length) {
+        true -> require_ok(bufs.body_scratch[single_body_res.next_cursor - 1u64] == 0x0Bu8),
+        _ -> require_ok(false)
+    };
+
+    // Function, Memory, Export, Code, Name custom, and Direct custom sections.
+    // Name pool: "cabi" (0..4) + "prod" (4..8).
+    let name_pool: [u8; 8] = [0x63u8, 0x61u8, 0x62u8, 0x69u8, 0x70u8, 0x72u8, 0x6Fu8, 0x64u8];
+    let funcs: [|mc|::WasmFunctionMeta; 1] = [|mc|::WasmFunctionMeta { type_index: 0u32, locals_start: 0u64, locals_count: 6u64, ops_start: 0u64, ops_count: cabi_res.count, has_name: true, name_start: 0u64, name_len: 4u64 }];
+    let fn_sec_res: |leb|::EncodeResult = |mc|::encode_function_section(
+        @mutable bufs.module_bytes[..],
+        type_res.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @funcs[..],
+        1u64
+    );
+    require_ok(fn_sec_res.status == |leb|::CODEC_OK);
+
+    let memories: [|mc|::WasmLimits; 1] = [|mc|::WasmLimits { min: 1u64, has_max: true, max: 16u64, is_memory64: true, is_shared: true }];
+    let mem_sec_res: |leb|::EncodeResult = |mc|::encode_memory_section(
+        @mutable bufs.module_bytes[..],
+        fn_sec_res.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @memories[..],
+        1u64
+    );
+    require_ok(mem_sec_res.status == |leb|::CODEC_OK);
+    // Memory64 + shared + has_max -> flags byte 0x07 at section_scratch[1].
+    require_ok(bufs.section_scratch[1u64] == 0x07u8);
+
+    let exports: [|mc|::WasmExportDesc; 1] = [|mc|::WasmExportDesc { name_start: 0u64, name_len: 4u64, kind: |mc|::EXPORT_KIND_FUNC, item_index: 0u32 }];
+    let exp_sec_res: |leb|::EncodeResult = |mc|::encode_export_section(
+        @mutable bufs.module_bytes[..],
+        mem_sec_res.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @exports[..],
+        1u64,
+        @name_pool[..]
+    );
+    require_ok(exp_sec_res.status == |leb|::CODEC_OK);
+
+    let code_sec_res: |leb|::EncodeResult = |mc|::encode_code_section(
+        @mutable bufs.module_bytes[..],
+        exp_sec_res.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @mutable bufs.body_scratch[..],
+        @funcs[..],
+        1u64,
+        @locals_pool[..],
+        @bufs.ops[..]
+    );
+    require_ok(code_sec_res.status == |leb|::CODEC_OK);
+
+    let name_sec_res: |leb|::EncodeResult = |mc|::encode_name_custom_section(
+        @mutable bufs.module_bytes[..],
+        code_sec_res.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @mutable bufs.body_scratch[..],
+        1u32,
+        @funcs[..],
+        1u64,
+        @name_pool[..]
+    );
+    require_ok(name_sec_res.status == |leb|::CODEC_OK);
+
+    let custom_name: [u8; 4] = [0x70u8, 0x72u8, 0x6Fu8, 0x64u8]; // "prod"
+    let custom_payload: [u8; 3] = [0xAAu8, 0xBBu8, 0xCCu8];
+    let custom_res: |leb|::EncodeResult = |mc|::encode_custom_section_direct(
+        @mutable bufs.module_bytes[..],
+        name_sec_res.next_cursor,
+        @custom_name[..],
+        @custom_payload[..]
+    );
+    require_ok(custom_res.status == |leb|::CODEC_OK);
+    // Custom section adds 1 (id) + 1 (len=8) + 1 (name_len=4) + 4 ("prod") + 3 (payload) = 10 bytes.
+    let custom_start: u64 = name_sec_res.next_cursor;
+    match custom_start <= 500u64 {
+        true -> {
+            require_ok(custom_res.next_cursor == custom_start + 10u64);
+            require_ok(bufs.module_bytes[custom_start] == |mc|::SECTION_ID_CUSTOM);
+            require_ok(bufs.module_bytes[custom_start + 1u64] == 8u8);
+            require_ok(bufs.module_bytes[custom_start + 7u64] == 0xAAu8);
+            require_ok(bufs.module_bytes[custom_start + 9u64] == 0xCCu8);
+        },
+        _ -> require_ok(false)
+    };
+
+    // Const expr encoding: i32.const 65536 + end.
+    let const_ops: [|mc|::WasmConstOp; 1] = [|mc|::WasmConstOp { opcode: |mc|::CONST_OP_I32_CONST, imm_u32: 65536u32, imm_u64: 0u64, ref_type: 0u8 }];
+    let ce_res: |leb|::EncodeResult = |mc|::encode_wasm_const_expr(@mutable bufs.bytes_buf[..], 0u64, @const_ops[..], 1u64);
+    require_ok(ce_res.status == |leb|::CODEC_OK && ce_res.next_cursor == 5u64);
+    require_ok(bufs.bytes_buf[0u64] == 0x41u8 && bufs.bytes_buf[4u64] == 0x0Bu8);
 }

@@ -1,4 +1,4 @@
-﻿//! Canonical WebAssembly module IR and binary serializer.
+//! Canonical WebAssembly module IR and binary serializer.
 
 use crate::wasm::codec::leb128::{
     encode_i32, encode_i33, encode_i64, encode_name, encode_section, encode_u32, encode_u64,
@@ -545,136 +545,139 @@ impl WasmModule {
         out.extend_from_slice(&WASM_MAGIC);
         out.extend_from_slice(&WASM_VERSION);
 
+        let mut section_scratch = Vec::new();
+        let mut body_scratch = Vec::new();
+
         if !self.types.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.types.len() as u32);
-            for ft in &self.types {
-                sec.push(0x60);
-                encode_u32(&mut sec, ft.params.len() as u32);
-                for p in &ft.params {
-                    sec.push(p.byte());
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.types.len() as u32);
+            for func_type in &self.types {
+                section_scratch.push(0x60);
+                encode_u32(&mut section_scratch, func_type.params.len() as u32);
+                for param_type in &func_type.params {
+                    section_scratch.push(param_type.byte());
                 }
-                encode_u32(&mut sec, ft.results.len() as u32);
-                for r in &ft.results {
-                    sec.push(r.byte());
+                encode_u32(&mut section_scratch, func_type.results.len() as u32);
+                for result_type in &func_type.results {
+                    section_scratch.push(result_type.byte());
                 }
             }
-            encode_section(&mut out, SectionId::Type as u8, &sec);
+            encode_section(&mut out, SectionId::Type as u8, &section_scratch);
         }
 
         if !self.imports.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.imports.len() as u32);
-            for imp in &self.imports {
-                encode_name(&mut sec, &imp.module);
-                encode_name(&mut sec, &imp.name);
-                match &imp.desc {
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.imports.len() as u32);
+            for import_entry in &self.imports {
+                encode_name(&mut section_scratch, &import_entry.module);
+                encode_name(&mut section_scratch, &import_entry.name);
+                match &import_entry.desc {
                     ImportDesc::Func(type_idx) => {
-                        sec.push(0x00);
-                        encode_u32(&mut sec, *type_idx);
+                        section_scratch.push(0x00);
+                        encode_u32(&mut section_scratch, *type_idx);
                     }
                     ImportDesc::Table(table) => {
-                        sec.push(0x01);
-                        encode_table_type(&mut sec, table);
+                        section_scratch.push(0x01);
+                        encode_table_type(&mut section_scratch, table);
                     }
                     ImportDesc::Memory(mem) => {
-                        sec.push(0x02);
-                        encode_limits(&mut sec, &mem.limits);
+                        section_scratch.push(0x02);
+                        encode_limits(&mut section_scratch, &mem.limits);
                     }
                     ImportDesc::Global(global) => {
-                        sec.push(0x03);
-                        encode_global_type(&mut sec, global);
+                        section_scratch.push(0x03);
+                        encode_global_type(&mut section_scratch, global);
                     }
                 }
             }
-            encode_section(&mut out, SectionId::Import as u8, &sec);
+            encode_section(&mut out, SectionId::Import as u8, &section_scratch);
         }
 
         if !self.functions.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.functions.len() as u32);
-            for f in &self.functions {
-                encode_u32(&mut sec, f.type_idx);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.functions.len() as u32);
+            for func in &self.functions {
+                encode_u32(&mut section_scratch, func.type_idx);
             }
-            encode_section(&mut out, SectionId::Function as u8, &sec);
+            encode_section(&mut out, SectionId::Function as u8, &section_scratch);
         }
 
         if !self.tables.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.tables.len() as u32);
-            for t in &self.tables {
-                encode_table_type(&mut sec, t);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.tables.len() as u32);
+            for table in &self.tables {
+                encode_table_type(&mut section_scratch, table);
             }
-            encode_section(&mut out, SectionId::Table as u8, &sec);
+            encode_section(&mut out, SectionId::Table as u8, &section_scratch);
         }
 
         if !self.memories.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.memories.len() as u32);
-            for m in &self.memories {
-                encode_limits(&mut sec, &m.limits);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.memories.len() as u32);
+            for memory in &self.memories {
+                encode_limits(&mut section_scratch, &memory.limits);
             }
-            encode_section(&mut out, SectionId::Memory as u8, &sec);
+            encode_section(&mut out, SectionId::Memory as u8, &section_scratch);
         }
 
         if !self.globals.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.globals.len() as u32);
-            for g in &self.globals {
-                encode_global_type(&mut sec, &g.ty);
-                encode_const_expr(&mut sec, &g.init);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.globals.len() as u32);
+            for global in &self.globals {
+                encode_global_type(&mut section_scratch, &global.ty);
+                encode_const_expr(&mut section_scratch, &global.init);
             }
-            encode_section(&mut out, SectionId::Global as u8, &sec);
+            encode_section(&mut out, SectionId::Global as u8, &section_scratch);
         }
 
         if !self.exports.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.exports.len() as u32);
-            for exp in &self.exports {
-                encode_name(&mut sec, &exp.name);
-                sec.push(exp.kind as u8);
-                encode_u32(&mut sec, exp.index);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.exports.len() as u32);
+            for export_entry in &self.exports {
+                encode_name(&mut section_scratch, &export_entry.name);
+                section_scratch.push(export_entry.kind as u8);
+                encode_u32(&mut section_scratch, export_entry.index);
             }
-            encode_section(&mut out, SectionId::Export as u8, &sec);
+            encode_section(&mut out, SectionId::Export as u8, &section_scratch);
         }
 
         if let Some(start_fn) = self.start {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, start_fn);
-            encode_section(&mut out, SectionId::Start as u8, &sec);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, start_fn);
+            encode_section(&mut out, SectionId::Start as u8, &section_scratch);
         }
 
         if !self.elements.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.elements.len() as u32);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.elements.len() as u32);
             for elem in &self.elements {
                 if elem.table_idx == 0 {
-                    encode_u32(&mut sec, 0x00);
-                    encode_const_expr(&mut sec, &elem.offset);
-                    encode_u32(&mut sec, elem.func_indices.len() as u32);
-                    for &fidx in &elem.func_indices {
-                        encode_u32(&mut sec, fidx);
+                    encode_u32(&mut section_scratch, 0x00);
+                    encode_const_expr(&mut section_scratch, &elem.offset);
+                    encode_u32(&mut section_scratch, elem.func_indices.len() as u32);
+                    for &func_index in &elem.func_indices {
+                        encode_u32(&mut section_scratch, func_index);
                     }
                 } else {
-                    encode_u32(&mut sec, 0x02);
-                    encode_u32(&mut sec, elem.table_idx);
-                    encode_const_expr(&mut sec, &elem.offset);
-                    sec.push(0x00); // elemkind funcref
-                    encode_u32(&mut sec, elem.func_indices.len() as u32);
-                    for &fidx in &elem.func_indices {
-                        encode_u32(&mut sec, fidx);
+                    encode_u32(&mut section_scratch, 0x02);
+                    encode_u32(&mut section_scratch, elem.table_idx);
+                    encode_const_expr(&mut section_scratch, &elem.offset);
+                    section_scratch.push(0x00); // elemkind funcref
+                    encode_u32(&mut section_scratch, elem.func_indices.len() as u32);
+                    for &func_index in &elem.func_indices {
+                        encode_u32(&mut section_scratch, func_index);
                     }
                 }
             }
-            encode_section(&mut out, SectionId::Element as u8, &sec);
+            encode_section(&mut out, SectionId::Element as u8, &section_scratch);
         }
 
         let needs_datacount = self
             .data
             .iter()
             .any(|seg| matches!(seg, DataSegment::Passive { .. }))
-            || self.functions.iter().any(|f| {
-                f.body.iter().any(|ins| {
+            || self.functions.iter().any(|func| {
+                func.body.iter().any(|ins| {
                     matches!(
                         ins,
                         Instruction::MemoryInit { .. } | Instruction::DataDrop(_)
@@ -682,25 +685,26 @@ impl WasmModule {
                 })
             });
         if needs_datacount {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.data.len() as u32);
-            encode_section(&mut out, SectionId::DataCount as u8, &sec);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.data.len() as u32);
+            encode_section(&mut out, SectionId::DataCount as u8, &section_scratch);
         }
 
         if !self.functions.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.functions.len() as u32);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.functions.len() as u32);
             for func in &self.functions {
-                let body_bytes = encode_function_body(func);
-                encode_u32(&mut sec, body_bytes.len() as u32);
-                sec.extend_from_slice(&body_bytes);
+                body_scratch.clear();
+                encode_function_body_into(func, &mut body_scratch);
+                encode_u32(&mut section_scratch, body_scratch.len() as u32);
+                section_scratch.extend_from_slice(&body_scratch);
             }
-            encode_section(&mut out, SectionId::Code as u8, &sec);
+            encode_section(&mut out, SectionId::Code as u8, &section_scratch);
         }
 
         if !self.data.is_empty() {
-            let mut sec = Vec::new();
-            encode_u32(&mut sec, self.data.len() as u32);
+            section_scratch.clear();
+            encode_u32(&mut section_scratch, self.data.len() as u32);
             for seg in &self.data {
                 match seg {
                     DataSegment::Active {
@@ -708,72 +712,84 @@ impl WasmModule {
                         offset,
                         bytes,
                     } => {
-                        encode_u32(&mut sec, 0x00);
-                        encode_const_expr(&mut sec, offset);
-                        encode_u32(&mut sec, bytes.len() as u32);
-                        sec.extend_from_slice(bytes);
+                        encode_u32(&mut section_scratch, 0x00);
+                        encode_const_expr(&mut section_scratch, offset);
+                        encode_u32(&mut section_scratch, bytes.len() as u32);
+                        section_scratch.extend_from_slice(bytes);
                     }
                     DataSegment::Passive { bytes } => {
-                        encode_u32(&mut sec, 0x01);
-                        encode_u32(&mut sec, bytes.len() as u32);
-                        sec.extend_from_slice(bytes);
+                        encode_u32(&mut section_scratch, 0x01);
+                        encode_u32(&mut section_scratch, bytes.len() as u32);
+                        section_scratch.extend_from_slice(bytes);
                     }
                     DataSegment::Active {
                         mem_idx,
                         offset,
                         bytes,
                     } => {
-                        encode_u32(&mut sec, 0x02);
-                        encode_u32(&mut sec, *mem_idx);
-                        encode_const_expr(&mut sec, offset);
-                        encode_u32(&mut sec, bytes.len() as u32);
-                        sec.extend_from_slice(bytes);
+                        encode_u32(&mut section_scratch, 0x02);
+                        encode_u32(&mut section_scratch, *mem_idx);
+                        encode_const_expr(&mut section_scratch, offset);
+                        encode_u32(&mut section_scratch, bytes.len() as u32);
+                        section_scratch.extend_from_slice(bytes);
                     }
                 }
             }
-            encode_section(&mut out, SectionId::Data as u8, &sec);
+            encode_section(&mut out, SectionId::Data as u8, &section_scratch);
         }
 
         if self.emit_name_section {
-            let name_payload = self.encode_name_custom_section();
-            let mut sec = Vec::new();
-            encode_name(&mut sec, "name");
-            sec.extend_from_slice(&name_payload);
-            encode_section(&mut out, SectionId::Custom as u8, &sec);
+            section_scratch.clear();
+            encode_name(&mut section_scratch, "name");
+            self.encode_name_custom_section_into(&mut section_scratch, &mut body_scratch);
+            encode_section(&mut out, SectionId::Custom as u8, &section_scratch);
         }
 
         for custom in &self.custom_sections {
-            let mut sec = Vec::new();
-            encode_name(&mut sec, &custom.name);
-            sec.extend_from_slice(&custom.payload);
-            encode_section(&mut out, SectionId::Custom as u8, &sec);
+            let name_bytes_len = custom.name.len() as u32;
+            let section_payload_len =
+                uleb128_u32_len(name_bytes_len) + custom.name.len() + custom.payload.len();
+            out.push(SectionId::Custom as u8);
+            encode_u32(&mut out, section_payload_len as u32);
+            encode_name(&mut out, &custom.name);
+            out.extend_from_slice(&custom.payload);
         }
 
         out
     }
 
-    fn encode_name_custom_section(&self) -> Vec<u8> {
-        let mut payload = Vec::new();
+    fn encode_name_custom_section_into(&self, payload: &mut Vec<u8>, subsection: &mut Vec<u8>) {
+        let named_count = self
+            .functions
+            .iter()
+            .filter(|func| func.name.is_some())
+            .count() as u32;
+        if named_count == 0 {
+            return;
+        }
         let imported = self.imported_func_count();
-        let mut entries = Vec::new();
-        for (i, func) in self.functions.iter().enumerate() {
+        subsection.clear();
+        encode_u32(subsection, named_count);
+        for (func_index, func) in self.functions.iter().enumerate() {
             if let Some(name) = &func.name {
-                entries.push((imported + i as u32, name.as_str()));
+                encode_u32(subsection, imported + func_index as u32);
+                encode_name(subsection, name);
             }
         }
-        if !entries.is_empty() {
-            let mut sub = Vec::new();
-            encode_u32(&mut sub, entries.len() as u32);
-            for (idx, name) in entries {
-                encode_u32(&mut sub, idx);
-                encode_name(&mut sub, name);
-            }
-            payload.push(0x01); // function names subsection
-            encode_u32(&mut payload, sub.len() as u32);
-            payload.extend_from_slice(&sub);
-        }
-        payload
+        payload.push(0x01); // function names subsection
+        encode_u32(payload, subsection.len() as u32);
+        payload.extend_from_slice(subsection);
     }
+}
+
+#[inline]
+fn uleb128_u32_len(mut value: u32) -> usize {
+    let mut byte_count = 1usize;
+    while value >= 0x80 {
+        value >>= 7;
+        byte_count += 1;
+    }
+    byte_count
 }
 
 fn encode_limits(out: &mut Vec<u8>, limits: &Limits) {
@@ -847,31 +863,32 @@ fn encode_const_expr(out: &mut Vec<u8>, expr: &ConstExpr) {
     out.push(0x0B);
 }
 
-fn encode_function_body(func: &DefinedFunction) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut runs: Vec<LocalDecl> = Vec::new();
-    for &vt in &func.locals {
-        if let Some(last) = runs.last_mut()
-            && last.val_type == vt
-        {
-            last.count += 1;
-            continue;
+fn encode_function_body_into(func: &DefinedFunction, out: &mut Vec<u8>) {
+    let mut run_count = 0u32;
+    let mut previous_val_type: Option<ValType> = None;
+    for &val_type in &func.locals {
+        if previous_val_type != Some(val_type) {
+            run_count += 1;
+            previous_val_type = Some(val_type);
         }
-        runs.push(LocalDecl {
-            count: 1,
-            val_type: vt,
-        });
     }
-    encode_u32(&mut out, runs.len() as u32);
-    for run in &runs {
-        encode_u32(&mut out, run.count);
-        out.push(run.val_type.byte());
+    encode_u32(out, run_count);
+    let mut local_index = 0usize;
+    while local_index < func.locals.len() {
+        let val_type = func.locals[local_index];
+        let mut count = 1u32;
+        local_index += 1;
+        while local_index < func.locals.len() && func.locals[local_index] == val_type {
+            count += 1;
+            local_index += 1;
+        }
+        encode_u32(out, count);
+        out.push(val_type.byte());
     }
     for insn in &func.body {
-        encode_instruction(&mut out, insn);
+        encode_instruction(out, insn);
     }
     out.push(0x0B);
-    out
 }
 
 fn encode_block_type(out: &mut Vec<u8>, bt: BlockType) {
@@ -1297,6 +1314,165 @@ fn encode_instruction(out: &mut Vec<u8>, insn: &Instruction) {
             if let Some(extra) = lane_or_imm {
                 out.extend_from_slice(extra);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wasm::validate::validator::{
+        ExpectedWasmImport, ValidationContract, validate_wasm_binary,
+    };
+
+    #[test]
+    fn wasm_module_encode_roundtrips_sections_locals_names_and_custom_sections() {
+        let mut module = WasmModule::default();
+        let import_sig = module.intern_type(FuncType {
+            params: vec![ValType::I32],
+            results: vec![ValType::I32],
+        });
+        let main_sig = module.intern_type(FuncType {
+            params: vec![ValType::I32, ValType::I64],
+            results: vec![ValType::I32],
+        });
+        assert_eq!(
+            module.intern_type(FuncType {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            }),
+            import_sig
+        );
+
+        module.imports.push(Import {
+            module: "env".to_string(),
+            name: "helper".to_string(),
+            desc: ImportDesc::Func(import_sig),
+        });
+        module.memories.push(MemoryType {
+            limits: Limits {
+                min: 1,
+                max: Some(4),
+                is_memory64: false,
+                is_shared: false,
+            },
+        });
+        module.globals.push(Global {
+            ty: GlobalType {
+                val_type: ValType::I32,
+                mutable: true,
+            },
+            init: ConstExpr::i32(65536),
+        });
+        module.functions.push(DefinedFunction {
+            type_idx: main_sig,
+            name: Some("compute".to_string()),
+            locals: vec![
+                ValType::I32,
+                ValType::I32,
+                ValType::I64,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+            ],
+            body: vec![
+                Instruction::LocalGet(0),
+                Instruction::Call(0),
+                Instruction::LocalSet(2),
+                Instruction::LocalGet(2),
+            ],
+        });
+        module.functions.push(DefinedFunction {
+            type_idx: import_sig,
+            name: None,
+            locals: Vec::new(),
+            body: vec![Instruction::LocalGet(0)],
+        });
+        module.exports.push(Export {
+            name: "compute".to_string(),
+            kind: ExportKind::Func,
+            index: 1,
+        });
+        module.data.push(DataSegment::Passive {
+            bytes: vec![0xDE, 0xAD, 0xBE, 0xEF],
+        });
+        module.emit_name_section = true;
+        module.custom_sections.push(CustomSection {
+            name: "producers".to_string(),
+            payload: vec![1, 2, 3, 4, 5],
+        });
+
+        let encoded = module.encode();
+        assert_eq!(&encoded[0..4], &WASM_MAGIC);
+        assert_eq!(&encoded[4..8], &WASM_VERSION);
+
+        let contract = ValidationContract {
+            expect_memory64: false,
+            expected_imports: vec![ExpectedWasmImport {
+                module: "env".to_string(),
+                name: "helper".to_string(),
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            }],
+        };
+        validate_wasm_binary(&encoded, &contract).expect("encoded wasm module must validate");
+
+        // Verify local run-length encoding directly: [I32, I32, I64, I32, I32, I32] -> 3 runs: (2,I32), (1,I64), (3,I32).
+        let mut body_buf = Vec::new();
+        encode_function_body_into(&module.functions[0], &mut body_buf);
+        assert_eq!(
+            &body_buf[0..7],
+            &[
+                3,
+                2,
+                ValType::I32.byte(),
+                1,
+                ValType::I64.byte(),
+                3,
+                ValType::I32.byte()
+            ]
+        );
+        assert_eq!(*body_buf.last().unwrap(), 0x0B);
+
+        // Verify direct custom section framing ends with the exact "producers" custom section.
+        let expected_custom_tail: &[u8] = &[
+            SectionId::Custom as u8,
+            1 + 9 + 5, // uleb(9) + "producers" + 5 payload bytes
+            9,
+            b'p',
+            b'r',
+            b'o',
+            b'd',
+            b'u',
+            b'c',
+            b'e',
+            b'r',
+            b's',
+            1,
+            2,
+            3,
+            4,
+            5,
+        ];
+        assert!(encoded.ends_with(expected_custom_tail));
+    }
+
+    #[test]
+    fn uleb128_u32_len_matches_encode_u32_across_boundaries() {
+        for value in [
+            0u32,
+            1,
+            127,
+            128,
+            16_383,
+            16_384,
+            2_097_151,
+            2_097_152,
+            u32::MAX,
+        ] {
+            let mut buf = Vec::new();
+            encode_u32(&mut buf, value);
+            assert_eq!(uleb128_u32_len(value), buf.len());
         }
     }
 }
