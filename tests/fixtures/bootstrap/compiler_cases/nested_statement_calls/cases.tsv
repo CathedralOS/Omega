@@ -26,3 +26,8 @@ shadow-parameter	refuse	1
 self-initializer	refuse	1
 match-initializer-scope	refuse	1
 match-reuse	exit	42
+zero-before-extra	refuse	1
+scoped-arities	exit	42
+constant-initializer	exit	42
+self-transfer-arity	exit	42
+entry-parameter	refuse	2

@@ -1565,6 +1565,7 @@ machine compile_blk_pop(
             |acor|::patch_here(st, p2);
             match k == LET_ELSE {
                 true -> {
+                    |acor|::finish_binding(st);
                     |acor|::emit_slot_addr(st, 1, p1);
                     |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
                 },
@@ -1709,7 +1710,7 @@ machine compile_let(
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let kind: u64 = encoded / 1000000;
     let size: u64 = encoded % 1000000;
-    let off: u64 = |acor|::add_var(st, s, l, kind, size);
+    let off: u64 = |acor|::add_var(st, s, l, kind, size, 0);
     match st.tok_kind == |acor|::TK_EQ {
         true -> {
             |acor|::next_tok(st);
@@ -1722,11 +1723,13 @@ machine compile_let(
                     |acor|::emit_slot_addr(st, 1, off);
                     |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
                     |acor|::expect(st, |acor|::TK_SEMI);
+                    |acor|::finish_binding(st);
                 }
             };
         },
         _ -> {
             |acor|::expect(st, |acor|::TK_SEMI);
+            |acor|::finish_binding(st);
         }
     };
 }
@@ -2833,7 +2836,7 @@ machine set_machine_defined_ok(
     requires idx < |acor|::MAX_MACHINES
 {
     st.m_addr[idx] = addr;
-    st.m_nparams[idx] = nparams;
+    |acor|::check_arity(st, idx, nparams);
     st.m_defined[idx] = 1;
 }
 
@@ -2869,7 +2872,7 @@ machine parse_param_one(
     |acor|::expect(st, |acor|::TK_COLON);
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let kind: u64 = encoded / 1000000;
-    _ = |acor|::add_var(st, s, l, kind, 8);
+    _ = |acor|::add_var(st, s, l, kind, 8, 1);
     match st.tok_kind == |acor|::TK_COMMA {
         true -> {
             |acor|::next_tok(st);
@@ -2990,6 +2993,7 @@ machine patch_entry_and_fixups(
 {
     match st.m_defined[entry_idx] == 1 {
         true -> {
+            |acor|::check_arity(st, entry_idx, 0);
             let eaddr: u64 = st.m_addr[entry_idx];
             |acor|::patch_u64(st, entry_patch, eaddr);
             apply_fixups(st, 0);

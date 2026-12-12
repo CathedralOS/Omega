@@ -1,0 +1,12 @@
+machine countdown(n: u8) -> u8
+    terminates by n
+{
+    transition n > 0 {
+        true -> countdown(n - 1),
+        _ -> 42
+    }
+}
+
+machine main() -> u8 {
+    countdown(3)
+}

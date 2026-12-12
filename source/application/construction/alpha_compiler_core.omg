@@ -175,6 +175,7 @@ public data CompilerState {
     v_off: [u64; 48];
     v_kind: [u64; 48];
     v_dtype: [u64; 48];
+    v_visible: [u8; 48];
     v_count: u64;
     op_k: [u64; 64];
     op_a: [u64; 64];
@@ -1624,7 +1625,8 @@ machine add_machine_ok(
     st.m_start[idx] = s;
     st.m_len[idx] = l;
     st.m_addr[idx] = 0;
-    st.m_nparams[idx] = 0;
+    // No declaration or call has established the arity yet. Zero is valid.
+    st.m_nparams[idx] = MAX_VARS + 1;
     st.m_defined[idx] = 0;
     st.m_parent[idx] = parent;
     st.m_count = idx + 1;
@@ -1636,6 +1638,34 @@ machine add_machine_full(
 ) -> u64 {
     set_err(st, ERR_CAPACITY);
     0
+}
+
+// A forward call, a definition and the selected entry all constrain the
+// same machine. Check this before moving arguments, even on self transfers
+// that jump to the body without producing a fixup.
+public machine check_arity(
+    st: @mutable CompilerState,
+    idx: u64,
+    count: u64
+) {
+    transition idx < MAX_MACHINES && count <= MAX_VARS {
+        true -> check(st, idx, count),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+    machine check(
+        st: @mutable CompilerState,
+        idx: u64,
+        count: u64
+    )
+        requires idx < MAX_MACHINES
+    {
+        transition st.m_nparams[idx] == MAX_VARS + 1 || st.m_nparams[idx] == count {
+            true -> {
+                st.m_nparams[idx] = count;
+            },
+            _ -> set_err(st, ERR_TYPING)
+        }
+    }
 }
 
 machine add_fixup(
@@ -1668,11 +1698,12 @@ public machine add_var(
     s: u64,
     l: u64,
     kind: u64,
-    size: u64
+    size: u64,
+    visible: u8
 ) -> u64 {
     let idx: u64 = st.v_count;
     transition idx < MAX_VARS {
-        true -> add_var_ok(st, idx, s, l, kind, size),
+        true -> add_var_ok(st, idx, s, l, kind, size, visible),
         _ -> add_var_full(st)
     }
 }
@@ -1683,16 +1714,14 @@ machine add_var_ok(
     s: u64,
     l: u64,
     kind: u64,
-    size: u64
+    size: u64,
+    visible: u8
 ) -> u64
     requires idx < MAX_VARS
 {
     let off: u64 = st.frame_size;
-    st.v_start[idx] = s;
-    st.v_len[idx] = l;
-    st.v_off[idx] = off;
-    st.v_kind[idx] = kind;
-    st.v_dtype[idx] = st.last_dtype;
+    let dtype: u64 = st.last_dtype;
+    register_binding(st, idx, s, l, off, kind, dtype, visible);
     match kind == 2 {
         true -> {
             st.has_local_struct = 1;
@@ -1701,7 +1730,6 @@ machine add_var_ok(
         }
     };
     st.frame_size = ((st.frame_size as + |numeric_policy|::Wrapping) + size) as - |numeric_policy|::Wrapping;
-    st.v_count = idx + 1;
     off
 }
 
@@ -1720,26 +1748,57 @@ public machine bind_var_at(
 ) {
     let idx: u64 = st.v_count;
     transition idx < MAX_VARS {
-        true -> bind_var_at_ok(st, idx, s, l, off),
+        true -> register_binding(st, idx, s, l, off, 0, MAX_DATAS, 1),
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
 
-machine bind_var_at_ok(
+machine register_binding(
     st: @mutable CompilerState,
     idx: u64,
     s: u64,
     l: u64,
-    off: u64
+    off: u64,
+    kind: u64,
+    dtype: u64,
+    visible: u8
 )
     requires idx < MAX_VARS
 {
+    match find_var(st, s, l) < MAX_VARS {
+        true -> {
+            set_err(st, ERR_RESOLUTION);
+        },
+        _ -> {
+        }
+    };
     st.v_start[idx] = s;
     st.v_len[idx] = l;
     st.v_off[idx] = off;
-    st.v_kind[idx] = 0;
-    st.v_dtype[idx] = MAX_DATAS;
+    st.v_kind[idx] = kind;
+    st.v_dtype[idx] = dtype;
+    st.v_visible[idx] = visible;
     st.v_count = idx + 1;
+}
+
+// An initializer can contain its own scoped match arms. After the arm
+// restores v_count, its destination is again the last reserved slot.
+public machine finish_binding(
+    st: @mutable CompilerState
+) {
+    let count: u64 = st.v_count;
+    transition count > 0 && count <= MAX_VARS {
+        true -> reveal(st, count - 1),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+    machine reveal(
+        st: @mutable CompilerState,
+        idx: u64
+    )
+        requires idx < MAX_VARS
+    {
+        st.v_visible[idx] = 1;
+    }
 }
 
 public machine find_var(
@@ -1774,7 +1833,7 @@ machine find_var_step(
     requires i < MAX_VARS
     terminates by 2 * (MAX_VARS - i)
 {
-    transition span_eq(st, st.v_start[i], st.v_len[i], s, l) {
+    transition st.v_visible[i] == 1 && span_eq(st, st.v_start[i], st.v_len[i], s, l) {
         true -> i,
         _ -> find_var_loop(st, s, l, i + 1)
     }
@@ -2477,6 +2536,20 @@ machine compile_cast_step(
 }
 
 public machine emit_finished_call(
+    st: @mutable CompilerState,
+    fn_idx: u64,
+    argc: u64,
+    is_tail: u64
+) {
+    check_arity(st, fn_idx, argc);
+    transition st.err == ERR_OK {
+        true -> emit_checked_call(st, fn_idx, argc, is_tail),
+        _ -> {
+        }
+    }
+}
+
+machine emit_checked_call(
     st: @mutable CompilerState,
     fn_idx: u64,
     argc: u64,
