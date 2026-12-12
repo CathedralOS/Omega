@@ -60,10 +60,25 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if let Some((last_key, last_value)) = self.rows.last_mut() {
+            match (*last_key).cmp(&key) {
+                std::cmp::Ordering::Less => {
+                    self.rows.push((key, value));
+                    return None;
+                }
+                std::cmp::Ordering::Equal => {
+                    return Some(std::mem::replace(last_value, value));
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
+            self.rows.push((key, value));
+            return None;
+        }
         match self.rows.binary_search_by(|(k, _)| k.cmp(&key)) {
-            Ok(idx) => Some(std::mem::replace(&mut self.rows[idx].1, value)),
-            Err(idx) => {
-                self.rows.insert(idx, (key, value));
+            Ok(existing_index) => Some(std::mem::replace(&mut self.rows[existing_index].1, value)),
+            Err(insert_index) => {
+                self.rows.insert(insert_index, (key, value));
                 None
             }
         }
@@ -80,11 +95,23 @@ impl<K: Ord, V> FlatMap<K, V> {
     where
         V: Default,
     {
+        match self.rows.last().map(|(last_key, _)| last_key.cmp(&key)) {
+            None | Some(std::cmp::Ordering::Less) => {
+                self.rows.push((key, V::default()));
+                let tail_index = self.rows.len() - 1;
+                return &mut self.rows[tail_index].1;
+            }
+            Some(std::cmp::Ordering::Equal) => {
+                let tail_index = self.rows.len() - 1;
+                return &mut self.rows[tail_index].1;
+            }
+            Some(std::cmp::Ordering::Greater) => {}
+        }
         match self.rows.binary_search_by(|(k, _)| k.cmp(&key)) {
-            Ok(idx) => &mut self.rows[idx].1,
-            Err(idx) => {
-                self.rows.insert(idx, (key, V::default()));
-                &mut self.rows[idx].1
+            Ok(existing_index) => &mut self.rows[existing_index].1,
+            Err(insert_index) => {
+                self.rows.insert(insert_index, (key, V::default()));
+                &mut self.rows[insert_index].1
             }
         }
     }
@@ -148,10 +175,23 @@ impl<K: Ord> FlatSet<K> {
     }
 
     fn insert(&mut self, key: K) -> bool {
+        if let Some(last_key) = self.items.last() {
+            match last_key.cmp(&key) {
+                std::cmp::Ordering::Less => {
+                    self.items.push(key);
+                    return true;
+                }
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
+            self.items.push(key);
+            return true;
+        }
         match self.items.binary_search(&key) {
             Ok(_) => false,
-            Err(idx) => {
-                self.items.insert(idx, key);
+            Err(insert_index) => {
+                self.items.insert(insert_index, key);
                 true
             }
         }

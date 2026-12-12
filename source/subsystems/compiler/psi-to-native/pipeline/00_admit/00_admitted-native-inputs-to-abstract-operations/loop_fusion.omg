@@ -24,6 +24,19 @@ public data OptU64 [copy] {
     value: u64;
 }
 
+public data FlatMapInsertResult [copy] {
+    ok: bool;
+    replaced: bool;
+    previous_value: u64;
+    new_count: u64;
+}
+
+public data FlatSetInsertResult [copy] {
+    ok: bool;
+    inserted: bool;
+    new_count: u64;
+}
+
 public data CountedLoopSummary [copy] {
     iv_type_tag: u8;
     iv_bits: u16;
@@ -101,6 +114,268 @@ public machine flat_map_is_strictly_sorted(
                 }
             },
             _ -> true
+        }
+    }
+}
+
+// Mirrors `FlatMap::insert` with an O(1) ascending-tail fast path before
+// falling back to binary search and interior shift.
+public machine flat_map_insert(
+    rows: @mutable [FlatMapRow],
+    count: u64,
+    key: u64,
+    value: u64
+) -> FlatMapInsertResult
+    requires count <= rows.length
+    ensures result.new_count <= rows.length
+{
+    transition count == 0u64 {
+        true -> {
+            transition rows.length == 0u64 {
+                true -> FlatMapInsertResult {
+                        ok: false,
+                        replaced: false,
+                        previous_value: 0u64,
+                        new_count: 0u64
+                    },
+                false -> {
+                    rows[0u64] = FlatMapRow { key: key, value: value };
+                    FlatMapInsertResult {
+                        ok: true,
+                        replaced: false,
+                        previous_value: 0u64,
+                        new_count: 1u64
+                    }
+                }
+            }
+        },
+        false -> {
+            let last_index: u64 = count - 1u64;
+            let last_row: FlatMapRow = rows[last_index];
+            transition last_row.key < key {
+                true -> {
+                    transition count < rows.length {
+                        false -> FlatMapInsertResult {
+                                ok: false,
+                                replaced: false,
+                                previous_value: 0u64,
+                                new_count: count
+                            },
+                        true -> {
+                            rows[count] = FlatMapRow { key: key, value: value };
+                            FlatMapInsertResult {
+                                ok: true,
+                                replaced: false,
+                                previous_value: 0u64,
+                                new_count: count + 1u64
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition last_row.key == key {
+                        true -> {
+                            rows[last_index] = FlatMapRow { key: key, value: value };
+                            FlatMapInsertResult {
+                                ok: true,
+                                replaced: true,
+                                previous_value: last_row.value,
+                                new_count: count
+                            }
+                        },
+                        false -> {
+                            let pos: u64 = lower_bound(rows, key, 0u64, count, count);
+                            transition pos < count {
+                                true -> {
+                                    let existing: FlatMapRow = rows[pos];
+                                    transition existing.key == key {
+                                        true -> {
+                                            rows[pos] = FlatMapRow { key: key, value: value };
+                                            FlatMapInsertResult {
+                                                ok: true,
+                                                replaced: true,
+                                                previous_value: existing.value,
+                                                new_count: count
+                                            }
+                                        },
+                                        false -> {
+                                            transition count < rows.length {
+                                                false -> FlatMapInsertResult {
+                                                        ok: false,
+                                                        replaced: false,
+                                                        previous_value: 0u64,
+                                                        new_count: count
+                                                    },
+                                                true -> {
+                                                    shift_right(rows, pos, count);
+                                                    rows[pos] = FlatMapRow { key: key, value: value };
+                                                    FlatMapInsertResult {
+                                                        ok: true,
+                                                        replaced: false,
+                                                        previous_value: 0u64,
+                                                        new_count: count + 1u64
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> FlatMapInsertResult {
+                                        ok: false,
+                                        replaced: false,
+                                        previous_value: 0u64,
+                                        new_count: count
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound(
+        buf: @[FlatMapRow],
+        target: u64,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires lo <= hi && hi <= buf.length
+        ensures result <= hi
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            false -> lo,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition buf[mid].key < target {
+                    true -> lower_bound(buf, target, mid + 1u64, hi, remaining - 1u64),
+                    false -> lower_bound(buf, target, lo, mid, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        buf: @mutable [FlatMapRow],
+        insert_index: u64,
+        cursor: u64
+    )
+        requires insert_index <= cursor && cursor < buf.length
+        terminates by cursor - insert_index
+    {
+        transition cursor > insert_index {
+            false -> {
+            },
+            true -> {
+                buf[cursor] = buf[cursor - 1u64];
+                shift_right(buf, insert_index, cursor - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `FlatSet::insert` with an O(1) ascending-tail fast path before
+// falling back to binary search and interior shift.
+public machine flat_set_insert(
+    items: @mutable [u64],
+    count: u64,
+    key: u64
+) -> FlatSetInsertResult
+    requires count <= items.length
+    ensures result.new_count <= items.length
+{
+    transition count == 0u64 {
+        true -> {
+            transition items.length == 0u64 {
+                true -> FlatSetInsertResult { ok: false, inserted: false, new_count: 0u64 },
+                false -> {
+                    items[0u64] = key;
+                    FlatSetInsertResult { ok: true, inserted: true, new_count: 1u64 }
+                }
+            }
+        },
+        false -> {
+            let last_key: u64 = items[count - 1u64];
+            transition last_key < key {
+                true -> {
+                    transition count < items.length {
+                        false -> FlatSetInsertResult { ok: false, inserted: false, new_count: count },
+                        true -> {
+                            items[count] = key;
+                            FlatSetInsertResult { ok: true, inserted: true, new_count: count + 1u64 }
+                        }
+                    }
+                },
+                false -> {
+                    transition last_key == key {
+                        true -> FlatSetInsertResult { ok: true, inserted: false, new_count: count },
+                        false -> {
+                            let pos: u64 = lower_bound(items, key, 0u64, count, count);
+                            transition pos < count {
+                                true -> {
+                                    transition items[pos] == key {
+                                        true -> FlatSetInsertResult { ok: true, inserted: false, new_count: count },
+                                        false -> {
+                                            transition count < items.length {
+                                                false -> FlatSetInsertResult { ok: false, inserted: false, new_count: count },
+                                                true -> {
+                                                    shift_right(items, pos, count);
+                                                    items[pos] = key;
+                                                    FlatSetInsertResult { ok: true, inserted: true, new_count: count + 1u64 }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> FlatSetInsertResult { ok: false, inserted: false, new_count: count }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound(
+        buf: @[u64],
+        target: u64,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires lo <= hi && hi <= buf.length
+        ensures result <= hi
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            false -> lo,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition buf[mid] < target {
+                    true -> lower_bound(buf, target, mid + 1u64, hi, remaining - 1u64),
+                    false -> lower_bound(buf, target, lo, mid, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        buf: @mutable [u64],
+        insert_index: u64,
+        cursor: u64
+    )
+        requires insert_index <= cursor && cursor < buf.length
+        terminates by cursor - insert_index
+    {
+        transition cursor > insert_index {
+            false -> {
+            },
+            true -> {
+                buf[cursor] = buf[cursor - 1u64];
+                shift_right(buf, insert_index, cursor - 1u64)
+            }
         }
     }
 }

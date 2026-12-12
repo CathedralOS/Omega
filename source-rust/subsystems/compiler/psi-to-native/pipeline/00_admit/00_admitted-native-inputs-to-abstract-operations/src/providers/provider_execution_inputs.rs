@@ -180,12 +180,19 @@ pub(crate) fn plan_inputs_and_review(
             &mut binding_identities,
         )
         .map_err(refuse)?;
-        let Err(unsupplied) = supplied_boundaries.binary_search(&boundary) else {
-            return Err(refuse(
-                "native requirement has competing completed Build supplies".into(),
-            ));
-        };
-        supplied_boundaries.insert(unsupplied, boundary);
+        if supplied_boundaries
+            .last()
+            .is_none_or(|last| *last < boundary)
+        {
+            supplied_boundaries.push(boundary);
+        } else {
+            let Err(unsupplied) = supplied_boundaries.binary_search(&boundary) else {
+                return Err(refuse(
+                    "native requirement has competing completed Build supplies".into(),
+                ));
+            };
+            supplied_boundaries.insert(unsupplied, boundary);
+        }
         native_bindings.push(crate::target_supply::NormalizedNativeSupply {
             boundary,
             binding: evaluated,

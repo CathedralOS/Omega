@@ -170,6 +170,27 @@ public machine test_loop_fusion_legality_and_flat_map()
 
     // Different trip bounds refuse.
     require_ok(|lf|::check_loop_fusion_legality(loop_ok, loop_diff_bound, @l1_iv[..], @l2_iv[..]) == |lf|::FUSE_ERR_BOUND_OR_TYPE_MISMATCH);
+
+    // Ascending-tail fast path + interior insert/replace for FlatMap and FlatSet.
+    let zero_row: |lf|::FlatMapRow = |lf|::FlatMapRow { key: 0u64, value: 0u64 };
+    mutable map_buf: [|lf|::FlatMapRow; 4] = [zero_row, zero_row, zero_row, zero_row];
+    let m1: |lf|::FlatMapInsertResult = |lf|::flat_map_insert(@mutable map_buf[..], 0u64, 10u64, 100u64);
+    let m2: |lf|::FlatMapInsertResult = |lf|::flat_map_insert(@mutable map_buf[..], m1.new_count, 30u64, 300u64);
+    let m3: |lf|::FlatMapInsertResult = |lf|::flat_map_insert(@mutable map_buf[..], m2.new_count, 30u64, 305u64);
+    let m4: |lf|::FlatMapInsertResult = |lf|::flat_map_insert(@mutable map_buf[..], m3.new_count, 20u64, 200u64);
+    require_ok(m1.ok && !m1.replaced && m1.new_count == 1u64);
+    require_ok(m2.ok && !m2.replaced && m2.new_count == 2u64);
+    require_ok(m3.ok && m3.replaced && m3.previous_value == 300u64 && m3.new_count == 2u64);
+    require_ok(m4.ok && !m4.replaced && m4.new_count == 3u64);
+    require_ok(map_buf[0u64].key == 10u64 && map_buf[1u64].key == 20u64 && map_buf[2u64].key == 30u64 && map_buf[2u64].value == 305u64);
+
+    mutable set_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let s1: |lf|::FlatSetInsertResult = |lf|::flat_set_insert(@mutable set_buf[..], 0u64, 5u64);
+    let s2: |lf|::FlatSetInsertResult = |lf|::flat_set_insert(@mutable set_buf[..], s1.new_count, 15u64);
+    let s3: |lf|::FlatSetInsertResult = |lf|::flat_set_insert(@mutable set_buf[..], s2.new_count, 15u64);
+    let s4: |lf|::FlatSetInsertResult = |lf|::flat_set_insert(@mutable set_buf[..], s3.new_count, 10u64);
+    require_ok(s1.ok && s1.inserted && s2.ok && s2.inserted && s3.ok && !s3.inserted && s4.ok && s4.inserted && s4.new_count == 3u64);
+    require_ok(set_buf[0u64] == 5u64 && set_buf[1u64] == 10u64 && set_buf[2u64] == 15u64);
 }
 
 public machine test_component_suppliers_abi_and_assumptions()
