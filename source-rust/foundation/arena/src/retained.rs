@@ -534,7 +534,7 @@ impl<T: Default> RetainedArena<T> {
     /// As with a slice partition, the caller supplies a partitioned predicate;
     /// retired slots still occupy their original storage positions.
     pub fn partition_point(&self, mut predicate: impl FnMut(&T) -> bool) -> usize {
-        let page = self.directory.pages.partition_point(|page| {
+        let page = first_sorted_index_by(&self.directory.pages, |page| {
             predicate(
                 page.rows
                     .storage_slice()
@@ -543,8 +543,8 @@ impl<T: Default> RetainedArena<T> {
             )
         });
         match self.directory.pages.get(page) {
-            Some(page) => page.start + page.rows.storage_slice().partition_point(predicate),
-            None => self.start + self.appended.storage_slice().partition_point(predicate),
+            Some(page) => page.start + first_sorted_index_by(page.rows.storage_slice(), predicate),
+            None => self.start + first_sorted_index_by(self.appended.storage_slice(), predicate),
         }
     }
 
@@ -949,6 +949,27 @@ impl<T: Default + PartialEq> PartialEq for RetainedArena<T> {
 }
 
 impl<T: Default + Eq> Eq for RetainedArena<T> {}
+
+#[inline]
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
 
 #[cfg(test)]
 mod tests;

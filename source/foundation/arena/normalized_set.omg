@@ -37,7 +37,40 @@ public machine norm_set_contains_id(
         true -> set.len,
         _ -> NORMALIZED_SET_MAX
     };
-    bsearch(set, id, 0u64, item_count)
+    match item_count == 0u64 {
+        true -> false,
+        false -> {
+            let first_id: u64 = set.items[0u64];
+            match first_id == id {
+                true -> true,
+                false ->
+                    match first_id > id {
+                        true -> false,
+                        false -> {
+                            let last_idx: u64 = item_count - 1u64;
+                            match last_idx == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let last_id: u64 = set.items[last_idx];
+                                    match last_id == id {
+                                        true -> true,
+                                        false ->
+                                            match last_id < id {
+                                                true -> false,
+                                                false ->
+                                                    match last_idx > 1u64 {
+                                                        true -> bsearch(set, id, 1u64, last_idx),
+                                                        false -> false
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine bsearch(
         set: @NormalizedIdentitySet,
@@ -110,7 +143,15 @@ public machine norm_set_insert(
                                 _ -> false
                             },
                         _ -> {
-                            let insert_position: u64 = lower_bound(set, id, 0u64, item_count);
+                            let last_idx: u64 = item_count - 1u64;
+                            let insert_position: u64 = match set.items[0u64] >= id {
+                                true -> 0u64,
+                                false ->
+                                    match last_idx <= 1u64 {
+                                        true -> last_idx,
+                                        false -> lower_bound(set, id, 1u64, last_idx)
+                                    }
+                            };
                             match insert_position < item_count && set.items[insert_position] == id {
                                 true -> true,
                                 _ ->

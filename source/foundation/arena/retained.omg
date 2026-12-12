@@ -273,14 +273,49 @@ machine first_overlapping_page_bsearch(
     }
 }
 
+machine page_end_clamped(
+    page_meta: RetainedPageMeta
+) -> u64 {
+    match page_meta.len <= U32_MAX_U64 {
+        true ->
+            match page_meta.start <= U32_MAX_U64 {
+                true -> page_meta.start + page_meta.len,
+                false -> U32_MAX_U64
+            },
+        false -> U32_MAX_U64
+    }
+}
+
 public machine first_page_for_slot(
     pages: @[RetainedPageMeta],
     page_count: u64,
     slot: u64
 ) -> u64 {
     match page_count <= pages.length {
-        true -> first_overlapping_page_bsearch(pages, 0u64, page_count, slot),
-        false -> page_count
+        false -> page_count,
+        true ->
+            match page_count == 0u64 {
+                true -> 0u64,
+                false ->
+                    match page_end_clamped(pages[0u64]) <= slot {
+                        false -> 0u64,
+                        true -> {
+                            let last_idx: u64 = page_count - 1u64;
+                            match last_idx == 0u64 {
+                                true -> 1u64,
+                                false ->
+                                    match page_end_clamped(pages[last_idx]) <= slot {
+                                        true -> page_count,
+                                        false ->
+                                            match last_idx == 1u64 || page_end_clamped(pages[last_idx - 1u64]) <= slot {
+                                                true -> last_idx,
+                                                false -> first_overlapping_page_bsearch(pages, 1u64, last_idx, slot)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
     }
 }
 

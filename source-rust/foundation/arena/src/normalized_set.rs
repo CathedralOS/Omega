@@ -39,7 +39,25 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
 
     #[inline]
     pub fn contains_id(&self, identity: Id) -> bool {
-        self.0.binary_search(&identity).is_ok()
+        let Some(&first) = self.0.first() else {
+            return false;
+        };
+        match first.cmp(&identity) {
+            Ordering::Equal => return true,
+            Ordering::Greater => return false,
+            Ordering::Less => {}
+        }
+        let last_index = self.0.len() - 1;
+        if last_index == 0 {
+            return false;
+        }
+        match self.0[last_index].cmp(&identity) {
+            Ordering::Equal => true,
+            Ordering::Less => false,
+            Ordering::Greater => {
+                last_index > 1 && self.0[1..last_index].binary_search(&identity).is_ok()
+            }
+        }
     }
 
     pub fn from_normalized_identities(identities: impl IntoIterator<Item = Id>) -> Self {
@@ -134,7 +152,7 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
             return false;
         }
         if required.0.len() == 1 {
-            return self.0.binary_search(&required.0[0]).is_ok();
+            return self.contains_id(required.0[0]);
         }
         let mut superset_index = 0usize;
         let mut remaining_required = required.0.len();

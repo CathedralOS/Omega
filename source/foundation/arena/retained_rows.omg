@@ -184,8 +184,42 @@ public machine roster_binary_search(
     key: u64
 ) -> SearchResult {
     match len <= order.length {
-        true -> bsearch_roster_loop(records, order, 0u64, len, key),
-        false -> SearchResult { found: false, index: 0u64 }
+        false -> SearchResult { found: false, index: 0u64 },
+        true ->
+            match len == 0u64 {
+                true -> SearchResult { found: false, index: 0u64 },
+                false -> {
+                    let first_val: u64 = resolve_row_value(records, order[0u64]);
+                    match first_val == key {
+                        true -> SearchResult { found: true, index: 0u64 },
+                        false ->
+                            match first_val > key {
+                                true -> SearchResult { found: false, index: 0u64 },
+                                false -> {
+                                    let last_idx: u64 = len - 1u64;
+                                    match last_idx == 0u64 {
+                                        true -> SearchResult { found: false, index: 1u64 },
+                                        false -> {
+                                            let last_val: u64 = resolve_row_value(records, order[last_idx]);
+                                            match last_val == key {
+                                                true -> SearchResult { found: true, index: last_idx },
+                                                false ->
+                                                    match last_val < key {
+                                                        true -> SearchResult { found: false, index: len },
+                                                        false ->
+                                                            match last_idx == 1u64 {
+                                                                true -> SearchResult { found: false, index: 1u64 },
+                                                                false -> bsearch_roster_loop(records, order, 1u64, last_idx, key)
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
     }
 }
 
@@ -231,8 +265,30 @@ public machine roster_partition_point(
     threshold: u64
 ) -> u64 {
     match len <= order.length {
-        true -> partition_point_loop(records, order, 0u64, len, threshold),
-        false -> 0u64
+        false -> 0u64,
+        true ->
+            match len == 0u64 {
+                true -> 0u64,
+                false ->
+                    match resolve_row_value(records, order[0u64]) < threshold {
+                        false -> 0u64,
+                        true -> {
+                            let last_idx: u64 = len - 1u64;
+                            match last_idx == 0u64 {
+                                true -> 1u64,
+                                false ->
+                                    match resolve_row_value(records, order[last_idx]) < threshold {
+                                        true -> len,
+                                        false ->
+                                            match last_idx == 1u64 || resolve_row_value(records, order[last_idx - 1u64]) < threshold {
+                                                true -> last_idx,
+                                                false -> partition_point_loop(records, order, 1u64, last_idx, threshold)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
     }
 }
 

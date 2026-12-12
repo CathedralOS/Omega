@@ -83,8 +83,24 @@ impl<T> RetainedRows<T> {
     }
     #[inline]
     pub fn partition_point(&self, mut predicate: impl FnMut(&T) -> bool) -> usize {
-        self.order
-            .partition_point(|handle| predicate(self.row(*handle)))
+        let slice = self.order.as_slice();
+        let Some(&first) = slice.first() else {
+            return 0;
+        };
+        if !predicate(self.row(first)) {
+            return 0;
+        }
+        let last_index = slice.len() - 1;
+        if last_index == 0 {
+            return 1;
+        }
+        if predicate(self.row(slice[last_index])) {
+            return slice.len();
+        }
+        if last_index == 1 || predicate(self.row(slice[last_index - 1])) {
+            return last_index;
+        }
+        1 + slice[1..last_index].partition_point(|handle| predicate(self.row(*handle)))
     }
     #[inline]
     pub fn binary_search_by_key<K: Ord>(
@@ -92,8 +108,34 @@ impl<T> RetainedRows<T> {
         key: &K,
         mut read: impl FnMut(&T) -> K,
     ) -> Result<usize, usize> {
-        self.order
-            .binary_search_by_key(key, |handle| read(self.row(*handle)))
+        let slice = self.order.as_slice();
+        let Some(&first) = slice.first() else {
+            return Err(0);
+        };
+        match read(self.row(first)).cmp(key) {
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Greater => return Err(0),
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = slice.len() - 1;
+        if last_index == 0 {
+            return Err(1);
+        }
+        match read(self.row(slice[last_index])).cmp(key) {
+            std::cmp::Ordering::Equal => Ok(last_index),
+            std::cmp::Ordering::Less => Err(slice.len()),
+            std::cmp::Ordering::Greater => {
+                if last_index == 1 {
+                    return Err(1);
+                }
+                match slice[1..last_index]
+                    .binary_search_by_key(key, |handle| read(self.row(*handle)))
+                {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
     }
     #[inline]
     pub fn contains(&self, value: &T) -> bool

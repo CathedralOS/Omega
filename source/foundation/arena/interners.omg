@@ -357,7 +357,28 @@ public machine route_text_slot(
                     match prefix_count <= prefixes.length {
                         false -> PrefixSlotResult { found: false, storage_id: 0u64, local_slot: 0u64 },
                         true -> {
-                            let prefix_index: u64 = prefix_partition_loop(prefixes, 0u64, prefix_count, slot);
+                            let prefix_index: u64 = match prefix_count == 0u64 {
+                                true -> 0u64,
+                                false ->
+                                    match prefixes[0u64].end <= slot {
+                                        false -> 0u64,
+                                        true -> {
+                                            let last_idx: u64 = prefix_count - 1u64;
+                                            match last_idx == 0u64 {
+                                                true -> 1u64,
+                                                false ->
+                                                    match prefixes[last_idx].end <= slot {
+                                                        true -> prefix_count,
+                                                        false ->
+                                                            match last_idx == 1u64 || prefixes[last_idx - 1u64].end <= slot {
+                                                                true -> last_idx,
+                                                                false -> prefix_partition_loop(prefixes, 1u64, last_idx, slot)
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            };
                             match prefix_index < prefix_count {
                                 false -> PrefixSlotResult { found: false, storage_id: 0u64, local_slot: 0u64 },
                                 true -> {
