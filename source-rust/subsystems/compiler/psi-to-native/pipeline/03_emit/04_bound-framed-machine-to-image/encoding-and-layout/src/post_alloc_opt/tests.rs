@@ -2008,3 +2008,52 @@ fn x86_peephole_folds_mov_into_mem_addressing_and_mov_mem_test_to_cmp_zero() {
     optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f5.bytes, f5_before);
 }
+
+#[test]
+fn x86_peephole_elides_dead_rsp_loads_and_folds_vex_load_across_vpack_vperm() {
+    // 1. Dead stack-frame GPR loads (`mov 0x48(%rsp), %rax; mov 0x50(%rsp), %rax`):
+    //    first load is dead and eliminated!
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8b, 0x44, 0x24, 0x48], // mov 0x48(%rsp), %rax (DEAD!)
+        &[0x48, 0x8b, 0x44, 0x24, 0x50], // mov 0x50(%rsp), %rax
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f1.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f1.blocks[0].instructions[1].bytes,
+        vec![0x48, 0x8b, 0x44, 0x24, 0x50]
+    );
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. Non-stack load (`mov 0x48(%rdi), %rax; mov 0x50(%rdi), %rax`) MUST NOT be deleted
+    //    (arbitrary pointer loads may trap).
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8b, 0x47, 0x48], // mov 0x48(%rdi), %rax
+        &[0x48, 0x8b, 0x47, 0x50], // mov 0x50(%rdi), %rax
+    ]);
+    let f2_before = f2.bytes.clone();
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f2.bytes, f2_before);
+
+    // 3. Rule B folds `vmovups 0x20(%r9), %ymm15; vpmaddwd %ymm15, %ymm9, %ymm9` even when
+    //    `dst (%ymm9) != load.dst (%ymm15)` and `vpackssdw` sits between it and the overwrite
+    //    of `%ymm15` (`vmovups 0x40(%r9), %ymm15`).
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0xc4, 0x41, 0x7c, 0x10, 0x79, 0x20], // vmovups 0x20(%r9), %ymm15
+        &[0xc4, 0x41, 0x35, 0xf5, 0xcf],       // vpmaddwd %ymm15, %ymm9, %ymm9
+        &[0xc5, 0xf5, 0x6b, 0xc2], // vpackssdw %ymm2, %ymm1, %ymm0 (does not read ymm15)
+        &[0xc4, 0x41, 0x7c, 0x10, 0x79, 0x40], // vmovups 0x40(%r9), %ymm15 (kills ymm15!)
+    ]);
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f3.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f3.blocks[0].instructions[1].bytes,
+        vec![0xc4, 0x41, 0x35, 0xf5, 0x49, 0x20] // vpmaddwd 0x20(%r9), %ymm9, %ymm9
+    );
+}
