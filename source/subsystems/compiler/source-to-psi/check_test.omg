@@ -6741,3 +6741,78 @@ machine float_minimum_at_call(
     let source: [u8; 465] = "use {omega}/language/core/float/float_operations.omg as fp; use {omega}/language/core/float/float_meaning.omg as fm; use {omega}/language/core/proof/foundation.omg as p; machine main() { let selected: f64 = smaller(3.0, 4.0); } machine smaller(left: f64, right: f64) -> f64 ensures |p|::Identity::<|fm|::FloatMeaning>(|fp|::F64::meaning(result), |fp|::FloatSemantics::minimum(|fp|::F64::meaning(left), |fp|::F64::meaning(right))) { |fp|::F64::minimum(left, right) }";
     require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
 }
+
+machine check_indexed_field_shared(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: @[u8] = "data Kind [copy] { case Scalar; case Text; } data Entry [copy] { number: i64; kind: Kind; } data Schema [copy] requires self.count <= 32 { fields: [Entry; 32]; count: u64; } machine observe(kind: @Kind) {} machine pick(schema: @Schema, index: u64) requires index < 32 { observe(@schema.fields[index].kind); }";
+    require_true(check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.ok);
+}
+
+machine check_indexed_field_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: @[u8] = "data Kind [copy] { case Scalar; case Text; } data Entry [copy] { number: i64; kind: Kind; } data Schema [copy] requires self.count <= 32 { fields: [Entry; 32]; count: u64; } machine observe(kind: @Kind) {} machine pick(schema: @Schema, index: u64) requires index <= 32 { observe(@schema.fields[index].kind); }";
+    require_true(!check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+}
+
+machine check_indexed_field_conflict(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: @[u8] = "data Entry [copy] { number: u64; kind: u64; } data Schema [copy] { fields: [Entry; 32]; } machine observe(kind: @u64) {} machine touch(schema: @mutable Schema) {} machine pick(schema: @mutable Schema, index: u64) requires index < 32 { let saved: @u64 = @schema.fields[index].kind; touch(schema); observe(saved); }";
+    require_true(!check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+}
+
+machine check_indexed_field_value(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: @[u8] = "data Kind [copy] { case Scalar; case Text; } data Entry [copy] { number: i64; kind: Kind; } data Schema [copy] requires 0 <= self.count, self.count <= 32 { fields: [Entry; 32]; count: i64; } machine observe(kind: @Kind) {} machine pick(schema: Schema, index: i64) requires index >= 0 && index < 32 && index < schema.count { observe(@schema.fields[index].kind); }";
+    require_true(check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.ok);
+}
+
+machine check_indexed_field_released(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let input: @[u8] = "data Entry [copy] { number: u64; kind: u64; } data Schema [copy] { fields: [Entry; 32]; } machine observe(kind: @u64) {} machine touch(schema: @mutable Schema) {} machine pick(schema: @mutable Schema, index: u64) requires index < 32 { let saved: @u64 = @schema.fields[index].kind; observe(saved); touch(schema); }";
+    require_true(check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.ok);
+}

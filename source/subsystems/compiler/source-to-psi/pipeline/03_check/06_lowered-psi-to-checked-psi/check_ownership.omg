@@ -3388,7 +3388,7 @@ public machine loan_has_live_alias(
     }
 }
 
-// Expire loans whose last use <= idx (deepest-first cascade, bounded 2-state loop).
+// Expire loans whose last use <= idx, including parents released by a child.
 // Returns false (CHK_RESTORE_MISSING) if an expiring borrow has an open restoration window.
 public machine expire_nll_loans(
     prog: @|pops|::ProgramArena,
@@ -3396,12 +3396,26 @@ public machine expire_nll_loans(
     idx: u64,
     cs: @mutable |cst|::CheckState
 ) -> bool {
-    // Run pass 2 only when pass 1 closed at least one loan (so a child closing can restore a parent ending at <= idx).
-    let r1: u8 = scan_once(prog, ir, idx, 1, 1, cs);
-    match r1 {
-        0 -> false,
-        2 -> scan_once(prog, ir, idx, 1, 1, cs) != 0,
-        _ -> true
+    // A projected element can have both a slice and an array loan above it.
+    // Every repeat closes at least one of the 31 usable slots. Expiry never
+    // allocates a loan or revives a dead one.
+    cascade(prog, ir, idx, 31, cs)
+
+    machine cascade(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        idx: u64,
+        remaining: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> bool
+        terminates by remaining
+    {
+        let status: u8 = scan_once(prog, ir, idx, 1, 1, cs);
+        transition {
+            status == 2 && remaining > 0 -> cascade(prog, ir, idx, remaining - 1, cs),
+            status == 1 -> true,
+            _ -> false
+        }
     }
 
     machine scan_once(
