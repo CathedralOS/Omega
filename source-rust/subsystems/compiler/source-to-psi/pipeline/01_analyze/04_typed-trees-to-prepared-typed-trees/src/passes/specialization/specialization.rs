@@ -97,7 +97,9 @@ mod substitution;
 mod type_expressions;
 
 use application::{serve, specialize_application};
-use sites::{Site, call_sites, clause_sites};
+#[cfg(test)]
+use sites::call_sites;
+use sites::{Site, clause_sites, collect_call_sites};
 
 #[cfg(test)]
 fn prepare(program: &mut TypedTrees) -> Result<(), Vec<Diagnostic>> {
@@ -264,7 +266,7 @@ pub(crate) fn prepare_selected(
             }
             Err((stop, span)) => report_static_request(program, holder, stop, span, false)?,
         }
-        sites.extend(call_sites(program, position));
+        collect_call_sites(program, position, &mut sites);
         for site in sites.drain(..) {
             prepare_site(
                 program,

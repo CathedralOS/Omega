@@ -1,0 +1,277 @@
+use call_sites.omg as sites;
+
+public data Trap {}
+
+public trait Stage04CallSitesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine empty_site(
+) -> |sites|::SiteDescriptor {
+    |sites|::SiteDescriptor { kind: 0u8, handle: 0u64 }
+}
+
+public machine test_entered_machine_and_applied_site_classification()
+    satisfies Stage04CallSitesTests::run
+    crashes? Trap
+{
+    let symbols: [|sites|::SymbolEntry; 4] = [
+        |sites|::SymbolEntry {
+            is_valid: true,
+            kind: |sites|::SYMBOL_KIND_OTHER,
+            parent_symbol: 0u64
+        },
+        |sites|::SymbolEntry {
+            is_valid: true,
+            kind: |sites|::SYMBOL_KIND_MACHINE,
+            parent_symbol: 0u64
+        },
+        |sites|::SymbolEntry {
+            is_valid: true,
+            kind: |sites|::SYMBOL_KIND_STATE,
+            parent_symbol: 1u64
+        },
+        |sites|::SymbolEntry {
+            is_valid: false,
+            kind: |sites|::SYMBOL_KIND_MACHINE,
+            parent_symbol: 0u64
+        }
+    ];
+    let invalid_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 1u64, false);
+    assert_true(!invalid_res.found);
+    let root_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 0u64, true);
+    assert_true(!root_res.found);
+    let machine_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 1u64, true);
+    assert_true(machine_res.found && machine_res.machine_symbol == 1u64 && !machine_res.entered_via_state);
+    let state_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 2u64, true);
+    assert_true(state_res.found && state_res.machine_symbol == 1u64 && state_res.entered_via_state);
+    let dead_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 3u64, true);
+    assert_true(!dead_res.found);
+
+    let dispatched_elsewhere: |sites|::AppliedSiteInfo = |sites|::classify_applied_site(|sites|::CallNodeRow {
+        site_kind: |sites|::SITE_KIND_EXPRESSION,
+        target_symbol: 10u64,
+        application_handle: 42u64,
+        has_dispatch: true,
+        dispatch_realization_state: 11u64,
+        static_argument_count: 1u64,
+        argument_offset: 0u64,
+        argument_count: 0u64
+    });
+    assert_true(dispatched_elsewhere.valid && dispatched_elsewhere.selected_otherwise);
+
+    let dispatched_same: |sites|::AppliedSiteInfo = |sites|::classify_applied_site(|sites|::CallNodeRow {
+        site_kind: |sites|::SITE_KIND_STATEMENT,
+        target_symbol: 10u64,
+        application_handle: 42u64,
+        has_dispatch: true,
+        dispatch_realization_state: 10u64,
+        static_argument_count: 1u64,
+        argument_offset: 0u64,
+        argument_count: 0u64
+    });
+    assert_true(dispatched_same.valid && !dispatched_same.selected_otherwise);
+}
+
+public machine test_finite_family_unwrap_cycles_and_site_collection()
+    satisfies Stage04CallSitesTests::run
+    crashes? Trap
+{
+    // 0: Finite callable; 1: Constrained -> 0; 2: Constrained -> 3; 3: Constrained -> 2 (cycle); 4: Plain
+    let type_nodes: [|sites|::TypeReferenceEntry; 5] = [
+        |sites|::TypeReferenceEntry {
+            kind: |sites|::TYPE_NODE_CALLABLE,
+            base_type_index: 0u64,
+            is_finite_callable_family: true
+        },
+        |sites|::TypeReferenceEntry {
+            kind: |sites|::TYPE_NODE_CONSTRAINED,
+            base_type_index: 0u64,
+            is_finite_callable_family: false
+        },
+        |sites|::TypeReferenceEntry {
+            kind: |sites|::TYPE_NODE_CONSTRAINED,
+            base_type_index: 3u64,
+            is_finite_callable_family: false
+        },
+        |sites|::TypeReferenceEntry {
+            kind: |sites|::TYPE_NODE_CONSTRAINED,
+            base_type_index: 2u64,
+            is_finite_callable_family: false
+        },
+        |sites|::TypeReferenceEntry {
+            kind: |sites|::TYPE_NODE_OTHER,
+            base_type_index: 0u64,
+            is_finite_callable_family: false
+        }
+    ];
+    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    assert_true(|sites|::is_finite_family_machine_value(@type_nodes[..], 1u64, true, @mutable visited[..]));
+    assert_true(!|sites|::is_finite_family_machine_value(@type_nodes[..], 2u64, true, @mutable visited[..]));
+    assert_true(!|sites|::is_finite_family_machine_value(@type_nodes[..], 4u64, true, @mutable visited[..]));
+
+    let expressions: [|sites|::ExpressionScanRow; 4] = [
+        |sites|::ExpressionScanRow {
+            handle: 100u64,
+            kind: |sites|::EXPR_KIND_CALL,
+            target_symbol: 1u64,
+            has_application_arguments: false,
+            carrier_type_index: 4u64,
+            carrier_valid: true
+        },
+        |sites|::ExpressionScanRow {
+            handle: 101u64,
+            kind: |sites|::EXPR_KIND_MACHINE_VALUE,
+            target_symbol: 0u64,
+            has_application_arguments: false,
+            carrier_type_index: 1u64,
+            carrier_valid: true
+        },
+        |sites|::ExpressionScanRow {
+            handle: 102u64,
+            kind: |sites|::EXPR_KIND_MACHINE_VALUE,
+            target_symbol: 0u64,
+            has_application_arguments: false,
+            carrier_type_index: 2u64,
+            carrier_valid: true
+        },
+        |sites|::ExpressionScanRow {
+            handle: 103u64,
+            kind: |sites|::EXPR_KIND_CALL,
+            target_symbol: 2u64,
+            has_application_arguments: false,
+            carrier_type_index: 4u64,
+            carrier_valid: true
+        }
+    ];
+    mutable sites_out: [|sites|::SiteDescriptor; 8] = [
+        empty_site(),
+        empty_site(),
+        empty_site(),
+        empty_site(),
+        empty_site(),
+        empty_site(),
+        empty_site(),
+        empty_site()
+    ];
+    let after_body: u64 = |sites|::append_body_expression_sites(@expressions[..], 3u64, @type_nodes[..], @mutable visited[..], @mutable sites_out[..], 0u64);
+    assert_true(after_body == 2u64);
+    assert_true(sites_out[0u64].kind == |sites|::SITE_KIND_EXPRESSION && sites_out[0u64].handle == 100u64);
+    assert_true(sites_out[1u64].kind == |sites|::SITE_KIND_MACHINE_VALUE && sites_out[1u64].handle == 101u64);
+
+    // Clause site filtering: machine 1 has [TYPE, CONST_PRIMITIVE] (eligible); machine 2 has [OTHER] (skipped).
+    let symbols: [|sites|::SymbolEntry; 3] = [
+        |sites|::SymbolEntry {
+            is_valid: true,
+            kind: |sites|::SYMBOL_KIND_OTHER,
+            parent_symbol: 0u64
+        },
+        |sites|::SymbolEntry {
+            is_valid: true,
+            kind: |sites|::SYMBOL_KIND_MACHINE,
+            parent_symbol: 0u64
+        },
+        |sites|::SymbolEntry {
+            is_valid: true,
+            kind: |sites|::SYMBOL_KIND_MACHINE,
+            parent_symbol: 0u64
+        }
+    ];
+    let machines: [|sites|::MachineParameterRange; 2] = [
+        |sites|::MachineParameterRange {
+            machine_symbol: 1u64,
+            parameter_offset: 0u64,
+            parameter_count: 2u64
+        },
+        |sites|::MachineParameterRange {
+            machine_symbol: 2u64,
+            parameter_offset: 2u64,
+            parameter_count: 1u64
+        }
+    ];
+    let param_kinds: [u8; 3] = [
+        |sites|::PARAM_KIND_TYPE,
+        |sites|::PARAM_KIND_CONST_PRIMITIVE,
+        |sites|::PARAM_KIND_OTHER
+    ];
+    let after_clauses: u64 = |sites|::append_clause_sites(
+        @expressions[..],
+        4u64,
+        @symbols[..],
+        @machines[..],
+        2u64,
+        @param_kinds[..],
+        @mutable sites_out[..],
+        after_body
+    );
+    assert_true(after_clauses == 3u64);
+    assert_true(sites_out[2u64].kind == |sites|::SITE_KIND_EXPRESSION && sites_out[2u64].handle == 100u64);
+}
+
+public machine test_single_buffer_runtime_argument_entry()
+    satisfies Stage04CallSitesTests::run
+    crashes? Trap
+{
+    let static_only: [|sites|::ApplicationBindingRow; 1] = [|sites|::ApplicationBindingRow { kind: |sites|::BINDING_KIND_STATIC, subject_symbol: 10u64, expression_handle: 0u64, expression_valid: false }];
+    let existing_args: [u64; 2] = [500u64, 600u64];
+    mutable merged: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let no_rewrite: |sites|::EnterRuntimeOutcome = |sites|::build_runtime_entered_arguments(
+        |sites|::SITE_KIND_EXPRESSION,
+        @static_only[..],
+        1u64,
+        @existing_args[..],
+        2u64,
+        @mutable merged[..]
+    );
+    assert_true(!no_rewrite.rewritten);
+
+    let mixed_bindings: [|sites|::ApplicationBindingRow; 3] = [
+        |sites|::ApplicationBindingRow {
+            kind: |sites|::BINDING_KIND_RUNTIME_VALUE,
+            subject_symbol: 20u64,
+            expression_handle: 300u64,
+            expression_valid: true
+        },
+        |sites|::ApplicationBindingRow {
+            kind: |sites|::BINDING_KIND_STATIC,
+            subject_symbol: 21u64,
+            expression_handle: 0u64,
+            expression_valid: false
+        },
+        |sites|::ApplicationBindingRow {
+            kind: |sites|::BINDING_KIND_RUNTIME_VALUE,
+            subject_symbol: 22u64,
+            expression_handle: 0u64,
+            expression_valid: false
+        }
+    ];
+    let rewritten: |sites|::EnterRuntimeOutcome = |sites|::build_runtime_entered_arguments(
+        |sites|::SITE_KIND_EXPRESSION,
+        @mixed_bindings[..],
+        3u64,
+        @existing_args[..],
+        2u64,
+        @mutable merged[..]
+    );
+    assert_true(rewritten.rewritten);
+    assert_true(rewritten.new_argument_count == 4u64);
+    assert_true(rewritten.synthesized_name_count == 1u64);
+    assert_true(merged[0u64] == 300u64 && merged[1u64] == 22u64 && merged[2u64] == 500u64 && merged[3u64] == 600u64);
+}
