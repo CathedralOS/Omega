@@ -1,199 +1,431 @@
-// 1:1 port of instruction-selection edge-transfer descriptor disjointness, direct self-copy
-// elision, snapshot slot allocation, and inline/vector/bulk copy planning
-// (`selection/edge_transfers/descriptors.rs`).
+/*
+edge_transfer_descriptors.omg:
+1:1 Omega port of:
+- `edge_transfers/descriptors.rs`:
+  - `plan_direct_stores`: single-pass `AddressLocal` source resolution,
+    pairwise disjointness verification, and zero-offset self-copy no-op detection
+  - `copy` vector/scalar/bulk extent strategy selection and greedy chunk planning
+- `edge_transfers/addresses.rs`:
+  - `computed` address-base materialization decision
+- `edge_transfers/scalar_references.rs`:
+  - scalar-reference source extent and pointer-emission mode selection
 
-public const INLINE_MAX_BYTES: u64 = 64u64;
-public const VECTOR128_MIN_BYTES: u64 = 32u64;
+Zero `terminates?`: every traversal and chunk decomposition carries a proved `terminates by` bound.
+*/
 
-public const REG_ORIGIN_OTHER: u64 = 0u64;
-public const REG_ORIGIN_STRUCTURAL_PARAM: u64 = 1u64;
-public const REG_ORIGIN_INSTRUCTION_RESULT: u64 = 2u64;
-public const REG_ORIGIN_ABI_TRANSPORT: u64 = 3u64;
-
-public const MEM_ROLE_OTHER: u64 = 0u64;
-public const MEM_ROLE_ADDRESS_LOCAL: u64 = 1u64;
-
-public const SRC_SLOT_UNKNOWN: u64 = 0u64;
-public const SRC_SLOT_PARAM: u64 = 1u64;
-public const SRC_SLOT_LOCAL: u64 = 2u64;
-
-public const ARCH_OTHER: u64 = 0u64;
-public const ARCH_X86_64: u64 = 1u64;
-public const ARCH_AARCH64: u64 = 2u64;
-
-public const COPY_MODE_INVALID: u64 = 0u64;
-public const COPY_MODE_INLINE: u64 = 1u64;
-public const COPY_MODE_BULK: u64 = 2u64;
-
-public data VirtualRegOriginSpec [copy] {
-    origin_kind: u64;
-    instruction_id: u64;
+public data SourceRegisterOriginKind [copy] {
+    case StructuralParameter;
+    case InstructionOrAbiTransport;
+    case Other;
 }
 
-public data MemoryAccessSpec [copy] {
-    instruction_id: u64;
-    role_kind: u64;
-    local_slot: u64;
-}
-
-public data DescriptorBindingSpec [copy] {
+public data DescriptorBindingInput [copy] {
     is_whole_value: bool;
-    argument_reg: u64;
-    source_byte_offset: u64;
-    destination_slot: u64;
-    byte_size: u64;
-    alignment: u64;
+    source_origin_kind: SourceRegisterOriginKind;
+    source_instruction_id: u32;
+    source_byte_offset: u32;
+    destination_slot_id: u32;
 }
 
-public data ResolvedSourceSlot [copy] {
-    kind: u64;
-    slot: u64;
+public data MemoryAccessRecord [copy] {
+    instruction_id: u32;
+    is_address_local: bool;
+    local_slot_id: u32;
 }
 
-public data CopyStrategyPlan [copy] {
-    mode: u64;
-    max_width: u64;
-    needs_source_offset_add: bool;
+public data ResolvedSlotState [copy] {
+    case Unseen;
+    case Parameter;
+    case UniqueSlot;
+    case Ambiguous;
 }
 
-public data DirectStoreDecision [copy] {
-    emit_copy: bool;
-    is_self_noop: bool;
-    snapshot_byte_size: u64;
+public data ResolvedBindingEntry [copy] {
+    binding_index: u64;
+    source_byte_offset: u32;
+    destination_slot_id: u32;
+    needs_memory_lookup: bool;
+    lookup_instruction_id: u32;
+    state: ResolvedSlotState;
+    resolved_slot_id: u32;
 }
 
-machine scan_address_local_loop(
-    memory: @[MemoryAccessSpec],
-    idx: u64,
-    instruction_id: u64,
-    found_count: u64,
-    found_slot: u64
-) -> ResolvedSourceSlot
-    requires idx <= memory.length
-    terminates by memory.length - idx
-{
-    match idx >= memory.length {
-        true ->
-            match found_count == 1u64 {
-                true -> ResolvedSourceSlot { kind: SRC_SLOT_LOCAL, slot: found_slot },
-                false -> ResolvedSourceSlot { kind: SRC_SLOT_UNKNOWN, slot: 0u64 }
-            },
-        false -> {
-            let m: MemoryAccessSpec = memory[idx];
-            match m.role_kind == MEM_ROLE_ADDRESS_LOCAL && m.instruction_id == instruction_id {
-                true ->
-                    match found_count == 0u64 {
-                        true -> scan_address_local_loop(memory, idx + 1u64, instruction_id, 1u64, m.local_slot),
-                        false -> ResolvedSourceSlot { kind: SRC_SLOT_UNKNOWN, slot: 0u64 }
-                    },
-                false -> scan_address_local_loop(memory, idx + 1u64, instruction_id, found_count, found_slot)
-            }
-        }
+public data DirectDescriptorPlanResult [copy] {
+    direct_allowed: bool;
+    stored_binding_count: u64;
+}
+
+public machine empty_resolved_binding_entry(
+) -> ResolvedBindingEntry {
+    ResolvedBindingEntry {
+        binding_index: 0u64,
+        source_byte_offset: 0u32,
+        destination_slot_id: 0u32,
+        needs_memory_lookup: false,
+        lookup_instruction_id: 0u32,
+        state: ResolvedSlotState::Unseen,
+        resolved_slot_id: 0u32
     }
 }
 
-public machine resolve_source_slot(
-    registers: @[VirtualRegOriginSpec],
-    memory: @[MemoryAccessSpec],
-    argument_reg: u64
-) -> ResolvedSourceSlot {
-    match argument_reg >= registers.length {
-        true -> ResolvedSourceSlot { kind: SRC_SLOT_UNKNOWN, slot: 0u64 },
+data CollectBindingsResult [copy] {
+    all_supported: bool;
+    needs_memory_scan: bool;
+    stored_count: u64;
+}
+
+// Mirrors `descriptors::plan_direct_stores` in `descriptors.rs`.
+// Populates `self_noop_flags_out[binding_index]` when `direct_allowed` is true.
+public machine plan_direct_descriptor_stores(
+    bindings: @[DescriptorBindingInput],
+    memory_accesses: @[MemoryAccessRecord],
+    scratch_entries: @mutable [ResolvedBindingEntry],
+    self_noop_flags_out: @mutable [bool]
+) -> DirectDescriptorPlanResult
+    requires bindings.length <= 256u64
+    requires scratch_entries.length >= bindings.length
+    requires self_noop_flags_out.length >= bindings.length
+{
+    clear_flags(self_noop_flags_out, 0u64);
+    let collected: CollectBindingsResult = collect_stored_bindings(bindings, scratch_entries, 0u64, 0u64, false);
+    match !collected.all_supported || collected.stored_count == 0u64 {
+        true -> DirectDescriptorPlanResult {
+                direct_allowed: false,
+                stored_binding_count: collected.stored_count
+            },
         false -> {
-            let reg: VirtualRegOriginSpec = registers[argument_reg];
-            match reg.origin_kind == REG_ORIGIN_STRUCTURAL_PARAM {
-                true -> ResolvedSourceSlot { kind: SRC_SLOT_PARAM, slot: 0u64 },
-                false ->
-                    match reg.origin_kind == REG_ORIGIN_INSTRUCTION_RESULT || reg.origin_kind == REG_ORIGIN_ABI_TRANSPORT {
-                        true -> scan_address_local_loop(memory, 0u64, reg.instruction_id, 0u64, 0u64),
-                        false -> ResolvedSourceSlot { kind: SRC_SLOT_UNKNOWN, slot: 0u64 }
+            maybe_resolve_memory_accesses(collected.needs_memory_scan, memory_accesses, scratch_entries, collected.stored_count);
+            match all_entries_resolved(@scratch_entries[..], collected.stored_count, 0u64) {
+                false -> DirectDescriptorPlanResult {
+                        direct_allowed: false,
+                        stored_binding_count: collected.stored_count
+                    },
+                true ->
+                    match check_pairwise_disjoint(@scratch_entries[..], collected.stored_count, 0u64) {
+                        false -> DirectDescriptorPlanResult {
+                                direct_allowed: false,
+                                stored_binding_count: collected.stored_count
+                            },
+                        true -> {
+                            mark_self_noops(@scratch_entries[..], collected.stored_count, self_noop_flags_out, 0u64);
+                            DirectDescriptorPlanResult {
+                                direct_allowed: true,
+                                stored_binding_count: collected.stored_count
+                            }
+                        }
                     }
             }
         }
     }
-}
 
-data ResolvedPair [copy] {
-    src_kind: u64;
-    src_slot: u64;
-    dst_slot: u64;
-}
+    machine maybe_resolve_memory_accesses(
+        needs_memory_scan: bool,
+        memory_accesses: @[MemoryAccessRecord],
+        scratch_entries: @mutable [ResolvedBindingEntry],
+        stored_count: u64
+    )
+        requires stored_count <= scratch_entries.length
+    {
+        match needs_memory_scan {
+            false -> {
+            },
+            true -> resolve_memory_accesses(memory_accesses, scratch_entries, stored_count, 0u64)
+        }
+    }
 
-machine check_pair_against_all_loop(
-    pairs: @[ResolvedPair],
-    pair_len: u64,
-    idx: u64,
-    other: u64,
-    dst_slot: u64
-) -> bool
-    requires pair_len <= pairs.length
-    requires other <= pair_len
-    terminates by pair_len - other
-{
-    match other >= pair_len {
-        true -> true,
-        false -> {
-            let conflict: bool = other != idx && pairs[other].src_kind == SRC_SLOT_LOCAL && pairs[other].src_slot == dst_slot;
-            match conflict {
-                true -> false,
-                false -> check_pair_against_all_loop(pairs, pair_len, idx, other + 1u64, dst_slot)
+    machine clear_flags(
+        flags: @mutable [bool],
+        flag_index: u64
+    )
+        requires flag_index <= flags.length
+        terminates by flags.length - flag_index
+    {
+        transition flag_index < flags.length {
+            false -> {
+            },
+            true -> {
+                flags[flag_index] = false;
+                clear_flags(flags, flag_index + 1u64)
             }
         }
     }
-}
 
-machine check_all_disjoint_loop(
-    pairs: @[ResolvedPair],
-    pair_len: u64,
-    idx: u64
-) -> bool
-    requires pair_len <= pairs.length
-    requires idx <= pair_len
-    terminates by pair_len - idx
-{
-    match idx >= pair_len {
-        true -> true,
-        false ->
-            match check_pair_against_all_loop(pairs, pair_len, idx, 0u64, pairs[idx].dst_slot) {
-                true -> check_all_disjoint_loop(pairs, pair_len, idx + 1u64),
-                false -> false
+    machine collect_stored_bindings(
+        bindings: @[DescriptorBindingInput],
+        scratch_entries: @mutable [ResolvedBindingEntry],
+        binding_index: u64,
+        stored_count: u64,
+        needs_memory_scan: bool
+    ) -> CollectBindingsResult
+        requires bindings.length <= 256u64
+        requires scratch_entries.length >= bindings.length
+        requires binding_index <= bindings.length
+        requires stored_count <= binding_index
+        ensures result.stored_count <= bindings.length
+        terminates by bindings.length - binding_index
+    {
+        transition binding_index < bindings.length {
+            false -> CollectBindingsResult {
+                    all_supported: true,
+                    needs_memory_scan: needs_memory_scan,
+                    stored_count: stored_count
+                },
+            true -> {
+                let binding: DescriptorBindingInput = bindings[binding_index];
+                match binding.is_whole_value {
+                    false -> collect_stored_bindings(bindings, scratch_entries, binding_index + 1u64, stored_count, needs_memory_scan),
+                    true -> {
+                        let origin_kind: SourceRegisterOriginKind = binding.source_origin_kind;
+                        match origin_kind {
+                            SourceRegisterOriginKind::Other ->
+                                CollectBindingsResult {
+                                    all_supported: false,
+                                    needs_memory_scan: needs_memory_scan,
+                                    stored_count: stored_count
+                                },
+                            SourceRegisterOriginKind::StructuralParameter -> {
+                                scratch_entries[stored_count] = ResolvedBindingEntry {
+                                    binding_index: binding_index,
+                                    source_byte_offset: binding.source_byte_offset,
+                                    destination_slot_id: binding.destination_slot_id,
+                                    needs_memory_lookup: false,
+                                    lookup_instruction_id: 0u32,
+                                    state: ResolvedSlotState::Parameter,
+                                    resolved_slot_id: 0u32
+                                };
+                                collect_stored_bindings(bindings, scratch_entries, binding_index + 1u64, stored_count + 1u64, needs_memory_scan)
+                            },
+                            SourceRegisterOriginKind::InstructionOrAbiTransport -> {
+                                scratch_entries[stored_count] = ResolvedBindingEntry {
+                                    binding_index: binding_index,
+                                    source_byte_offset: binding.source_byte_offset,
+                                    destination_slot_id: binding.destination_slot_id,
+                                    needs_memory_lookup: true,
+                                    lookup_instruction_id: binding.source_instruction_id,
+                                    state: ResolvedSlotState::Unseen,
+                                    resolved_slot_id: 0u32
+                                };
+                                collect_stored_bindings(bindings, scratch_entries, binding_index + 1u64, stored_count + 1u64, true)
+                            }
+                        }
+                    }
+                }
             }
+        }
     }
-}
 
-machine collect_pairs_and_check_loop(
-    registers: @[VirtualRegOriginSpec],
-    memory: @[MemoryAccessSpec],
-    bindings: @[DescriptorBindingSpec],
-    idx: u64,
-    pairs: @mutable [ResolvedPair],
-    pair_len: u64
-) -> bool
-    requires idx <= bindings.length
-    requires pair_len <= pairs.length
-    terminates by bindings.length - idx
-{
-    match idx >= bindings.length {
-        true ->
-            match pair_len == 0u64 {
-                true -> false,
-                false -> check_all_disjoint_loop(pairs, pair_len, 0u64)
+    machine update_entry_for_access(
+        access: MemoryAccessRecord,
+        entry: ResolvedBindingEntry
+    ) -> ResolvedBindingEntry {
+        let state: ResolvedSlotState = entry.state;
+        match entry.needs_memory_lookup && entry.lookup_instruction_id == access.instruction_id {
+            false -> entry,
+            true ->
+                match state {
+                    ResolvedSlotState::Unseen ->
+                        ResolvedBindingEntry {
+                            binding_index: entry.binding_index,
+                            source_byte_offset: entry.source_byte_offset,
+                            destination_slot_id: entry.destination_slot_id,
+                            needs_memory_lookup: entry.needs_memory_lookup,
+                            lookup_instruction_id: entry.lookup_instruction_id,
+                            state: ResolvedSlotState::UniqueSlot,
+                            resolved_slot_id: access.local_slot_id
+                        },
+                    ResolvedSlotState::UniqueSlot ->
+                        ResolvedBindingEntry {
+                            binding_index: entry.binding_index,
+                            source_byte_offset: entry.source_byte_offset,
+                            destination_slot_id: entry.destination_slot_id,
+                            needs_memory_lookup: entry.needs_memory_lookup,
+                            lookup_instruction_id: entry.lookup_instruction_id,
+                            state: ResolvedSlotState::Ambiguous,
+                            resolved_slot_id: entry.resolved_slot_id
+                        },
+                    ResolvedSlotState::Ambiguous -> entry,
+                    ResolvedSlotState::Parameter -> entry
+                }
+        }
+    }
+
+    machine apply_access_to_entries(
+        access: MemoryAccessRecord,
+        scratch_entries: @mutable [ResolvedBindingEntry],
+        stored_count: u64,
+        entry_index: u64
+    )
+        requires stored_count <= scratch_entries.length
+        requires entry_index <= stored_count
+        terminates by stored_count - entry_index
+    {
+        transition entry_index < stored_count {
+            false -> {
             },
-        false -> {
-            let b: DescriptorBindingSpec = bindings[idx];
-            match !b.is_whole_value {
-                true -> collect_pairs_and_check_loop(registers, memory, bindings, idx + 1u64, pairs, pair_len),
-                false -> {
-                    let src: ResolvedSourceSlot = resolve_source_slot(registers, memory, b.argument_reg);
-                    match src.kind == SRC_SLOT_UNKNOWN || pair_len >= pairs.length {
-                        true -> false,
-                        false -> {
-                            pairs[pair_len] = ResolvedPair {
-                                src_kind: src.kind,
-                                src_slot: src.slot,
-                                dst_slot: b.destination_slot
-                            };
-                            collect_pairs_and_check_loop(registers, memory, bindings, idx + 1u64, pairs, pair_len + 1u64)
+            true -> {
+                scratch_entries[entry_index] = update_entry_for_access(access, scratch_entries[entry_index]);
+                apply_access_to_entries(access, scratch_entries, stored_count, entry_index + 1u64)
+            }
+        }
+    }
+
+    machine resolve_memory_accesses(
+        memory_accesses: @[MemoryAccessRecord],
+        scratch_entries: @mutable [ResolvedBindingEntry],
+        stored_count: u64,
+        access_index: u64
+    )
+        requires stored_count <= scratch_entries.length
+        requires access_index <= memory_accesses.length
+        terminates by memory_accesses.length - access_index
+    {
+        transition access_index < memory_accesses.length {
+            false -> {
+            },
+            true -> {
+                let access: MemoryAccessRecord = memory_accesses[access_index];
+                match access.is_address_local {
+                    false -> resolve_memory_accesses(memory_accesses, scratch_entries, stored_count, access_index + 1u64),
+                    true -> {
+                        apply_access_to_entries(access, scratch_entries, stored_count, 0u64);
+                        resolve_memory_accesses(memory_accesses, scratch_entries, stored_count, access_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_resolved_state(
+        state: ResolvedSlotState
+    ) -> bool {
+        match state {
+            ResolvedSlotState::Unseen -> false,
+            ResolvedSlotState::Ambiguous -> false,
+            ResolvedSlotState::Parameter -> true,
+            ResolvedSlotState::UniqueSlot -> true
+        }
+    }
+
+    machine all_entries_resolved(
+        entries: @[ResolvedBindingEntry],
+        stored_count: u64,
+        entry_index: u64
+    ) -> bool
+        requires stored_count <= entries.length
+        requires entry_index <= stored_count
+        terminates by stored_count - entry_index
+    {
+        transition entry_index < stored_count {
+            false -> true,
+            true -> {
+                let entry: ResolvedBindingEntry = entries[entry_index];
+                match is_resolved_state(entry.state) {
+                    false -> false,
+                    true -> all_entries_resolved(entries, stored_count, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine entry_reads_slot(
+        entry: ResolvedBindingEntry,
+        target_slot_id: u32
+    ) -> bool {
+        let state: ResolvedSlotState = entry.state;
+        match state {
+            ResolvedSlotState::UniqueSlot -> entry.resolved_slot_id == target_slot_id,
+            ResolvedSlotState::Parameter -> false,
+            ResolvedSlotState::Unseen -> true,
+            ResolvedSlotState::Ambiguous -> true
+        }
+    }
+
+    machine entry_conflicts_with_destination(
+        entries: @[ResolvedBindingEntry],
+        stored_count: u64,
+        owner_index: u64,
+        destination_slot_id: u32,
+        other_index: u64
+    ) -> bool
+        requires stored_count <= entries.length
+        requires other_index <= stored_count
+        terminates by stored_count - other_index
+    {
+        transition other_index < stored_count {
+            false -> false,
+            true ->
+                match other_index == owner_index {
+                    true -> entry_conflicts_with_destination(entries, stored_count, owner_index, destination_slot_id, other_index + 1u64),
+                    false ->
+                        match entry_reads_slot(entries[other_index], destination_slot_id) {
+                            true -> true,
+                            false -> entry_conflicts_with_destination(entries, stored_count, owner_index, destination_slot_id, other_index + 1u64)
+                        }
+                }
+        }
+    }
+
+    machine check_pairwise_disjoint(
+        entries: @[ResolvedBindingEntry],
+        stored_count: u64,
+        owner_index: u64
+    ) -> bool
+        requires stored_count <= entries.length
+        requires owner_index <= stored_count
+        terminates by stored_count - owner_index
+    {
+        transition owner_index < stored_count {
+            false -> true,
+            true -> {
+                let destination_slot_id: u32 = entries[owner_index].destination_slot_id;
+                match entry_conflicts_with_destination(entries, stored_count, owner_index, destination_slot_id, 0u64) {
+                    true -> false,
+                    false -> check_pairwise_disjoint(entries, stored_count, owner_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine entry_is_self_noop(
+        entry: ResolvedBindingEntry
+    ) -> bool {
+        let state: ResolvedSlotState = entry.state;
+        match entry.source_byte_offset == 0u32 {
+            false -> false,
+            true ->
+                match state {
+                    ResolvedSlotState::UniqueSlot -> entry.resolved_slot_id == entry.destination_slot_id,
+                    ResolvedSlotState::Parameter -> false,
+                    ResolvedSlotState::Unseen -> false,
+                    ResolvedSlotState::Ambiguous -> false
+                }
+        }
+    }
+
+    machine mark_self_noops(
+        entries: @[ResolvedBindingEntry],
+        stored_count: u64,
+        self_noop_flags_out: @mutable [bool],
+        entry_index: u64
+    )
+        requires stored_count <= entries.length
+        requires entry_index <= stored_count
+        terminates by stored_count - entry_index
+    {
+        transition entry_index < stored_count {
+            false -> {
+            },
+            true -> {
+                let entry: ResolvedBindingEntry = entries[entry_index];
+                match entry_is_self_noop(entry) {
+                    false -> mark_self_noops(entries, stored_count, self_noop_flags_out, entry_index + 1u64),
+                    true -> {
+                        transition entry.binding_index < self_noop_flags_out.length {
+                            false -> mark_self_noops(entries, stored_count, self_noop_flags_out, entry_index + 1u64),
+                            true -> {
+                                self_noop_flags_out[entry.binding_index] = true;
+                                mark_self_noops(entries, stored_count, self_noop_flags_out, entry_index + 1u64)
+                            }
                         }
                     }
                 }
@@ -202,88 +434,182 @@ machine collect_pairs_and_check_loop(
     }
 }
 
-// Mirrors `descriptors::sources_are_disjoint` using a zero-alloc inline stack buffer
-// for up to 8 stored bindings.
-public machine sources_are_disjoint(
-    registers: @[VirtualRegOriginSpec],
-    memory: @[MemoryAccessSpec],
-    bindings: @[DescriptorBindingSpec]
-) -> bool {
-    let empty: ResolvedPair = ResolvedPair { src_kind: SRC_SLOT_UNKNOWN, src_slot: 0u64, dst_slot: 0u64 };
-    mutable pairs: [ResolvedPair; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
-    collect_pairs_and_check_loop(registers, memory, bindings, 0u64, @mutable pairs[..], 0u64)
+public data TargetArchitectureKind [copy] {
+    case X86_64;
+    case Aarch64;
+    case Other;
 }
 
-public machine classify_direct_store(
-    registers: @[VirtualRegOriginSpec],
-    memory: @[MemoryAccessSpec],
-    binding: DescriptorBindingSpec
-) -> DirectStoreDecision {
-    match !binding.is_whole_value {
-        true -> DirectStoreDecision {
-                emit_copy: false,
-                is_self_noop: false,
-                snapshot_byte_size: 0u64
-            },
+public data DescriptorCopyPlan [copy] {
+    use_bulk_copy: bool;
+    maximum_chunk_width: u32;
+}
+
+public data CopyChunk [copy] {
+    byte_offset: u32;
+    byte_width: u32;
+}
+
+// Mirrors `descriptors::copy` vector/scalar/bulk strategy policy in `descriptors.rs`.
+public machine choose_descriptor_copy_strategy(
+    byte_size: u32,
+    architecture: TargetArchitectureKind,
+    allow_vector128_copy: bool,
+    allow_vector512_copy: bool,
+    has_packed_128_keys: bool,
+    has_packed_256_keys: bool,
+    has_packed_512_keys: bool
+) -> DescriptorCopyPlan {
+    match byte_size > 64u32 {
+        true -> DescriptorCopyPlan { use_bulk_copy: true, maximum_chunk_width: 0u32 },
         false -> {
-            let src: ResolvedSourceSlot = resolve_source_slot(registers, memory, binding.argument_reg);
-            let self_noop: bool = binding.source_byte_offset == 0u64 && src.kind == SRC_SLOT_LOCAL && src.slot == binding.destination_slot;
-            let snap_bytes: u64 = match binding.byte_size >= 1u64 {
-                true -> binding.byte_size,
-                false -> 1u64
+            let use_zmm: bool = byte_size == 64u32 && allow_vector512_copy;
+            let is_x86_64: bool = match architecture {
+                TargetArchitectureKind::X86_64 -> true,
+                TargetArchitectureKind::Aarch64 -> false,
+                TargetArchitectureKind::Other -> false
             };
-            DirectStoreDecision {
-                emit_copy: !self_noop,
-                is_self_noop: self_noop,
-                snapshot_byte_size: snap_bytes
+            let supports_vec128_arch: bool = match architecture {
+                TargetArchitectureKind::X86_64 -> true,
+                TargetArchitectureKind::Aarch64 -> true,
+                TargetArchitectureKind::Other -> false
+            };
+            let has_wide_x86_keys: bool = allow_vector128_copy && byte_size >= 32u32 && is_x86_64 && (
+                match use_zmm {
+                    true -> has_packed_512_keys,
+                    false -> has_packed_256_keys
+                }
+            );
+            let has_vec128: bool = allow_vector128_copy && byte_size >= 32u32 && supports_vec128_arch && has_packed_128_keys;
+            let maximum_chunk_width: u32 = match has_wide_x86_keys {
+                true ->
+                    match use_zmm {
+                        true -> 64u32,
+                        false -> 32u32
+                    },
+                false ->
+                    match has_vec128 {
+                        true -> 16u32,
+                        false -> 8u32
+                    }
+            };
+            DescriptorCopyPlan {
+                use_bulk_copy: false,
+                maximum_chunk_width: maximum_chunk_width
             }
         }
     }
 }
 
-public machine plan_copy_strategy(
-    byte_size: u64,
-    allow_vector128_copy: bool,
-    arch: u64,
-    has_vec256_keys: bool,
-    has_vec128_keys: bool,
-    source_offset: u64,
-    lineage_offset: u64
-) -> CopyStrategyPlan {
-    match byte_size > INLINE_MAX_BYTES {
-        true -> {
-            let last_byte: u64 = byte_size - 1u64;
-            let overflow: bool = source_offset > 4294967295u64 || lineage_offset > 4294967295u64 || last_byte > 4294967295u64 || source_offset + last_byte > 4294967295u64
-                || lineage_offset + last_byte > 4294967295u64;
-            match overflow {
-                true -> CopyStrategyPlan {
-                        mode: COPY_MODE_INVALID,
-                        max_width: 0u64,
-                        needs_source_offset_add: false
-                    },
-                false -> CopyStrategyPlan {
-                        mode: COPY_MODE_BULK,
-                        max_width: 0u64,
-                        needs_source_offset_add: source_offset != 0u64
-                    }
-            }
-        },
+machine select_next_chunk_width(
+    remaining_bytes: u64,
+    maximum_chunk_width: u64
+) -> u64
+    requires remaining_bytes > 0u64
+    ensures result >= 1u64
+    ensures result <= remaining_bytes
+{
+    transition remaining_bytes >= 64u64 && maximum_chunk_width >= 64u64 {
+        true -> 64u64,
         false -> {
-            let use_256: bool = allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && arch == ARCH_X86_64 && has_vec256_keys;
-            let use_128: bool = allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && (arch == ARCH_AARCH64 || arch == ARCH_X86_64) && has_vec128_keys;
-            let max_width: u64 = match use_256 {
+            transition remaining_bytes >= 32u64 && maximum_chunk_width >= 32u64 {
                 true -> 32u64,
-                false ->
-                    match use_128 {
+                false -> {
+                    transition remaining_bytes >= 16u64 && maximum_chunk_width >= 16u64 {
                         true -> 16u64,
-                        false -> 8u64
+                        false -> {
+                            transition remaining_bytes >= 8u64 && maximum_chunk_width >= 8u64 {
+                                true -> 8u64,
+                                false -> {
+                                    transition remaining_bytes >= 4u64 && maximum_chunk_width >= 4u64 {
+                                        true -> 4u64,
+                                        false -> {
+                                            transition remaining_bytes >= 2u64 && maximum_chunk_width >= 2u64 {
+                                                true -> 2u64,
+                                                false -> 1u64
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-            };
-            CopyStrategyPlan {
-                mode: COPY_MODE_INLINE,
-                max_width: max_width,
-                needs_source_offset_add: false
+                }
             }
         }
+    }
+}
+
+// Mirrors `extent_copy::chunks_with_max` greedy inline chunk schedule for <= 64 bytes.
+public machine plan_descriptor_copy_chunks(
+    byte_size: u32,
+    maximum_chunk_width: u32,
+    chunks_out: @mutable [CopyChunk]
+) -> u64
+    requires byte_size <= 64u32
+    requires chunks_out.length >= 64u64
+{
+    emit_chunks(0u64, byte_size as u64, maximum_chunk_width as u64, chunks_out, 0u64)
+
+    machine emit_chunks(
+        cursor: u64,
+        total_bytes: u64,
+        maximum_chunk_width: u64,
+        chunks_out: @mutable [CopyChunk],
+        chunk_count: u64
+    ) -> u64
+        requires total_bytes <= 64u64
+        requires cursor <= total_bytes
+        requires chunk_count <= cursor
+        requires chunks_out.length >= 64u64
+        terminates by 64u64 - chunk_count
+    {
+        transition cursor < total_bytes {
+            false -> chunk_count,
+            true -> {
+                let remaining_bytes: u64 = total_bytes - cursor;
+                let width: u64 = select_next_chunk_width(remaining_bytes, maximum_chunk_width);
+                chunks_out[chunk_count] = CopyChunk { byte_offset: cursor as u32, byte_width: width as u32 };
+                emit_chunks(cursor + width, total_bytes, maximum_chunk_width, chunks_out, chunk_count + 1u64)
+            }
+        }
+    }
+}
+
+public data AddressBaseKind [copy] {
+    case LocalSlot;
+    case Register;
+}
+
+public data PointerMaterializationKind [copy] {
+    case ReuseRegisterDirectly;
+    case EmitFrameAddress;
+    case EmitCopyI64;
+    case EmitAddressOffset;
+}
+
+// Mirrors `addresses::computed` in `addresses.rs`.
+public machine address_transfer_requires_computation(
+    base_kind: AddressBaseKind,
+    byte_offset: u32
+) -> bool {
+    match base_kind {
+        AddressBaseKind::LocalSlot -> true,
+        AddressBaseKind::Register -> byte_offset != 0u32
+    }
+}
+
+// Mirrors `scalar_references::snapshot` pointer materialization policy.
+public machine scalar_reference_pointer_kind(
+    base_kind: AddressBaseKind,
+    byte_offset: u32
+) -> PointerMaterializationKind {
+    match base_kind {
+        AddressBaseKind::LocalSlot -> PointerMaterializationKind::EmitFrameAddress,
+        AddressBaseKind::Register ->
+            match byte_offset == 0u32 {
+                true -> PointerMaterializationKind::EmitCopyI64,
+                false -> PointerMaterializationKind::EmitAddressOffset
+            }
     }
 }

@@ -308,3 +308,146 @@ fn huge_edge_copy_emission_is_bounded_and_retains_offset_count_and_private_homes
         }
     }
 }
+
+#[test]
+fn plan_direct_stores_resolves_disjoint_self_noop_and_rejects_overlap_or_ambiguity() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let constraints = SelectedSelectionConstraints {
+        keys: environment.selected_keys(),
+        fixed_inputs: vec![],
+    };
+    let class = crate::instruction_selection::selection::constraints::row(
+        environment.constraints(),
+        constraints.keys.materialize_i64,
+    )
+    .unwrap()
+    .operands[0]
+        .class;
+    let place1 = PlaceId::new(1).unwrap();
+    let place2 = PlaceId::new(2).unwrap();
+    let block = BlockId::new(4).unwrap();
+    let edge = EdgeId::new(5).unwrap();
+    let slot1 = LocalStorageSlotId::StructuralBlockParameter {
+        block,
+        place: place1,
+    };
+    let slot2 = LocalStorageSlotId::StructuralBlockParameter {
+        block,
+        place: place2,
+    };
+    let pointer_type = super::super::emission::pointer_type(0).unwrap();
+    let registers = vec![
+        VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: pointer_type,
+            class,
+            origin: VirtualRegisterOrigin::AbiTransport {
+                instruction: selected_instructions::SelectedInstructionId(10),
+                place: place1,
+                byte_offset: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: VirtualRegisterId(1),
+            scalar_type: pointer_type,
+            class,
+            origin: VirtualRegisterOrigin::StructuralParameter {
+                parameter_index: 0,
+                place: place2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: VirtualRegisterId(2),
+            scalar_type: pointer_type,
+            class,
+            origin: VirtualRegisterOrigin::AbiTransport {
+                instruction: selected_instructions::SelectedInstructionId(20),
+                place: place2,
+                byte_offset: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let make_binding = |arg: u32, offset: u32, dst: LocalStorageSlotId, place: PlaceId| {
+        SelectedStructuralBinding {
+            semantic: operation_operands::values::AbstractStructuralBinding {
+                parameter: place,
+                argument: terminal_psi::StructuralArgument::whole(
+                    place,
+                    terminal_psi::StructuralAccess::Owned,
+                ),
+            },
+            transport: SelectedStructuralTransport::WholeValue {
+                argument: VirtualRegisterId(arg),
+                source_byte_offset: offset,
+                destination: dst,
+                byte_size: 16,
+                alignment: 8,
+            },
+            source_indices: vec![],
+        }
+    };
+    let memory = vec![
+        SelectedMemoryAccess {
+            instruction: selected_instructions::SelectedInstructionId(10),
+            origin: SelectedMemoryAccessOrigin::Edge(edge),
+            place: place1,
+            byte_offset: 0,
+            byte_count: 16,
+            role: SelectedMemoryAccessRole::AddressLocal { slot: slot1 },
+        },
+        SelectedMemoryAccess {
+            instruction: selected_instructions::SelectedInstructionId(20),
+            origin: SelectedMemoryAccessOrigin::Edge(edge),
+            place: place2,
+            byte_offset: 0,
+            byte_count: 16,
+            role: SelectedMemoryAccessRole::AddressLocal { slot: slot2 },
+        },
+    ];
+
+    // Binding 0 is self-noop (slot1 -> slot1 @ 0); binding 1 reads StructuralParameter -> slot2.
+    let disjoint_bindings = vec![
+        make_binding(0, 0, slot1, place1),
+        make_binding(1, 0, slot2, place2),
+    ];
+    let plan = plan_direct_stores(&registers, &memory, &disjoint_bindings).expect("disjoint");
+    assert!(plan.is_self_noop(0));
+    assert!(!plan.is_self_noop(1));
+
+    // Non-zero offset into same slot is disjoint but NOT a self-noop.
+    let nonzero_offset_bindings = vec![make_binding(0, 8, slot1, place1)];
+    let plan_nonzero =
+        plan_direct_stores(&registers, &memory, &nonzero_offset_bindings).expect("disjoint");
+    assert!(!plan_nonzero.is_self_noop(0));
+
+    // Swap slot1 <-> slot2 conflicts and must reject direct stores.
+    let swap_bindings = vec![
+        make_binding(0, 0, slot2, place2),
+        make_binding(2, 0, slot1, place1),
+    ];
+    assert!(!sources_are_disjoint(&registers, &memory, &swap_bindings));
+
+    // Ambiguous AddressLocal on instruction 10 rejects direct stores.
+    let mut ambiguous_memory = memory.clone();
+    ambiguous_memory.push(SelectedMemoryAccess {
+        instruction: selected_instructions::SelectedInstructionId(10),
+        origin: SelectedMemoryAccessOrigin::Edge(edge),
+        place: place1,
+        byte_offset: 0,
+        byte_count: 16,
+        role: SelectedMemoryAccessRole::AddressLocal { slot: slot2 },
+    });
+    assert!(!sources_are_disjoint(
+        &registers,
+        &ambiguous_memory,
+        &disjoint_bindings
+    ));
+}

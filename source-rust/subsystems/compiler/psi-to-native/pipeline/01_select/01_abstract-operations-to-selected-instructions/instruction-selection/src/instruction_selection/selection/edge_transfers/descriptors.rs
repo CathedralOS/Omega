@@ -64,97 +64,197 @@ pub(crate) fn snapshot(
     Ok(snapshots)
 }
 
-/// The local slot a stored binding's source pointer addresses, `Some(None)`
-/// for an incoming structural parameter (never a local slot), or `None`
-/// when the pointer's origin is not one of those two.
-fn source_slot(
-    registers: &[selected_instructions::VirtualRegister],
-    memory: &[SelectedMemoryAccess],
-    argument: VirtualRegisterId,
-) -> Option<Option<LocalStorageSlotId>> {
-    match registers.get(argument.0 as usize)?.origin {
-        selected_instructions::VirtualRegisterOrigin::StructuralParameter { .. } => Some(None),
-        selected_instructions::VirtualRegisterOrigin::InstructionResult { instruction, .. }
-        | selected_instructions::VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
-            let mut slots = memory.iter().filter_map(|access| match access.role {
-                SelectedMemoryAccessRole::AddressLocal { slot }
-                    if access.instruction == instruction =>
-                {
-                    Some(slot)
-                }
-                _ => None,
-            });
-            match (slots.next(), slots.next()) {
-                (Some(slot), None) => Some(Some(slot)),
-                _ => None,
-            }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResolvedSourceSlot {
+    Unseen,
+    Parameter,
+    Unique(LocalStorageSlotId),
+    Ambiguous,
+}
+
+/// Result of verifying that stored structural bindings on an edge can be
+/// copied directly without an intermediate snapshot slot, along with the
+/// per-binding self-copy no-op mask (same slot, offset 0).
+pub(crate) struct DirectDescriptorPlan {
+    inline_self_noop_bits: u64,
+    overflow_self_noop: Vec<bool>,
+}
+
+impl DirectDescriptorPlan {
+    fn is_self_noop(&self, binding_index: usize) -> bool {
+        if binding_index < 64 {
+            (self.inline_self_noop_bits & (1u64 << binding_index)) != 0
+        } else {
+            self.overflow_self_noop
+                .get(binding_index - 64)
+                .copied()
+                .unwrap_or(false)
         }
-        _ => None,
     }
+
+    fn mark_self_noop(&mut self, binding_index: usize) {
+        if binding_index < 64 {
+            self.inline_self_noop_bits |= 1u64 << binding_index;
+        } else {
+            let overflow_index = binding_index - 64;
+            if overflow_index >= self.overflow_self_noop.len() {
+                self.overflow_self_noop.resize(overflow_index + 1, false);
+            }
+            self.overflow_self_noop[overflow_index] = true;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PendingBindingSlot {
+    binding_index: usize,
+    source_byte_offset: u32,
+    destination: LocalStorageSlotId,
+    lookup_instruction: Option<selected_instructions::SelectedInstructionId>,
+    resolved: ResolvedSourceSlot,
 }
 
 /// A parallel copy of descriptors needs the snapshot pass only when one
 /// binding reads a slot another binding writes. When every source is a
 /// known slot or parameter and no source is another binding's destination,
 /// each descriptor is copied straight into its destination.
+///
+/// Resolves all binding source instructions in at most a single pass over
+/// `memory`, and records zero-offset self-copies so `store_direct_planned`
+/// avoids rescanning `memory`.
+pub(crate) fn plan_direct_stores(
+    registers: &[selected_instructions::VirtualRegister],
+    memory: &[SelectedMemoryAccess],
+    bindings: &[SelectedStructuralBinding],
+) -> Option<DirectDescriptorPlan> {
+    const INLINE_CAP: usize = 8;
+    let empty_entry = PendingBindingSlot {
+        binding_index: 0,
+        source_byte_offset: 0,
+        destination: LocalStorageSlotId::WideScalar {
+            value: semantic_vocabulary::ValueId::new(1).expect("non-zero placeholder"),
+        },
+        lookup_instruction: None,
+        resolved: ResolvedSourceSlot::Unseen,
+    };
+    let mut inline_entries = [empty_entry; INLINE_CAP];
+    let mut inline_len = 0usize;
+    let mut overflow_entries: Vec<PendingBindingSlot> = Vec::new();
+    let mut needs_memory_scan = false;
+
+    for (binding_index, binding) in bindings.iter().enumerate() {
+        let Some((argument, source_byte_offset, destination, _, _)) =
+            stored_transport(binding.transport)
+        else {
+            continue;
+        };
+        let (lookup_instruction, resolved) = match registers.get(argument.0 as usize)?.origin {
+            selected_instructions::VirtualRegisterOrigin::StructuralParameter { .. } => {
+                (None, ResolvedSourceSlot::Parameter)
+            }
+            selected_instructions::VirtualRegisterOrigin::InstructionResult {
+                instruction, ..
+            }
+            | selected_instructions::VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
+                needs_memory_scan = true;
+                (Some(instruction), ResolvedSourceSlot::Unseen)
+            }
+            _ => return None,
+        };
+        let entry = PendingBindingSlot {
+            binding_index,
+            source_byte_offset,
+            destination,
+            lookup_instruction,
+            resolved,
+        };
+        if overflow_entries.is_empty() && inline_len < INLINE_CAP {
+            inline_entries[inline_len] = entry;
+            inline_len += 1;
+        } else {
+            if overflow_entries.is_empty() {
+                overflow_entries.reserve(bindings.len());
+                overflow_entries.extend_from_slice(&inline_entries[..inline_len]);
+            }
+            overflow_entries.push(entry);
+        }
+    }
+
+    let entries: &mut [PendingBindingSlot] = if overflow_entries.is_empty() {
+        if inline_len == 0 {
+            return None;
+        }
+        &mut inline_entries[..inline_len]
+    } else {
+        &mut overflow_entries[..]
+    };
+
+    if needs_memory_scan {
+        for access in memory {
+            let SelectedMemoryAccessRole::AddressLocal { slot } = access.role else {
+                continue;
+            };
+            for entry in entries.iter_mut() {
+                if entry.lookup_instruction == Some(access.instruction) {
+                    entry.resolved = match entry.resolved {
+                        ResolvedSourceSlot::Unseen => ResolvedSourceSlot::Unique(slot),
+                        ResolvedSourceSlot::Unique(_) | ResolvedSourceSlot::Ambiguous => {
+                            ResolvedSourceSlot::Ambiguous
+                        }
+                        ResolvedSourceSlot::Parameter => ResolvedSourceSlot::Parameter,
+                    };
+                }
+            }
+        }
+    }
+
+    for entry in entries.iter() {
+        if matches!(
+            entry.resolved,
+            ResolvedSourceSlot::Unseen | ResolvedSourceSlot::Ambiguous
+        ) {
+            return None;
+        }
+    }
+
+    for index in 0..entries.len() {
+        let destination = entries[index].destination;
+        for (other, entry) in entries.iter().enumerate() {
+            if other != index && entry.resolved == ResolvedSourceSlot::Unique(destination) {
+                return None;
+            }
+        }
+    }
+
+    let mut plan = DirectDescriptorPlan {
+        inline_self_noop_bits: 0,
+        overflow_self_noop: Vec::new(),
+    };
+    for entry in entries.iter() {
+        if entry.source_byte_offset == 0
+            && entry.resolved == ResolvedSourceSlot::Unique(entry.destination)
+        {
+            plan.mark_self_noop(entry.binding_index);
+        }
+    }
+    Some(plan)
+}
+
+#[cfg(test)]
 pub(crate) fn sources_are_disjoint(
     registers: &[selected_instructions::VirtualRegister],
     memory: &[SelectedMemoryAccess],
     bindings: &[SelectedStructuralBinding],
 ) -> bool {
-    const INLINE_CAP: usize = 8;
-    let mut inline_pairs: [Option<(Option<LocalStorageSlotId>, LocalStorageSlotId)>; INLINE_CAP] =
-        [None; INLINE_CAP];
-    let mut inline_len = 0usize;
-    let mut overflow_pairs: Vec<(Option<LocalStorageSlotId>, LocalStorageSlotId)> = Vec::new();
-    for binding in bindings {
-        let Some((argument, _, destination, _, _)) = stored_transport(binding.transport) else {
-            continue;
-        };
-        let Some(slot) = source_slot(registers, memory, argument) else {
-            return false;
-        };
-        if overflow_pairs.is_empty() && inline_len < INLINE_CAP {
-            inline_pairs[inline_len] = Some((slot, destination));
-            inline_len += 1;
-        } else {
-            if overflow_pairs.is_empty() {
-                overflow_pairs.reserve(bindings.len());
-                overflow_pairs.extend(inline_pairs[..inline_len].iter().flatten().copied());
-            }
-            overflow_pairs.push((slot, destination));
-        }
-    }
-    if overflow_pairs.is_empty() {
-        if inline_len == 0 {
-            return false;
-        }
-        return (0..inline_len).all(|index| {
-            let Some((_, destination)) = inline_pairs[index] else {
-                return false;
-            };
-            (0..inline_len).all(|other| {
-                other == index
-                    || inline_pairs[other].is_some_and(|(source, _)| source != Some(destination))
-            })
-        });
-    }
-    overflow_pairs
-        .iter()
-        .enumerate()
-        .all(|(index, &(_, destination))| {
-            overflow_pairs
-                .iter()
-                .enumerate()
-                .all(|(other, &(source, _))| other == index || source != Some(destination))
-        })
+    plan_direct_stores(registers, memory, bindings).is_some()
 }
 
-pub(crate) fn store_direct(
+pub(crate) fn store_direct_planned(
     emission: &mut Emission<'_>,
     bindings: &[SelectedStructuralBinding],
+    plan: &DirectDescriptorPlan,
 ) -> Result<(), SelectedInstructionError> {
-    for binding in bindings {
+    for (binding_index, binding) in bindings.iter().enumerate() {
         let Some((argument, source_byte_offset, destination, byte_size, _)) =
             stored_transport(binding.transport)
         else {
@@ -162,9 +262,7 @@ pub(crate) fn store_direct(
         };
         // A descriptor passed back to the parameter it was read from
         // (a loop passing its view on unchanged) already holds its bytes.
-        if source_byte_offset == 0
-            && source_slot(emission.registers, emission.memory, argument) == Some(Some(destination))
-        {
+        if plan.is_self_noop(binding_index) {
             continue;
         }
         let pointer = frame_address(emission, destination, binding.semantic.parameter)?;

@@ -210,12 +210,15 @@ pub(crate) fn prepare(
             let mut snapshots = Vec::with_capacity(active.len());
             let mut transfers = Vec::with_capacity(active.len());
             let mut descriptors = Vec::new();
-            let direct_descriptors = cleanup.is_empty()
-                && super::descriptors::sources_are_disjoint(
+            let direct_descriptor_plan = if cleanup.is_empty() {
+                super::descriptors::plan_direct_stores(
                     &contracts.virtual_registers,
                     &contracts.memory_accesses,
                     &successor.structural_bindings,
-                );
+                )
+            } else {
+                None
+            };
             let emit_scalar_copies =
                 |inputs: &[VirtualRegisterId],
                  outputs: &mut Vec<VirtualRegisterId>,
@@ -294,7 +297,7 @@ pub(crate) fn prepare(
                     allow_vector128_copy,
                     allow_vector512_copy,
                 };
-                if !direct_descriptors {
+                if direct_descriptor_plan.is_none() {
                     descriptors = super::descriptors::snapshot(
                         &mut emission,
                         &mut contracts.local_storage_slots,
@@ -322,10 +325,11 @@ pub(crate) fn prepare(
                     allow_vector128_copy,
                     allow_vector512_copy,
                 };
-                if direct_descriptors {
-                    super::descriptors::store_direct(
+                if let Some(plan) = &direct_descriptor_plan {
+                    super::descriptors::store_direct_planned(
                         &mut emission,
                         &successor.structural_bindings,
+                        plan,
                     )?;
                 } else {
                     super::descriptors::store(
