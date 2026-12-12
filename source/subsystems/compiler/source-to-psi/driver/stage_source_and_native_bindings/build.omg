@@ -1,0 +1,8 @@
+use stage_source_and_native_bindings_test.omg as stage_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_stage_source_and_native_bindings" };
+    _ = builder.tests.group::<|stage_tests|::CompilerDriverStageSourceAndNativeBindingsTests::run>();
+}

@@ -59,13 +59,16 @@ impl AuthoredCompletions {
                     .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
             ]
         })?;
-        self.entries
-            .lock()
-            .map_err(|_| unavailable())?
-            .push(Completion {
+        let mut entries = self.entries.lock().map_err(|_| unavailable())?;
+        if !entries
+            .iter()
+            .any(|entry| entry.input.same_completion_input(&input))
+        {
+            entries.push(Completion {
                 input,
                 source: source.clone(),
             });
+        }
         Ok(())
     }
 }

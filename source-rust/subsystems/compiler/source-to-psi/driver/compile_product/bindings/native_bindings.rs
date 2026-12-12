@@ -28,7 +28,7 @@ impl NativeBindingInputs<'_> {
         typed: &mut TypedTrees,
         local: Vec<NativeBindingSelection>,
     ) -> Result<Vec<NativeBuildSupply>, Vec<Diagnostic>> {
-        let mut supplies = Vec::new();
+        let mut supplies = Vec::with_capacity(local.len());
         attach(&mut supplies, local, self.evaluation)?;
         for package in self.packages {
             let selections = super::native_binding_declarations::collect_captured(
@@ -56,6 +56,7 @@ fn attach(
                 .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
         ]
     })?;
+    supplies.reserve(selections.len());
     supplies.extend(selections.into_iter().map(|selection| NativeBuildSupply {
         selection,
         evaluation: Arc::clone(evaluation),
