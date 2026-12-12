@@ -696,7 +696,10 @@ fn collect_calls(
                         calls,
                     )?;
                 }
-                I::EstablishElementView { source: parent, .. } => {
+                // Both views borrow their backing from the selected source.
+                // Follow the complete argument, including any inline fields.
+                I::EstablishElementView { source: parent, .. }
+                | I::EstablishRunSlice { source: parent, .. } => {
                     collect_calls(geometry, parent, visited, calls)?;
                 }
                 I::UpgradeMutability { source, result, .. }

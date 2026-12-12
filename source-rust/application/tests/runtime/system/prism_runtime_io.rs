@@ -240,6 +240,7 @@ crashes? Trap crashes? Abort {
         let rw: @mutable [u8] = |run|::Run::as_mut_slice(@mutable byte_run);
         fill_pattern(rw, 0u64, orig_len);
         let ro_after: @[u8] = |run|::Run::as_slice(@byte_run);
+        let first_ok: bool = ro_after.length > 0u64 && ro_after[0u64] == 3u8;
         let pat_ok: bool = verify_pattern(ro_after, 0u64, orig_len);
 
         let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
@@ -247,7 +248,7 @@ crashes? Trap crashes? Abort {
         let retire_ok: bool = retired.length == orig_len;
         |vm|::VirtualMemoryHost::deallocate(move retired);
 
-        transition zero_refused && len_ok && zero_ok && pat_ok && retire_ok {
+        transition zero_refused && len_ok && zero_ok && first_ok && pat_ok && retire_ok {
             true -> ok(),
             false -> fail()
         }
