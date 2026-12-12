@@ -600,6 +600,7 @@ public machine test_inhabitation_incremental_cycles_and_errors()
         @mutable queue[..]
     );
     require_true(m1.error_code == 0u8 && m1.dense && m1.type_count == 7u64);
+    require_true(m1.link_count == 2u64);
     require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 1u64) == 0u8);
     require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 2u64) == 1u8);
     require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 3u64) == 1u8);
@@ -625,6 +626,7 @@ public machine test_inhabitation_incremental_cycles_and_errors()
         field_start: 3u32,
         field_end: 4u32
     };
+    // Only one new edge is possible. Reuse one slot from the earlier cycle.
     let m_bad: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
         m1,
         @contracts[..],
@@ -639,16 +641,16 @@ public machine test_inhabitation_incremental_cycles_and_errors()
         @mutable type_first_link[..],
         @mutable case_owner[..],
         @mutable case_empty[..],
-        @mutable link_is_case[..],
-        @mutable link_dep[..],
-        @mutable link_next[..],
+        @mutable link_is_case[0u64..1u64],
+        @mutable link_dep[0u64..1u64],
+        @mutable link_next[0u64..1u64],
         @mutable queue[..]
     );
     require_true(m_bad.error_code == 4u8 && m_bad.error_id == 99u64 && m_bad.type_count == 7u64);
 
     fields[3u64] = |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 4u64 };
     let m2: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        m1,
+        m_bad,
         @contracts[..],
         8u64,
         @fields[..],
@@ -661,11 +663,12 @@ public machine test_inhabitation_incremental_cycles_and_errors()
         @mutable type_first_link[..],
         @mutable case_owner[..],
         @mutable case_empty[..],
-        @mutable link_is_case[..],
-        @mutable link_dep[..],
-        @mutable link_next[..],
+        @mutable link_is_case[0u64..1u64],
+        @mutable link_dep[0u64..1u64],
+        @mutable link_next[0u64..1u64],
         @mutable queue[..]
     );
+    require_true(m2.link_count == 0u64);
     require_true(m2.error_code == 0u8 && !m2.dense && m2.type_count == 8u64);
     require_true(|inh|::query_type_status(m2, @ids[..], @type_empty[..], 10u64) == 1u8);
     require_true(|inh|::query_type_status(m2, @ids[..], @type_empty[..], 1u64) == 0u8);

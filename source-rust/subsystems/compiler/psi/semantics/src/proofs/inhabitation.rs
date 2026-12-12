@@ -324,7 +324,35 @@ struct Type {
     empty: bool,
     cases_left: Option<usize>,
     first_case: usize,
-    first_link: LinkId,
+}
+
+// Reverse links and the work queue belong only to the current extension.
+// Every earlier child has a final status and cannot trigger another visit.
+#[derive(Debug, Default)]
+struct Propagation {
+    heads: Vec<LinkId>,
+    links: Vec<Link>,
+    queue: Vec<usize>,
+}
+
+impl Propagation {
+    fn attach(&mut self, child: usize, type_count: usize, dependent: Dependent) {
+        if self.heads.is_empty() {
+            self.heads.resize(type_count, LinkId::default());
+        }
+        let head = &mut self.heads[child];
+        self.links.push(Link {
+            dependent,
+            next: *head,
+        });
+        *head = LinkId(self.links.len());
+    }
+
+    fn clear(&mut self) {
+        self.heads.clear();
+        self.links.clear();
+        self.queue.clear();
+    }
 }
 
 /// Prepared stage-local scratch, not a proof receipt or an inter-stage product.
@@ -336,7 +364,7 @@ pub struct Inhabitation {
     dense: bool,
     types: Vec<Type>,
     cases: Vec<Case>,
-    links: Vec<Link>,
+    propagation: Propagation,
 }
 
 impl Default for Inhabitation {
@@ -346,7 +374,7 @@ impl Default for Inhabitation {
             dense: true,
             types: Vec::new(),
             cases: Vec::new(),
-            links: Vec::new(),
+            propagation: Propagation::default(),
         }
     }
 }
@@ -355,6 +383,8 @@ impl Inhabitation {
     pub fn prepare(contracts: &impl TypeContracts) -> Result<Self, Error> {
         let mut result = Self::default();
         result.extend(contracts)?;
+        // A one-shot query only retains the settled rows.
+        result.propagation = Propagation::default();
         Ok(result)
     }
 
@@ -373,59 +403,46 @@ impl Inhabitation {
     /// A failed extension leaves this cache unchanged.
     pub fn extend(&mut self, contracts: &impl TypeContracts) -> Result<(), Error> {
         let start = self.ids.len();
-        if contracts.len() < start {
+        let total = contracts.len();
+        if total < start {
             return Err(Error::ChangedFamily);
         }
-        let mut new_ids = Vec::with_capacity(contracts.len() - start);
-        let mut previous = self.ids.last().copied();
-        let mut new_dense = self.dense;
-        for index in start..contracts.len() {
+        if total == start {
+            return Ok(());
+        }
+        let previous_density = self.dense;
+        let first_case = self.cases.len();
+        let result = self.append(contracts, start, total);
+        self.propagation.clear();
+        if result.is_err() {
+            // A completed prefix cannot depend on a later declaration. All
+            // writes, including any immediate exclusions, are in the suffix.
+            self.ids.truncate(start);
+            self.dense = previous_density;
+            self.types.truncate(start);
+            self.cases.truncate(first_case);
+        }
+        result
+    }
+
+    fn append(
+        &mut self,
+        contracts: &impl TypeContracts,
+        start: usize,
+        total: usize,
+    ) -> Result<(), Error> {
+        self.ids.reserve(total - start);
+        for index in start..total {
             let id = contracts.type_id(index);
-            if previous.is_some_and(|previous| previous >= id) {
+            if self.ids.last().is_some_and(|previous| *previous >= id) {
                 return Err(Error::UnorderedIdentity(id));
             }
-            if new_dense && id.get() != (index as u64) + 1 {
-                new_dense = false;
-            }
-            previous = Some(id);
-            new_ids.push(id);
+            self.dense &= id.get() == index as u64 + 1;
+            self.ids.push(id);
         }
-        let total_len = contracts.len();
-        let index_of = |id: StructuralTypeId| {
-            if new_dense {
-                let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
-                return (slot < total_len).then_some(slot);
-            }
-            self.find_index(id)
-                .or_else(|| new_ids.binary_search(&id).ok().map(|index| start + index))
-        };
-        // Validate links before changing scratch, including identities that do
-        // not belong to this family. Never size storage from a serialized ID.
-        let mut fields = Vec::new();
-        for index in start..contracts.len() {
-            let owner = contracts.type_id(index);
-            let cases = contracts.cases(index);
-            let mut error = None;
-            contracts.visit_owned_fields(index, |case, child| {
-                if let Some(case) = case
-                    && !cases.is_some_and(|count| case < count)
-                {
-                    error = Some(Error::InvalidCase { owner, case });
-                    return;
-                }
-                match index_of(child) {
-                    Some(child) => fields.push((index, case, child)),
-                    None => error = Some(Error::MissingType(child)),
-                }
-            });
-            if let Some(error) = error {
-                return Err(error);
-            }
-        }
-        self.ids.extend(new_ids);
-        self.dense = new_dense;
-        let mut queue = Vec::new();
-        for index in start..contracts.len() {
+
+        self.types.reserve(total - start);
+        for index in start..total {
             let count = contracts.cases(index);
             let first_case = self.cases.len();
             if let Some(count) = count {
@@ -438,45 +455,69 @@ impl Inhabitation {
                 empty: false,
                 cases_left: count,
                 first_case,
-                first_link: LinkId::default(),
             });
             let requires = contracts.requires(index);
             if !requires.is_empty() {
                 if predicates_are_false(requires) {
-                    self.exclude(index, &mut queue);
+                    self.exclude(index);
                 } else if let Some(count) = count {
                     let subject_root = crate::theorems::data_subjects::invariant_self();
                     for case in 0..count {
                         if let Some(case_id) = contracts.case_id(index, case)
                             && predicates_exclude_case(requires, subject_root, case_id)
                         {
-                            self.notify(Dependent::Case(first_case + case), &mut queue);
+                            self.notify(Dependent::Case(first_case + case));
                         }
                     }
                 }
             }
         }
-        for (owner, case, child) in fields {
-            let dependent = match case {
-                Some(case) => Dependent::Case(self.types[owner].first_case + case),
-                None => Dependent::Type(owner),
-            };
-            if self.types[child].empty {
-                self.notify(dependent, &mut queue);
-            } else {
-                let next = self.types[child].first_link;
-                self.links.push(Link { dependent, next });
-                self.types[child].first_link = LinkId(self.links.len());
+
+        for index in start..total {
+            let cases = contracts.cases(index);
+            let mut error = None;
+            contracts.visit_owned_fields(index, |case, child| {
+                let dependent = match case {
+                    None => Dependent::Type(index),
+                    Some(case) if cases.is_some_and(|count| case < count) => {
+                        Dependent::Case(self.types[index].first_case + case)
+                    }
+                    Some(case) => {
+                        error = Some(Error::InvalidCase {
+                            owner: self.ids[index],
+                            case,
+                        });
+                        return;
+                    }
+                };
+                let Some(child) = self.find_index(child) else {
+                    error = Some(Error::MissingType(child));
+                    return;
+                };
+                if self.types[child].empty {
+                    self.notify(dependent);
+                } else if child >= start {
+                    self.propagation
+                        .attach(child - start, total - start, dependent);
+                }
+            });
+            if let Some(error) = error {
+                return Err(error);
             }
         }
+
+        if self.propagation.links.is_empty() {
+            return Ok(());
+        }
         let mut cursor = 0;
-        while cursor < queue.len() {
-            let mut link = self.types[queue[cursor]].first_link;
+        while cursor < self.propagation.queue.len() {
+            let child = self.propagation.queue[cursor] - start;
             cursor += 1;
+            let mut link = self.propagation.heads[child];
             while let Some(index) = link.index() {
-                let dependent = self.links[index].dependent;
-                link = self.links[index].next;
-                self.notify(dependent, &mut queue);
+                let dependent = self.propagation.links[index].dependent;
+                link = self.propagation.links[index].next;
+                self.notify(dependent);
             }
         }
         Ok(())
@@ -622,23 +663,23 @@ impl Inhabitation {
         }
     }
 
-    fn exclude(&mut self, index: usize, queue: &mut Vec<usize>) {
+    fn exclude(&mut self, index: usize) {
         if !self.types[index].empty {
             self.types[index].empty = true;
-            queue.push(index);
+            self.propagation.queue.push(index);
         }
     }
 
-    fn notify(&mut self, dependent: Dependent, queue: &mut Vec<usize>) {
+    fn notify(&mut self, dependent: Dependent) {
         match dependent {
-            Dependent::Type(owner) => self.exclude(owner, queue),
+            Dependent::Type(owner) => self.exclude(owner),
             Dependent::Case(index) if !self.cases[index].empty => {
                 self.cases[index].empty = true;
                 let owner = self.cases[index].owner;
                 if let Some(left) = &mut self.types[owner].cases_left {
                     *left -= 1;
                     if *left == 0 {
-                        self.exclude(owner, queue);
+                        self.exclude(owner);
                     }
                 }
             }
@@ -1163,6 +1204,47 @@ mod tests {
             Inhabitation::prepare(&TerminalContracts::new([&broken, &broken])),
             Err(Error::UnorderedIdentity(duplicate)) if duplicate == id(1)
         ));
+    }
+
+    #[test]
+    fn completed_batches_release_dependencies_and_reject_partial_extensions() {
+        let prefix = [
+            declaration(1, record(&[2])),
+            declaration(2, record(&[1])),
+            empty(3),
+        ];
+        let mut query = Inhabitation::default();
+        query.extend(&TerminalContracts::new(&prefix)).unwrap();
+        assert!(query.propagation.links.is_empty());
+        let link_capacity = query.propagation.links.capacity();
+        let broken = [
+            declaration(8, sum(&[&[3], &[9]])),
+            declaration(9, record(&[88])),
+            empty(10),
+        ];
+        let invalid = TerminalContracts::new(prefix.iter().chain(&broken));
+        assert_eq!(query.extend(&invalid), Err(Error::MissingType(id(88))));
+        assert_eq!(query.status(id(8)), Status::Unknown);
+        assert_eq!(query.status(id(3)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert!(query.dense);
+        assert!(query.cases.is_empty());
+        assert!(query.propagation.queue.is_empty());
+        assert!(query.propagation.links.is_empty());
+
+        let suffix = [
+            declaration(4, record(&[1])),
+            declaration(5, record(&[6])),
+            declaration(6, record(&[3])),
+        ];
+        query
+            .extend(&TerminalContracts::new(prefix.iter().chain(&suffix)))
+            .unwrap();
+        assert_eq!(query.status(id(4)), Status::Unknown);
+        assert_eq!(query.status(id(5)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(6)), Status::ProvedEmpty);
+        assert!(query.propagation.links.is_empty());
+        assert_eq!(query.propagation.links.capacity(), link_capacity);
     }
 
     #[test]
