@@ -363,3 +363,35 @@ public machine classify_round_storage_demand(
             }
     }
 }
+
+public data PostSynthesisRelabelPlan [copy] {
+    run_closed_data_relabel_passes: bool;
+    run_template_const_normalization: bool;
+}
+
+/*
+    Mirrors `desugar_generic_data_instances_in`: when no generic data instances
+    were synthesized, all four `relabel_closed_*` AST passes are no-ops and can
+    be skipped while template const-expression normalization still runs.
+*/
+public machine plan_post_synthesis_relabeling(
+    synthesized_count: u64
+) -> PostSynthesisRelabelPlan {
+    PostSynthesisRelabelPlan {
+        run_closed_data_relabel_passes: synthesized_count > 0u64,
+        run_template_const_normalization: true
+    }
+}
+
+/*
+    Mirrors `synthesize_instance`: avoids allocating `named_nodes_from` when
+    no new type nodes were appended past `type_watermark` or the substitution
+    map is empty.
+*/
+public machine should_scan_copied_type_names(
+    type_node_count: u64,
+    type_watermark: u64,
+    substitution_len: u64
+) -> bool {
+    type_node_count > type_watermark && substitution_len > 0u64
+}

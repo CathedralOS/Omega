@@ -1081,3 +1081,25 @@ public machine test_composite_substitution_identity_preservation()
     assert_true(|gds|::composite_substitution_needs_insert(@orig[..], @same[..], true));
     assert_true(|gds|::composite_substitution_needs_insert(@orig[..], @diff[..], false));
 }
+
+public machine test_post_synthesis_relabel_empty_skip()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let empty_plan: |gdsa|::PostSynthesisRelabelPlan = |gdsa|::plan_post_synthesis_relabeling(0u64);
+    assert_true(!empty_plan.run_closed_data_relabel_passes);
+    assert_true(empty_plan.run_template_const_normalization);
+
+    let populated_plan: |gdsa|::PostSynthesisRelabelPlan = |gdsa|::plan_post_synthesis_relabeling(3u64);
+    assert_true(populated_plan.run_closed_data_relabel_passes);
+    assert_true(populated_plan.run_template_const_normalization);
+}
+
+public machine test_copied_type_names_watermark_gate()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    assert_true(!|gdsa|::should_scan_copied_type_names(10u64, 10u64, 2u64));
+    assert_true(!|gdsa|::should_scan_copied_type_names(15u64, 10u64, 0u64));
+    assert_true(|gdsa|::should_scan_copied_type_names(15u64, 10u64, 2u64));
+}
