@@ -1,7 +1,7 @@
 //! Resolve returned keys with the same invocation's target-resolved schema.
 //! Non-overlap and tag uniqueness are checked after restoring semantic order.
 use super::reflection::LayoutSchema;
-use super::validation::{ReturnedPlan, count, field};
+use super::validation::{ReturnedPlan, count, field_pair};
 use crate::compile_time_invocations::BuildTimeValue as Value;
 use crate::source_state::PlanLaidSchemaField;
 use layout_plans::StorageGeometry;
@@ -17,8 +17,9 @@ pub(super) fn placement(
     let mut tags_sorted = true;
     let mut tag_location = None;
     for cell in plan.entries {
-        let key = count(field(cell, "key")?, "layout key")?;
-        let Value::Case { variant, payload } = field(cell, "representation")? else {
+        let (key_value, representation) = field_pair(cell, "key", "representation")?;
+        let key = count(key_value, "layout key")?;
+        let Value::Case { variant, payload } = representation else {
             return Err("layout representation is not a FieldPlan case".into());
         };
         let name = variant.rsplit("::").next().unwrap_or(variant.as_str());
@@ -89,49 +90,69 @@ pub(super) fn placement(
     let mut used_offsets = vec![false; offsets.len()];
     let mut used_tags = vec![false; tags.len()];
     let mut placed_fields = |fields: &[PlanLaidSchemaField]| -> Result<Vec<FieldRegion>, String> {
+        if fields.is_empty() {
+            return Ok(Vec::new());
+        }
+        let place_one = |field: &PlanLaidSchemaField| -> Result<FieldRegion, String> {
+            let slot = offsets
+                .binary_search_by_key(&field.key, |&(existing_key, _)| existing_key)
+                .ok()
+                .filter(|&slot| !used_offsets[slot])
+                .ok_or_else(|| format!("layout omits field key {}", field.key))?;
+            used_offsets[slot] = true;
+            let offset = offsets[slot].1;
+            Ok(FieldRegion {
+                offset,
+                geometry: StorageGeometry {
+                    byte_size: field.byte_size,
+                    byte_alignment: field.byte_alignment,
+                },
+            })
+        };
         // Geometry follows the semantic declaration order even when schema
         // enumeration follows stable numbers.
+        if fields
+            .windows(2)
+            .all(|pair| pair[0].declaration_position <= pair[1].declaration_position)
+        {
+            return fields.iter().map(place_one).collect();
+        }
         let mut ordered = fields.iter().collect::<Vec<_>>();
         ordered.sort_unstable_by_key(|field| field.declaration_position);
-        ordered
-            .into_iter()
-            .map(|field| {
-                let slot = offsets
-                    .binary_search_by_key(&field.key, |&(existing_key, _)| existing_key)
-                    .ok()
-                    .filter(|&slot| !used_offsets[slot])
-                    .ok_or_else(|| format!("layout omits field key {}", field.key))?;
-                used_offsets[slot] = true;
-                let offset = offsets[slot].1;
-                Ok(FieldRegion {
-                    offset,
-                    geometry: StorageGeometry {
-                        byte_size: field.byte_size,
-                        byte_alignment: field.byte_alignment,
-                    },
-                })
-            })
-            .collect()
+        ordered.into_iter().map(place_one).collect()
     };
     let common = placed_fields(&schema.fields)?;
-    let mut cases = schema.cases.iter().collect::<Vec<_>>();
-    cases.sort_unstable_by_key(|case| case.ordinal);
-    let cases = cases
-        .into_iter()
-        .map(|case| {
-            let slot = tags
-                .binary_search_by_key(&case.key, |&(existing_key, _)| existing_key)
-                .ok()
-                .filter(|&slot| !used_tags[slot])
-                .ok_or_else(|| format!("layout omits tag for case key {}", case.key))?;
-            used_tags[slot] = true;
-            let tag = tags[slot].1;
-            Ok::<_, String>(CaseLayout {
-                tag,
-                payload: placed_fields(&case.fields)?,
-            })
+    let mut place_case = |case: &super::reflection::LayoutCase| -> Result<CaseLayout, String> {
+        let slot = tags
+            .binary_search_by_key(&case.key, |&(existing_key, _)| existing_key)
+            .ok()
+            .filter(|&slot| !used_tags[slot])
+            .ok_or_else(|| format!("layout omits tag for case key {}", case.key))?;
+        used_tags[slot] = true;
+        let tag = tags[slot].1;
+        Ok(CaseLayout {
+            tag,
+            payload: placed_fields(&case.fields)?,
         })
-        .collect::<Result<Vec<_>, _>>()?;
+    };
+    let cases = if schema
+        .cases
+        .windows(2)
+        .all(|pair| pair[0].ordinal <= pair[1].ordinal)
+    {
+        schema
+            .cases
+            .iter()
+            .map(&mut place_case)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        let mut ordered_cases = schema.cases.iter().collect::<Vec<_>>();
+        ordered_cases.sort_unstable_by_key(|case| case.ordinal);
+        ordered_cases
+            .into_iter()
+            .map(&mut place_case)
+            .collect::<Result<Vec<_>, _>>()?
+    };
     if let Some(&(key, _)) = tags
         .iter()
         .zip(&used_tags)
