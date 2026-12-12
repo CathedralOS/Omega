@@ -420,7 +420,7 @@ pub fn owned_activation_prepare_invocation(
     let activation_backing = (!stack_sources.is_empty()).then_some(replay::ActivationBacking {
         preparation: declaration.id,
         sources: stack_sources,
-        worker_result: BTreeMap::new(),
+        worker_result: Vec::new(),
     });
     let hidden = vec![
         DescriptorPathSegment::Case(ready_id),

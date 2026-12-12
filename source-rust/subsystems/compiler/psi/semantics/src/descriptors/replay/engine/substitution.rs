@@ -496,7 +496,7 @@ impl<'a> Replay<'a> {
                             }
                             let sources = match &query.worker_result {
                                 None => retained.sources,
-                                Some(path) => retained.worker_result.get(path)?.clone(),
+                                Some(path) => retained.worker_result_get(path)?.to_vec(),
                             };
                             if sources.is_empty() {
                                 return None;

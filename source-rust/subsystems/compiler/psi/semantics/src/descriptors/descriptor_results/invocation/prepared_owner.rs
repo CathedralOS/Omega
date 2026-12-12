@@ -296,21 +296,31 @@ pub(super) fn invocation(
     };
     step.activation_access = Some((operation.id, access));
     let worker = module.machine(selected.entry_machine)?;
-    let mut worker_result = BTreeMap::new();
+    let mut worker_result = Vec::new();
     if let TerminalMachineResult::Structural(value) = &worker.result {
         let inventory = kind.owned_inventory(types, value.place, value.structural_type)?;
-        let paths = inventory.slots.into_iter().map(|slot| slot.path).chain(
-            inventory
-                .unknown_contents
-                .into_iter()
-                .map(|slot| slot.location.path),
-        );
+        let mut paths: Vec<Vec<DescriptorPathSegment>> = inventory
+            .slots
+            .into_iter()
+            .map(|slot| slot.path)
+            .chain(
+                inventory
+                    .unknown_contents
+                    .into_iter()
+                    .map(|slot| slot.location.path),
+            )
+            .collect();
+        if paths.len() > 1 {
+            paths.sort();
+            paths.dedup();
+        }
+        worker_result.reserve(paths.len());
         for path in paths {
             let origins = match transfer {
                 Transfer::Prepare(_) => Vec::new(),
                 _ => vec![backing_from_owner(preparation, Some(path.clone()))],
             };
-            worker_result.insert(path, origins);
+            worker_result.push((path, origins));
         }
     }
     let bind_worker_result = matches!(transfer, Transfer::Prepare(_)) && !worker_result.is_empty();
@@ -320,7 +330,10 @@ pub(super) fn invocation(
         let inventory = kind.owned_inventory(types, out.place, result)?;
         let result_slot = |path: Vec<DescriptorPathSegment>| -> Option<DescriptorResultSlot> {
             let projected = path.strip_prefix(returned_value.as_slice())?;
-            let origins = worker_result.get(projected)?.clone();
+            let idx = worker_result
+                .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(projected))
+                .ok()?;
+            let origins = worker_result[idx].1.clone();
             Some(DescriptorResultSlot { path, origins })
         };
         for slot in inventory.slots {

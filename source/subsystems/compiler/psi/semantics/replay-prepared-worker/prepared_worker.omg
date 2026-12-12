@@ -92,32 +92,150 @@ public machine find_activation_backing_coordinate(
     }
 }
 
-machine find_worker_result_path(
+// Binary search over flat sorted `worker_result_paths` (1:1 port of
+// `ActivationBacking::worker_result_get` / `worker_result_contains`).
+public machine find_worker_result_path(
     worker_result_paths: @[u64],
     target_path_id: u64
 ) -> u64
     reaches none
     ensures result <= worker_result_paths.length
 {
-    walk(worker_result_paths, target_path_id, 0u64)
+    let pos: u64 = lower_bound(worker_result_paths, 0u64, worker_result_paths.length, target_path_id);
+    match pos < worker_result_paths.length {
+        true ->
+            match worker_result_paths[pos] == target_path_id {
+                true -> pos,
+                _ -> worker_result_paths.length
+            },
+        _ -> worker_result_paths.length
+    }
 
-    machine walk(
-        worker_result_paths: @[u64],
-        target_path_id: u64,
-        path_index: u64
+    machine lower_bound(
+        paths: @[u64],
+        lo: u64,
+        span: u64,
+        target: u64
     ) -> u64
         reaches none
-        requires path_index <= worker_result_paths.length
-        ensures result <= worker_result_paths.length
-        terminates by worker_result_paths.length - path_index
+        requires lo <= paths.length && span <= paths.length - lo
+        ensures result <= paths.length
+        terminates by span
     {
-        transition path_index < worker_result_paths.length {
-            false -> worker_result_paths.length,
-            true ->
-                match worker_result_paths[path_index] == target_path_id {
-                    true -> path_index,
-                    _ -> walk(worker_result_paths, target_path_id, path_index + 1u64)
+        match span == 0u64 {
+            true -> lo,
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < paths.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match paths[mid] < target {
+                            true -> lower_bound(paths, mid + 1u64, span_m1 - half, target),
+                            false -> lower_bound(paths, lo, half, target)
+                        }
+                    },
+                    false -> lo
                 }
+            }
+        }
+    }
+}
+
+// Build a sorted, deduplicated worker-result path roster from raw slot/content
+// path IDs (mirrors `prepared_owner.rs` flat sorted `worker_result` assembly).
+public machine build_sorted_worker_result_paths(
+    raw_paths: @[u64],
+    out_paths: @mutable [u64]
+) -> u64
+    reaches none
+    ensures result <= out_paths.length
+{
+    insert_loop(raw_paths, 0u64, out_paths, 0u64)
+
+    machine lower_bound_mut(
+        paths: @[u64],
+        lo: u64,
+        span: u64,
+        target: u64
+    ) -> u64
+        reaches none
+        requires lo <= paths.length && span <= paths.length - lo
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> lo,
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < paths.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match paths[mid] < target {
+                            true -> lower_bound_mut(paths, mid + 1u64, span_m1 - half, target),
+                            false -> lower_bound_mut(paths, lo, half, target)
+                        }
+                    },
+                    false -> lo
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        buf: @mutable [u64],
+        pos: u64,
+        cur: u64
+    )
+        reaches none
+        requires pos <= cur && cur < buf.length
+        terminates by cur - pos
+    {
+        match cur == pos {
+            true -> {
+            },
+            false -> {
+                let prev: u64 = cur - 1u64;
+                buf[cur] = buf[prev];
+                shift_right(buf, pos, prev)
+            }
+        }
+    }
+
+    machine insert_loop(
+        raw: @[u64],
+        idx: u64,
+        out: @mutable [u64],
+        out_len: u64
+    ) -> u64
+        reaches none
+        requires idx <= raw.length
+        requires out_len <= out.length
+        ensures result <= out.length
+        terminates by raw.length - idx
+    {
+        match idx >= raw.length {
+            true -> out_len,
+            false -> {
+                let path_id: u64 = raw[idx];
+                let pos: u64 = lower_bound_mut(out, 0u64, out_len, path_id);
+                let exists: bool = match pos < out_len && pos < out.length {
+                    true -> out[pos] == path_id,
+                    false -> false
+                };
+                match exists {
+                    true -> insert_loop(raw, idx + 1u64, out, out_len),
+                    false ->
+                        match out_len < out.length && pos <= out_len {
+                            false -> insert_loop(raw, idx + 1u64, out, out_len),
+                            true -> {
+                                shift_right(out, pos, out_len);
+                                out[pos] = path_id;
+                                insert_loop(raw, idx + 1u64, out, out_len + 1u64)
+                            }
+                        }
+                }
+            }
         }
     }
 }
