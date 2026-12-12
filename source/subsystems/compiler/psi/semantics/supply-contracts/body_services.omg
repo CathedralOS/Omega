@@ -90,38 +90,41 @@ machine cycle_dfs_step(
     colors: @mutable [u8],
     stack: @mutable [CycleEntry],
     sp: u64,
-    fuel: u64
+    rem_white: u64
 ) -> u8
     requires services_len <= services.length
     requires services_len <= colors.length
     requires services_len <= 64u64
     requires sp <= stack.length
-    terminates by fuel
+    requires stack.length <= 128u64
+    requires rem_white <= 64u64
+    terminates by 129u64 * rem_white + sp
 {
-    transition fuel == 0u64 {
-        true -> BS_ERR_CAPACITY,
+    transition sp == 0u64 {
+        true -> BS_OK,
         false -> {
-            transition sp == 0u64 {
-                true -> BS_OK,
-                false -> {
-                    let next_sp: u64 = sp - 1u64;
-                    let top: CycleEntry = stack[next_sp];
-                    transition top.node < services_len {
-                        false -> BS_ERR_CAPACITY,
+            let next_sp: u64 = sp - 1u64;
+            let top: CycleEntry = stack[next_sp];
+            transition top.node < services_len {
+                false -> BS_ERR_CAPACITY,
+                true -> {
+                    transition top.leaving {
                         true -> {
-                            transition top.leaving {
-                                true -> {
-                                    colors[top.node] = 2u8;
-                                    cycle_dfs_step(services, services_len, colors, stack, next_sp, fuel - 1u64)
-                                },
+                            colors[top.node] = 2u8;
+                            cycle_dfs_step(services, services_len, colors, stack, next_sp, rem_white)
+                        },
+                        false -> {
+                            let c: u8 = colors[top.node];
+                            transition c == 1u8 {
+                                true -> BS_ERR_INHERITANCE_CYCLE,
                                 false -> {
-                                    let c: u8 = colors[top.node];
-                                    transition c == 1u8 {
-                                        true -> BS_ERR_INHERITANCE_CYCLE,
+                                    transition c == 2u8 {
+                                        true -> cycle_dfs_step(services, services_len, colors, stack, next_sp, rem_white),
                                         false -> {
-                                            transition c == 2u8 {
-                                                true -> cycle_dfs_step(services, services_len, colors, stack, next_sp, fuel - 1u64),
+                                            transition rem_white == 0u64 {
+                                                true -> BS_ERR_CAPACITY,
                                                 false -> {
+                                                    let next_rem: u64 = rem_white - 1u64;
                                                     colors[top.node] = 1u8;
                                                     stack[next_sp] = CycleEntry { node: top.node, leaving: true };
                                                     let pushed: PushResult = push_mask_children_step(
@@ -131,9 +134,9 @@ machine cycle_dfs_step(
                                                         stack,
                                                         next_sp + 1u64
                                                     );
-                                                    transition pushed.ok && pushed.sp <= stack.length {
+                                                    transition pushed.ok && pushed.sp <= stack.length && 129u64 * next_rem + pushed.sp < 129u64 * rem_white + sp {
                                                         false -> BS_ERR_CAPACITY,
-                                                        true -> cycle_dfs_step(services, services_len, colors, stack, pushed.sp, fuel - 1u64)
+                                                        true -> cycle_dfs_step(services, services_len, colors, stack, pushed.sp, next_rem)
                                                     }
                                                 }
                                             }
@@ -160,7 +163,7 @@ machine check_all_roots_acyclic_step(
     requires services_len <= services.length
     requires services_len <= colors.length
     requires services_len <= 64u64
-    requires stack.length >= 1u64
+    requires stack.length >= 1u64 && stack.length <= 128u64
     terminates by services_len - root
 {
     transition root == services_len {
@@ -170,7 +173,7 @@ machine check_all_roots_acyclic_step(
                 true -> check_all_roots_acyclic_step(services, root + 1u64, services_len, colors, stack),
                 false -> {
                     stack[0u64] = CycleEntry { node: root, leaving: false };
-                    let st: u8 = cycle_dfs_step(services, services_len, colors, stack, 1u64, 1024u64);
+                    let st: u8 = cycle_dfs_step(services, services_len, colors, stack, 1u64, services_len);
                     transition st != BS_OK {
                         true -> st,
                         false -> check_all_roots_acyclic_step(services, root + 1u64, services_len, colors, stack)
@@ -283,25 +286,61 @@ machine propagate_edges_once_step(
     }
 }
 
+machine unset_bits_64(
+    mask: u64
+) -> u64
+    ensures result <= 64u64
+{
+    let x1: u64 = mask -% ((mask >> 1u64) & 6148914691236517205u64);
+    let x2: u64 = (x1 & 3689348814741910323u64) +% ((x1 >> 2u64) & 3689348814741910323u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 1085102592571150095u64;
+    let count: u64 = (x3 *% 72340172838076673u64) >> 56u64;
+    match count <= 64u64 {
+        true -> 64u64 - count,
+        false -> 0u64
+    }
+}
+
+machine total_unset_bits_step(
+    reaches: @[u64],
+    idx: u64,
+    machines_len: u64,
+    acc: u64
+) -> u64
+    requires idx <= machines_len
+    requires machines_len <=
+    reaches.length
+    requires machines_len <= 1024u64
+    requires acc <= 64u64 * idx
+    terminates by machines_len - idx
+{
+    transition idx == machines_len {
+        true -> acc,
+        false -> total_unset_bits_step(reaches, idx + 1u64, machines_len, acc + unset_bits_64(reaches [idx]))
+    }
+}
+
 machine propagate_fixed_point_step(
     edges: @[CallEdgeRow],
     edges_len: u64,
     reaches: @mutable [u64],
     machines_len: u64,
-    fuel: u64
+    rem_unset: u64
 ) -> u8
     requires edges_len <= edges.length
     requires machines_len <=
     reaches.length
-    terminates by fuel
+    requires machines_len <= 1024u64
+    terminates by rem_unset
 {
-    transition fuel == 0u64 {
-        true -> BS_ERR_CAPACITY,
+    let changed: bool = propagate_edges_once_step(edges, 0u64, edges_len, reaches, machines_len, false);
+    transition !changed {
+        true -> BS_OK,
         false -> {
-            let changed: bool = propagate_edges_once_step(edges, 0u64, edges_len, reaches, machines_len, false);
-            transition !changed {
-                true -> BS_OK,
-                false -> propagate_fixed_point_step(edges, edges_len, reaches, machines_len, fuel - 1u64)
+            let next_unset: u64 = total_unset_bits_step(reaches, 0u64, machines_len, 0u64);
+            transition next_unset < rem_unset {
+                true -> propagate_fixed_point_step(edges, edges_len, reaches, machines_len, next_unset),
+                false -> BS_ERR_CAPACITY
             }
         }
     }
@@ -318,5 +357,11 @@ public machine propagate_body_service_reaches(
     requires machines_len <=
     reaches.length
 {
-    propagate_fixed_point_step(edges, edges_len, reaches, machines_len, 128u64)
+    transition machines_len > 1024u64 {
+        true -> BS_ERR_CAPACITY,
+        false -> {
+            let init_unset: u64 = total_unset_bits_step(reaches, 0u64, machines_len, 0u64);
+            propagate_fixed_point_step(edges, edges_len, reaches, machines_len, init_unset)
+        }
+    }
 }
