@@ -184,12 +184,13 @@ impl Input {
                 // Follow only unique definitions. A declared narrow entry
                 // type alone cannot prove the carrier's upper bits.
                 let mut upstream = register;
+                let mut producer = source;
                 for _ in 0..64 {
                     if upstream.definitions != 1 {
                         break;
                     }
                     if let Some(bits) = upstream.literal {
-                        premises.literals.push((source as u32, bits));
+                        premises.literals.push((source as u32, bits, producer));
                         break;
                     }
                     if let Some((min, max)) = upstream.entry_range {
@@ -199,6 +200,10 @@ impl Input {
                     let Some(parent) = upstream.copy else {
                         break;
                     };
+                    if self.registers[parent].class != register.class {
+                        break;
+                    }
+                    producer = parent;
                     upstream = &self.registers[parent];
                 }
                 write!(operands, "{source}.{}.Use,", register.class).unwrap();

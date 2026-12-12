@@ -7,6 +7,47 @@ const SUBTRACT: &str = "3![]!!0~WrappingSubtractI64~1.3.Use,2.3.Use,7.3.Def,~1~6
 const GRAPH: &str = "keep 6 6 0,0,0/,0,0 0 Sub(_,_)~1@6,1,2|input~0@0|input~0@0";
 
 #[test]
+fn exact_masks_shifts_and_disjoint_lane_additions() {
+    let mut algebra = super::Algebra::default();
+    let input = algebra.input(1);
+    let other = algebra.input(2);
+    let unary = |algebra: &mut super::Algebra, name: &str, value: &super::Value| {
+        algebra.apply(name, std::slice::from_ref(value)).unwrap()
+    };
+    let shifted = unary(&mut algebra, "ShrUImm(_,32)", &input);
+    let high = unary(&mut algebra, "ShrUImm(_,24)", &shifted);
+    assert_eq!(high, unary(&mut algebra, "ShrUImm(_,56)", &input));
+    assert_ne!(high, unary(&mut algebra, "ShrUImm(_,55)", &input));
+    assert_eq!(
+        unary(&mut algebra, "ShrUImm(_,32)", &shifted),
+        super::Value::literal(0)
+    );
+    let low = unary(&mut algebra, "Zext(_,8)", &input);
+    for bits in [254, 255, 256, 511, u64::MAX] {
+        let masked = algebra
+            .apply("And(_,_)", &[input.clone(), super::Value::literal(bits)])
+            .unwrap();
+        assert_eq!(masked == low, bits == 255);
+    }
+    let carried = algebra
+        .apply("Add(_,_)", &[low.clone(), low.clone()])
+        .unwrap();
+    for count in 2..64 {
+        let upper = unary(&mut algebra, &format!("ShlImm(_,{count})"), &other);
+        for (lower, width) in [(&low, 8), (&high, 8), (&carried, 9)] {
+            let arguments = [lower.clone(), upper.clone()];
+            let sum = algebra.apply("Add(_,_)", &arguments).unwrap();
+            for name in ["Or(_,_)", "Xor(_,_)"] {
+                assert_eq!(
+                    algebra.apply(name, &arguments).unwrap() == sum,
+                    count >= width
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn logical_shift_clears_high_bits_but_preserves_the_low_sign_bit() {
     let mut algebra = super::Algebra::default();
     let input = algebra.input(1);
@@ -22,7 +63,7 @@ fn logical_shift_clears_high_bits_but_preserves_the_low_sign_bit() {
 #[test]
 fn known_equal_external_literals_do_not_authorize_substitution() {
     let premises = super::Premises {
-        literals: vec![(1, 7), (2, 7)],
+        literals: vec![(1, 7, 1), (2, 7, 2)],
         ..Default::default()
     };
     let witness = SUBTRACT.replace("!!", "!1=7,2=7,!");
@@ -34,6 +75,54 @@ fn known_equal_external_literals_do_not_authorize_substitution() {
         "!0~WrappingSubtractI64~2.3.Use,2.3.Use,7.3.Def,~0~6~[]~[]~[]~;",
     );
     assert!(verify(&changed, &GRAPH.replace("keep", "rewrite")).is_err());
+}
+
+#[test]
+fn singleton_range_does_not_identify_an_unrelated_input() {
+    for premises in [
+        super::Premises {
+            entries: vec![(1, -1, -1), (2, u64::MAX.into(), u64::MAX.into())],
+            ..Default::default()
+        },
+        super::Premises {
+            literals: vec![(1, u64::MAX, 1)],
+            entries: vec![(2, -1, -1)],
+            ..Default::default()
+        },
+    ] {
+        let verify = |row| super::verify(row, 1, GRAPH, &premises, true);
+        assert!(verify(SUBTRACT).is_ok());
+        assert!(verify(&SUBTRACT.replace("!1,2,!", "!2,1,!")).is_err());
+    }
+}
+
+#[test]
+fn copies_need_a_common_unique_literal_producer() {
+    let registers = (0..=7)
+        .map(|index| format!("{index}~3~u64~ActivationOwner~None~None~;"))
+        .collect::<String>();
+    let literal = "MaterializeI64{value:Unsigned(7)}";
+    let read = |parent: usize, edges: &str, witness: &str| {
+        let mut coverage = Coverage::default();
+        coverage.read(&format!(
+            "DAGPASS2 1 X86_64 7 b0,b1,b2,b3,p4,t5, {registers}!{literal}~~0,~;{literal}~~3,~;CopyI64~0,~1,~;CopyI64~{parent},~2,~;WrappingSubtractI64~1,2,~7,~;~~~;!u7,{edges}"
+        ));
+        coverage.read(&format!(
+            "DAGBYTES4 X86_64 1 0 4 1 {witness} keep 6 6 0,0/,0,0 0 Sub(_,_)~1@6,1,1|Const(7)~1@5;input~0@0;input~0@0"
+        ));
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    let witness = SUBTRACT.replacen("0~", "4~", 1);
+    read(0, "", &witness);
+    for (parent, edges, changed) in [
+        (3, "", witness.clone()),
+        (0, "d0,", witness.clone()),
+        (0, "d2,", witness.clone()),
+        (0, "", witness.replace("!1,2,!", "!1,1,!")),
+        (0, "", witness.replace("1.3.Use", "2.3.Use")),
+    ] {
+        assert!(std::panic::catch_unwind(|| read(parent, edges, &changed)).is_err());
+    }
 }
 
 #[test]
