@@ -226,6 +226,16 @@ mod tests {
     use crate::temporary_directory::TemporaryDirectory;
     use std::ffi::OsString;
 
+    fn publish_pair(binary: &std::path::Path, companion: &std::path::Path) {
+        let products = [
+            stage_exact_bytes(binary, b"program", false).unwrap(),
+            stage_exact_bytes(companion, b"proof", false).unwrap(),
+        ];
+        install_staged_files(&products).unwrap();
+        assert_eq!(std::fs::read(binary).unwrap(), b"program");
+        assert_eq!(std::fs::read(companion).unwrap(), b"proof");
+    }
+
     #[test]
     fn distinct_native_filenames_keep_their_own_staged_contents() {
         #[cfg(windows)]
@@ -241,13 +251,53 @@ mod tests {
         let directory = TemporaryDirectory::create("native-output-names", false).unwrap();
         let binary = directory.path().join(native_name);
         let companion = directory.path().join("omega-output");
-        let products = [
-            stage_exact_bytes(&binary, b"program", false).unwrap(),
-            stage_exact_bytes(&companion, b"proof", false).unwrap(),
-        ];
-        install_staged_files(&products).unwrap();
-        assert_eq!(std::fs::read(binary).unwrap(), b"program");
-        assert_eq!(std::fs::read(companion).unwrap(), b"proof");
+        let replacement = directory.path().join("\u{fffd}");
+        assert_ne!(
+            stage_path_for(&binary).unwrap(),
+            stage_path_for(&replacement).unwrap()
+        );
+
+        // Probe the volume independently. APFS can reject the name before staging.
+        #[cfg(target_os = "macos")]
+        match std::fs::File::create_new(&binary) {
+            Ok(file) => {
+                drop(file);
+                std::fs::remove_file(&binary).unwrap();
+            }
+            Err(error) if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::EILSEQ)) => {
+                assert!(stage_exact_bytes(&binary, b"program", false).is_err());
+                assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+                return;
+            }
+            Err(error) => panic!("unexpected native filename error: {error}"),
+        }
+        publish_pair(&binary, &companion);
+    }
+
+    #[test]
+    fn unicode_and_replacement_character_outputs_do_not_collide() {
+        let directory = TemporaryDirectory::create("unicode-outputs", false).unwrap();
+        publish_pair(
+            &directory.path().join("omega-λ"),
+            &directory.path().join("omega-\u{fffd}"),
+        );
+    }
+
+    #[test]
+    fn failed_replay_removes_installed_members_and_leaves_later_outputs_untouched() {
+        let directory = TemporaryDirectory::create("failed-replay", false).unwrap();
+        let paths = ["program", "proof", "manifest"].map(|name| directory.path().join(name));
+        std::fs::write(&paths[2], b"old").unwrap();
+        let products = paths
+            .each_ref()
+            .map(|path| stage_exact_bytes(path, b"new", false).unwrap());
+        // A same-length change after staging must be caught by post-install replay.
+        std::fs::write(&products[1].staged, b"bad").unwrap();
+        let error = install_staged_files(&products).unwrap_err();
+        assert!(error.contains("failed exact replay"), "{error}");
+        assert!(!paths[0].try_exists().unwrap());
+        assert!(!paths[1].try_exists().unwrap());
+        assert_eq!(std::fs::read(&paths[2]).unwrap(), b"old");
     }
 
     #[test]

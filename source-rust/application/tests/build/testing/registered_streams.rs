@@ -136,9 +136,40 @@ fn every_test_and_engine_replays_an_independent_copy_of_finite_stdin() {
     }
 }
 
+fn binary_echo(before_expectation: &str) -> String {
+    BUILD
+        .replace("[57, 57]", "[0, 255]")
+        .replace("bytes[0] = 52;", before_expectation)
+        .replace(
+            r#"TestGroup::expect(echo, TestOutput::Stdout, "99");"#,
+            "TestGroup::expect(echo, TestOutput::Stdout, @bytes[..]); bytes[1] = 1;",
+        )
+}
+
+#[test]
+fn binary_stdin_and_expectations_are_snapshotted_before_mutation() {
+    let (success, output) = compare(&binary_echo(""));
+    assert!(success, "{output}");
+    for test in ["first_echo", "second_echo"] {
+        let row = output
+            .lines()
+            .find(|row| row.contains(&format!("test `{test}` in group `Checks::echo`")))
+            .unwrap_or_else(|| panic!("{output}"));
+        assert!(
+            row.contains("passed on Psi interpreter, native")
+                && row.contains("native/Psi comparison agrees"),
+            "{row}"
+        );
+    }
+}
+
 #[test]
 fn matching_wrong_output_fails_each_engine_and_keeps_the_comparison() {
     for (config, mismatch) in [
+        (
+            binary_echo("bytes[1] = 254;"),
+            "stdout byte 1: expected 0xfe, observed 0xff",
+        ),
         (
             BUILD.replace("\"99\"", "\"42\""),
             "stdout byte 0: expected 0x34, observed 0x39",
