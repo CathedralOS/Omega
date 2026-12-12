@@ -1,0 +1,106 @@
+// Port of Stage 01 pattern-binding rewrite fast paths, copy-on-change identity preservation,
+// and block-local shadowing rules from Rust:
+//   - patterns/bindings.rs (rewrite_row_bindings, rewrite_expression, rewrite_block_statements)
+
+public const REWRITE_NODE_LEAF_LITERAL: u8 = 0u8;
+public const REWRITE_NODE_SAVED_SUBJECT: u8 = 1u8;
+public const REWRITE_NODE_NAME: u8 = 2u8;
+public const REWRITE_NODE_COMPOUND: u8 = 3u8;
+
+public const REWRITE_ACTION_IDENTITY: u8 = 0u8;
+public const REWRITE_ACTION_REMAP_CAPTURE: u8 = 1u8;
+public const REWRITE_ACTION_TO_MEMBER_FIELD: u8 = 2u8;
+public const REWRITE_ACTION_TO_SAVED_SUBJECT: u8 = 3u8;
+public const REWRITE_ACTION_DESCEND_COPY_ON_CHANGE: u8 = 4u8;
+
+public machine classify_rewrite_expression_action(
+    visible_field_count: u64,
+    active_capture_count: u64,
+    node_kind: u8,
+    capture_remapped: bool,
+    name_has_application: bool,
+    name_matches_binding: bool,
+    binding_is_field_component: bool
+) -> u8 {
+    match visible_field_count == 0u64 && active_capture_count == 0u64 {
+        true -> REWRITE_ACTION_IDENTITY,
+        false ->
+            match node_kind {
+                0u8 -> REWRITE_ACTION_IDENTITY,
+                1u8 ->
+                    match capture_remapped {
+                        true -> REWRITE_ACTION_REMAP_CAPTURE,
+                        false -> REWRITE_ACTION_IDENTITY
+                    },
+                2u8 ->
+                    match name_has_application || !name_matches_binding {
+                        true -> REWRITE_ACTION_IDENTITY,
+                        false ->
+                            match binding_is_field_component {
+                                true -> REWRITE_ACTION_TO_MEMBER_FIELD,
+                                false -> REWRITE_ACTION_TO_SAVED_SUBJECT
+                            }
+                    },
+                _ -> REWRITE_ACTION_DESCEND_COPY_ON_CHANGE
+            }
+    }
+}
+
+public machine call_needs_rewrite_allocation(
+    old_callee: u32,
+    new_callee: u32,
+    target_is_static: bool,
+    old_receiver: u32,
+    new_receiver: u32,
+    args_changed: bool
+) -> bool {
+    let callee_changed: bool = old_callee != new_callee;
+    let receiver_changed: bool = !target_is_static && old_receiver != new_receiver;
+    callee_changed || receiver_changed || args_changed
+}
+
+public data BlockLocalShadowStep [copy] {
+    remaining_visible: u64;
+    can_stop_rewriting: bool;
+}
+
+machine filter_shadowed_step(
+    visible_hashes: @[u64],
+    local_hash: u64,
+    cursor: u64,
+    remaining: u64,
+    kept: u64
+) -> u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> kept,
+        false ->
+            match cursor < visible_hashes.length {
+                false -> kept,
+                true -> {
+                    let next_kept: u64 = match visible_hashes[cursor] == local_hash {
+                        true -> kept,
+                        false ->
+                            match kept < visible_hashes.length {
+                                true -> kept + 1u64,
+                                false -> kept
+                            }
+                    };
+                    filter_shadowed_step(visible_hashes, local_hash, cursor + 1u64, remaining - 1u64, next_kept)
+                }
+            }
+    }
+}
+
+public machine apply_block_local_shadow(
+    visible_hashes: @[u64],
+    local_hash: u64,
+    active_capture_count: u64
+) -> BlockLocalShadowStep {
+    let kept: u64 = filter_shadowed_step(visible_hashes, local_hash, 0u64, visible_hashes.length, 0u64);
+    BlockLocalShadowStep {
+        remaining_visible: kept,
+        can_stop_rewriting: kept == 0u64 && active_capture_count == 0u64
+    }
+}

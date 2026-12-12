@@ -1,3 +1,4 @@
+use binding_rewrite.omg;
 use pattern_row_and_bindings.omg;
 
 public trait Stage01PatternsAndMembershipTests {
@@ -213,4 +214,45 @@ machine test_binding_shadow_retention_count()
     let inner_shadows: [u64; 6] = [20u64, 40u64, 99u64, 0u64, 0u64, 0u64];
     assert_true(|pattern_row_and_bindings|::count_unshadowed_bindings(outer_bindings, 4u64, inner_shadows, 3u64) == 2u64);
     assert_true(|pattern_row_and_bindings|::count_unshadowed_bindings(outer_bindings, 4u64, inner_shadows, 0u64) == 4u64);
+}
+
+machine test_rewrite_expression_fast_path_classification()
+    satisfies Stage01PatternsAndMembershipTests::run
+    crashes? Trap
+{
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 0u64, |binding_rewrite|::REWRITE_NODE_COMPOUND, true, false, true, true) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(2u64, 0u64, |binding_rewrite|::REWRITE_NODE_LEAF_LITERAL, false, false, false, false) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 1u64, |binding_rewrite|::REWRITE_NODE_SAVED_SUBJECT, true, false, false, false) == |binding_rewrite|::REWRITE_ACTION_REMAP_CAPTURE);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 1u64, |binding_rewrite|::REWRITE_NODE_SAVED_SUBJECT, false, false, false, false) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_NAME, false, true, true, true) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_NAME, false, false, true, true) == |binding_rewrite|::REWRITE_ACTION_TO_MEMBER_FIELD);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_NAME, false, false, true, false) == |binding_rewrite|::REWRITE_ACTION_TO_SAVED_SUBJECT);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_COMPOUND, false, false, false, false) == |binding_rewrite|::REWRITE_ACTION_DESCEND_COPY_ON_CHANGE);
+}
+
+machine test_call_copy_on_change_allocation_gate()
+    satisfies Stage01PatternsAndMembershipTests::run
+    crashes? Trap
+{
+    assert_true(!|binding_rewrite|::call_needs_rewrite_allocation(1u32, 1u32, false, 2u32, 2u32, false));
+    assert_true(!|binding_rewrite|::call_needs_rewrite_allocation(1u32, 1u32, true, 2u32, 9u32, false));
+    assert_true(|binding_rewrite|::call_needs_rewrite_allocation(1u32, 1u32, false, 2u32, 9u32, false));
+    assert_true(|binding_rewrite|::call_needs_rewrite_allocation(1u32, 3u32, true, 2u32, 2u32, false));
+    assert_true(|binding_rewrite|::call_needs_rewrite_allocation(1u32, 1u32, true, 2u32, 2u32, true));
+}
+
+machine test_block_local_shadow_and_early_stop()
+    satisfies Stage01PatternsAndMembershipTests::run
+    crashes? Trap
+{
+    let one_visible: [u64; 1] = [42u64];
+    let shadowed_stop: |binding_rewrite|::BlockLocalShadowStep = |binding_rewrite|::apply_block_local_shadow(@one_visible[..], 42u64, 0u64);
+    assert_true(shadowed_stop.remaining_visible == 0u64 && shadowed_stop.can_stop_rewriting);
+
+    let active_capture_keeps_running: |binding_rewrite|::BlockLocalShadowStep = |binding_rewrite|::apply_block_local_shadow(@one_visible[..], 42u64, 1u64);
+    assert_true(active_capture_keeps_running.remaining_visible == 0u64 && !active_capture_keeps_running.can_stop_rewriting);
+
+    let two_visible: [u64; 2] = [42u64, 99u64];
+    let partial: |binding_rewrite|::BlockLocalShadowStep = |binding_rewrite|::apply_block_local_shadow(@two_visible[..], 42u64, 0u64);
+    assert_true(partial.remaining_visible == 1u64 && !partial.can_stop_rewriting);
 }
