@@ -18,14 +18,14 @@ pub(super) fn validate_selections(
             .map_or(0, |row| row.data_offset + row.byte_count)
     });
     let Some(pool) = &artifact.native_code_layout_pool else {
-        if addresses.next().is_some() || artifact.data_bytes.len() != prefix {
+        if artifact.data_bytes.len() != prefix || addresses.next().is_some() {
             return Err(Error::Mismatch(
                 "native metadata or initialized-data owner is absent",
             ));
         }
         return Ok(());
     };
-    if !pool.addresses.iter().eq(addresses) || pool.data_start != prefix {
+    if pool.data_start != prefix || !pool.addresses.iter().eq(addresses) {
         return Err(Error::Mismatch(
             "native metadata selection or prefix differs from admitted source",
         ));
