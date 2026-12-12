@@ -1,0 +1,382 @@
+// 1:1 port of Stage 06 `verdict/affine.rs` and `verdict/witnesses.rs`:
+// - `reference_end_refusal_reason` (Unsupported vs ForeignIdentity IR defect)
+// - `Unsupported` deduplicated first-refusal collector per machine
+// - `plan_affine_order` deterministic cancellation on first deciding refusal
+// - `schedule_witness_buckets` (LARGE_WITNESS_BLOCKS = 500 small/large bucketing,
+//   descending block-count scheduling, and input-order index restoration)
+// - `partition_template_forms` O(log F) stable template matching + caller witness slice
+
+public const REASON_UNSUPPORTED: u8 = 1u8;
+public const REASON_FOREIGN_IDENTITY: u8 = 2u8;
+
+public const REF_END_CYCLIC_ANCESTRY: u8 = 1u8;
+public const REF_END_NO_FINITE_SLOTS: u8 = 2u8;
+public const REF_END_NO_LIVE_BACKING: u8 = 3u8;
+public const REF_END_MISSING_DECL: u8 = 4u8;
+public const REF_END_NON_DENSE_TABLE: u8 = 5u8;
+
+public const AFFINE_OK: u8 = 0u8;
+public const AFFINE_UNSUPPORTED: u8 = 1u8;
+public const AFFINE_REFUSED: u8 = 2u8;
+public const AFFINE_DECIDED: u8 = 3u8;
+
+public const LARGE_WITNESS_BLOCKS: u64 = 500u64;
+
+public data UnsupportedNote [copy] {
+    machine_id: u32;
+    refusal_code: u32;
+}
+
+public data AffineOutcome [copy] {
+    machine_id: u32;
+    kind: u8;
+    refusal_code: u32;
+    has_borrow_ends: bool;
+    has_unavailable: bool;
+}
+
+public data AffineSummary [copy] {
+    decided: bool;
+    decided_kind: u8;
+    decided_machine: u32;
+    decided_code: u32;
+    unsupported_count: u64;
+    verified_borrow_count: u64;
+    claim_count: u64;
+}
+
+public data WitnessTask [copy] {
+    input_index: u64;
+    blocks: u64;
+}
+
+public data ScheduleCounts [copy] {
+    small_count: u64;
+    large_count: u64;
+}
+
+public data FormTemplateEntry [copy] {
+    template_index: u32;
+    template_gen: u32;
+    form_id: u32;
+}
+
+public data TemplateRange [copy] {
+    start: u64;
+    count: u64;
+}
+
+// 1:1 port of `verdict/affine.rs::reference_end_refusal_reason`.
+public machine reference_end_refusal_reason(
+    detail_kind: u8
+) -> u8 {
+    transition {
+        detail_kind == REF_END_CYCLIC_ANCESTRY || detail_kind == REF_END_NO_FINITE_SLOTS || detail_kind == REF_END_NO_LIVE_BACKING -> REASON_UNSUPPORTED,
+        _ -> REASON_FOREIGN_IDENTITY
+    }
+}
+
+machine unsupported_contains(
+    notes: @[UnsupportedNote],
+    count: u64,
+    machine_id: u32,
+    i: u64
+) -> bool
+    requires i <= count, count <= notes.length
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            transition notes[i].machine_id == machine_id {
+                true -> true,
+                _ -> unsupported_contains(notes, count, machine_id, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+// 1:1 port of `verdict/witnesses.rs::Unsupported::note`.
+public machine unsupported_note(
+    notes: @mutable [UnsupportedNote],
+    count: u64,
+    machine_id: u32,
+    refusal_code: u32
+) -> u64 {
+    transition count <= notes.length {
+        true -> {
+            transition unsupported_contains(@notes[..], count, machine_id, 0u64) {
+                true -> count,
+                _ -> {
+                    transition count < notes.length {
+                        true -> {
+                            notes[count] = UnsupportedNote { machine_id: machine_id, refusal_code: refusal_code };
+                            count + 1u64
+                        },
+                        _ -> count
+                    }
+                }
+            }
+        },
+        _ -> count
+    }
+}
+
+machine reduce_affine_loop(
+    outcomes: @[AffineOutcome],
+    notes: @mutable [UnsupportedNote],
+    i: u64,
+    unsup_count: u64,
+    borrow_count: u64,
+    claim_count: u64
+) -> AffineSummary
+    requires i <=
+    outcomes.length, unsup_count <= notes.length
+    terminates by
+    outcomes.length - i
+{
+    transition i < outcomes.length {
+        true -> {
+            let item: AffineOutcome = outcomes[i];
+            transition {
+                item.kind == AFFINE_OK -> {
+                    let next_claims: u64 = match claim_count < 0xffffffffffffffffu64 {
+                        true -> claim_count + 1u64,
+                        _ -> claim_count
+                    };
+                    let next_borrows: u64 = match !item.has_unavailable && item.has_borrow_ends && borrow_count < 0xffffffffffffffffu64 {
+                        true -> borrow_count + 1u64,
+                        _ -> borrow_count
+                    };
+                    reduce_affine_loop(outcomes, notes, i + 1u64, unsup_count, next_borrows, next_claims)
+                },
+                item.kind == AFFINE_UNSUPPORTED -> {
+                    let next_unsup: u64 = unsupported_note(notes, unsup_count, item.machine_id, item.refusal_code);
+                    transition next_unsup <= notes.length {
+                        true -> reduce_affine_loop(outcomes, notes, i + 1u64, next_unsup, borrow_count, claim_count),
+                        _ ->
+                            AffineSummary {
+                                decided: true,
+                                decided_kind: AFFINE_DECIDED,
+                                decided_machine: item.machine_id,
+                                decided_code: item.refusal_code,
+                                unsupported_count: unsup_count,
+                                verified_borrow_count: borrow_count,
+                                claim_count: claim_count
+                            }
+                    }
+                },
+                _ ->
+                    AffineSummary {
+                        decided: true,
+                        decided_kind: item.kind,
+                        decided_machine: item.machine_id,
+                        decided_code: item.refusal_code,
+                        unsupported_count: unsup_count,
+                        verified_borrow_count: borrow_count,
+                        claim_count: claim_count
+                    }
+            }
+        },
+        _ -> {
+            transition unsup_count > 0u64 {
+                true ->
+                    AffineSummary {
+                        decided: true,
+                        decided_kind: AFFINE_UNSUPPORTED,
+                        decided_machine: notes[0].machine_id,
+                        decided_code: notes[0].refusal_code,
+                        unsupported_count: unsup_count,
+                        verified_borrow_count: borrow_count,
+                        claim_count: claim_count
+                    },
+                _ ->
+                    AffineSummary {
+                        decided: false,
+                        decided_kind: AFFINE_OK,
+                        decided_machine: 0u32,
+                        decided_code: 0u32,
+                        unsupported_count: 0u64,
+                        verified_borrow_count: borrow_count,
+                        claim_count: claim_count
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `check_affine` reduction in machine order: stops immediately on
+// the first deciding refusal (`Refused`/`Decided`), notes deduplicated
+// `Unsupported` machines, and falls back to the first `Unsupported` if any.
+public machine reduce_affine_outcomes(
+    outcomes: @[AffineOutcome],
+    notes: @mutable [UnsupportedNote]
+) -> AffineSummary {
+    reduce_affine_loop(outcomes, notes, 0u64, 0u64, 0u64, 0u64)
+}
+
+machine insert_desc_by_blocks(
+    buf: @mutable [WitnessTask],
+    pos: u64,
+    task: WitnessTask
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    transition pos == 0u64 {
+        true -> {
+            buf[0] = task;
+        },
+        _ -> {
+            let prev: u64 = pos - 1u64;
+            let prev_task: WitnessTask = buf[prev];
+            transition prev_task.blocks < task.blocks {
+                true -> {
+                    buf[pos] = prev_task;
+                    insert_desc_by_blocks(buf, prev, task)
+                },
+                _ -> {
+                    buf[pos] = task;
+                }
+            }
+        }
+    }
+}
+
+machine bucket_witnesses_loop(
+    block_counts: @[u64],
+    small: @mutable [WitnessTask],
+    large: @mutable [WitnessTask],
+    i: u64,
+    small_count: u64,
+    large_count: u64
+) -> ScheduleCounts
+    requires i <= block_counts.length, small_count <= small.length, large_count <= large.length
+    terminates by block_counts.length - i
+{
+    transition i < block_counts.length {
+        true -> {
+            let blocks: u64 = block_counts[i];
+            let task: WitnessTask = WitnessTask { input_index: i, blocks: blocks };
+            transition blocks >= LARGE_WITNESS_BLOCKS {
+                true -> {
+                    transition large_count < large.length {
+                        true -> {
+                            insert_desc_by_blocks(large, large_count, task);
+                            bucket_witnesses_loop(block_counts, small, large, i + 1u64, small_count, large_count + 1u64)
+                        },
+                        _ -> ScheduleCounts { small_count: small_count, large_count: large_count }
+                    }
+                },
+                _ -> {
+                    transition small_count < small.length {
+                        true -> {
+                            insert_desc_by_blocks(small, small_count, task);
+                            bucket_witnesses_loop(block_counts, small, large, i + 1u64, small_count + 1u64, large_count)
+                        },
+                        _ -> ScheduleCounts { small_count: small_count, large_count: large_count }
+                    }
+                }
+            }
+        },
+        _ -> ScheduleCounts { small_count: small_count, large_count: large_count }
+    }
+}
+
+// 1:1 port of `schedule_witnesses` small/large (< 500 vs >= 500 blocks) bucketing
+// and descending-block ordering within each bucket.
+public machine schedule_witness_buckets(
+    block_counts: @[u64],
+    small: @mutable [WitnessTask],
+    large: @mutable [WitnessTask]
+) -> ScheduleCounts {
+    bucket_witnesses_loop(block_counts, small, large, 0u64, 0u64, 0u64)
+}
+
+machine template_lt(
+    a_idx: u32,
+    a_gen: u32,
+    b_idx: u32,
+    b_gen: u32
+) -> bool {
+    a_idx < b_idx || (a_idx == b_idx && a_gen < b_gen)
+}
+
+machine bsearch_template_start(
+    forms: @[FormTemplateEntry],
+    lo: u64,
+    hi: u64,
+    target_idx: u32,
+    target_gen: u32,
+    rem: u64
+) -> u64
+    requires lo <= hi, hi <= forms.length
+    terminates by rem
+{
+    transition rem == 0u64 || lo == hi {
+        true -> lo,
+        _ -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition mid >= lo && mid < hi {
+                true -> {
+                    let cur: FormTemplateEntry = forms[mid];
+                    transition template_lt(cur.template_index, cur.template_gen, target_idx, target_gen) {
+                        true -> bsearch_template_start(forms, mid + 1u64, hi, target_idx, target_gen, rem - 1u64),
+                        _ -> bsearch_template_start(forms, lo, mid, target_idx, target_gen, rem - 1u64)
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+}
+
+machine count_matching_templates(
+    forms: @[FormTemplateEntry],
+    count: u64,
+    pos: u64,
+    target_idx: u32,
+    target_gen: u32,
+    acc: u64
+) -> u64
+    requires pos <= count, count <= forms.length
+    terminates by count - pos
+{
+    transition pos < count {
+        true -> {
+            let cur: FormTemplateEntry = forms[pos];
+            transition cur.template_index == target_idx && cur.template_gen == target_gen {
+                true -> {
+                    let next_acc: u64 = match acc < 0xffffffffffffffffu64 {
+                        true -> acc + 1u64,
+                        _ -> acc
+                    };
+                    count_matching_templates(forms, count, pos + 1u64, target_idx, target_gen, next_acc)
+                },
+                _ -> acc
+            }
+        },
+        _ -> acc
+    }
+}
+
+// 1:1 port of the O(log F) template-form partition in `verdict/witnesses.rs::carried`.
+public machine partition_template_forms(
+    sorted_forms: @[FormTemplateEntry],
+    count: u64,
+    target_idx: u32,
+    target_gen: u32
+) -> TemplateRange {
+    let lim: u64 = match count <= sorted_forms.length {
+        true -> count,
+        _ -> sorted_forms.length
+    };
+    let start: u64 = bsearch_template_start(sorted_forms, 0u64, lim, target_idx, target_gen, 64u64);
+    transition start <= lim {
+        true -> {
+            let matched: u64 = count_matching_templates(sorted_forms, lim, start, target_idx, target_gen, 0u64);
+            TemplateRange { start: start, count: matched }
+        },
+        _ -> TemplateRange { start: lim, count: 0u64 }
+    }
+}

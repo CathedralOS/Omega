@@ -111,25 +111,20 @@ fn carried_for_witness<'a>(
     witness: &Elaboration,
     forms: &'a [GenericForm],
 ) -> Vec<crate::Carried<'a>> {
+    if forms.is_empty() {
+        return Vec::new();
+    }
     let Some(entry) = MachineId::new(1) else {
         return Vec::new();
     };
-    let mut carried = Vec::new();
-    for machine in &witness.module.machines {
-        let Some(specialization) = machine
-            .declaration
-            .as_ref()
-            .and_then(|declaration| declaration.specialization.as_ref())
-        else {
-            continue;
-        };
-        let mut candidates = Vec::new();
-        for form in forms {
+    let examined_forms: Vec<_> = forms
+        .iter()
+        .filter_map(|form| {
             let GenericForm::Examined { examined, .. } = form else {
-                continue;
+                return None;
             };
             let generic = &examined.elaboration;
-            let matches_template = generic
+            let declared = generic
                 .module
                 .machine(entry)
                 .and_then(|declared| declared.declaration.as_ref())
@@ -140,15 +135,30 @@ fn carried_for_witness<'a>(
                         .iter()
                         .find(|declared| declared.machine == entry)
                         .map(|declared| &declared.declaration.machine)
-                })
-                .is_some_and(|declared| {
-                    specialization.template.same_identity_as(
-                        &witness.module.identities,
-                        declared,
-                        &generic.module.identities,
-                    )
-                });
-            if matches_template {
+                })?;
+            Some((examined, declared))
+        })
+        .collect();
+    if examined_forms.is_empty() {
+        return Vec::new();
+    }
+    let mut carried = Vec::new();
+    for machine in &witness.module.machines {
+        let Some(specialization) = machine
+            .declaration
+            .as_ref()
+            .and_then(|declaration| declaration.specialization.as_ref())
+        else {
+            continue;
+        };
+        let mut candidates = Vec::new();
+        for &(examined, declared) in &examined_forms {
+            let generic = &examined.elaboration;
+            if specialization.template.same_identity_as(
+                &witness.module.identities,
+                declared,
+                &generic.module.identities,
+            ) {
                 candidates.push(crate::CarriedForm {
                     generic,
                     found: &examined.discharged,
@@ -222,6 +232,30 @@ pub(super) fn witnesses<'a>(
     selections: &[(usize, usize)],
     examined: &'a [WitnessExamination],
 ) -> Vec<Witnessed<'a>> {
+    if forms.is_empty() || selections.is_empty() {
+        return Vec::new();
+    }
+    let sorted_templates: Option<Vec<(u32, u32)>> = if forms.len() > 8 {
+        let mut templates: Vec<_> = forms
+            .iter()
+            .filter_map(|form| match form {
+                GenericForm::Examined { template, .. } => {
+                    Some((template.arena_index(), template.generation()))
+                }
+                GenericForm::Decided(_) => None,
+            })
+            .collect();
+        if templates.is_empty() {
+            return Vec::new();
+        }
+        if templates.len() > 1 && !templates.windows(2).all(|w| w[0] < w[1]) {
+            templates.sort_unstable();
+            templates.dedup();
+        }
+        Some(templates)
+    } else {
+        None
+    };
     let mut witnessed = Vec::with_capacity(selections.len());
     for &(selection, witness) in selections {
         let Some(selected) = closure.selections.get(selection) else {
@@ -231,7 +265,12 @@ pub(super) fn witnesses<'a>(
             .get(selected.caller)
             .copied()
             .flatten()
-            .is_some_and(|template| has_form(forms, template))
+            .is_some_and(|template| match &sorted_templates {
+                Some(templates) => templates
+                    .binary_search(&(template.arena_index(), template.generation()))
+                    .is_ok(),
+                None => has_form(forms, template),
+            })
         {
             continue;
         }
@@ -277,7 +316,14 @@ pub(super) fn carried<'a>(
                 .iter()
                 .flat_map(|schema| &schema.bindings)
                 .collect();
-            if bindings.len() > 1 {
+            if bindings.len() > 1
+                && !bindings.is_sorted_by_key(|binding| {
+                    (
+                        binding.parameter.arena_index(),
+                        binding.parameter.generation(),
+                    )
+                })
+            {
                 bindings.sort_unstable_by_key(|binding| {
                     (
                         binding.parameter.arena_index(),
@@ -291,7 +337,7 @@ pub(super) fn carried<'a>(
                 .flat_map(|member| &member.instances)
                 .map(|instance| instance.machine)
                 .collect();
-            if record_instances.len() > 1 {
+            if record_instances.len() > 1 && !record_instances.windows(2).all(|w| w[0] < w[1]) {
                 record_instances.sort_unstable();
                 record_instances.dedup();
             }
@@ -300,6 +346,14 @@ pub(super) fn carried<'a>(
         .collect();
     if forms.is_empty() {
         return Vec::new();
+    }
+    let mut forms = forms;
+    let indexed_forms = forms.len() > 8;
+    if indexed_forms
+        && !forms
+            .is_sorted_by_key(|(template, _, _, _)| (template.arena_index(), template.generation()))
+    {
+        forms.sort_by_key(|(template, _, _, _)| (template.arena_index(), template.generation()));
     }
     // Group witnessed selections by caller (stable sort preserves per-caller selection order)
     // so each `(specialization, form)` visits only that specialization's witnessed selections.
@@ -312,7 +366,9 @@ pub(super) fn carried<'a>(
                 .map(|selected| (selected.caller, selected, witnessed))
         })
         .collect();
-    if witnesses_by_caller.len() > 1 {
+    if witnesses_by_caller.len() > 1
+        && !witnesses_by_caller.is_sorted_by_key(|(caller, _, _)| *caller)
+    {
         witnesses_by_caller.sort_by_key(|(caller, _, _)| *caller);
     }
     let mut carried = Vec::new();
@@ -323,8 +379,22 @@ pub(super) fn carried<'a>(
         let witness_start =
             witnesses_by_caller.partition_point(|(caller, _, _)| *caller < specialization);
         let mut candidates = Vec::new();
-        for (declared, examined, bindings, record_instances) in &forms {
-            if *declared != template {
+        let matching_forms = if indexed_forms {
+            let key = (template.arena_index(), template.generation());
+            let start = forms.partition_point(|(declared, _, _, _)| {
+                (declared.arena_index(), declared.generation()) < key
+            });
+            let end = start
+                + forms[start..]
+                    .iter()
+                    .take_while(|(declared, _, _, _)| *declared == template)
+                    .count();
+            &forms[start..end]
+        } else {
+            &forms[..]
+        };
+        for (declared, examined, bindings, record_instances) in matching_forms {
+            if !indexed_forms && *declared != template {
                 continue;
             }
             let generic = &examined.elaboration;
