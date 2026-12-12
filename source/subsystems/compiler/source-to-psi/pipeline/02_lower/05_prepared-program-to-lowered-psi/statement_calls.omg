@@ -1,0 +1,203 @@
+// A call in statement position has one expression and one disposition.
+// Keep its full token window so the expression lowerer owns path resolution,
+// arguments, and specialization, regardless of the enclosing block.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use representations/mono_core.omg as mcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
+
+public data StatementCall [copy] {
+    // A zero expression leaves the statement to its enclosing parser.
+    expression: u64;
+    semicolon: u64;
+    discards_result: bool;
+    member_application: bool;
+}
+
+public machine parse(
+    source: @[u8],
+    tokens: @|lex|::TokenStream,
+    start: u64,
+    base: u64
+) -> StatementCall
+    terminates?
+{
+    let discard: bool = start < 4093 && |lcor|::tok_kind(tokens, start) == |lex|::TOK_IDENT && |lcor|::tok_kind(tokens, start + 1) == |lex|::TOK_EQ
+        && |llfp|::is_wildcard_tok(source, tokens, start, base);
+    let expression: u64 = match discard && start < 4093 {
+        true -> start + 2,
+        _ -> start
+    };
+    let end: u64 = head(tokens, expression, base, 0);
+    let member: bool = expression < 4090 && |lcor|::tok_kind(tokens, expression) == |lex|::TOK_IDENT && |lcor|::tok_kind(tokens, expression + 1) == |lex|::TOK_COLON2
+        && |lcor|::tok_kind(tokens, expression + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(tokens, expression + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(
+        tokens,
+        expression + 4
+    ) == |lex|::TOK_LT;
+    StatementCall {
+        expression: match discard || end > 0 {
+            true -> expression,
+            _ -> 0
+        },
+        semicolon: end,
+        discards_result: discard,
+        member_application: member
+    }
+}
+
+machine head(
+    tokens: @|lex|::TokenStream,
+    index: u64,
+    base: u64,
+    groups: u64
+) -> u64
+    terminates?
+{
+    transition index < 4093 && index <= tokens.count {
+        true -> {
+            let kind: u16 = |lcor|::tok_kind(tokens, index);
+            let next: u16 = |lcor|::tok_kind(tokens, index + 1);
+            transition {
+                kind == |lex|::TOK_LPAREN && groups < 4093 -> head(tokens, index + 1, base, groups + 1),
+                (kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPENDS) && next != |lex|::TOK_LPAREN -> {
+                    let following: u64 = match next == |lex|::TOK_QUESTION {
+                        true -> index + 2,
+                        _ -> index + 1
+                    };
+                    head(tokens, following, base, groups)
+                },
+                kind == |lex|::TOK_PIPE && next == |lex|::TOK_IDENT && |lcor|::tok_kind(tokens, index + 2) == |lex|::TOK_PIPE ->
+                    suffix(tokens, index + 3, base, groups),
+                name(kind) -> suffix(tokens, index + 1, base, groups),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine name(
+    kind: u16
+) -> bool {
+    kind == |lex|::TOK_IDENT || kind == |lex|::TOK_WRITE || kind == |lex|::TOK_USE || kind == |lex|::TOK_BLOCK || kind == |lex|::TOK_BLOCKS
+}
+
+// Follow postfixes on the callee only. An infix operator leaves a value
+// expression, even when the right operand happens to end in a call.
+machine suffix(
+    tokens: @|lex|::TokenStream,
+    index: u64,
+    base: u64,
+    groups: u64
+) -> u64
+    terminates?
+{
+    transition index > 0 && index < 4094 && index <= tokens.count {
+        true -> {
+            let kind: u16 = |lcor|::tok_kind(tokens, index);
+            let next: u16 = |lcor|::tok_kind(tokens, index + 1);
+            transition {
+                kind == |lex|::TOK_LPAREN -> after_call(tokens, after_pair(tokens, index + 1, kind, |lex|::TOK_RPAREN, 1), base, groups),
+                kind == |lex|::TOK_LBRACKET -> suffix(tokens, after_pair(tokens, index + 1, kind, |lex|::TOK_RBRACKET, 1), base, groups),
+                (kind == |lex|::TOK_DOT || kind == |lex|::TOK_COLON2) && name(next) -> suffix(tokens, index + 2, base, groups),
+                kind == |lex|::TOK_COLON2 && next == |lex|::TOK_LT -> {
+                    let close: |lcor|::AngleCloseRes = |llfp|::scan_angle_close(tokens, index + 1, base);
+                    suffix(tokens, close.next_tok, base, groups)
+                },
+                kind == |lex|::TOK_RPAREN && groups > 0 -> suffix(tokens, index + 1, base, groups - 1),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine after_call(
+    tokens: @|lex|::TokenStream,
+    index: u64,
+    base: u64,
+    groups: u64
+) -> u64
+    terminates?
+{
+    let kind: u16 = |lcor|::tok_kind(tokens, index);
+    transition {
+        index == 0 || index >= |lex|::TOK_LAST -> 0,
+        groups == 0 && kind == |lex|::TOK_SEMI -> index,
+        groups > 0 && kind == |lex|::TOK_RPAREN -> after_call(tokens, index + 1, base, groups - 1),
+        _ -> suffix(tokens, index, base, groups)
+    }
+}
+
+machine after_pair(
+    tokens: @|lex|::TokenStream,
+    index: u64,
+    open: u16,
+    close: u16,
+    depth: u64
+) -> u64
+    terminates?
+{
+    let kind: u16 = |lcor|::tok_kind(tokens, index);
+    transition {
+        index >= |lex|::TOK_LAST || index > tokens.count -> 0,
+        kind == open && depth < |lex|::TOK_CAP -> after_pair(tokens, index + 1, open, close, depth + 1),
+        kind == close && depth == 1 -> (index + 1),
+        kind == close && depth > 1 -> after_pair(tokens, index + 1, open, close, depth - 1),
+        _ -> after_pair(tokens, index + 1, open, close, depth)
+    }
+}
+
+public data LoweredCall [copy] {
+    next_token: u64;
+    diverges: bool;
+}
+
+public machine lower(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    providers: @|ptab|::ProviderTable,
+    tokens: @|lex|::TokenStream,
+    statement: StatementCall,
+    base: u64,
+    body: @mutable |psi|::TerminalMachine
+) -> LoweredCall
+    terminates?
+{
+    let position: u64 = |lcor|::tok_abs_start(tokens, statement.expression, base);
+    transition statement.semicolon == 0 {
+        true -> reject(body, 240, position),
+        _ -> {
+            let prefix: |lcor|::AckPrefixRes = |llfp|::parse_ack_prefix(tokens, statement.expression, true, position, body);
+            let result: |lcor|::ExprResult = match prefix.ok {
+                true -> |lprt|::lower_pratt_expr(source, program, mono, providers, tokens, prefix.next_tok, base, |psi|::TY_NONE, body),
+                _ -> |lcor|::err_expr_d(body, 142, position)
+            };
+            transition {
+                result.val_id == 0 -> LoweredCall { .. },
+                result.next_tok != statement.semicolon || result.next_tok >= |lex|::TOK_LAST -> reject(body, 142, position),
+                !statement.discards_result && result.type_id != |psi|::TY_UNIT && result.type_id != |psi|::TY_NEVER -> reject(body, 241, position),
+                _ -> {
+                    |lcor|::stamp_call_ack(body, result.val_id, prefix.ack_flags);
+                    LoweredCall {
+                        next_token: result.next_tok + 1,
+                        diverges: result.type_id == |psi|::TY_NEVER
+                    }
+                }
+            }
+        }
+    }
+    machine reject(
+        body: @mutable |psi|::TerminalMachine,
+        diagnostic: u8,
+        position: u64
+    ) -> LoweredCall {
+        _ = |psi|::fail_machine_diagnostic(body, diagnostic, position);
+        LoweredCall { .. }
+    }
+}

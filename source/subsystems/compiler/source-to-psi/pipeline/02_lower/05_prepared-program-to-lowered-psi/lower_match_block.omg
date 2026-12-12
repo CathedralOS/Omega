@@ -1,5 +1,6 @@
 // Pass 2 nested match, block expression, and match-arm lowering.
 use {omega_source}/lexer.omg as lex;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/statement_calls.omg as calls;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -1102,20 +1103,24 @@ public machine lower_nested_match(
                 true -> |lcor|::tok_kind(ts, c + 1),
                 _ -> |lex|::TOK_EOF
             };
+            let statement: |calls|::StatementCall = |calls|::parse(src, ts, c, base);
             transition {
                 k == |lex|::TOK_RBRACE && c < |lex|::TOK_LAST && (res_ty == |psi|::TY_UNIT || res_ty == |psi|::TY_NONE) ->
                     |lcor|::ExprResult { val_id: 1, type_id: |psi|::TY_UNIT, next_tok: c + 1 },
                 c < 4084 && |llfp|::begins_local(ts, c, k) -> nb_let(src, prog, mono, prov, ts, c, base, res_ty, pos, ir),
-                k == |lex|::TOK_IDENT && c < 4093 && k1 == |lex|::TOK_EQ && |llfp|::is_wildcard_tok(src, ts, c, base) ->
-                    nb_disc(src, prog, mono, prov, ts, c, base, res_ty, pos, ir),
+                statement.expression > 0 -> {
+                    let result: |calls|::LoweredCall = |calls|::lower(src, prog, mono, prov, ts, statement, base, ir);
+                    transition result.next_token > c {
+                        true -> walk_nb(src, prog, mono, prov, ts, result.next_token, base, res_ty, pos, ir),
+                        _ -> |lcor|::err_expr_d(ir, 176, pos)
+                    }
+                },
                 k == |lex|::TOK_IDENT && c < 4093 && k1 == |lex|::TOK_EQ -> nb_asgn(src, prog, mono, prov, ts, c, base, res_ty, pos, ir),
                 k == |lex|::TOK_DOLLAR && c < 4092 && k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, c + 2) == |lex|::TOK_EQ ->
                     nb_dasgn(src, prog, mono, prov, ts, c, base, res_ty, pos, ir),
                 k == |lex|::TOK_IDENT && c < 4091 && k1 == |lex|::TOK_DOT && |llfp|::is_field_assign_tok(ts, c) ->
                     nb_fasgn(src, prog, mono, prov, ts, c, base, res_ty, pos, ir),
                 k == |lex|::TOK_MATCH && c < 4088 && |llfp|::is_stmt_match_tok(ts, c) -> nb_match(src, prog, mono, prov, ts, c, base, res_ty, pos, ir),
-                c < 4094 && ((k == |lex|::TOK_IDENT && k1 == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, c)) || (k == |lex|::TOK_IDENT && c < 4091 && k1 == |lex|::TOK_COLON2 && (|lcor|::tok_kind(ts, c + 2) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, c + 2) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, c + 3) == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, c + 2)) || (k == |lex|::TOK_PIPE && c < 4088 && |llfp|::is_qual_stmt_call_tok(ts, c))) ->
-                    nb_call(src, prog, mono, prov, ts, c, base, res_ty, pos, ir),
                 _ -> nb_tail(src, prog, mono, prov, ts, c, base, res_ty, pos, ir)
             }
         }
@@ -1179,27 +1184,6 @@ public machine lower_nested_match(
                     true -> walk_nb(src, prog, mono, prov, ts, rhs.next_tok + 1, base, res_ty, pos, ir),
                     _ -> |lcor|::err_expr_d(ir, 176, pos)
                 }
-            }
-        }
-        machine nb_disc(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            prov: @|ptab|::ProviderTable,
-            ts: @|lex|::TokenStream,
-            c: u64,
-            base: u64,
-            res_ty: u16,
-            pos: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> |lcor|::ExprResult
-            requires c < 4093
-            terminates?
-        {
-            let rhs: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, c + 2, base, |psi|::TY_NONE, ir);
-            transition rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && rhs.next_tok + 1 > c {
-                true -> walk_nb(src, prog, mono, prov, ts, rhs.next_tok + 1, base, res_ty, pos, ir),
-                _ -> |lcor|::err_expr_d(ir, 176, pos)
             }
         }
         machine nb_let(
@@ -1371,27 +1355,6 @@ public machine lower_nested_match(
                 _ -> |lcor|::err_expr_d(ir, 176, pos)
             }
         }
-        machine nb_call(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            prov: @|ptab|::ProviderTable,
-            ts: @|lex|::TokenStream,
-            c: u64,
-            base: u64,
-            res_ty: u16,
-            pos: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> |lcor|::ExprResult
-            requires c < 4094
-            terminates?
-        {
-            let e: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, c, base, |psi|::TY_NONE, ir);
-            transition e.val_id > 0 && e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_SEMI && e.next_tok + 1 > c {
-                true -> walk_nb(src, prog, mono, prov, ts, e.next_tok + 1, base, res_ty, pos, ir),
-                _ -> |lcor|::err_expr_d(ir, 176, pos)
-            }
-        }
         machine nb_match(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
@@ -1487,16 +1450,20 @@ public machine lower_nested_match(
                         true -> |lcor|::tok_kind(ts, cur + 1),
                         _ -> |lex|::TOK_EOF
                     };
+                    let statement: |calls|::StatementCall = |calls|::parse(src, ts, cur, base);
                     transition {
                         k == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> (cur + 1),
                         cur < 4084 && |llfp|::begins_local(ts, cur, k) -> ma_let(src, prog, mono, prov, ts, cur, base, pos, ir),
-                        k == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_EQ && |llfp|::is_wildcard_tok(src, ts, cur, base) ->
-                            ma_disc(src, prog, mono, prov, ts, cur, base, pos, ir),
+                        statement.expression > 0 -> {
+                            let result: |calls|::LoweredCall = |calls|::lower(src, prog, mono, prov, ts, statement, base, ir);
+                            transition result.next_token > cur {
+                                true -> walk_ma(src, prog, mono, prov, ts, result.next_token, base, pos, ir),
+                                _ -> 0
+                            }
+                        },
                         k == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_EQ -> ma_asgn(src, prog, mono, prov, ts, cur, base, pos, ir),
                         k == |lex|::TOK_IDENT && cur < 4091 && k1 == |lex|::TOK_DOT && |llfp|::is_field_assign_tok(ts, cur) ->
                             ma_fasgn(src, prog, mono, prov, ts, cur, base, pos, ir),
-                        cur < 4094 && ((k == |lex|::TOK_IDENT && k1 == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, cur)) || (k == |lex|::TOK_IDENT && cur < 4091 && k1 == |lex|::TOK_COLON2 && (|lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, cur + 2)) || (k == |lex|::TOK_PIPE && cur < 4088 && |llfp|::is_qual_stmt_call_tok(ts, cur))) ->
-                            ma_call(src, prog, mono, prov, ts, cur, base, pos, ir),
                         _ -> 0
                     }
                 }
@@ -1636,45 +1603,6 @@ public machine lower_nested_match(
                             true -> walk_ma(src, prog, mono, prov, ts, rhs.next_tok + 1, base, pos, ir),
                             _ -> 0
                         }
-                    }
-                }
-                machine ma_disc(
-                    src: @[u8],
-                    prog: @mutable |pops|::ProgramArena,
-                    mono: @mutable |mcor|::MonoTable,
-                    prov: @|ptab|::ProviderTable,
-                    ts: @|lex|::TokenStream,
-                    cur: u64,
-                    base: u64,
-                    pos: u64,
-                    ir: @mutable |psi|::TerminalMachine
-                ) -> u64
-                    requires cur < 4093
-                    terminates?
-                {
-                    let r: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, cur + 2, base, |psi|::TY_NONE, ir);
-                    transition r.val_id > 0 && r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, r.next_tok) == |lex|::TOK_SEMI && r.next_tok + 1 > cur {
-                        true -> walk_ma(src, prog, mono, prov, ts, r.next_tok + 1, base, pos, ir),
-                        _ -> 0
-                    }
-                }
-                machine ma_call(
-                    src: @[u8],
-                    prog: @mutable |pops|::ProgramArena,
-                    mono: @mutable |mcor|::MonoTable,
-                    prov: @|ptab|::ProviderTable,
-                    ts: @|lex|::TokenStream,
-                    cur: u64,
-                    base: u64,
-                    pos: u64,
-                    ir: @mutable |psi|::TerminalMachine
-                ) -> u64
-                    terminates?
-                {
-                    let r: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, cur, base, |psi|::TY_NONE, ir);
-                    transition r.val_id > 0 && r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, r.next_tok) == |lex|::TOK_SEMI && r.next_tok + 1 > cur {
-                        true -> walk_ma(src, prog, mono, prov, ts, r.next_tok + 1, base, pos, ir),
-                        _ -> 0
                     }
                 }
                 machine ma_asgn(
@@ -2592,43 +2520,27 @@ public machine lower_block_expr(
             _ -> |lex|::TOK_EOF
         };
         let pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
+        let statement: |calls|::StatementCall = |calls|::parse(src, ts, cur, base);
         transition {
             k == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST && (expected_ty == |psi|::TY_UNIT || expected_ty == |psi|::TY_NONE) ->
                 |lcor|::ExprResult { val_id: 1, type_id: |psi|::TY_UNIT, next_tok: cur + 1 },
             cur < 4084 && |llfp|::begins_local(ts, cur, k) -> do_let_b(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
             k == |lex|::TOK_DOLLAR && cur < 4092 && k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_EQ ->
                 do_deref_b(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
-            k == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_EQ && |llfp|::is_wildcard_tok(src, ts, cur, base) ->
-                do_disc(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
+            statement.expression > 0 -> {
+                let result: |calls|::LoweredCall = |calls|::lower(src, prog, mono, prov, ts, statement, base, ir);
+                transition result.next_token > cur {
+                    true -> cont(src, prog, mono, prov, ts, result.next_token, cur, pos, base, expected_ty, ir),
+                    _ -> |lcor|::err_expr_d(ir, 177, pos)
+                }
+            },
             k == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_EQ -> do_asgn_b(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
             k == |lex|::TOK_IDENT && cur < 4091 && k1 == |lex|::TOK_DOT && |llfp|::is_field_assign_tok(ts, cur) ->
                 do_fasgn_b(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
             k == |lex|::TOK_IDENT && cur < 4090 && k1 == |lex|::TOK_LBRACKET && |llfp|::is_index_assign_tok(ts, cur) ->
                 do_iasgn_b(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
-            cur < 4094 && is_call_statement(ts, cur, k, k1) -> do_cstmt(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
             k == |lex|::TOK_MATCH && cur < 4088 && |llfp|::is_stmt_match_tok(ts, cur) -> do_match_b(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
             _ -> do_tail(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir)
-        }
-    }
-
-    machine is_call_statement(
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        kind: u16,
-        next: u16
-    ) -> bool
-        requires cur < 4094
-        terminates?
-    {
-        transition {
-            kind == |lex|::TOK_BLOCKS && (next == |lex|::TOK_QUESTION || next == |lex|::TOK_IDENT || next == |lex|::TOK_PIPE || next == |lex|::TOK_LPAREN) ->
-                true,
-            kind == |lex|::TOK_PIPE && cur < 4088 -> |llfp|::is_qual_stmt_call_tok(ts, cur),
-            kind == |lex|::TOK_IDENT && cur < 4091 && next == |lex|::TOK_COLON2 && (|lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_LPAREN ->
-                |llfp|::is_stmt_call_tok(ts, cur + 2),
-            kind == |lex|::TOK_IDENT && next == |lex|::TOK_LPAREN -> |llfp|::is_stmt_call_tok(ts, cur),
-            kind == |lex|::TOK_IDENT && cur < 4093 && next == |lex|::TOK_DOT -> |llfp|::field_call_statement(ts, cur + 1),
-            _ -> false
         }
     }
 
@@ -3673,60 +3585,6 @@ public machine lower_block_expr(
         }
     }
 
-    machine do_disc(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pos: u64,
-        base: u64,
-        expected_ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires cur < 4093
-        terminates?
-    {
-        let rhs: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, cur + 2, base, |psi|::TY_NONE, ir);
-        let next_i: u64 = match rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
-            true -> rhs.next_tok + 1,
-            _ -> 0
-        };
-        cont(src, prog, mono, prov, ts, next_i, cur, pos, base, expected_ty, ir)
-    }
-
-    machine do_cstmt(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pos: u64,
-        base: u64,
-        expected_ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        let c: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, cur, base, |psi|::TY_NONE, ir);
-        let is_term: bool = c.val_id > 0 && c.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, c.next_tok) == |lex|::TOK_RBRACE && (expected_ty == |psi|::TY_NONE
-            || c.type_id == expected_ty || c.type_id == |psi|::TY_NEVER);
-        let next_i: u64 = match c.val_id > 0 && c.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, c.next_tok) == |lex|::TOK_SEMI {
-            true -> c.next_tok + 1,
-            _ -> 0
-        };
-        transition is_term && c.next_tok < |lex|::TOK_LAST {
-            true -> |lcor|::ExprResult {
-                    val_id: c.val_id,
-                    type_id: c.type_id,
-                    next_tok: c.next_tok + 1
-                },
-            _ -> cont(src, prog, mono, prov, ts, next_i, cur, pos, base, expected_ty, ir)
-        }
-    }
-
     machine do_match_b(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -4158,19 +4016,24 @@ public machine lower_block_expr(
                 true -> |lcor|::tok_kind(ts, c + 1),
                 _ -> |lex|::TOK_EOF
             };
+            let statement: |calls|::StatementCall = |calls|::parse(src, ts, c, base);
             transition {
                 k == |lex|::TOK_RBRACE && c < |lex|::TOK_LAST -> (c + 1),
                 c < 4084 && |llfp|::begins_local(ts, c, k) -> ublk_let(src, prog, mono, prov, ts, c, pos, base, ir),
                 k == |lex|::TOK_DOLLAR && c < 4092 && k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, c + 2) == |lex|::TOK_EQ ->
                     ublk_deref(src, prog, mono, prov, ts, c, pos, base, ir),
-                k == |lex|::TOK_IDENT && c < 4093 && k1 == |lex|::TOK_EQ && |llfp|::is_wildcard_tok(src, ts, c, base) ->
-                    ublk_disc(src, prog, mono, prov, ts, c, pos, base, ir),
+                statement.expression > 0 -> {
+                    let result: |calls|::LoweredCall = |calls|::lower(src, prog, mono, prov, ts, statement, base, ir);
+                    transition result.next_token > c {
+                        true -> walk_ublk(src, prog, mono, prov, ts, result.next_token, pos, base, ir),
+                        _ -> 0
+                    }
+                },
                 k == |lex|::TOK_IDENT && c < 4093 && k1 == |lex|::TOK_EQ -> ublk_asgn(src, prog, mono, prov, ts, c, pos, base, ir),
                 k == |lex|::TOK_IDENT && c < 4090 && k1 == |lex|::TOK_LBRACKET -> ublk_iasgn(src, prog, mono, prov, ts, c, pos, base, ir),
                 k == |lex|::TOK_IDENT && c < 4091 && k1 == |lex|::TOK_DOT && |llfp|::is_field_assign_tok(ts, c) ->
                     ublk_fasgn(src, prog, mono, prov, ts, c, pos, base, ir),
                 k == |lex|::TOK_MATCH && c < 4088 -> ublk_match(src, prog, mono, prov, ts, c, pos, base, ir),
-                c < 4094 && is_call_statement(ts, c, k, k1) -> ublk_call(src, prog, mono, prov, ts, c, pos, base, ir),
                 _ -> {
                     let tail: |lcor|::ExprResult = do_tail(src, prog, mono, prov, ts, c, pos, base, |psi|::TY_UNIT, ir);
                     match tail.val_id > 0 && tail.type_id == |psi|::TY_NEVER {
@@ -4322,26 +4185,6 @@ public machine lower_block_expr(
                     true -> walk_ublk(src, prog, mono, prov, ts, rhs.next_tok + 1, pos, base, ir),
                     _ -> 0
                 }
-            }
-        }
-        machine ublk_disc(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            prov: @|ptab|::ProviderTable,
-            ts: @|lex|::TokenStream,
-            c: u64,
-            pos: u64,
-            base: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> u64
-            requires c < 4093
-            terminates?
-        {
-            let rhs: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, c + 2, base, |psi|::TY_NONE, ir);
-            transition rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && rhs.next_tok + 1 > c {
-                true -> walk_ublk(src, prog, mono, prov, ts, rhs.next_tok + 1, pos, base, ir),
-                _ -> 0
             }
         }
         machine ublk_let(
@@ -4572,35 +4415,20 @@ public machine lower_block_expr(
                         true -> |lcor|::tok_kind(ts, cur + 1),
                         _ -> |lex|::TOK_EOF
                     };
+                    let statement: |calls|::StatementCall = |calls|::parse(src, ts, cur, base);
                     transition {
                         k == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> (cur + 1),
                         k == |lex|::TOK_LET && cur < 4084 -> la_let(src, prog, mono, prov, ts, cur, pos, base, ir),
-                        k == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_EQ && |llfp|::is_wildcard_tok(src, ts, cur, base) ->
-                            la_disc(src, prog, mono, prov, ts, cur, pos, base, ir),
+                        statement.expression > 0 -> {
+                            let result: |calls|::LoweredCall = |calls|::lower(src, prog, mono, prov, ts, statement, base, ir);
+                            transition result.next_token > cur {
+                                true -> walk_la(src, prog, mono, prov, ts, result.next_token, pos, base, ir),
+                                _ -> 0
+                            }
+                        },
                         k == |lex|::TOK_IDENT && cur < 4091 && k1 == |lex|::TOK_DOT && |llfp|::is_field_assign_tok(ts, cur) ->
                             la_fasgn(src, prog, mono, prov, ts, cur, pos, base, ir),
                         k == |lex|::TOK_MATCH && cur < 4088 -> la_match(src, prog, mono, prov, ts, cur, pos, base, ir),
-                        cur < 4094 && is_call_statement(ts, cur, k, k1) -> la_call(src, prog, mono, prov, ts, cur, pos, base, ir),
-                        _ -> 0
-                    }
-                }
-                machine la_disc(
-                    src: @[u8],
-                    prog: @mutable |pops|::ProgramArena,
-                    mono: @mutable |mcor|::MonoTable,
-                    prov: @|ptab|::ProviderTable,
-                    ts: @|lex|::TokenStream,
-                    cur: u64,
-                    pos: u64,
-                    base: u64,
-                    ir: @mutable |psi|::TerminalMachine
-                ) -> u64
-                    requires cur < 4093
-                    terminates?
-                {
-                    let r: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, cur + 2, base, |psi|::TY_NONE, ir);
-                    transition r.val_id > 0 && r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, r.next_tok) == |lex|::TOK_SEMI && r.next_tok + 1 > cur {
-                        true -> walk_la(src, prog, mono, prov, ts, r.next_tok + 1, pos, base, ir),
                         _ -> 0
                     }
                 }
@@ -4987,25 +4815,6 @@ public machine lower_block_expr(
                         }
                     }
                 }
-                machine la_call(
-                    src: @[u8],
-                    prog: @mutable |pops|::ProgramArena,
-                    mono: @mutable |mcor|::MonoTable,
-                    prov: @|ptab|::ProviderTable,
-                    ts: @|lex|::TokenStream,
-                    cur: u64,
-                    pos: u64,
-                    base: u64,
-                    ir: @mutable |psi|::TerminalMachine
-                ) -> u64
-                    terminates?
-                {
-                    let r: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur, base, |psi|::TY_NONE, ir);
-                    transition r.val_id > 0 && r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, r.next_tok) == |lex|::TOK_SEMI && r.next_tok + 1 > cur {
-                        true -> walk_la(src, prog, mono, prov, ts, r.next_tok + 1, pos, base, ir),
-                        _ -> 0
-                    }
-                }
                 machine la_fasgn(
                     src: @[u8],
                     prog: @mutable |pops|::ProgramArena,
@@ -5202,25 +5011,6 @@ public machine lower_block_expr(
                         }
                     }
                 }
-            }
-        }
-        machine ublk_call(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            prov: @|ptab|::ProviderTable,
-            ts: @|lex|::TokenStream,
-            c: u64,
-            pos: u64,
-            base: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> u64
-            terminates?
-        {
-            let r: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, c, base, |psi|::TY_NONE, ir);
-            transition r.val_id > 0 && r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, r.next_tok) == |lex|::TOK_SEMI && r.next_tok + 1 > c {
-                true -> walk_ublk(src, prog, mono, prov, ts, r.next_tok + 1, pos, base, ir),
-                _ -> 0
             }
         }
         machine ublk_asgn(
