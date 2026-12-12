@@ -1,7 +1,7 @@
 // Canonical component description records, wire tags, and decode rejections.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/component-description/records.rs` 1:1.
 
-public const COMPONENT_DESCRIPTION_SCHEMA_V3: u32 = 3u32;
+public const COMPONENT_DESCRIPTION_SCHEMA: u32 = 4u32;
 public const MAX_COMPONENT_DESCRIPTION_BYTES: u64 = 67108864u64;
 public const MAX_DESCRIPTION_ROSTER: u64 = 4096u64;
 
@@ -41,23 +41,23 @@ public const OUT_EV_PROVIDER_SEALED: u8 = 1u8;
 public const OUT_EV_PHYSICAL_MECHANISM: u8 = 2u8;
 public const OUT_EV_ASSUMPTION_BOUND: u8 = 3u8;
 
-// CustodyKind wire tags (intentionally non-contiguous: 2 and 7 are retired).
+// CustodyKind wire tags.
 public const CUSTODY_ACCESS_VIEW_INPUT: u8 = 1u8;
-public const CUSTODY_REBORROW_RESTORED_CALL: u8 = 3u8;
-public const CUSTODY_COMPLETION_RECEIPT: u8 = 4u8;
-public const CUSTODY_PROGRAM_LOCAL_ROOT_INTRO: u8 = 5u8;
-public const CUSTODY_BOUNDARY_CONTENT_GUARANTEE: u8 = 6u8;
-public const CUSTODY_SUSPENSION_FRONTIER: u8 = 8u8;
-public const CUSTODY_MAPPING: u8 = 9u8;
-public const CUSTODY_LEASE: u8 = 10u8;
+public const CUSTODY_REBORROW_RESTORED_CALL: u8 = 2u8;
+public const CUSTODY_COMPLETION_RECEIPT: u8 = 3u8;
+public const CUSTODY_PROGRAM_LOCAL_ROOT_INTRO: u8 = 4u8;
+public const CUSTODY_BOUNDARY_CONTENT_GUARANTEE: u8 = 5u8;
+public const CUSTODY_SUSPENSION_FRONTIER: u8 = 6u8;
+public const CUSTODY_MAPPING: u8 = 7u8;
+public const CUSTODY_LEASE: u8 = 8u8;
 
-// ObligationKind wire tags (intentionally non-contiguous: 4 is retired).
+// ObligationKind wire tags.
 public const OBL_STACK_PROVISION: u8 = 1u8;
 public const OBL_PROVIDER_OCCURRENCE: u8 = 2u8;
 public const OBL_IMPORT_BINDING: u8 = 3u8;
-public const OBL_RESOURCE_ADMISSION: u8 = 5u8;
-public const OBL_MAPPING: u8 = 6u8;
-public const OBL_LEASE: u8 = 7u8;
+public const OBL_RESOURCE_ADMISSION: u8 = 4u8;
+public const OBL_MAPPING: u8 = 5u8;
+public const OBL_LEASE: u8 = 6u8;
 
 // DescriptionDecodeRejection codes.
 public const DEC_OK: u8 = 0u8;
@@ -180,13 +180,13 @@ public machine outgoing_class_tag_valid(
 public machine custody_kind_tag_valid(
     tag: u8
 ) -> bool {
-    tag == 1u8 || tag == 3u8 || tag == 4u8 || tag == 5u8 || tag == 6u8 || tag == 8u8 || tag == 9u8 || tag == 10u8
+    tag >= CUSTODY_ACCESS_VIEW_INPUT && tag <= CUSTODY_LEASE
 }
 
 public machine obligation_kind_tag_valid(
     tag: u8
 ) -> bool {
-    tag == 1u8 || tag == 2u8 || tag == 3u8 || tag == 5u8 || tag == 6u8 || tag == 7u8
+    tag >= OBL_STACK_PROVISION && tag <= OBL_LEASE
 }
 
 public machine desc_intern_bytes(

@@ -167,7 +167,7 @@ fn verify_publication(
         &description,
         &ComponentVerificationRequest {
             expected_subject: artifact.view().identity(),
-            accepted_schemas: [component_description::COMPONENT_DESCRIPTION_SCHEMA_V3]
+            accepted_schemas: [component_description::COMPONENT_DESCRIPTION_SCHEMA]
                 .into_iter()
                 .collect(),
             accepted_assumptions: AcceptedComponentAssumptions::PendingConsumerAcceptance,

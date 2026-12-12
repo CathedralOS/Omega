@@ -211,7 +211,7 @@ fn review_publication_providers(
             description.description(),
             &component_description::ComponentVerificationRequest {
                 expected_subject: description.expected_subject(),
-                accepted_schemas: [component_description::COMPONENT_DESCRIPTION_SCHEMA_V3]
+                accepted_schemas: [component_description::COMPONENT_DESCRIPTION_SCHEMA]
                     .into_iter()
                     .collect(),
                 accepted_assumptions:

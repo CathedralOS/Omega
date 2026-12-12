@@ -266,7 +266,7 @@ fn describe_decoded_component_facts(
     obligations.dedup();
 
     Ok(ComponentDescription {
-        schema: COMPONENT_DESCRIPTION_SCHEMA_V3,
+        schema: COMPONENT_DESCRIPTION_SCHEMA,
         frontier: DescriptionFrontier::TerminalArtifactClosure,
         artifact_bytes,
         imports,

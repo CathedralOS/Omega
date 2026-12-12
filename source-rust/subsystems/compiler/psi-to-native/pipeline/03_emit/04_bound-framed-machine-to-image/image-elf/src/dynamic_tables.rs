@@ -116,7 +116,7 @@ pub(crate) struct ElfVersionNeedAuxiliary {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ElfDynamicImportBinding {
     pub(crate) request_index: usize,
-    pub(crate) compatibility_report_identity: u64,
+    pub(crate) locator_digest: target::ImportLocatorIdentityDigest,
     pub(crate) dynamic_symbol_index: u32,
 }
 
@@ -142,7 +142,7 @@ impl EncodedImportTables {
 
 struct OrderedImport<'a> {
     request_index: usize,
-    compatibility_report_identity: u64,
+    locator_digest: target::ImportLocatorIdentityDigest,
     object: &'a [u8],
     symbol: &'a [u8],
     version: &'a [u8],
@@ -202,7 +202,7 @@ fn derive_import_contents(
         versym.push(version_index);
         bindings.push(ElfDynamicImportBinding {
             request_index: import.request_index,
-            compatibility_report_identity: import.compatibility_report_identity,
+            locator_digest: import.locator_digest,
             dynamic_symbol_index,
         });
     }
@@ -444,14 +444,14 @@ fn ordered_import_requests(imports: &[ElfImportRequest]) -> Vec<OrderedImport<'_
         .enumerate()
         .map(|(request_index, request)| match &request.locator {
             ElfImportLocator::Versioned {
-                compatibility_report_identity,
+                locator_digest,
                 object,
                 symbol,
                 version,
                 ..
             } => OrderedImport {
                 request_index,
-                compatibility_report_identity: *compatibility_report_identity,
+                locator_digest: *locator_digest,
                 object,
                 symbol,
                 version,
@@ -462,8 +462,8 @@ fn ordered_import_requests(imports: &[ElfImportRequest]) -> Vec<OrderedImport<'_
                 symbol,
             } => OrderedImport {
                 request_index,
-                compatibility_report_identity: locator
-                    .non_authoritative_compatibility_fingerprint(),
+                locator_digest: target::NormalizedImportLocatorRef::Component(locator)
+                    .identity_digest(),
                 object,
                 symbol,
                 version: &[],
@@ -471,18 +471,12 @@ fn ordered_import_requests(imports: &[ElfImportRequest]) -> Vec<OrderedImport<'_
         })
         .collect::<Vec<_>>();
     ordered.sort_by(|left, right| {
-        (
-            left.symbol,
-            left.object,
-            left.version,
-            left.compatibility_report_identity,
-        )
-            .cmp(&(
-                right.symbol,
-                right.object,
-                right.version,
-                right.compatibility_report_identity,
-            ))
+        (left.symbol, left.object, left.version, left.locator_digest).cmp(&(
+            right.symbol,
+            right.object,
+            right.version,
+            right.locator_digest,
+        ))
     });
     ordered
 }

@@ -1,6 +1,6 @@
 //! Bind a supplier's exported record to the admitted Psi image that will run it.
 use component_description::{
-    AcceptedComponentAssumptions, COMPONENT_DESCRIPTION_SCHEMA_V3, ComponentVerificationRequest,
+    AcceptedComponentAssumptions, COMPONENT_DESCRIPTION_SCHEMA, ComponentVerificationRequest,
     verify_component,
 };
 use native_behavior_exclusions::CanonicalBehaviorExclusionSet;
@@ -237,7 +237,7 @@ impl OwnedPsiProvider {
             description,
             &ComponentVerificationRequest {
                 expected_subject: image.artifact().view().identity(),
-                accepted_schemas: [COMPONENT_DESCRIPTION_SCHEMA_V3].into(),
+                accepted_schemas: [COMPONENT_DESCRIPTION_SCHEMA].into(),
                 accepted_assumptions: AcceptedComponentAssumptions::Exact(Default::default()),
             },
         )

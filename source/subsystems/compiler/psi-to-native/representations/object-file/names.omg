@@ -143,42 +143,6 @@ machine write_hex32(
     }
 }
 
-machine write_hex_u64_fixed16(
-    value: u64,
-    out: @mutable [u8]
-) -> bool {
-    match out.length < 16u64 {
-        true -> false,
-        _ -> {
-            hex_loop(value, out, 0u64);
-            true
-        }
-    }
-
-    machine hex_loop(
-        v: u64,
-        buf: @mutable [u8],
-        i: u64
-    )
-        requires buf.length >= 16u64
-        requires i <= 16u64
-        terminates by 16u64 - i
-    {
-        transition i < 16u64 {
-            true -> {
-                let shift: u64 = (15u64 - i) * 4u64;
-                let nib: u64 = (v >> shift) & 15u64;
-                buf[i] = HEX_DIGITS[nib];
-                hex_loop(v, buf, i + 1u64)
-            },
-            _ -> done()
-        }
-    }
-
-    machine done() {
-    }
-}
-
 // Mirrors `private_function_symbol_name`: `__omega_callback_v<marker>_<64-hex>_p<placement>`.
 public machine write_private_callback_symbol_name(
     vocabulary_marker: u16,
@@ -220,18 +184,18 @@ public machine write_private_callback_symbol_name(
     }
 }
 
-// Mirrors `normalized_foreign_import_symbol_name`: `__omega_foreign_import_<16-hex>`.
+// Mirrors `normalized_foreign_import_symbol_name`: `__omega_foreign_import_<64-hex>`.
 public machine write_foreign_import_symbol_name(
-    compat_fingerprint: u64,
+    digest: [u8; 32],
     out: @mutable [u8]
 ) -> |tm|::WriteNameResult {
     let prefix: [u8; 23] = "__omega_foreign_import_";
-    match out.length < 39u64 {
+    match out.length < 87u64 {
         true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
             _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..23u64]);
-            _ = write_hex_u64_fixed16(compat_fingerprint, @mutable out[23u64..39u64]);
-            |tm|::WriteNameResult { ok: true, len: 39u64 }
+            _ = write_hex32(digest, @mutable out[23u64..87u64]);
+            |tm|::WriteNameResult { ok: true, len: 87u64 }
         }
     }
 }

@@ -541,7 +541,6 @@ impl Encoding {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn distribute_argument(
         &self,
         bytes: &mut AdapterInstructions,
@@ -549,31 +548,11 @@ impl Encoding {
         snapshot: u32,
         extent: u32,
     ) -> Result<(), Error> {
-        match storage {
-            ValueStorage::Direct(pieces) => self.distribute(bytes, pieces, snapshot),
-            ValueStorage::Indirect {
-                pointer,
-                copy_offset,
-            } => {
-                let destination = if let Some(destination) = copy_offset {
-                    let mut offset = 0;
-                    while offset < extent {
-                        let size = widest_word(extent - offset)?;
-                        self.copy_word(
-                            bytes,
-                            frame_offset(snapshot, offset)?,
-                            frame_offset(*destination, offset)?,
-                            size as u8,
-                        )?;
-                        offset = frame_offset(offset, size)?;
-                    }
-                    *destination
-                } else {
-                    snapshot
-                };
-                self.place_address(bytes, pointer.location, destination)
-            }
+        self.distribute_argument_memory(bytes, storage, snapshot, extent)?;
+        for address_scratch_only in [false, true] {
+            self.distribute_argument_registers(bytes, storage, snapshot, address_scratch_only)?;
         }
+        Ok(())
     }
 
     pub(crate) fn capture_registers(

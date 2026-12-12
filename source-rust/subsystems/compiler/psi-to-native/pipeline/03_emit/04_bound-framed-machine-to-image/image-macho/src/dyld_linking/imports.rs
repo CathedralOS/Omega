@@ -134,8 +134,8 @@ pub(crate) fn install_import_thunks(
                         } = foreign.locator()
                         else {
                             return Err(Diagnostic::error(format!(
-                                "normalized non-Mach-O foreign locator 0x{:016x} reached Mach-O image planning",
-                                foreign.non_authoritative_compatibility_fingerprint(),
+                                "normalized non-Mach-O foreign locator 0x{:x} reached Mach-O image planning",
+                                foreign.identity_digest(),
                             )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
                         };
                         (install_name.clone(), symbol.clone())
@@ -149,11 +149,12 @@ pub(crate) fn install_import_thunks(
                     || locator.target().native_target() != image.target
                 {
                     return Err(Diagnostic::error(format!(
-                        "Mach-O import locator 0x{:016x} targets `{}` but image planning targets {:?}",
-                        locator.non_authoritative_compatibility_fingerprint(),
+                        "Mach-O import locator 0x{:x} targets `{}` but image planning targets {:?}",
+                        locator.identity_digest(),
                         locator.target().target_name(),
                         image.target,
-                    )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
                 }
                 let digest = locator.identity_digest();
                 match normalized_imports.binary_search_by_key(&digest, |&(d, _, _)| d) {
@@ -166,8 +167,8 @@ pub(crate) fn install_import_thunks(
                             "distinct locators collide on one normalized identity"
                         };
                         return Err(Diagnostic::error(format!(
-                            "Mach-O normalized import identity 0x{:016x} is ambiguous between symbol handles {:?} and {:?}: {detail}",
-                            locator.non_authoritative_compatibility_fingerprint(),
+                            "Mach-O normalized import identity 0x{:x} is ambiguous between symbol handles {:?} and {:?}: {detail}",
+                            locator.identity_digest(),
                             earlier_handle,
                             import.symbol_handle,
                         )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));

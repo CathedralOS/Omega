@@ -1,4 +1,4 @@
-//! The OMGINST1 review envelope and the installation rows embedded in retained native inputs.
+//! The OMGINST2 review envelope and the installation rows embedded in retained native inputs.
 use super::{
     BootstrapAssumptionInterval, BootstrapEnvironmentAssumption, InstallationEnvironmentAssumption,
     InterruptDeliveryInterval, X86InterruptDeliveryAssumption, X86InterruptDeliveryProfile,
@@ -8,55 +8,14 @@ use record_storage::{Record, RecordError, RecordLimits, RecordReader, RecordWrit
 use semantic_vocabulary::{MachineId, OperationId};
 use target::TargetProfile;
 
-const SCHEMA: &[u8; 8] = b"OMGINST1";
-// The native-record target tag is the index in this table, encoded as a little-endian u16.
-// Existing indices 0..=9 are preserved for wire compatibility with older OMGINST1 records.
-const PROFILES: &[TargetProfile] = &[
-    TargetProfile::LinuxArm64,
-    TargetProfile::LinuxX64,
-    TargetProfile::MacosArm64,
-    TargetProfile::MacosX64,
-    TargetProfile::WindowsX64,
-    TargetProfile::UefiX64,
-    TargetProfile::CrossPlatformCli,
-    TargetProfile::LocalUnchecked,
-    TargetProfile::AlphaBootstrap,
-    TargetProfile::WindowsArm64,
-    TargetProfile::Wasm32Wasi,
-    TargetProfile::Wasm32Freestanding,
-    TargetProfile::Wasm32WasiP2,
-    TargetProfile::Wasm64Wasi,
-    TargetProfile::Wasm64Freestanding,
-];
-
-#[inline]
-const fn profile_tag(profile: TargetProfile) -> u16 {
-    match profile {
-        TargetProfile::LinuxArm64 => 0,
-        TargetProfile::LinuxX64 => 1,
-        TargetProfile::MacosArm64 => 2,
-        TargetProfile::MacosX64 => 3,
-        TargetProfile::WindowsX64 => 4,
-        TargetProfile::UefiX64 => 5,
-        TargetProfile::CrossPlatformCli => 6,
-        TargetProfile::LocalUnchecked => 7,
-        TargetProfile::AlphaBootstrap => 8,
-        TargetProfile::WindowsArm64 => 9,
-        TargetProfile::Wasm32Wasi => 10,
-        TargetProfile::Wasm32Freestanding => 11,
-        TargetProfile::Wasm32WasiP2 => 12,
-        TargetProfile::Wasm64Wasi => 13,
-        TargetProfile::Wasm64Freestanding => 14,
-    }
-}
-
+const SCHEMA: &[u8; 8] = b"OMGINST2";
 impl Record for InstallationEnvironmentAssumption {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         self.condition_tag().write(output)?;
         let psi = self.psi();
         psi.vocabulary_marker.get().write(output)?;
         output.extend(psi.program_fingerprint.as_bytes())?;
-        profile_tag(self.profile()).write(output)?;
+        u16::from(self.profile().identity_tag()).write(output)?;
         self.entry().get().write(output)?;
         self.installation().get().write(output)?;
         match self {
@@ -96,8 +55,10 @@ impl Record for InstallationEnvironmentAssumption {
                 vocabulary_marker,
                 program_fingerprint: SemanticFingerprint::from_bytes(read_digest(input)?),
             };
-            let profile = *PROFILES
-                .get(usize::from(u16::read(input)?))
+            let profile_tag = u16::read(input)?;
+            let profile = TargetProfile::ALL
+                .into_iter()
+                .find(|profile| u16::from(profile.identity_tag()) == profile_tag)
                 .ok_or_else(|| input.error("unknown installation target profile"))?;
             let entry = MachineId::new(u64::read(input)?)
                 .ok_or_else(|| input.error("invalid machine identity"))?;

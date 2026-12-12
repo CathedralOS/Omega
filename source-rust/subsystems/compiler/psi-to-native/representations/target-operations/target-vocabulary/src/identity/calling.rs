@@ -248,11 +248,7 @@ pub fn encode_call(bytes: &mut Vec<u8>, call: &LegalizedScalarCall) {
             }
         }
     }
-    // Legacy call identities used 0 or 1 here for result placement and omitted
-    // transferred paths. Reserve tag 2 for records with the complete roster.
-    if !call.claim_transfers.is_empty() {
-        bytes.push(2);
-    }
+    bytes.push(2); // The result placement is followed by the counted claim-transfer roster.
     encode_option(bytes, call.result_placement.as_ref(), encode_placement);
     encode_claim_transfers(bytes, &call.claim_transfers);
     encode_ids(

@@ -1,4 +1,4 @@
-// Canonical OMGCMPD v3 binary wire encoder and strict-order decoder.
+// Canonical OMGCMPD v4 binary wire encoder and strict-order decoder.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/component-description/wire_format.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
@@ -1052,7 +1052,7 @@ public machine decode_component_description(
                                 match sr.ok {
                                     false -> |r|::DEC_ERR_CORRUPT,
                                     _ ->
-                                        match sr.value == |r|::COMPONENT_DESCRIPTION_SCHEMA_V3 {
+                                        match sr.value == |r|::COMPONENT_DESCRIPTION_SCHEMA {
                                             false -> |r|::DEC_ERR_UNSUPPORTED_TAG,
                                             _ -> {
                                                 out.schema = sr.value;

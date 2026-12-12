@@ -22,7 +22,7 @@ pub(crate) enum ElfImportLocator {
     },
     Versioned {
         target_profile: TargetProfile,
-        compatibility_report_identity: u64,
+        locator_digest: target::ImportLocatorIdentityDigest,
         object: Vec<u8>,
         symbol: Vec<u8>,
         version: Vec<u8>,
@@ -51,8 +51,11 @@ pub(crate) fn canonical_referenced_imports(
         Some(max_slot) => vec![usize::MAX; max_slot + 1],
         None => Vec::new(),
     };
-    let mut normalized_imports: Vec<(u64, FinalImageSymbolHandle, &NormalizedImportLocator)> =
-        Vec::with_capacity(imports.len());
+    let mut normalized_imports: Vec<(
+        target::ImportLocatorIdentityDigest,
+        FinalImageSymbolHandle,
+        &NormalizedImportLocator,
+    )> = Vec::with_capacity(imports.len());
 
     for (row, (_, import)) in imports.iter().enumerate() {
         let symbol = symbols
@@ -100,8 +103,7 @@ pub(crate) fn canonical_referenced_imports(
                         };
                         ElfImportLocator::Versioned {
                             target_profile: foreign.target(),
-                            compatibility_report_identity: foreign
-                                .non_authoritative_compatibility_fingerprint(),
+                            locator_digest: locator.identity_digest(),
                             object: object.clone(),
                             symbol: symbol.clone(),
                             version: version.clone(),
@@ -126,13 +128,13 @@ pub(crate) fn canonical_referenced_imports(
                     )
                 {
                     return Err(Diagnostic::error(format!(
-                        "versioned ELF foreign locator 0x{:016x} targets `{}` but ELF image planning targets {:?}",
-                        locator.non_authoritative_compatibility_fingerprint(),
+                        "versioned ELF foreign locator 0x{:x} targets `{}` but ELF image planning targets {:?}",
+                        locator.identity_digest(),
                         locator.target().target_name(),
                         image.target,
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
                 }
-                let identity = locator.non_authoritative_compatibility_fingerprint();
+                let identity = locator.identity_digest();
                 normalized_imports.push((identity, import.symbol_handle, locator));
                 normalized
             }
@@ -164,7 +166,7 @@ pub(crate) fn canonical_referenced_imports(
                     "distinct locators collide on one normalized identity"
                 };
                 return Err(Diagnostic::error(format!(
-                    "ELF normalized import identity 0x{identity:016x} is ambiguous between symbol handles {earlier_handle:?} and {later_handle:?}: {detail}",
+                    "ELF normalized import identity 0x{identity:x} is ambiguous between symbol handles {earlier_handle:?} and {later_handle:?}: {detail}",
                 ))
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
             }

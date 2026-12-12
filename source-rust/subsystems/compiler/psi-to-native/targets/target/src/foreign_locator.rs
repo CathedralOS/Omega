@@ -2,12 +2,10 @@
 We validate and seal evaluated foreign binding locators (`NormalizedForeignLocator`)
 against their exact selected `TargetProfile`. Validation checks target
 applicability, non-empty raw byte coordinates, forbidden NUL bytes, and
-non-zero PE ordinals while computing both a length-framed compatibility
-fingerprint and a domain-separated SHA-256 identity digest.
+non-zero PE ordinals. Each normalized locator carries a domain-separated BLAKE3 identity digest.
 */
 
 use crate::TargetProfile;
-use crate::compatibility_fingerprint::Fnv1a;
 use std::fmt;
 
 pub use semantic_vocabulary::ForeignLocatorCandidate;
@@ -16,7 +14,6 @@ pub use semantic_vocabulary::ForeignLocatorCandidate;
 pub struct NormalizedForeignLocator {
     target: TargetProfile,
     locator: ForeignLocatorCandidate,
-    non_authoritative_compatibility_fingerprint: u64,
     identity_digest: ForeignLocatorIdentityDigest,
 }
 
@@ -53,10 +50,6 @@ impl NormalizedForeignLocator {
 
     pub const fn locator(&self) -> &ForeignLocatorCandidate {
         &self.locator
-    }
-
-    pub const fn non_authoritative_compatibility_fingerprint(&self) -> u64 {
-        self.non_authoritative_compatibility_fingerprint
     }
 
     pub const fn identity_digest(&self) -> ForeignLocatorIdentityDigest {
@@ -135,13 +128,10 @@ pub fn normalize_foreign_locator(
 ) -> Result<NormalizedForeignLocator, ForeignLocatorValidationError> {
     validate_target(&locator, target)?;
     validate_coordinates(&locator)?;
-    let non_authoritative_compatibility_fingerprint =
-        non_authoritative_compatibility_fingerprint(&locator, target);
     let identity_digest = identity_digest(&locator, target);
     Ok(NormalizedForeignLocator {
         target,
         locator,
-        non_authoritative_compatibility_fingerprint,
         identity_digest,
     })
 }
@@ -245,51 +235,6 @@ fn validate_coordinate(
     Ok(())
 }
 
-fn non_authoritative_compatibility_fingerprint(
-    locator: &ForeignLocatorCandidate,
-    target: TargetProfile,
-) -> u64 {
-    let mut hash = Fnv1a::new();
-    hash.bytes(b"omega.foreign-locator.v1");
-    hash.bytes(target.target_name().as_bytes());
-    match locator {
-        ForeignLocatorCandidate::PeByName { library, export } => {
-            hash.byte(1);
-            hash.bytes(library);
-            hash.bytes(export);
-        }
-        ForeignLocatorCandidate::PeByOrdinal { library, ordinal } => {
-            hash.byte(2);
-            hash.bytes(library);
-            hash.bytes(&ordinal.to_le_bytes());
-        }
-        ForeignLocatorCandidate::ElfVersioned {
-            object,
-            symbol,
-            version,
-        } => {
-            hash.byte(3);
-            hash.bytes(object);
-            hash.bytes(symbol);
-            hash.bytes(version);
-        }
-        ForeignLocatorCandidate::MachODylibSymbol {
-            install_name,
-            symbol,
-        } => {
-            hash.byte(4);
-            hash.bytes(install_name);
-            hash.bytes(symbol);
-        }
-        ForeignLocatorCandidate::WasmImport { module, name } => {
-            hash.byte(5);
-            hash.bytes(module);
-            hash.bytes(name);
-        }
-    }
-    hash.finish()
-}
-
 fn identity_digest(
     locator: &ForeignLocatorCandidate,
     target: TargetProfile,
@@ -388,14 +333,20 @@ mod tests {
             let normalized = normalize_foreign_locator(candidate, target).expect("valid locator");
             assert_eq!(normalized.target(), target);
             assert_eq!(normalized.locator(), &expected);
-            assert_ne!(normalized.non_authoritative_compatibility_fingerprint(), 0);
+            assert_ne!(normalized.identity_digest().as_bytes(), [0; 32]);
         }
+    }
+
+    #[test]
+    fn pe_name_uses_the_canonical_domain_and_framing() {
+        let normalized = normalize_foreign_locator(pe_name(), TargetProfile::WindowsX64).unwrap();
+        let expected = crate::digest_encoder::content_identity(
+            b"omega.foreign-locator.blake3.v1\0\x0e\0\0\0\0\0\0\0windows_x86_64\x01\x0c\0\0\0\0\0\0\0kernel32.dll\x09\0\0\0\0\0\0\0WriteFile",
+        );
+        assert_eq!(normalized.identity_digest().as_bytes(), expected);
         assert_eq!(
-            normalize_foreign_locator(pe_name(), TargetProfile::WindowsX64)
-                .unwrap()
-                .non_authoritative_compatibility_fingerprint(),
-            0xd6c3_45dc_fd2c_fba0,
-            "the canonical PeByName fingerprint is stable",
+            format!("{:x}", normalized.identity_digest()),
+            "31392a5f4e971b55db3dff541cedd963b30f4d991a431df869d6accf5f4b5300"
         );
     }
 
@@ -662,11 +613,14 @@ mod tests {
     }
 
     #[test]
-    fn compatibility_fingerprint_changes_for_every_physical_coordinate_and_target_axis() {
-        fn id(candidate: ForeignLocatorCandidate, target: TargetProfile) -> u64 {
+    fn identity_digest_changes_for_every_physical_coordinate_and_target_axis() {
+        fn id(
+            candidate: ForeignLocatorCandidate,
+            target: TargetProfile,
+        ) -> super::ForeignLocatorIdentityDigest {
             normalize_foreign_locator(candidate, target)
                 .expect("mutation fixture remains valid")
-                .non_authoritative_compatibility_fingerprint()
+                .identity_digest()
         }
 
         let baseline = id(elf_versioned(), TargetProfile::LinuxX64);
@@ -788,10 +742,7 @@ mod tests {
             TargetProfile::WindowsX64,
         )
         .unwrap();
-        assert_ne!(
-            first.non_authoritative_compatibility_fingerprint(),
-            second.non_authoritative_compatibility_fingerprint()
-        );
+        assert_ne!(first.identity_digest(), second.identity_digest());
 
         let first = normalize_foreign_locator(
             ForeignLocatorCandidate::MachODylibSymbol {
@@ -809,10 +760,7 @@ mod tests {
             TargetProfile::MacosArm64,
         )
         .unwrap();
-        assert_ne!(
-            first.non_authoritative_compatibility_fingerprint(),
-            second.non_authoritative_compatibility_fingerprint()
-        );
+        assert_ne!(first.identity_digest(), second.identity_digest());
     }
 
     #[test]

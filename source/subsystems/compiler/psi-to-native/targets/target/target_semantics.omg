@@ -6,7 +6,6 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/digest_encoder.omg as dde;
 use target_profile.omg as tp;
-use compatibility_fingerprint.omg as cf;
 use aarch64_features.omg as af;
 
 public const PROJECTION_GUARANTEED_ENTRY_STACK: u8 = 1u8;
@@ -32,7 +31,6 @@ public data SymbolicTargetObservationApplication [copy] {
     projection_semantics_version: u32;
     selected_profile: u8;
     required_profile: u8;
-    non_authoritative_compatibility_report_identity: u64;
     compatibility_commitment: [u8; 32];
 }
 
@@ -42,7 +40,6 @@ public data TargetEntryStackGuarantee [copy] {
     guaranteed_available_bytes: u64;
     required_alignment: u64;
     admission_reserve_bytes: u64;
-    non_authoritative_compatibility_report_identity: u64;
     compatibility_commitment: [u8; 32];
 }
 
@@ -98,20 +95,6 @@ public machine close_address_model(
     }
 }
 
-machine observation_report_identity(
-    subject: @[u8],
-    profile: u8
-) -> u64 {
-    let ver_bytes: [u8; 4] = |cb|::u32_to_le_bytes(PROJECTION_SEMANTICS_VERSION);
-    mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
-    |cf|::cf_bytes(@mutable hash, "omega.target-semantics.observation-application.v1");
-    |cf|::cf_bytes(@mutable hash, projection_name(PROJECTION_GUARANTEED_ENTRY_STACK));
-    |cf|::cf_bytes(@mutable hash, subject);
-    |cf|::cf_bytes(@mutable hash, @ver_bytes[..]);
-    |cf|::cf_bytes(@mutable hash, |tp|::profile_identity(profile));
-    |cf|::cf_finish(hash)
-}
-
 machine observation_commitment(
     enc: @mutable |dde|::DomainDigestEncoder,
     subject: @[u8],
@@ -125,25 +108,6 @@ machine observation_commitment(
     |dde|::dde_bytes(enc, @ver_bytes[..]);
     |dde|::dde_bytes(enc, |tp|::profile_identity(profile));
     |dde|::dde_finish(enc)
-}
-
-machine closed_report_identity(
-    app_report_id: u64,
-    available_bytes: u64,
-    required_alignment: u64,
-    reserve_bytes: u64
-) -> u64 {
-    let app_b: [u8; 8] = |cb|::u64_to_le_bytes(app_report_id);
-    let avail_b: [u8; 8] = |cb|::u64_to_le_bytes(available_bytes);
-    let align_b: [u8; 8] = |cb|::u64_to_le_bytes(required_alignment);
-    let res_b: [u8; 8] = |cb|::u64_to_le_bytes(reserve_bytes);
-    mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
-    |cf|::cf_bytes(@mutable hash, "omega.target-semantics.closed-entry-stack-guarantee.v2");
-    |cf|::cf_bytes(@mutable hash, @app_b[..]);
-    |cf|::cf_bytes(@mutable hash, @avail_b[..]);
-    |cf|::cf_bytes(@mutable hash, @align_b[..]);
-    |cf|::cf_bytes(@mutable hash, @res_b[..]);
-    |cf|::cf_finish(hash)
 }
 
 machine closed_commitment(
@@ -178,12 +142,10 @@ public machine guaranteed_entry_stack_uefi_x64(
                 projection_semantics_version: PROJECTION_SEMANTICS_VERSION,
                 selected_profile: selected_profile,
                 required_profile: |tp|::PROFILE_UEFI_X64,
-                non_authoritative_compatibility_report_identity: 0u64,
                 compatibility_commitment: |af|::digest32_zero()
             },
         _ -> {
             let subj: @[u8] = subject_name(SUBJECT_UEFI_X86_64);
-            let report_id: u64 = observation_report_identity(subj, selected_profile);
             let commit: [u8; 32] = observation_commitment(enc, subj, selected_profile);
             SymbolicTargetObservationApplication {
                 ok: true,
@@ -192,7 +154,6 @@ public machine guaranteed_entry_stack_uefi_x64(
                 projection_semantics_version: PROJECTION_SEMANTICS_VERSION,
                 selected_profile: selected_profile,
                 required_profile: |tp|::PROFILE_UEFI_X64,
-                non_authoritative_compatibility_report_identity: report_id,
                 compatibility_commitment: commit
             }
         }
@@ -212,16 +173,9 @@ public machine close_guaranteed_entry_stack_uefi_x64(
                 guaranteed_available_bytes: 0u64,
                 required_alignment: 0u64,
                 admission_reserve_bytes: 0u64,
-                non_authoritative_compatibility_report_identity: 0u64,
                 compatibility_commitment: |af|::digest32_zero()
             },
         _ -> {
-            let report_id: u64 = closed_report_identity(
-                app.non_authoritative_compatibility_report_identity,
-                UEFI_GUARANTEED_AVAILABLE_BYTES,
-                UEFI_REQUIRED_ALIGNMENT,
-                UEFI_ADMISSION_RESERVE_BYTES
-            );
             let commit: [u8; 32] = closed_commitment(
                 enc,
                 @app.compatibility_commitment,
@@ -235,7 +189,6 @@ public machine close_guaranteed_entry_stack_uefi_x64(
                 guaranteed_available_bytes: UEFI_GUARANTEED_AVAILABLE_BYTES,
                 required_alignment: UEFI_REQUIRED_ALIGNMENT,
                 admission_reserve_bytes: UEFI_ADMISSION_RESERVE_BYTES,
-                non_authoritative_compatibility_report_identity: report_id,
                 compatibility_commitment: commit
             }
         }
@@ -271,8 +224,10 @@ public machine application_eq(
     b: @SymbolicTargetObservationApplication
 ) -> bool {
     a.ok == b.ok && a.projection_id == b.projection_id && a.subject_id == b.subject_id && a.projection_semantics_version == b.projection_semantics_version
-        && a.selected_profile == b.selected_profile && a.required_profile == b.required_profile && a.non_authoritative_compatibility_report_identity == b.non_authoritative_compatibility_report_identity
-        && |af|::digest32_eq(@a.compatibility_commitment, @b.compatibility_commitment)
+        && a.selected_profile == b.selected_profile && a.required_profile == b.required_profile && |af|::digest32_eq(
+        @a.compatibility_commitment,
+        @b.compatibility_commitment
+    )
 }
 
 public machine application_matches_exact_uefi_x64(
@@ -290,8 +245,5 @@ public machine guarantee_matches_exact_uefi_x64(
     let expected: TargetEntryStackGuarantee = close_guaranteed_entry_stack_uefi_x64(enc, |tp|::PROFILE_UEFI_X64);
     expected.ok && guarantee.ok && application_eq(@guarantee.application, @expected.application) && guarantee.guaranteed_available_bytes == expected.guaranteed_available_bytes
         && guarantee.required_alignment == expected.required_alignment && guarantee.admission_reserve_bytes == expected.admission_reserve_bytes
-        && guarantee.non_authoritative_compatibility_report_identity == expected.non_authoritative_compatibility_report_identity && |af|::digest32_eq(
-        @guarantee.compatibility_commitment,
-        @expected.compatibility_commitment
-    )
+        && |af|::digest32_eq(@guarantee.compatibility_commitment, @expected.compatibility_commitment)
 }
