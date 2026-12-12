@@ -100,6 +100,7 @@ fn earliest_duplicate_coordinate<'a>(
 ) -> Option<usize> {
     let mut names_strictly_ascending = true;
     let mut identities_strictly_ascending = true;
+    let mut present_identities = 0usize;
     let mut previous_name: Option<&'a str> = None;
     let mut previous_identity: Option<u64> = None;
     for (name, identity) in entries.clone() {
@@ -110,6 +111,7 @@ fn earliest_duplicate_coordinate<'a>(
         }
         previous_name = Some(name);
         if let Some(current_identity) = identity {
+            present_identities += 1;
             if let Some(prior_identity) = previous_identity
                 && prior_identity >= current_identity
             {
@@ -128,12 +130,20 @@ fn earliest_duplicate_coordinate<'a>(
     } else {
         Vec::with_capacity(len)
     };
-    let mut identities: Vec<(u64, usize)> = Vec::new();
+    let mut identities: Vec<(u64, usize)> =
+        if identities_strictly_ascending || present_identities <= 1 {
+            Vec::new()
+        } else {
+            Vec::with_capacity(present_identities)
+        };
     for (entry_index, (name, identity)) in entries.enumerate() {
         if !names_strictly_ascending {
             names.push((name, entry_index));
         }
-        if !identities_strictly_ascending && let Some(id) = identity {
+        if !identities_strictly_ascending
+            && present_identities > 1
+            && let Some(id) = identity
+        {
             identities.push((id, entry_index));
         }
     }
