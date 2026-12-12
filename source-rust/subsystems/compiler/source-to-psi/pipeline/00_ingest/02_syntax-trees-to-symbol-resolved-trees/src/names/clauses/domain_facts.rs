@@ -269,17 +269,32 @@ pub(in crate::names) fn assign_domain_fact_symbols(
             local_symbols.push(("self".to_owned(), definition.predicate_subject_symbol));
         }
         let mut scopes = Vec::new();
+        if !definition.requires_facts.is_empty() {
+            scopes.push((
+                definition.requires_facts,
+                if has_variant_facts {
+                    local_symbols.clone()
+                } else {
+                    std::mem::take(&mut local_symbols)
+                },
+                Some(definition.type_parameters),
+                true,
+            ));
+        }
         if has_variant_facts {
             for member in members {
                 if let DataMember::Variant(variant) = member
                     && !variant.requires_facts.is_empty()
                 {
-                    let mut scope = resolved_declarations(program)
+                    let payload_fields = resolved_declarations(program)
                         .data_payload_fields
-                        .span_or_empty(variant.payload)
-                        .iter()
-                        .map(|field| (field.name.as_str().to_owned(), field.symbol))
-                        .collect::<Vec<_>>();
+                        .span_or_empty(variant.payload);
+                    let mut scope = Vec::with_capacity(payload_fields.len() + local_symbols.len());
+                    scope.extend(
+                        payload_fields
+                            .iter()
+                            .map(|field| (field.name.as_str().to_owned(), field.symbol)),
+                    );
                     let payload_count = scope.len();
                     for (name, symbol) in &local_symbols {
                         if !scope[..payload_count]
@@ -297,17 +312,6 @@ pub(in crate::names) fn assign_domain_fact_symbols(
                     ));
                 }
             }
-        }
-        if !definition.requires_facts.is_empty() {
-            scopes.insert(
-                0,
-                (
-                    definition.requires_facts,
-                    local_symbols,
-                    Some(definition.type_parameters),
-                    true,
-                ),
-            );
         }
         scopes
     }));
@@ -837,7 +841,6 @@ impl ProofExpressionContext<'_> {
                 receiver: ExpressionHandle,
                 arguments: arena::HandleSpan<ExpressionHandle>,
                 target_symbol: SymbolHandle,
-                target: Option<DiagnosticName>,
                 has_machine_arguments: bool,
             },
             Cast {
@@ -857,7 +860,6 @@ impl ProofExpressionContext<'_> {
             },
             Member {
                 receiver: ExpressionHandle,
-                member: DiagnosticName,
             },
             StructLiteral(
                 arena::HandleSpan<crate::source_resolved::expression::TableStructLiteralField>,
@@ -892,8 +894,6 @@ impl ProofExpressionContext<'_> {
                 receiver: call.receiver,
                 arguments: call.arguments,
                 target_symbol: call.target_symbol,
-                target: (!call.receiver.is_valid() && !call.target_symbol.is_valid())
-                    .then(|| call.target.clone()),
                 has_machine_arguments: !call.machine_arguments.is_empty(),
             },
             ExpressionNode::Cast(cast) => Action::Cast {
@@ -913,7 +913,6 @@ impl ProofExpressionContext<'_> {
             },
             ExpressionNode::Member(member) => Action::Member {
                 receiver: member.receiver,
-                member: member.member.clone(),
             },
             ExpressionNode::Borrow(inner) => Action::One(inner.target),
             ExpressionNode::Unary(unary) => Action::One(unary.operand),
@@ -941,7 +940,8 @@ impl ProofExpressionContext<'_> {
                 {
                     self.assign(subject);
                 }
-                for arm in self.expression_table.match_arms(dispatch.arms).to_vec() {
+                for arm_offset in 0..dispatch.arms.len() {
+                    let arm = self.expression_table.match_arms(dispatch.arms)[arm_offset];
                     for pattern in self
                         .expression_table
                         .match_row_dependencies(&arm)
@@ -949,10 +949,10 @@ impl ProofExpressionContext<'_> {
                     {
                         self.assign(pattern);
                     }
-                    for component in self.expression_table.match_patterns(arm.patterns).to_vec() {
+                    for pattern_offset in 0..arm.patterns.len() {
                         if let crate::source_resolved::expression::MatchPattern::Destructure(
                             pattern,
-                        ) = component
+                        ) = self.expression_table.match_patterns(arm.patterns)[pattern_offset]
                         {
                             crate::names::expression_paths::assign_pattern_field_symbols(
                                 self.symbols,
@@ -971,10 +971,9 @@ impl ProofExpressionContext<'_> {
                 }
             }
             Action::ArrayLiteral(values) => {
-                if !values.is_empty() {
-                    for value in self.expression_table.expression_handles(values).to_vec() {
-                        self.assign(value);
-                    }
+                for offset in 0..values.len() {
+                    let value = self.expression_table.expression_handles(values)[offset];
+                    self.assign(value);
                 }
             }
             Action::Binary {
@@ -994,16 +993,14 @@ impl ProofExpressionContext<'_> {
                 receiver,
                 arguments,
                 target_symbol,
-                target,
                 has_machine_arguments,
             } => {
                 if receiver.is_valid() {
                     self.assign(receiver);
                 }
-                if !arguments.is_empty() {
-                    for argument in self.expression_table.expression_handles(arguments).to_vec() {
-                        self.assign(argument);
-                    }
+                for offset in 0..arguments.len() {
+                    let argument = self.expression_table.expression_handles(arguments)[offset];
+                    self.assign(argument);
                 }
                 // A declaration predicate takes the same source-scoped
                 // static namespace as an ordinary body or callable clause.
@@ -1016,38 +1013,44 @@ impl ProofExpressionContext<'_> {
                 if normalized.is_none()
                     && !receiver.is_valid()
                     && !target_symbol.is_valid()
-                    && let Some(target) = target
+                    && let Some((target_symbol, unresolved_name)) = match self
+                        .expression_table
+                        .expression(expression)
+                    {
+                        ExpressionNode::Call(call) => {
+                            let target_str = call.target.as_str();
+                            let mut lexical_matches = self
+                                .local_symbols
+                                .iter()
+                                .filter(|(name, _)| name == target_str);
+                            Some(match (lexical_matches.next(), lexical_matches.next()) {
+                                (Some((_, symbol)), None) => {
+                                    (*symbol, crate::source_symbols::UnresolvedName::Unserved)
+                                }
+                                (Some(_), Some(_)) => (
+                                    SymbolHandle::invalid(),
+                                    crate::source_symbols::UnresolvedName::Ambiguous,
+                                ),
+                                (None, _) => {
+                                    let selected =
+                                        resolve_free_call_target_symbol(self.symbols, &call.target);
+                                    let outcome = if selected.is_valid() {
+                                        Default::default()
+                                    } else {
+                                        crate::names::paths::unresolved_scoped_call_name(
+                                            self.symbols,
+                                            SymbolHandle::invalid(),
+                                            &[],
+                                            &call.target,
+                                        )
+                                    };
+                                    (selected, outcome)
+                                }
+                            })
+                        }
+                        _ => None,
+                    }
                 {
-                    let target_str = target.as_str();
-                    let mut lexical_matches = self
-                        .local_symbols
-                        .iter()
-                        .filter(|(name, _)| name == target_str);
-                    let (target_symbol, unresolved_name) =
-                        match (lexical_matches.next(), lexical_matches.next()) {
-                            (Some((_, symbol)), None) => {
-                                (*symbol, crate::source_symbols::UnresolvedName::Unserved)
-                            }
-                            (Some(_), Some(_)) => (
-                                SymbolHandle::invalid(),
-                                crate::source_symbols::UnresolvedName::Ambiguous,
-                            ),
-                            (None, _) => {
-                                let selected =
-                                    resolve_free_call_target_symbol(self.symbols, &target);
-                                let outcome = if selected.is_valid() {
-                                    Default::default()
-                                } else {
-                                    crate::names::paths::unresolved_scoped_call_name(
-                                        self.symbols,
-                                        SymbolHandle::invalid(),
-                                        &[],
-                                        &target,
-                                    )
-                                };
-                                (selected, outcome)
-                            }
-                        };
                     self.expression_table
                         .set_unresolved_name(expression, unresolved_name);
                     if let ExpressionNode::Call(call) =
@@ -1124,23 +1127,32 @@ impl ProofExpressionContext<'_> {
                     }
                 }
             }
-            Action::Member { receiver, member } => {
+            Action::Member { receiver } => {
                 let logical_receiver = self.logical_data_subject
                     && matches!(self.expression_table.expression(receiver),
                     ExpressionNode::Name(path)
                     if self.expression_table.name_path_members(path.members).len() == 1
                         && self.expression_table.name_path_members(path.members)[0].as_str() == "self");
                 if logical_receiver {
-                    let member_str = member.as_str();
-                    let mut candidates = self
-                        .local_symbols
-                        .iter()
-                        .filter(|(name, symbol)| {
-                            name == member_str
-                                && self.symbols.get(*symbol).kind == SymbolKind::Field
-                        })
-                        .map(|(_, symbol)| *symbol);
-                    if let (Some(symbol), None) = (candidates.next(), candidates.next()) {
+                    let logical_field = match self.expression_table.expression(expression) {
+                        ExpressionNode::Member(member) => {
+                            let member_str = member.member.as_str();
+                            let mut candidates = self
+                                .local_symbols
+                                .iter()
+                                .filter(|(name, symbol)| {
+                                    name == member_str
+                                        && self.symbols.get(*symbol).kind == SymbolKind::Field
+                                })
+                                .map(|(_, symbol)| *symbol);
+                            match (candidates.next(), candidates.next()) {
+                                (Some(symbol), None) => Some((symbol, member.member.clone())),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some((symbol, member)) = logical_field {
                         let members = self.expression_table.reserve_name_path_members(1);
                         self.expression_table
                             .set_name_path_member_at_offset(members, 0, member);
@@ -1161,10 +1173,9 @@ impl ProofExpressionContext<'_> {
                 self.assign_guarded_case_member(expression);
             }
             Action::StructLiteral(fields) => {
-                if !fields.is_empty() {
-                    for field in self.expression_table.struct_fields(fields).to_vec() {
-                        self.assign(field.value);
-                    }
+                for offset in 0..fields.len() {
+                    let value = self.expression_table.struct_fields(fields)[offset].value;
+                    self.assign(value);
                 }
                 assign_struct_literal_symbols(
                     self.symbols,

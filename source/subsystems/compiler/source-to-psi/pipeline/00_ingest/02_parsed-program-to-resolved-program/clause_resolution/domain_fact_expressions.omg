@@ -1,0 +1,136 @@
+// Port of Stage 02 domain/data proof-expression routing and scope gating from Rust:
+//   - names/clauses/domain_facts.rs (ProofExpressionContext::assign, data fact scopes)
+
+public const FIELD_SYMBOL_INVALID: u32 = 0u32;
+
+public const LOCAL_KIND_OTHER: u8 = 0u8;
+public const LOCAL_KIND_FIELD: u8 = 1u8;
+
+public data ProofLocalEntry [copy] {
+    name_hash: u64;
+    kind: u8;
+    symbol: u32;
+}
+
+public data LogicalMemberRewrite [copy] {
+    should_rewrite: bool;
+    field_symbol: u32;
+}
+
+machine find_unique_field_step(
+    locals: @[ProofLocalEntry],
+    member_hash: u64,
+    cursor: u64,
+    remaining: u64,
+    matched_count: u32,
+    matched_symbol: u32
+) -> LogicalMemberRewrite
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true ->
+            match matched_count == 1u32 {
+                true -> LogicalMemberRewrite { should_rewrite: true, field_symbol: matched_symbol },
+                false -> LogicalMemberRewrite { should_rewrite: false, field_symbol: FIELD_SYMBOL_INVALID }
+            },
+        false ->
+            match cursor < locals.length {
+                false ->
+                    match matched_count == 1u32 {
+                        true -> LogicalMemberRewrite { should_rewrite: true, field_symbol: matched_symbol },
+                        false -> LogicalMemberRewrite { should_rewrite: false, field_symbol: FIELD_SYMBOL_INVALID }
+                    },
+                true -> {
+                    let entry: ProofLocalEntry = locals[cursor];
+                    match entry.kind == LOCAL_KIND_FIELD && entry.name_hash == member_hash {
+                        true ->
+                            match matched_count == 0u32 {
+                                true -> find_unique_field_step(locals, member_hash, cursor + 1u64, remaining - 1u64, 1u32, entry.symbol),
+                                false -> LogicalMemberRewrite { should_rewrite: false, field_symbol: FIELD_SYMBOL_INVALID }
+                            },
+                        false -> find_unique_field_step(locals, member_hash, cursor + 1u64, remaining - 1u64, matched_count, matched_symbol)
+                    }
+                }
+            }
+    }
+}
+
+public machine classify_logical_self_member_rewrite(
+    logical_data_subject: bool,
+    receiver_is_bare_self: bool,
+    locals: @[ProofLocalEntry],
+    member_hash: u64
+) -> LogicalMemberRewrite {
+    match logical_data_subject && receiver_is_bare_self {
+        false -> LogicalMemberRewrite { should_rewrite: false, field_symbol: FIELD_SYMBOL_INVALID },
+        true -> find_unique_field_step(locals, member_hash, 0u64, locals.length, 0u32, FIELD_SYMBOL_INVALID)
+    }
+}
+
+public const FREE_CALL_LOCAL_UNSERVED: u8 = 0u8;
+public const FREE_CALL_LOCAL_AMBIGUOUS: u8 = 1u8;
+public const FREE_CALL_GLOBAL_RESOLVED: u8 = 2u8;
+public const FREE_CALL_GLOBAL_UNRESOLVED: u8 = 3u8;
+
+machine count_local_name_matches(
+    locals: @[ProofLocalEntry],
+    target_hash: u64,
+    cursor: u64,
+    remaining: u64,
+    found: u32
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> found,
+        false ->
+            match cursor < locals.length {
+                false -> found,
+                true ->
+                    match locals[cursor].name_hash == target_hash {
+                        true ->
+                            match found == 0u32 {
+                                true -> count_local_name_matches(locals, target_hash, cursor + 1u64, remaining - 1u64, 1u32),
+                                false -> 2u32
+                            },
+                        false -> count_local_name_matches(locals, target_hash, cursor + 1u64, remaining - 1u64, found)
+                    }
+            }
+    }
+}
+
+public machine classify_proof_free_call_target(
+    locals: @[ProofLocalEntry],
+    target_hash: u64,
+    global_free_symbol_valid: bool
+) -> u8 {
+    let matches: u32 = count_local_name_matches(locals, target_hash, 0u64, locals.length, 0u32);
+    match matches {
+        1u32 -> FREE_CALL_LOCAL_UNSERVED,
+        2u32 -> FREE_CALL_LOCAL_AMBIGUOUS,
+        _ ->
+            match global_free_symbol_valid {
+                true -> FREE_CALL_GLOBAL_RESOLVED,
+                false -> FREE_CALL_GLOBAL_UNRESOLVED
+            }
+    }
+}
+
+public data ProofMembershipOutcome [copy] {
+    domain_symbol: u32;
+    clear_case_symbols: bool;
+}
+
+public machine classify_proof_membership_outcome(
+    domain_symbol: u32
+) -> ProofMembershipOutcome {
+    let valid: bool = domain_symbol != FIELD_SYMBOL_INVALID;
+    ProofMembershipOutcome { domain_symbol: domain_symbol, clear_case_symbols: valid }
+}
+
+public machine should_collect_data_fact_scopes(
+    definition_fact_count: u64,
+    any_variant_has_facts: bool
+) -> bool {
+    definition_fact_count > 0u64 || any_variant_has_facts
+}
