@@ -563,6 +563,39 @@ fn array_case_types() -> [StructuralTypeDeclaration; 2] {
 }
 
 #[test]
+fn missing_result_roots_cannot_support_case_evidence() {
+    let types = array_case_types();
+    let selected = StructuralCaseId::new(1).unwrap();
+    let sibling = StructuralCaseId::new(2).unwrap();
+    let stale = ResultCases {
+        root_type: None,
+        facts: vec![(Vec::new(), CaseSet::singleton(selected))],
+        zeroed: vec![(Vec::new(), ZeroedSubtree::fresh(types[0].id))],
+    };
+    let payload = [DescriptorPathSegment::Case(sibling)];
+    assert!(!stale.excludes_payload(types.iter(), types[0].id, &payload));
+    let mut joined = stale.clone();
+    joined.join(types.iter(), &stale);
+    assert!(joined.facts.is_empty() && joined.zeroed.is_empty());
+
+    let mut untyped = machine(1, 1, &[vec![]]);
+    untyped.place_types.clear();
+    let replay = Replay::new(&types, std::slice::from_ref(&untyped));
+    let storage = Storage::new(&replay, &untyped);
+    let mut state = State::default();
+    assert!(
+        stale
+            .install(&replay, &untyped, &mut state, &place(1), &storage)
+            .is_none()
+    );
+    assert!(
+        joined
+            .install(&replay, &untyped, &mut state, &place(1), &storage)
+            .is_some()
+    );
+}
+
+#[test]
 fn result_case_join_combines_only_paths_supported_by_both_inputs() {
     let types = array_case_types();
     let root_type = types[1].id;

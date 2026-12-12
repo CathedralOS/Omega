@@ -203,7 +203,7 @@ public machine test_flat_result_cases_and_graph_keys()
 
     // Join keeps only common paths (p_f1) with unioned masks (1 | 8 = 9); p_f2 drops
     |frc|::flat_result_cases_join(@left, @right, @mutable joined);
-    assert_true(joined.has_root_type && joined.root_type == 12u64 && joined.len == 1u64);
+    assert_true(joined.root_type == 12u64 && joined.len == 1u64);
     let f1_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@joined, p_f1);
     let f2_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@joined, p_f2);
     assert_true(f1_res.found && f1_res.case_mask == 9u64);
@@ -239,7 +239,7 @@ machine check_shared_paths(
 )
     crashes? Trap
 {
-    assert_true(joined.has_root_type && joined.root_type == 12u64 && joined.len == 2u64);
+    assert_true(joined.root_type == 12u64 && joined.len == 2u64);
     let third: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(joined, element_path(3u64));
     let seventh: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(joined, element_path(7u64));
     assert_true(third.found && third.case_mask == 12u64);
@@ -271,10 +271,47 @@ public machine test_result_case_join_interleaved_paths()
     check_shared_paths(@joined);
     right.root_type = 13u64;
     |frc|::flat_result_cases_join(@left, @right, @mutable joined);
-    assert_true(!joined.has_root_type && joined.len == 0u64);
+    assert_true(joined.root_type == 0u64 && joined.len == 0u64);
     |frc|::flat_result_cases_init(@mutable right, 12u64);
     |frc|::flat_result_cases_join(@left, @right, @mutable joined);
-    assert_true(joined.has_root_type && joined.len == 0u64);
+    assert_true(joined.root_type == 12u64 && joined.len == 0u64);
+}
+
+public machine test_invalid_root_does_not_exclude_payload()
+    satisfies PsiSemanticsReplayCaseFlowTests::run
+    crashes? Trap
+{
+    mutable cases: |frc|::FlatResultCases;
+    |frc|::flat_result_cases_init(@mutable cases, 12u64);
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable cases, |cr|::path_empty(), 1u64));
+    cases.root_type = 0u64;
+    let unused: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let payload: |cr|::CompactPath = |cr|::CompactPath {
+        len: 1u64,
+        segs: [|cr|::seg_case(2u64), unused, unused, unused]
+    };
+    assert_true(!|frc|::flat_result_cases_excludes_payload(@cases, 0u64, payload));
+    let lookup: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@cases, |cr|::path_empty());
+    assert_true(!lookup.found);
+    assert_true(!|frc|::flat_result_cases_insert_fact(@mutable cases, |cr|::path_empty(), 2u64));
+
+    mutable joined: |frc|::FlatResultCases;
+    |frc|::flat_result_cases_init(@mutable joined, 12u64);
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable joined, |cr|::path_empty(), 1u64));
+    |frc|::flat_result_cases_join(@cases, @cases, @mutable joined);
+    assert_true(joined.root_type == 0u64 && joined.len == 0u64);
+    |frc|::flat_result_cases_init(@mutable cases, 12u64);
+    assert_true(!|frc|::flat_result_cases_excludes_payload(@cases, 12u64, payload));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable cases, |cr|::path_empty(), 1u64));
+    assert_true(|frc|::flat_result_cases_excludes_payload(@cases, 12u64, payload));
+}
+
+public machine test_invalid_root_does_not_exclude_case()
+    satisfies PsiSemanticsReplayCaseFlowTests::run
+    crashes? Trap
+{
+    let cases: |cr|::ResultCasesSummary = |cr|::ResultCasesSummary { root_type: 0u64, active_case_mask: 1u64, has_zeroed: false };
+    assert_true(!|cr|::result_cases_excludes_case(cases, 0u64, 4u64));
 }
 
 machine fill_graph_keys(
