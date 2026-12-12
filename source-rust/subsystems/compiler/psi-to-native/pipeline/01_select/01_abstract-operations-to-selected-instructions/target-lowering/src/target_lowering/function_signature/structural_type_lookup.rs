@@ -9,16 +9,77 @@ use semantic_vocabulary::{
 };
 use target::NativeTarget;
 use terminal_psi::{
-    LayoutApplicationId, StructuralFieldType, StructuralPathSegment, TargetLayoutRealization,
+    LayoutApplicationId, StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
+    StructuralTypeDeclaration, StructuralTypeShape, TargetLayoutRealization,
 };
 
 pub(crate) struct StructuralTypeLookup<'a> {
     layouts: StructuralLayouts<'a>,
+    leaf_types: Vec<&'a StructuralTypeDeclaration>,
     pub(crate) projections: legalized_operations::native_geometry::NativeGeometry<'a>,
     borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
+    borrowed_layouts_sorted: bool,
     catalog: &'a StructuralTypeCatalog,
     carriers: TargetCarrierLayout,
     verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
+}
+
+#[derive(Clone, Copy)]
+struct LayoutsDeclarations<'a, 'b> {
+    layouts: &'b StructuralLayouts<'a>,
+    leaf_types: &'b [&'a StructuralTypeDeclaration],
+}
+
+impl<'a> terminal_semantics::StructuralDeclarations<'a> for LayoutsDeclarations<'a, '_> {
+    fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.layouts.get(id).copied()
+    }
+
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        self.layouts.get(id).copied().is_some_and(predicate)
+    }
+
+    fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.layouts.get(id).copied()
+    }
+
+    fn representation_view(
+        &self,
+        view: StructuralTypeId,
+        stored: Option<ScalarType>,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        let declaration = self.layouts.get(view).copied()?;
+        terminal_semantics::representation_view_declaration(
+            std::iter::once(declaration),
+            view,
+            stored,
+        )
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &StructuralFieldDeclaration,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        if field.relevance.is_erased() {
+            return None;
+        }
+        let carrier = self.layouts.get(field.inline_carrier?).copied()?;
+        terminal_semantics::inline_carrier_declaration(std::iter::once(carrier), field)
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &StructuralFieldType,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        if let StructuralFieldType::Structural(id) = field_type {
+            return self.layouts.get(*id).copied();
+        }
+        field_type.leaf_declaration(self.leaf_types.iter().copied())
+    }
 }
 
 impl<'a> StructuralTypeLookup<'a> {
@@ -28,11 +89,23 @@ impl<'a> StructuralTypeLookup<'a> {
         verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
         borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
     ) -> Result<Self, NonDenseIdentities> {
+        let layouts =
+            StructuralLayouts::with_storage_inputs(source.iter(), source.storage_inputs())?;
+        let leaf_types = layouts
+            .values()
+            .copied()
+            .filter(|declaration| {
+                matches!(
+                    declaration.shape,
+                    StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_)
+                )
+            })
+            .collect();
+        let borrowed_layouts_sorted =
+            borrowed_layouts.is_sorted_by_key(|layout| layout.structural_type);
         Ok(Self {
-            layouts: StructuralLayouts::with_storage_inputs(
-                source.iter(),
-                source.storage_inputs(),
-            )?,
+            layouts,
+            leaf_types,
             projections:
                 legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
                     source,
@@ -41,9 +114,17 @@ impl<'a> StructuralTypeLookup<'a> {
                 )?,
             catalog: source,
             borrowed_layouts,
+            borrowed_layouts_sorted,
             carriers: runtime_abi::target_carrier_layout(target),
             verified,
         })
+    }
+
+    fn declarations(&self) -> LayoutsDeclarations<'a, '_> {
+        LayoutsDeclarations {
+            layouts: &self.layouts,
+            leaf_types: &self.leaf_types,
+        }
     }
 
     pub(crate) fn permits_extended_arguments(
@@ -59,9 +140,16 @@ impl<'a> StructuralTypeLookup<'a> {
         &self,
         root: StructuralTypeId,
     ) -> Option<&runtime_abi::NativeBorrowedStorageLayout> {
-        self.borrowed_layouts
-            .iter()
-            .find(|layout| layout.structural_type == root)
+        if self.borrowed_layouts_sorted {
+            self.borrowed_layouts
+                .binary_search_by_key(&root, |layout| layout.structural_type)
+                .ok()
+                .map(|index| &self.borrowed_layouts[index])
+        } else {
+            self.borrowed_layouts
+                .iter()
+                .find(|layout| layout.structural_type == root)
+        }
     }
 
     pub(crate) fn closed_scalar(&self, scalar: ScalarType) -> Option<ClosedScalarType> {
@@ -108,16 +196,14 @@ impl<'a> StructuralTypeLookup<'a> {
         // Reuse the shared region and validity checks with physical leaf
         // geometry, rather than reading an earlier module or trusting a
         // source-sized parent when calculating this field's byte offset.
-        let mut geometry = terminal_semantics::ReferenceStorageGeometry::new(
-            self.values().copied(),
-            |application| {
+        let mut geometry =
+            terminal_semantics::ReferenceStorageGeometry::new(self.declarations(), |application| {
                 Err(terminal_semantics::StorageGeometryError::UnresolvedExtent(
                     application,
                 ))
-            },
-        )
-        .with_target_carriers(Some(self.carriers))
-        .with_record_storage(self);
+            })
+            .with_target_carriers(Some(self.carriers))
+            .with_record_storage(self);
         if byte_window {
             stored.is_none()
                 && geometry
@@ -144,7 +230,7 @@ impl<'a> StructuralTypeLookup<'a> {
         }) {
             return None;
         }
-        terminal_semantics::runtime_structural_path_tip(self.layouts.values().copied(), root, path)
+        terminal_semantics::runtime_structural_path_tip(self.declarations(), root, path)
             .map(|declaration| declaration.id)
     }
 }

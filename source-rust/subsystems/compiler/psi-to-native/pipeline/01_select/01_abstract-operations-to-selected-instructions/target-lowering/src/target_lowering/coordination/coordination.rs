@@ -104,7 +104,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         .map(|boundary| (boundary.id, boundary))
         .collect::<DenseIdMap<_, _>>();
     let settlements_by_boundary =
-        settlement_roster::index_settlement_bindings(plan, settlement_bindings)?;
+        settlement_roster::index_settlement_bindings(&boundary_machines, settlement_bindings)?;
     if let Some(operation) = plan
         .operations()
         .filter_map(|operation| match operation {

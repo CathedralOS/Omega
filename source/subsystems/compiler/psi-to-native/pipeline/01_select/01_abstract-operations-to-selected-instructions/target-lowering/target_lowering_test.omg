@@ -2,6 +2,7 @@ use boundaries_and_callbacks.omg as bc;
 use descriptor_coverage.omg as dc;
 use dominance_and_transfers.omg as dt;
 use reference_storage_table.omg as rst;
+use coordination_and_signatures.omg as cs;
 
 public data TlTestBufs {
     rep_rows: [|dc|::PrefixRepetitionRow; 4];
@@ -10,6 +11,9 @@ public data TlTestBufs {
     doms: [u64; 8];
     idoms: [u64; 8];
     ref_out: [|rst|::RefStorageRow; 8];
+    cs_setts: [u64; 8];
+    cs_ibounds: [u64; 8];
+    cs_rbounds: [u64; 8];
 }
 
 public data TlTestFn = machine(bufs: @mutable TlTestBufs) crashes? Trap;
@@ -377,4 +381,192 @@ public machine test_reference_storage_relocation_and_disjoint_destinations(
     let dup_p: [u32; 3] = [1u32, 2u32, 1u32];
     let dup_h: [u64; 3] = [10u64, 20u64, 10u64];
     require_ok(!|rst|::destinations_are_disjoint(@dup_p[..], @dup_h[..]));
+}
+
+public machine test_settlement_roster_installed_calls_and_signatures(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    // 1. Settlement binding indexing: rejects duplicates and unknown boundaries, sorts output.
+    let declared: [u64; 3] = [10u64, 20u64, 30u64];
+    let setts_ok: [u64; 2] = [30u64, 10u64];
+    let idx_ok: |cs|::SettlementOutcome = |cs|::index_settlement_bindings(@declared[..], @setts_ok[..], @mutable bufs.cs_setts[..]);
+    require_ok(idx_ok.status == |cs|::SR_OK);
+    require_ok(bufs.cs_setts[0u64] == 10u64 && bufs.cs_setts[1u64] == 30u64);
+
+    let setts_dup: [u64; 2] = [10u64, 10u64];
+    require_ok(|cs|::index_settlement_bindings(@declared[..], @setts_dup[..], @mutable bufs.cs_setts[..]).status == |cs|::SR_ERR_DUPLICATE_SETTLEMENT);
+
+    let setts_unk: [u64; 2] = [10u64, 99u64];
+    let r_unk: |cs|::SettlementOutcome = |cs|::index_settlement_bindings(@declared[..], @setts_unk[..], @mutable bufs.cs_setts[..]);
+    require_ok(r_unk.status == |cs|::SR_ERR_UNKNOWN_SETTLEMENT && r_unk.boundary_id == 99u64);
+
+    // 2. Settlement roster validation: valid disjoint partition, overlap, partial installed, missing, unused.
+    let sorted_setts: [u64; 1] = [10u64];
+    let inst_calls: [|cs|::BoundaryCallKey; 1] = [|cs|::BoundaryCallKey { machine_id: 1u64, site_id: 2u64, boundary_id: 20u64 }];
+    let all_calls: [|cs|::BoundaryCallKey; 2] = [
+        |cs|::BoundaryCallKey { machine_id: 1u64, site_id: 1u64, boundary_id: 10u64 },
+        |cs|::BoundaryCallKey { machine_id: 1u64, site_id: 2u64, boundary_id: 20u64 }
+    ];
+    let ok_ros: |cs|::SettlementOutcome = |cs|::validate_settlement_roster(
+        @sorted_setts[..],
+        1u64,
+        @inst_calls[..],
+        1u64,
+        @all_calls[..],
+        @mutable bufs.cs_ibounds[..],
+        @mutable bufs.cs_rbounds[..]
+    );
+    require_ok(ok_ros.status == |cs|::SR_OK);
+
+    // Overlap: boundary 20 both settled and installed.
+    let overlap_setts: [u64; 2] = [10u64, 20u64];
+    let ov_ros: |cs|::SettlementOutcome = |cs|::validate_settlement_roster(
+        @overlap_setts[..],
+        2u64,
+        @inst_calls[..],
+        1u64,
+        @all_calls[..],
+        @mutable bufs.cs_ibounds[..],
+        @mutable bufs.cs_rbounds[..]
+    );
+    require_ok(ov_ros.status == |cs|::SR_ERR_OVERLAPS_INSTALLED && ov_ros.boundary_id == 20u64);
+
+    // Partial installed: boundary 20 called at site 3 without an installed call record.
+    let partial_calls: [|cs|::BoundaryCallKey; 3] = [
+        all_calls[0u64],
+        all_calls[1u64],
+        |cs|::BoundaryCallKey { machine_id: 1u64, site_id: 3u64, boundary_id: 20u64 }
+    ];
+    let pa_ros: |cs|::SettlementOutcome = |cs|::validate_settlement_roster(
+        @sorted_setts[..],
+        1u64,
+        @inst_calls[..],
+        1u64,
+        @partial_calls[..],
+        @mutable bufs.cs_ibounds[..],
+        @mutable bufs.cs_rbounds[..]
+    );
+    require_ok(pa_ros.status == |cs|::SR_ERR_PARTIAL_INSTALLED && pa_ros.site_id == 3u64 && pa_ros.boundary_id == 20u64);
+
+    // Missing settlement for boundary 30, and unused settlement for boundary 30.
+    let no_inst: [|cs|::BoundaryCallKey; 0] = [];
+    let miss_calls: [|cs|::BoundaryCallKey; 2] = [
+        |cs|::BoundaryCallKey { machine_id: 1u64, site_id: 1u64, boundary_id: 10u64 },
+        |cs|::BoundaryCallKey { machine_id: 1u64, site_id: 4u64, boundary_id: 30u64 }
+    ];
+    let mi_ros: |cs|::SettlementOutcome = |cs|::validate_settlement_roster(
+        @sorted_setts[..],
+        1u64,
+        @no_inst[..],
+        0u64,
+        @miss_calls[..],
+        @mutable bufs.cs_ibounds[..],
+        @mutable bufs.cs_rbounds[..]
+    );
+    require_ok(mi_ros.status == |cs|::SR_ERR_MISSING_SETTLEMENT && mi_ros.boundary_id == 30u64);
+
+    let extra_setts: [u64; 2] = [10u64, 30u64];
+    let only_10: [|cs|::BoundaryCallKey; 1] = [all_calls[0u64]];
+    let un_ros: |cs|::SettlementOutcome = |cs|::validate_settlement_roster(
+        @extra_setts[..],
+        2u64,
+        @no_inst[..],
+        0u64,
+        @only_10[..],
+        @mutable bufs.cs_ibounds[..],
+        @mutable bufs.cs_rbounds[..]
+    );
+    require_ok(un_ros.status == |cs|::SR_ERR_UNUSED_SETTLEMENT && un_ros.boundary_id == 30u64);
+
+    // 3. Installed call evidence validation (BoundaryCall & ExternalCompletion).
+    let ev_ok: |cs|::InstalledCallEvidenceSpec = |cs|::InstalledCallEvidenceSpec {
+        is_external_completion: false,
+        boundary_exists: true,
+        boundary_id: 20u64,
+        provider_boundary_id: 20u64,
+        provider_is_candidate: true,
+        actual_result_kind: |cs|::BRES_SCALAR,
+        actual_result_val_or_type: 64u64,
+        actual_result_meta_hash: 1u64,
+        installed_result_kind: |cs|::BRES_SCALAR,
+        installed_result_val_or_type: 64u64,
+        installed_result_meta_hash: 1u64,
+        declared_result_kind: |cs|::BRES_SCALAR,
+        declared_result_type: 64u64,
+        declared_result_meta_hash: 1u64,
+        scalar_args_match: true,
+        structural_args_match: true,
+        completion_claims_match: true,
+        completion_receipts_match: true,
+        completion_claims_empty: true,
+        completion_receipts_empty: true
+    };
+    require_ok(|cs|::validate_installed_call_evidence(ev_ok) == |cs|::IPC_OK);
+    let ev_bad: |cs|::InstalledCallEvidenceSpec = |cs|::InstalledCallEvidenceSpec {
+        is_external_completion: true,
+        boundary_exists: true,
+        boundary_id: 20u64,
+        provider_boundary_id: 20u64,
+        provider_is_candidate: true,
+        actual_result_kind: |cs|::BRES_UNIT,
+        actual_result_val_or_type: 0u64,
+        actual_result_meta_hash: 0u64,
+        installed_result_kind: |cs|::BRES_SCALAR,
+        installed_result_val_or_type: 64u64,
+        installed_result_meta_hash: 0u64,
+        declared_result_kind: |cs|::BRES_UNIT,
+        declared_result_type: 0u64,
+        declared_result_meta_hash: 0u64,
+        scalar_args_match: true,
+        structural_args_match: true,
+        completion_claims_match: true,
+        completion_receipts_match: true,
+        completion_claims_empty: true,
+        completion_receipts_empty: true
+    };
+    require_ok(|cs|::validate_installed_call_evidence(ev_bad) == |cs|::IPC_ERR_EVIDENCE_MISMATCH);
+
+    // 4. Parameter shape derivation, scalar plan binding, fixed-scalar ABI validation, and borrowed layout lookup.
+    let i64_s: |cs|::AbiShape = |cs|::AbiShape {
+        class_kind: |cs|::SHAPE_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let rec16: |cs|::AbiShape = |cs|::AbiShape {
+        class_kind: |cs|::SHAPE_INTEGER,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let ptr8: |cs|::AbiShape = |cs|::AbiShape {
+        class_kind: |cs|::SHAPE_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let p_owned: |cs|::AbiShape = |cs|::derive_parameter_shape(|cs|::LANE_INTERNAL, false, ptr8, rec16, |cs|::TL_ACCESS_OWNED, false);
+    let p_bscalar: |cs|::AbiShape = |cs|::derive_parameter_shape(|cs|::LANE_INTERNAL, false, ptr8, i64_s, |cs|::TL_ACCESS_SHARED_BORROW, true);
+    let p_bref: |cs|::AbiShape = |cs|::derive_parameter_shape(|cs|::LANE_FOREIGN, false, ptr8, rec16, |cs|::TL_ACCESS_MUTABLE_BORROW, true);
+    let p_opaque: |cs|::AbiShape = |cs|::derive_parameter_shape(|cs|::LANE_INTERNAL, true, ptr8, rec16, |cs|::TL_ACCESS_SHARED_BORROW, false);
+    require_ok(|cs|::shape_eq(p_owned, rec16));
+    require_ok(p_bscalar.class_kind == |cs|::SHAPE_BORROWED_SCALAR_REF && p_bscalar.byte_size == 16u32);
+    require_ok(p_bref.class_kind == |cs|::SHAPE_BORROWED_REF && p_bref.byte_size == 16u32);
+    require_ok(|cs|::shape_eq(p_opaque, ptr8));
+
+    let ps: [|cs|::AbiShape; 2] = [i64_s, i64_s];
+    require_ok(|cs|::bind_scalar_plan(0u64, 1u8, 1u8, @ps[..], @ps[..], true, i64_s, true, i64_s));
+    require_ok(!|cs|::bind_scalar_plan(1u64, 1u8, 1u8, @ps[..], @ps[..], true, i64_s, true, i64_s));
+    require_ok(|cs|::validate_fixed_scalar_abi_plan(0u64, 0u64, true, i64_s, true, i64_s, @ps[..], @ps[..]) == |cs|::SABI_ELIGIBLE);
+    require_ok(|cs|::validate_fixed_scalar_abi_plan(0u64, 1u64, true, i64_s, true, i64_s, @ps[..], @ps[..]) == |cs|::SABI_INELIGIBLE);
+    require_ok(|cs|::validate_fixed_scalar_abi_plan(0u64, 0u64, true, i64_s, false, i64_s, @ps[..], @ps[..]) == |cs|::SABI_ERR_MISSING_RESULT);
+
+    let blayouts: [|cs|::BorrowedLayoutRow; 3] = [
+        |cs|::BorrowedLayoutRow { structural_type: 5u64, byte_size: 8u32, alignment: 8u16 },
+        |cs|::BorrowedLayoutRow { structural_type: 12u64, byte_size: 16u32, alignment: 8u16 },
+        |cs|::BorrowedLayoutRow { structural_type: 40u64, byte_size: 32u32, alignment: 16u16 }
+    ];
+    require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], true, 12u64) == 1u64);
+    require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], true, 99u64) == 3u64);
+    require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], false, 40u64) == 2u64);
 }
