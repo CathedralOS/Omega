@@ -28,9 +28,19 @@ impl LocalTypes {
         let mut rows = program
             .state_parameters(state)
             .iter()
-            .map(|parameter| (parameter.symbol, None))
+            .filter_map(|parameter| {
+                parameter
+                    .symbol
+                    .is_valid()
+                    .then_some((parameter.symbol, None))
+            })
             .collect::<Vec<_>>();
-        rows.extend(statements.iter().filter_map(binding));
+        rows.extend(
+            statements
+                .iter()
+                .filter_map(binding)
+                .filter(|(symbol, _)| symbol.is_valid()),
+        );
         let bodies = crate::tables::resolved_statements(source);
         let declarations = &source.tables.declarations;
         for statement in statements {
@@ -41,12 +51,12 @@ impl LocalTypes {
                         bodies
                             .statements(block.statement_nodes)
                             .iter()
-                            .filter_map(binding),
+                            .filter_map(binding)
+                            .filter(|(symbol, _)| symbol.is_valid()),
                     );
                 }
             }
         }
-        rows.retain(|(symbol, _)| symbol.is_valid());
         if rows
             .iter()
             .any(|(symbol, _)| !program.symbols.symbols().nodes().is_valid(*symbol))
@@ -56,8 +66,15 @@ impl LocalTypes {
             )
             .with_refusal_kind(diagnostics::TypingRefusalKind::LocalTypeBindingInvalid));
         }
-        rows.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-        rows.dedup_by_key(|(symbol, _)| *symbol);
+        if rows.len() > 1
+            && !rows.windows(2).all(|pair| {
+                (pair[0].0.arena_index(), pair[0].0.generation())
+                    < (pair[1].0.arena_index(), pair[1].0.generation())
+            })
+        {
+            rows.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+            rows.dedup_by_key(|(symbol, _)| *symbol);
+        }
         let mut types = Self {
             owner: state.symbol,
             rows,
@@ -103,6 +120,26 @@ impl LocalTypes {
                 continue;
             }
             let key = (local.symbol.arena_index(), local.symbol.generation());
+            if let Some((last, _)) = self.rows.last() {
+                match (last.arena_index(), last.generation()).cmp(&key) {
+                    std::cmp::Ordering::Less => {
+                        self.rows.push((local.symbol, None));
+                        continue;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        return Err(diagnostics::Diagnostic::error(
+                            "local type information repeats a block binder",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::LocalTypeBindingInvalid,
+                        ));
+                    }
+                    std::cmp::Ordering::Greater => {}
+                }
+            } else {
+                self.rows.push((local.symbol, None));
+                continue;
+            }
             match self.rows.binary_search_by_key(&key, |(symbol, _)| {
                 (symbol.arena_index(), symbol.generation())
             }) {

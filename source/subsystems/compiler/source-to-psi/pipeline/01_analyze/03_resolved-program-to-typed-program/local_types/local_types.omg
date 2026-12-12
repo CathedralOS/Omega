@@ -1,0 +1,276 @@
+// 1:1 port of Stage 03 `statements/statement_lowering/statement/statement.rs::LocalTypes`
+// and `expressions/expression_meanings.rs` site ordering:
+// - sorted `(symbol_arena_index, symbol_generation)` binder table with O(1)
+//   ascending tail-append fast path in `declare_block_local`
+// - single-publication `insert` rejecting undeclared or repeated binders
+// - `lookup` returning published `TypeReferenceHandle`
+
+public const LT_OK: u8 = 0u8;
+public const LT_ERR_REPEATED_BINDER: u8 = 1u8;
+public const LT_ERR_UNDECLARED_BINDER: u8 = 2u8;
+public const LT_ERR_CAPACITY: u8 = 3u8;
+
+public data SymbolKey [copy] {
+    valid: bool;
+    arena_index: u32;
+    generation: u32;
+}
+
+public data LocalTypeRow [copy] {
+    symbol: SymbolKey;
+    has_type: bool;
+    type_ref: u32;
+}
+
+public data DeclareResult [copy] {
+    status: u8;
+    next_count: u64;
+}
+
+public data LookupTypeResult [copy] {
+    found: bool;
+    type_ref: u32;
+}
+
+public data MeaningSite [copy] {
+    expr_arena_index: u32;
+    is_local: bool;
+    meaning_kind: u8;
+}
+
+machine sym_lt(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+}
+
+machine sym_eq(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+machine bsearch_binder(
+    rows: @[LocalTypeRow],
+    lo: u64,
+    hi: u64,
+    target: SymbolKey,
+    rem: u64
+) -> u64
+    requires lo <= hi, hi <= rows.length
+    terminates by rem
+{
+    transition rem == 0u64 || lo == hi {
+        true -> lo,
+        _ -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition mid >= lo && mid < hi {
+                true -> {
+                    let cur: SymbolKey = rows[mid].symbol;
+                    transition sym_lt(cur, target) {
+                        true -> bsearch_binder(rows, mid + 1u64, hi, target, rem - 1u64),
+                        _ -> bsearch_binder(rows, lo, mid, target, rem - 1u64)
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+}
+
+machine shift_right_from(
+    rows: @mutable [LocalTypeRow],
+    pos: u64,
+    target_slot: u64
+)
+    requires target_slot <= pos, pos < rows.length
+    terminates by pos - target_slot
+{
+    transition pos > target_slot {
+        true -> {
+            let prev: u64 = pos - 1u64;
+            rows[pos] = rows[prev];
+            shift_right_from(rows, prev, target_slot)
+        },
+        _ -> {
+        }
+    }
+}
+
+// 1:1 port of `LocalTypes::declare_block_locals` for a single binder, with
+// the O(1) strictly-ascending tail-append fast path before binary search.
+public machine declare_block_local(
+    rows: @mutable [LocalTypeRow],
+    count: u64,
+    symbol: SymbolKey
+) -> DeclareResult {
+    transition !symbol.valid {
+        true -> DeclareResult { status: LT_OK, next_count: count },
+        _ -> {
+            transition count <= rows.length {
+                true -> {
+                    transition count == 0u64 {
+                        true -> {
+                            transition count < rows.length {
+                                true -> {
+                                    rows[0u64] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
+                                    DeclareResult { status: LT_OK, next_count: 1u64 }
+                                },
+                                _ -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count }
+                            }
+                        },
+                        _ -> {
+                            let last_idx: u64 = count - 1u64;
+                            let last_sym: SymbolKey = rows[last_idx].symbol;
+                            transition {
+                                sym_lt(last_sym, symbol) -> {
+                                    transition count < rows.length {
+                                        true -> {
+                                            rows[count] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
+                                            DeclareResult { status: LT_OK, next_count: count + 1u64 }
+                                        },
+                                        _ -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count }
+                                    }
+                                },
+                                sym_eq(last_sym, symbol) -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
+                                _ -> {
+                                    let slot: u64 = bsearch_binder(@rows[..], 0u64, count, symbol, 64u64);
+                                    let dup: bool = match slot < count {
+                                        true -> sym_eq(rows[slot].symbol, symbol),
+                                        _ -> false
+                                    };
+                                    transition dup {
+                                        true -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
+                                        _ -> {
+                                            transition count < rows.length && slot <= count {
+                                                true -> {
+                                                    shift_right_from(rows, count, slot);
+                                                    rows[slot] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
+                                                    DeclareResult { status: LT_OK, next_count: count + 1u64 }
+                                                },
+                                                _ -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count }
+            }
+        }
+    }
+}
+
+// 1:1 port of `LocalTypes::insert`: publishes a type handle for a declared binder once.
+public machine publish_local_type(
+    rows: @mutable [LocalTypeRow],
+    count: u64,
+    symbol: SymbolKey,
+    type_ref: u32
+) -> u8 {
+    transition !symbol.valid {
+        true -> LT_OK,
+        _ -> {
+            transition count <= rows.length {
+                true -> {
+                    let slot: u64 = bsearch_binder(@rows[..], 0u64, count, symbol, 64u64);
+                    transition slot < count {
+                        true -> {
+                            let row: LocalTypeRow = rows[slot];
+                            transition sym_eq(row.symbol, symbol) {
+                                true -> {
+                                    transition row.has_type {
+                                        true -> LT_ERR_REPEATED_BINDER,
+                                        _ -> {
+                                            rows[slot] = LocalTypeRow { symbol: symbol, has_type: true, type_ref: type_ref };
+                                            LT_OK
+                                        }
+                                    }
+                                },
+                                _ -> LT_ERR_UNDECLARED_BINDER
+                            }
+                        },
+                        _ -> LT_ERR_UNDECLARED_BINDER
+                    }
+                },
+                _ -> LT_ERR_UNDECLARED_BINDER
+            }
+        }
+    }
+}
+
+// 1:1 port of `LocalTypes::get`.
+public machine lookup_local_type(
+    rows: @[LocalTypeRow],
+    count: u64,
+    symbol: SymbolKey
+) -> LookupTypeResult {
+    transition symbol.valid && count <= rows.length {
+        true -> {
+            let slot: u64 = bsearch_binder(rows, 0u64, count, symbol, 64u64);
+            transition slot < count {
+                true -> {
+                    let row: LocalTypeRow = rows[slot];
+                    transition sym_eq(row.symbol, symbol) && row.has_type {
+                        true -> LookupTypeResult { found: true, type_ref: row.type_ref },
+                        _ -> LookupTypeResult { found: false, type_ref: 0u32 }
+                    }
+                },
+                _ -> LookupTypeResult { found: false, type_ref: 0u32 }
+            }
+        },
+        _ -> LookupTypeResult { found: false, type_ref: 0u32 }
+    }
+}
+
+// 1:1 port of `expression_meanings.rs` site ordering key:
+// `(handle.arena_index(), matches!(meaning, Meaning::Local(..)))`.
+machine meaning_site_le(
+    a: MeaningSite,
+    b: MeaningSite
+) -> bool {
+    a.expr_arena_index < b.expr_arena_index || (a.expr_arena_index == b.expr_arena_index && (!a.is_local || b.is_local))
+}
+
+machine check_sites_sorted_loop(
+    sites: @[MeaningSite],
+    count: u64,
+    i: u64
+) -> bool
+    requires i <= count, count <= sites.length
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            let next: u64 = i + 1u64;
+            transition next < count {
+                true -> {
+                    transition meaning_site_le(sites[i], sites[next]) {
+                        true -> check_sites_sorted_loop(sites, count, next),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine sites_already_sorted(
+    sites: @[MeaningSite],
+    count: u64
+) -> bool {
+    let lim: u64 = match count <= sites.length {
+        true -> count,
+        _ -> sites.length
+    };
+    transition lim <= 1u64 {
+        true -> true,
+        _ -> check_sites_sorted_loop(sites, lim, 0u64)
+    }
+}

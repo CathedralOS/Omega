@@ -29,10 +29,20 @@ pub(crate) fn normalize_trait_progress_premises(
         })
         .collect::<Result<Vec<_>, Diagnostic>>()?;
 
+    if signature_updates.is_empty() {
+        return Ok(());
+    }
     // Several retained rosters may name the same symbol. Keep the first
     // authored update, as before, and copy only signatures that change.
-    signature_updates.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-    signature_updates.dedup_by_key(|(symbol, _)| *symbol);
+    if signature_updates.len() > 1
+        && !signature_updates.windows(2).all(|pair| {
+            (pair[0].0.arena_index(), pair[0].0.generation())
+                < (pair[1].0.arena_index(), pair[1].0.generation())
+        })
+    {
+        signature_updates.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        signature_updates.dedup_by_key(|(symbol, _)| *symbol);
+    }
     let changes = program
         .tables
         .trait_machine_signatures
@@ -104,8 +114,15 @@ pub(crate) fn normalize_machine_progress_premises(
         .collect::<Result<Vec<_>, Diagnostic>>()?;
 
     if !authored_updates.is_empty() {
-        authored_updates.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-        authored_updates.dedup_by_key(|(symbol, _)| *symbol);
+        if authored_updates.len() > 1
+            && !authored_updates.windows(2).all(|pair| {
+                (pair[0].0.arena_index(), pair[0].0.generation())
+                    < (pair[1].0.arena_index(), pair[1].0.generation())
+            })
+        {
+            authored_updates.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+            authored_updates.dedup_by_key(|(symbol, _)| *symbol);
+        }
         for position in machine_frontier..program.machines().len() {
             let machine = program.machines().at(position);
             if let Ok(index) = authored_updates.binary_search_by_key(
@@ -135,8 +152,16 @@ pub(crate) fn normalize_machine_progress_premises(
         }
     }
     if !inherited_updates.is_empty() {
-        inherited_updates.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-        inherited_updates.dedup_by_key(|(symbol, _)| *symbol);
+        if inherited_updates.len() > 1
+            && !inherited_updates.windows(2).all(|pair| {
+                (pair[0].0.arena_index(), pair[0].0.generation())
+                    < (pair[1].0.arena_index(), pair[1].0.generation())
+            })
+        {
+            inherited_updates
+                .sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+            inherited_updates.dedup_by_key(|(symbol, _)| *symbol);
+        }
         for position in machine_frontier..program.machines().len() {
             let machine = program.machines().at(position);
             if let Ok(index) = inherited_updates.binary_search_by_key(
