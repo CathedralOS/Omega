@@ -357,8 +357,12 @@ pub fn verify_module_mathematical_actuals(
                 .is_some_and(|last| actual.key > last.key)
         {
             return Err(Error::SourceCarrierMismatch);
+        } else if expected_slots[0].key == actual.key {
+            0
+        } else if expected_slots.len() == 2 {
+            1
         } else {
-            expected_slots.partition_point(|slot| slot.key < actual.key)
+            1 + expected_slots[1..].partition_point(|slot| slot.key < actual.key)
         };
         let Some(trusted) = expected_slots
             .get(ordinal)

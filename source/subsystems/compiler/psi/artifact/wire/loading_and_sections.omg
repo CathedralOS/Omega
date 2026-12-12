@@ -840,17 +840,21 @@ public machine debug_find_file_binary(
                                 _ ->
                                     match target_id == last_id {
                                         true -> DebugFileLookupResult { found: true, index: last_idx },
-                                        _ -> {
-                                            let probe: u64 = (target_id - 1u32) as u64;
-                                            transition probe < files.length {
-                                                true ->
-                                                    match files[probe].id == target_id {
-                                                        true -> DebugFileLookupResult { found: true, index: probe },
-                                                        _ -> bsearch(files, target_id, 0u64, files.length)
-                                                    },
-                                                _ -> bsearch(files, target_id, 0u64, files.length)
+                                        _ ->
+                                            match last_idx <= 1u64 {
+                                                true -> DebugFileLookupResult { found: false, index: 0u64 },
+                                                _ -> {
+                                                    let probe: u64 = (target_id - 1u32) as u64;
+                                                    transition probe < files.length {
+                                                        true ->
+                                                            match files[probe].id == target_id {
+                                                                true -> DebugFileLookupResult { found: true, index: probe },
+                                                                _ -> bsearch(files, target_id, 1u64, last_idx - 1u64)
+                                                            },
+                                                        _ -> bsearch(files, target_id, 1u64, last_idx - 1u64)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }

@@ -1721,7 +1721,15 @@ public machine mp_verify_indexed_theorems(
                             false ->
                                 match mp_theorem_key_cmp(row, expected[0u64]) < 0i8 || mp_theorem_key_cmp(row, expected[len - 1u64]) > 0i8 {
                                     true -> len,
-                                    false -> mp_theorem_lower_bound(expected, 0u64, len, row)
+                                    false ->
+                                        match mp_theorem_key_cmp(row, expected[0u64]) == 0i8 {
+                                            true -> 0u64,
+                                            false ->
+                                                match len <= 2u64 {
+                                                    true -> 1u64,
+                                                    false -> mp_theorem_lower_bound(expected, 1u64, len - 1u64, row)
+                                                }
+                                        }
                                 }
                         };
                         match start < len {
