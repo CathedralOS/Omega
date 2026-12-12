@@ -29,7 +29,6 @@ wired with `cli.omg`, `omega_interpreter` (`psi_wire.omg`, `psi_memory.omg`,
 */
 
 use {omega_source}/lexer.omg as lex;
-use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
@@ -197,9 +196,7 @@ public data BatchTsvOut {
 
 public machine argv_reset(
     av: @mutable CliArgv
-)
-    terminates?
-{
+) {
     av.buf_len = 0;
     av.argc = 0;
 }
@@ -207,9 +204,7 @@ public machine argv_reset(
 public machine argv_push(
     av: @mutable CliArgv,
     arg: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let idx: u64 = av.argc;
     let p: u64 = av.buf_len;
     transition idx < 32 && p <= 2048 && arg.length <= 2048 && arg.length <= 2048 - p {
@@ -223,7 +218,6 @@ public machine argv_push(
         arg: @[u8]
     ) -> bool
         requires idx < 32, p <= 2048, arg.length <= 2048, arg.length <= 2048 - p
-        terminates?
     {
         copy(av, p, arg, 0);
         av.arg_start[idx] = p as u16;
@@ -238,27 +232,18 @@ public machine argv_push(
         s: @[u8],
         i: u64
     )
-        requires base <= 2048, s.length <= 2048 - base
-        terminates?
+        requires base <= 2048, s.length <= 2048 - base, i <= s.length
+        terminates by s.length - i
     {
         transition i < s.length {
-            true -> step(av, base, s, i),
+            true -> {
+                av.buf[base + i] = s[i];
+                transition {
+                    _ -> copy(av, base, s, i + 1)
+                }
+            },
             _ -> {
             }
-        }
-    }
-    machine step(
-        av: @mutable CliArgv,
-        base: u64,
-        s: @[u8],
-        i: u64
-    )
-        requires base <= 2048, s.length <= 2048 - base, i < s.length
-        terminates?
-    {
-        av.buf[base + i] = s[i];
-        transition {
-            _ -> copy(av, base, s, i + 1)
         }
     }
 }
@@ -267,9 +252,7 @@ machine arg_eq(
     av: @CliArgv,
     idx: u64,
     lit: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition idx < av.argc && idx < 32 {
         true -> cmp(av, av.arg_start[idx] as u64, av.arg_len[idx] as u64, lit),
         _ -> false
@@ -279,9 +262,7 @@ machine arg_eq(
         s: u64,
         l: u64,
         lit: @[u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition l == lit.length && s <= 2048 && l <= 2048 - s {
             true -> walk(av, s, l, lit, 0),
             _ -> false
@@ -294,27 +275,17 @@ machine arg_eq(
         lit: @[u8],
         i: u64
     ) -> bool
-        requires s <= 2048, l <= 2048 - s, l == lit.length
-        terminates?
+        requires s <= 2048, l <= 2048 - s, l == lit.length, i <= l
+        terminates by l - i
     {
         transition i < l {
-            true -> step(av, s, l, lit, i),
+            true -> {
+                transition av.buf[s + i] == lit[i] {
+                    true -> walk(av, s, l, lit, i + 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(
-        av: @CliArgv,
-        s: u64,
-        l: u64,
-        lit: @[u8],
-        i: u64
-    ) -> bool
-        requires s <= 2048, l <= 2048 - s, l == lit.length, i < l
-        terminates?
-    {
-        transition av.buf[s + i] == lit[i] {
-            true -> walk(av, s, l, lit, i + 1),
-            _ -> false
         }
     }
 }
@@ -322,9 +293,7 @@ machine arg_eq(
 machine arg_starts_with_dash(
     av: @CliArgv,
     idx: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition idx < av.argc && idx < 32 {
         true -> chk(av, av.arg_start[idx] as u64, av.arg_len[idx] as u64),
         _ -> false
@@ -333,9 +302,7 @@ machine arg_starts_with_dash(
         av: @CliArgv,
         s: u64,
         l: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition l > 0 && s < 2048 {
             true -> (av.buf[s] == 45),
             _ -> false
@@ -348,9 +315,7 @@ machine parse_u64_span(
     s: u64,
     l: u64,
     out_val: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     $out_val = 0;
     transition l > 0 && l <= 20 && buf.length <= 4096 && s <= buf.length && l <= buf.length - s {
         true -> walk(buf, s, l, 0, 0, out_val),
@@ -364,41 +329,28 @@ machine parse_u64_span(
         acc: u64,
         out_val: @mutable u64
     ) -> bool
-        requires buf.length <= 4096, s <= buf.length, l <= buf.length - s
-        terminates?
+        requires buf.length <= 4096, s <= buf.length, l <= buf.length - s, i <= l
+        terminates by l - i
     {
         transition i < l {
-            true -> step(buf, s, l, i, acc, out_val),
+            true -> {
+                let c: u8 = buf[s + i];
+                transition c >= 48 && c <= 57 && acc <= 1000000000000000000u64 {
+                    true -> walk(buf, s, l, i + 1, acc * 10 + ((c - 48) as u64), out_val),
+                    _ -> false
+                }
+            },
             _ -> {
                 $out_val = acc;
                 true
             }
         }
     }
-    machine step(
-        buf: @[u8],
-        s: u64,
-        l: u64,
-        i: u64,
-        acc: u64,
-        out_val: @mutable u64
-    ) -> bool
-        requires buf.length <= 4096, s <= buf.length, l <= buf.length - s, i < l
-        terminates?
-    {
-        let c: u8 = buf[s + i];
-        transition c >= 48 && c <= 57 && acc <= 1000000000000000000u64 {
-            true -> walk(buf, s, l, i + 1, acc * 10 + ((c - 48) as u64), out_val),
-            _ -> false
-        }
-    }
 }
 
 machine hex_nibble(
     c: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition {
         c >= 48 && c <= 57 -> (c - 48),
         c >= 97 && c <= 102 -> (c - 87),
@@ -411,9 +363,7 @@ machine is_hex64_span(
     buf: @[u8],
     s: u64,
     l: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition l == 64 && buf.length <= 4096 && s <= buf.length && 64 <= buf.length - s {
         true -> walk(buf, s, 0),
         _ -> false
@@ -423,8 +373,8 @@ machine is_hex64_span(
         s: u64,
         i: u64
     ) -> bool
-        requires buf.length <= 4096, s <= buf.length, 64 <= buf.length - s
-        terminates?
+        requires buf.length <= 4096, s <= buf.length, 64 <= buf.length - s, i <= 64
+        terminates by ((64u64 - i) * 2u64 + 1u64)
     {
         transition i < 64 {
             true -> step(buf, s, i),
@@ -437,7 +387,7 @@ machine is_hex64_span(
         i: u64
     ) -> bool
         requires buf.length <= 4096, s <= buf.length, 64 <= buf.length - s, i < 64
-        terminates?
+        terminates by ((64u64 - i) * 2u64)
     {
         transition hex_nibble(buf[s + i]) < 16 {
             true -> walk(buf, s, i + 1),
@@ -448,9 +398,7 @@ machine is_hex64_span(
 
 public machine count_target_mask(
     mask: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let b1: u64 = match (mask & 2) != 0 {
         true -> 1,
         _ -> 0
@@ -483,7 +431,6 @@ machine arg_looks_like_source_or_psi(
     idx: u64
 ) -> bool
     requires idx < 32
-    terminates?
 {
     let s: u64 = av.arg_start[idx] as u64;
     let l: u64 = av.arg_len[idx] as u64;
@@ -497,7 +444,6 @@ machine arg_looks_like_source_or_psi(
         l: u64
     ) -> bool
         requires l >= 4, s <= 2048, l <= 2048 - s
-        terminates?
     {
         let e: u64 = s + (l - 4);
         transition e <= 2044 {
@@ -510,7 +456,6 @@ machine arg_looks_like_source_or_psi(
         e: u64
     ) -> bool
         requires e <= 2044
-        terminates?
     {
         let is_dot: bool = av.buf[e] == 46;
         let is_omg: bool = is_dot && av.buf[e + 1] == 111 && av.buf[e + 2] == 109 && av.buf[e + 3] == 103;
@@ -523,9 +468,7 @@ machine arg_span_is_psi(
     av: @CliArgv,
     s: u64,
     l: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition l >= 4 && s <= 2048 && l <= 2048 - s {
         true -> calc_psi(av, s, l),
         _ -> false
@@ -536,7 +479,6 @@ machine arg_span_is_psi(
         l: u64
     ) -> bool
         requires l >= 4, s <= 2048, l <= 2048 - s
-        terminates?
     {
         let e: u64 = s + (l - 4);
         chk_psi(av, e)
@@ -546,7 +488,6 @@ machine arg_span_is_psi(
         e: u64
     ) -> bool
         requires e <= 2044
-        terminates?
     {
         let b0: u8 = av.buf[e];
         let b1: u8 = av.buf[e + 1] | 32;
@@ -558,9 +499,7 @@ machine arg_span_is_psi(
 
 public machine reset_spec_cli_plan(
     p: @mutable SpecCliPlan
-)
-    terminates?
-{
+) {
     p.exit_code = EXIT_COMPLETE;
     p.cmd = SCMD_NONE;
     p.target = |tgt|::TGT_NONE;
@@ -767,9 +706,7 @@ machine try_compile_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> do_val(av, ni, p),
             _ -> 255
@@ -781,7 +718,6 @@ machine try_compile_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         let bit: u64 = |ov|::parse_validator_name_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
         transition bit != 0 {
@@ -796,9 +732,7 @@ machine try_compile_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> do_tgt(av, ni, p),
             _ -> 255
@@ -810,7 +744,6 @@ machine try_compile_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         let t: u8 = |tgt|::parse_target_name(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
         transition t != |tgt|::TGT_NONE {
@@ -826,9 +759,7 @@ machine try_compile_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> do_bud(av, ni, p),
             _ -> 255
@@ -840,7 +771,6 @@ machine try_compile_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
@@ -857,9 +787,7 @@ machine try_compile_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_rep(av, ni, p),
             _ -> 255
@@ -871,7 +799,6 @@ machine try_compile_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.report_start = av.arg_start[ni];
         p.report_len = av.arg_len[ni];
@@ -881,9 +808,7 @@ machine try_compile_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_out(av, ni, p),
             _ -> 255
@@ -895,7 +820,6 @@ machine try_compile_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.output_start = av.arg_start[ni];
         p.output_len = av.arg_len[ni];
@@ -905,9 +829,7 @@ machine try_compile_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_bdir(av, ni, p),
             _ -> 255
@@ -919,7 +841,6 @@ machine try_compile_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.build_dir_start = av.arg_start[ni];
         p.build_dir_len = av.arg_len[ni];
@@ -931,9 +852,7 @@ machine parse_test_selector(
     arguments: @CliArgv,
     value_index: u64,
     mask: @mutable u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition value_index < arguments.argc && value_index < 32u64 {
         true -> keep_selector(arguments, value_index, mask),
         _ -> 255u8
@@ -945,7 +864,6 @@ machine parse_test_selector(
         mask: @mutable u32
     ) -> u8
         requires value_index < 32u64
-        terminates?
     {
         transition arguments.arg_len[value_index] == 0 || arg_starts_with_dash(arguments, value_index) {
             true -> 255u8,
@@ -963,7 +881,6 @@ machine try_psi_trust_flag(
     p: @mutable SpecCliPlan
 ) -> u8
     requires i < 32
-    terminates?
 {
     let f_ep: [u8; 10] = "--emit-psi";
     let f_tr: [u8; 18] = "--trusted-artifact";
@@ -994,9 +911,7 @@ machine try_psi_trust_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_ep(av, ni, p),
             _ -> 255
@@ -1008,7 +923,6 @@ machine try_psi_trust_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.emit_psi = true;
         p.output_start = av.arg_start[ni];
@@ -1019,9 +933,7 @@ machine try_psi_trust_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> do_tr(av, ni, p),
             _ -> 255
@@ -1033,7 +945,6 @@ machine try_psi_trust_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         let s: u64 = av.arg_start[ni] as u64;
         let l: u64 = av.arg_len[ni] as u64;
@@ -1051,9 +962,7 @@ machine try_psi_trust_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> do_mi(av, ni, p),
             _ -> 255
@@ -1065,7 +974,6 @@ machine try_psi_trust_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
@@ -1082,9 +990,7 @@ machine try_psi_trust_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> do_mo(av, ni, p),
             _ -> 255
@@ -1096,7 +1002,6 @@ machine try_psi_trust_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
@@ -1113,9 +1018,7 @@ machine try_psi_trust_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_mch(av, ni, p),
             _ -> 255
@@ -1127,7 +1030,6 @@ machine try_psi_trust_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.inspect_machine_start = av.arg_start[ni];
         p.inspect_machine_len = av.arg_len[ni];
@@ -1137,9 +1039,7 @@ machine try_psi_trust_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_art(av, ni, p),
             _ -> 255
@@ -1151,7 +1051,6 @@ machine try_psi_trust_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.inspect_artifact_start = av.arg_start[ni];
         p.inspect_artifact_len = av.arg_len[ni];
@@ -1165,7 +1064,6 @@ machine try_pkg_flag(
     p: @mutable SpecCliPlan
 ) -> u8
     requires i < 32
-    terminates?
 {
     let f_proj: [u8; 9] = "--project";
     let f_kind: [u8; 6] = "--kind";
@@ -1205,9 +1103,7 @@ machine try_pkg_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_proj(av, ni, p),
             _ -> 255
@@ -1219,7 +1115,6 @@ machine try_pkg_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.pkg_project_start = av.arg_start[ni];
         p.pkg_project_len = av.arg_len[ni];
@@ -1229,9 +1124,7 @@ machine try_pkg_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let kl: [u8; 5] = "local";
         let kg: [u8; 3] = "git";
         transition {
@@ -1251,9 +1144,7 @@ machine try_pkg_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_rev(av, ni, p),
             _ -> 255
@@ -1265,7 +1156,6 @@ machine try_pkg_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.pkg_rev_start = av.arg_start[ni];
         p.pkg_rev_len = av.arg_len[ni];
@@ -1279,7 +1169,6 @@ machine try_batch_and_grant_flag(
     p: @mutable SpecCliPlan
 ) -> u8
     requires i < 32
-    terminates?
 {
     let f_inps: [u8; 8] = "--inputs";
     let f_inp: [u8; 7] = "--input";
@@ -1307,9 +1196,7 @@ machine try_batch_and_grant_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_bi(av, ni, p),
             _ -> 255
@@ -1321,7 +1208,6 @@ machine try_batch_and_grant_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.batch_inputs_start = av.arg_start[ni];
         p.batch_inputs_len = av.arg_len[ni];
@@ -1331,9 +1217,7 @@ machine try_batch_and_grant_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> wr_bo(av, ni, p),
             _ -> 255
@@ -1345,7 +1229,6 @@ machine try_batch_and_grant_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         p.batch_outputs_start = av.arg_start[ni];
         p.batch_outputs_len = av.arg_len[ni];
@@ -1355,9 +1238,7 @@ machine try_batch_and_grant_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let s_net: [u8; 7] = "Network";
         let s_pl: [u8; 13] = "ProgramLaunch";
         transition {
@@ -1377,9 +1258,7 @@ machine try_batch_and_grant_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> {
                 p.has_network_peer = true;
@@ -1392,9 +1271,7 @@ machine try_batch_and_grant_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> do_dgm(av, ni, p),
             _ -> 255
@@ -1406,7 +1283,6 @@ machine try_batch_and_grant_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
@@ -1422,9 +1298,7 @@ machine try_batch_and_grant_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < 31 && ni + 1 < av.argc {
             true -> {
                 p.has_program_binding = true;
@@ -1437,9 +1311,7 @@ machine try_batch_and_grant_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> {
                 p.program_read_count = match p.program_read_count < 32 {
@@ -1455,9 +1327,7 @@ machine try_batch_and_grant_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> {
                 p.program_write_count = match p.program_write_count < 32 {
@@ -1473,9 +1343,7 @@ machine try_batch_and_grant_flag(
         av: @CliArgv,
         ni: u64,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition ni < av.argc && ni < 32 {
             true -> do_pt(av, ni, p),
             _ -> 255
@@ -1487,7 +1355,6 @@ machine try_batch_and_grant_flag(
         p: @mutable SpecCliPlan
     ) -> u8
         requires ni < 32
-        terminates?
     {
         mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
@@ -1507,7 +1374,6 @@ machine try_pipeline_debug_flag(
     p: @mutable SpecCliPlan
 ) -> u8
     requires i < 32
-    terminates?
 {
     let f_sts: [u8; 7] = "--stats";
     let f_nopt: [u8; 8] = "--no-opt";
@@ -1534,9 +1400,7 @@ machine try_pipeline_debug_flag(
     }
     machine set_stats(
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition p.stats {
             true -> 255,
             _ -> {
@@ -1547,9 +1411,7 @@ machine try_pipeline_debug_flag(
     }
     machine set_no_opt(
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition p.no_opt {
             true -> 255,
             _ -> {
@@ -1563,9 +1425,7 @@ machine try_pipeline_debug_flag(
     machine set_dump_bit(
         p: @mutable SpecCliPlan,
         bit: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition (p.dump_mask & bit) != 0 {
             true -> 255,
             _ -> {
@@ -1580,9 +1440,7 @@ machine try_pipeline_debug_flag(
 
 machine is_retired_flat_command(
     av: @CliArgv
-) -> bool
-    terminates?
-{
+) -> bool {
     let r1: [u8; 7] = "install";
     let r2: [u8; 6] = "update";
     let r3: [u8; 5] = "audit";
@@ -1593,9 +1451,7 @@ machine is_retired_flat_command(
 machine route_command(
     av: @CliArgv,
     p: @mutable SpecCliPlan
-) -> u64
-    terminates?
-{
+) -> u64 {
     let s_chk: [u8; 7] = "--check";
     let s_chk2: [u8; 5] = "check";
     let s_bld: [u8; 5] = "build";
@@ -1673,9 +1529,7 @@ machine route_command(
     machine route_psi(
         av: @CliArgv,
         p: @mutable SpecCliPlan
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let s_ins: [u8; 7] = "inspect";
         transition av.argc >= 2 && arg_eq(av, 1, @s_ins[..]) {
             true -> {
@@ -1691,9 +1545,7 @@ machine route_command(
     machine route_source(
         av: @CliArgv,
         p: @mutable SpecCliPlan
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let s_p: [u8; 5] = "parse";
         let s_f: [u8; 6] = "format";
         let s_r: [u8; 7] = "rewrite";
@@ -1720,9 +1572,7 @@ machine route_command(
     machine route_pkg(
         av: @CliArgv,
         p: @mutable SpecCliPlan
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let s_i: [u8; 7] = "install";
         let s_u: [u8; 6] = "update";
         let s_a: [u8; 5] = "audit";
@@ -1756,9 +1606,7 @@ machine route_command(
 
 machine saved_psi_has_disallowed_flag(
     p: @SpecCliPlan
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         p.stats -> true,
         p.no_opt -> true,
@@ -1779,9 +1627,7 @@ machine saved_psi_has_disallowed_flag(
 machine validate_plan_constraints(
     av: @CliArgv,
     p: @mutable SpecCliPlan
-)
-    terminates?
-{
+) {
     let bad_net: bool = (p.has_network_peer || p.network_max_datagram > 0) && ((p.grants & GRANT_NETWORK) == 0);
     let bad_prog: bool = (p.has_program_binding || p.program_read_count > 0 || p.program_write_count > 0 || p.program_timeout_ms > 0) && ((p.grants & GRANT_PROGRAM_LAUNCH) == 0);
     let bad_audit: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_kind != PKG_KIND_NONE && p.pkg_project_len > 0;
@@ -1838,7 +1684,8 @@ public machine parse_spec_cli(
     let start_i: u64 = route_command(av, p);
     transition {
         p.exit_code != EXIT_COMPLETE -> p.exit_code,
-        p.cmd == SCMD_SOURCE_FORMAT -> parse_source_format(av, start_i, false, p),
+        p.cmd == SCMD_SOURCE_FORMAT && start_i <= 32 -> parse_source_format(av, start_i, false, p),
+        p.cmd == SCMD_SOURCE_FORMAT -> sf_done(p),
         _ -> walk(av, start_i, false, p)
     }
     machine parse_source_format(
@@ -1847,7 +1694,8 @@ public machine parse_spec_cli(
         after_dd: bool,
         p: @mutable SpecCliPlan
     ) -> u8
-        terminates?
+        requires i <= 32
+        terminates by ((32u64 - i) * 3u64 + 2u64)
     {
         transition i < av.argc && i < 32 {
             true -> sf_step(av, i, after_dd, p),
@@ -1861,7 +1709,7 @@ public machine parse_spec_cli(
         p: @mutable SpecCliPlan
     ) -> u8
         requires i < 32
-        terminates?
+        terminates by ((32u64 - i) * 3u64 + 1u64)
     {
         let dd: [u8; 2] = "--";
         let f_chk: [u8; 7] = "--check";
@@ -1884,7 +1732,6 @@ public machine parse_spec_cli(
         p: @mutable SpecCliPlan
     ) -> u8
         requires i < 32
-        terminates?
     {
         let only_arg: bool = !p.source_format_check && p.source_format_paths_mask == 0 && i + 1 == av.argc;
         transition only_arg {
@@ -1904,7 +1751,7 @@ public machine parse_spec_cli(
         p: @mutable SpecCliPlan
     ) -> u8
         requires i < 32
-        terminates?
+        terminates by ((32u64 - i) * 3u64)
     {
         transition p.source_format_check {
             true -> {
@@ -1924,7 +1771,7 @@ public machine parse_spec_cli(
         p: @mutable SpecCliPlan
     ) -> u8
         requires i < 32
-        terminates?
+        terminates by ((32u64 - i) * 3u64)
     {
         let bit: u32 = 1u32 << (i as u32);
         match p.source_format_paths_mask == 0 {
@@ -1942,9 +1789,7 @@ public machine parse_spec_cli(
     }
     machine sf_done(
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition p.source_format_help || p.source_format_paths_mask != 0 {
             true -> EXIT_COMPLETE,
             _ -> {
@@ -2079,9 +1924,7 @@ public machine parse_spec_cli(
     machine finish(
         av: @CliArgv,
         p: @mutable SpecCliPlan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         validate_plan_constraints(av, p);
         p.exit_code
     }
@@ -2092,9 +1935,7 @@ public machine parse_spec_cli(
 public machine psi_inspect_emit_profile(
     m: @|pw_cod|::PsiModule,
     out_prof: @mutable TerminalTraceProfile
-) -> u8
-    terminates?
-{
+) -> u8 {
     mutable ctx: |pkey|::Blake3Ctx;
     |pkey|::blake3_init(@mutable ctx);
     let magic: [u8; 15] = "TerminalTraceV1";
@@ -2120,7 +1961,8 @@ public machine psi_inspect_emit_profile(
         ctx: @mutable |pkey|::Blake3Ctx,
         oi: u64
     )
-        terminates?
+        requires oi <= 2048
+        terminates by ((2048u64 - oi) * 2u64 + 1u64)
     {
         transition oi <= m.op_count && oi < 2048 {
             true -> step_op(m, ctx, oi),
@@ -2134,7 +1976,7 @@ public machine psi_inspect_emit_profile(
         oi: u64
     )
         requires oi < 2048
-        terminates?
+        terminates by ((2048u64 - oi) * 2u64)
     {
         |pkey|::blake3_update_byte(ctx, m.op_tag[oi]);
         |pkey|::blake3_update_u64_be(ctx, m.op_arg0[oi]);
@@ -2149,9 +1991,7 @@ public machine psi_inspect_emit_profile(
 public machine psi_inspect_verify_profile(
     m: @|pw_cod|::PsiModule,
     expected: @TerminalTraceProfile
-) -> u8
-    terminates?
-{
+) -> u8 {
     mutable actual: TerminalTraceProfile;
     let rc: u8 = psi_inspect_emit_profile(m, @mutable actual);
     let same: bool = rc == EXIT_COMPLETE && actual.machine_rows == expected.machine_rows && actual.block_rows == expected.block_rows && actual.op_rows == expected.op_rows
@@ -2184,9 +2024,7 @@ public machine cli_source_parse(
 }
 
 public machine cli_source_rewrite(
-) -> u8
-    terminates?
-{
+) -> u8 {
     EXIT_USAGE_ERROR
 }
 
@@ -2197,9 +2035,7 @@ public machine cli_packages_dispatch(
     txn: @mutable |rev|::ReviewTxn,
     locator: @[u8],
     action_mask: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition {
         p.exit_code != EXIT_COMPLETE -> p.exit_code,
         p.cmd == SCMD_PKG_AUDIT -> run_audit(p, locator),
@@ -2209,9 +2045,7 @@ public machine cli_packages_dispatch(
     machine run_audit(
         p: @SpecCliPlan,
         locator: @[u8]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition p.pkg_kind == PKG_KIND_GIT {
             true ->
                 match |psec|::check_transport_locator(locator) == 0 {
@@ -2226,9 +2060,7 @@ public machine cli_packages_dispatch(
         txn: @mutable |rev|::ReviewTxn,
         locator: @[u8],
         action_mask: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let loc_ok: bool = locator.length == 0 || |psec|::check_transport_locator(locator) == 0;
         transition {
             !loc_ok -> EXIT_REJECT,
@@ -2244,18 +2076,14 @@ public machine cli_packages_dispatch(
     machine accept_and_gate(
         txn: @mutable |rev|::ReviewTxn,
         action_mask: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let _r: u8 = |rev|::review_accept(txn);
         gate_only(txn, action_mask)
     }
     machine gate_only(
         txn: @|rev|::ReviewTxn,
         action_mask: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition |rev|::can_execute_build_action(txn, action_mask) == 0 {
             true -> EXIT_COMPLETE,
             _ -> EXIT_REJECT
@@ -2270,9 +2098,7 @@ public machine cli_verify_saved_psi(
     av: @CliArgv,
     p: @SpecCliPlan,
     out_digest: @mutable |pkey|::Digest32
-) -> u8
-    terminates?
-{
+) -> u8 {
     mutable ctx: |pkey|::Blake3Ctx;
     |pkey|::blake3_init(@mutable ctx);
     |pkey|::blake3_update_bytes(@mutable ctx, psi_bytes);
@@ -2288,9 +2114,7 @@ public machine cli_verify_saved_psi(
         av: @CliArgv,
         s: u64,
         l: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition l == 64 && s <= 1984 {
             true -> cmp_hex(dig, av, s),
             _ -> EXIT_USAGE_ERROR
@@ -2302,7 +2126,6 @@ public machine cli_verify_saved_psi(
         s: u64
     ) -> u8
         requires s <= 1984
-        terminates?
     {
         let mut_hex: [u8; 64] = copy_hex64(av, s);
         transition |pkey|::digest_matches_hex(dig, @mut_hex[..]) {
@@ -2315,7 +2138,6 @@ public machine cli_verify_saved_psi(
         s: u64
     ) -> [u8; 64]
         requires s <= 1984
-        terminates?
     {
         mutable out: [u8; 64];
         walk(av, s, @mutable out, 0);
@@ -2326,8 +2148,8 @@ public machine cli_verify_saved_psi(
             out: @mutable [u8; 64],
             i: u64
         )
-            requires s <= 1984
-            terminates?
+            requires s <= 1984, i <= 64
+            terminates by ((64u64 - i) * 2u64 + 1u64)
         {
             transition i < 64 {
                 true -> step(av, s, out, i),
@@ -2342,7 +2164,7 @@ public machine cli_verify_saved_psi(
             i: u64
         )
             requires s <= 1984, i < 64
-            terminates?
+            terminates by ((64u64 - i) * 2u64)
         {
             out[i] = av.buf[s + i];
             transition {
@@ -2358,9 +2180,7 @@ machine tsv_append(
     dst: @mutable [u8],
     len: @mutable u64,
     s: @[u8]
-)
-    terminates?
-{
+) {
     let base: u64 = $len;
     transition dst.length <= 4096 && base <= dst.length && s.length <= dst.length - base {
         true -> walk(dst, base, s, 0, len),
@@ -2374,29 +2194,19 @@ machine tsv_append(
         i: u64,
         len: @mutable u64
     )
-        requires dst.length <= 4096, base <= dst.length, s.length <= dst.length - base
-        terminates?
+        requires dst.length <= 4096, base <= dst.length, s.length <= dst.length - base, i <= s.length
+        terminates by s.length - i
     {
         transition i < s.length {
-            true -> step(dst, base, s, i, len),
+            true -> {
+                dst[base + i] = s[i];
+                transition {
+                    _ -> walk(dst, base, s, i + 1, len)
+                }
+            },
             _ -> {
                 $len = base + s.length;
             }
-        }
-    }
-    machine step(
-        dst: @mutable [u8],
-        base: u64,
-        s: @[u8],
-        i: u64,
-        len: @mutable u64
-    )
-        requires dst.length <= 4096, base <= dst.length, s.length <= dst.length - base, i < s.length
-        terminates?
-    {
-        dst[base + i] = s[i];
-        transition {
-            _ -> walk(dst, base, s, i + 1, len)
         }
     }
 }
@@ -2405,9 +2215,7 @@ machine tsv_append_digit(
     dst: @mutable [u8],
     len: @mutable u64,
     d: u64
-)
-    terminates?
-{
+) {
     let base: u64 = $len;
     transition dst.length <= 4096 && base < dst.length {
         true -> {
@@ -2426,9 +2234,7 @@ public machine cli_run_psi_batch(
     case_count: u64,
     exec_st: @mutable |pw_cod|::PsiExecState,
     tsv: @mutable BatchTsvOut
-) -> u8
-    terminates?
-{
+) -> u8 {
     tsv.results_len = 0;
     tsv.term_len = 0;
     tsv.cases_run = 0;
@@ -2454,8 +2260,8 @@ public machine cli_run_psi_batch(
         exec_st: @mutable |pw_cod|::PsiExecState,
         tsv: @mutable BatchTsvOut
     ) -> u8
-        requires total <= 8
-        terminates?
+        requires total <= 8, ci <= total
+        terminates by ((total - ci) * 2u64 + 1u64)
     {
         transition ci < total {
             true -> step_case(m, budget, total, ci, exec_st, tsv),
@@ -2475,7 +2281,7 @@ public machine cli_run_psi_batch(
         tsv: @mutable BatchTsvOut
     ) -> u8
         requires total <= 8, ci < total
-        terminates?
+        terminates by ((total - ci) * 2u64)
     {
         let res: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, budget, exec_st);
         let ok: bool = res.outcome == |psi_wire|::PSI_OUTCOME_RETURNED;

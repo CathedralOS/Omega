@@ -20,7 +20,6 @@ are allocated only inside their own leaf group machines so frames never nest sim
 */
 
 use {omega_source}/lexer.omg as lex;
-use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/pipeline_ir.omg as pir;
@@ -38,9 +37,7 @@ use app_test_fixtures.omg as fix;
 machine build_tiny_psi_mod(
     m: @mutable |pw_cod|::PsiModule,
     ret_val: u64
-)
-    terminates?
-{
+) {
     |psi_wire|::reset_psi_module(m);
     m.entry_machine_id = 1;
     m.machine_count = 1;
@@ -75,15 +72,12 @@ machine build_tiny_psi_mod(
 machine digest_to_hex64(
     d: |pkey|::Digest32,
     out: @mutable [u8; 64]
-)
-    terminates?
-{
+) {
     walk(d, out, 0);
     machine hex_ch(
         n: u8
     ) -> u8
         requires n < 16
-        terminates?
     {
         transition n < 10 {
             true -> (48 + n),
@@ -95,7 +89,8 @@ machine digest_to_hex64(
         out: @mutable [u8; 64],
         i: u64
     )
-        terminates?
+        requires i <= 32
+        terminates by ((32u64 - i) * 2u64 + 1u64)
     {
         transition i < 32 {
             true -> step(d, out, i),
@@ -109,7 +104,7 @@ machine digest_to_hex64(
         i: u64
     )
         requires i < 32
-        terminates?
+        terminates by ((32u64 - i) * 2u64)
     {
         let b: u8 = d.bytes[i];
         out[i * 2] = hex_ch((b >> 4) & 15);
@@ -124,9 +119,7 @@ machine digest_to_hex64(
 
 machine test_g1_linear_mem_and_extents(
     mem: @mutable |pmem|::PsiMemArena
-) -> bool
-    terminates?
-{
+) -> bool {
     |pmem|::reset_psi_mem_arena(mem);
     let root: u64 = |pmem|::psi_mem_issue_root(mem, 64, |pmem|::EXT_PERM_RWF);
 
@@ -188,9 +181,7 @@ machine test_g1_linear_mem_and_extents(
 
 machine test_g2_refs_records_slices_cases(
     mem: @mutable |pmem|::PsiMemArena
-) -> bool
-    terminates?
-{
+) -> bool {
     |pmem|::reset_psi_mem_arena(mem);
     let ext: u64 = |pmem|::psi_mem_issue_root(mem, 128, |pmem|::EXT_PERM_RWF);
 
@@ -243,9 +234,7 @@ machine test_g2_refs_records_slices_cases(
 
 machine test_g3_component_loans(
     mem: @mutable |pmem|::PsiMemArena
-) -> bool
-    terminates?
-{
+) -> bool {
     |pmem|::reset_psi_mem_arena(mem);
     let ext: u64 = |pmem|::psi_mem_issue_root(mem, 64, |pmem|::EXT_PERM_RWF);
 
@@ -283,9 +272,7 @@ machine test_g3_component_loans(
 
 machine test_g4_storage_access_auth(
     mem: @mutable |pmem|::PsiMemArena
-) -> bool
-    terminates?
-{
+) -> bool {
     |pmem|::reset_psi_mem_arena(mem);
     let rw_ext: u64 = |pmem|::psi_mem_issue_root(mem, 64, |pmem|::EXT_PERM_RWF);
     let ro_ext: u64 = |pmem|::psi_mem_issue_root(mem, 32, |pmem|::EXT_PERM_READ);
@@ -323,9 +310,7 @@ machine test_g4_storage_access_auth(
 
 machine test_g5_park_and_resume(
     mem: @mutable |pmem|::PsiMemArena
-) -> bool
-    terminates?
-{
+) -> bool {
     |pmem|::reset_psi_mem_arena(mem);
     let occ1: |pmem|::ParkOccurrence = |pmem|::ParkOccurrence { namespace: 77, visit: 3 };
     let occ_bad_ns: |pmem|::ParkOccurrence = |pmem|::ParkOccurrence { namespace: 78, visit: 3 };
@@ -361,9 +346,7 @@ machine test_g5_park_and_resume(
 machine test_g6_host_services(
     mem: @mutable |pmem|::PsiMemArena,
     host: @mutable |phost|::PsiHostEnv
-) -> bool
-    terminates?
-{
+) -> bool {
     |pmem|::reset_psi_mem_arena(mem);
     |phost|::reset_psi_host_env(host, |phost|::HOST_CAP_ALL);
     host.stdout_limit = 8;
@@ -822,9 +805,7 @@ machine test_g10_compile_control_and_grants(
 }
 
 machine test_body_ast_leaf(
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable ast: |pir|::BodyAst;
     |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_of(7), |pir|::file_id_of(2));
     let n0: |pir|::AstExprNode = |pir|::AstExprNode { kind: 1, flags: 0, a: 42, b: 0, extra_start: 0, extra_len: 0 };
@@ -850,9 +831,7 @@ machine test_body_ast_leaf(
 }
 
 machine test_side_tables_leaf(
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable syms: |pir|::BodySymbols;
     mutable tys: |pir|::BodyTypes;
     mutable prep: |pir|::BodyPrepared;
@@ -1044,7 +1023,6 @@ machine m27_g1_linear_mem_and_extents(
 )
     satisfies |fix|::AppPsiMemTests::run
     crashes? Trap
-    terminates?
 {
     |fix|::require_true(test_g1_linear_mem_and_extents(arena));
 }
@@ -1054,7 +1032,6 @@ machine m27_g2_refs_records_slices_cases(
 )
     satisfies |fix|::AppPsiMemTests::run
     crashes? Trap
-    terminates?
 {
     |fix|::require_true(test_g2_refs_records_slices_cases(arena));
 }
@@ -1064,7 +1041,6 @@ machine m27_g3_component_loans(
 )
     satisfies |fix|::AppPsiMemTests::run
     crashes? Trap
-    terminates?
 {
     |fix|::require_true(test_g3_component_loans(arena));
 }
@@ -1074,7 +1050,6 @@ machine m27_g4_storage_access_auth(
 )
     satisfies |fix|::AppPsiMemTests::run
     crashes? Trap
-    terminates?
 {
     |fix|::require_true(test_g4_storage_access_auth(arena));
 }
@@ -1084,7 +1059,6 @@ machine m27_g5_park_and_resume(
 )
     satisfies |fix|::AppPsiMemTests::run
     crashes? Trap
-    terminates?
 {
     |fix|::require_true(test_g5_park_and_resume(arena));
 }
@@ -1095,7 +1069,6 @@ machine m27_g6_host_services(
 )
     satisfies |fix|::AppPsiMemHostTests::run
     crashes? Trap
-    terminates?
 {
     |fix|::require_true(test_g6_host_services(arena, env));
 }
@@ -1143,7 +1116,6 @@ machine m27_g10_compile_control_and_grants(
 machine m27_g10_body_ast()
     satisfies |fix|::AppUnitTests::run
     crashes? Trap
-    terminates?
 {
     |fix|::require_true(test_body_ast_leaf());
 }
@@ -1151,7 +1123,6 @@ machine m27_g10_body_ast()
 machine m27_g10_side_tables()
     satisfies |fix|::AppUnitTests::run
     crashes? Trap
-    terminates?
 {
     |fix|::require_true(test_side_tables_leaf());
 }
