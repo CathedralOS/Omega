@@ -1,4 +1,4 @@
-﻿//! Full `FixedActivation` lowering (`activation.omg`) for Wasm:
+//! Full `FixedActivation` lowering (`activation.omg`) for Wasm:
 //!
 //! - `EstablishActivationClaim` / `ReleaseActivationClaim`
 //!   / `SplitActivationClaim` / `MergeActivationClaim`
@@ -107,11 +107,11 @@ pub fn emit_establish_activation_claim(
         out.push(Instruction::GlobalSet(GLOBAL_HEAP_CURSOR));
         out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
         out.push(Instruction::MemorySize(0));
-        emit_addr_const(65_536, is_memory64, out);
+        emit_addr_const(16, is_memory64, out);
         out.push(if is_memory64 {
-            Instruction::I64Mul
+            Instruction::I64Shl
         } else {
-            Instruction::I32Mul
+            Instruction::I32Shl
         });
         out.push(if is_memory64 {
             Instruction::I64GtU
@@ -122,11 +122,11 @@ pub fn emit_establish_activation_claim(
         {
             out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
             out.push(Instruction::MemorySize(0));
-            emit_addr_const(65_536, is_memory64, out);
+            emit_addr_const(16, is_memory64, out);
             out.push(if is_memory64 {
-                Instruction::I64Mul
+                Instruction::I64Shl
             } else {
-                Instruction::I32Mul
+                Instruction::I32Shl
             });
             out.push(if is_memory64 {
                 Instruction::I64Sub
@@ -135,11 +135,11 @@ pub fn emit_establish_activation_claim(
             });
             emit_addr_const(65_535, is_memory64, out);
             emit_addr_add(is_memory64, out);
-            emit_addr_const(65_536, is_memory64, out);
+            emit_addr_const(16, is_memory64, out);
             out.push(if is_memory64 {
-                Instruction::I64DivU
+                Instruction::I64ShrU
             } else {
-                Instruction::I32DivU
+                Instruction::I32ShrU
             });
             out.push(Instruction::MemoryGrow(0));
             emit_addr_const((-1i64) as u64, is_memory64, out);
@@ -235,7 +235,38 @@ pub fn emit_merge_activation_claim(
     out.push(Instruction::LocalSet(out_len_local));
 }
 
+#[allow(clippy::too_many_arguments)]
+fn emit_with_capacity_check<F: FnOnce(&mut Vec<Instruction>)>(
+    buf_len_local: u32,
+    out_tag_local: u32,
+    out_val_local: u32,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+    body: F,
+) {
+    out.push(Instruction::LocalGet(buf_len_local));
+    emit_addr_const(MINIMUM_STATE_BUFFER_BYTES, is_memory64, out);
+    out.push(if is_memory64 {
+        Instruction::I64LtU
+    } else {
+        Instruction::I32LtU
+    });
+    out.push(Instruction::If(BlockType::Empty));
+    {
+        out.push(Instruction::I32Const(OUTCOME_REJECTED));
+        out.push(Instruction::LocalSet(out_tag_local));
+        out.push(Instruction::I64Const(0));
+        out.push(Instruction::LocalSet(out_val_local));
+    }
+    out.push(Instruction::Else);
+    {
+        body(out);
+    }
+    out.push(Instruction::End);
+}
+
 /// Emits any `FixedActivationAction` call against state buffer `(buf_ptr, buf_len)`.
+#[allow(clippy::too_many_arguments)]
 pub fn emit_fixed_activation_call(
     call: &FixedActivationCall,
     buf_ptr_local: u32,
@@ -247,211 +278,236 @@ pub fn emit_fixed_activation_call(
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
-    let min_bytes = MINIMUM_STATE_BUFFER_BYTES;
-    let check_capacity = |out: &mut Vec<Instruction>,
-                          body: &mut dyn FnMut(&mut Vec<Instruction>)| {
-        out.push(Instruction::LocalGet(buf_len_local));
-        emit_addr_const(min_bytes, is_memory64, out);
-        out.push(if is_memory64 {
-            Instruction::I64LtU
-        } else {
-            Instruction::I32LtU
-        });
-        out.push(Instruction::If(BlockType::Empty));
-        {
-            out.push(Instruction::I32Const(OUTCOME_REJECTED));
-            out.push(Instruction::LocalSet(out_tag_local));
-            out.push(Instruction::I64Const(0));
-            out.push(Instruction::LocalSet(out_val_local));
-        }
-        out.push(Instruction::Else);
-        {
-            body(out);
-        }
-        out.push(Instruction::End);
-    };
-
     match &call.action {
         FixedActivationAction::Prepare { .. } => {
-            check_capacity(out, &mut |out| {
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I32Const(STATE_INITIAL));
-                out.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: STATE_TAG_OFFSET,
-                }));
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                out.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
-                for off in [
-                    ANCHOR_OFFSET,
-                    LEASE_PTR_OFFSET,
-                    LEASE_LEN_OFFSET,
-                    REPLY_SLOT_OFFSET,
-                ] {
+            emit_with_capacity_check(
+                buf_len_local,
+                out_tag_local,
+                out_val_local,
+                is_memory64,
+                out,
+                |out| {
                     out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I64Const(0));
-                    out.push(Instruction::I64Store(MemArg {
+                    out.push(Instruction::I32Const(STATE_INITIAL));
+                    out.push(Instruction::I32Store(MemArg {
                         align: 0,
-                        offset: off,
+                        offset: STATE_TAG_OFFSET,
                     }));
-                }
-                out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                out.push(Instruction::LocalSet(out_tag_local));
-                out.push(Instruction::I64Const(1));
-                out.push(Instruction::LocalSet(out_val_local));
-            });
-        }
-        FixedActivationAction::StepSplit { .. } => {
-            check_capacity(out, &mut |out| {
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I32Load(MemArg {
-                    align: 0,
-                    offset: STATE_TAG_OFFSET,
-                }));
-                out.push(Instruction::I32Const(STATE_DONE));
-                out.push(Instruction::I32Eq);
-                out.push(Instruction::If(BlockType::Empty));
-                {
-                    out.push(Instruction::I32Const(OUTCOME_REJECTED));
-                    out.push(Instruction::LocalSet(out_tag_local));
-                    out.push(Instruction::I64Const(0));
-                    out.push(Instruction::LocalSet(out_val_local));
-                }
-                out.push(Instruction::Else);
-                {
-                    if let Some(worker) = worker_func_idx {
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        for &a in arg_locals {
-                            out.push(Instruction::LocalGet(a));
-                        }
-                        out.push(Instruction::Call(worker));
-                        out.push(Instruction::Drop);
-                    }
                     out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I32Load(MemArg {
+                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
+                    out.push(Instruction::I32Store(MemArg {
                         align: 0,
                         offset: OUTCOME_TAG_OFFSET,
                     }));
+                    for off in [
+                        ANCHOR_OFFSET,
+                        LEASE_PTR_OFFSET,
+                        LEASE_LEN_OFFSET,
+                        REPLY_SLOT_OFFSET,
+                    ] {
+                        out.push(Instruction::LocalGet(buf_ptr_local));
+                        out.push(Instruction::I64Const(0));
+                        out.push(Instruction::I64Store(MemArg {
+                            align: 0,
+                            offset: off,
+                        }));
+                    }
+                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
                     out.push(Instruction::LocalSet(out_tag_local));
+                    out.push(Instruction::I64Const(1));
+                    out.push(Instruction::LocalSet(out_val_local));
+                },
+            );
+        }
+        FixedActivationAction::StepSplit { .. } => {
+            emit_with_capacity_check(
+                buf_len_local,
+                out_tag_local,
+                out_val_local,
+                is_memory64,
+                out,
+                |out| {
+                    out.push(Instruction::LocalGet(buf_ptr_local));
+                    out.push(Instruction::I32Load(MemArg {
+                        align: 0,
+                        offset: STATE_TAG_OFFSET,
+                    }));
+                    out.push(Instruction::I32Const(STATE_DONE));
+                    out.push(Instruction::I32Eq);
+                    out.push(Instruction::If(BlockType::Empty));
+                    {
+                        out.push(Instruction::I32Const(OUTCOME_REJECTED));
+                        out.push(Instruction::LocalSet(out_tag_local));
+                        out.push(Instruction::I64Const(0));
+                        out.push(Instruction::LocalSet(out_val_local));
+                    }
+                    out.push(Instruction::Else);
+                    {
+                        if let Some(worker) = worker_func_idx {
+                            out.push(Instruction::LocalGet(buf_ptr_local));
+                            for &a in arg_locals {
+                                out.push(Instruction::LocalGet(a));
+                            }
+                            out.push(Instruction::Call(worker));
+                            out.push(Instruction::Drop);
+                        }
+                        out.push(Instruction::LocalGet(buf_ptr_local));
+                        out.push(Instruction::I32Load(MemArg {
+                            align: 0,
+                            offset: OUTCOME_TAG_OFFSET,
+                        }));
+                        out.push(Instruction::LocalSet(out_tag_local));
 
+                        out.push(Instruction::LocalGet(buf_ptr_local));
+                        out.push(Instruction::I64Load(MemArg {
+                            align: 0,
+                            offset: ANCHOR_OFFSET,
+                        }));
+                        out.push(Instruction::LocalSet(out_val_local));
+                    }
+                    out.push(Instruction::End);
+                },
+            );
+        }
+        FixedActivationAction::Park { .. } => {
+            emit_with_capacity_check(
+                buf_len_local,
+                out_tag_local,
+                out_val_local,
+                is_memory64,
+                out,
+                |out| {
+                    out.push(Instruction::LocalGet(buf_ptr_local));
+                    out.push(Instruction::LocalGet(buf_ptr_local));
+                    out.push(Instruction::I32Load(MemArg {
+                        align: 0,
+                        offset: STATE_TAG_OFFSET,
+                    }));
+                    out.push(Instruction::I32Const(1));
+                    out.push(Instruction::I32Add);
+                    out.push(Instruction::I32Store(MemArg {
+                        align: 0,
+                        offset: STATE_TAG_OFFSET,
+                    }));
+                    out.push(Instruction::LocalGet(buf_ptr_local));
+                    out.push(Instruction::I32Const(OUTCOME_PARKED));
+                    out.push(Instruction::I32Store(MemArg {
+                        align: 0,
+                        offset: OUTCOME_TAG_OFFSET,
+                    }));
+                    if let Some(&anchor) = arg_locals.first() {
+                        out.push(Instruction::LocalGet(buf_ptr_local));
+                        out.push(Instruction::LocalGet(anchor));
+                        out.push(Instruction::I64Store(MemArg {
+                            align: 0,
+                            offset: ANCHOR_OFFSET,
+                        }));
+                    }
+                    out.push(Instruction::I32Const(OUTCOME_PARKED));
+                    out.push(Instruction::LocalSet(out_tag_local));
                     out.push(Instruction::LocalGet(buf_ptr_local));
                     out.push(Instruction::I64Load(MemArg {
                         align: 0,
                         offset: ANCHOR_OFFSET,
                     }));
                     out.push(Instruction::LocalSet(out_val_local));
-                }
-                out.push(Instruction::End);
-            });
-        }
-        FixedActivationAction::Park { .. } => {
-            check_capacity(out, &mut |out| {
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I32Load(MemArg {
-                    align: 0,
-                    offset: STATE_TAG_OFFSET,
-                }));
-                out.push(Instruction::I32Const(1));
-                out.push(Instruction::I32Add);
-                out.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: STATE_TAG_OFFSET,
-                }));
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I32Const(OUTCOME_PARKED));
-                out.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
-                if let Some(&anchor) = arg_locals.first() {
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::LocalGet(anchor));
-                    out.push(Instruction::I64Store(MemArg {
-                        align: 0,
-                        offset: ANCHOR_OFFSET,
-                    }));
-                }
-                out.push(Instruction::I32Const(OUTCOME_PARKED));
-                out.push(Instruction::LocalSet(out_tag_local));
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: ANCHOR_OFFSET,
-                }));
-                out.push(Instruction::LocalSet(out_val_local));
-            });
+                },
+            );
         }
         FixedActivationAction::Resume { .. } | FixedActivationAction::ResumeLease { .. } => {
-            check_capacity(out, &mut |out| {
-                if let Some(&reply) = arg_locals.first() {
+            emit_with_capacity_check(
+                buf_len_local,
+                out_tag_local,
+                out_val_local,
+                is_memory64,
+                out,
+                |out| {
+                    if let Some(&reply) = arg_locals.first() {
+                        out.push(Instruction::LocalGet(buf_ptr_local));
+                        out.push(Instruction::LocalGet(reply));
+                        out.push(Instruction::I64Store(MemArg {
+                            align: 0,
+                            offset: REPLY_SLOT_OFFSET,
+                        }));
+                    }
                     out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::LocalGet(reply));
-                    out.push(Instruction::I64Store(MemArg {
+                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
+                    out.push(Instruction::I32Store(MemArg {
+                        align: 0,
+                        offset: OUTCOME_TAG_OFFSET,
+                    }));
+                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
+                    out.push(Instruction::LocalSet(out_tag_local));
+                    out.push(Instruction::LocalGet(buf_ptr_local));
+                    out.push(Instruction::I64Load(MemArg {
                         align: 0,
                         offset: REPLY_SLOT_OFFSET,
                     }));
-                }
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                out.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
-                out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                out.push(Instruction::LocalSet(out_tag_local));
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: REPLY_SLOT_OFFSET,
-                }));
-                out.push(Instruction::LocalSet(out_val_local));
-            });
+                    out.push(Instruction::LocalSet(out_val_local));
+                },
+            );
         }
         FixedActivationAction::OpenLease { .. } => {
-            check_capacity(out, &mut |out| {
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                emit_addr_load(LEASE_PTR_OFFSET, is_memory64, out);
-                if !is_memory64 {
-                    out.push(Instruction::I64ExtendI32U);
-                }
-                out.push(Instruction::LocalSet(out_val_local));
-                out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                out.push(Instruction::LocalSet(out_tag_local));
-            });
+            emit_with_capacity_check(
+                buf_len_local,
+                out_tag_local,
+                out_val_local,
+                is_memory64,
+                out,
+                |out| {
+                    out.push(Instruction::LocalGet(buf_ptr_local));
+                    emit_addr_load(LEASE_PTR_OFFSET, is_memory64, out);
+                    if !is_memory64 {
+                        out.push(Instruction::I64ExtendI32U);
+                    }
+                    out.push(Instruction::LocalSet(out_val_local));
+                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
+                    out.push(Instruction::LocalSet(out_tag_local));
+                },
+            );
         }
         FixedActivationAction::LeaseGet { .. } => {
-            check_capacity(out, &mut |out| {
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: LEASE_PTR_OFFSET,
-                }));
-                out.push(Instruction::LocalSet(out_val_local));
-                out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                out.push(Instruction::LocalSet(out_tag_local));
-            });
+            emit_with_capacity_check(
+                buf_len_local,
+                out_tag_local,
+                out_val_local,
+                is_memory64,
+                out,
+                |out| {
+                    out.push(Instruction::LocalGet(buf_ptr_local));
+                    out.push(Instruction::I64Load(MemArg {
+                        align: 0,
+                        offset: LEASE_PTR_OFFSET,
+                    }));
+                    out.push(Instruction::LocalSet(out_val_local));
+                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
+                    out.push(Instruction::LocalSet(out_tag_local));
+                },
+            );
         }
         _ => {
             // Handle any additional FixedActivationAction variants (e.g., StepFixed / ParkShared / ParkMutable)
-            check_capacity(out, &mut |out| {
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I32Load(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
-                out.push(Instruction::LocalSet(out_tag_local));
-                out.push(Instruction::LocalGet(buf_ptr_local));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: ANCHOR_OFFSET,
-                }));
-                out.push(Instruction::LocalSet(out_val_local));
-            });
+            emit_with_capacity_check(
+                buf_len_local,
+                out_tag_local,
+                out_val_local,
+                is_memory64,
+                out,
+                |out| {
+                    out.push(Instruction::LocalGet(buf_ptr_local));
+                    out.push(Instruction::I32Load(MemArg {
+                        align: 0,
+                        offset: OUTCOME_TAG_OFFSET,
+                    }));
+                    out.push(Instruction::LocalSet(out_tag_local));
+                    out.push(Instruction::LocalGet(buf_ptr_local));
+                    out.push(Instruction::I64Load(MemArg {
+                        align: 0,
+                        offset: ANCHOR_OFFSET,
+                    }));
+                    out.push(Instruction::LocalSet(out_val_local));
+                },
+            );
         }
     }
 }
@@ -488,13 +544,25 @@ pub fn emit_store_fixed_tag(
     let mut off = 0u32;
     while off < tag_field.bytes {
         let rem = tag_field.bytes - off;
-        let width = [8u32, 4, 2, 1].into_iter().find(|&w| w <= rem).unwrap_or(1);
-        let mask = if width == 8 {
-            u64::MAX
+        let width = if rem >= 8 {
+            8u32
+        } else if rem >= 4 {
+            4u32
+        } else if rem >= 2 {
+            2u32
         } else {
-            (1u64 << (width * 8)) - 1
+            1u32
         };
-        let chunk = (tag_val >> (off * 8)) & mask;
+        let chunk = if off >= 8 {
+            0u64
+        } else {
+            let mask = if width == 8 {
+                u64::MAX
+            } else {
+                (1u64 << (width * 8)) - 1
+            };
+            (tag_val >> (off * 8)) & mask
+        };
         let addr_off = u64::from(tag_field.offset) + u64::from(off);
         out.push(Instruction::LocalGet(sret_ptr_loc));
         match width {
@@ -686,4 +754,87 @@ pub fn emit_store_scalar_to_mem(
     out.push(Instruction::LocalGet(dst_ptr_loc));
     out.push(Instruction::LocalGet(val_loc));
     emit_scalar_store(sc, dst_off, is_memory64, out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emit_establish_activation_claim_uses_page_shifts_and_guards_bound() {
+        let mut ops32 = Vec::new();
+        emit_establish_activation_claim(0, 4096, 1, 2, 3, false, &mut ops32);
+        assert!(ops32.contains(&Instruction::I32Shl));
+        assert!(ops32.contains(&Instruction::I32ShrU));
+        assert!(!ops32.contains(&Instruction::I32Mul));
+        assert!(!ops32.contains(&Instruction::I32DivU));
+
+        let mut ops64 = Vec::new();
+        emit_establish_activation_claim(0, 4096, 1, 2, 3, true, &mut ops64);
+        assert!(ops64.contains(&Instruction::I64Shl));
+        assert!(ops64.contains(&Instruction::I64ShrU));
+        assert!(!ops64.contains(&Instruction::I64Mul));
+        assert!(!ops64.contains(&Instruction::I64DivU));
+    }
+
+    #[test]
+    fn emit_store_fixed_tag_handles_multi_width_and_wide_fields_without_overflow() {
+        // 5-byte tag at offset 16 splits into 4-byte + 1-byte little-endian stores.
+        let mut ops5 = Vec::new();
+        emit_store_fixed_tag(
+            0,
+            FixedField {
+                offset: 16,
+                bytes: 5,
+            },
+            0x01_0203_0405,
+            &mut ops5,
+        );
+        assert_eq!(
+            ops5,
+            vec![
+                Instruction::LocalGet(0),
+                Instruction::I32Const(0x0203_0405),
+                Instruction::I32Store(MemArg {
+                    align: 0,
+                    offset: 16,
+                }),
+                Instruction::LocalGet(0),
+                Instruction::I32Const(0x01),
+                Instruction::I32Store8(MemArg {
+                    align: 0,
+                    offset: 20,
+                }),
+            ]
+        );
+
+        // 12-byte tag field zero-extends upper 4 bytes without shift-overflow panic.
+        let mut ops12 = Vec::new();
+        emit_store_fixed_tag(
+            0,
+            FixedField {
+                offset: 8,
+                bytes: 12,
+            },
+            0x1122_3344_5566_7788,
+            &mut ops12,
+        );
+        assert_eq!(
+            ops12,
+            vec![
+                Instruction::LocalGet(0),
+                Instruction::I64Const(0x1122_3344_5566_7788),
+                Instruction::I64Store(MemArg {
+                    align: 0,
+                    offset: 8,
+                }),
+                Instruction::LocalGet(0),
+                Instruction::I32Const(0),
+                Instruction::I32Store(MemArg {
+                    align: 0,
+                    offset: 16,
+                }),
+            ]
+        );
+    }
 }

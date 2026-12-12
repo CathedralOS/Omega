@@ -4,6 +4,7 @@ use cfg_stackifier.omg as cfg;
 use component_model.omg as cm;
 use component_validator.omg as cv;
 use leb128.omg as leb;
+use lower_activation.omg as la;
 use lower_storage_and_scalar.omg as lss;
 use memory_arena_and_validator.omg as mav;
 use memory_layout.omg as mlay;
@@ -1506,4 +1507,79 @@ public machine test_wasm_simd_v128_prefixed_encoding_and_address_helpers(
     require_ok(bufs.ops[3u64].kind == |simd|::OP_I64_MUL_TAG && bufs.ops[4u64].kind == |am|::OP_I64_ADD);
     require_ok(bufs.ops[5u64].kind == |am|::OP_I64_CONST && bufs.ops[5u64].imm_u64 == 32u64);
     require_ok(bufs.ops[6u64].kind == |am|::OP_I64_ADD);
+}
+
+public machine test_wasm_activation_claim_fixed_tag_and_coro_layout(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // 1. Worker coroutine retained-buffer layout offsets match coroutine.rs 1:1.
+    let struct_sizes: [u64; 2] = [3u64, 17u64];
+    let plan: |la|::WorkerCoroutineLayoutPlan = |la|::compute_worker_coroutine_layout(
+        2u64,
+        @struct_sizes[..],
+        |la|::CORO_RESULT_STRUCTURAL,
+        12u64,
+        20u64,
+        3u64,
+        24u64
+    );
+    require_ok(plan.ok && plan.arg_offset == 96u64 && plan.res_offset == 144u64 && plan.res_bytes == 16u64);
+    require_ok(plan.reply_offset == 160u64 && plan.reply_area_bytes == 24u64 && plan.locals_offset == 184u64);
+    require_ok(plan.frame_offset == 208u64 && plan.total_retained_bytes == 240u64);
+
+    // Negative twin: out-of-range scalar arg count fails closed.
+    let bad_plan: |la|::WorkerCoroutineLayoutPlan = |la|::compute_worker_coroutine_layout(
+        5000u64,
+        @struct_sizes[..],
+        |la|::CORO_RESULT_UNIT,
+        0u64,
+        8u64,
+        0u64,
+        0u64
+    );
+    require_ok(!bad_plan.ok);
+
+    // 2. Multi-width fixed tag emission: 5-byte tag splits into 4B + 1B LE stores.
+    let tag5: |la|::FixedTagField = |la|::FixedTagField { byte_offset: 16u32, byte_width: 5u32 };
+    let r5: |am|::EmitStreamResult = |la|::emit_store_fixed_tag(@mutable bufs.ops[..], 0u64, 0u32, tag5, 0x0102030405u64);
+    require_ok(r5.ok && r5.count == 6u64);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I32_CONST && bufs.ops[1u64].imm_u32 == 0x02030405u32);
+    require_ok(bufs.ops[2u64].kind == |la|::OP_I32_STORE_TAG && bufs.ops[2u64].mem_offset == 16u64);
+    require_ok(bufs.ops[4u64].kind == |am|::OP_I32_CONST && bufs.ops[4u64].imm_u32 == 0x01u32);
+    require_ok(bufs.ops[5u64].kind == |la|::OP_I32_STORE8_TAG && bufs.ops[5u64].mem_offset == 20u64);
+
+    // 12-byte tag zero-extends upper 4 bytes without shift-overflow.
+    let tag12: |la|::FixedTagField = |la|::FixedTagField { byte_offset: 8u32, byte_width: 12u32 };
+    let r12: |am|::EmitStreamResult = |la|::emit_store_fixed_tag(@mutable bufs.ops[..], 0u64, 0u32, tag12, 0x1122334455667788u64);
+    require_ok(r12.ok && r12.count == 6u64);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I64_CONST && bufs.ops[1u64].imm_u64 == 0x1122334455667788u64);
+    require_ok(bufs.ops[2u64].kind == |la|::OP_I64_STORE_TAG && bufs.ops[2u64].mem_offset == 8u64);
+    require_ok(bufs.ops[4u64].kind == |am|::OP_I32_CONST && bufs.ops[4u64].imm_u32 == 0u32);
+    require_ok(bufs.ops[5u64].kind == |la|::OP_I32_STORE_TAG && bufs.ops[5u64].mem_offset == 16u64);
+
+    // 3. Split & merge activation claim emission (wasm32 + wasm64) + capacity negative twin.
+    let sp32: |am|::EmitStreamResult = |la|::emit_split_activation_claim(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, false);
+    require_ok(sp32.ok && sp32.count == 18u64);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_I32_GT_U && bufs.ops[12u64].kind == |simd|::OP_I32_ADD_TAG && bufs.ops[16u64].kind == |la|::OP_I32_SUB_TAG);
+
+    let mg64: |am|::EmitStreamResult = |la|::emit_merge_activation_claim(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 2u32, 3u32, 4u32, 5u32, true);
+    require_ok(mg64.ok && mg64.count == 14u64);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_I64_ADD && bufs.ops[4u64].kind == |am|::OP_I64_NE && bufs.ops[12u64].kind == |am|::OP_I64_ADD);
+
+    let tiny_sp: |am|::EmitStreamResult = |la|::emit_split_activation_claim(
+        @mutable bufs.ops[0u64..8u64],
+        0u64,
+        0u32,
+        1u32,
+        2u32,
+        3u32,
+        4u32,
+        5u32,
+        6u32,
+        false
+    );
+    require_ok(!tiny_sp.ok);
 }
