@@ -5,8 +5,7 @@ use float_meaning.omg as fm;
 
 public trait Stage06FloatsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(

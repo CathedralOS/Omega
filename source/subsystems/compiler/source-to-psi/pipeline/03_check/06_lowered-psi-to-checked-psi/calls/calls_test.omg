@@ -6,8 +6,7 @@ use machine_inputs.omg as mi;
 
 public trait Stage06CallsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(

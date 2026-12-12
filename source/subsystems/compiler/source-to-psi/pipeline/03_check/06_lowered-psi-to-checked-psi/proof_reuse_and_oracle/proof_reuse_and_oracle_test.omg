@@ -13,15 +13,13 @@ public trait ProofReuseAndOracleTests {
     machine run(
         workspace: @mutable ProofReuseOracleWorkspace
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProofReuseOracleTestFunction = machine(workspace: @mutable ProofReuseOracleWorkspace) crashes? Trap terminates?;
+public data ProofReuseOracleTestFunction = machine(workspace: @mutable ProofReuseOracleWorkspace) crashes? Trap;
 
 public machine with_proof_reuse_oracle_workspace<const Test: ProofReuseOracleTestFunction>()
     crashes? Trap
-    terminates?
 {
     mutable workspace: ProofReuseOracleWorkspace;
     Test(@mutable workspace);
@@ -31,7 +29,6 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    terminates?
 {
     match condition {
         true -> {
@@ -47,7 +44,6 @@ public machine test_transported_proof_index_preserves_dag_sharing(
 )
     satisfies ProofReuseAndOracleTests::run
     crashes? Trap
-    terminates?
 {
     let empty_count: u64 = |tables|::table_clear_buckets(@mutable workspace.transport_buckets[..]);
 
@@ -96,7 +92,6 @@ public machine test_storage_index_oracle_relation_and_extent_filtered_fixed_inde
 )
     satisfies ProofReuseAndOracleTests::run
     crashes? Trap
-    terminates?
 {
     let empty_relations: u64 = |tables|::table_clear_buckets(@mutable workspace.relation_buckets[..]);
     let empty_fixed: u64 = |tables|::table_clear_buckets(@mutable workspace.fixed_index_buckets[..]);

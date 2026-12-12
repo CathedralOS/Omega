@@ -54,34 +54,18 @@ public machine chain_operand_mode(
     }
 }
 
-// Computes a mask covering all bit positions at or below the highest set bit of `diff`.
-machine spread_low_bits_step(
-    x: u64,
-    shift: u64
-) -> u64
-    requires shift <= 32u64
-    terminates?
-{
-    match shift == 0u64 {
-        true -> x,
-        false -> {
-            let next_x: u64 = x | (x >> shift);
-            match shift == 1u64 {
-                true -> next_x,
-                false -> spread_low_bits_step(next_x, shift / 2u64)
-            }
-        }
-    }
-}
-
+// Computes a mask covering all bit positions at or below the highest set bit of `lo ^ hi`.
 public machine varying_low_bits_mask(
     lo: u64,
     hi: u64
-) -> u64
-    terminates?
-{
-    let diff: u64 = lo ^ hi;
-    spread_low_bits_step(diff, 32u64)
+) -> u64 {
+    let x0: u64 = lo ^ hi;
+    let x1: u64 = x0 | (x0 >> 1u64);
+    let x2: u64 = x1 | (x1 >> 2u64);
+    let x3: u64 = x2 | (x2 >> 4u64);
+    let x4: u64 = x3 | (x3 >> 8u64);
+    let x5: u64 = x4 | (x4 >> 16u64);
+    x5 | (x5 >> 32u64)
 }
 
 // Mirrors `ranges.rs` `bitwise_within_prefix` for `raw & literal_mask`:
@@ -92,9 +76,7 @@ public machine bitwise_and_within_prefix(
     lo: u64,
     hi: u64,
     literal_mask: u64
-) -> UnsignedRange
-    terminates?
-{
+) -> UnsignedRange {
     match lo <= hi {
         false -> UnsignedRange { valid: false, low: 0u64, high: 0u64 },
         true -> {
@@ -112,9 +94,7 @@ public machine bitwise_or_within_prefix(
     lo: u64,
     hi: u64,
     literal_mask: u64
-) -> UnsignedRange
-    terminates?
-{
+) -> UnsignedRange {
     match lo <= hi {
         false -> UnsignedRange { valid: false, low: 0u64, high: 0u64 },
         true -> {
@@ -190,7 +170,7 @@ machine all_divisible_step(
 ) -> bool
     requires pos <= coeffs.length
     requires divisor != 0i64 && divisor != -1i64
-    terminates?
+    terminates by coeffs.length - pos
 {
     match pos < coeffs.length {
         false -> true,
@@ -206,9 +186,7 @@ public machine polynomial_remainder_is_zero(
     coeffs: @[i64],
     constant_term: i64,
     divisor: i64
-) -> bool
-    terminates?
-{
+) -> bool {
     match divisor == 0i64 || divisor == -1i64 {
         true -> false,
         false -> constant_term % divisor == 0i64 && all_divisible_step(coeffs, 0u64, divisor)

@@ -5,8 +5,7 @@ use ranges.omg as rg;
 
 public trait CounterexampleTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
