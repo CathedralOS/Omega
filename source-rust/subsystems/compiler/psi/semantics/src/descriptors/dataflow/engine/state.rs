@@ -8,9 +8,8 @@ use super::*;
 pub(crate) struct Slots {
     pub(super) values: LocationMap<Arc<Value>>,
     pub(super) alias_index: Option<AliasIndex>,
-    /// Conservative sorted set of roots that may hold a non-empty projected
-    /// slot with value `None`, letting `State::unknown_prefixes` skip roots
-    /// with no unknown projections in O(1).
+    /// Conservative sorted set of roots that may hold an unknown projection.
+    /// Skip prefix probes when the root is absent.
     pub(super) unknown_projected_roots: Arc<Vec<PlaceId>>,
 }
 
@@ -1391,32 +1390,10 @@ pub(super) fn merge_slots<'a>(
     true
 }
 
-const INLINE_QUERY_PATH_CAP: usize = 8;
-
-#[inline]
-fn with_exact_prefix_path<R>(
-    steps: &[DescriptorContentsStep],
-    f: impl FnOnce(&[DescriptorPathSegment]) -> R,
-) -> Option<R> {
-    if steps.len() <= INLINE_QUERY_PATH_CAP {
-        let mut buf = [DescriptorPathSegment::Referent; INLINE_QUERY_PATH_CAP];
-        for (dst, step) in buf.iter_mut().zip(steps) {
-            let DescriptorContentsStep::Address(segment) = *step else {
-                return None;
-            };
-            *dst = segment;
-        }
-        Some(f(&buf[..steps.len()]))
-    } else {
-        let mut path = Vec::with_capacity(steps.len());
-        for step in steps {
-            let DescriptorContentsStep::Address(segment) = *step else {
-                return None;
-            };
-            path.push(segment);
-        }
-        Some(f(&path))
-    }
+fn has_dynamic_element(steps: &[DescriptorContentsStep]) -> bool {
+    steps
+        .iter()
+        .any(|step| matches!(step, DescriptorContentsStep::Element { .. }))
 }
 
 impl State {
@@ -1433,47 +1410,40 @@ impl State {
         )
     }
 
-    /// Whether a read of `query` must be unknown: the leaf has no known
-    /// value and the leaf or one of its ancestors is recorded as unknown.
+    /// A known leaf overrides unknown ancestors. Dynamic elements can match
+    /// multiple fixed indices and have no single leaf to override a prefix.
     pub(crate) fn contents_path_invalidated(&self, query: &DescriptorContentsQuery) -> bool {
-        if query.steps.is_empty() {
+        let steps = query.steps.as_slice();
+        if steps.is_empty() {
             return false;
         }
-        if let Some(invalidated) = with_exact_prefix_path(&query.steps, |full_path| {
-            let Some(page) = self.slots.values.page_data_for_root(query.root) else {
-                return false;
-            };
-            if let Some(leaf) = page.get_by_parts(query.root, full_path) {
-                return leaf.is_none();
-            }
-            if !self.slots.may_have_unknown_projected(query.root) {
-                return false;
-            }
-            (1..full_path.len()).any(|len| {
-                page.get_by_parts(query.root, &full_path[..len])
+        if has_dynamic_element(steps) {
+            return self.slots.may_have_unknown_projected(query.root)
+                && self.unknown_prefixes(query, steps.len()).next().is_some();
+        }
+        let Some(page) = self.slots.values.page_data_for_root(query.root) else {
+            return false;
+        };
+        if let Some(leaf) = page.get_by_steps(query.root, steps) {
+            return leaf.is_none();
+        }
+        self.slots.may_have_unknown_projected(query.root)
+            && (1..steps.len()).any(|prefix_length| {
+                page.get_by_steps(query.root, &steps[..prefix_length])
                     .is_some_and(|value| value.is_none())
             })
-        }) {
-            return invalidated;
-        }
-        self.any_unknown_prefix(query, query.steps.len(), |_, _| true)
     }
 
     pub(crate) fn leaf_known(&self, query: &DescriptorContentsQuery) -> bool {
-        with_exact_prefix_path(&query.steps, |path| {
-            self.slots
-                .get_by_parts(query.root, path)
-                .is_some_and(Option::is_some)
-        })
-        .unwrap_or(false)
+        self.slots
+            .values
+            .page_data_for_root(query.root)
+            .and_then(|page| page.get_by_steps(query.root, &query.steps))
+            .is_some_and(|value| value.is_some())
     }
 
-    /// Whether any non-empty prefix of `query` up to `depth` steps is recorded
-    /// as unknown and satisfies `predicate(prefix_len, ends_with_referent)`.
-    ///
-    /// When `query.steps[..depth]` contains only exact `Address` steps, probes
-    /// those `depth` prefixes directly on the root's page instead of scanning
-    /// every projected slot under `query.root`.
+    /// Check non-empty prefixes through the requested depth, including the
+    /// final step. Exact queries probe one page in increasing depth order.
     pub(crate) fn any_unknown_prefix(
         &self,
         query: &DescriptorContentsQuery,
@@ -1484,66 +1454,59 @@ impl State {
         if depth == 0 || !self.slots.may_have_unknown_projected(query.root) {
             return false;
         }
-        if let Some(matched) = with_exact_prefix_path(&query.steps[..depth], |path| {
-            let Some(page) = self.slots.values.page_data_for_root(query.root) else {
-                return false;
-            };
-            for len in 1..=depth {
-                if page
-                    .get_by_parts(query.root, &path[..len])
-                    .is_some_and(|value| value.is_none())
-                    && predicate(len, path[len - 1] == DescriptorPathSegment::Referent)
-                {
-                    return true;
-                }
-            }
-            false
-        }) {
-            return matched;
+        let steps = &query.steps[..depth];
+        if has_dynamic_element(steps) {
+            return self.unknown_prefixes(query, depth).any(|prefix| {
+                predicate(
+                    prefix.path.len(),
+                    prefix.path.last() == Some(&DescriptorPathSegment::Referent),
+                )
+            });
         }
-        self.unknown_prefixes(query, depth).any(|prefix| {
-            predicate(
-                prefix.path.len(),
-                prefix.path.last() == Some(&DescriptorPathSegment::Referent),
-            )
+        let Some(page) = self.slots.values.page_data_for_root(query.root) else {
+            return false;
+        };
+        (1..=depth).any(|prefix_length| {
+            page.get_by_steps(query.root, &steps[..prefix_length])
+                .is_some_and(|value| value.is_none())
+                && predicate(
+                    prefix_length,
+                    matches!(
+                        steps[prefix_length - 1],
+                        DescriptorContentsStep::Address(DescriptorPathSegment::Referent)
+                    ),
+                )
         })
     }
 
-    /// Locations at most `depth` steps along `query` whose value is
-    /// recorded as unknown.
+    /// Match dynamic element steps against fixed indices on candidate rows.
     fn unknown_prefixes<'state>(
         &'state self,
         query: &'state DescriptorContentsQuery,
         depth: usize,
     ) -> impl Iterator<Item = &'state DescriptorLocation> {
-        let active = depth > 0 && self.slots.may_have_unknown_projected(query.root);
-        let first_seg = match query.steps.first() {
+        let first_segment = match query.steps.first() {
             Some(DescriptorContentsStep::Address(actual)) => Some(*actual),
             _ => None,
         };
-        let rows = active
-            .then(|| {
-                self.slots
-                    .values
-                    .projected_rows_starting_with(query.root, first_seg)
+        self.slots
+            .values
+            .projected_rows_starting_with(query.root, first_segment)
+            .filter_map(move |(prefix, value)| {
+                (value.is_none()
+                    && prefix.path.len() <= depth
+                    && prefix
+                        .path
+                        .iter()
+                        .zip(&query.steps)
+                        .all(|(segment, step)| match step {
+                            DescriptorContentsStep::Address(address) => address == segment,
+                            DescriptorContentsStep::Element { .. } => {
+                                matches!(segment, DescriptorPathSegment::FixedIndex(_))
+                            }
+                        }))
+                .then_some(prefix)
             })
-            .into_iter()
-            .flatten();
-        rows.filter_map(move |(prefix, value)| {
-            (value.is_none()
-                && prefix.path.len() <= depth
-                && prefix.path.iter().zip(&query.steps).all(|(segment, step)| {
-                    matches!(step, DescriptorContentsStep::Address(actual) if actual == segment)
-                        || matches!(
-                            (segment, step),
-                            (
-                                DescriptorPathSegment::FixedIndex(_),
-                                DescriptorContentsStep::Element { .. }
-                            )
-                        )
-                }))
-            .then_some(prefix)
-        })
     }
 
     pub(crate) fn slots_mut(&mut self) -> &mut Slots {

@@ -51,20 +51,46 @@ public machine resolution_is_unavailable(
     variant == 4u64 || variant == 5u64 || variant == 6u64
 }
 
-// Mirrors `Slots::has_unknown_ancestor` using root fast-path + prefix mask.
-// `unknown_prefix_mask`: bit k (0-based) is set if path[..k+1] is recorded as None.
+// Bit zero records the first projection. The whole root and the leaf
+// are checked separately, so only path_length - 1 bits can be ancestors.
 public machine has_unknown_ancestor(
-    path_len: u64,
+    path_length: u64,
     root_may_have_unknown_projected: bool,
-    unknown_prefix_mask: u64
+    unknown_prefixes: @[u64]
 ) -> bool
-    requires path_len <= 8u64
+    reaches none
+    requires !root_may_have_unknown_projected || path_length < 2u64 || (path_length - 2u64) / 64u64 < unknown_prefixes.length
 {
-    transition (path_len == 0u64 || !root_may_have_unknown_projected) {
+    transition path_length < 2u64 || !root_may_have_unknown_projected {
         true -> false,
         false -> {
-            let valid_bits: u64 = (1u64 << path_len) - 1u64;
-            (unknown_prefix_mask & valid_bits) != 0u64
+            let last: u64 = path_length - 2u64;
+            let last_word: u64 = last / 64u64;
+            let last_bit: u64 = last % 64u64;
+            let mask: u64 = 18446744073709551615u64 >>(63u64 - last_bit);
+            match (unknown_prefixes[last_word] & mask) != 0u64 {
+                true -> true,
+                false -> any_unknown_word(unknown_prefixes, last_word)
+            }
+        }
+    }
+
+    machine any_unknown_word(
+        words: @[u64],
+        count: u64
+    ) -> bool
+        reaches none
+        requires count <= words.length
+        terminates by count
+    {
+        transition count == 0u64 {
+            true -> false,
+            false -> {
+                match words[count - 1u64] != 0u64 {
+                    true -> true,
+                    false -> any_unknown_word(words, count - 1u64)
+                }
+            }
         }
     }
 }
