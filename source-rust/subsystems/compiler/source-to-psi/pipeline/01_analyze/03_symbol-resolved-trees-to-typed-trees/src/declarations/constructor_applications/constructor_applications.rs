@@ -89,9 +89,17 @@ pub(crate) fn prepare_in_cohort(
             }
         }
     }
-    constant_initializers.sort_unstable_by_key(|(index, _)| *index);
-    operands.sort_unstable();
-    operands.dedup();
+    if constant_initializers.len() > 1
+        && !constant_initializers.is_sorted_by_key(|(index, _)| *index)
+    {
+        constant_initializers.sort_unstable_by_key(|(index, _)| *index);
+    }
+    if operands.len() > 1 {
+        if !operands.is_sorted() {
+            operands.sort_unstable();
+        }
+        operands.dedup();
+    }
     let mut packages = Vec::new();
     let mut mutated_expressions = Vec::new();
     let mut visiting = Vec::new();
@@ -119,10 +127,14 @@ pub(crate) fn prepare_in_cohort(
         }
         owners.ensure(program, cohort);
         let Some(caller) = expression_owner(program, owners, expression).or_else(|| {
-            constant_initializers
-                .binary_search_by_key(&expression.arena_index(), |(index, _)| *index)
-                .ok()
-                .map(|position| constant_initializers[position].1)
+            (!constant_initializers.is_empty())
+                .then(|| {
+                    constant_initializers
+                        .binary_search_by_key(&expression.arena_index(), |(index, _)| *index)
+                        .ok()
+                        .map(|position| constant_initializers[position].1)
+                })
+                .flatten()
         }) else {
             continue;
         };
@@ -199,6 +211,7 @@ pub(crate) fn prepare_in_cohort(
         };
         let previous = (input.target, input.application);
         let application = if !input.target.is_valid()
+            && !operands.is_empty()
             && operands.binary_search(&expression.arena_index()).is_ok()
         {
             select_and_infer_call(

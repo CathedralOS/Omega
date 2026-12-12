@@ -212,8 +212,12 @@ fn normalize_constraint_span(
                 .source_file_aliases(reference.source_id)
                 .map(|alias| format!("|{alias}|"))
                 .collect::<Vec<_>>();
-            imports.sort_unstable();
-            imports.dedup();
+            if imports.len() > 1 {
+                if !imports.is_sorted() {
+                    imports.sort_unstable();
+                }
+                imports.dedup();
+            }
             return Err(Diagnostic::error(format!(
                 "ambiguous domain `{authored_name}`: competing visible declarations `{}` and `{}`; source imports: {}",
                 source.symbols.display_path(first.symbol, "::"),
@@ -615,8 +619,12 @@ pub(crate) fn select_domain_candidates_where(
                 }
             }
         }
-        merged.sort_unstable();
-        merged.dedup();
+        if merged.len() > 1 {
+            if !merged.is_sorted() {
+                merged.sort_unstable();
+            }
+            merged.dedup();
+        }
         merged
             .into_iter()
             .filter_map(|position| {

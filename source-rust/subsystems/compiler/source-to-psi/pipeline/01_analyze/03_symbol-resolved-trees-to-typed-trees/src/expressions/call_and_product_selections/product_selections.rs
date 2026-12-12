@@ -362,20 +362,24 @@ pub(crate) fn request(
     }
     Ok(ProductDeclarationOperand { application, path, source_span })
 }).collect::<Result<Vec<_>, Diagnostic>>()?.into_boxed_slice();
-    inputs.sort_by_key(|input| (input.argument_ordinal, input.occurrence.ordinal()));
-    for pair in inputs.windows(2) {
-        if pair[0].argument_ordinal == pair[1].argument_ordinal
-            && pair[0].occurrence == pair[1].occurrence
-            && pair[0].target != pair[1].target
-        {
-            return Err(Diagnostic::error(
-                "Build input occurrence changes its exact ledger target",
-            )
-            .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
-            .with_source_span(span));
+    if inputs.len() > 1 {
+        if !inputs.is_sorted_by_key(|input| (input.argument_ordinal, input.occurrence.ordinal())) {
+            inputs.sort_by_key(|input| (input.argument_ordinal, input.occurrence.ordinal()));
         }
+        for pair in inputs.windows(2) {
+            if pair[0].argument_ordinal == pair[1].argument_ordinal
+                && pair[0].occurrence == pair[1].occurrence
+                && pair[0].target != pair[1].target
+            {
+                return Err(Diagnostic::error(
+                    "Build input occurrence changes its exact ledger target",
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+                .with_source_span(span));
+            }
+        }
+        inputs.dedup();
     }
-    inputs.dedup();
     let request = if let Some(requirement) = requirement
         && matches!(
             operation,

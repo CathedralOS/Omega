@@ -322,14 +322,25 @@ pub(crate) fn retain_cohort_static_argument_contexts(
         visit_program(program, &mut collector);
         // A new call that the cohort's declarations do not reach belongs to a
         // retained declaration; only the program-wide pass gives it its context.
-        let mut reached_calls = collector
+        let unique_reached_calls = if collector
             .calls
-            .iter()
-            .map(|(expression, _)| expression.arena_index())
-            .collect::<Vec<_>>();
-        reached_calls.sort_unstable();
-        reached_calls.dedup();
-        if reached_calls.len() != new_calls {
+            .windows(2)
+            .all(|pair| pair[0].0.arena_index() < pair[1].0.arena_index())
+        {
+            collector.calls.len()
+        } else {
+            let mut reached_calls = collector
+                .calls
+                .iter()
+                .map(|(expression, _)| expression.arena_index())
+                .collect::<Vec<_>>();
+            if !reached_calls.is_sorted() {
+                reached_calls.sort_unstable();
+            }
+            reached_calls.dedup();
+            reached_calls.len()
+        };
+        if unique_reached_calls != new_calls {
             return program.retain_static_argument_contexts().map(|()| true);
         }
         collector.calls

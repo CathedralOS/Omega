@@ -14,7 +14,9 @@ impl<'program> DeclaredCallTargets<'program> {
             .iter()
             .map(|definition| crate::lowerer::symbol_key(definition.symbol))
             .collect::<Vec<_>>();
-        mathematical_definitions.sort_unstable();
+        if mathematical_definitions.len() > 1 && !mathematical_definitions.is_sorted() {
+            mathematical_definitions.sort_unstable();
+        }
         Self {
             program,
             mathematical_definitions,
@@ -64,10 +66,13 @@ impl<'program> DeclaredCallTargets<'program> {
                         // nor the statement it forms.
                         Some(symbols::FixedCoreDeclaration::Identity) => true,
                         Some(_) => false,
-                        None => self
-                            .mathematical_definitions
-                            .binary_search(&crate::lowerer::symbol_key(symbol))
-                            .is_ok(),
+                        None => {
+                            !self.mathematical_definitions.is_empty()
+                                && self
+                                    .mathematical_definitions
+                                    .binary_search(&crate::lowerer::symbol_key(symbol))
+                                    .is_ok()
+                        }
                     };
             }
             SymbolKind::Proposition => {
@@ -290,9 +295,16 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                 }
             })
             .collect::<Vec<_>>();
-        byte_domain_clauses
-            .sort_unstable_by_key(|(handle, _)| (handle.arena_index(), handle.generation()));
-        byte_domain_clauses.dedup();
+        if byte_domain_clauses.len() > 1 {
+            if !byte_domain_clauses
+                .is_sorted_by_key(|(handle, _)| (handle.arena_index(), handle.generation()))
+            {
+                byte_domain_clauses.sort_unstable_by_key(|(handle, _)| {
+                    (handle.arena_index(), handle.generation())
+                });
+            }
+            byte_domain_clauses.dedup();
+        }
         for (handle, expression) in program
             .expression_table
             .iter_expressions_from(cohort.typed_expressions + 1)
@@ -315,12 +327,13 @@ pub(crate) fn defer_unbound_calls_in_cohort(
             let ExpressionNode::Call(call) = expression else {
                 continue;
             };
-            if byte_domain_clauses
-                .binary_search_by_key(
-                    &(handle.arena_index(), handle.generation()),
-                    |(handle, _)| (handle.arena_index(), handle.generation()),
-                )
-                .is_ok()
+            if !byte_domain_clauses.is_empty()
+                && byte_domain_clauses
+                    .binary_search_by_key(
+                        &(handle.arena_index(), handle.generation()),
+                        |(handle, _)| (handle.arena_index(), handle.generation()),
+                    )
+                    .is_ok()
             {
                 continue;
             }

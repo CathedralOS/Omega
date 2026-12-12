@@ -157,19 +157,30 @@ pub(super) fn coverage_bindings(scope: &DispatchScope<'_>) -> Vec<CoverageBindin
                 }),
         )
         .collect::<Vec<_>>();
-    bindings.sort_unstable_by_key(|binding| binding.symbol);
-    let mut unique = Vec::with_capacity(bindings.len());
-    for group in bindings.chunk_by(|left, right| left.symbol == right.symbol) {
-        if let [binding] = group {
-            unique.push(CoverageBinding {
-                symbol: binding.symbol,
-                primitive: binding.primitive,
-                snapshot: binding.snapshot,
-                shared: binding.shared,
-            });
+    if bindings.len() > 1 {
+        if !bindings.is_sorted_by_key(|binding| binding.symbol) {
+            bindings.sort_unstable_by_key(|binding| binding.symbol);
         }
+        if bindings
+            .windows(2)
+            .all(|pair| pair[0].symbol != pair[1].symbol)
+        {
+            return bindings;
+        }
+        let mut unique = Vec::with_capacity(bindings.len());
+        for group in bindings.chunk_by(|left, right| left.symbol == right.symbol) {
+            if let [binding] = group {
+                unique.push(CoverageBinding {
+                    symbol: binding.symbol,
+                    primitive: binding.primitive,
+                    snapshot: binding.snapshot,
+                    shared: binding.shared,
+                });
+            }
+        }
+        return unique;
     }
-    unique
+    bindings
 }
 
 pub(super) fn comparison_primitive_type<'program>(
@@ -194,8 +205,9 @@ pub(super) fn builtin_operand(scope: &DispatchScope<'_>, expression: ExpressionH
         ExpressionNode::Boolean(_) | ExpressionNode::Integer(_) | ExpressionNode::Float(_) => true,
         ExpressionNode::Name(path) => {
             !path.static_application.is_valid()
-                && if let Ok(position) = bindings
-                    .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
+                && if !bindings.is_empty()
+                    && let Ok(position) = bindings
+                        .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
                 {
                     (!path.head_symbol.is_valid() || path.head_symbol == path.symbol)
                         && bindings[position].primitive
@@ -277,8 +289,9 @@ pub(super) fn unchanged_subject(scope: &DispatchScope<'_>, expression: Expressio
         }
         ExpressionNode::Name(path) => {
             !path.static_application.is_valid()
-                && if let Ok(position) = bindings
-                    .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
+                && if !bindings.is_empty()
+                    && let Ok(position) = bindings
+                        .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
                 {
                     (!path.head_symbol.is_valid() || path.head_symbol == path.symbol)
                         && (bindings[position].snapshot || bindings[position].shared)
@@ -316,6 +329,7 @@ pub(super) fn shared_subject(scope: &DispatchScope<'_>, expression: ExpressionHa
         ExpressionNode::Name(path) => {
             !path.static_application.is_valid()
                 && (!path.head_symbol.is_valid() || path.head_symbol == path.symbol)
+                && !scope.bindings.is_empty()
                 && scope
                     .bindings
                     .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
