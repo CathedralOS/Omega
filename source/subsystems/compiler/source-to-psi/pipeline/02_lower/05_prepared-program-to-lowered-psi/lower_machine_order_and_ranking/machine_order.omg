@@ -1212,3 +1212,315 @@ public machine dedup_sorted_deps(
         }
     }
 }
+
+// 1:1 Omega mirror of Rust `machine_order.rs` flat CSR active-wave schedule
+// packing over SCC DAG (`scc_offsets`/`scc_values`, `scc_caller_offsets`/`scc_caller_values`
+// -> flat CSR `wave_offsets`/`wave_values`).
+public data CsrWaveScheduleSummary [copy] {
+    wave_count: u64;
+    total_active_slots: u64;
+}
+
+machine append_active_scc_members_loop(
+    scc_values: @[u64],
+    is_active: @[bool],
+    member_cursor: u64,
+    member_end: u64,
+    wave_values: @mutable [u64],
+    wave_write_cursor: u64
+) -> u64
+    requires member_end <= scc_values.length
+    requires member_cursor <= member_end
+    requires wave_write_cursor <= wave_values.length
+    ensures result <= wave_values.length
+    terminates by member_end - member_cursor
+{
+    transition member_cursor >= member_end {
+        true -> wave_write_cursor,
+        false -> {
+            let slot: u64 = scc_values[member_cursor];
+            let next_write_cursor: u64 = match slot < is_active.length && is_active[slot] && wave_write_cursor < wave_values.length {
+                true -> {
+                    wave_values[wave_write_cursor] = slot;
+                    wave_write_cursor + 1u64
+                },
+                false -> wave_write_cursor
+            };
+            append_active_scc_members_loop(scc_values, is_active, member_cursor + 1u64, member_end, wave_values, next_write_cursor)
+        }
+    }
+}
+
+machine release_scc_callers_loop(
+    scc_caller_values: @[u64],
+    caller_cursor: u64,
+    caller_end: u64,
+    remaining_callees: @mutable [u64],
+    next_frontier: @mutable [u64],
+    next_frontier_len: u64
+) -> u64
+    requires caller_end <= scc_caller_values.length
+    requires caller_cursor <= caller_end
+    requires next_frontier_len <= next_frontier.length
+    ensures result <= next_frontier.length
+    terminates by caller_end - caller_cursor
+{
+    transition caller_cursor >= caller_end {
+        true -> next_frontier_len,
+        false -> {
+            let caller_scc: u64 = scc_caller_values[caller_cursor];
+            let updated_len: u64 = match caller_scc < remaining_callees.length && remaining_callees[caller_scc] > 0u64 {
+                true -> {
+                    let next_remaining: u64 = remaining_callees[caller_scc] - 1u64;
+                    remaining_callees[caller_scc] = next_remaining;
+                    match next_remaining == 0u64 && next_frontier_len < next_frontier.length {
+                        true -> {
+                            next_frontier[next_frontier_len] = caller_scc;
+                            next_frontier_len + 1u64
+                        },
+                        false -> next_frontier_len
+                    }
+                },
+                false -> next_frontier_len
+            };
+            release_scc_callers_loop(scc_caller_values, caller_cursor + 1u64, caller_end, remaining_callees, next_frontier, updated_len)
+        }
+    }
+}
+
+machine copy_u64_slice_loop(
+    source_buf: @[u64],
+    dest_buf: @mutable [u64],
+    copy_len: u64,
+    cursor_index: u64
+)
+    requires copy_len <= source_buf.length && copy_len <= dest_buf.length
+    requires cursor_index <= copy_len
+    terminates by copy_len - cursor_index
+{
+    transition cursor_index >= copy_len {
+        true -> {
+        },
+        false -> {
+            dest_buf[cursor_index] = source_buf[cursor_index];
+            copy_u64_slice_loop(source_buf, dest_buf, copy_len, cursor_index + 1u64)
+        }
+    }
+}
+
+data FrontierWaveStep [copy] {
+    wave_write_cursor: u64;
+    next_frontier_len: u64;
+}
+
+machine expand_frontier_loop(
+    scc_offsets: @[u64],
+    scc_values: @[u64],
+    scc_caller_offsets: @[u64],
+    scc_caller_values: @[u64],
+    is_active: @[bool],
+    frontier: @[u64],
+    frontier_len: u64,
+    frontier_cursor: u64,
+    remaining_callees: @mutable [u64],
+    next_frontier: @mutable [u64],
+    next_frontier_len: u64,
+    wave_values: @mutable [u64],
+    wave_write_cursor: u64
+) -> FrontierWaveStep
+    requires frontier_len <= frontier.length
+    requires frontier_cursor <= frontier_len
+    requires next_frontier_len <= next_frontier.length
+    requires wave_write_cursor <= wave_values.length
+    ensures result.wave_write_cursor <= wave_values.length
+    ensures result.next_frontier_len <= next_frontier.length
+    terminates by frontier_len - frontier_cursor
+{
+    transition frontier_cursor >= frontier_len {
+        true -> FrontierWaveStep {
+                wave_write_cursor: wave_write_cursor,
+                next_frontier_len: next_frontier_len
+            },
+        false -> {
+            let scc_id: u64 = frontier[frontier_cursor];
+            let next_scc: u64 = scc_id +% 1u64;
+            let after_members: u64 = match scc_id < 1000000u64 && scc_id < scc_offsets.length && next_scc < scc_offsets.length {
+                true -> {
+                    let member_start: u64 = scc_offsets[scc_id];
+                    let member_end: u64 = scc_offsets[next_scc];
+                    match member_start <= member_end && member_end <= scc_values.length {
+                        true -> append_active_scc_members_loop(scc_values, is_active, member_start, member_end, wave_values, wave_write_cursor),
+                        false -> wave_write_cursor
+                    }
+                },
+                false -> wave_write_cursor
+            };
+            let after_callers: u64 = match scc_id < 1000000u64 && scc_id < scc_caller_offsets.length && next_scc < scc_caller_offsets.length {
+                true -> {
+                    let caller_start: u64 = scc_caller_offsets[scc_id];
+                    let caller_end: u64 = scc_caller_offsets[next_scc];
+                    match caller_start <= caller_end && caller_end <= scc_caller_values.length {
+                        true -> release_scc_callers_loop(scc_caller_values, caller_start, caller_end, remaining_callees, next_frontier, next_frontier_len),
+                        false -> next_frontier_len
+                    }
+                },
+                false -> next_frontier_len
+            };
+            expand_frontier_loop(
+                scc_offsets,
+                scc_values,
+                scc_caller_offsets,
+                scc_caller_values,
+                is_active,
+                frontier,
+                frontier_len,
+                frontier_cursor + 1u64,
+                remaining_callees,
+                next_frontier,
+                after_callers,
+                wave_values,
+                after_members
+            )
+        }
+    }
+}
+
+machine seed_initial_frontier_loop(
+    remaining_callees: @[u64],
+    scc_count: u64,
+    scc_cursor: u64,
+    frontier: @mutable [u64],
+    frontier_len: u64
+) -> u64
+    requires scc_count <= remaining_callees.length
+    requires scc_cursor <= scc_count
+    requires frontier_len <= frontier.length
+    ensures result <= frontier.length
+    terminates by scc_count - scc_cursor
+{
+    transition scc_cursor >= scc_count {
+        true -> frontier_len,
+        false -> {
+            let next_len: u64 = match remaining_callees[scc_cursor] == 0u64 && frontier_len < frontier.length {
+                true -> {
+                    frontier[frontier_len] = scc_cursor;
+                    frontier_len + 1u64
+                },
+                false -> frontier_len
+            };
+            seed_initial_frontier_loop(remaining_callees, scc_count, scc_cursor + 1u64, frontier, next_len)
+        }
+    }
+}
+
+machine schedule_csr_waves_rounds(
+    scc_offsets: @[u64],
+    scc_values: @[u64],
+    scc_caller_offsets: @[u64],
+    scc_caller_values: @[u64],
+    is_active: @[bool],
+    remaining_callees: @mutable [u64],
+    frontier: @mutable [u64],
+    frontier_len: u64,
+    next_frontier: @mutable [u64],
+    wave_offsets: @mutable [u64],
+    wave_values: @mutable [u64],
+    wave_count: u64,
+    wave_write_cursor: u64,
+    remaining_rounds: u64
+) -> CsrWaveScheduleSummary
+    requires frontier_len <= frontier.length
+    requires wave_write_cursor <= wave_values.length
+    requires wave_count < wave_offsets.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds == 0u64 || frontier_len == 0u64 {
+        true -> CsrWaveScheduleSummary {
+                wave_count: wave_count,
+                total_active_slots: wave_write_cursor
+            },
+        false -> {
+            let step: FrontierWaveStep = expand_frontier_loop(
+                scc_offsets,
+                scc_values,
+                scc_caller_offsets,
+                scc_caller_values,
+                is_active,
+                @frontier[..],
+                frontier_len,
+                0u64,
+                remaining_callees,
+                next_frontier,
+                0u64,
+                wave_values,
+                wave_write_cursor
+            );
+            let next_wave_count: u64 = match step.wave_write_cursor > wave_write_cursor && wave_count + 1u64 < wave_offsets.length {
+                true -> {
+                    wave_offsets[wave_count + 1u64] = step.wave_write_cursor;
+                    wave_count + 1u64
+                },
+                false -> wave_count
+            };
+            let next_len: u64 = match step.next_frontier_len <= frontier.length {
+                true -> {
+                    copy_u64_slice_loop(@next_frontier[..], frontier, step.next_frontier_len, 0u64);
+                    step.next_frontier_len
+                },
+                false -> 0u64
+            };
+            schedule_csr_waves_rounds(
+                scc_offsets,
+                scc_values,
+                scc_caller_offsets,
+                scc_caller_values,
+                is_active,
+                remaining_callees,
+                frontier,
+                next_len,
+                next_frontier,
+                wave_offsets,
+                wave_values,
+                next_wave_count,
+                step.wave_write_cursor,
+                remaining_rounds - 1u64
+            )
+        }
+    }
+}
+
+public machine schedule_csr_scc_waves(
+    scc_count: u64,
+    scc_offsets: @[u64],
+    scc_values: @[u64],
+    scc_caller_offsets: @[u64],
+    scc_caller_values: @[u64],
+    is_active: @[bool],
+    remaining_callees: @mutable [u64],
+    frontier: @mutable [u64],
+    next_frontier: @mutable [u64],
+    wave_offsets: @mutable [u64],
+    wave_values: @mutable [u64]
+) -> CsrWaveScheduleSummary
+    requires scc_count <= remaining_callees.length
+    requires wave_offsets.length > 0u64
+{
+    wave_offsets[0u64] = 0u64;
+    let initial_len: u64 = seed_initial_frontier_loop(@remaining_callees[..], scc_count, 0u64, frontier, 0u64);
+    schedule_csr_waves_rounds(
+        scc_offsets,
+        scc_values,
+        scc_caller_offsets,
+        scc_caller_values,
+        is_active,
+        remaining_callees,
+        frontier,
+        initial_len,
+        next_frontier,
+        wave_offsets,
+        wave_values,
+        0u64,
+        0u64,
+        scc_count
+    )
+}
