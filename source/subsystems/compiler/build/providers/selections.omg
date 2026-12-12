@@ -112,11 +112,17 @@ public machine validate_provider_plan_rows(
     match plan_id == 0u64 || slot_id == 0u64 {
         true -> PLAN_ERR_EMPTY_IDENTITY,
         false -> {
-            let m_st: u8 = check_methods(methods, 0u64);
+            let m_st: u8 = match methods_valid_strictly_ascending(methods, 0u64) {
+                true -> PLAN_OK,
+                false -> check_methods(methods, 0u64)
+            };
             match m_st != PLAN_OK {
                 true -> m_st,
                 false -> {
-                    let r_dup: u8 = check_row_dups(rows, 0u64);
+                    let r_dup: u8 = match rows.length <= 1u64 || rows_strictly_ascending(rows, 1u64) {
+                        true -> PLAN_OK,
+                        false -> check_row_dups(rows, 0u64)
+                    };
                     match r_dup != PLAN_OK {
                         true -> r_dup,
                         false -> {
@@ -127,6 +133,53 @@ public machine validate_provider_plan_rows(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    machine methods_valid_strictly_ascending(
+        ms: @[SchemaMethodSummary],
+        i: u64
+    ) -> bool
+        requires i <= ms.length
+        terminates by ms.length - i
+    {
+        transition i < ms.length {
+            false -> true,
+            true -> {
+                let cur: SchemaMethodSummary = ms[i];
+                transition cur.requirement_id == 0u64 || !cur.has_calling_commitment {
+                    true -> false,
+                    false -> {
+                        transition i == 0u64 {
+                            true -> methods_valid_strictly_ascending(ms, i + 1u64),
+                            false -> {
+                                transition ms[i - 1u64].requirement_id < cur.requirement_id {
+                                    true -> methods_valid_strictly_ascending(ms, i + 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine rows_strictly_ascending(
+        rs: @[PlanRowSummary],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= rs.length
+        terminates by rs.length - i
+    {
+        transition i < rs.length {
+            false -> true,
+            true -> {
+                transition rs[i - 1u64].requirement_id < rs[i].requirement_id {
+                    true -> rows_strictly_ascending(rs, i + 1u64),
+                    false -> false
                 }
             }
         }
@@ -552,15 +605,41 @@ public machine validate_installation_reach_resolutions(
     }
 }
 
-// `O(log S)` lookup of a specialized requirement row in a `requirement_id`-sorted slice.
-// Returns `rows.length` when absent.
+// `O(log S)` lookup of a specialized requirement row in a `requirement_id`-sorted slice,
+// with `O(1)` empty/range rejection and endpoint hits. Returns `rows.length` when absent.
 public machine lookup_specialized_requirement(
     rows: @[SpecializedRequirementRow],
     requirement_id: u64
 ) -> u64
     reaches none
 {
-    search(rows, requirement_id, 0u64, rows.length)
+    transition rows.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: u64 = rows[0u64].requirement_id;
+            transition requirement_id < first {
+                true -> rows.length,
+                false -> {
+                    transition requirement_id == first {
+                        true -> 0u64,
+                        false -> {
+                            let last_idx: u64 = rows.length - 1u64;
+                            let last: u64 = rows[last_idx].requirement_id;
+                            transition requirement_id > last {
+                                true -> rows.length,
+                                false -> {
+                                    transition requirement_id == last {
+                                        true -> last_idx,
+                                        false -> search(rows, requirement_id, 0u64, rows.length)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     machine search(
         arr: @[SpecializedRequirementRow],
@@ -604,15 +683,41 @@ public machine lookup_specialized_requirement(
     }
 }
 
-// `O(log E)` lookup of an external requirement application in a `requirement_id`-sorted slice.
-// Returns `rows.length` when absent.
+// `O(log E)` lookup of an external requirement application in a `requirement_id`-sorted slice,
+// with `O(1)` empty/range rejection and endpoint hits. Returns `rows.length` when absent.
 public machine lookup_external_requirement(
     rows: @[ExternalRequirementRow],
     requirement_id: u64
 ) -> u64
     reaches none
 {
-    search(rows, requirement_id, 0u64, rows.length)
+    transition rows.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: u64 = rows[0u64].requirement_id;
+            transition requirement_id < first {
+                true -> rows.length,
+                false -> {
+                    transition requirement_id == first {
+                        true -> 0u64,
+                        false -> {
+                            let last_idx: u64 = rows.length - 1u64;
+                            let last: u64 = rows[last_idx].requirement_id;
+                            transition requirement_id > last {
+                                true -> rows.length,
+                                false -> {
+                                    transition requirement_id == last {
+                                        true -> last_idx,
+                                        false -> search(rows, requirement_id, 0u64, rows.length)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     machine search(
         arr: @[ExternalRequirementRow],

@@ -96,6 +96,20 @@ fn lookup_sorted_plan_index(
     sorted_plans: &[(u64, usize)],
     report_fingerprint: u64,
 ) -> Option<usize> {
+    let &(first, first_plan) = sorted_plans.first()?;
+    if report_fingerprint < first {
+        return None;
+    }
+    if report_fingerprint == first {
+        return Some(first_plan);
+    }
+    let &(last, last_plan) = sorted_plans.last()?;
+    if report_fingerprint > last {
+        return None;
+    }
+    if report_fingerprint == last {
+        return Some(last_plan);
+    }
     sorted_plans
         .binary_search_by_key(&report_fingerprint, |&(fingerprint, _)| fingerprint)
         .ok()

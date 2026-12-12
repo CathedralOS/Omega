@@ -523,7 +523,9 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
             .enumerate()
             .map(|(index, method)| (method.requirement_identity, index))
             .collect();
-        indexed.sort_unstable();
+        if !indexed.is_sorted() {
+            indexed.sort_unstable();
+        }
         indexed
     } else {
         Vec::new()
@@ -628,15 +630,30 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     .enumerate()
                     .any(|(i, route)| premise.establishment_routes[i + 1..].contains(route))
             } else {
-                let mut route_refs = premise.establishment_routes.iter().collect::<Vec<_>>();
-                route_refs.sort_unstable_by(|left, right| {
-                    left.kind.cmp(&right.kind).then_with(|| {
-                        plan.schema
-                            .identity_text(left.requirement_identity)
-                            .cmp(plan.schema.identity_text(right.requirement_identity))
-                    })
-                });
-                route_refs.windows(2).any(|pair| pair[0] == pair[1])
+                let route_cmp =
+                    |left: &crate::plans::ServiceProgressEstablishmentRoute,
+                     right: &crate::plans::ServiceProgressEstablishmentRoute| {
+                        left.kind.cmp(&right.kind).then_with(|| {
+                            plan.schema
+                                .identity_text(left.requirement_identity)
+                                .cmp(plan.schema.identity_text(right.requirement_identity))
+                        })
+                    };
+                if premise
+                    .establishment_routes
+                    .windows(2)
+                    .all(|pair| route_cmp(&pair[0], &pair[1]) == std::cmp::Ordering::Less)
+                {
+                    false
+                } else {
+                    let mut route_refs = premise.establishment_routes.iter().collect::<Vec<_>>();
+                    if !route_refs.is_sorted_by(|left, right| {
+                        route_cmp(left, right) != std::cmp::Ordering::Greater
+                    }) {
+                        route_refs.sort_unstable_by(|left, right| route_cmp(left, right));
+                    }
+                    route_refs.windows(2).any(|pair| pair[0] == pair[1])
+                }
             };
             if has_duplicate_route {
                 errors.push(PlanValidationError::ProgressPremiseDuplicateRoute {
@@ -782,7 +799,12 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
             });
         }
     }
-    if plan.rows.len() > 1 {
+    if plan.rows.len() > 1
+        && !plan
+            .rows
+            .windows(2)
+            .all(|pair| pair[0].requirement_identity < pair[1].requirement_identity)
+    {
         let mut stack_buf = [plan.rows[0].requirement_identity; 32];
         let mut heap_buf;
         let selected_requirements: &mut [_] = if plan.rows.len() <= stack_buf.len() {
@@ -798,7 +820,9 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                 .collect::<Vec<_>>();
             &mut heap_buf
         };
-        selected_requirements.sort_unstable();
+        if !selected_requirements.is_sorted() {
+            selected_requirements.sort_unstable();
+        }
         for pair in selected_requirements
             .windows(2)
             .filter(|pair| pair[0] == pair[1])
