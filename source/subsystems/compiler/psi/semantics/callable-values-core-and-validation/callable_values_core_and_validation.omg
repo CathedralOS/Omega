@@ -71,7 +71,7 @@ public machine lookup_value_row(
 ) -> LookupResult
     requires len <= rows.length
 {
-    lookup_value_loop(rows, len, value_id, 0u64, len, 64u64)
+    lookup_value_loop(rows, len, value_id, 0u64, len)
 }
 
 machine lookup_value_loop(
@@ -79,29 +79,32 @@ machine lookup_value_loop(
     len: u64,
     value_id: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> LookupResult
-    requires len <= rows.length
-    terminates by fuel
+    requires len <= rows.length && lo <= hi && hi <= len
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> LookupResult { found: false, index: lo },
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < len && mid < rows.length {
-                true -> {
-                    let cur_id: u64 = rows[mid].value_id;
-                    match cur_id == value_id {
-                        true -> LookupResult { found: true, index: mid },
-                        false ->
-                            match cur_id < value_id {
-                                true -> lookup_value_loop(rows, len, value_id, mid +% 1u64, hi, fuel - 1u64),
-                                false -> lookup_value_loop(rows, len, value_id, lo, mid, fuel - 1u64)
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match lo <= mid && mid < hi {
+                false -> LookupResult { found: false, index: lo },
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> LookupResult { found: false, index: lo },
+                        true -> {
+                            let cur_id: u64 = rows[mid].value_id;
+                            match cur_id == value_id {
+                                true -> LookupResult { found: true, index: mid },
+                                false ->
+                                    match cur_id < value_id {
+                                        true -> lookup_value_loop(rows, len, value_id, mid + 1u64, hi),
+                                        false -> lookup_value_loop(rows, len, value_id, lo, mid)
+                                    }
                             }
+                        }
                     }
-                },
-                false -> LookupResult { found: false, index: lo }
             }
         }
     }
@@ -208,26 +211,30 @@ machine lookup_binding_loop(
     bindings: @[BoundaryBinding],
     boundary_id: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> LookupResult
-    terminates by fuel
+    requires lo <= hi && hi <= bindings.length
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> LookupResult { found: false, index: lo },
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < bindings.length {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match lo <= mid && mid < hi {
+                false -> LookupResult { found: false, index: lo },
                 true ->
-                    match bindings[mid].boundary_id == boundary_id {
-                        true -> LookupResult { found: true, index: mid },
-                        false ->
-                            match bindings[mid].boundary_id < boundary_id {
-                                true -> lookup_binding_loop(bindings, boundary_id, mid +% 1u64, hi, fuel - 1u64),
-                                false -> lookup_binding_loop(bindings, boundary_id, lo, mid, fuel - 1u64)
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> LookupResult { found: false, index: lo },
+                        true ->
+                            match bindings[mid].boundary_id == boundary_id {
+                                true -> LookupResult { found: true, index: mid },
+                                false ->
+                                    match bindings[mid].boundary_id < boundary_id {
+                                        true -> lookup_binding_loop(bindings, boundary_id, mid + 1u64, hi),
+                                        false -> lookup_binding_loop(bindings, boundary_id, lo, mid)
+                                    }
                             }
-                    },
-                false -> LookupResult { found: false, index: lo }
+                    }
             }
         }
     }
@@ -243,7 +250,7 @@ public machine resolve_bound_machine(
     match !has_boundary {
         true -> BoundMachineResult { status: ERR_OK, is_bound: false, machine_id: 0u64 },
         false -> {
-            let found: LookupResult = lookup_binding_loop(bindings, boundary_id, 0u64, bindings.length, 64u64);
+            let found: LookupResult = lookup_binding_loop(bindings, boundary_id, 0u64, bindings.length);
             match found.found && found.index < bindings.length {
                 false -> BoundMachineResult { status: ERR_OK, is_bound: false, machine_id: 0u64 },
                 true ->
@@ -268,26 +275,30 @@ machine lookup_sorted_u64_loop(
     values: @[u64],
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> bool
-    terminates by fuel
+    requires lo <= hi && hi <= values.length
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < values.length {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match lo <= mid && mid < hi {
+                false -> false,
                 true ->
-                    match values[mid] == target {
-                        true -> true,
-                        false ->
-                            match values[mid] < target {
-                                true -> lookup_sorted_u64_loop(values, target, mid +% 1u64, hi, fuel - 1u64),
-                                false -> lookup_sorted_u64_loop(values, target, lo, mid, fuel - 1u64)
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> false,
+                        true ->
+                            match values[mid] == target {
+                                true -> true,
+                                false ->
+                                    match values[mid] < target {
+                                        true -> lookup_sorted_u64_loop(values, target, mid + 1u64, hi),
+                                        false -> lookup_sorted_u64_loop(values, target, lo, mid)
+                                    }
                             }
-                    },
-                false -> false
+                    }
             }
         }
     }
@@ -319,7 +330,7 @@ machine validate_sorted_bindings_loop(
             match dup {
                 true -> ERR_COMPETING_BODIES,
                 false ->
-                    match lookup_sorted_u64_loop(body_ids, bindings[idx].machine_id, 0u64, body_ids.length, 64u64) {
+                    match lookup_sorted_u64_loop(body_ids, bindings[idx].machine_id, 0u64, body_ids.length) {
                         false -> ERR_MISSING_BODY,
                         true -> validate_sorted_bindings_loop(bindings, body_ids, idx + 1u64)
                     }

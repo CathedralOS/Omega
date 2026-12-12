@@ -147,26 +147,27 @@ machine inline_data_loop(
     decls: @[InlineTypeDecl],
     pending: IdStack,
     visited: IdStack,
-    fuel: u64
+    rem_vis: u64
 ) -> bool
     requires pending.len <= 32u64
     requires visited.len <= 32u64
-    terminates by fuel
+    requires rem_vis <= 32u64
+    terminates by 33u64 * rem_vis + pending.len
 {
     transition (pending.len == 0u64) {
         true -> true,
         false -> {
-            transition (fuel == 0u64 || visited.len >= 32u64) {
+            transition (rem_vis == 0u64 || visited.len >= 32u64) {
                 true -> false,
                 false -> {
                     let top_idx: u64 = pending.len - 1u64;
                     let id: u64 = pending.items[top_idx];
                     let popped: IdStack = IdStack { len: top_idx, items: pending.items };
-                    let next_fuel: u64 = fuel - 1u64;
                     transition (stack_contains_loop(visited, id, 0u64)) {
-                        true -> inline_data_loop(decls, popped, visited, next_fuel),
+                        true -> inline_data_loop(decls, popped, visited, rem_vis),
                         false -> {
                             let next_visited: IdStack = stack_push(visited, id);
+                            let next_rem: u64 = rem_vis - 1u64;
                             let pos: u64 = find_decl_loop(decls, id, 0u64);
                             transition (pos < decls.length) {
                                 false -> false,
@@ -178,25 +179,34 @@ machine inline_data_loop(
                                             transition (ty.shape_kind) {
                                                 0u64 -> {
                                                     transition (non_address_scalar(ty.scalar_kind)) {
-                                                        true -> inline_data_loop(decls, popped, next_visited, next_fuel),
+                                                        true -> inline_data_loop(decls, popped, next_visited, next_rem),
                                                         false -> false
                                                     }
                                                 },
                                                 1u64 -> {
                                                     transition (non_address_scalar(ty.scalar_kind)) {
-                                                        true -> inline_data_loop(decls, popped, next_visited, next_fuel),
+                                                        true -> inline_data_loop(decls, popped, next_visited, next_rem),
                                                         false -> false
                                                     }
                                                 },
-                                                2u64 -> inline_data_loop(decls, popped, next_visited, next_fuel),
-                                                3u64 -> inline_data_loop(decls, stack_push_nonzero(popped, ty.child_a), next_visited, next_fuel),
+                                                2u64 -> inline_data_loop(decls, popped, next_visited, next_rem),
+                                                3u64 -> {
+                                                    let s1: IdStack = stack_push_nonzero(popped, ty.child_a);
+                                                    transition (33u64 * next_rem + s1.len < 33u64 * rem_vis + pending.len) {
+                                                        true -> inline_data_loop(decls, s1, next_visited, next_rem),
+                                                        false -> false
+                                                    }
+                                                },
                                                 4u64 -> {
                                                     transition (ty.has_custom_storage || (!ty.leaf_fields_inline_ok)) {
                                                         true -> false,
                                                         false -> {
                                                             let s1: IdStack = stack_push_nonzero(popped, ty.child_a);
                                                             let s2: IdStack = stack_push_nonzero(s1, ty.child_b);
-                                                            inline_data_loop(decls, s2, next_visited, next_fuel)
+                                                            transition (33u64 * next_rem + s2.len < 33u64 * rem_vis + pending.len) {
+                                                                true -> inline_data_loop(decls, s2, next_visited, next_rem),
+                                                                false -> false
+                                                            }
                                                         }
                                                     }
                                                 },
@@ -231,8 +241,8 @@ public machine inline_data_is_pure(
                         0u64 -> non_address_scalar(ty.scalar_kind),
                         1u64 -> non_address_scalar(ty.scalar_kind),
                         2u64 -> true,
-                        3u64 -> inline_data_loop(decls, stack_push(empty_stack(), root), empty_stack(), 64u64),
-                        4u64 -> inline_data_loop(decls, stack_push(empty_stack(), root), empty_stack(), 64u64),
+                        3u64 -> inline_data_loop(decls, stack_push(empty_stack(), root), empty_stack(), 32u64),
+                        4u64 -> inline_data_loop(decls, stack_push(empty_stack(), root), empty_stack(), 32u64),
                         _ -> false
                     }
                 }
@@ -294,21 +304,30 @@ machine lower_bound_routed_loop(
     rows: @[RoutedBodyRow],
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi
     requires hi <= rows.length
     ensures result <= rows.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    transition (lo >= hi || fuel == 0u64) {
+    transition (lo >= hi) {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition (rows[mid].boundary < target) {
-                true -> lower_bound_routed_loop(rows, target, mid + 1u64, hi, fuel - 1u64),
-                false -> lower_bound_routed_loop(rows, target, lo, mid, fuel - 1u64)
+            transition (lo <= mid && mid < hi) {
+                false -> lo,
+                true -> {
+                    transition (hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo) {
+                        false -> lo,
+                        true -> {
+                            transition (rows[mid].boundary < target) {
+                                true -> lower_bound_routed_loop(rows, target, mid + 1u64, hi),
+                                false -> lower_bound_routed_loop(rows, target, lo, mid)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -318,21 +337,30 @@ machine upper_bound_routed_loop(
     rows: @[RoutedBodyRow],
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi
     requires hi <= rows.length
     ensures result <= rows.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    transition (lo >= hi || fuel == 0u64) {
+    transition (lo >= hi) {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition (rows[mid].boundary <= target) {
-                true -> upper_bound_routed_loop(rows, target, mid + 1u64, hi, fuel - 1u64),
-                false -> upper_bound_routed_loop(rows, target, lo, mid, fuel - 1u64)
+            transition (lo <= mid && mid < hi) {
+                false -> lo,
+                true -> {
+                    transition (hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo) {
+                        false -> lo,
+                        true -> {
+                            transition (rows[mid].boundary <= target) {
+                                true -> upper_bound_routed_loop(rows, target, mid + 1u64, hi),
+                                false -> upper_bound_routed_loop(rows, target, lo, mid)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -342,8 +370,8 @@ public machine routed_bodies_range(
     rows: @[RoutedBodyRow],
     boundary: u64
 ) -> SliceRange {
-    let start: u64 = lower_bound_routed_loop(rows, boundary, 0u64, rows.length, 32u64);
-    let end: u64 = upper_bound_routed_loop(rows, boundary, start, rows.length, 32u64);
+    let start: u64 = lower_bound_routed_loop(rows, boundary, 0u64, rows.length);
+    let end: u64 = upper_bound_routed_loop(rows, boundary, start, rows.length);
     SliceRange { start: start, end: end }
 }
 
