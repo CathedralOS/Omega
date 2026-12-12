@@ -165,13 +165,15 @@ fn cleanup_inner(
                 )
             })
         });
+    let foreign_call_ops = collect_sorted_foreign_call_operations(function);
+    let mut shared_cfg: Option<CfgDominators> = None;
     let mut any_changed = false;
 
     if has_descriptor_load_or_copy {
         let mut inst_accesses = InstructionAccessIndex::new(function);
         let mut usage = RegisterUsage::new(function);
         let mut base_view = compute_base_views(function, &inst_accesses, &usage, &view_places);
-        let cfg = CfgDominators::compute(function);
+        let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
         let view_aliases = collect_view_aliases(function, &inst_accesses, &base_view, &view_places);
         let mutability = DescriptorMutability::analyze(function, &inst_accesses, view_aliases);
 
@@ -184,7 +186,7 @@ fn cleanup_inner(
             &usage,
             &base_view,
             &view_places,
-            &cfg,
+            cfg,
             &mutability,
         );
         let any_hoisted = !hoisted_vregs.is_empty();
@@ -210,7 +212,6 @@ fn cleanup_inner(
             flags
         };
 
-        let foreign_call_ops = collect_sorted_foreign_call_operations(function);
         let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
         let mut any_substituted = false;
         let mut visited = vec![false; function.blocks.len()];
@@ -223,7 +224,7 @@ fn cleanup_inner(
                 &usage,
                 &base_view,
                 &view_places,
-                &cfg,
+                cfg,
                 &mutability,
                 &foreign_call_ops,
                 &is_hoisted_vreg,
@@ -329,23 +330,37 @@ fn cleanup_inner(
 
     // 4. Local-slot store-to-load / load-to-load forwarding followed by
     //    dead-store elimination for strictly non-escaping local structural slots.
-    if forward_local_slot_loads(function) {
+    //    None of steps 1..6 mutate CFG block topology, so `shared_cfg` remains
+    //    valid across the entire cleanup pass.
+    if forward_local_slot_loads(function, &mut shared_cfg) {
         any_changed = true;
     }
-    if eliminate_dead_local_slot_stores(function) {
+    if eliminate_dead_local_slot_stores(function, shared_cfg.as_ref(), &foreign_call_ops) {
         any_changed = true;
     }
 
     // 5. Dominator-tree & within-block pure SSA expression reuse (within
     //    call-free regions, plus bounded cross-call scalar-float constant reuse
     //    on targets with callee-saved FP registers).
-    if reuse_pure_expressions(function, callee_saved_fp_regs) {
+    if reuse_pure_expressions(
+        function,
+        callee_saved_fp_regs,
+        &mut shared_cfg,
+        &foreign_call_ops,
+    ) {
         any_changed = true;
     }
 
     // 6. Hoist loop-invariant scalar-float constants out of natural loops into
     //    unique `Jump` preheaders when FP register headroom permits.
-    if enable_loop_float_hoist && hoist_loop_float_constants(function, callee_saved_fp_regs) {
+    if enable_loop_float_hoist
+        && hoist_loop_float_constants(
+            function,
+            callee_saved_fp_regs,
+            &mut shared_cfg,
+            &foreign_call_ops,
+        )
+    {
         any_changed = true;
     }
 
@@ -402,17 +417,67 @@ fn remove_deleted_instructions(function: &mut SelectedFunction, deleted: &[bool]
     }
 }
 
+pub(super) fn entry_block_without_predecessors(function: &SelectedFunction) -> Option<usize> {
+    let entry_block_id = function.entry_block;
+    let entry_block_index = function
+        .blocks
+        .iter()
+        .position(|block| block.id == entry_block_id)?;
+    let has_predecessor = function.blocks.iter().any(|block| {
+        terminator_successors(&block.terminator)
+            .iter()
+            .any(|successor| successor.block == entry_block_id)
+    });
+    (!has_predecessor).then_some(entry_block_index)
+}
+
 struct CfgDominators {
     entry_idx: Option<usize>,
     entry_has_preds: bool,
+    has_any_loop: bool,
     idom: Vec<usize>,
-    preds: Vec<Vec<usize>>,
-    succs: Vec<Vec<usize>>,
-    dom_children: Vec<Vec<usize>>,
+    edge_pred_counts: Vec<u32>,
+    pred_offsets: Vec<u32>,
+    pred_targets: Vec<usize>,
+    succ_offsets: Vec<u32>,
+    succ_targets: Vec<usize>,
+    dom_child_offsets: Vec<u32>,
+    dom_child_targets: Vec<usize>,
     in_loop: Vec<bool>,
 }
 
 impl CfgDominators {
+    fn block_count(&self) -> usize {
+        self.idom.len()
+    }
+
+    fn preds(&self, block_index: usize) -> &[usize] {
+        if block_index + 1 >= self.pred_offsets.len() {
+            return &[];
+        }
+        let start = self.pred_offsets[block_index] as usize;
+        let end = self.pred_offsets[block_index + 1] as usize;
+        &self.pred_targets[start..end]
+    }
+
+    fn succs(&self, block_index: usize) -> &[usize] {
+        if block_index + 1 >= self.succ_offsets.len() {
+            return &[];
+        }
+        let start = self.succ_offsets[block_index] as usize;
+        let end = self.succ_offsets[block_index + 1] as usize;
+        &self.succ_targets[start..end]
+    }
+
+    fn dom_children(&self, block_index: usize) -> &[usize] {
+        if block_index + 1 >= self.dom_child_offsets.len() {
+            return &[];
+        }
+        let start = self.dom_child_offsets[block_index] as usize;
+        let end = self.dom_child_offsets[block_index + 1] as usize;
+        &self.dom_child_targets[start..end]
+    }
+
     fn dominates(&self, ancestor: usize, mut node: usize) -> bool {
         let Some(entry) = self.entry_idx else {
             return false;
@@ -432,7 +497,7 @@ impl CfgDominators {
     }
 
     fn compute(function: &SelectedFunction) -> Self {
-        let n = function.blocks.len();
+        let block_count = function.blocks.len();
         let max_block_id = function
             .blocks
             .iter()
@@ -441,25 +506,53 @@ impl CfgDominators {
             .unwrap_or(0);
         let mut id_to_idx = vec![usize::MAX; max_block_id];
         let mut entry_idx = None;
-        for (idx, block) in function.blocks.iter().enumerate() {
-            id_to_idx[block.id.0 as usize] = idx;
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            id_to_idx[block.id.0 as usize] = block_index;
             if block.id == function.entry_block {
-                entry_idx = Some(idx);
+                entry_idx = Some(block_index);
             }
         }
 
-        let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
-        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for (idx, block) in function.blocks.iter().enumerate() {
+        // Build flat CSR successor and predecessor tables alongside raw incoming
+        // edge counts (including multi-edges) without per-block heap Vecs.
+        let mut succ_offsets = Vec::with_capacity(block_count + 1);
+        succ_offsets.push(0u32);
+        let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
+        let mut pred_counts = vec![0u32; block_count];
+        let mut edge_pred_counts = vec![0u32; block_count];
+        for block in &function.blocks {
+            let start = succ_targets.len();
             for succ in terminator_successors(&block.terminator) {
-                let s_idx = id_to_idx
+                let target_index = id_to_idx
                     .get(succ.block.0 as usize)
                     .copied()
                     .unwrap_or(usize::MAX);
-                if s_idx < n && !succs[idx].contains(&s_idx) {
-                    succs[idx].push(s_idx);
-                    preds[s_idx].push(idx);
+                if target_index < block_count {
+                    edge_pred_counts[target_index] =
+                        edge_pred_counts[target_index].saturating_add(1);
+                    if !succ_targets[start..].contains(&target_index) {
+                        succ_targets.push(target_index);
+                        pred_counts[target_index] = pred_counts[target_index].saturating_add(1);
+                    }
                 }
+            }
+            succ_offsets.push(succ_targets.len() as u32);
+        }
+
+        let mut pred_offsets = vec![0u32; block_count + 1];
+        for block_index in 0..block_count {
+            pred_offsets[block_index + 1] = pred_offsets[block_index] + pred_counts[block_index];
+        }
+        // Reuse `pred_counts` as write cursors for the CSR scatter.
+        pred_counts.copy_from_slice(&pred_offsets[..block_count]);
+        let mut pred_targets = vec![0usize; pred_offsets[block_count] as usize];
+        for source_index in 0..block_count {
+            let start = succ_offsets[source_index] as usize;
+            let end = succ_offsets[source_index + 1] as usize;
+            for &target_index in &succ_targets[start..end] {
+                let write_pos = pred_counts[target_index] as usize;
+                pred_targets[write_pos] = source_index;
+                pred_counts[target_index] += 1;
             }
         }
 
@@ -467,24 +560,31 @@ impl CfgDominators {
             return Self {
                 entry_idx: None,
                 entry_has_preds: false,
-                idom: vec![usize::MAX; n],
-                preds,
-                succs,
-                dom_children: vec![Vec::new(); n],
-                in_loop: vec![false; n],
+                has_any_loop: false,
+                idom: vec![usize::MAX; block_count],
+                edge_pred_counts,
+                pred_offsets,
+                pred_targets,
+                succ_offsets,
+                succ_targets,
+                dom_child_offsets: Vec::new(),
+                dom_child_targets: Vec::new(),
+                in_loop: vec![false; block_count],
             };
         };
-        let entry_has_preds = !preds[entry].is_empty();
+        let entry_has_preds = pred_offsets[entry] < pred_offsets[entry + 1];
 
         // Iterative postorder DFS from entry to build RPO without deep recursion.
-        let mut visited = vec![false; n];
-        let mut postorder = Vec::with_capacity(n);
+        let mut visited = vec![false; block_count];
+        let mut postorder = Vec::with_capacity(block_count);
         let mut stack: Vec<(usize, usize)> = vec![(entry, 0)];
         visited[entry] = true;
         while let Some((node, next_edge)) = stack.pop() {
-            if next_edge < succs[node].len() {
+            let succ_start = succ_offsets[node] as usize;
+            let succ_end = succ_offsets[node + 1] as usize;
+            if succ_start + next_edge < succ_end {
                 stack.push((node, next_edge + 1));
-                let target = succs[node][next_edge];
+                let target = succ_targets[succ_start + next_edge];
                 if !visited[target] {
                     visited[target] = true;
                     stack.push((target, 0));
@@ -495,26 +595,34 @@ impl CfgDominators {
         }
         postorder.reverse();
         let rpo = postorder;
-        let mut rpo_num = vec![usize::MAX; n];
+        let mut rpo_num = vec![usize::MAX; block_count];
         for (order, &node) in rpo.iter().enumerate() {
             rpo_num[node] = order;
         }
 
         // Cooper-Harvey-Kennedy iterative immediate dominators.
-        let mut idom = vec![usize::MAX; n];
+        let mut idom = vec![usize::MAX; block_count];
         idom[entry] = entry;
         if rpo.len() <= 1 {
-            let mut in_loop = vec![false; n];
-            if succs[entry].contains(&entry) {
+            let mut in_loop = vec![false; block_count];
+            let entry_start = succ_offsets[entry] as usize;
+            let entry_end = succ_offsets[entry + 1] as usize;
+            let has_any_loop = succ_targets[entry_start..entry_end].contains(&entry);
+            if has_any_loop {
                 in_loop[entry] = true;
             }
             return Self {
                 entry_idx: Some(entry),
                 entry_has_preds,
+                has_any_loop,
                 idom,
-                preds,
-                succs,
-                dom_children: vec![Vec::new(); n],
+                edge_pred_counts,
+                pred_offsets,
+                pred_targets,
+                succ_offsets,
+                succ_targets,
+                dom_child_offsets: Vec::new(),
+                dom_child_targets: Vec::new(),
                 in_loop,
             };
         }
@@ -535,7 +643,9 @@ impl CfgDominators {
             changed = false;
             for &b in rpo.iter().skip(1) {
                 let mut new_idom = usize::MAX;
-                for &p in &preds[b] {
+                let pred_start = pred_offsets[b] as usize;
+                let pred_end = pred_offsets[b + 1] as usize;
+                for &p in &pred_targets[pred_start..pred_end] {
                     if idom[p] != usize::MAX {
                         new_idom = if new_idom == usize::MAX {
                             p
@@ -551,10 +661,24 @@ impl CfgDominators {
             }
         }
 
-        let mut dom_children = vec![Vec::new(); n];
-        for (idx, &dom) in idom.iter().enumerate() {
-            if idx != entry && dom != usize::MAX {
-                dom_children[dom].push(idx);
+        let mut dom_child_counts = vec![0u32; block_count];
+        for (block_index, &dom) in idom.iter().enumerate() {
+            if block_index != entry && dom != usize::MAX {
+                dom_child_counts[dom] += 1;
+            }
+        }
+        let mut dom_child_offsets = vec![0u32; block_count + 1];
+        for block_index in 0..block_count {
+            dom_child_offsets[block_index + 1] =
+                dom_child_offsets[block_index] + dom_child_counts[block_index];
+        }
+        dom_child_counts.copy_from_slice(&dom_child_offsets[..block_count]);
+        let mut dom_child_targets = vec![0usize; dom_child_offsets[block_count] as usize];
+        for (block_index, &dom) in idom.iter().enumerate() {
+            if block_index != entry && dom != usize::MAX {
+                let write_pos = dom_child_counts[dom] as usize;
+                dom_child_targets[write_pos] = block_index;
+                dom_child_counts[dom] += 1;
             }
         }
 
@@ -574,21 +698,27 @@ impl CfgDominators {
             }
         };
 
-        let mut in_loop = vec![false; n];
+        let mut in_loop = vec![false; block_count];
+        let mut has_any_loop = false;
         let mut worklist = Vec::new();
-        for (u, edges) in succs.iter().enumerate() {
+        for u in 0..block_count {
             if idom[u] == usize::MAX {
                 continue;
             }
-            for &h in edges {
+            let succ_start = succ_offsets[u] as usize;
+            let succ_end = succ_offsets[u + 1] as usize;
+            for &h in &succ_targets[succ_start..succ_end] {
                 if rpo_num[h] <= rpo_num[u] && dominates(h, u) {
+                    has_any_loop = true;
                     in_loop[h] = true;
                     if !in_loop[u] {
                         in_loop[u] = true;
                         worklist.push(u);
                     }
                     while let Some(curr) = worklist.pop() {
-                        for &p in &preds[curr] {
+                        let pred_start = pred_offsets[curr] as usize;
+                        let pred_end = pred_offsets[curr + 1] as usize;
+                        for &p in &pred_targets[pred_start..pred_end] {
                             if idom[p] != usize::MAX && !in_loop[p] {
                                 in_loop[p] = true;
                                 worklist.push(p);
@@ -602,10 +732,15 @@ impl CfgDominators {
         Self {
             entry_idx: Some(entry),
             entry_has_preds,
+            has_any_loop,
             idom,
-            preds,
-            succs,
-            dom_children,
+            edge_pred_counts,
+            pred_offsets,
+            pred_targets,
+            succ_offsets,
+            succ_targets,
+            dom_child_offsets,
+            dom_child_targets,
             in_loop,
         }
     }
@@ -1203,7 +1338,7 @@ fn reuse_in_dom_tree(
         any_substituted,
     );
 
-    let children = &cfg.dom_children[block_idx];
+    let children = cfg.dom_children(block_idx);
     if children.is_empty() {
         return;
     }
@@ -2578,7 +2713,12 @@ fn is_pure_expr_candidate_kind(kind: SelectedInstructionKind) -> bool {
 /// segment (for constants and scalar-float conversions), and—when the target
 /// provides callee-saved FP registers—for repeated scalar-float constants
 /// across ordinary calls within the same block.
-fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs: usize) -> bool {
+fn reuse_pure_expressions(
+    function: &mut SelectedFunction,
+    callee_saved_fp_regs: usize,
+    shared_cfg: &mut Option<CfgDominators>,
+    foreign_call_ops: &[semantic_vocabulary::OperationId],
+) -> bool {
     let vreg_count = function.virtual_registers.len();
     if vreg_count == 0 || function.blocks.is_empty() {
         return false;
@@ -2599,11 +2739,10 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
         return false;
     }
 
-    let foreign_call_ops = collect_sorted_foreign_call_operations(function);
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
     let edge_transported = collect_edge_transported_registers(function);
-    let cfg = CfgDominators::compute(function);
+    let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
 
     let block_count = function.blocks.len();
     let block_has_call: Vec<bool> = function
@@ -2612,7 +2751,6 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
         .map(|block| block.instructions.iter().any(is_cse_call_barrier))
         .collect();
     let any_block_has_call = block_has_call.iter().any(|&has_call| has_call);
-    let preds = &cfg.preds;
 
     let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
@@ -2636,7 +2774,6 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
         usage: &'a RegisterUsage,
         edge_transported: &'a [bool],
         cfg: &'a CfgDominators,
-        preds: &'a [Vec<usize>],
         block_has_call: &'a [bool],
         any_block_has_call: bool,
         max_cross_call_fp_consts: usize,
@@ -2658,7 +2795,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
         if !ctx.any_block_has_call {
             return true;
         }
-        let child_preds = &ctx.preds[child];
+        let child_preds = ctx.cfg.preds(child);
         if child_preds.len() == 1 && child_preds[0] == parent {
             return true;
         }
@@ -2667,7 +2804,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
         // loop backedges into `child`) contains a call, do not keep expressions
         // from `parent` live across that call into `child`.
         if ctx.reach_marks.is_empty() {
-            ctx.reach_marks.resize(ctx.preds.len(), 0);
+            ctx.reach_marks.resize(ctx.cfg.block_count(), 0);
         }
         ctx.reach_epoch = ctx.reach_epoch.wrapping_add(1);
         if ctx.reach_epoch == 0 {
@@ -2687,7 +2824,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
             if ctx.block_has_call[b] {
                 return false;
             }
-            for &p in &ctx.preds[b] {
+            for &p in ctx.cfg.preds(b) {
                 if ctx.reach_marks[p] != epoch {
                     ctx.reach_marks[p] = epoch;
                     ctx.reach_stack.push(p);
@@ -2859,7 +2996,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
             None
         };
         scan_block(block_idx, ctx, dom_exprs);
-        for &child in &ctx.cfg.dom_children[block_idx] {
+        for &child in ctx.cfg.dom_children(block_idx) {
             if dom_exprs.is_empty() || is_call_free_from_idom(block_idx, child, ctx) {
                 walk_dom_tree(child, ctx, dom_exprs, visited);
             } else {
@@ -2876,12 +3013,11 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
 
     let mut ctx = CseContext {
         function,
-        foreign_call_ops: &foreign_call_ops,
+        foreign_call_ops,
         inst_accesses: &inst_accesses,
         usage: &usage,
         edge_transported: &edge_transported,
-        cfg: &cfg,
-        preds,
+        cfg,
         block_has_call: &block_has_call,
         any_block_has_call,
         max_cross_call_fp_consts,
@@ -2924,7 +3060,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs:
 
     // Clean up any pure `MaterializeI64` instructions that became dead after
     // reusing downstream `BitsToFloat32`/`BitsToFloat64` constants.
-    delete_dead_pure_materializations(function);
+    delete_dead_pure_materializations(function, foreign_call_ops);
     true
 }
 

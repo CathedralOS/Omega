@@ -85,6 +85,16 @@ impl KnownBits {
                 known_zeros: ((get(a).known_zeros as i64) >> s) as u64,
                 known_ones: ((get(a).known_ones as i64) >> s) as u64,
             },
+            ENode::ExtractBits(input, shift, width)
+                if super::egraph::valid_extract(shift, width) =>
+            {
+                let source = get(input);
+                let mask = u64::MAX >> (64 - width);
+                Self {
+                    known_zeros: (source.known_zeros >> shift) | !mask,
+                    known_ones: (source.known_ones >> shift) & mask,
+                }
+            }
             ENode::AndMask(a, w) | ENode::Zext(a, w) if (1..=64).contains(&w) => {
                 let mask = u64::MAX >> (64 - w);
                 Self {
@@ -104,6 +114,7 @@ impl KnownBits {
             | ENode::ShrUImm(..)
             | ENode::ShrSImm(..)
             | ENode::AndMask(..)
+            | ENode::ExtractBits(..)
             | ENode::Zext(..)
             | ENode::Sext(..)
             | ENode::Select { .. }
@@ -335,6 +346,26 @@ mod tests {
         assert!(unions.contains(&(redundant, odd)));
         assert!(unions.contains(&(identity, x)));
         assert!(!unions.iter().any(|&(c, _)| c == flip));
+    }
+
+    #[test]
+    fn extraction_retains_exactly_the_known_bits_of_the_original_shift_and_mask() {
+        let input = EClassId(0);
+        let partial = KnownBits {
+            known_zeros: 0x0420_8421_8421_8421,
+            known_ones: 0x8108_1084_1084_1084,
+        };
+        for shift in 1..=63 {
+            for width in 1..=64 - shift {
+                let field =
+                    KnownBits::transfer(ENode::ExtractBits(input, shift, width), |_| partial);
+                for right in [ENode::ShrUImm(input, shift), ENode::ShrSImm(input, shift)] {
+                    let shifted = KnownBits::transfer(right, |_| partial);
+                    let masked = KnownBits::transfer(ENode::AndMask(input, width), |_| shifted);
+                    assert_eq!(field, masked, "shift {shift}, width {width}");
+                }
+            }
+        }
     }
 
     #[test]

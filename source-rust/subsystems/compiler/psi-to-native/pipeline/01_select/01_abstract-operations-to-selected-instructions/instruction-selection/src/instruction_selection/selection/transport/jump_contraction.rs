@@ -283,70 +283,75 @@ pub(crate) fn contract(
                 );
                 block_params_dirty = false;
             }
+            // Build lookup, predecessor-count, and fallthrough-chain tables once per
+            // contraction phase and maintain them in O(1) as each action folds or
+            // bypasses blocks (avoiding O(B^2) full-table rebuilds on long jump chains).
+            id_to_pos.fill(usize::MAX);
+            for (pos, block) in function.blocks.iter().enumerate() {
+                if !removed[pos] {
+                    id_to_pos[block.id.0 as usize] = pos;
+                }
+            }
+            pred_counts.fill(0);
+            fallthrough_next.resize(function.blocks.len(), None);
+            fallthrough_next.fill(None);
+            fallthrough_claimed.resize(function.blocks.len(), false);
+            fallthrough_claimed.fill(false);
+            for (pos, block) in function.blocks.iter().enumerate() {
+                if removed[pos] {
+                    continue;
+                }
+                let succs = terminator_successors(&block.terminator);
+                for succ in &succs {
+                    let dst = id_to_pos
+                        .get(succ.block.0 as usize)
+                        .copied()
+                        .unwrap_or(usize::MAX);
+                    if dst != usize::MAX {
+                        pred_counts[dst] = pred_counts[dst].saturating_add(1);
+                    }
+                }
+                if is_conditional_branch(&block.terminator)
+                    && let Some(ft) = succs.get(1)
+                {
+                    let dst = id_to_pos
+                        .get(ft.block.0 as usize)
+                        .copied()
+                        .unwrap_or(usize::MAX);
+                    if dst != usize::MAX {
+                        fallthrough_next[pos] = Some(dst);
+                        fallthrough_claimed[dst] = true;
+                    }
+                }
+            }
+
+            enum Action {
+                FoldDirect {
+                    a_pos: usize,
+                    b_pos: usize,
+                },
+                FoldThroughEdge {
+                    a_pos: usize,
+                    e_pos: usize,
+                    b_pos: usize,
+                },
+                BypassEmptyEdge {
+                    a_pos: usize,
+                    e_pos: usize,
+                },
+                BypassEmptyBranchEdge {
+                    a_pos: usize,
+                    succ_idx: usize,
+                    e_pos: usize,
+                },
+            }
+
             loop {
-                id_to_pos.fill(usize::MAX);
-                for (pos, block) in function.blocks.iter().enumerate() {
-                    if !removed[pos] {
-                        id_to_pos[block.id.0 as usize] = pos;
-                    }
-                }
-                pred_counts.fill(0);
-                fallthrough_next.resize(function.blocks.len(), None);
-                fallthrough_next.fill(None);
-                fallthrough_claimed.resize(function.blocks.len(), false);
-                fallthrough_claimed.fill(false);
-                for (pos, block) in function.blocks.iter().enumerate() {
-                    if removed[pos] {
-                        continue;
-                    }
-                    let succs = terminator_successors(&block.terminator);
-                    for succ in &succs {
-                        let dst = id_to_pos
-                            .get(succ.block.0 as usize)
-                            .copied()
-                            .unwrap_or(usize::MAX);
-                        if dst != usize::MAX {
-                            pred_counts[dst] = pred_counts[dst].saturating_add(1);
-                        }
-                    }
-                    if is_conditional_branch(&block.terminator)
-                        && let Some(ft) = succs.get(1)
-                    {
-                        let dst = id_to_pos
-                            .get(ft.block.0 as usize)
-                            .copied()
-                            .unwrap_or(usize::MAX);
-                        if dst != usize::MAX {
-                            fallthrough_next[pos] = Some(dst);
-                            fallthrough_claimed[dst] = true;
-                        }
-                    }
-                }
-
-                enum Action {
-                    FoldDirect {
-                        a_pos: usize,
-                        b_pos: usize,
-                    },
-                    FoldThroughEdge {
-                        a_pos: usize,
-                        e_pos: usize,
-                        b_pos: usize,
-                    },
-                    BypassEmptyEdge {
-                        a_pos: usize,
-                        e_pos: usize,
-                    },
-                    BypassEmptyBranchEdge {
-                        a_pos: usize,
-                        succ_idx: usize,
-                        e_pos: usize,
-                    },
-                }
-
-                let mut action = None;
-                for a_pos in 0..function.blocks.len() {
+                let mut sweep_changed = false;
+                let mut a_pos = 0usize;
+                while a_pos < function.blocks.len() {
                     if removed[a_pos] {
+                        a_pos += 1;
                         continue;
                     }
                     let a = &function.blocks[a_pos];
@@ -355,8 +360,11 @@ pub(crate) fn contract(
                         SelectedBlockOrigin::EdgeTransfer { .. }
                             | SelectedBlockOrigin::CaseDispatch { .. }
                     ) {
+                        a_pos += 1;
                         continue;
                     }
+
+                    let mut action = None;
 
                     // Check conditional branches targeting an empty `EdgeTransfer` block
                     // (for example after constant-boolean join threading removes `MaterializeI64`).
@@ -449,363 +457,372 @@ pub(crate) fn contract(
                                 break;
                             }
                         }
-                        if action.is_some() {
-                            break;
-                        }
-                        continue;
-                    }
-
-                    let SelectedTerminator::Jump {
+                    } else if let SelectedTerminator::Jump {
                         instruction: a_jump,
                         successor: a_succ,
                     } = &a.terminator
-                    else {
-                        continue;
-                    };
-                    if !jump_instruction_is_plain(a_jump, &has_mem_access)
-                        || has_live_structural_bindings(a_succ)
-                        || a_succ.structural_case.is_some()
+                        && jump_instruction_is_plain(a_jump, &has_mem_access)
+                        && !has_live_structural_bindings(a_succ)
+                        && a_succ.structural_case.is_none()
                     {
-                        continue;
-                    }
-                    let next_pos = id_to_pos
-                        .get(a_succ.block.0 as usize)
-                        .copied()
-                        .unwrap_or(usize::MAX);
-                    if next_pos == usize::MAX || next_pos == a_pos {
-                        continue;
-                    }
-                    let next = &function.blocks[next_pos];
-                    if next.id == function.entry_block || pred_counts[next_pos] != 1 {
-                        continue;
-                    }
-
-                    // Case 1: Direct `A -> Jump -> B` where `B` is Source or Operation.
-                    if matches!(
-                        next.origin,
-                        SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. }
-                    ) {
-                        if can_fold_target(
-                            function,
-                            a,
-                            next,
-                            a_jump,
-                            a_succ,
-                            None,
-                            &copy_spec,
-                            &block_access_owner,
-                            &block_param_offsets,
-                            &block_param_vregs,
-                            &mut bound_param_scratch,
-                        ) {
-                            action = Some(Action::FoldDirect {
-                                a_pos,
-                                b_pos: next_pos,
-                            });
-                            break;
+                        let next_pos = id_to_pos
+                            .get(a_succ.block.0 as usize)
+                            .copied()
+                            .unwrap_or(usize::MAX);
+                        if next_pos != usize::MAX && next_pos != a_pos {
+                            let next = &function.blocks[next_pos];
+                            if next.id != function.entry_block && pred_counts[next_pos] == 1 {
+                                // Case 1: Direct `A -> Jump -> B` where `B` is Source or Operation.
+                                if matches!(
+                                    next.origin,
+                                    SelectedBlockOrigin::Source(_)
+                                        | SelectedBlockOrigin::Operation { .. }
+                                ) {
+                                    if can_fold_target(
+                                        function,
+                                        a,
+                                        next,
+                                        a_jump,
+                                        a_succ,
+                                        None,
+                                        &copy_spec,
+                                        &block_access_owner,
+                                        &block_param_offsets,
+                                        &block_param_vregs,
+                                        &mut bound_param_scratch,
+                                    ) {
+                                        action = Some(Action::FoldDirect {
+                                            a_pos,
+                                            b_pos: next_pos,
+                                        });
+                                    }
+                                } else if matches!(
+                                    next.origin,
+                                    SelectedBlockOrigin::EdgeTransfer { .. }
+                                ) && !has_live_value_bindings(a_succ)
+                                    && let SelectedTerminator::Jump {
+                                        instruction: e_jump,
+                                        successor: e_succ,
+                                    } = &next.terminator
+                                    && jump_instruction_is_plain(e_jump, &has_mem_access)
+                                    && !has_live_structural_bindings(e_succ)
+                                    && e_succ.structural_case.is_none()
+                                {
+                                    // Case 2: `A -> Jump -> E (EdgeTransfer) -> Jump -> B`.
+                                    let b_pos = id_to_pos
+                                        .get(e_succ.block.0 as usize)
+                                        .copied()
+                                        .unwrap_or(usize::MAX);
+                                    if b_pos != usize::MAX && b_pos != next_pos {
+                                        let b = &function.blocks[b_pos];
+                                        // If `E` is completely empty and carries no live bindings, bypass `E`
+                                        // directly to `B` even when `B` has multiple predecessors.
+                                        let e_has_live_bindings = has_live_value_bindings(e_succ);
+                                        if next.instructions.is_empty()
+                                            && !e_has_live_bindings
+                                            && matches!(b.origin, SelectedBlockOrigin::Source(_))
+                                        {
+                                            action = Some(Action::BypassEmptyEdge {
+                                                a_pos,
+                                                e_pos: next_pos,
+                                            });
+                                        } else if b_pos != a_pos
+                                            && b.id != function.entry_block
+                                            && pred_counts[b_pos] == 1
+                                            && matches!(
+                                                b.origin,
+                                                SelectedBlockOrigin::Source(_)
+                                                    | SelectedBlockOrigin::Operation { .. }
+                                            )
+                                            && can_fold_target(
+                                                function,
+                                                a,
+                                                b,
+                                                e_jump,
+                                                e_succ,
+                                                Some((next, a_jump, a_succ)),
+                                                &copy_spec,
+                                                &block_access_owner,
+                                                &block_param_offsets,
+                                                &block_param_vregs,
+                                                &mut bound_param_scratch,
+                                            )
+                                        {
+                                            action = Some(Action::FoldThroughEdge {
+                                                a_pos,
+                                                e_pos: next_pos,
+                                                b_pos,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        continue;
                     }
 
-                    // Case 2: `A -> Jump -> E (EdgeTransfer) -> Jump -> B`.
-                    if !matches!(next.origin, SelectedBlockOrigin::EdgeTransfer { .. }) {
-                        continue;
-                    }
-                    if has_live_value_bindings(a_succ) {
-                        continue;
-                    }
-                    let SelectedTerminator::Jump {
-                        instruction: e_jump,
-                        successor: e_succ,
-                    } = &next.terminator
-                    else {
+                    let Some(action) = action else {
+                        a_pos += 1;
                         continue;
                     };
-                    if !jump_instruction_is_plain(e_jump, &has_mem_access)
-                        || has_live_structural_bindings(e_succ)
-                        || e_succ.structural_case.is_some()
-                    {
-                        continue;
-                    }
-                    let b_pos = id_to_pos
-                        .get(e_succ.block.0 as usize)
-                        .copied()
-                        .unwrap_or(usize::MAX);
-                    if b_pos == usize::MAX || b_pos == next_pos {
-                        continue;
-                    }
-                    let b = &function.blocks[b_pos];
+                    any_changed = true;
+                    round_changed = true;
+                    sweep_changed = true;
 
-                    // If `E` is completely empty and carries no live bindings, bypass `E` directly
-                    // to `B` even when `B` has multiple predecessors (e.g. join edges with no block params).
-                    let e_has_live_bindings = has_live_value_bindings(e_succ);
-                    if next.instructions.is_empty()
-                        && !e_has_live_bindings
-                        && matches!(b.origin, SelectedBlockOrigin::Source(_))
-                    {
-                        action = Some(Action::BypassEmptyEdge {
+                    match action {
+                        Action::BypassEmptyBranchEdge {
                             a_pos,
-                            e_pos: next_pos,
-                        });
-                        break;
-                    }
-
-                    if b_pos != a_pos
-                        && b.id != function.entry_block
-                        && pred_counts[b_pos] == 1
-                        && matches!(
-                            b.origin,
-                            SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. }
-                        )
-                        && can_fold_target(
-                            function,
-                            a,
-                            b,
-                            e_jump,
-                            e_succ,
-                            Some((next, a_jump, a_succ)),
-                            &copy_spec,
-                            &block_access_owner,
-                            &block_param_offsets,
-                            &block_param_vregs,
-                            &mut bound_param_scratch,
-                        )
-                    {
-                        action = Some(Action::FoldThroughEdge {
+                            succ_idx,
+                            e_pos,
+                        } => {
+                            let e_id = function.blocks[e_pos].id;
+                            let (mut e_prov, mut new_succ) =
+                                match &function.blocks[e_pos].terminator {
+                                    SelectedTerminator::Jump {
+                                        instruction,
+                                        successor,
+                                    } => (
+                                        instruction.provenance.clone().into_data(),
+                                        successor.clone(),
+                                    ),
+                                    _ => unreachable!(),
+                                };
+                            let b_pos = id_to_pos
+                                .get(new_succ.block.0 as usize)
+                                .copied()
+                                .unwrap_or(usize::MAX);
+                            let e_jump_work = std::mem::take(&mut e_prov.work);
+                            let e_edge = new_succ.psi_edge;
+                            new_succ.role = SelectedSuccessorRole::Semantic;
+                            let a_term = &mut function.blocks[a_pos].terminator;
+                            let a_edge = {
+                                let old_succ = &mut terminator_successors_mut(a_term)[succ_idx];
+                                let a_edge = old_succ.psi_edge;
+                                let mut combined_work = std::mem::take(&mut old_succ.work);
+                                combined_work.extend(e_jump_work);
+                                combined_work.extend(new_succ.work);
+                                new_succ.work = combined_work;
+                                **old_succ = new_succ;
+                                a_edge
+                            };
+                            e_prov.edges.extend(a_edge);
+                            e_prov.edges.extend(e_edge);
+                            merge_provenance(
+                                &mut terminator_instruction_mut(a_term).provenance,
+                                e_prov,
+                            );
+                            removed[e_pos] = true;
+                            id_to_pos[e_id.0 as usize] = usize::MAX;
+                            pred_counts[e_pos] = 0;
+                            if succ_idx == 1 {
+                                fallthrough_claimed[e_pos] = false;
+                                if b_pos != usize::MAX {
+                                    fallthrough_next[a_pos] = Some(b_pos);
+                                    fallthrough_claimed[b_pos] = true;
+                                } else {
+                                    fallthrough_next[a_pos] = None;
+                                }
+                            }
+                        }
+                        Action::BypassEmptyEdge { a_pos, e_pos } => {
+                            let e_id = function.blocks[e_pos].id;
+                            let (e_prov, mut new_succ) = match &function.blocks[e_pos].terminator {
+                                SelectedTerminator::Jump {
+                                    instruction,
+                                    successor,
+                                } => (
+                                    instruction.provenance.clone().into_data(),
+                                    successor.clone(),
+                                ),
+                                _ => unreachable!(),
+                            };
+                            let e_work = std::mem::take(&mut new_succ.work);
+                            let e_edge = new_succ.psi_edge;
+                            new_succ.role = SelectedSuccessorRole::Semantic;
+                            if let SelectedTerminator::Jump {
+                                instruction,
+                                successor,
+                            } = &mut function.blocks[a_pos].terminator
+                            {
+                                let a_work = std::mem::take(&mut successor.work);
+                                let a_edge = successor.psi_edge;
+                                let mut extra = e_prov;
+                                extra.edges.extend(a_edge);
+                                extra.edges.extend(e_edge);
+                                extra.work.extend(a_work);
+                                extra.work.extend(e_work);
+                                merge_provenance(&mut instruction.provenance, extra);
+                                *successor = new_succ;
+                            }
+                            removed[e_pos] = true;
+                            id_to_pos[e_id.0 as usize] = usize::MAX;
+                            pred_counts[e_pos] = 0;
+                        }
+                        Action::FoldDirect { a_pos, b_pos } => {
+                            let a_id = function.blocks[a_pos].id;
+                            let b_id = function.blocks[b_pos].id;
+                            let (mut a_prov, a_edge, a_work, bindings) =
+                                match &function.blocks[a_pos].terminator {
+                                    SelectedTerminator::Jump {
+                                        instruction,
+                                        successor,
+                                    } => (
+                                        instruction.provenance.clone().into_data(),
+                                        successor.psi_edge,
+                                        successor.work.clone(),
+                                        successor.bindings.clone(),
+                                    ),
+                                    _ => unreachable!(),
+                                };
+                            a_prov.edges.extend(a_edge);
+                            a_prov.work.extend(a_work);
+                            let copies = emit_binding_copies(
+                                function,
+                                &bindings,
+                                &copy_spec,
+                                catalog,
+                                &mut next_inst_id,
+                                a_edge,
+                                a_prov,
+                            )?;
+                            let a_prefix_len = (function.blocks[a_pos].instructions.len()
+                                + copies.instructions.len())
+                                as u32;
+                            let mut b_instructions =
+                                std::mem::take(&mut function.blocks[b_pos].instructions);
+                            let mut b_terminator = function.blocks[b_pos].terminator.clone();
+                            if let Some(leftover) = copies.leftover {
+                                if let Some(first) = b_instructions.first_mut().filter(|inst| {
+                                    matches!(
+                                        inst.kind,
+                                        SelectedInstructionKind::CopyI64
+                                            | SelectedInstructionKind::CopyFloat64
+                                            | SelectedInstructionKind::Float64ToVector128
+                                            | SelectedInstructionKind::Vector128ToFloat64
+                                    )
+                                }) {
+                                    merge_provenance(&mut first.provenance, leftover);
+                                } else {
+                                    let term_inst = terminator_instruction_mut(&mut b_terminator);
+                                    merge_provenance(&mut term_inst.provenance, leftover);
+                                }
+                            }
+                            let a_block = &mut function.blocks[a_pos];
+                            a_block.instructions.extend(copies.instructions);
+                            a_block.instructions.extend(b_instructions);
+                            a_block.terminator = b_terminator;
+                            shift_settlements(
+                                function,
+                                b_id,
+                                a_id,
+                                a_prefix_len,
+                                &mut has_boundary_settlement,
+                            );
+                            removed[b_pos] = true;
+                            id_to_pos[b_id.0 as usize] = usize::MAX;
+                            pred_counts[b_pos] = 0;
+                            fallthrough_next[a_pos] = fallthrough_next[b_pos].take();
+                        }
+                        Action::FoldThroughEdge {
                             a_pos,
-                            e_pos: next_pos,
+                            e_pos,
                             b_pos,
-                        });
-                        break;
+                        } => {
+                            let a_id = function.blocks[a_pos].id;
+                            let e_id = function.blocks[e_pos].id;
+                            let b_id = function.blocks[b_pos].id;
+                            let (mut combined, a_edge, a_work) =
+                                match &function.blocks[a_pos].terminator {
+                                    SelectedTerminator::Jump {
+                                        instruction,
+                                        successor,
+                                    } => (
+                                        instruction.provenance.clone().into_data(),
+                                        successor.psi_edge,
+                                        successor.work.clone(),
+                                    ),
+                                    _ => unreachable!(),
+                                };
+                            let (e_prov, e_edge, e_work, bindings) =
+                                match &function.blocks[e_pos].terminator {
+                                    SelectedTerminator::Jump {
+                                        instruction,
+                                        successor,
+                                    } => (
+                                        instruction.provenance.clone().into_data(),
+                                        successor.psi_edge,
+                                        successor.work.clone(),
+                                        successor.bindings.clone(),
+                                    ),
+                                    _ => unreachable!(),
+                                };
+                            combined.operations.extend(e_prov.operations);
+                            combined.values.extend(e_prov.values);
+                            combined.edges.extend(a_edge);
+                            combined.edges.extend(e_prov.edges);
+                            combined.edges.extend(e_edge);
+                            combined.work.extend(a_work);
+                            combined.work.extend(e_prov.work);
+                            combined.work.extend(e_work);
+                            let e_instructions =
+                                std::mem::take(&mut function.blocks[e_pos].instructions);
+                            let copies = emit_binding_copies(
+                                function,
+                                &bindings,
+                                &copy_spec,
+                                catalog,
+                                &mut next_inst_id,
+                                a_edge,
+                                combined,
+                            )?;
+                            let a_prefix_len = (function.blocks[a_pos].instructions.len()
+                                + e_instructions.len()
+                                + copies.instructions.len())
+                                as u32;
+                            let mut b_instructions =
+                                std::mem::take(&mut function.blocks[b_pos].instructions);
+                            let mut b_terminator = function.blocks[b_pos].terminator.clone();
+                            if let Some(leftover) = copies.leftover {
+                                if let Some(first) = b_instructions.first_mut().filter(|inst| {
+                                    matches!(
+                                        inst.kind,
+                                        SelectedInstructionKind::CopyI64
+                                            | SelectedInstructionKind::CopyFloat64
+                                            | SelectedInstructionKind::Float64ToVector128
+                                            | SelectedInstructionKind::Vector128ToFloat64
+                                    )
+                                }) {
+                                    merge_provenance(&mut first.provenance, leftover);
+                                } else {
+                                    let term_inst = terminator_instruction_mut(&mut b_terminator);
+                                    merge_provenance(&mut term_inst.provenance, leftover);
+                                }
+                            }
+                            let a_block = &mut function.blocks[a_pos];
+                            a_block.instructions.extend(e_instructions);
+                            a_block.instructions.extend(copies.instructions);
+                            a_block.instructions.extend(b_instructions);
+                            a_block.terminator = b_terminator;
+                            shift_settlements(
+                                function,
+                                b_id,
+                                a_id,
+                                a_prefix_len,
+                                &mut has_boundary_settlement,
+                            );
+                            removed[e_pos] = true;
+                            id_to_pos[e_id.0 as usize] = usize::MAX;
+                            pred_counts[e_pos] = 0;
+                            removed[b_pos] = true;
+                            id_to_pos[b_id.0 as usize] = usize::MAX;
+                            pred_counts[b_pos] = 0;
+                            fallthrough_next[a_pos] = fallthrough_next[b_pos].take();
+                        }
                     }
+                    // Keep `a_pos` unchanged so newly exposed outgoing chains
+                    // from `a_pos` collapse in O(chain_len) without rescanning `0..a_pos`.
                 }
-
-                let Some(action) = action else {
+                if !sweep_changed {
                     break;
-                };
-                any_changed = true;
-                round_changed = true;
-
-                match action {
-                    Action::BypassEmptyBranchEdge {
-                        a_pos,
-                        succ_idx,
-                        e_pos,
-                    } => {
-                        let (mut e_prov, mut new_succ) = match &function.blocks[e_pos].terminator {
-                            SelectedTerminator::Jump {
-                                instruction,
-                                successor,
-                            } => (
-                                instruction.provenance.clone().into_data(),
-                                successor.clone(),
-                            ),
-                            _ => unreachable!(),
-                        };
-                        let e_jump_work = std::mem::take(&mut e_prov.work);
-                        let e_edge = new_succ.psi_edge;
-                        new_succ.role = SelectedSuccessorRole::Semantic;
-                        let a_term = &mut function.blocks[a_pos].terminator;
-                        let a_edge = {
-                            let old_succ = &mut terminator_successors_mut(a_term)[succ_idx];
-                            let a_edge = old_succ.psi_edge;
-                            let mut combined_work = std::mem::take(&mut old_succ.work);
-                            combined_work.extend(e_jump_work);
-                            combined_work.extend(new_succ.work);
-                            new_succ.work = combined_work;
-                            **old_succ = new_succ;
-                            a_edge
-                        };
-                        e_prov.edges.extend(a_edge);
-                        e_prov.edges.extend(e_edge);
-                        merge_provenance(
-                            &mut terminator_instruction_mut(a_term).provenance,
-                            e_prov,
-                        );
-                        removed[e_pos] = true;
-                    }
-                    Action::BypassEmptyEdge { a_pos, e_pos } => {
-                        let (e_prov, mut new_succ) = match &function.blocks[e_pos].terminator {
-                            SelectedTerminator::Jump {
-                                instruction,
-                                successor,
-                            } => (
-                                instruction.provenance.clone().into_data(),
-                                successor.clone(),
-                            ),
-                            _ => unreachable!(),
-                        };
-                        let e_work = std::mem::take(&mut new_succ.work);
-                        let e_edge = new_succ.psi_edge;
-                        new_succ.role = SelectedSuccessorRole::Semantic;
-                        if let SelectedTerminator::Jump {
-                            instruction,
-                            successor,
-                        } = &mut function.blocks[a_pos].terminator
-                        {
-                            let a_work = std::mem::take(&mut successor.work);
-                            let a_edge = successor.psi_edge;
-                            let mut extra = e_prov;
-                            extra.edges.extend(a_edge);
-                            extra.edges.extend(e_edge);
-                            extra.work.extend(a_work);
-                            extra.work.extend(e_work);
-                            merge_provenance(&mut instruction.provenance, extra);
-                            *successor = new_succ;
-                        }
-                        removed[e_pos] = true;
-                    }
-                    Action::FoldDirect { a_pos, b_pos } => {
-                        let a_id = function.blocks[a_pos].id;
-                        let b_id = function.blocks[b_pos].id;
-                        let (mut a_prov, a_edge, a_work, bindings) =
-                            match &function.blocks[a_pos].terminator {
-                                SelectedTerminator::Jump {
-                                    instruction,
-                                    successor,
-                                } => (
-                                    instruction.provenance.clone().into_data(),
-                                    successor.psi_edge,
-                                    successor.work.clone(),
-                                    successor.bindings.clone(),
-                                ),
-                                _ => unreachable!(),
-                            };
-                        a_prov.edges.extend(a_edge);
-                        a_prov.work.extend(a_work);
-                        let copies = emit_binding_copies(
-                            function,
-                            &bindings,
-                            &copy_spec,
-                            catalog,
-                            &mut next_inst_id,
-                            a_edge,
-                            a_prov,
-                        )?;
-                        let a_prefix_len = (function.blocks[a_pos].instructions.len()
-                            + copies.instructions.len())
-                            as u32;
-                        let mut b_instructions =
-                            std::mem::take(&mut function.blocks[b_pos].instructions);
-                        let mut b_terminator = function.blocks[b_pos].terminator.clone();
-                        if let Some(leftover) = copies.leftover {
-                            if let Some(first) = b_instructions.first_mut().filter(|inst| {
-                                matches!(
-                                    inst.kind,
-                                    SelectedInstructionKind::CopyI64
-                                        | SelectedInstructionKind::CopyFloat64
-                                        | SelectedInstructionKind::Float64ToVector128
-                                        | SelectedInstructionKind::Vector128ToFloat64
-                                )
-                            }) {
-                                merge_provenance(&mut first.provenance, leftover);
-                            } else {
-                                let term_inst = terminator_instruction_mut(&mut b_terminator);
-                                merge_provenance(&mut term_inst.provenance, leftover);
-                            }
-                        }
-                        let a_block = &mut function.blocks[a_pos];
-                        a_block.instructions.extend(copies.instructions);
-                        a_block.instructions.extend(b_instructions);
-                        a_block.terminator = b_terminator;
-                        shift_settlements(
-                            function,
-                            b_id,
-                            a_id,
-                            a_prefix_len,
-                            &mut has_boundary_settlement,
-                        );
-                        removed[b_pos] = true;
-                    }
-                    Action::FoldThroughEdge {
-                        a_pos,
-                        e_pos,
-                        b_pos,
-                    } => {
-                        let a_id = function.blocks[a_pos].id;
-                        let b_id = function.blocks[b_pos].id;
-                        let (mut combined, a_edge, a_work) =
-                            match &function.blocks[a_pos].terminator {
-                                SelectedTerminator::Jump {
-                                    instruction,
-                                    successor,
-                                } => (
-                                    instruction.provenance.clone().into_data(),
-                                    successor.psi_edge,
-                                    successor.work.clone(),
-                                ),
-                                _ => unreachable!(),
-                            };
-                        let (e_prov, e_edge, e_work, bindings) =
-                            match &function.blocks[e_pos].terminator {
-                                SelectedTerminator::Jump {
-                                    instruction,
-                                    successor,
-                                } => (
-                                    instruction.provenance.clone().into_data(),
-                                    successor.psi_edge,
-                                    successor.work.clone(),
-                                    successor.bindings.clone(),
-                                ),
-                                _ => unreachable!(),
-                            };
-                        combined.operations.extend(e_prov.operations);
-                        combined.values.extend(e_prov.values);
-                        combined.edges.extend(a_edge);
-                        combined.edges.extend(e_prov.edges);
-                        combined.edges.extend(e_edge);
-                        combined.work.extend(a_work);
-                        combined.work.extend(e_prov.work);
-                        combined.work.extend(e_work);
-                        let e_instructions =
-                            std::mem::take(&mut function.blocks[e_pos].instructions);
-                        let copies = emit_binding_copies(
-                            function,
-                            &bindings,
-                            &copy_spec,
-                            catalog,
-                            &mut next_inst_id,
-                            a_edge,
-                            combined,
-                        )?;
-                        let a_prefix_len = (function.blocks[a_pos].instructions.len()
-                            + e_instructions.len()
-                            + copies.instructions.len())
-                            as u32;
-                        let mut b_instructions =
-                            std::mem::take(&mut function.blocks[b_pos].instructions);
-                        let mut b_terminator = function.blocks[b_pos].terminator.clone();
-                        if let Some(leftover) = copies.leftover {
-                            if let Some(first) = b_instructions.first_mut().filter(|inst| {
-                                matches!(
-                                    inst.kind,
-                                    SelectedInstructionKind::CopyI64
-                                        | SelectedInstructionKind::CopyFloat64
-                                        | SelectedInstructionKind::Float64ToVector128
-                                        | SelectedInstructionKind::Vector128ToFloat64
-                                )
-                            }) {
-                                merge_provenance(&mut first.provenance, leftover);
-                            } else {
-                                let term_inst = terminator_instruction_mut(&mut b_terminator);
-                                merge_provenance(&mut term_inst.provenance, leftover);
-                            }
-                        }
-                        let a_block = &mut function.blocks[a_pos];
-                        a_block.instructions.extend(e_instructions);
-                        a_block.instructions.extend(copies.instructions);
-                        a_block.instructions.extend(b_instructions);
-                        a_block.terminator = b_terminator;
-                        shift_settlements(
-                            function,
-                            b_id,
-                            a_id,
-                            a_prefix_len,
-                            &mut has_boundary_settlement,
-                        );
-                        removed[e_pos] = true;
-                        removed[b_pos] = true;
-                    }
                 }
             }
         }
@@ -906,6 +923,7 @@ fn tail_duplicate_empty_returns(
     // candidate empty or single-copy `ReturnUnit`/`ReturnScalar` block AND at
     // least one live block ends in a plain `Jump`.
     let mut has_return_block_candidate = false;
+    let mut has_return_scalar_candidate = false;
     let mut has_plain_jump = false;
     for (pos, block) in function.blocks.iter().enumerate() {
         if removed[pos] {
@@ -931,10 +949,13 @@ fn tail_duplicate_empty_returns(
                         .unwrap_or(false) =>
             {
                 has_return_block_candidate = true;
+                if instruction.kind == SelectedInstructionKind::ReturnScalar {
+                    has_return_scalar_candidate = true;
+                }
             }
             _ => {}
         }
-        if has_return_block_candidate && has_plain_jump {
+        if has_return_scalar_candidate && has_plain_jump {
             break;
         }
     }
@@ -955,39 +976,44 @@ fn tail_duplicate_empty_returns(
         }
     }
 
-    // Count uses of each virtual register so we can fold a trailing single-use
-    // `CopyI64` directly into the duplicated `ReturnScalar`.
-    let vreg_count = function.virtual_registers.len();
-    let mut vreg_uses = vec![0u32; vreg_count];
-    for (pos, block) in function.blocks.iter().enumerate() {
-        if removed[pos] {
-            continue;
-        }
-        for inst in block
-            .instructions
-            .iter()
-            .chain(std::iter::once(terminator_instruction(&block.terminator)))
-        {
-            for op in &inst.operands {
-                if matches!(
-                    op.access,
-                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                ) && let Some(slot) = vreg_uses.get_mut(op.virtual_register.0 as usize)
-                {
-                    *slot = slot.saturating_add(1);
+    // Only scan virtual-register use counts when at least one `ReturnScalar`
+    // candidate exists; `ReturnUnit` tail duplication never reads `vreg_uses`.
+    let vreg_uses = if has_return_scalar_candidate {
+        let vreg_count = function.virtual_registers.len();
+        let mut uses = vec![0u32; vreg_count];
+        for (pos, block) in function.blocks.iter().enumerate() {
+            if removed[pos] {
+                continue;
+            }
+            for inst in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                for op in &inst.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                    ) && let Some(slot) = uses.get_mut(op.virtual_register.0 as usize)
+                    {
+                        *slot = slot.saturating_add(1);
+                    }
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.bindings {
+                    if let SelectedValueTransport::Registers { argument, .. } = binding.transport
+                        && let Some(slot) = uses.get_mut(argument.0 as usize)
+                    {
+                        *slot = slot.saturating_add(1);
+                    }
                 }
             }
         }
-        for succ in terminator_successors(&block.terminator) {
-            for binding in &succ.bindings {
-                if let SelectedValueTransport::Registers { argument, .. } = binding.transport
-                    && let Some(slot) = vreg_uses.get_mut(argument.0 as usize)
-                {
-                    *slot = slot.saturating_add(1);
-                }
-            }
-        }
-    }
+        uses
+    } else {
+        Vec::new()
+    };
 
     // Identify `ReturnUnit` / `ReturnScalar` blocks with empty body (or a single
     // value-forwarding `CopyI64`/`CopyFloat64` feeding `ReturnScalar`) eligible for
@@ -1239,17 +1265,19 @@ fn tail_duplicate_empty_returns(
             }
         }
     }
+    let mut dead_return_blocks: Vec<SelectedBlockId> = Vec::new();
     for candidate in candidates {
         if !still_referenced[candidate.pos] {
             removed[candidate.pos] = true;
-            let dead_block = function.blocks[candidate.pos].id;
-            for vreg in &mut function.virtual_registers {
-                if matches!(
-                    vreg.origin,
-                    VirtualRegisterOrigin::BlockParameter { block, .. } if block == dead_block
-                ) {
-                    vreg.origin = VirtualRegisterOrigin::ActivationOwner;
-                }
+            dead_return_blocks.push(function.blocks[candidate.pos].id);
+        }
+    }
+    if !dead_return_blocks.is_empty() {
+        for vreg in &mut function.virtual_registers {
+            if let VirtualRegisterOrigin::BlockParameter { block, .. } = vreg.origin
+                && dead_return_blocks.contains(&block)
+            {
+                vreg.origin = VirtualRegisterOrigin::ActivationOwner;
             }
         }
     }
@@ -2516,6 +2544,8 @@ pub(crate) fn fuse_rotate_right(
     let has_settlements = !function.contracts.boundary_settlements.is_empty();
     let mut settlement_remaps: Vec<(selected_instructions::SelectedBlockId, Vec<u32>)> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
+    let mut single_def_pos = vec![usize::MAX; vreg_count];
+    let mut touched_single_defs: Vec<usize> = Vec::new();
     let mut any_fused = false;
 
     for block in &mut function.blocks {
@@ -2525,6 +2555,17 @@ pub(crate) fn fuse_rotate_right(
         let len = block.instructions.len();
         deleted.clear();
         deleted.resize(len, false);
+        for (inst_pos, inst) in block.instructions.iter().enumerate() {
+            for op in &inst.operands {
+                if op.access == register_model::RegisterOperandAccess::Def {
+                    let vreg_idx = op.virtual_register.0 as usize;
+                    if vreg_idx < vreg_count && defs[vreg_idx] == 1 {
+                        single_def_pos[vreg_idx] = inst_pos;
+                        touched_single_defs.push(vreg_idx);
+                    }
+                }
+            }
+        }
         let mut block_changed = false;
 
         for k in 2..len {
@@ -2580,31 +2621,12 @@ pub(crate) fn fuse_rotate_right(
                 continue;
             }
 
-            // Locate the two defining shift instructions earlier in this block.
-            let mut idx0: Option<usize> = None;
-            let mut idx1: Option<usize> = None;
-            for p in (0..k).rev() {
-                if deleted[p] {
-                    continue;
-                }
-                let inst = &block.instructions[p];
-                if inst.operands.len() == 2
-                    && inst.operands[1].access == register_model::RegisterOperandAccess::Def
-                {
-                    let def_reg = inst.operands[1].virtual_register;
-                    if def_reg == r0 && idx0.is_none() {
-                        idx0 = Some(p);
-                    } else if def_reg == r1 && idx1.is_none() {
-                        idx1 = Some(p);
-                    }
-                    if idx0.is_some() && idx1.is_some() {
-                        break;
-                    }
-                }
-            }
-            let (Some(i0), Some(i1)) = (idx0, idx1) else {
+            // Locate the two single-def shift instructions earlier in this block in O(1).
+            let i0 = single_def_pos[r0_idx];
+            let i1 = single_def_pos[r1_idx];
+            if i0 >= k || i1 >= k || deleted[i0] || deleted[i1] {
                 continue;
-            };
+            }
 
             let inspect_shift =
                 |idx: usize| -> Option<(bool, u8, selected_instructions::SelectedOperand, bool)> {
@@ -2670,27 +2692,45 @@ pub(crate) fn fuse_rotate_right(
             // and that `dst_op` feeds a single 32-bit masking instruction `z`
             // in this block. We then rewrite `z` into `RotateRightI32Immediate`
             // and delete `k` (plus single-use shifts `i0`/`i1`).
-            let is_const_u32_mask =
-                |vreg: selected_instructions::VirtualRegisterId, before: usize| -> bool {
-                    for p in (0..before).rev() {
-                        if deleted[p] {
-                            continue;
-                        }
-                        let inst = &block.instructions[p];
-                        if inst.operands.len() == 1
-                            && inst.operands[0].access == register_model::RegisterOperandAccess::Def
-                            && inst.operands[0].virtual_register == vreg
-                        {
-                            return matches!(
-                                inst.kind,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: semantic_vocabulary::IntegerValue::Unsigned(0xffff_ffff),
-                                }
-                            );
-                        }
+            let is_const_u32_mask = |vreg: selected_instructions::VirtualRegisterId,
+                                     before: usize|
+             -> bool {
+                let vreg_idx = vreg.0 as usize;
+                if vreg_idx < vreg_count && defs[vreg_idx] == 1 {
+                    let p = single_def_pos[vreg_idx];
+                    if p >= before || deleted[p] {
+                        return false;
                     }
-                    false
-                };
+                    let inst = &block.instructions[p];
+                    return inst.operands.len() == 1
+                        && inst.operands[0].access == register_model::RegisterOperandAccess::Def
+                        && inst.operands[0].virtual_register == vreg
+                        && matches!(
+                            inst.kind,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: semantic_vocabulary::IntegerValue::Unsigned(0xffff_ffff),
+                            }
+                        );
+                }
+                for p in (0..before).rev() {
+                    if deleted[p] {
+                        continue;
+                    }
+                    let inst = &block.instructions[p];
+                    if inst.operands.len() == 1
+                        && inst.operands[0].access == register_model::RegisterOperandAccess::Def
+                        && inst.operands[0].virtual_register == vreg
+                    {
+                        return matches!(
+                            inst.kind,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: semantic_vocabulary::IntegerValue::Unsigned(0xffff_ffff),
+                            }
+                        );
+                    }
+                }
+                false
+            };
 
             let mut target_idx = k;
             let mut target_dst = dst_op;
@@ -2711,89 +2751,78 @@ pub(crate) fn fuse_rotate_right(
                 {
                     continue;
                 }
-                // Check that `src_reg` is zero-extended to <= 32 bits earlier in this block.
+                // Check that `src_reg` is zero-extended to <= 32 bits earlier in this block (O(1)).
                 let mut src_u32_clean = false;
                 let mut src_unmasked: Option<(usize, selected_instructions::SelectedOperand)> =
                     None;
-                for p in (0..i0.min(i1)).rev() {
-                    if deleted[p] {
-                        continue;
-                    }
+                let src_def_idx = single_def_pos[src_idx];
+                if src_def_idx < i0.min(i1) && !deleted[src_def_idx] {
+                    let p = src_def_idx;
                     let inst = &block.instructions[p];
-                    let def_op = inst.operands.iter().find(|op| {
-                        op.access == register_model::RegisterOperandAccess::Def
-                            && op.virtual_register == src_reg
-                    });
-                    if def_op.is_some() {
-                        src_u32_clean = match inst.kind {
-                            SelectedInstructionKind::ZeroExtendU32
-                            | SelectedInstructionKind::ZeroExtendU16
-                            | SelectedInstructionKind::ZeroExtendU8
-                            | SelectedInstructionKind::RotateRightI32Immediate { .. } => true,
-                            SelectedInstructionKind::BitwiseAndI64Mask { width } => width <= 32,
-                            SelectedInstructionKind::BitwiseAndI64Immediate { mask } => {
-                                mask <= 0xffff_ffff
-                            }
-                            SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
-                                is_const_u32_mask(inst.operands[0].virtual_register, p)
-                                    || is_const_u32_mask(inst.operands[1].virtual_register, p)
-                            }
-                            _ => false,
-                        };
-                        // If `src_reg` is purely a 32-bit mask of an unmasked operand `raw`,
-                        // `RotateRightI32Immediate` ignores bits 32..63 so we can feed `raw`
-                        // directly and drop the leading mask when `src_reg` has no other uses.
-                        if inst.implicit_uses.is_empty()
-                            && inst.implicit_defs.is_empty()
-                            && inst.provenance.edges.is_empty()
-                            && del0
-                            && del1
-                            && uses[src_idx] == 2
-                            && !pinned_or_tied[src_idx]
-                        {
-                            let raw_op = match inst.kind {
-                                SelectedInstructionKind::ZeroExtendU32
-                                | SelectedInstructionKind::BitwiseAndI64Mask { width: 32 }
-                                | SelectedInstructionKind::BitwiseAndI64Immediate {
-                                    mask: 0xffff_ffff,
-                                } if inst.operands.len() == 2
-                                    && inst.operands[0].access
-                                        == register_model::RegisterOperandAccess::Use =>
-                                {
-                                    Some(inst.operands[0])
-                                }
-                                SelectedInstructionKind::BitwiseAndI64
-                                    if inst.operands.len() == 3
-                                        && inst.operands[0].access
-                                            == register_model::RegisterOperandAccess::Use
-                                        && inst.operands[1].access
-                                            == register_model::RegisterOperandAccess::Use =>
-                                {
-                                    if is_const_u32_mask(inst.operands[1].virtual_register, p) {
-                                        Some(inst.operands[0])
-                                    } else if is_const_u32_mask(
-                                        inst.operands[0].virtual_register,
-                                        p,
-                                    ) {
-                                        Some(inst.operands[1])
-                                    } else {
-                                        None
-                                    }
-                                }
-                                _ => None,
-                            };
-                            if let Some(rop) = raw_op
-                                && rop.fixed_view.is_none()
-                                && rop.tied_to.is_none()
-                                && is_expected_class
-                                    .get(rop.virtual_register.0 as usize)
-                                    .copied()
-                                    .unwrap_or(false)
-                            {
-                                src_unmasked = Some((p, rop));
-                            }
+                    src_u32_clean = match inst.kind {
+                        SelectedInstructionKind::ZeroExtendU32
+                        | SelectedInstructionKind::ZeroExtendU16
+                        | SelectedInstructionKind::ZeroExtendU8
+                        | SelectedInstructionKind::RotateRightI32Immediate { .. } => true,
+                        SelectedInstructionKind::BitwiseAndI64Mask { width } => width <= 32,
+                        SelectedInstructionKind::BitwiseAndI64Immediate { mask } => {
+                            mask <= 0xffff_ffff
                         }
-                        break;
+                        SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
+                            is_const_u32_mask(inst.operands[0].virtual_register, p)
+                                || is_const_u32_mask(inst.operands[1].virtual_register, p)
+                        }
+                        _ => false,
+                    };
+                    // If `src_reg` is purely a 32-bit mask of an unmasked operand `raw`,
+                    // `RotateRightI32Immediate` ignores bits 32..63 so we can feed `raw`
+                    // directly and drop the leading mask when `src_reg` has no other uses.
+                    if inst.implicit_uses.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.provenance.edges.is_empty()
+                        && del0
+                        && del1
+                        && uses[src_idx] == 2
+                        && !pinned_or_tied[src_idx]
+                    {
+                        let raw_op = match inst.kind {
+                            SelectedInstructionKind::ZeroExtendU32
+                            | SelectedInstructionKind::BitwiseAndI64Mask { width: 32 }
+                            | SelectedInstructionKind::BitwiseAndI64Immediate {
+                                mask: 0xffff_ffff,
+                            } if inst.operands.len() == 2
+                                && inst.operands[0].access
+                                    == register_model::RegisterOperandAccess::Use =>
+                            {
+                                Some(inst.operands[0])
+                            }
+                            SelectedInstructionKind::BitwiseAndI64
+                                if inst.operands.len() == 3
+                                    && inst.operands[0].access
+                                        == register_model::RegisterOperandAccess::Use
+                                    && inst.operands[1].access
+                                        == register_model::RegisterOperandAccess::Use =>
+                            {
+                                if is_const_u32_mask(inst.operands[1].virtual_register, p) {
+                                    Some(inst.operands[0])
+                                } else if is_const_u32_mask(inst.operands[0].virtual_register, p) {
+                                    Some(inst.operands[1])
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        };
+                        if let Some(rop) = raw_op
+                            && rop.fixed_view.is_none()
+                            && rop.tied_to.is_none()
+                            && is_expected_class
+                                .get(rop.virtual_register.0 as usize)
+                                .copied()
+                                .unwrap_or(false)
+                        {
+                            src_unmasked = Some((p, rop));
+                        }
                     }
                 }
                 if !src_u32_clean {
@@ -3039,6 +3068,9 @@ pub(crate) fn fuse_rotate_right(
             any_fused = true;
         }
 
+        for vreg_idx in touched_single_defs.drain(..) {
+            single_def_pos[vreg_idx] = usize::MAX;
+        }
         if block_changed {
             if has_settlements {
                 let mut prefix = Vec::with_capacity(len + 1);

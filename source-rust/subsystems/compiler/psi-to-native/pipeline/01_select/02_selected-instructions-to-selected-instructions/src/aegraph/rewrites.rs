@@ -26,6 +26,7 @@
      - `x & Const((1 << w) - 1)` <-> `AndMask(x, w)` or zero-extension for 8, 16, 32 bits
   4. `ProvedValueRanges`-aware rewrites:
      - `Zext(x, w)` <-> `x` when `ValueRange(x)` proves `0 <= x < 2^w`
+     - `AndMask(Shr(x, shift), width)` or zero extension -> Arm64 UBFX if the field fits
      - `AndMask(x, w)` <-> `x` when `ValueRange(x)` proves `0 <= x < 2^w`
      - `Sext(x, w)` <-> `x` when `ValueRange(x)` proves `signed_bit_width(x) <= w`
      - `ShrSImm(x, k)` <-> `ShrUImm(x, k)` when `ValueRange(x)` proves `0 <= x <= i64::MAX`
@@ -866,6 +867,16 @@ fn collect_node_rewrites(
             }
         }
 
+        ENode::ExtractBits(input, shift, width) => {
+            if super::egraph::valid_extract(shift, width)
+                && let Some(value) = eg.const_val(input)
+            {
+                equivs.push((
+                    class,
+                    ENode::Const((value >> shift) & (u64::MAX >> (64 - width))),
+                ));
+            }
+        }
         ENode::AndMask(a, bits) | ENode::Zext(a, bits) => {
             if let Some(ca) = eg.const_val(a) {
                 let mask = if bits >= 64 {
@@ -875,6 +886,21 @@ fn collect_node_rewrites(
                 };
                 equivs.push((class, ENode::Const(ca & mask)));
                 return;
+            }
+            // Only bits within the original word survive the projection.
+            // For a signed shift the mask must discard all sign fill.
+            // Keep the shift available to any other live users.
+            if caps.architecture == target::Architecture::Aarch64
+                && caps.can_introduce_shift_or_mask
+            {
+                for &child in eg.class_nodes(a) {
+                    if let ENode::ShrUImm(input, shift) | ENode::ShrSImm(input, shift) =
+                        eg.node(child)
+                        && super::egraph::valid_extract(shift, bits)
+                    {
+                        equivs.push((class, ENode::ExtractBits(input, shift, bits)));
+                    }
+                }
             }
             // An incoming immediate mask can also be a zero-extension.
             if matches!(node, ENode::AndMask(_, 8 | 16 | 32)) {

@@ -331,3 +331,38 @@ public machine test_local_vector_only_straight_line_chain()
     insts[3u64].consumer_admitted = false;
     require_true(!|lvf|::check_packed_result_local_vector_only(@blocks[..], @insts[..], 0u32, 0u32, 1u32, @mutable chain_scratch[..]));
 }
+
+public machine test_place_mention_index_range_and_same_block_containment()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    let entries: [|pa|::PlaceMentionEntry; 5] = [
+        |pa|::PlaceMentionEntry { place_id: 2u32, block_index: 0u32, inst_index: 1u32 },
+        |pa|::PlaceMentionEntry { place_id: 5u32, block_index: 1u32, inst_index: 2u32 },
+        |pa|::PlaceMentionEntry { place_id: 5u32, block_index: 1u32, inst_index: 4u32 },
+        |pa|::PlaceMentionEntry {
+            place_id: 7u32,
+            block_index: 1u32,
+            inst_index: |pa|::TERMINATOR_MENTION_SITE
+        },
+        |pa|::PlaceMentionEntry { place_id: 9u32, block_index: 2u32, inst_index: 0u32 }
+    ];
+    let no_opaque: [|pa|::OpaqueMentionSite; 0] = [];
+
+    let range5: |pa|::MentionRange = |pa|::find_place_mention_range(@entries[..], 5u32);
+    require_true(range5.start_index == 1u64 && range5.count == 2u64);
+    let range_missing: |pa|::MentionRange = |pa|::find_place_mention_range(@entries[..], 6u32);
+    require_true(range_missing.count == 0u64);
+
+    // Place 5 is contained within block 1 starting at def_inst_index=2.
+    require_true(!|pa|::place_escapes_same_block_window(@entries[..], @no_opaque[..], 5u32, 1u32, 2u32));
+    // Prior mention at inst 2 before def_inst_index=3 escapes the window.
+    require_true(|pa|::place_escapes_same_block_window(@entries[..], @no_opaque[..], 5u32, 1u32, 3u32));
+    // Terminator mention on place 7 escapes the window.
+    require_true(|pa|::place_escapes_same_block_window(@entries[..], @no_opaque[..], 7u32, 1u32, 0u32));
+    // Cross-block mention on place 9 escapes block 1.
+    require_true(|pa|::place_escapes_same_block_window(@entries[..], @no_opaque[..], 9u32, 1u32, 0u32));
+    // Opaque site in another block conservatively escapes place 5.
+    let other_opaque: [|pa|::OpaqueMentionSite; 1] = [|pa|::OpaqueMentionSite { block_index: 0u32, inst_index: 0u32 }];
+    require_true(|pa|::place_escapes_same_block_window(@entries[..], @other_opaque[..], 5u32, 1u32, 2u32));
+}

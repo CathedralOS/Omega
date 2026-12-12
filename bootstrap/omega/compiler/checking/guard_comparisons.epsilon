@@ -29,6 +29,8 @@ data OmegaGuardGoal {
     case SumStrictWithinCarrier(left: i32, right: i32, width: i32);
     case SignedI64Bound(root: i32, offset: i32, is_upper: i32, low: i32, high: i32);
     case SignedI64FitsBinary(op: i32, left: i32, right: i32);
+    case FieldVariableSum(state: i32, a_root: i32, a_off: i32, a_field: i32, b_root: i32, b_off: i32, b_field: i32, l_root: i32, l_off: i32, l_field: i32, reverse: i32, strength: i32);
+    case PlaceModuloEqual(root: i32, offset: i32, field: i32, divisor: i32, remainder: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -255,6 +257,9 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
                         (self.literal_in_set(row.right, lit_first, lit_count) == 1)) ||
                        ((self.guard_place(row.right, root, offset) == 1) &&
                         (self.literal_in_set(row.left, lit_first, lit_count) == 1))
+            OmegaGuardGoal::PlaceModuloEqual{root, offset, field, divisor, remainder} ->
+                return (self.guard_place_modulo_equal(row.left, row.right, root, offset, field, divisor, remainder) == 1) ||
+                       (self.guard_place_modulo_equal(row.right, row.left, root, offset, field, divisor, remainder) == 1)
             _ -> equal_left(row)
         }
     }
@@ -268,6 +273,47 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
             ((self.pure_value(expression) == 1) && (self.stable_predicate(self.value_states[expression], expression) == 1)) {
             true -> return self.comparison_implies_in_scope(goal, subject, other, strict, scope, scope_truth, depth, use_active, stable_only)
             _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_place_modulo_equal(
+    @mutable self, mod_expr: i32, rem_expr: i32,
+    root: i32, offset: i32, field: i32, divisor: i32, remainder: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(mod_expr);
+    transition self.interval_literal(rem_expr) == remainder {
+        true -> check_expr(origin)
+        _ -> return 0
+    }
+    machine check_expr(origin: i32) {
+        transition self.parser.expressions[origin].kind {
+            OmegaExpressionKind::Binary -> check_kind(origin)
+            _ -> return 0
+        }
+    }
+    machine check_kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::WordOperation -> check_op(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine check_op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Modulo -> check_operands(row)
+            _ -> return 0
+        }
+    }
+    machine check_operands(row: OmegaBinaryExpressionSyntax) {
+        transition self.interval_literal(row.right) == divisor {
+            true -> check_lhs(row.left)
+            _ -> return 0
+        }
+    }
+    machine check_lhs(lhs: i32) {
+        transition field >= 0 {
+            true -> return self.guard_scalar_field(lhs, root, offset, field) == 1
+            _ -> return self.guard_place(lhs, root, offset) == 1
         }
     }
 }
@@ -349,61 +395,65 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             return self.prove_sum_from_difference(left, right, width, subject, other)
         OmegaGuardGoal::SumStrictWithinCarrier{left, right, width} ->
             return (strict == 1) && (self.prove_sum_from_difference(left, right, width, subject, other) == 1)
-        OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
-            return ((strict >= strength) &&
-                (self.slice_length_operand(other, slice) == 1) &&
-                ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1))) ||
-                (self.guard_sum_at_length(index, slice, subject, other, strength, strict, scope, scope_truth, depth, use_active, stable_only) == 1) ||
-                ((self.slice_length_operand(other, slice) == 1) &&
-                    (self.guard_offset_order(index, subject, strict - strength) == 1)) ||
-                ((depth > 0) &&
-                    ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1)) &&
-                    (self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
-                ((depth > 0) &&
+        _ -> more()
+    }
+    machine more() {
+        transition goal {
+            OmegaGuardGoal::FieldVariableSum{state, a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, reverse, strength} ->
+                return (strict >= strength) && (self.guard_field_variable_sum(state, a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, reverse, subject, other) == 1)
+            OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
+                return ((strict >= strength) &&
                     (self.slice_length_operand(other, slice) == 1) &&
-                    (self.transitive_guard_lower_ordered(index, subject, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
-                ((depth > 0) && (strict == 1) &&
-                    (self.guard_successor_subject(index, subject) == 1) &&
-                    (self.transitive_guard_ordered(other, slice, 8, strength, 0, scope, scope_truth, use_active, stable_only) == 1))
-        OmegaGuardGoal::U64BelowMax{state, before, expression, amount} ->
-            return self.guard_u64_below_max(state, before, expression, amount, subject, other, strict, scope, scope_truth)
-        OmegaGuardGoal::PlaceNotEqual{root, offset, target} -> return 0
-        OmegaGuardGoal::CellsNotEqual{left, left_offset, right, right_offset} -> return 0
-        OmegaGuardGoal::SignedRange{root, offset, has_min, minimum, has_max, maximum} ->
-            return ((has_min == 0) && (has_max == 0)) ||
-                ((has_max == 1) && (has_min == 0) && (self.guard_place(subject, root, offset) == 1) &&
-                    (self.signed_literal_at_most(other, maximum, strict) == 1)) ||
-                ((has_min == 1) && (has_max == 0) && (self.guard_place(other, root, offset) == 1) &&
-                    (self.signed_literal_at_least(subject, minimum, strict) == 1))
-        OmegaGuardGoal::DiffAtBound{state, minuend, subtrahend, limit, limit_off, strength} ->
-            return (strict >= strength) &&
-                (self.guard_diff_at_bound(state, minuend, subtrahend, limit, limit_off, subject, other) == 1)
-        OmegaGuardGoal::PlaceNotSignedMin{root, offset} -> return 0
-        OmegaGuardGoal::LiteralSet{root, offset, lit_first, lit_count} -> return 0
-        OmegaGuardGoal::MulQuotient{left, right, width} ->
-            return (self.guard_mul_quotient(left, right, width, subject, other) == 1) ||
-                (self.guard_mul_quotient(right, left, width, subject, other) == 1)
-        OmegaGuardGoal::DiffFloor{state, minuend, subtrahend, minimum} ->
-            return self.guard_diff_floor(state, minuend, subtrahend, minimum, subject, other, strict)
-        OmegaGuardGoal::DiffRankStrict{state, next_limit, next_current, caller_limit_kind, caller_limit, current} ->
-            return self.guard_diff_rank_strict(state, next_limit, next_current, caller_limit_kind, caller_limit, current, subject, other, strict)
-        OmegaGuardGoal::ValueOrder{state, left, right, strictness} ->
-            return (self.stable_predicate(state, left) == 1) &&
-                (self.stable_predicate(state, right) == 1) &&
-                (self.stable_predicate(state, subject) == 1) &&
-                (self.stable_predicate(state, other) == 1) &&
-                ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1)) &&
-                (((strict >= strictness) &&
-                    ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1))) ||
-                 (self.guard_offset_order(left, subject, strict - strictness) == 1))
-        OmegaGuardGoal::SignedI64Bound{root, offset, is_upper, low, high} ->
-            return (self.cell_types[49152 + subject] == 65) && (self.cell_types[49152 + other] == 65) &&
-                (((is_upper == 1) && (self.guard_place(subject, root, offset) == 1) &&
-                    (self.signed_i64_lit_at_most(other, low, high, strict) == 1)) ||
-                 ((is_upper == 0) && (self.guard_place(other, root, offset) == 1) &&
-                    (self.signed_i64_lit_at_least(subject, low, high, strict) == 1)))
-        OmegaGuardGoal::SignedI64FitsBinary{op, left, right} ->
-            return self.guard_signed_i64_fits_binary(op, left, right, subject, other)
+                    ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1))) ||
+                    (self.guard_sum_at_length(index, slice, subject, other, strength, strict, scope, scope_truth, depth, use_active, stable_only) == 1) ||
+                    ((self.slice_length_operand(other, slice) == 1) &&
+                        (self.guard_offset_order(index, subject, strict - strength) == 1)) ||
+                    ((depth > 0) &&
+                        ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1)) &&
+                        (self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                    ((depth > 0) &&
+                        (self.slice_length_operand(other, slice) == 1) &&
+                        (self.transitive_guard_lower_ordered(index, subject, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                    ((depth > 0) && (strict == 1) &&
+                        (self.guard_successor_subject(index, subject) == 1) &&
+                        (self.transitive_guard_ordered(other, slice, 8, strength, 0, scope, scope_truth, use_active, stable_only) == 1))
+            OmegaGuardGoal::U64BelowMax{state, before, expression, amount} ->
+                return self.guard_u64_below_max(state, before, expression, amount, subject, other, strict, scope, scope_truth)
+            OmegaGuardGoal::SignedRange{root, offset, has_min, minimum, has_max, maximum} ->
+                return ((has_min == 0) && (has_max == 0)) ||
+                    ((has_max == 1) && (has_min == 0) && (self.guard_place(subject, root, offset) == 1) &&
+                        (self.signed_literal_at_most(other, maximum, strict) == 1)) ||
+                    ((has_min == 1) && (has_max == 0) && (self.guard_place(other, root, offset) == 1) &&
+                        (self.signed_literal_at_least(subject, minimum, strict) == 1))
+            OmegaGuardGoal::DiffAtBound{state, minuend, subtrahend, limit, limit_off, strength} ->
+                return (strict >= strength) &&
+                    (self.guard_diff_at_bound(state, minuend, subtrahend, limit, limit_off, subject, other) == 1)
+            OmegaGuardGoal::MulQuotient{left, right, width} ->
+                return (self.guard_mul_quotient(left, right, width, subject, other) == 1) ||
+                    (self.guard_mul_quotient(right, left, width, subject, other) == 1)
+            OmegaGuardGoal::DiffFloor{state, minuend, subtrahend, minimum} ->
+                return self.guard_diff_floor(state, minuend, subtrahend, minimum, subject, other, strict)
+            OmegaGuardGoal::DiffRankStrict{state, next_limit, next_current, caller_limit_kind, caller_limit, current} ->
+                return self.guard_diff_rank_strict(state, next_limit, next_current, caller_limit_kind, caller_limit, current, subject, other, strict)
+            OmegaGuardGoal::ValueOrder{state, left, right, strictness} ->
+                return (self.stable_predicate(state, left) == 1) &&
+                    (self.stable_predicate(state, right) == 1) &&
+                    (self.stable_predicate(state, subject) == 1) &&
+                    (self.stable_predicate(state, other) == 1) &&
+                    ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1)) &&
+                    (((strict >= strictness) &&
+                        ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1))) ||
+                     (self.guard_offset_order(left, subject, strict - strictness) == 1))
+            OmegaGuardGoal::SignedI64Bound{root, offset, is_upper, low, high} ->
+                return (self.cell_types[49152 + subject] == 65) && (self.cell_types[49152 + other] == 65) &&
+                    (((is_upper == 1) && (self.guard_place(subject, root, offset) == 1) &&
+                        (self.signed_i64_lit_at_most(other, low, high, strict) == 1)) ||
+                     ((is_upper == 0) && (self.guard_place(other, root, offset) == 1) &&
+                        (self.signed_i64_lit_at_least(subject, low, high, strict) == 1)))
+            OmegaGuardGoal::SignedI64FitsBinary{op, left, right} ->
+                return self.guard_signed_i64_fits_binary(op, left, right, subject, other)
+            _ -> return 0
+        }
     }
 }
 

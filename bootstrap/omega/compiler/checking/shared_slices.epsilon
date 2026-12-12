@@ -860,7 +860,7 @@ machine OmegaScalarCompiler::formal_offset_bound(
         }
     }
     machine inclusive_pair(index: i32, cursor: i32, row: OmegaEntryBound) {
-        transition (amount == 1) && (row.root == index) && (row.offset == 0) && (row.right_field < 0) &&
+        transition (amount == 1) && (row.root == index) && (row.offset == 0) && (row.field < 0) && (row.right_field < 0) &&
             (((self.value_guard.condition >= 0) &&
                 (self.guard_implies(OmegaGuardGoal::CellsNotEqual(index, 0, row.right, row.right_offset),
                     self.value_guard.condition, self.value_guard.truth) == 1)) ||
@@ -896,7 +896,7 @@ machine OmegaScalarCompiler::formal_offset_bound(
         // successor could overflow its own carrier.
         let left_width: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[index]));
         let right_width: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[row.right]));
-        transition (amount == 1) && (row.root == index) && (row.offset == 0) &&
+        transition (amount == 1) && (row.root == index) && (row.offset == 0) && (row.field < 0) &&
             ((row.right_field >= 0) ||
              ((row.right_offset == 8) && (left_width == 64)) ||
              ((row.right_offset == 0) && (left_width > 0) && (right_width > 0) && (left_width >= right_width))) &&

@@ -1,0 +1,916 @@
+// Bounded wire encoding/decoding and sorted-map restoration for bundled Build
+// handoffs, evaluated Build settings, and `PackageCompilationInputs`.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/package/bundled_record.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const CODEC_OK: u8 = 0u8;
+public const CODEC_ERR_BUFFER_TOO_SMALL: u8 = 1u8;
+public const CODEC_ERR_UNKNOWN_OPTION_VARIANT: u8 = 2u8;
+public const CODEC_ERR_UNKNOWN_INTENT_VARIANT: u8 = 3u8;
+public const CODEC_ERR_UNKNOWN_SUBJECT_VARIANT: u8 = 4u8;
+public const CODEC_ERR_DUPLICATE_MAP_KEY: u8 = 5u8;
+public const CODEC_ERR_MAP_CAPACITY: u8 = 6u8;
+public const CODEC_ERR_BAD_BOOL: u8 = 7u8;
+
+public const OPTION_NONE: u8 = 0u8;
+public const OPTION_SOME: u8 = 1u8;
+
+public const INTENT_NONE: u8 = 0u8;
+public const INTENT_CONSOLE: u8 = 1u8;
+public const INTENT_GUI: u8 = 2u8;
+
+public const SUBJECT_DECLARATION: u8 = 0u8;
+public const SUBJECT_OPERATOR_FAMILY: u8 = 1u8;
+
+public data CodecWriteOutcome [copy] {
+    status: u8;
+    next_pos: u64;
+}
+
+public data TagDecodeOutcome [copy] {
+    status: u8;
+    tag: u8;
+    next_pos: u64;
+}
+
+public data CapturedNativeIntentRecord [copy] {
+    declaration: u32;
+    target: u8;
+    locator_kind: u8;
+    locator_digest: [u8; 32];
+}
+
+public data IntentDecodeOutcome [copy] {
+    status: u8;
+    record: CapturedNativeIntentRecord;
+    next_pos: u64;
+}
+
+public data EvaluatedSettingsHeader [copy] {
+    application_intent: u8;
+    has_application_identifier: bool;
+    subsystem: u16;
+    optimization_count: u32;
+    x86_deployment_claim: u8;
+    cpu_feature_count: u32;
+    elf_interpreter_count: u32;
+    tests_disabled: bool;
+    proof_index_expansion_terms: u64;
+}
+
+public data SettingsDecodeOutcome [copy] {
+    status: u8;
+    header: EvaluatedSettingsHeader;
+    next_pos: u64;
+}
+
+public data HandoffMapEntry [copy] {
+    package_id: u64;
+    purpose: u8;
+    handoff_id: u64;
+}
+
+public data StrictMapEntry [copy] {
+    key: u64;
+    value: u64;
+}
+
+public data MapRestoreOutcome [copy] {
+    status: u8;
+    len: u64;
+}
+
+data ByteReadOutcome [copy] {
+    status: u8;
+    val: u8;
+    next_pos: u64;
+}
+
+data U16ReadOutcome [copy] {
+    status: u8;
+    val: u16;
+    next_pos: u64;
+}
+
+data U32ReadOutcome [copy] {
+    status: u8;
+    val: u32;
+    next_pos: u64;
+}
+
+data U64ReadOutcome [copy] {
+    status: u8;
+    val: u64;
+    next_pos: u64;
+}
+
+machine write_u8(
+    buf: @mutable [u8],
+    pos: u64,
+    val: u8
+) -> CodecWriteOutcome
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    transition pos == buf.length {
+        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+        _ -> {
+            buf[pos] = val;
+            CodecWriteOutcome { status: CODEC_OK, next_pos: pos + 1u64 }
+        }
+    }
+}
+
+machine read_u8(
+    buf: @[u8],
+    pos: u64
+) -> ByteReadOutcome
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    transition pos == buf.length {
+        true -> ByteReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u8, next_pos: pos },
+        _ -> ByteReadOutcome { status: CODEC_OK, val: buf[pos], next_pos: pos + 1u64 }
+    }
+}
+
+machine write_u16_le(
+    buf: @mutable [u8],
+    pos: u64,
+    val: u16
+) -> CodecWriteOutcome
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    let r0: CodecWriteOutcome = write_u8(buf, pos, (val & 255u16) as u8);
+    transition r0.status != CODEC_OK {
+        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+        _ -> {
+            let r1: CodecWriteOutcome = write_u8(buf, r0.next_pos, ((val >> 8) & 255u16) as u8);
+            transition r1.status != CODEC_OK {
+                true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                _ -> r1
+            }
+        }
+    }
+}
+
+machine read_u16_le(
+    buf: @[u8],
+    pos: u64
+) -> U16ReadOutcome
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    let b0: ByteReadOutcome = read_u8(buf, pos);
+    transition b0.status != CODEC_OK {
+        true -> U16ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u16, next_pos: pos },
+        _ -> {
+            let b1: ByteReadOutcome = read_u8(buf, b0.next_pos);
+            transition b1.status != CODEC_OK {
+                true -> U16ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u16, next_pos: pos },
+                _ -> U16ReadOutcome {
+                        status: CODEC_OK,
+                        val: |cb|::u16_from_le_bytes(b0.val, b1.val),
+                        next_pos: b1.next_pos
+                    }
+            }
+        }
+    }
+}
+
+machine write_u32_le(
+    buf: @mutable [u8],
+    pos: u64,
+    val: u32
+) -> CodecWriteOutcome
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    let r0: CodecWriteOutcome = write_u16_le(buf, pos, (val & 65535u32) as u16);
+    transition r0.status != CODEC_OK {
+        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+        _ -> {
+            let r1: CodecWriteOutcome = write_u16_le(buf, r0.next_pos, ((val >> 16) & 65535u32) as u16);
+            transition r1.status != CODEC_OK {
+                true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                _ -> r1
+            }
+        }
+    }
+}
+
+machine read_u32_le(
+    buf: @[u8],
+    pos: u64
+) -> U32ReadOutcome
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    let b0: ByteReadOutcome = read_u8(buf, pos);
+    transition b0.status != CODEC_OK {
+        true -> U32ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u32, next_pos: pos },
+        _ -> {
+            let b1: ByteReadOutcome = read_u8(buf, b0.next_pos);
+            transition b1.status != CODEC_OK {
+                true -> U32ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u32, next_pos: pos },
+                _ -> {
+                    let b2: ByteReadOutcome = read_u8(buf, b1.next_pos);
+                    transition b2.status != CODEC_OK {
+                        true -> U32ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u32, next_pos: pos },
+                        _ -> {
+                            let b3: ByteReadOutcome = read_u8(buf, b2.next_pos);
+                            transition b3.status != CODEC_OK {
+                                true -> U32ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u32, next_pos: pos },
+                                _ -> U32ReadOutcome {
+                                        status: CODEC_OK,
+                                        val: |cb|::u32_from_le_bytes(b0.val, b1.val, b2.val, b3.val),
+                                        next_pos: b3.next_pos
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_u64_le(
+    buf: @mutable [u8],
+    pos: u64,
+    val: u64
+) -> CodecWriteOutcome
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    let r1: CodecWriteOutcome = write_u32_le(buf, pos, (val & 4294967295u64) as u32);
+    transition r1.status != CODEC_OK {
+        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+        _ -> {
+            let r2: CodecWriteOutcome = write_u32_le(buf, r1.next_pos, ((val >> 32) & 4294967295u64) as u32);
+            transition r2.status != CODEC_OK {
+                true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                _ -> r2
+            }
+        }
+    }
+}
+
+machine read_u64_le(
+    buf: @[u8],
+    pos: u64
+) -> U64ReadOutcome
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    let lo: U32ReadOutcome = read_u32_le(buf, pos);
+    transition lo.status != CODEC_OK {
+        true -> U64ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u64, next_pos: pos },
+        _ -> {
+            let hi: U32ReadOutcome = read_u32_le(buf, lo.next_pos);
+            transition hi.status != CODEC_OK {
+                true -> U64ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u64, next_pos: pos },
+                _ -> U64ReadOutcome {
+                        status: CODEC_OK,
+                        val: (lo.val as u64) | ((hi.val as u64) << 32),
+                        next_pos: hi.next_pos
+                    }
+            }
+        }
+    }
+}
+
+machine copy_digest_out(
+    buf: @mutable [u8],
+    pos: u64,
+    digest: @[u8; 32],
+    idx: u64
+) -> CodecWriteOutcome
+    requires pos <= buf.length
+    requires idx <= 32u64
+    ensures result.next_pos <= buf.length
+    terminates by 32u64 - idx
+{
+    transition idx == 32u64 {
+        true -> CodecWriteOutcome { status: CODEC_OK, next_pos: pos },
+        _ -> {
+            let step: CodecWriteOutcome = write_u8(buf, pos, digest[idx]);
+            transition step.status != CODEC_OK {
+                true -> step,
+                _ -> copy_digest_out(buf, step.next_pos, digest, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_digest_in(
+    buf: @[u8],
+    pos: u64,
+    out: @mutable [u8; 32],
+    idx: u64
+) -> CodecWriteOutcome
+    requires pos <= buf.length
+    requires idx <= 32u64
+    ensures result.next_pos <= buf.length
+    terminates by 32u64 - idx
+{
+    transition idx == 32u64 {
+        true -> CodecWriteOutcome { status: CODEC_OK, next_pos: pos },
+        _ -> {
+            let step: ByteReadOutcome = read_u8(buf, pos);
+            transition step.status != CODEC_OK {
+                true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                _ -> {
+                    out[idx] = step.val;
+                    copy_digest_in(buf, step.next_pos, out, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bundled_record.rs::read_option_with` tag validation.
+public machine decode_option_tag(
+    buf: @[u8],
+    pos: u64
+) -> TagDecodeOutcome
+    requires pos <= buf.length
+{
+    transition pos == buf.length {
+        true -> TagDecodeOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, tag: 0u8, next_pos: pos },
+        _ -> {
+            let t: u8 = buf[pos];
+            transition t == OPTION_NONE || t == OPTION_SOME {
+                true -> TagDecodeOutcome { status: CODEC_OK, tag: t, next_pos: pos + 1u64 },
+                _ -> TagDecodeOutcome {
+                        status: CODEC_ERR_UNKNOWN_OPTION_VARIANT,
+                        tag: t,
+                        next_pos: pos
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `bundled_record.rs::read_retained_provider_selection` subject variant tag check.
+public machine decode_provider_subject_tag(
+    buf: @[u8],
+    pos: u64
+) -> TagDecodeOutcome
+    requires pos <= buf.length
+{
+    transition pos == buf.length {
+        true -> TagDecodeOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, tag: 0u8, next_pos: pos },
+        _ -> {
+            let t: u8 = buf[pos];
+            transition t == SUBJECT_DECLARATION || t == SUBJECT_OPERATOR_FAMILY {
+                true -> TagDecodeOutcome { status: CODEC_OK, tag: t, next_pos: pos + 1u64 },
+                _ -> TagDecodeOutcome {
+                        status: CODEC_ERR_UNKNOWN_SUBJECT_VARIANT,
+                        tag: t,
+                        next_pos: pos
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `bundled_record.rs::write_captured_native_intent` (38 bytes).
+public machine encode_captured_native_intent(
+    buf: @mutable [u8],
+    pos: u64,
+    record: CapturedNativeIntentRecord
+) -> CodecWriteOutcome
+    requires pos <= buf.length
+{
+    transition buf.length - pos < 38u64 {
+        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+        _ -> {
+            let r1: CodecWriteOutcome = write_u32_le(buf, pos, record.declaration);
+            transition r1.status != CODEC_OK {
+                true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                _ -> {
+                    let r2: CodecWriteOutcome = write_u8(buf, r1.next_pos, record.target);
+                    transition r2.status != CODEC_OK {
+                        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                        _ -> {
+                            let r3: CodecWriteOutcome = write_u8(buf, r2.next_pos, record.locator_kind);
+                            transition r3.status != CODEC_OK {
+                                true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                _ -> copy_digest_out(buf, r3.next_pos, @record.locator_digest, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bundled_record.rs::read_captured_native_intent`.
+public machine decode_captured_native_intent(
+    buf: @[u8],
+    pos: u64
+) -> IntentDecodeOutcome
+    requires pos <= buf.length
+{
+    mutable out: IntentDecodeOutcome;
+    out.next_pos = pos;
+    transition buf.length - pos < 38u64 {
+        true -> {
+            out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+            out
+        },
+        _ -> {
+            let r_decl: U32ReadOutcome = read_u32_le(buf, pos);
+            transition r_decl.status != CODEC_OK {
+                true -> {
+                    out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+                    out
+                },
+                _ -> {
+                    let r_target: ByteReadOutcome = read_u8(buf, r_decl.next_pos);
+                    transition r_target.status != CODEC_OK {
+                        true -> {
+                            out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+                            out
+                        },
+                        _ -> {
+                            let r_loc: ByteReadOutcome = read_u8(buf, r_target.next_pos);
+                            transition r_loc.status != CODEC_OK {
+                                true -> {
+                                    out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+                                    out
+                                },
+                                _ -> {
+                                    let r_dig: CodecWriteOutcome = copy_digest_in(buf, r_loc.next_pos, @mutable out.record.locator_digest, 0u64);
+                                    transition r_dig.status != CODEC_OK {
+                                        true -> {
+                                            out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+                                            out
+                                        },
+                                        _ -> {
+                                            out.record.declaration = r_decl.val;
+                                            out.record.target = r_target.val;
+                                            out.record.locator_kind = r_loc.val;
+                                            out.status = CODEC_OK;
+                                            out.next_pos = r_dig.next_pos;
+                                            out
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bundled_record.rs::write_evaluated_build_settings` header framing (26 bytes).
+public machine encode_evaluated_settings_header(
+    buf: @mutable [u8],
+    pos: u64,
+    header: EvaluatedSettingsHeader
+) -> CodecWriteOutcome
+    requires pos <= buf.length
+{
+    transition header.application_intent > INTENT_GUI {
+        true -> CodecWriteOutcome { status: CODEC_ERR_UNKNOWN_INTENT_VARIANT, next_pos: pos },
+        _ -> {
+            transition buf.length - pos < 26u64 {
+                true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                _ -> {
+                    let r1: CodecWriteOutcome = write_u8(buf, pos, header.application_intent);
+                    let r2: CodecWriteOutcome = match r1.status == CODEC_OK {
+                        true ->
+                            write_u8(
+                                buf,
+                                r1.next_pos,
+                                match header.has_application_identifier {
+                                    true -> OPTION_SOME,
+                                    _ -> OPTION_NONE
+                                }
+                            ),
+                        _ -> r1
+                    };
+                    let r3: CodecWriteOutcome = match r2.status == CODEC_OK {
+                        true -> write_u16_le(buf, r2.next_pos, header.subsystem),
+                        _ -> r2
+                    };
+                    let r4: CodecWriteOutcome = match r3.status == CODEC_OK {
+                        true -> write_u32_le(buf, r3.next_pos, header.optimization_count),
+                        _ -> r3
+                    };
+                    let r5: CodecWriteOutcome = match r4.status == CODEC_OK {
+                        true -> write_u8(buf, r4.next_pos, header.x86_deployment_claim),
+                        _ -> r4
+                    };
+                    let r6: CodecWriteOutcome = match r5.status == CODEC_OK {
+                        true -> write_u32_le(buf, r5.next_pos, header.cpu_feature_count),
+                        _ -> r5
+                    };
+                    let r7: CodecWriteOutcome = match r6.status == CODEC_OK {
+                        true -> write_u32_le(buf, r6.next_pos, header.elf_interpreter_count),
+                        _ -> r6
+                    };
+                    let r8: CodecWriteOutcome = match r7.status == CODEC_OK {
+                        true ->
+                            write_u8(
+                                buf,
+                                r7.next_pos,
+                                match header.tests_disabled {
+                                    true -> 1u8,
+                                    _ -> 0u8
+                                }
+                            ),
+                        _ -> r7
+                    };
+                    match r8.status == CODEC_OK {
+                        true -> write_u64_le(buf, r8.next_pos, header.proof_index_expansion_terms),
+                        _ -> r8
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bundled_record.rs::read_evaluated_build_settings` header framing.
+public machine decode_evaluated_settings_header(
+    buf: @[u8],
+    pos: u64
+) -> SettingsDecodeOutcome
+    requires pos <= buf.length
+{
+    mutable out: SettingsDecodeOutcome;
+    out.next_pos = pos;
+    transition buf.length - pos < 26u64 {
+        true -> {
+            out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+            out
+        },
+        _ -> {
+            let r_intent: ByteReadOutcome = read_u8(buf, pos);
+            transition r_intent.status != CODEC_OK || r_intent.val > INTENT_GUI {
+                true -> {
+                    out.status = CODEC_ERR_UNKNOWN_INTENT_VARIANT;
+                    out
+                },
+                _ -> {
+                    let r_id: ByteReadOutcome = read_u8(buf, r_intent.next_pos);
+                    transition r_id.status != CODEC_OK || r_id.val > OPTION_SOME {
+                        true -> {
+                            out.status = CODEC_ERR_UNKNOWN_OPTION_VARIANT;
+                            out
+                        },
+                        _ -> {
+                            let r_sub: U16ReadOutcome = read_u16_le(buf, r_id.next_pos);
+                            let r_opt: U32ReadOutcome = read_u32_le(buf, r_sub.next_pos);
+                            let r_x86: ByteReadOutcome = read_u8(buf, r_opt.next_pos);
+                            let r_cpu: U32ReadOutcome = read_u32_le(buf, r_x86.next_pos);
+                            let r_elf: U32ReadOutcome = read_u32_le(buf, r_cpu.next_pos);
+                            let r_td: ByteReadOutcome = read_u8(buf, r_elf.next_pos);
+                            transition r_td.status != CODEC_OK || r_td.val > 1u8 {
+                                true -> {
+                                    out.status = CODEC_ERR_BAD_BOOL;
+                                    out
+                                },
+                                _ -> {
+                                    let r_proof: U64ReadOutcome = read_u64_le(buf, r_td.next_pos);
+                                    transition r_proof.status != CODEC_OK {
+                                        true -> {
+                                            out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+                                            out
+                                        },
+                                        _ -> {
+                                            out.header.application_intent = r_intent.val;
+                                            out.header.has_application_identifier = r_id.val == OPTION_SOME;
+                                            out.header.subsystem = r_sub.val;
+                                            out.header.optimization_count = r_opt.val;
+                                            out.header.x86_deployment_claim = r_x86.val;
+                                            out.header.cpu_feature_count = r_cpu.val;
+                                            out.header.elf_interpreter_count = r_elf.val;
+                                            out.header.tests_disabled = r_td.val == 1u8;
+                                            out.header.proof_index_expansion_terms = r_proof.val;
+                                            out.status = CODEC_OK;
+                                            out.next_pos = r_proof.next_pos;
+                                            out
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cmp_handoff_key(
+    a: HandoffMapEntry,
+    b: HandoffMapEntry
+) -> i8 {
+    transition a.package_id < b.package_id {
+        true -> -1i8,
+        _ -> {
+            transition a.package_id > b.package_id {
+                true -> 1i8,
+                _ -> {
+                    transition a.purpose < b.purpose {
+                        true -> -1i8,
+                        _ -> {
+                            transition a.purpose > b.purpose {
+                                true -> 1i8,
+                                _ -> 0i8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PosHit [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine search_handoff_map(
+    rows: @[HandoffMapEntry],
+    len: u64,
+    key: HandoffMapEntry
+) -> PosHit
+    requires len <= rows.length
+    ensures result.index <= len
+{
+    bsearch(rows, len, key, 0u64, len)
+    machine bsearch(
+        rows: @[HandoffMapEntry],
+        len: u64,
+        key: HandoffMapEntry,
+        lo: u64,
+        span: u64
+    ) -> PosHit
+        requires len <= rows.length
+        requires lo <= len
+        requires span <= len - lo
+        ensures result.index <= len
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> PosHit { found: false, index: lo },
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half <= len - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let c: i8 = cmp_handoff_key(rows[mid], key);
+                        transition c == 0i8 {
+                            true -> PosHit { found: true, index: mid },
+                            _ -> {
+                                transition c < 0i8 {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem >= 1u64 {
+                                            true -> bsearch(rows, len, key, mid + 1u64, rem - 1u64),
+                                            _ -> PosHit { found: false, index: lo }
+                                        }
+                                    },
+                                    _ -> bsearch(rows, len, key, lo, half)
+                                }
+                            }
+                        }
+                    },
+                    _ -> PosHit { found: false, index: lo }
+                }
+            }
+        }
+    }
+}
+
+machine shift_handoff_right(
+    buf: @mutable [HandoffMapEntry],
+    len: u64,
+    pos: u64,
+    cur: u64,
+    val: HandoffMapEntry
+)
+    requires len < buf.length
+    requires pos <= cur
+    requires cur <= len
+    terminates by cur - pos
+{
+    transition cur == pos {
+        true -> {
+            buf[pos] = val;
+        },
+        _ -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_handoff_right(buf, len, pos, cur - 1u64, val)
+        }
+    }
+}
+
+// Mirrors `bundled_record.rs::read_compilation_inputs` sorted `dependency_build_handoffs`
+// restoration (fast append when ascending, upsert overwriting existing value on duplicate key).
+public machine restore_sorted_handoff_map(
+    input: @[HandoffMapEntry],
+    out: @mutable [HandoffMapEntry]
+) -> MapRestoreOutcome {
+    walk(input, out, 0u64, 0u64)
+    machine walk(
+        input: @[HandoffMapEntry],
+        out: @mutable [HandoffMapEntry],
+        idx: u64,
+        len: u64
+    ) -> MapRestoreOutcome
+        requires idx <= input.length
+        requires len <= out.length
+        terminates by input.length - idx
+    {
+        transition idx == input.length {
+            true -> MapRestoreOutcome { status: CODEC_OK, len: len },
+            _ -> {
+                let row: HandoffMapEntry = input[idx];
+                let fast_append: bool = match len == 0u64 {
+                    true -> true,
+                    _ -> cmp_handoff_key(out[len - 1u64], row) < 0i8
+                };
+                transition fast_append {
+                    true -> {
+                        transition len == out.length {
+                            true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len },
+                            _ -> {
+                                out[len] = row;
+                                walk(input, out, idx + 1u64, len + 1u64)
+                            }
+                        }
+                    },
+                    _ -> {
+                        let hit: PosHit = search_handoff_map(@out[..], len, row);
+                        transition hit.found {
+                            true -> {
+                                transition hit.index < out.length {
+                                    true -> {
+                                        out[hit.index] = row;
+                                        walk(input, out, idx + 1u64, len)
+                                    },
+                                    _ -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len }
+                                }
+                            },
+                            _ -> {
+                                transition len == out.length {
+                                    true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len },
+                                    _ -> {
+                                        shift_handoff_right(out, len, hit.index, len, row);
+                                        walk(input, out, idx + 1u64, len + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine search_strict_map(
+    rows: @[StrictMapEntry],
+    len: u64,
+    key: u64
+) -> PosHit
+    requires len <= rows.length
+    ensures result.index <= len
+{
+    bsearch(rows, len, key, 0u64, len)
+    machine bsearch(
+        rows: @[StrictMapEntry],
+        len: u64,
+        key: u64,
+        lo: u64,
+        span: u64
+    ) -> PosHit
+        requires len <= rows.length
+        requires lo <= len
+        requires span <= len - lo
+        ensures result.index <= len
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> PosHit { found: false, index: lo },
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half <= len - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let k: u64 = rows[mid].key;
+                        transition k == key {
+                            true -> PosHit { found: true, index: mid },
+                            _ -> {
+                                transition k < key {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem >= 1u64 {
+                                            true -> bsearch(rows, len, key, mid + 1u64, rem - 1u64),
+                                            _ -> PosHit { found: false, index: lo }
+                                        }
+                                    },
+                                    _ -> bsearch(rows, len, key, lo, half)
+                                }
+                            }
+                        }
+                    },
+                    _ -> PosHit { found: false, index: lo }
+                }
+            }
+        }
+    }
+}
+
+machine shift_strict_right(
+    buf: @mutable [StrictMapEntry],
+    len: u64,
+    pos: u64,
+    cur: u64,
+    val: StrictMapEntry
+)
+    requires len < buf.length
+    requires pos <= cur
+    requires cur <= len
+    terminates by cur - pos
+{
+    transition cur == pos {
+        true -> {
+            buf[pos] = val;
+        },
+        _ -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_strict_right(buf, len, pos, cur - 1u64, val)
+        }
+    }
+}
+
+// Mirrors `bundled_record.rs::read_compilation_inputs` strict sorted map
+// restoration for `accepted_semantic_bindings` and
+// `independent_component_descriptions` (refuses duplicate map keys).
+public machine restore_sorted_strict_map(
+    input: @[StrictMapEntry],
+    out: @mutable [StrictMapEntry]
+) -> MapRestoreOutcome {
+    walk(input, out, 0u64, 0u64)
+    machine walk(
+        input: @[StrictMapEntry],
+        out: @mutable [StrictMapEntry],
+        idx: u64,
+        len: u64
+    ) -> MapRestoreOutcome
+        requires idx <= input.length
+        requires len <= out.length
+        terminates by input.length - idx
+    {
+        transition idx == input.length {
+            true -> MapRestoreOutcome { status: CODEC_OK, len: len },
+            _ -> {
+                let row: StrictMapEntry = input[idx];
+                let fast_append: bool = match len == 0u64 {
+                    true -> true,
+                    _ -> out[len - 1u64].key < row.key
+                };
+                transition fast_append {
+                    true -> {
+                        transition len == out.length {
+                            true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len },
+                            _ -> {
+                                out[len] = row;
+                                walk(input, out, idx + 1u64, len + 1u64)
+                            }
+                        }
+                    },
+                    _ -> {
+                        let hit: PosHit = search_strict_map(@out[..], len, row.key);
+                        transition hit.found {
+                            true -> MapRestoreOutcome { status: CODEC_ERR_DUPLICATE_MAP_KEY, len: len },
+                            _ -> {
+                                transition len == out.length {
+                                    true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len },
+                                    _ -> {
+                                        shift_strict_right(out, len, hit.index, len, row);
+                                        walk(input, out, idx + 1u64, len + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

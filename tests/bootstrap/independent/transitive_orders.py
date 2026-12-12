@@ -11641,6 +11641,102 @@ machine main() -> u8 {
     )
 
 
+def record_field_orders_sums_modulo_and_ne_floor_cases():
+    pos_src = b"""
+data BitSpan [copy] {
+    off: u64;
+    width: u64;
+    total: u64;
+}
+
+machine walk_span(s: BitSpan, first: u64, cur: u64) -> u64
+    requires first <= cur
+        && s.off <= s.total
+        && s.width <= s.total - s.off
+        && (s.total % 8u64) == 0u64
+    terminates by cur - first
+{
+    let end: u64 = s.off + s.width;
+    let rem: u64 = s.total - s.off;
+    match cur == first {
+        true -> match end == 12u64 && rem == 12u64 { true -> 36u64, false -> 0u64 },
+        _ -> walk_span(s, first, cur - 1u64)
+    }
+}
+
+machine run_span(s: BitSpan, first: u64, last: u64) -> u64 {
+    match first <= last
+        && s.off <= s.total
+        && s.width <= s.total - s.off
+        && (s.total % 8u64) == 0u64 {
+        true -> walk_span(s, first, last),
+        false -> 0u64
+    }
+}
+
+machine mod_four_two(x: u64) -> u64 requires (x % 4u64) == 2u64 { x }
+
+machine main() -> u8 {
+    let s: BitSpan = BitSpan { off: 4u64, width: 8u64, total: 16u64 };
+    let a: u64 = run_span(s, 1u64, 3u64);
+    let b: u64 = mod_four_two(6u64);
+    match a == 36u64 && b == 6u64 {
+        true -> 42,
+        false -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, src, code, marker):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (code, rows[0][1] + src.index(marker)))
+
+    neg_cases = [
+        neg_case(
+            "record-field-order-missing-guard-refused",
+            b"data Span [copy] { off: u64; total: u64; }\nmachine need(s: Span) -> u64 requires s.off <= s.total { s.total - s.off }\nmachine bad(s: Span) -> u64 { need(s) }\nmachine main() -> u8 { let _r: u64 = bad(Span { off: 1u64, total: 8u64 }); 42 }\n",
+            2,
+            b"need(s)",
+        ),
+        neg_case(
+            "record-field-sum-missing-guard-refused",
+            b"data Span [copy] { off: u64; width: u64; total: u64; }\nmachine need(s: Span) -> u64 requires s.off <= s.total && s.width <= s.total - s.off { s.off + s.width }\nmachine bad(s: Span) -> u64 requires s.off <= s.total { need(s) }\nmachine main() -> u8 { let _r: u64 = bad(Span { off: 1u64, width: 2u64, total: 8u64 }); 42 }\n",
+            2,
+            b"need(s)",
+        ),
+        neg_case(
+            "record-field-sum-wrong-fields-refused",
+            b"data Span [copy] { off: u64; width: u64; total: u64; }\nmachine bad(s: Span) -> u64 requires s.off <= s.total && s.width <= s.total - s.off { s.off + s.total }\nmachine main() -> u8 { let _r: u64 = bad(Span { off: 1u64, width: 2u64, total: 8u64 }); 42 }\n",
+            2,
+            b"+ s.total",
+        ),
+        neg_case(
+            "modulo-equal-wrong-remainder-refused",
+            b"data Span [copy] { total: u64; }\nmachine need(s: Span) -> u64 requires (s.total % 8u64) == 0u64 { s.total }\nmachine bad(s: Span) -> u64 { match (s.total % 8u64) == 4u64 { true -> need(s), false -> 0u64 } }\nmachine main() -> u8 { let _r: u64 = bad(Span { total: 4u64 }); 42 }\n",
+            2,
+            b"need(s)",
+        ),
+        neg_case(
+            "modulo-equal-wrong-literal-refused",
+            b"machine need(x: u64) -> u64 requires (x % 4u64) == 2u64 { x }\nmachine main() -> u8 { let _r: u64 = need(5u64); 42 }\n",
+            2,
+            b"need(5u64)",
+        ),
+        neg_case(
+            "inclusive-order-sub-without-ne-guard-refused",
+            b"machine bad(first: u64, cur: u64) -> u64 requires first <= cur { cur - 1u64 }\nmachine main() -> u8 { let _r: u64 = bad(0u64, 0u64); 42 }\n",
+            2,
+            b"- 1u64",
+        ),
+    ]
+
+    return (
+        [("record-field-orders-sums-modulo-and-ne-floor", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -11869,6 +11965,9 @@ if __name__ == "__main__":
     sd_pr75_pos, sd_pr75_neg = stable_disjunct_and_weighted_pair_rank_cases()
     programs.extend(sd_pr75_pos)
     refusals.extend(sd_pr75_neg)
+    rf_pr76_pos, rf_pr76_neg = record_field_orders_sums_modulo_and_ne_floor_cases()
+    programs.extend(rf_pr76_pos)
+    refusals.extend(rf_pr76_neg)
     run_cases(__doc__, programs, refusals)
 
 

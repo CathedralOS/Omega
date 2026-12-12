@@ -1431,3 +1431,68 @@ public machine block_has_rotate_candidate(
         }
     }
 }
+
+public data ContractionUpdateKind [copy] {
+    case BypassEmptyBranchFallthrough;
+    case BypassEmptyEdge;
+    case FoldBlock;
+}
+
+// Mirrors the O(1) incremental table maintenance in `jump_contraction.rs::contract`:
+// updates `removed`, `pred_counts`, `fallthrough_next`, and `fallthrough_claimed`
+// in place without rebuilding per-block tables on every fold/bypass.
+public machine apply_incremental_contraction_update(
+    update_kind: ContractionUpdateKind,
+    source_block_index: u64,
+    removed_block_index: u64,
+    target_block_index: u64,
+    removed: @mutable [bool],
+    pred_counts: @mutable [u32],
+    fallthrough_next: @mutable [u32],
+    fallthrough_claimed: @mutable [bool]
+)
+    requires removed.length <= 1048576u64
+    requires removed.length == pred_counts.length
+    requires removed.length == fallthrough_next.length
+    requires removed.length == fallthrough_claimed.length
+{
+    transition source_block_index < removed.length && removed_block_index < removed.length {
+        false -> {
+        },
+        true -> {
+            removed[removed_block_index] = true;
+            pred_counts[removed_block_index] = 0u32;
+            match update_kind {
+                ContractionUpdateKind::BypassEmptyEdge -> {
+                },
+                ContractionUpdateKind::BypassEmptyBranchFallthrough -> {
+                    fallthrough_claimed[removed_block_index] = false;
+                    transition target_block_index < removed.length {
+                        true -> {
+                            fallthrough_next[source_block_index] = target_block_index as u32;
+                            fallthrough_claimed[target_block_index] = true;
+                        },
+                        false -> {
+                            fallthrough_next[source_block_index] = NONE_BLOCK;
+                        }
+                    }
+                },
+                ContractionUpdateKind::FoldBlock -> {
+                    let inherited_fallthrough: u32 = fallthrough_next[removed_block_index];
+                    fallthrough_next[removed_block_index] = NONE_BLOCK;
+                    fallthrough_next[source_block_index] = inherited_fallthrough;
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the lazy `vreg_uses` gate in `jump_contraction.rs::tail_duplicate_empty_returns`:
+// only scans virtual-register use counts when both a plain jump and a `ReturnScalar`
+// candidate exist (`ReturnUnit` tail duplication does not inspect `vreg_uses`).
+public machine should_scan_vreg_uses_for_tail_return_duplication(
+    has_plain_jump: bool,
+    has_return_scalar_candidate: bool
+) -> bool {
+    has_plain_jump && has_return_scalar_candidate
+}

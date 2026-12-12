@@ -95,20 +95,9 @@ impl ScopedValueRanges {
             return Self::default();
         };
 
-        // Map every operation to its owning block index.
         let boolean_guards = BooleanGuards::analyze(source);
-        let total_insts: usize = source.blocks.iter().map(|b| b.instructions.len()).sum();
-        let mut op_blocks = Vec::with_capacity(total_insts);
-        for (block_idx, block) in source.blocks.iter().enumerate() {
-            for inst in &block.instructions {
-                op_blocks.push((inst.operation, block_idx));
-            }
-        }
-        if !op_blocks.is_sorted_by_key(|(op, _)| *op) {
-            op_blocks.sort_unstable_by_key(|(op, _)| *op);
-        }
 
-        // Compute RPO, reachability, and loop headers via DFS from `entry_idx`.
+        // Compute RPO, reachability, and loop headers via zero-alloc indexed DFS from `entry_idx`.
         let (rpo, reachable, is_loop_header) = compute_cfg_order(source, entry_idx);
         let any_loop_header = is_loop_header.iter().any(|&h| h);
 
@@ -266,6 +255,44 @@ impl ScopedValueRanges {
             }
         }
 
+        // Fast path for single-block acyclic functions: no CFG edges, no joins,
+        // no branch refinements, and no `op_blocks` table needed.
+        if rpo.len() == 1 && !any_loop_header {
+            let order_decisions = relations::ComparisonFacts {
+                machine: source.machine,
+                contracts: all_proved_ranges,
+                guards: &GuardComparisons::default(),
+                incoming: &[],
+                outgoing: &[],
+                loop_headers: &is_loop_header,
+                entry: entry_idx,
+            }
+            .decisions(&analysis, cond_defs);
+            for inst in &source.blocks[entry_idx].instructions {
+                transfer_instruction(
+                    inst,
+                    &[],
+                    &value_slots,
+                    &mut def_slots,
+                    all_proved_ranges,
+                    &order_decisions,
+                );
+            }
+            let def_ranges = value_slots
+                .into_carriers()
+                .into_iter()
+                .zip(def_slots)
+                .filter_map(|((id, _), range)| range.map(|r| (id, r)))
+                .collect();
+            return Self {
+                boolean_guards,
+                def_ranges,
+                block_refinements: Vec::new(),
+                op_blocks: Vec::new(),
+                ..analysis
+            };
+        }
+
         // Precompute incoming edges for each block: `(pred_idx, edge_idx_in_pred)`.
         let mut guards = GuardComparisons::default();
         let mut block_outgoing: Vec<Vec<OutgoingEdge>> = vec![Vec::new(); num_blocks];
@@ -332,18 +359,16 @@ impl ScopedValueRanges {
         }
         .decisions(&analysis, cond_defs);
 
-        // Per-edge refinement state computed when the predecessor block finishes:
-        // `edge_refinements[pred][edge_idx]` = sorted `Vec<(ValueId, ValueRange)>`.
-        let mut edge_refinements: Vec<Vec<Vec<(ValueId, ValueRange)>>> = block_outgoing
-            .iter()
-            .map(|edges| vec![Vec::new(); edges.len()])
-            .collect();
-        // Per-edge bound parameter values:
-        // `edge_param_ranges[pred][edge_idx]` = `Vec<(ValueId, ValueRange)>` (param -> arg range).
-        let mut edge_param_ranges: Vec<Vec<Vec<(ValueId, ValueRange)>>> = block_outgoing
-            .iter()
-            .map(|edges| vec![Vec::new(); edges.len()])
-            .collect();
+        // Flat edge indexing (`block_edge_base[pred] + edge_idx`) avoids
+        // allocating `2 * num_blocks` nested `Vec<Vec<...>>` containers.
+        let mut block_edge_base = Vec::with_capacity(num_blocks);
+        let mut total_edges = 0usize;
+        for edges in &block_outgoing {
+            block_edge_base.push(total_edges);
+            total_edges += edges.len();
+        }
+        let mut edge_refinements: Vec<Vec<(ValueId, ValueRange)>> = vec![Vec::new(); total_edges];
+        let mut edge_param_ranges: Vec<Vec<(ValueId, ValueRange)>> = vec![Vec::new(); total_edges];
 
         let mut block_refinements: Vec<Vec<(ValueId, ValueRange)>> = vec![Vec::new(); num_blocks];
         let mut visited_block = vec![false; num_blocks];
@@ -367,6 +392,7 @@ impl ScopedValueRanges {
                         b_idx,
                         block,
                         &block_incoming[b_idx],
+                        &block_edge_base,
                         &visited_block,
                         &edge_refinements,
                         &edge_param_ranges,
@@ -396,14 +422,16 @@ impl ScopedValueRanges {
                 }
 
                 // Compute outgoing edge refinements and block-parameter bindings.
+                let edge_start = block_edge_base[b_idx];
+                let edge_end = edge_start + block_outgoing[b_idx].len();
                 if update_outgoing_edges(
                     &block_outgoing[b_idx],
                     &block_refinements[b_idx],
                     &guards,
                     &value_slots,
                     &def_slots,
-                    &mut edge_refinements[b_idx],
-                    &mut edge_param_ranges[b_idx],
+                    &mut edge_refinements[edge_start..edge_end],
+                    &mut edge_param_ranges[edge_start..edge_end],
                     &mut refined_scratch,
                     &mut param_vals_scratch,
                 ) {
@@ -442,6 +470,7 @@ impl ScopedValueRanges {
                         b_idx,
                         block,
                         &block_incoming[b_idx],
+                        &block_edge_base,
                         &visited_block,
                         &edge_refinements,
                         &edge_param_ranges,
@@ -466,14 +495,16 @@ impl ScopedValueRanges {
                 // Widening invalidates every outgoing fact that depended on a
                 // narrower header parameter. Publish the refreshed bindings
                 // before later blocks in reverse postorder consume them.
+                let edge_start = block_edge_base[b_idx];
+                let edge_end = edge_start + block_outgoing[b_idx].len();
                 update_outgoing_edges(
                     &block_outgoing[b_idx],
                     &block_refinements[b_idx],
                     &guards,
                     &value_slots,
                     &def_slots,
-                    &mut edge_refinements[b_idx],
-                    &mut edge_param_ranges[b_idx],
+                    &mut edge_refinements[edge_start..edge_end],
+                    &mut edge_param_ranges[edge_start..edge_end],
                     &mut refined_scratch,
                     &mut param_vals_scratch,
                 );
@@ -491,6 +522,7 @@ impl ScopedValueRanges {
                             b_idx,
                             block,
                             &block_incoming[b_idx],
+                            &block_edge_base,
                             &visited_block,
                             &edge_refinements,
                             &edge_param_ranges,
@@ -516,14 +548,16 @@ impl ScopedValueRanges {
                             changed = true;
                         }
                     }
+                    let edge_start = block_edge_base[b_idx];
+                    let edge_end = edge_start + block_outgoing[b_idx].len();
                     if update_outgoing_edges(
                         &block_outgoing[b_idx],
                         &block_refinements[b_idx],
                         &guards,
                         &value_slots,
                         &def_slots,
-                        &mut edge_refinements[b_idx],
-                        &mut edge_param_ranges[b_idx],
+                        &mut edge_refinements[edge_start..edge_end],
+                        &mut edge_param_ranges[edge_start..edge_end],
                         &mut refined_scratch,
                         &mut param_vals_scratch,
                     ) {
@@ -536,12 +570,34 @@ impl ScopedValueRanges {
             }
         }
 
-        // Clear refinements on unreachable blocks (already empty, defensive).
+        // Clear refinements on unreachable blocks (already empty, defensive),
+        // and only record `op_blocks` for blocks that carry non-empty refinements.
+        let mut any_refined_block = false;
+        let mut refined_op_count = 0usize;
         for (b_idx, is_reach) in reachable.iter().enumerate() {
             if !is_reach {
                 block_refinements[b_idx].clear();
+            } else if !block_refinements[b_idx].is_empty() {
+                any_refined_block = true;
+                refined_op_count += source.blocks[b_idx].instructions.len();
             }
         }
+        let (block_refinements, op_blocks) = if any_refined_block {
+            let mut op_blocks = Vec::with_capacity(refined_op_count);
+            for (block_idx, block) in source.blocks.iter().enumerate() {
+                if !block_refinements[block_idx].is_empty() {
+                    for inst in &block.instructions {
+                        op_blocks.push((inst.operation, block_idx));
+                    }
+                }
+            }
+            if op_blocks.len() > 1 && !op_blocks.is_sorted_by_key(|(op, _)| *op) {
+                op_blocks.sort_unstable_by_key(|(op, _)| *op);
+            }
+            (block_refinements, op_blocks)
+        } else {
+            (Vec::new(), Vec::new())
+        };
 
         let def_ranges = value_slots
             .into_carriers()
@@ -569,11 +625,14 @@ impl ScopedValueRanges {
     }
 
     fn range_at_operation(&self, operation: OperationId, value: ValueId) -> Option<ValueRange> {
-        let index = self
-            .op_blocks
-            .binary_search_by_key(&operation, |(candidate, _)| *candidate)
-            .ok()?;
-        self.range_at_block(self.op_blocks[index].1, value)
+        if !self.op_blocks.is_empty()
+            && let Ok(index) = self
+                .op_blocks
+                .binary_search_by_key(&operation, |(candidate, _)| *candidate)
+        {
+            return self.range_at_block(self.op_blocks[index].1, value);
+        }
+        self.def_range(value)
     }
 
     fn def_range(&self, value: ValueId) -> Option<ValueRange> {
@@ -713,58 +772,82 @@ fn update_outgoing_edges(
     changed
 }
 
+fn next_successor_block(
+    source: &LegalizedScalarFunction,
+    block_index: usize,
+    edge_cursor: &mut usize,
+) -> Option<usize> {
+    match &source.blocks[block_index].terminator {
+        LegalizedScalarTerminator::Jump { successor, .. } => {
+            if *edge_cursor == 0 {
+                *edge_cursor = 1;
+                source.block_index(successor.target)
+            } else {
+                None
+            }
+        }
+        LegalizedScalarTerminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => {
+            while *edge_cursor < 2 {
+                let target_block = if *edge_cursor == 0 {
+                    when_true.target
+                } else {
+                    when_false.target
+                };
+                *edge_cursor += 1;
+                if let Some(target_index) = source.block_index(target_block) {
+                    return Some(target_index);
+                }
+            }
+            None
+        }
+        LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+            while *edge_cursor < cases.len() {
+                let target_block = cases[*edge_cursor].target;
+                *edge_cursor += 1;
+                if let Some(target_index) = source.block_index(target_block) {
+                    return Some(target_index);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 fn compute_cfg_order(
     source: &LegalizedScalarFunction,
     entry_idx: usize,
 ) -> (Vec<usize>, Vec<bool>, Vec<bool>) {
-    let n = source.blocks.len();
-    let mut state = vec![0u8; n]; // 0 = unvisited, 1 = on stack, 2 = finished
-    let mut postorder = Vec::with_capacity(n);
-    let mut is_loop_header = vec![false; n];
-    let mut stack: Vec<(usize, Vec<usize>, usize)> = Vec::new();
-
-    let succs_of = |b_idx: usize| -> Vec<usize> {
-        let mut out = Vec::new();
-        match &source.blocks[b_idx].terminator {
-            LegalizedScalarTerminator::Jump { successor, .. } => {
-                if let Some(t) = source.block_index(successor.target) {
-                    out.push(t);
-                }
+    let block_count = source.blocks.len();
+    if block_count == 1 {
+        let mut cursor = 0usize;
+        let mut self_loop = false;
+        while let Some(target_index) = next_successor_block(source, entry_idx, &mut cursor) {
+            if target_index == entry_idx {
+                self_loop = true;
+                break;
             }
-            LegalizedScalarTerminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
-                if let Some(t) = source.block_index(when_true.target) {
-                    out.push(t);
-                }
-                if let Some(t) = source.block_index(when_false.target) {
-                    out.push(t);
-                }
-            }
-            LegalizedScalarTerminator::StructuralCase { cases, .. } => {
-                for case in cases {
-                    if let Some(t) = source.block_index(case.target) {
-                        out.push(t);
-                    }
-                }
-            }
-            _ => {}
         }
-        out
-    };
+        return (vec![entry_idx], vec![true], vec![self_loop]);
+    }
+    let mut state = vec![0u8; block_count]; // 0 = unvisited, 1 = on stack, 2 = finished
+    let mut postorder = Vec::with_capacity(block_count);
+    let mut is_loop_header = vec![false; block_count];
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(block_count);
 
     state[entry_idx] = 1;
-    stack.push((entry_idx, succs_of(entry_idx), 0));
-    while let Some((node, succs, next_i)) = stack.last_mut() {
-        if *next_i < succs.len() {
-            let target = succs[*next_i];
-            *next_i += 1;
+    stack.push((entry_idx, 0));
+    while let Some((node, edge_cursor)) = stack.last_mut() {
+        let current_node = *node;
+        if let Some(target) = next_successor_block(source, current_node, edge_cursor) {
             match state[target] {
                 0 => {
                     state[target] = 1;
-                    stack.push((target, succs_of(target), 0));
+                    stack.push((target, 0));
                 }
                 1 => {
                     is_loop_header[target] = true;
@@ -772,9 +855,8 @@ fn compute_cfg_order(
                 _ => {}
             }
         } else {
-            let finished = *node;
-            state[finished] = 2;
-            postorder.push(finished);
+            state[current_node] = 2;
+            postorder.push(current_node);
             stack.pop();
         }
     }
@@ -789,9 +871,10 @@ fn join_block_entry(
     _b_idx: usize,
     block: &legalized_operations::LegalizedScalarBlock,
     incoming: &[(usize, usize)],
+    block_edge_base: &[usize],
     visited_block: &[bool],
-    edge_refinements: &[Vec<Vec<(ValueId, ValueRange)>>],
-    edge_param_ranges: &[Vec<Vec<(ValueId, ValueRange)>>],
+    edge_refinements: &[Vec<(ValueId, ValueRange)>],
+    edge_param_ranges: &[Vec<(ValueId, ValueRange)>],
     value_slots: &ValueSlotTable,
     def_slots: &mut [Option<ValueRange>],
     current_refinements: &mut Vec<(ValueId, ValueRange)>,
@@ -816,7 +899,8 @@ fn join_block_entry(
                 continue;
             }
             saw_visited_edge = true;
-            if let Some(&(_, arg_range)) = edge_param_ranges[pred_idx][edge_idx]
+            let flat_edge = block_edge_base[pred_idx] + edge_idx;
+            if let Some(&(_, arg_range)) = edge_param_ranges[flat_edge]
                 .iter()
                 .find(|(p, _)| *p == param.value)
             {
@@ -864,7 +948,7 @@ fn join_block_entry(
         if !visited_block[pred_idx] {
             continue;
         }
-        let edge_ref = edge_refinements[pred_idx][edge_idx].as_slice();
+        let edge_ref = edge_refinements[block_edge_base[pred_idx] + edge_idx].as_slice();
         if edge_ref.is_empty() {
             any_empty_edge = true;
             break;
@@ -888,7 +972,7 @@ fn join_block_entry(
                     skipped_first = true;
                     continue;
                 }
-                let other = edge_refinements[pred_idx][edge_idx].as_slice();
+                let other = edge_refinements[block_edge_base[pred_idx] + edge_idx].as_slice();
                 if let Ok(idx) = other.binary_search_by_key(&val, |(id, _)| *id) {
                     joined = joined.union(other[idx].1);
                 } else {

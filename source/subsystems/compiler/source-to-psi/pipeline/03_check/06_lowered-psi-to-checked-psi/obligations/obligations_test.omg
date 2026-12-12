@@ -118,6 +118,11 @@ public machine test_lpt_batch_scheduling_and_lowest_refusal()
     assert_true(verdicts[0u64].machine_id == 1u64 && verdicts[1u64].machine_id == 3u64);
     assert_true(verdicts[2u64].machine_id == 8u64 && verdicts[3u64].machine_id == 40u64);
     assert_true(verdicts[3u64].status == |bi|::STATUS_SKIPPED);
+
+    // Re-scheduling an already LPT-sorted input takes the sorted fast path and preserves exact order.
+    mutable rescheduled: [|bi|::BatchJobRow; 4] = [j0, j0, j0, j0];
+    let n2: u64 = |bi|::schedule_lpt_jobs(@scheduled[..], @mutable rescheduled[..]);
+    assert_true(n2 == 4u64 && rescheduled[0u64].machine_id == 8u64 && rescheduled[3u64].machine_id == 40u64);
 }
 
 // Test 2: Linear O(N) machine input association with first-carried-offer semantics.

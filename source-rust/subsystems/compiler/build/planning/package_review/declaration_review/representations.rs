@@ -114,15 +114,19 @@ impl PolicySource<'_> {
         let typed = self.typed();
         let config_selections = &self.build().config.opaque_representation_selections;
         let typed_selections = &typed.opaque_representation_selections;
-        for configured in config_selections {
-            if !typed_selections.iter().any(|admitted| {
-                admitted.selected_application_commitment()
-                    == configured.selected_application_commitment()
-            }) {
-                return Err(unavailable(
-                    "a Build opaque representation selection absent from the checked Product",
-                ));
-            }
+        if !all_keys_present(
+            config_selections
+                .iter()
+                .map(|configured| configured.selected_application_commitment()),
+            config_selections.len(),
+            typed_selections
+                .iter()
+                .map(|admitted| admitted.selected_application_commitment()),
+            typed_selections.len(),
+        ) {
+            return Err(unavailable(
+                "a Build opaque representation selection absent from the checked Product",
+            ));
         }
         let mut records = Vec::with_capacity(typed_selections.len());
         for selected in typed_selections {
@@ -208,17 +212,26 @@ impl PolicySource<'_> {
                 schema_version: selected.schema_version(),
             });
         }
-        for relation in &self.accepted().module().types.opaque_representations {
-            if !records.iter().any(|record| {
-                record.selected_application_commitment
-                    == relation.application.selected_application_commitment
-                    && record.conformance_application_commitment
-                        == relation.application.conformance_application_commitment
-            }) {
-                return Err(unavailable(
-                    "a Terminal opaque representation absent from Build selections",
-                ));
-            }
+        let relations = &self.accepted().module().types.opaque_representations;
+        if !all_keys_present(
+            relations.iter().map(|relation| {
+                (
+                    relation.application.selected_application_commitment,
+                    relation.application.conformance_application_commitment,
+                )
+            }),
+            relations.len(),
+            records.iter().map(|record| {
+                (
+                    record.selected_application_commitment,
+                    record.conformance_application_commitment,
+                )
+            }),
+            records.len(),
+        ) {
+            return Err(unavailable(
+                "a Terminal opaque representation absent from Build selections",
+            ));
         }
         if records.len() > 1
             && !records.is_sorted_by(|left, right| left.selection.opaque <= right.selection.opaque)
@@ -254,4 +267,82 @@ pub(in crate::planning::package_review) fn collect_demands<'a>(
         demands.dedup();
     }
     demands
+}
+
+fn all_keys_present<K: Ord>(
+    mut needles: impl Iterator<Item = K>,
+    needle_count: usize,
+    haystack: impl Iterator<Item = K>,
+    haystack_count: usize,
+) -> bool {
+    if needle_count == 0 {
+        return true;
+    }
+    if haystack_count == 0 {
+        return false;
+    }
+    if needle_count == 1 {
+        let Some(target) = needles.next() else {
+            return true;
+        };
+        return haystack.into_iter().any(|candidate| candidate == target);
+    }
+    let mut sorted: Vec<K> = Vec::with_capacity(haystack_count);
+    sorted.extend(haystack);
+    if sorted.len() > 1 && !sorted.is_sorted() {
+        sorted.sort_unstable();
+    }
+    needles.all(|target| sorted.binary_search(&target).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::all_keys_present;
+
+    #[test]
+    fn all_keys_present_covers_empty_single_and_multi_commitments() {
+        let a = [1u8; 32];
+        let b = [2u8; 32];
+        let c = [3u8; 32];
+        let missing = [9u8; 32];
+
+        assert!(all_keys_present(
+            std::iter::empty::<[u8; 32]>(),
+            0,
+            std::iter::empty(),
+            0
+        ));
+        assert!(!all_keys_present([a].into_iter(), 1, std::iter::empty(), 0));
+        assert!(all_keys_present(
+            [b].into_iter(),
+            1,
+            [c, a, b].into_iter(),
+            3
+        ));
+        assert!(all_keys_present(
+            [c, a, b, a].into_iter(),
+            4,
+            [b, c, a].into_iter(),
+            3
+        ));
+        assert!(!all_keys_present(
+            [a, missing].into_iter(),
+            2,
+            [c, b, a].into_iter(),
+            3
+        ));
+
+        assert!(all_keys_present(
+            [(b, a), (a, c)].into_iter(),
+            2,
+            [(c, b), (a, c), (b, a)].into_iter(),
+            3
+        ));
+        assert!(!all_keys_present(
+            [(a, b), (a, c)].into_iter(),
+            2,
+            [(a, c), (b, a)].into_iter(),
+            2
+        ));
+    }
 }

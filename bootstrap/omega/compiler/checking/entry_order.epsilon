@@ -83,7 +83,7 @@ machine OmegaScalarCompiler::entry_order_path(
         }
     }
     machine forward_edge(edge_id: i32, row: OmegaEntryBound) {
-        transition (row.right_offset == self.order_search.offset) && (row.right_field == self.order_search.field) {
+        transition ((row.right_field < 0) || (row.field < 0)) && (row.right_offset == self.order_search.offset) && (row.right_field == self.order_search.field) {
             true -> strength(edge_id, row)
             _ -> scan(self.order_search.links[edge_id])
         }
