@@ -1,0 +1,192 @@
+use selection_publication.omg as sp;
+
+public trait Stage07SelectionPublicationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_symbol_rows_and_written_declaration()
+    satisfies Stage07SelectionPublicationTests::run
+    crashes? Trap
+{
+    mutable positions: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable rows: [|sp|::SymbolRowEntry; 4];
+
+    let s1: |sp|::SymbolKey = |sp|::SymbolKey { arena_index: 3u32, generation: 1u32, valid: true };
+    let s1_stale: |sp|::SymbolKey = |sp|::SymbolKey { arena_index: 3u32, generation: 2u32, valid: true };
+    let s2: |sp|::SymbolKey = |sp|::SymbolKey { arena_index: 5u32, generation: 1u32, valid: true };
+
+    let ins1: |sp|::SymbolInsertResult = |sp|::symbol_rows_insert(@mutable positions[..], @mutable rows[..], 0u64, s1, 100u64);
+    assert_true(ins1.error == |sp|::SP_OK && ins1.next_count == 1u64);
+    let ins2: |sp|::SymbolInsertResult = |sp|::symbol_rows_insert(@mutable positions[..], @mutable rows[..], ins1.next_count, s2, 200u64);
+    assert_true(ins2.error == |sp|::SP_OK && ins2.next_count == 2u64);
+
+    // Same symbol updates in place; different generation is refused.
+    let ins1_upd: |sp|::SymbolInsertResult = |sp|::symbol_rows_insert(@mutable positions[..], @mutable rows[..], ins2.next_count, s1, 101u64);
+    assert_true(ins1_upd.error == |sp|::SP_OK && ins1_upd.next_count == 2u64);
+    let ins_bad: |sp|::SymbolInsertResult = |sp|::symbol_rows_insert(@mutable positions[..], @mutable rows[..], ins1_upd.next_count, s1_stale, 999u64);
+    assert_true(ins_bad.error == |sp|::SP_ERR_GENERATION_CHANGED);
+
+    let hit: |sp|::SymbolLookupResult = |sp|::symbol_rows_get(@positions[..], @rows[..], ins1_upd.next_count, s1);
+    assert_true(hit.found && hit.value == 101u64);
+    let miss: |sp|::SymbolLookupResult = |sp|::symbol_rows_get(@positions[..], @rows[..], ins1_upd.next_count, s1_stale);
+    assert_true(!miss.found);
+
+    // written_declaration: follows same-kind strictly-decreasing origins, stops on kind change, rejects non-decreasing.
+    let nodes: [|sp|::SymbolOriginNode; 4] = [
+        |sp|::SymbolOriginNode {
+            kind: 1u8,
+            has_origin: false,
+            origin_index: 0u32,
+            origin_generation: 0u32,
+            valid: true
+        },
+        |sp|::SymbolOriginNode {
+            kind: 2u8,
+            has_origin: true,
+            origin_index: 0u32,
+            origin_generation: 0u32,
+            valid: true
+        },
+        |sp|::SymbolOriginNode {
+            kind: 2u8,
+            has_origin: true,
+            origin_index: 1u32,
+            origin_generation: 0u32,
+            valid: true
+        },
+        |sp|::SymbolOriginNode {
+            kind: 2u8,
+            has_origin: true,
+            origin_index: 3u32,
+            origin_generation: 0u32,
+            valid: true
+        }
+    ];
+    let w_ok: |sp|::WrittenDeclResult = |sp|::written_declaration(@nodes[..], 2u32, 2u8);
+    assert_true(w_ok.error == |sp|::SP_OK && w_ok.symbol_index == 1u32);
+    let w_bad: |sp|::WrittenDeclResult = |sp|::written_declaration(@nodes[..], 3u32, 2u8);
+    assert_true(w_bad.error == |sp|::SP_ERR_INVALID_ORIGIN);
+}
+
+public machine test_span_probe_requirements_and_explicit_build_roots()
+    satisfies Stage07SelectionPublicationTests::run
+    crashes? Trap
+{
+    // 1. O(1) dense probe + O(log N) binary search fallback for declaration spans.
+    let spans: [|sp|::DeclSpanEntry; 3] = [
+        |sp|::DeclSpanEntry { declaration_id: 1u64, span_start: 10u64, span_len: 4u64 },
+        |sp|::DeclSpanEntry { declaration_id: 2u64, span_start: 20u64, span_len: 5u64 },
+        |sp|::DeclSpanEntry { declaration_id: 5u64, span_start: 50u64, span_len: 8u64 }
+    ];
+    let s_dense: |sp|::SpanLookupResult = |sp|::lookup_source_span(@spans[..], 2u64);
+    assert_true(s_dense.found && s_dense.span_start == 20u64 && s_dense.span_len == 5u64);
+    let s_sparse: |sp|::SpanLookupResult = |sp|::lookup_source_span(@spans[..], 5u64);
+    assert_true(s_sparse.found && s_sparse.span_start == 50u64 && s_sparse.span_len == 8u64);
+    let s_miss: |sp|::SpanLookupResult = |sp|::lookup_source_span(@spans[..], 3u64);
+    assert_true(!s_miss.found);
+
+    // 2. RequirementSelections deduplication + competing selection refusal.
+    mutable reqs: [|sp|::RequirementSelectionEntry; 3] = [
+        |sp|::RequirementSelectionEntry {
+            caller: 1u64,
+            contract_id: 10u64,
+            implementation: 2u64,
+            payload: 77u64
+        },
+        |sp|::RequirementSelectionEntry {
+            caller: 1u64,
+            contract_id: 10u64,
+            implementation: 2u64,
+            payload: 77u64
+        },
+        |sp|::RequirementSelectionEntry {
+            caller: 2u64,
+            contract_id: 10u64,
+            implementation: 3u64,
+            payload: 88u64
+        }
+    ];
+    let dedup_ok: |sp|::ReqValidateResult = |sp|::validate_and_dedup_sorted_requirements(@mutable reqs[..], 3u64);
+    assert_true(dedup_ok.error == |sp|::SP_OK && dedup_ok.unique_count == 2u64);
+
+    mutable bad_reqs: [|sp|::RequirementSelectionEntry; 2] = [
+        |sp|::RequirementSelectionEntry {
+            caller: 1u64,
+            contract_id: 10u64,
+            implementation: 2u64,
+            payload: 77u64
+        },
+        |sp|::RequirementSelectionEntry {
+            caller: 1u64,
+            contract_id: 10u64,
+            implementation: 2u64,
+            payload: 78u64
+        }
+    ];
+    let dedup_bad: |sp|::ReqValidateResult = |sp|::validate_and_dedup_sorted_requirements(@mutable bad_reqs[..], 2u64);
+    assert_true(dedup_bad.error == |sp|::SP_ERR_COMPETING_SELECTION);
+
+    // 3. explicit_build_requirements target filtering & applied trait/requirement matching.
+    let declared: [|sp|::ReachedBoundaryRow; 2] = [
+        |sp|::ReachedBoundaryRow {
+            boundary_id: 11u64,
+            slot_index: 1u32,
+            slot_generation: 1u32,
+            req_index: 2u32,
+            req_generation: 1u32,
+            has_app: true,
+            app_trait_id: 500u64,
+            app_template_index: 9u32,
+            app_template_generation: 1u32,
+            app_callable_id: 600u64
+        },
+        |sp|::ReachedBoundaryRow {
+            boundary_id: 22u64,
+            slot_index: 3u32,
+            slot_generation: 1u32,
+            req_index: 4u32,
+            req_generation: 1u32,
+            has_app: false,
+            app_trait_id: 0u64,
+            app_template_index: 0u32,
+            app_template_generation: 0u32,
+            app_callable_id: 0u64
+        }
+    ];
+    let sels: [|sp|::BuildSelectionKey; 2] = [
+        |sp|::BuildSelectionKey {
+            has_target: true,
+            target_id: 1u64,
+            is_slot: true,
+            symbol_index: 1u32,
+            symbol_generation: 1u32,
+            app_id: 500u64
+        },
+        |sp|::BuildSelectionKey {
+            has_target: true,
+            target_id: 2u64,
+            is_slot: false,
+            symbol_index: 4u32,
+            symbol_generation: 1u32,
+            app_id: 0u64
+        }
+    ];
+    mutable out_roots: [u64; 4];
+    let eb: |sp|::ExplicitBuildResult = |sp|::explicit_build_requirements(@declared[..], @sels[..], true, 1u64, @mutable out_roots[..]);
+    assert_true(eb.error == |sp|::SP_OK && eb.count == 1u64 && out_roots[0u64] == 11u64);
+}

@@ -100,8 +100,12 @@ fn collect_package_witness_scopes(typed: &TypedTrees) -> Vec<WitnessScopeKey> {
             }
         }
     }
-    scopes.sort_unstable();
-    scopes.dedup();
+    if scopes.len() > 1 {
+        if !scopes.is_sorted() {
+            scopes.sort_unstable();
+        }
+        scopes.dedup();
+    }
     scopes
 }
 
@@ -344,6 +348,12 @@ impl<'source> Declarations<'source> {
         &self,
         declaration: SelectionDeclarationId,
     ) -> Result<source_text::SourceSpan, Diagnostic> {
+        if let Some(probe) = usize::try_from(declaration.get().saturating_sub(1)).ok()
+            && let Some(&(id, span)) = self.sources.get(probe)
+            && id == declaration
+        {
+            return Ok(span);
+        }
         self.sources
             .binary_search_by_key(&declaration, |(id, _)| *id)
             .ok()

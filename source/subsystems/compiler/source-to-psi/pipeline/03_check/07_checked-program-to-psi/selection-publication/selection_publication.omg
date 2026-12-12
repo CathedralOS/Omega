@@ -1,0 +1,454 @@
+// Self-host Omega port of Stage 07 (`07_checked-program-to-psi`) selection publication
+// core data structures and explicit Build requirement matching:
+// - SymbolRows (generation-checked dense u32 slot table)
+// - written_declaration (strictly decreasing generated_from origin chain)
+// - source_span (O(1) dense probe + O(log N) binary search)
+// - RequirementSelections (competing-selection rejection + sorted lookup)
+// - explicit_build_requirements (target-filtered explicit Build obligation roots)
+
+public const SP_OK: u8 = 0u8;
+public const SP_ERR_OUTSIDE_ARENA: u8 = 1u8;
+public const SP_ERR_GENERATION_CHANGED: u8 = 2u8;
+public const SP_ERR_CAPACITY: u8 = 3u8;
+public const SP_ERR_INVALID_ORIGIN: u8 = 4u8;
+public const SP_ERR_COMPETING_SELECTION: u8 = 5u8;
+public const SP_ERR_NOT_FOUND: u8 = 6u8;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+    valid: bool;
+}
+
+public data SymbolRowEntry [copy] {
+    symbol: SymbolKey;
+    value: u64;
+}
+
+public data SymbolInsertResult [copy] {
+    error: u8;
+    next_count: u64;
+}
+
+public data SymbolLookupResult [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data SymbolOriginNode [copy] {
+    kind: u8;
+    has_origin: bool;
+    origin_index: u32;
+    origin_generation: u32;
+    valid: bool;
+}
+
+public data WrittenDeclResult [copy] {
+    error: u8;
+    symbol_index: u32;
+}
+
+public data DeclSpanEntry [copy] {
+    declaration_id: u64;
+    span_start: u64;
+    span_len: u64;
+}
+
+public data SpanLookupResult [copy] {
+    found: bool;
+    span_start: u64;
+    span_len: u64;
+}
+
+public data RequirementSelectionEntry [copy] {
+    caller: u64;
+    contract_id: u64;
+    implementation: u64;
+    payload: u64;
+}
+
+public data ReqValidateResult [copy] {
+    error: u8;
+    unique_count: u64;
+}
+
+public data BuildSelectionKey [copy] {
+    has_target: bool;
+    target_id: u64;
+    is_slot: bool;
+    symbol_index: u32;
+    symbol_generation: u32;
+    app_id: u64;
+}
+
+public data ReachedBoundaryRow [copy] {
+    boundary_id: u64;
+    slot_index: u32;
+    slot_generation: u32;
+    req_index: u32;
+    req_generation: u32;
+    has_app: bool;
+    app_trait_id: u64;
+    app_template_index: u32;
+    app_template_generation: u32;
+    app_callable_id: u64;
+}
+
+public data ExplicitBuildResult [copy] {
+    error: u8;
+    count: u64;
+}
+
+machine sym_eq(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    a.valid == b.valid && a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+// 1:1 port of selection_publication::SymbolRows::get (dense u32 position array).
+public machine symbol_rows_get(
+    positions: @[u32],
+    rows: @[SymbolRowEntry],
+    row_count: u64,
+    symbol: SymbolKey
+) -> SymbolLookupResult {
+    let idx: u64 = symbol.arena_index as u64;
+    transition symbol.valid && idx < positions.length && row_count <= rows.length {
+        true -> {
+            let pos: u64 = positions[idx] as u64;
+            transition pos > 0u64 {
+                true -> {
+                    let row_idx: u64 = pos - 1u64;
+                    transition row_idx < row_count && row_idx < rows.length {
+                        true -> {
+                            let row: SymbolRowEntry = rows[row_idx];
+                            match sym_eq(row.symbol, symbol) {
+                                true -> SymbolLookupResult { found: true, value: row.value },
+                                _ -> SymbolLookupResult { found: false, value: 0u64 }
+                            }
+                        },
+                        _ -> SymbolLookupResult { found: false, value: 0u64 }
+                    }
+                },
+                _ -> SymbolLookupResult { found: false, value: 0u64 }
+            }
+        },
+        _ -> SymbolLookupResult { found: false, value: 0u64 }
+    }
+}
+
+// 1:1 port of selection_publication::SymbolRows::insert (dense u32 position array).
+public machine symbol_rows_insert(
+    positions: @mutable [u32],
+    rows: @mutable [SymbolRowEntry],
+    row_count: u64,
+    symbol: SymbolKey,
+    value: u64
+) -> SymbolInsertResult {
+    let idx: u64 = symbol.arena_index as u64;
+    transition symbol.valid && idx < positions.length && row_count <= rows.length {
+        true -> {
+            let pos: u64 = positions[idx] as u64;
+            transition pos == 0u64 {
+                true -> {
+                    transition row_count < rows.length && row_count < 0xffffffffu64 {
+                        true -> {
+                            rows[row_count] = SymbolRowEntry { symbol: symbol, value: value };
+                            positions[idx] = (row_count + 1u64) as u32;
+                            SymbolInsertResult { error: SP_OK, next_count: row_count + 1u64 }
+                        },
+                        _ -> SymbolInsertResult { error: SP_ERR_CAPACITY, next_count: row_count }
+                    }
+                },
+                _ -> {
+                    let row_idx: u64 = pos - 1u64;
+                    transition row_idx < row_count && row_idx < rows.length {
+                        true -> {
+                            let existing: SymbolRowEntry = rows[row_idx];
+                            match !sym_eq(existing.symbol, symbol) {
+                                true -> SymbolInsertResult { error: SP_ERR_GENERATION_CHANGED, next_count: row_count },
+                                _ -> {
+                                    rows[row_idx] = SymbolRowEntry { symbol: symbol, value: value };
+                                    SymbolInsertResult { error: SP_OK, next_count: row_count }
+                                }
+                            }
+                        },
+                        _ -> SymbolInsertResult { error: SP_ERR_OUTSIDE_ARENA, next_count: row_count }
+                    }
+                }
+            }
+        },
+        _ -> SymbolInsertResult { error: SP_ERR_OUTSIDE_ARENA, next_count: row_count }
+    }
+}
+
+// 1:1 port of declarations::Declarations::written_declaration:
+// follows strictly decreasing generated_from links while SymbolKind matches.
+machine written_decl_loop(
+    nodes: @[SymbolOriginNode],
+    symbol_index: u32,
+    kind: u8
+) -> WrittenDeclResult
+    requires (symbol_index as u64) < nodes.length
+    terminates by symbol_index as u64
+{
+    let cur: u64 = symbol_index as u64;
+    let node: SymbolOriginNode = nodes[cur];
+    match !node.valid {
+        true -> WrittenDeclResult { error: SP_ERR_INVALID_ORIGIN, symbol_index: symbol_index },
+        _ ->
+            match !node.has_origin {
+                true -> WrittenDeclResult { error: SP_OK, symbol_index: symbol_index },
+                _ -> {
+                    let orig_idx: u64 = node.origin_index as u64;
+                    transition orig_idx < nodes.length {
+                        true -> {
+                            let orig_node: SymbolOriginNode = nodes[orig_idx];
+                            transition orig_node.valid && orig_idx < cur {
+                                true ->
+                                    match orig_node.kind != kind {
+                                        true -> WrittenDeclResult { error: SP_OK, symbol_index: symbol_index },
+                                        _ -> written_decl_loop(nodes, node.origin_index, kind)
+                                    },
+                                _ -> WrittenDeclResult { error: SP_ERR_INVALID_ORIGIN, symbol_index: symbol_index }
+                            }
+                        },
+                        _ -> WrittenDeclResult { error: SP_ERR_INVALID_ORIGIN, symbol_index: symbol_index }
+                    }
+                }
+            }
+    }
+}
+
+public machine written_declaration(
+    nodes: @[SymbolOriginNode],
+    symbol_index: u32,
+    kind: u8
+) -> WrittenDeclResult {
+    transition (symbol_index as u64) < nodes.length {
+        true -> written_decl_loop(nodes, symbol_index, kind),
+        _ -> WrittenDeclResult { error: SP_ERR_INVALID_ORIGIN, symbol_index: symbol_index }
+    }
+}
+
+// 1:1 port of declarations::Declarations::source_span with O(1) dense probe + O(log N) binary search.
+machine bsearch_span(
+    sources: @[DeclSpanEntry],
+    decl_id: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> SpanLookupResult
+    requires lo <= hi && hi <= sources.length
+    terminates by rem
+{
+    transition lo < hi && rem > 0u64 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition mid >= lo && mid < hi {
+                true -> {
+                    let row: DeclSpanEntry = sources[mid];
+                    match row.declaration_id == decl_id {
+                        true -> SpanLookupResult {
+                                found: true,
+                                span_start: row.span_start,
+                                span_len: row.span_len
+                            },
+                        _ ->
+                            match row.declaration_id < decl_id {
+                                true -> bsearch_span(sources, decl_id, mid + 1u64, hi, rem - 1u64),
+                                _ -> bsearch_span(sources, decl_id, lo, mid, rem - 1u64)
+                            }
+                    }
+                },
+                _ -> SpanLookupResult { found: false, span_start: 0u64, span_len: 0u64 }
+            }
+        },
+        _ -> SpanLookupResult { found: false, span_start: 0u64, span_len: 0u64 }
+    }
+}
+
+public machine lookup_source_span(
+    sources: @[DeclSpanEntry],
+    decl_id: u64
+) -> SpanLookupResult {
+    transition decl_id > 0u64 {
+        true -> {
+            let probe: u64 = decl_id - 1u64;
+            transition probe < sources.length {
+                true -> {
+                    let row: DeclSpanEntry = sources[probe];
+                    match row.declaration_id == decl_id {
+                        true -> SpanLookupResult {
+                                found: true,
+                                span_start: row.span_start,
+                                span_len: row.span_len
+                            },
+                        _ -> bsearch_span(sources, decl_id, 0u64, sources.length, 64u64)
+                    }
+                },
+                _ -> bsearch_span(sources, decl_id, 0u64, sources.length, 64u64)
+            }
+        },
+        _ -> bsearch_span(sources, decl_id, 0u64, sources.length, 64u64)
+    }
+}
+
+// 1:1 port of questions::RequirementSelections::from_elaboration validation & dedup
+// on sorted RequirementSelectionEntry slice.
+machine req_key_eq(
+    a: RequirementSelectionEntry,
+    b: RequirementSelectionEntry
+) -> bool {
+    a.caller == b.caller && a.contract_id == b.contract_id && a.implementation == b.implementation
+}
+
+machine dedup_requirements_loop(
+    entries: @mutable [RequirementSelectionEntry],
+    len: u64,
+    read: u64,
+    write: u64
+) -> ReqValidateResult
+    requires len <= entries.length && read >= 1u64 && read <= len && write >= 1u64 && write <= read
+    terminates by len - read
+{
+    transition read < len {
+        true -> {
+            let prev: RequirementSelectionEntry = entries[write - 1u64];
+            let cur: RequirementSelectionEntry = entries[read];
+            match req_key_eq(prev, cur) {
+                true ->
+                    match prev.payload != cur.payload {
+                        true -> ReqValidateResult { error: SP_ERR_COMPETING_SELECTION, unique_count: write },
+                        _ -> dedup_requirements_loop(entries, len, read + 1u64, write)
+                    },
+                _ -> {
+                    entries[write] = cur;
+                    dedup_requirements_loop(entries, len, read + 1u64, write + 1u64)
+                }
+            }
+        },
+        _ -> ReqValidateResult { error: SP_OK, unique_count: write }
+    }
+}
+
+public machine validate_and_dedup_sorted_requirements(
+    entries: @mutable [RequirementSelectionEntry],
+    len: u64
+) -> ReqValidateResult {
+    transition len <= entries.length {
+        true -> {
+            transition len <= 1u64 {
+                true -> ReqValidateResult { error: SP_OK, unique_count: len },
+                _ -> dedup_requirements_loop(entries, len, 1u64, 1u64)
+            }
+        },
+        _ -> ReqValidateResult { error: SP_ERR_CAPACITY, unique_count: 0u64 }
+    }
+}
+
+// 1:1 port of provider_supply::validation::explicit_build_requirements.
+machine key_matches_requirement(
+    sel: BuildSelectionKey,
+    req: ReachedBoundaryRow
+) -> bool {
+    match sel.is_slot {
+        true ->
+            sel.symbol_index == req.slot_index && sel.symbol_generation == req.slot_generation && (sel.app_id == 0u64 || (req.has_app && sel.app_id == req.app_trait_id)),
+        _ ->
+            (sel.symbol_index == req.req_index && sel.symbol_generation == req.req_generation && sel.app_id == 0u64) || (req.has_app && sel.symbol_index == req.app_template_index
+                && sel.symbol_generation == req.app_template_generation && sel.app_id == req.app_callable_id)
+    }
+}
+
+machine any_selection_matches_req(
+    selections: @[BuildSelectionKey],
+    has_target: bool,
+    target_id: u64,
+    req: ReachedBoundaryRow,
+    idx: u64
+) -> bool
+    requires idx <= selections.length
+    terminates by selections.length - idx
+{
+    transition idx < selections.length {
+        true -> {
+            let s: BuildSelectionKey = selections[idx];
+            let target_ok: bool = !s.has_target || (has_target && s.target_id == target_id);
+            match target_ok && key_matches_requirement(s, req) {
+                true -> true,
+                _ -> any_selection_matches_req(selections, has_target, target_id, req, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine contains_u64(
+    arr: @[u64],
+    count: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires count <= arr.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true ->
+            match arr[idx] == needle {
+                true -> true,
+                _ -> contains_u64(arr, count, needle, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine explicit_build_loop(
+    declared: @[ReachedBoundaryRow],
+    selections: @[BuildSelectionKey],
+    has_target: bool,
+    target_id: u64,
+    idx: u64,
+    out: @mutable [u64],
+    out_count: u64
+) -> ExplicitBuildResult
+    requires idx <= declared.length && out_count <= out.length
+    terminates by declared.length - idx
+{
+    transition idx < declared.length {
+        true -> {
+            let req: ReachedBoundaryRow = declared[idx];
+            match any_selection_matches_req(selections, has_target, target_id, req, 0u64) {
+                true ->
+                    match contains_u64(@out[..], out_count, req.boundary_id, 0u64) {
+                        true -> explicit_build_loop(declared, selections, has_target, target_id, idx + 1u64, out, out_count),
+                        _ -> {
+                            transition out_count < out.length {
+                                true -> {
+                                    out[out_count] = req.boundary_id;
+                                    explicit_build_loop(declared, selections, has_target, target_id, idx + 1u64, out, out_count + 1u64)
+                                },
+                                _ -> ExplicitBuildResult { error: SP_ERR_CAPACITY, count: out_count }
+                            }
+                        }
+                    },
+                _ -> explicit_build_loop(declared, selections, has_target, target_id, idx + 1u64, out, out_count)
+            }
+        },
+        _ -> ExplicitBuildResult { error: SP_OK, count: out_count }
+    }
+}
+
+public machine explicit_build_requirements(
+    declared: @[ReachedBoundaryRow],
+    selections: @[BuildSelectionKey],
+    has_target: bool,
+    target_id: u64,
+    out: @mutable [u64]
+) -> ExplicitBuildResult {
+    match declared.length == 0u64 || selections.length == 0u64 {
+        true -> ExplicitBuildResult { error: SP_OK, count: 0u64 },
+        _ -> explicit_build_loop(declared, selections, has_target, target_id, 0u64, out, 0u64)
+    }
+}

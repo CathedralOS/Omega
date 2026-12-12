@@ -62,15 +62,19 @@ impl<'source> RequirementSelections<'source> {
                 selection,
             ));
         }
-        entries.sort_unstable_by_key(|(key, _)| *key);
-        for pair in entries.windows(2) {
-            if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
-                return Err(refused(
-                    "requirement call has competing retained selections",
-                ));
+        if entries.len() > 1 {
+            if !entries.is_sorted_by_key(|(key, _)| *key) {
+                entries.sort_unstable_by_key(|(key, _)| *key);
             }
+            for pair in entries.windows(2) {
+                if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
+                    return Err(refused(
+                        "requirement call has competing retained selections",
+                    ));
+                }
+            }
+            entries.dedup_by_key(|(key, _)| *key);
         }
-        entries.dedup_by_key(|(key, _)| *key);
         Ok(Self { entries })
     }
 
@@ -130,7 +134,11 @@ impl<'source> Questions<'source> {
         let generated_accessors = crate::provider_supply::generated_accessor_boundaries(module);
         let declarations = Declarations::new(source, module, &generated_accessors)?;
         let mut calls_by_site: Vec<_> = source.correspondence().calls.iter().collect();
-        calls_by_site.sort_unstable_by_key(|call| (call.machine, call.site));
+        if calls_by_site.len() > 1
+            && !calls_by_site.is_sorted_by_key(|call| (call.machine, call.site))
+        {
+            calls_by_site.sort_unstable_by_key(|call| (call.machine, call.site));
+        }
         Ok(Self {
             source,
             module,
@@ -1240,15 +1248,19 @@ impl<'source> Questions<'source> {
                 }
             }
         }
-        self.build_sites.sort_unstable_by_key(|(key, _)| *key);
-        if self
-            .build_sites
-            .windows(2)
-            .any(|pair| pair[0].0 == pair[1].0)
-        {
-            return Err(refused(
-                "one Build input occurrence has multiple emitted sites",
-            ));
+        if self.build_sites.len() > 1 {
+            if !self.build_sites.is_sorted_by_key(|(key, _)| *key) {
+                self.build_sites.sort_unstable_by_key(|(key, _)| *key);
+            }
+            if self
+                .build_sites
+                .windows(2)
+                .any(|pair| pair[0].0 == pair[1].0)
+            {
+                return Err(refused(
+                    "one Build input occurrence has multiple emitted sites",
+                ));
+            }
         }
         Ok(())
     }

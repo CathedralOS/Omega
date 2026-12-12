@@ -96,7 +96,7 @@ impl<'a> SelectionSourceView<'a> {
 // The source arena bounds the slot table. Each occupied row retains the full
 // handle so a reused arena slot cannot name an earlier declaration generation.
 struct SymbolRows<Value> {
-    positions: Vec<usize>,
+    positions: Vec<u32>,
     rows: Vec<(SymbolHandle, Value)>,
 }
 
@@ -109,7 +109,7 @@ impl<Value> SymbolRows<Value> {
     }
 
     fn get(&self, symbol: &SymbolHandle) -> Option<&Value> {
-        let position = *self.positions.get(symbol.arena_index() as usize)?;
+        let position = *self.positions.get(symbol.arena_index() as usize)? as usize;
         let (retained, value) = self.rows.get(position.checked_sub(1)?)?;
         (retained == symbol).then_some(value)
     }
@@ -122,9 +122,10 @@ impl<Value> SymbolRows<Value> {
             .ok_or_else(|| refused("source declaration is outside its symbol arena"))?;
         if *position == 0 {
             self.rows.push((symbol, value));
-            *position = self.rows.len();
+            *position = u32::try_from(self.rows.len())
+                .map_err(|_| refused("source declaration table exceeded u32 index range"))?;
         } else {
-            let (retained, row) = &mut self.rows[*position - 1];
+            let (retained, row) = &mut self.rows[*position as usize - 1];
             if *retained != symbol {
                 return Err(refused("source declaration changed its symbol generation"));
             }
@@ -146,10 +147,11 @@ impl<Value> SymbolRows<Value> {
         if *slot_position == 0 {
             self.rows.push((symbol, make()));
             let new_position = self.rows.len();
-            *slot_position = new_position;
+            *slot_position = u32::try_from(new_position)
+                .map_err(|_| refused("source declaration table exceeded u32 index range"))?;
             return Ok(&mut self.rows[new_position - 1].1);
         }
-        let (retained, row) = &mut self.rows[*slot_position - 1];
+        let (retained, row) = &mut self.rows[*slot_position as usize - 1];
         if *retained != symbol {
             return Err(refused("source declaration changed its symbol generation"));
         }
