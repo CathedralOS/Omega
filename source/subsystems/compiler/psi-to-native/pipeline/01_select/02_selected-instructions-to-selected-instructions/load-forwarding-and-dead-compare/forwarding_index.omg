@@ -487,3 +487,253 @@ public machine lookup_csr_predecessors(
         }
     }
 }
+
+public const NO_DEFERRED_ENTRY: u64 = 18446744073709551615u64;
+
+// 1:1 port of the O(D + E) `deferred_index` DFS cycle check (`head_looped`) in
+// `load_forwarding/admission.rs::resolve_forwarded_value`.
+// `deferred_blocks[entry_index]` owns CSR predecessors `deferred_pred_offsets[entry_index..+1]`
+// inside `deferred_pred_blocks`.
+public machine is_head_block_in_deferred_cycle(
+    block_count: u64,
+    head_block_index: u64,
+    deferred_blocks: @[u64],
+    deferred_count: u64,
+    deferred_pred_offsets: @[u64],
+    deferred_pred_blocks: @[u64],
+    deferred_index_scratch: @mutable [u64],
+    seen_scratch: @mutable [bool],
+    stack_scratch: @mutable [u64]
+) -> bool
+    requires block_count <= 64u64
+        && block_count <= deferred_index_scratch.length
+        && block_count <= seen_scratch.length
+        && head_block_index < block_count
+        && deferred_count <= 64u64
+        && deferred_count <= deferred_blocks.length
+        && deferred_count < deferred_pred_offsets.length
+        && stack_scratch.length <= 1024u64
+{
+    init_u64(deferred_index_scratch, block_count, NO_DEFERRED_ENTRY, 0u64);
+    init_bool(seen_scratch, block_count, false, 0u64);
+    index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_scratch, 0u64);
+    let head_entry: u64 = deferred_index_scratch[head_block_index];
+    match head_entry < deferred_count {
+        false -> false,
+        true -> {
+            let start_offset: u64 = deferred_pred_offsets[head_entry];
+            let end_offset: u64 = deferred_pred_offsets[head_entry + 1u64];
+            let initial_depth: u64 = push_deferred_predecessors(
+                block_count,
+                deferred_pred_blocks,
+                start_offset,
+                end_offset,
+                deferred_index_scratch,
+                stack_scratch,
+                0u64
+            );
+            let max_steps: u64 = block_count + stack_scratch.length;
+            run_dfs(
+                block_count,
+                head_block_index,
+                deferred_count,
+                deferred_pred_offsets,
+                deferred_pred_blocks,
+                deferred_index_scratch,
+                seen_scratch,
+                stack_scratch,
+                initial_depth,
+                max_steps
+            )
+        }
+    }
+
+    machine init_u64(
+        buffer: @mutable [u64],
+        count: u64,
+        fill_value: u64,
+        slot_index: u64
+    )
+        requires count <= buffer.length && slot_index <= count
+        terminates by count - slot_index
+    {
+        transition slot_index < count {
+            false -> {
+            },
+            true -> {
+                buffer[slot_index] = fill_value;
+                init_u64(buffer, count, fill_value, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine init_bool(
+        buffer: @mutable [bool],
+        count: u64,
+        fill_value: bool,
+        slot_index: u64
+    )
+        requires count <= buffer.length && slot_index <= count
+        terminates by count - slot_index
+    {
+        transition slot_index < count {
+            false -> {
+            },
+            true -> {
+                buffer[slot_index] = fill_value;
+                init_bool(buffer, count, fill_value, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine index_deferred_entries(
+        deferred_blocks: @[u64],
+        deferred_count: u64,
+        block_count: u64,
+        deferred_index_out: @mutable [u64],
+        entry_index: u64
+    )
+        requires deferred_count <= deferred_blocks.length && block_count <= deferred_index_out.length && entry_index <= deferred_count
+        terminates by deferred_count - entry_index
+    {
+        transition entry_index < deferred_count {
+            false -> {
+            },
+            true -> {
+                let block_id: u64 = deferred_blocks[entry_index];
+                match block_id < block_count && block_id < deferred_index_out.length {
+                    true -> {
+                        deferred_index_out[block_id] = entry_index;
+                    },
+                    false -> {
+                    }
+                };
+                index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_out, entry_index + 1u64)
+            }
+        }
+    }
+
+    machine push_deferred_predecessors(
+        block_count: u64,
+        pred_blocks: @[u64],
+        start_offset: u64,
+        end_offset: u64,
+        deferred_index: @[u64],
+        stack_out: @mutable [u64],
+        stack_depth: u64
+    ) -> u64
+        requires block_count <= deferred_index.length && stack_depth <= stack_out.length
+        ensures result <= stack_out.length
+    {
+        match start_offset <= end_offset && end_offset <= pred_blocks.length {
+            false -> stack_depth,
+            true -> push_loop(block_count, pred_blocks, start_offset, end_offset, deferred_index, stack_out, stack_depth)
+        }
+
+        machine push_loop(
+            block_count: u64,
+            pred_blocks: @[u64],
+            pred_cursor: u64,
+            end_offset: u64,
+            deferred_index: @[u64],
+            stack_out: @mutable [u64],
+            stack_depth: u64
+        ) -> u64
+            requires block_count <= deferred_index.length && pred_cursor <= end_offset && end_offset <= pred_blocks.length && stack_depth <= stack_out.length
+            ensures result <= stack_out.length
+            terminates by end_offset - pred_cursor
+        {
+            transition pred_cursor < end_offset {
+                false -> stack_depth,
+                true -> {
+                    let pred_block: u64 = pred_blocks[pred_cursor];
+                    let next_depth: u64 = match pred_block < block_count && pred_block < deferred_index.length && deferred_index[pred_block] != NO_DEFERRED_ENTRY
+                            && stack_depth < stack_out.length {
+                        true -> {
+                            stack_out[stack_depth] = pred_block;
+                            stack_depth + 1u64
+                        },
+                        false -> stack_depth
+                    };
+                    push_loop(block_count, pred_blocks, pred_cursor + 1u64, end_offset, deferred_index, stack_out, next_depth)
+                }
+            }
+        }
+    }
+
+    machine run_dfs(
+        block_count: u64,
+        head_block_index: u64,
+        deferred_count: u64,
+        deferred_pred_offsets: @[u64],
+        deferred_pred_blocks: @[u64],
+        deferred_index: @[u64],
+        seen_scratch: @mutable [bool],
+        stack_scratch: @mutable [u64],
+        stack_depth: u64,
+        steps_left: u64
+    ) -> bool
+        requires block_count <= deferred_index.length
+            && block_count <= seen_scratch.length
+            && deferred_count <= 64u64
+            && deferred_count < deferred_pred_offsets.length
+            && stack_depth <= stack_scratch.length
+        terminates by steps_left
+    {
+        transition stack_depth == 0u64 || steps_left == 0u64 {
+            true -> false,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                let current_block: u64 = stack_scratch[popped_depth];
+                match current_block == head_block_index {
+                    true -> true,
+                    false ->
+                        match current_block < block_count && current_block < seen_scratch.length && current_block < deferred_index.length && !seen_scratch[current_block] {
+                            false ->
+                                run_dfs(
+                                    block_count,
+                                    head_block_index,
+                                    deferred_count,
+                                    deferred_pred_offsets,
+                                    deferred_pred_blocks,
+                                    deferred_index,
+                                    seen_scratch,
+                                    stack_scratch,
+                                    popped_depth,
+                                    steps_left - 1u64
+                                ),
+                            true -> {
+                                seen_scratch[current_block] = true;
+                                let entry_index: u64 = deferred_index[current_block];
+                                let next_depth: u64 = match entry_index < deferred_count && entry_index < deferred_pred_offsets.length && entry_index + 1u64 < deferred_pred_offsets.length {
+                                    true ->
+                                        push_deferred_predecessors(
+                                            block_count,
+                                            deferred_pred_blocks,
+                                            deferred_pred_offsets[entry_index],
+                                            deferred_pred_offsets[entry_index + 1u64],
+                                            deferred_index,
+                                            stack_scratch,
+                                            popped_depth
+                                        ),
+                                    false -> popped_depth
+                                };
+                                run_dfs(
+                                    block_count,
+                                    head_block_index,
+                                    deferred_count,
+                                    deferred_pred_offsets,
+                                    deferred_pred_blocks,
+                                    deferred_index,
+                                    seen_scratch,
+                                    stack_scratch,
+                                    next_depth,
+                                    steps_left - 1u64
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
