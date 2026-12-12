@@ -728,6 +728,51 @@ pub(crate) fn merge_replacement(
     }
 }
 
+/// Compact an owned capture path in place. A fixed index is relative to the
+/// active subslice. A runtime index retains its selector and obligation and
+/// addresses the whole family. On failure the scratch path is discarded.
+fn collapse_fixed_ranges(path: &mut [StructuralPathSegment]) -> Option<&[StructuralPathSegment]> {
+    let mut active: Option<std::ops::Range<u64>> = None;
+    let mut written = 0;
+    for read in 0..path.len() {
+        match path[read] {
+            StructuralPathSegment::FixedRange { start, end } => {
+                if start > end {
+                    return None;
+                }
+                active = Some(match active {
+                    Some(outer) => {
+                        if end > outer.end - outer.start {
+                            return None;
+                        }
+                        outer.start + start..outer.start + end
+                    }
+                    None => start..end,
+                });
+                continue;
+            }
+            StructuralPathSegment::RuntimeIndex { .. } => active = None,
+            StructuralPathSegment::FixedIndex(offset) => {
+                if let Some(range) = active.take() {
+                    if offset >= range.end - range.start {
+                        return None;
+                    }
+                    path[written] = StructuralPathSegment::FixedIndex(range.start + offset);
+                    written += 1;
+                    continue;
+                }
+            }
+            _ if active.is_some() => return None,
+            _ => {}
+        }
+        if written != read {
+            path.swap(written, read);
+        }
+        written += 1;
+    }
+    active.is_none().then_some(&path[..written])
+}
+
 pub(super) fn has_frozen_target(targets: &[DescriptorPayloadTarget]) -> bool {
     targets.iter().any(|target| {
         matches!(
@@ -1891,7 +1936,7 @@ impl DescriptorDataflow<'_> {
             {
                 return None;
             }
-            let raw_path = match projection
+            let mut path = match projection
                 .validate_captured_storage_address(|at| machine.flow.contains_key(&at))
             {
                 Ok(Some(path)) => path,
@@ -1907,61 +1952,14 @@ impl DescriptorDataflow<'_> {
                 }
                 Err(_) => return None,
             };
-            // Collapse fixed-range subslice steps preceding an index step:
-            // `arr[start..end][runtime]` lies within `arr[*]`, and
-            // `arr[start..end][fixed]` is `arr[start + fixed]`.
-            let mut clean_path = Vec::with_capacity(raw_path.len());
-            let mut active_range: Option<(u64, u64)> = None;
-            for segment in raw_path {
-                match segment {
-                    StructuralPathSegment::FixedRange { start, end } if start <= end => {
-                        active_range = Some(match active_range {
-                            Some((outer_start, outer_end)) => {
-                                if end > outer_end.checked_sub(outer_start)? {
-                                    return None;
-                                }
-                                (
-                                    outer_start.checked_add(start)?,
-                                    outer_start.checked_add(end)?,
-                                )
-                            }
-                            None => (start, end),
-                        });
-                    }
-                    StructuralPathSegment::FixedRange { .. } => return None,
-                    StructuralPathSegment::RuntimeIndex { .. } => {
-                        active_range = None;
-                        clean_path.push(segment);
-                    }
-                    StructuralPathSegment::FixedIndex(offset) => {
-                        if let Some((start, end)) = active_range.take() {
-                            let translated = start.checked_add(offset)?;
-                            if translated >= end {
-                                return None;
-                            }
-                            clean_path.push(StructuralPathSegment::FixedIndex(translated));
-                        } else {
-                            clean_path.push(StructuralPathSegment::FixedIndex(offset));
-                        }
-                    }
-                    other => {
-                        if active_range.is_some() {
-                            return None;
-                        }
-                        clean_path.push(other);
-                    }
-                }
-            }
-            if active_range.is_some() {
-                return None;
-            }
+            let path = collapse_fixed_ranges(&mut path)?;
             let root_type = *machine.place_types.get(source)?;
             let query =
                 crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
                     &self.type_index,
                     *source,
                     root_type,
-                    &clean_path,
+                    path,
                     None,
                 )?;
             let origin_targets = self.contents_targets_with_depth(machine, state, &query, depth)?;
@@ -2125,6 +2123,72 @@ impl DescriptorDataflow<'_> {
 mod tests {
     use super::*;
     use semantic_vocabulary::{BlockId, PlaceId};
+
+    #[test]
+    fn fixed_ranges_translate_only_the_next_index_and_keep_runtime_evidence() {
+        use StructuralPathSegment::{FixedIndex, FixedRange, Referent, RuntimeIndex};
+        use semantic_vocabulary::{ObligationId, ValueId};
+        let runtime = RuntimeIndex {
+            index: ValueId::new(9).unwrap(),
+            obligation: ObligationId::new(7).unwrap(),
+        };
+        let mut path = [
+            Referent,
+            FixedRange { start: 2, end: 8 },
+            FixedRange { start: 1, end: 5 },
+            FixedIndex(2),
+            FixedIndex(4),
+            FixedRange { start: 7, end: 7 },
+            runtime.clone(),
+            Referent,
+            FixedRange {
+                start: u64::MAX - 5,
+                end: u64::MAX,
+            },
+            FixedRange { start: 1, end: 5 },
+            FixedIndex(3),
+            FixedIndex(u64::MAX),
+            FixedRange { start: 1, end: 4 },
+            runtime.clone(),
+            FixedIndex(9),
+        ];
+        let expected = [
+            Referent,
+            FixedIndex(5),
+            FixedIndex(4),
+            runtime.clone(),
+            Referent,
+            FixedIndex(u64::MAX - 1),
+            FixedIndex(u64::MAX),
+            runtime,
+            FixedIndex(9),
+        ];
+        assert_eq!(collapse_fixed_ranges(&mut path), Some(expected.as_slice()));
+        assert_eq!(collapse_fixed_ranges(&mut []), Some([].as_slice()));
+        let mut plain = [Referent, FixedIndex(u64::MAX)];
+        assert_eq!(
+            collapse_fixed_ranges(&mut plain),
+            Some([Referent, FixedIndex(u64::MAX)].as_slice())
+        );
+    }
+
+    #[test]
+    fn fixed_ranges_reject_missing_indices_and_out_of_bounds_steps() {
+        use StructuralPathSegment::{FixedIndex, FixedRange, Referent};
+        let range = || FixedRange { start: 2, end: 8 };
+        for mut path in [
+            vec![range()],
+            vec![range(), Referent],
+            vec![range(), FixedIndex(6)],
+            vec![range(), FixedIndex(u64::MAX)],
+            vec![FixedRange { start: 3, end: 2 }, FixedIndex(0)],
+            vec![FixedRange { start: 2, end: 2 }, FixedIndex(0)],
+            vec![range(), FixedRange { start: 1, end: 7 }, FixedIndex(0)],
+            vec![range(), FixedRange { start: 1, end: 5 }, FixedIndex(4)],
+        ] {
+            assert!(collapse_fixed_ranges(&mut path).is_none());
+        }
+    }
 
     fn result_slot(origins: Vec<DescriptorStoredOrigin>) -> DescriptorResultSlot {
         DescriptorResultSlot {
