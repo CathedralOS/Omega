@@ -231,7 +231,7 @@ impl<'a> DescriptorAnalysis<'a> {
                         }
                     }
                 }
-                if requested.len() > 1 {
+                if requested.len() > 1 && requested.windows(2).any(|pair| pair[0] >= pair[1]) {
                     requested.sort();
                     requested.dedup();
                 }

@@ -166,37 +166,57 @@ public machine origin_set_insert(
     transition (set.len == 0u64) {
         true -> InsertOriginResult { set: origin_set_singleton(origin), inserted: true },
         false -> {
-            let pos: u64 = find_insert_pos(set, origin, 0u64);
-            transition (pos < set.len) {
-                true -> {
-                    transition (set.items[pos] == origin) {
+            let last_origin: u64 = set.items[set.len - 1u64];
+            match last_origin < origin {
+                true ->
+                    match set.len < 8u64 {
+                        false -> InsertOriginResult { set: set, inserted: false },
+                        true -> {
+                            let appended: [u64; 8] = set_u64_8(set.items, set.len, origin);
+                            InsertOriginResult {
+                                set: OriginSet { len: set.len + 1u64, items: appended },
+                                inserted: true
+                            }
+                        }
+                    },
+                false ->
+                    match last_origin == origin {
                         true -> InsertOriginResult { set: set, inserted: false },
                         false -> {
-                            transition (set.len < 8u64) {
-                                false -> InsertOriginResult { set: set, inserted: false },
+                            let pos: u64 = find_insert_pos(set, origin, 0u64);
+                            transition (pos < set.len) {
                                 true -> {
-                                    let updated: [u64; 8] = shift_and_insert(set.items, set.len, pos, origin, set.len);
-                                    InsertOriginResult {
-                                        set: OriginSet { len: set.len + 1u64, items: updated },
-                                        inserted: true
+                                    transition (set.items[pos] == origin) {
+                                        true -> InsertOriginResult { set: set, inserted: false },
+                                        false -> {
+                                            transition (set.len < 8u64) {
+                                                false -> InsertOriginResult { set: set, inserted: false },
+                                                true -> {
+                                                    let updated: [u64; 8] = shift_and_insert(set.items, set.len, pos, origin, set.len);
+                                                    InsertOriginResult {
+                                                        set: OriginSet { len: set.len + 1u64, items: updated },
+                                                        inserted: true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (set.len < 8u64) {
+                                        false -> InsertOriginResult { set: set, inserted: false },
+                                        true -> {
+                                            let updated: [u64; 8] = set_u64_8(set.items, set.len, origin);
+                                            InsertOriginResult {
+                                                set: OriginSet { len: set.len + 1u64, items: updated },
+                                                inserted: true
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                },
-                false -> {
-                    transition (set.len < 8u64) {
-                        false -> InsertOriginResult { set: set, inserted: false },
-                        true -> {
-                            let updated: [u64; 8] = set_u64_8(set.items, set.len, origin);
-                            InsertOriginResult {
-                                set: OriginSet { len: set.len + 1u64, items: updated },
-                                inserted: true
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -407,4 +427,41 @@ public machine origin_set_cmp(
     requires right.len <= 8u64
 {
     cmp_loop(left, right, 0u64)
+}
+
+machine origin_set_extend_loop(
+    current_set: OriginSet,
+    origins: @[u64],
+    origin_cursor: u64
+) -> OriginSet
+    requires current_set.len <= 8u64
+    requires origin_cursor <= origins.length
+    ensures result.len <= 8u64
+    terminates by origins.length - origin_cursor
+{
+    match origin_cursor == origins.length {
+        true -> current_set,
+        false -> {
+            let next_res: InsertOriginResult = origin_set_insert(current_set, origins[origin_cursor]);
+            origin_set_extend_loop(next_res.set, origins, origin_cursor + 1u64)
+        }
+    }
+}
+
+public machine origin_set_extend_slice(
+    set: OriginSet,
+    origins: @[u64]
+) -> OriginSet
+    requires set.len <= 8u64
+    ensures result.len <= 8u64
+{
+    origin_set_extend_loop(set, origins, 0u64)
+}
+
+public machine origin_set_from_slice(
+    origins: @[u64]
+) -> OriginSet
+    ensures result.len <= 8u64
+{
+    origin_set_extend_loop(origin_set_empty(), origins, 0u64)
 }

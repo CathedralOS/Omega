@@ -78,13 +78,19 @@ impl OriginSet {
                     true
                 }
             },
-            Self::Many(origins) => match origins.binary_search(&origin) {
-                Ok(_) => false,
-                Err(index) => {
-                    origins.insert(index, origin);
-                    true
+            Self::Many(origins) => {
+                if origins.last().is_none_or(|last| *last < origin) {
+                    origins.push(origin);
+                    return true;
                 }
-            },
+                match origins.binary_search(&origin) {
+                    Ok(_) => false,
+                    Err(index) => {
+                        origins.insert(index, origin);
+                        true
+                    }
+                }
+            }
         }
     }
 
@@ -237,8 +243,10 @@ impl<const N: usize> From<[Origin; N]> for OriginSet {
         origins.push(first);
         origins.push(second);
         origins.extend(iter);
-        origins.sort_unstable();
-        origins.dedup();
+        if origins.windows(2).any(|pair| pair[0] >= pair[1]) {
+            origins.sort_unstable();
+            origins.dedup();
+        }
         Self::from_sorted_unique(origins)
     }
 }
@@ -257,8 +265,10 @@ impl FromIterator<Origin> for OriginSet {
         origins.push(first);
         origins.push(second);
         origins.extend(iter);
-        origins.sort_unstable();
-        origins.dedup();
+        if origins.windows(2).any(|pair| pair[0] >= pair[1]) {
+            origins.sort_unstable();
+            origins.dedup();
+        }
         Self::from_sorted_unique(origins)
     }
 }
@@ -289,8 +299,10 @@ impl Extend<Origin> for OriginSet {
         origins.push(first);
         origins.push(second);
         origins.extend(iter);
-        origins.sort_unstable();
-        origins.dedup();
+        if origins.windows(2).any(|pair| pair[0] >= pair[1]) {
+            origins.sort_unstable();
+            origins.dedup();
+        }
         *self = Self::from_sorted_unique(origins);
     }
 }

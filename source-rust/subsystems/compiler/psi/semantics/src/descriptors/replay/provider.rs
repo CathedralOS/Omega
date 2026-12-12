@@ -98,7 +98,7 @@ impl Replay<'_> {
                 }
             }
         }
-        if dependencies.len() > 1 {
+        if dependencies.len() > 1 && dependencies.windows(2).any(|pair| pair[0] >= pair[1]) {
             dependencies.sort();
             dependencies.dedup();
         }

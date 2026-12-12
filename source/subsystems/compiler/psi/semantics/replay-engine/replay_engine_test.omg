@@ -197,3 +197,26 @@ public machine test_prepared_worker_dispatch_join_and_empty_interface()
     };
     assert_true(!|edisp|::empty_interface_eligible(ei_bad));
 }
+
+public machine test_origin_set_fast_append_and_slice_extend()
+    satisfies PsiSemanticsReplayEngineTests::run
+    crashes? Trap
+{
+    let sorted_input: [u64; 4] = [2u64, 5u64, 9u64, 14u64];
+    let from_sorted: |oset|::OriginSet = |oset|::origin_set_from_slice(@sorted_input[..]);
+    assert_true(from_sorted.len == 4u64);
+    assert_true(from_sorted.items[0u64] == 2u64);
+    assert_true(from_sorted.items[1u64] == 5u64);
+    assert_true(from_sorted.items[2u64] == 9u64);
+    assert_true(from_sorted.items[3u64] == 14u64);
+
+    let extra: [u64; 4] = [14u64, 1u64, 5u64, 20u64];
+    let extended: |oset|::OriginSet = |oset|::origin_set_extend_slice(from_sorted, @extra[..]);
+    assert_true(extended.len == 6u64);
+    assert_true(extended.items[0u64] == 1u64);
+    assert_true(extended.items[1u64] == 2u64);
+    assert_true(extended.items[2u64] == 5u64);
+    assert_true(extended.items[3u64] == 9u64);
+    assert_true(extended.items[4u64] == 14u64);
+    assert_true(extended.items[5u64] == 20u64);
+}

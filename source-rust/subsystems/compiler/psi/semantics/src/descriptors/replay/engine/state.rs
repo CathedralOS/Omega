@@ -609,7 +609,9 @@ impl Slots {
             return;
         }
         let mut ordered: Vec<_> = definitions.iter().collect();
-        ordered.sort_unstable();
+        if ordered.len() > 1 && !ordered.is_sorted() {
+            ordered.sort_unstable();
+        }
         let mut prefixes: Vec<&DescriptorLocation> = Vec::with_capacity(ordered.len());
         for definition in ordered {
             if prefixes
@@ -654,7 +656,9 @@ impl Slots {
             &single
         } else {
             let mut ordered: Vec<_> = definitions.iter().collect();
-            ordered.sort_unstable();
+            if ordered.len() > 1 && !ordered.is_sorted() {
+                ordered.sort_unstable();
+            }
             let mut disjoint: Vec<&DescriptorLocation> = Vec::with_capacity(ordered.len());
             for definition in ordered {
                 if disjoint
@@ -676,7 +680,7 @@ impl Slots {
         } else {
             self.keys().collect()
         };
-        if candidates.len() > 1 {
+        if candidates.len() > 1 && candidates.windows(2).any(|pair| pair[0] >= pair[1]) {
             candidates.sort_unstable();
             candidates.dedup();
         }
@@ -806,7 +810,7 @@ impl<K: Ord, V> FlatSortedMap<K, V> {
     }
 
     pub(crate) fn from_unsorted(mut entries: Vec<(K, V)>) -> Self {
-        if entries.len() > 1 {
+        if entries.len() > 1 && !entries.is_sorted_by(|left, right| left.0 <= right.0) {
             entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         }
         Self { entries }
@@ -1193,21 +1197,25 @@ pub(super) fn sort_and_merge_assigned(assigned: &mut Vec<(DescriptorLocation, Va
         return;
     }
     if !assigned.windows(2).all(|w| w[0].0 < w[1].0) {
-        assigned.sort_by(|(a, _), (b, _)| a.cmp(b));
-        let mut merged: Vec<(DescriptorLocation, Value)> = Vec::with_capacity(assigned.len());
-        for (location, value) in std::mem::take(assigned) {
-            if let Some(last) = merged.last_mut()
-                && last.0 == location
-            {
-                match (last.1.as_mut(), value) {
+        if !assigned.is_sorted_by(|(a, _), (b, _)| a <= b) {
+            assigned.sort_by(|(a, _), (b, _)| a.cmp(b));
+        }
+        let mut write_cursor = 1usize;
+        for read_cursor in 1..assigned.len() {
+            if assigned[write_cursor - 1].0 == assigned[read_cursor].0 {
+                let incoming = assigned[read_cursor].1.take();
+                match (assigned[write_cursor - 1].1.as_mut(), incoming) {
                     (Some(existing), Some(incoming)) => existing.extend(incoming),
-                    _ => last.1 = None,
+                    _ => assigned[write_cursor - 1].1 = None,
                 }
             } else {
-                merged.push((location, value));
+                if write_cursor != read_cursor {
+                    assigned.swap(write_cursor, read_cursor);
+                }
+                write_cursor += 1;
             }
         }
-        *assigned = merged;
+        assigned.truncate(write_cursor);
     }
 }
 

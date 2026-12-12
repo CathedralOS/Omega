@@ -600,7 +600,9 @@ impl<'a> DescriptorAnalysis<'a> {
             });
             step.definitions.extend(strong_outputs);
             step.definitions.extend(aliases);
-            if step.definitions.len() > 1 {
+            if step.definitions.len() > 1
+                && step.definitions.windows(2).any(|pair| pair[0] >= pair[1])
+            {
                 step.definitions.sort_unstable();
                 step.definitions.dedup();
             }

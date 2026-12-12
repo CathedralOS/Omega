@@ -13,7 +13,9 @@ impl RankTable {
             .enumerate()
             .map(|(rank, &point)| (point, rank))
             .collect();
-        entries.sort_unstable_by_key(|&(point, _)| point);
+        if entries.len() > 1 && !entries.is_sorted_by_key(|&(point, _)| point) {
+            entries.sort_unstable_by_key(|&(point, _)| point);
+        }
         Self(entries)
     }
 
@@ -633,7 +635,7 @@ impl<'a> Replay<'a> {
             .last_mut()
             .map(std::mem::take)
             .unwrap_or_default();
-        if callees.len() > 1 {
+        if callees.len() > 1 && callees.windows(2).any(|pair| pair[0] >= pair[1]) {
             callees.sort_unstable();
             callees.dedup();
         }

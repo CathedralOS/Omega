@@ -110,7 +110,7 @@ impl<'m> ModuleSummaries<'m> {
         dynamic: Vec<MachineId>,
     ) -> Self {
         let mut machines = machines.into_iter().collect::<Vec<_>>();
-        if machines.len() > 1 {
+        if machines.len() > 1 && machines.windows(2).any(|pair| pair[0] >= pair[1]) {
             machines.sort_unstable();
             machines.dedup();
         }
