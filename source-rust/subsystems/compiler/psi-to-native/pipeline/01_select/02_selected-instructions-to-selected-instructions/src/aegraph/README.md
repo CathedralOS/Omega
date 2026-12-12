@@ -6,6 +6,10 @@ The independent placement replay tracks scalar and SIMD register banks separatel
 
 A multiply used twice can be computed once or folded into two instructions. The best choice for a second value in the same block can be different. The extractor compares complete schedules even when all paths rejoin at a single output. The [stage entry](../../optimize_selected_instructions.rs) runs the surrounding rewrites. The [graph pass](mod.rs) builds, rewrites and extracts each eligible region.
 
+A required output already pays for its computation. For example, when both `value * 24` and `base + value * 24` escape on x86-64, one immediate multiply can feed an ordinary add. A shifted add that also needs a separate `value * 3` instruction pays for that instruction if the shifted add is its only user. The reuse pass counts distinct selected parents, so using the same value twice in one instruction does not make it free.
+
+For otherwise equal byte costs, the selector prefers to consume a proved constant as an immediate when doing so releases its register. This can avoid a preservation copy if another output reuses the input's home. The choice uses the graph's existing constant fact.
+
 ## Encoded size and latency
 
 Production selection now [compares target encodings](../../README.md#how-the-selector-compares-encoded-sizes). The older sum-of-latency experiments below remain separate. In the rejoined Arm64 diamond, two fused multiply-adds and an XOR use twelve bytes. Sharing one multiply between two adds and the XOR uses sixteen. The latter wins the latency sum by one cycle. The latency tests still measure this distinction. The production regression checks the shorter sequence and the corresponding x86-64 sharing case.
