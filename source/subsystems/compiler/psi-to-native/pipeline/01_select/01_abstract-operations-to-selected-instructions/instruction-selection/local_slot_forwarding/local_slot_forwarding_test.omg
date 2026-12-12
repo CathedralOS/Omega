@@ -124,6 +124,20 @@ public machine test_dead_store_range_coverage()
     ];
     require_true(!|lsf|::is_range_covered(@writes_gap[..], 1u32, 0u32, 16u32));
     require_true(!|lsf|::is_range_covered(@writes_full[..], 1u32, 8u32, 8u32));
+
+    // Pre-scan gates mirroring local_slot_forwarding.rs fast exits.
+    let skip_single_load_no_store: |lsf|::LocalForwardingPrecheck = |lsf|::plan_local_slot_forwarding_precheck(8u64, true, false, 1u64, false);
+    require_true(!skip_single_load_no_store.should_run && !skip_single_load_no_store.needs_zero_extension_analysis);
+
+    let run_two_wide_loads: |lsf|::LocalForwardingPrecheck = |lsf|::plan_local_slot_forwarding_precheck(8u64, true, false, 2u64, false);
+    require_true(run_two_wide_loads.should_run && !run_two_wide_loads.needs_zero_extension_analysis);
+
+    let run_store_and_narrow_load: |lsf|::LocalForwardingPrecheck = |lsf|::plan_local_slot_forwarding_precheck(8u64, true, true, 1u64, true);
+    require_true(run_store_and_narrow_load.should_run && run_store_and_narrow_load.needs_zero_extension_analysis);
+
+    require_true(|lsf|::should_run_dead_local_store_elimination(8u64, true, true));
+    require_true(!|lsf|::should_run_dead_local_store_elimination(8u64, true, false));
+    require_true(!|lsf|::should_run_dead_local_store_elimination(8u64, false, true));
 }
 
 machine blank_dse_inst(
