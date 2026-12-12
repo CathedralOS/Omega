@@ -13,3 +13,9 @@ missing-tail	refuse	1
 immutable-store	refuse	1
 unselected-breaks-promise	refuse	1
 transfer-owes-proof	refuse	2
+ordered-nested	exit	42
+call-remainder	exit	42
+ordered-invalid-result	refuse	1
+missing-separator	refuse	1
+repeated-bool	refuse	1
+direct-call-operator	refuse	1	0	% 43

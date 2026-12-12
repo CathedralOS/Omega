@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    let n: u8 = n;
+    n
+}

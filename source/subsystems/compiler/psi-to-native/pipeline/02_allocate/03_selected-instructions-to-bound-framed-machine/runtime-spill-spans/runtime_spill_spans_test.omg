@@ -185,3 +185,63 @@ public machine test_structural_copy_bytes_and_mismatch_rejection()
     let bad: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@bad_chunk[..], 2u32, 7u32, 8u32, 8u32, true, @no_closes[..], 0u64);
     require_ok(!bad.valid);
 }
+
+public machine test_call_boundary_reachability_and_acyclic_backedge_gate()
+    satisfies RuntimeSpillSpansTests::run
+    crashes? Trap
+{
+    // Diamond CFG: B0 (def, no clobber) -> {B1 (call-free), B2 (has clobber)} -> B3 (join).
+    // B1 is strictly call-free; B2 is call-free-entry (pre-clobber); B3 is reached both call-free (via B1)
+    // and via-clobber (via B2), so B3 is NOT strictly call-free.
+    let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
+    let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    let clobber_mask: u64 = 1u64 << 2u64;
+    let reach: |sp|::CallBoundaryReachability = |sp|::compute_call_boundary_reachability(4u64, 0u64, false, @succ_offsets[..], @succ_targets[..], clobber_mask);
+    require_ok(reach.call_free_entry_mask == ((1u64 << 1u64) | (1u64 << 2u64) | (1u64 << 3u64)));
+    require_ok(reach.via_clobber_entry_mask == (1u64 << 3u64));
+    require_ok(reach.strictly_call_free_mask == ((1u64 << 1u64) | (1u64 << 2u64)));
+
+    // Acyclic diamond has zero dominating backedges.
+    let dom_acyclic: [u64; 4] = [1u64, 3u64, 5u64, 9u64];
+    require_ok(!|sp|::has_any_natural_loop_backedge(4u64, @succ_offsets[..], @succ_targets[..], @dom_acyclic[..]));
+
+    // Adding backedge B3 -> B0 creates a dominating backedge.
+    let loop_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 5u64];
+    let loop_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 0u64];
+    require_ok(|sp|::has_any_natural_loop_backedge(4u64, @loop_offsets[..], @loop_targets[..], @dom_acyclic[..]));
+}
+
+public machine test_reload_span_fast_exit_and_sparse_block_lookup()
+    satisfies RuntimeSpillSpansTests::run
+    crashes? Trap
+{
+    // Fast-exit triggers under PerUse (or no flexible uses) when no redefs or structural uses exist.
+    require_ok(|sp|::can_skip_reload_span_analysis(|sp|::POLICY_PER_USE, true, false, false));
+    require_ok(|sp|::can_skip_reload_span_analysis(|sp|::POLICY_UNIT_WRITE_CROSSING, false, false, false));
+    require_ok(!|sp|::can_skip_reload_span_analysis(|sp|::POLICY_UNIT_WRITE_CROSSING, true, false, false));
+    require_ok(!|sp|::can_skip_reload_span_analysis(|sp|::POLICY_PER_USE, true, true, false));
+    require_ok(!|sp|::can_skip_reload_span_analysis(|sp|::POLICY_PER_USE, true, false, true));
+
+    // Sparse block-slice lookup: empty, single-entry fast path, and multi-entry binary search.
+    let empty_ranges: [|sp|::SparseBlockRange; 0] = [];
+    let miss_empty: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@empty_ranges[..], 3u64);
+    require_ok(!miss_empty.found);
+
+    let single_range: [|sp|::SparseBlockRange; 1] = [|sp|::SparseBlockRange { block_index: 5u64, start_offset: 0u64, end_offset: 2u64 }];
+    let hit_single: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@single_range[..], 5u64);
+    require_ok(hit_single.found && hit_single.start_offset == 0u64 && hit_single.end_offset == 2u64);
+    require_ok(!|sp|::lookup_sparse_block_range(@single_range[..], 4u64).found);
+
+    let multi_ranges: [|sp|::SparseBlockRange; 3] = [
+        |sp|::SparseBlockRange { block_index: 1u64, start_offset: 0u64, end_offset: 2u64 },
+        |sp|::SparseBlockRange { block_index: 7u64, start_offset: 2u64, end_offset: 5u64 },
+        |sp|::SparseBlockRange { block_index: 14u64, start_offset: 5u64, end_offset: 6u64 }
+    ];
+    let hit_mid: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@multi_ranges[..], 7u64);
+    require_ok(hit_mid.found && hit_mid.start_offset == 2u64 && hit_mid.end_offset == 5u64);
+    let hit_last: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@multi_ranges[..], 14u64);
+    require_ok(hit_last.found && hit_last.start_offset == 5u64 && hit_last.end_offset == 6u64);
+    require_ok(!|sp|::lookup_sparse_block_range(@multi_ranges[..], 0u64).found);
+    require_ok(!|sp|::lookup_sparse_block_range(@multi_ranges[..], 9u64).found);
+    require_ok(!|sp|::lookup_sparse_block_range(@multi_ranges[..], 20u64).found);
+}

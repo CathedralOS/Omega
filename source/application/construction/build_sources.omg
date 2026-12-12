@@ -10,7 +10,7 @@ machine byte_slice(
     start: u64,
     end: u64
 ) -> @[u8] {
-    transition start < end && end <= input.buffer_length as u64 && end <= 196608 {
+    transition start < end && end <= input.buffer_length as u64 && end <= 229376 {
         true -> view(input, start, end),
         _ -> empty(input)
     }
@@ -20,7 +20,7 @@ machine byte_slice(
         start: u64,
         end: u64
     ) -> @[u8]
-        requires start <= end && end <= 196608
+        requires start <= end && end <= 229376
     {
         @input.bytes[start..end]
     }

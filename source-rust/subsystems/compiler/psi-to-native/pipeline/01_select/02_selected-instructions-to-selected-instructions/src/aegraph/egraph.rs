@@ -19,6 +19,30 @@
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp, VirtualRegisterId};
 
+/// UBFX selects an unwrapped field. A zero shift uses the low mask form.
+pub(super) fn valid_extract(shift: u8, width: u8) -> bool {
+    shift != 0 && width != 0 && u16::from(shift) + u16::from(width) <= 64
+}
+
+/// Extraction is monotone within a single period of the selected field.
+pub(super) fn extracted_range(
+    input: Option<ValueRange>,
+    shift: u8,
+    width: u8,
+) -> Option<ValueRange> {
+    if !valid_extract(shift, width) {
+        return None;
+    }
+    let mask = (1i128 << width) - 1;
+    if let Some(input) = input
+        && input.min >> (shift + width) == input.max >> (shift + width)
+    {
+        ValueRange::new((input.min >> shift) & mask, (input.max >> shift) & mask)
+    } else {
+        ValueRange::new(0, mask)
+    }
+}
+
 /// Physical register file class tracked independently by the Sethi-Ullman DP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RegFileClass {
@@ -95,6 +119,8 @@ pub(crate) enum ENode {
     Not(EClassId),
     /// `BitwiseAndI64Mask { width }`: `x & ((1 << width) - 1)` for `1..=63`.
     AndMask(EClassId, u8),
+    /// AArch64 UBFX of the original input, starting bit and unsigned width.
+    ExtractBits(EClassId, u8, u8),
     /// Zero-extend low `bits` (`8`, `16`, or `32`) to 64 bits.
     Zext(EClassId, u8),
     /// Sign-extend low `bits` (`8`, `16`, or `32`) to 64 bits.
@@ -221,6 +247,7 @@ impl ENode {
             | Self::Xor(..)
             | Self::Not(_)
             | Self::AndMask(..)
+            | Self::ExtractBits(..)
             | Self::Zext(..)
             | Self::Sext(..)
             | Self::Select { .. } => RegFileClass::Gpr,
@@ -277,6 +304,7 @@ impl ENode {
             | Self::ShrSImm(a, _)
             | Self::Not(a)
             | Self::AndMask(a, _)
+            | Self::ExtractBits(a, _, _)
             | Self::Zext(a, _)
             | Self::Sext(a, _)
             | Self::VecSraI16x8(a, _)
@@ -395,6 +423,7 @@ impl ENode {
             }
             Self::Not(a) => Self::Not(find(a)),
             Self::AndMask(a, w) => Self::AndMask(find(a), w),
+            Self::ExtractBits(input, shift, width) => Self::ExtractBits(find(input), shift, width),
             Self::Zext(a, b) => Self::Zext(find(a), b),
             Self::Sext(a, b) => Self::Sext(find(a), b),
             Self::Select {
@@ -630,6 +659,12 @@ impl ENode {
             Self::Not(a) => {
                 mix(17);
                 mix(u64::from(a.0));
+            }
+            Self::ExtractBits(input, shift, width) => {
+                mix(56);
+                mix(u64::from(input.0));
+                mix(u64::from(shift));
+                mix(u64::from(width));
             }
             Self::AndMask(a, w) => {
                 mix(18);
@@ -1378,6 +1413,9 @@ impl AeGraph {
     fn derive_node_range(&self, node: &ENode) -> Option<ValueRange> {
         match *node {
             ENode::Const(c) => ValueRange::new(i128::from(c), i128::from(c)),
+            ENode::ExtractBits(input, shift, width) => {
+                extracted_range(self.value_range(input), shift, width)
+            }
             ENode::AndMask(a, w) if (1..=63).contains(&w) => {
                 let mask_max = (1i128 << w) - 1;
                 let base = ValueRange::new(0, mask_max)?;

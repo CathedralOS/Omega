@@ -1,0 +1,10 @@
+machine choose(n: u8) -> u8 {
+    transition {
+        n == 0 -> true,
+        _ -> 42
+    }
+}
+
+machine main() -> u8 {
+    choose(1)
+}

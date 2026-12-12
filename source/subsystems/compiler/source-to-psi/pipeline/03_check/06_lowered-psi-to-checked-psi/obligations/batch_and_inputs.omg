@@ -233,12 +233,34 @@ machine populate_lpt_jobs_step(
     }
 }
 
+machine lpt_jobs_sorted(
+    jobs: @[BatchJobRow],
+    len: u64,
+    job_index: u64
+) -> bool
+    requires len <= jobs.length && job_index <= len
+    terminates by len - job_index
+{
+    match job_index < len {
+        false -> true,
+        true ->
+            match job_index + 1u64 < len {
+                false -> true,
+                true ->
+                    match lpt_comes_before(jobs[job_index + 1u64], jobs[job_index]) {
+                        true -> false,
+                        false -> lpt_jobs_sorted(jobs, len, job_index + 1u64)
+                    }
+            }
+    }
+}
+
 public machine schedule_lpt_jobs(
     input_jobs: @[BatchJobRow],
     out_jobs: @mutable [BatchJobRow]
 ) -> u64 {
     let len: u64 = populate_lpt_jobs_step(input_jobs, 0u64, out_jobs, 0u64);
-    match out_jobs.length > 1u64 {
+    match len > 1u64 && len <= out_jobs.length && !lpt_jobs_sorted(out_jobs, len, 0u64) {
         true -> {
             sort_lpt_jobs_step(out_jobs, len, 1u64);
         },

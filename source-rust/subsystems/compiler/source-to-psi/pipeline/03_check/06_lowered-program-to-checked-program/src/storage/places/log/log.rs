@@ -1409,13 +1409,8 @@ impl<'a> Storage<'a> {
                         predecessors,
                     )
                 });
-        let mut log_by_pos: Vec<(BlockId, usize, usize)> = self
-            .log
-            .iter()
-            .enumerate()
-            .map(|(idx, row)| (row.block, row.position, idx))
-            .collect();
-        log_by_pos.sort_unstable_by_key(|&(block, position, _)| (block, position));
+        let log_by_pos: std::cell::OnceCell<Vec<(BlockId, usize, usize)>> =
+            std::cell::OnceCell::new();
         let mut writes = Vec::new();
         for block in &self.lowered.blocks {
             for (reg_pos, operation) in block.operations.iter().enumerate() {
@@ -1512,21 +1507,47 @@ impl<'a> Storage<'a> {
                         continue;
                     }
                     let already_written_at = |block: BlockId, position: usize| {
+                        if self.log.is_empty() || backing.address_count() == 0 {
+                            return false;
+                        }
+                        let ordered = log_by_pos.get_or_init(|| {
+                            let mut rows: Vec<(BlockId, usize, usize)> = self
+                                .log
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, row)| (row.block, row.position, idx))
+                                .collect();
+                            if rows.len() > 1
+                                && !rows.is_sorted_by_key(|&(block, position, _)| (block, position))
+                            {
+                                rows.sort_unstable_by_key(|&(block, position, _)| {
+                                    (block, position)
+                                });
+                            }
+                            rows
+                        });
                         let start =
-                            log_by_pos.partition_point(|&(b, p, _)| (b, p) < (block, position));
-                        let end =
-                            log_by_pos.partition_point(|&(b, p, _)| (b, p) <= (block, position));
-                        log_by_pos[start..end].iter().any(|&(_, _, row_idx)| {
+                            ordered.partition_point(|&(b, p, _)| (b, p) < (block, position));
+                        if !ordered
+                            .get(start)
+                            .is_some_and(|&(b, p, _)| (b, p) == (block, position))
+                        {
+                            return false;
+                        }
+                        let end = start
+                            + 1
+                            + ordered[start + 1..]
+                                .partition_point(|&(b, p, _)| (b, p) == (block, position));
+                        ordered[start..end].iter().any(|&(_, _, row_idx)| {
                             let row = &self.log[row_idx];
-                            backing.address_count() > 0
-                                && (0..backing.address_count()).all(|bi| {
-                                    let target = backing.address(bi);
-                                    (0..row.backing.address_count()).any(|wi| {
-                                        let written = row.backing.address(wi);
-                                        written.root == target.root
-                                            && target.segments.starts_with(&written.segments)
-                                    })
+                            (0..backing.address_count()).all(|bi| {
+                                let target = backing.address(bi);
+                                (0..row.backing.address_count()).any(|wi| {
+                                    let written = row.backing.address(wi);
+                                    written.root == target.root
+                                        && target.segments.starts_with(&written.segments)
                                 })
+                            })
                         })
                     };
                     for &(live_block, live_pos) in &loan.lifetime.live {
@@ -1585,10 +1606,11 @@ impl<'a> Storage<'a> {
             }
         }
         if !writes.is_empty() {
-            self.forming().log.extend(writes);
-            self.forming()
-                .log
-                .sort_by_key(|row| (row.block, row.position));
+            let log = &mut self.forming().log;
+            log.extend(writes);
+            if log.len() > 1 && !log.is_sorted_by_key(|row| (row.block, row.position)) {
+                log.sort_by_key(|row| (row.block, row.position));
+            }
         }
         Ok(())
     }

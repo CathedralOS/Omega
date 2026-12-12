@@ -1,0 +1,8 @@
+machine advance(position: u16, end: u16) -> u16 requires position <= end {
+    1u16 + position
+}
+
+machine main() -> u8 {
+    let next: u16 = advance(65535, 65535);
+    match next == 65535 { true -> 42, _ -> 7 }
+}

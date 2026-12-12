@@ -1,0 +1,358 @@
+use package_selection_and_contracts.omg as sel;
+use generated_files_mount.omg as gen;
+
+public trait PackageSelectionAndGeneratedTests {
+    machine run()
+        crashes? Trap;
+}
+
+data PoolWrite [copy] {
+    span: |gen|::TextSpan;
+    next_len: u64;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine append_literal(
+    pool: @mutable [u8],
+    pool_len: u64,
+    text: @[u8]
+) -> PoolWrite
+    requires pool_len <= pool.length
+    ensures result.next_len <= pool.length
+    crashes? Trap
+{
+    transition text.length <= pool.length - pool_len {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            copy_literal(pool, pool_len, text, 0u64);
+            let span: |gen|::TextSpan = |gen|::TextSpan { offset: pool_len, len: text.length };
+            PoolWrite { span: span, next_len: pool_len + text.length }
+        }
+    }
+}
+
+machine copy_literal(
+    pool: @mutable [u8],
+    dst: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires dst <= pool.length
+    requires src.length <= pool.length - dst
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx == src.length {
+        true -> {
+        },
+        false -> {
+            pool[dst + idx] = src[idx];
+            copy_literal(pool, dst, src, idx + 1u64)
+        }
+    }
+}
+
+public machine test_package_selection_contracts_and_product_operand()
+    satisfies PackageSelectionAndGeneratedTests::run
+    crashes? Trap
+{
+    // 1. ReconciledPackageImportRequest validation.
+    let foreign_req: |sel|::ReconciledPackageImportRequest = |sel|::ReconciledPackageImportRequest { package_id: 10u64, dependency_build_forbidden: true };
+    require_true(|sel|::validate_reconciled_import_file(foreign_req, false, true, 10u64, true, false, true, 10u64, false) == |sel|::IMPORT_OK);
+    require_true(|sel|::validate_reconciled_import_file(foreign_req, true, true, 10u64, true, false, true, 10u64, false) == |sel|::IMPORT_ERR_DEPENDENCY_BUILD_FORBIDDEN);
+    require_true(|sel|::validate_reconciled_import_file(foreign_req, false, true, 99u64, true, false, true, 10u64, false) == |sel|::IMPORT_ERR_FOREIGN_SOURCE_OWNER);
+    // Redirected canonical path re-checks owner before dependency build file.
+    require_true(|sel|::validate_reconciled_import_file(foreign_req, false, true, 10u64, true, true, true, 99u64, true) == |sel|::IMPORT_ERR_FOREIGN_SOURCE_OWNER);
+    require_true(|sel|::validate_reconciled_import_file(foreign_req, false, true, 10u64, true, true, true, 10u64, true) == |sel|::IMPORT_ERR_DEPENDENCY_BUILD_FORBIDDEN);
+
+    // 2. source_import_scope.
+    require_true(|sel|::source_import_scope(|sel|::SCOPE_BUILD, true, true) == |sel|::PURPOSE_BUILD);
+    require_true(|sel|::source_import_scope(|sel|::SCOPE_BUILD, true, false) == |sel|::PURPOSE_PRODUCT);
+    require_true(|sel|::source_import_scope(|sel|::SCOPE_BUILD, false, false) == |sel|::PURPOSE_PRODUCT);
+    require_true(|sel|::source_import_scope(|sel|::SCOPE_PRODUCT, true, true) == |sel|::PURPOSE_PRODUCT);
+
+    // 3. Profile order-preserving dedup.
+    let raw_profiles: [u16; 5] = [3u16, 1u16, 3u16, 2u16, 1u16];
+    mutable unique_profiles: [u16; 5];
+    let uniq_len: u64 = |sel|::dedup_profiles_preserving_order(@raw_profiles[..], 5u64, @mutable unique_profiles[..]);
+    require_true(uniq_len == 3u64);
+    require_true(unique_profiles[0u64] == 3u16 && unique_profiles[1u64] == 1u16 && unique_profiles[2u64] == 2u16);
+
+    // 4. Contract bits, closure lengths, and unique supplier selection.
+    require_true(|sel|::contract_bit(|sel|::CONTRACT_UEFI_X64) == 1u16);
+    require_true(|sel|::contract_bit(|sel|::CONTRACT_MACOS_ARM64) == 2u16);
+    require_true(|sel|::contract_bit(|sel|::CONTRACT_WASM64_FREESTANDING) == 2048u16);
+    require_true(|sel|::contract_closure_len(|sel|::CONTRACT_UEFI_X64) == 8u64);
+    require_true(|sel|::contract_closure_len(|sel|::CONTRACT_LINUX_X86_64) == 3u64);
+
+    let cands_unique: [|sel|::PackageContractCandidate; 2] = [
+        |sel|::PackageContractCandidate {
+            package_id: 1u64,
+            root_handle: 100u64,
+            matches_closure: false
+        },
+        |sel|::PackageContractCandidate { package_id: 2u64, root_handle: 200u64, matches_closure: true }
+    ];
+    let sup_ok: |sel|::ContractSupplierResult = |sel|::select_unique_contract_supplier(@cands_unique[..], 2u64);
+    require_true(sup_ok.status == |sel|::SUPPLIER_UNIQUE && sup_ok.package_id == 2u64 && sup_ok.root_handle == 200u64);
+
+    let cands_amb: [|sel|::PackageContractCandidate; 2] = [
+        |sel|::PackageContractCandidate { package_id: 1u64, root_handle: 100u64, matches_closure: true },
+        |sel|::PackageContractCandidate { package_id: 2u64, root_handle: 200u64, matches_closure: true }
+    ];
+    let sup_amb: |sel|::ContractSupplierResult = |sel|::select_unique_contract_supplier(@cands_amb[..], 2u64);
+    require_true(sup_amb.status == |sel|::SUPPLIER_ERR_AMBIGUOUS);
+
+    // 5. Entry contract seeding + partitioning + non-entry slot policy.
+    let defaults: [u8; 2] = [|sel|::CONTRACT_MACOS_ARM64, |sel|::CONTRACT_LINUX_X86_64];
+    let bindings: [|sel|::BindingSlotDescriptor; 3] = [
+        |sel|::BindingSlotDescriptor {
+            is_known_entry_slot: true,
+            has_physical_contract: true,
+            contract_kind: |sel|::CONTRACT_MACOS_ARM64
+        },
+        |sel|::BindingSlotDescriptor {
+            is_known_entry_slot: true,
+            has_physical_contract: true,
+            contract_kind: |sel|::CONTRACT_UEFI_X64
+        },
+        |sel|::BindingSlotDescriptor {
+            is_known_entry_slot: false,
+            has_physical_contract: false,
+            contract_kind: 0u8
+        }
+    ];
+    mutable suppliers: [u8; 12];
+    suppliers[1u64] = |sel|::SUPPLIER_UNIQUE;
+    mutable out_pkg: [u8; 12];
+    mutable out_tc: [u8; 12];
+    let seed_reject: |sel|::SeedPlanOutcome = |sel|::collect_and_partition_seed_contracts(
+        true,
+        @defaults[..],
+        2u64,
+        @bindings[..],
+        3u64,
+        false,
+        @suppliers[..],
+        @mutable out_pkg[..],
+        @mutable out_tc[..]
+    );
+    require_true(seed_reject.status == |sel|::SEED_ERR_UNKNOWN_SLOT);
+
+    let seed_ok: |sel|::SeedPlanOutcome = |sel|::collect_and_partition_seed_contracts(
+        true,
+        @defaults[..],
+        2u64,
+        @bindings[..],
+        3u64,
+        true,
+        @suppliers[..],
+        @mutable out_pkg[..],
+        @mutable out_tc[..]
+    );
+    require_true(seed_ok.status == |sel|::SEED_OK);
+    require_true(seed_ok.package_seeded_count == 1u64 && out_pkg[0u64] == |sel|::CONTRACT_MACOS_ARM64);
+    require_true(seed_ok.toolchain_seeded_count == 2u64);
+    require_true(out_tc[0u64] == |sel|::CONTRACT_LINUX_X86_64 && out_tc[1u64] == |sel|::CONTRACT_UEFI_X64);
+
+    // 6. finalize_captured_entries_last_wins (keeps later entry on duplicate keys).
+    mutable cap_entries: [|sel|::CapturedEntryKeyed; 4];
+    cap_entries[0u64] = |sel|::CapturedEntryKeyed { key: 20u64, node_kind: 1u8, payload_id: 1u64 };
+    cap_entries[1u64] = |sel|::CapturedEntryKeyed { key: 10u64, node_kind: 0u8, payload_id: 2u64 };
+    cap_entries[2u64] = |sel|::CapturedEntryKeyed { key: 20u64, node_kind: 1u8, payload_id: 99u64 };
+    cap_entries[3u64] = |sel|::CapturedEntryKeyed { key: 10u64, node_kind: 1u8, payload_id: 77u64 };
+    let final_len: u64 = |sel|::finalize_captured_entries_last_wins(@mutable cap_entries[..], 4u64);
+    require_true(final_len == 2u64);
+    require_true(cap_entries[0u64].key == 10u64 && cap_entries[0u64].payload_id == 77u64);
+    require_true(cap_entries[1u64].key == 20u64 && cap_entries[1u64].payload_id == 99u64);
+
+    // 7. product_operand routing.
+    let r_empty: |sel|::ProductOperandRoute = |sel|::resolve_product_operand_route(false, false, false, false, 0u64);
+    require_true(r_empty.route_kind == |sel|::ROUTE_EMPTY);
+    let r_core: |sel|::ProductOperandRoute = |sel|::resolve_product_operand_route(true, true, true, false, 0u64);
+    require_true(r_core.route_kind == |sel|::ROUTE_BUNDLED_CORE);
+    let r_pkg: |sel|::ProductOperandRoute = |sel|::resolve_product_operand_route(true, true, false, true, 55u64);
+    require_true(r_pkg.route_kind == |sel|::ROUTE_RECONCILED_PACKAGE && r_pkg.owner_package == 55u64 && r_pkg.foreign);
+    let r_local: |sel|::ProductOperandRoute = |sel|::resolve_product_operand_route(true, false, false, false, 0u64);
+    require_true(r_local.route_kind == |sel|::ROUTE_REQUESTER_LOCAL && !r_local.foreign);
+}
+
+public machine test_generated_files_mount_and_build_libraries()
+    satisfies PackageSelectionAndGeneratedTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    let p_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "pkg/.generated/a.omg");
+    let p_b: PoolWrite = append_literal(@mutable pool[..], p_a.next_len, "pkg/.generated/b.omg");
+    let p_dep: PoolWrite = append_literal(@mutable pool[..], p_b.next_len, "dep/.generated/x.omg");
+
+    let own: [|gen|::GeneratedSourceInput; 2] = [
+        |gen|::GeneratedSourceInput {
+            logical_name: p_b.span,
+            is_valid_utf8: true,
+            collides_with_captured_or_fs: false,
+            source_handle: 11u64
+        },
+        |gen|::GeneratedSourceInput {
+            logical_name: p_a.span,
+            is_valid_utf8: true,
+            collides_with_captured_or_fs: false,
+            source_handle: 12u64
+        }
+    ];
+    let dep_sources: [|gen|::GeneratedSourceInput; 2] = [
+        |gen|::GeneratedSourceInput {
+            logical_name: p_dep.span,
+            is_valid_utf8: true,
+            collides_with_captured_or_fs: false,
+            source_handle: 21u64
+        },
+        |gen|::GeneratedSourceInput {
+            logical_name: p_a.span,
+            is_valid_utf8: true,
+            collides_with_captured_or_fs: false,
+            source_handle: 22u64
+        }
+    ];
+    let handoffs: [|gen|::DependencyHandoffBatch; 2] = [
+        |gen|::DependencyHandoffBatch {
+            package_id: 200u64,
+            has_package_root: true,
+            purpose: |sel|::PURPOSE_PRODUCT,
+            source_offset: 0u64,
+            source_len: 1u64
+        },
+        // Same logical name `p_a`, but Build scope -> distinct `(logical_path, scope)` key!
+        |gen|::DependencyHandoffBatch {
+            package_id: 201u64,
+            has_package_root: true,
+            purpose: |sel|::PURPOSE_BUILD,
+            source_offset: 1u64,
+            source_len: 1u64
+        }
+    ];
+
+    mutable entries: [|gen|::GeneratedFileRecord; 8];
+    mutable occupied: [u64; 8];
+    let pkg_res: |gen|::MountOutcome = |gen|::mount_for_package(
+        @pool[..],
+        100u64,
+        true,
+        @own[..],
+        2u64,
+        |sel|::SCOPE_PRODUCT,
+        @handoffs[..],
+        2u64,
+        @dep_sources[..],
+        @mutable entries[..],
+        @mutable occupied[..]
+    );
+    require_true(pkg_res.status == |gen|::GEN_OK && pkg_res.entry_count == 4u64);
+
+    // Requesting Build scope skips Product dependency handoff and mounts only own + Build handoff.
+    let build_scope_res: |gen|::MountOutcome = |gen|::mount_for_package(
+        @pool[..],
+        100u64,
+        true,
+        @own[..],
+        2u64,
+        |sel|::SCOPE_BUILD,
+        @handoffs[..],
+        2u64,
+        @dep_sources[..],
+        @mutable entries[..],
+        @mutable occupied[..]
+    );
+    require_true(build_scope_res.status == |gen|::GEN_OK && build_scope_res.entry_count == 3u64);
+
+    // Duplicate `(logical_name, scope)` collides!
+    let dup_own: [|gen|::GeneratedSourceInput; 2] = [own[1u64], own[1u64]];
+    let dup_res: |gen|::MountOutcome = |gen|::mount_generated_sources(
+        @pool[..],
+        true,
+        100u64,
+        |sel|::SCOPE_PRODUCT,
+        |gen|::STRATUM_CURRENT_ACTIVATION,
+        @dup_own[..],
+        0u64,
+        2u64,
+        @mutable entries[..],
+        @mutable occupied[..],
+        0u64
+    );
+    require_true(dup_res.status == |gen|::GEN_ERR_COLLISION);
+
+    // Invalid UTF-8 rejected.
+    let bad_utf8: [|gen|::GeneratedSourceInput; 1] = [|gen|::GeneratedSourceInput { logical_name: p_a.span, is_valid_utf8: false, collides_with_captured_or_fs: false, source_handle: 1u64 }];
+    let utf8_res: |gen|::MountOutcome = |gen|::mount_generated_sources(
+        @pool[..],
+        true,
+        100u64,
+        |sel|::SCOPE_PRODUCT,
+        |gen|::STRATUM_CURRENT_ACTIVATION,
+        @bad_utf8[..],
+        0u64,
+        1u64,
+        @mutable entries[..],
+        @mutable occupied[..],
+        0u64
+    );
+    require_true(utf8_res.status == |gen|::GEN_ERR_INVALID_UTF8);
+
+    // `mount_for_build_libraries` deduplicates repeated dependency packages and skips empty handoffs.
+    let lib_handoffs: [|gen|::DependencyHandoffBatch; 3] = [
+        |gen|::DependencyHandoffBatch {
+            package_id: 300u64,
+            has_package_root: true,
+            purpose: |sel|::PURPOSE_BUILD,
+            source_offset: 0u64,
+            source_len: 1u64
+        },
+        // Duplicate package_id 300 -> skipped instead of colliding!
+        |gen|::DependencyHandoffBatch {
+            package_id: 300u64,
+            has_package_root: true,
+            purpose: |sel|::PURPOSE_BUILD,
+            source_offset: 0u64,
+            source_len: 1u64
+        },
+        // Empty handoff -> skipped!
+        |gen|::DependencyHandoffBatch {
+            package_id: 301u64,
+            has_package_root: true,
+            purpose: |sel|::PURPOSE_BUILD,
+            source_offset: 0u64,
+            source_len: 0u64
+        }
+    ];
+    mutable mounted_pkgs: [u64; 4];
+    let lib_res: |gen|::MountOutcome = |gen|::mount_for_build_libraries(
+        @pool[..],
+        @lib_handoffs[..],
+        3u64,
+        @dep_sources[..],
+        @mutable entries[..],
+        @mutable occupied[..],
+        @mutable mounted_pkgs[..]
+    );
+    require_true(lib_res.status == |gen|::GEN_OK && lib_res.entry_count == 1u64 && lib_res.mounted_pkg_count == 1u64);
+}

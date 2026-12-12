@@ -206,9 +206,65 @@ public machine test_in_place_compaction_and_last_write_wins()
         |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 40u64 },
         |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 50u64 }
     ];
-    let dedup_len: u64 = |ot|::dedup_last_wins_in_place(@mutable updates[..], 5u64);
-    assert_true(dedup_len == 3u64);
+    assert_true(ready_with(|ot|::sort_and_dedup_last_wins(@mutable updates[..]), 3u64));
     assert_true(updates[0u64].value_tag == 20u64);
     assert_true(updates[1u64].value_tag == 30u64);
     assert_true(updates[2u64].value_tag == 50u64);
+}
+
+machine ready_with(
+    batch: |ot|::UpdateBatch,
+    expected: u64
+) -> bool {
+    match batch {
+        |ot|::UpdateBatch::Ready { count as written } -> written == expected,
+        |ot|::UpdateBatch::InvalidLocation -> false
+    }
+}
+
+public machine test_shuffled_updates_keep_last_write_per_path()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap
+{
+    let nested: |ot|::Location4 = |ot|::loc_2(1u64, 2u64, 1u64);
+    mutable updates: [|ot|::KeyedUpdateRow; 9] = [
+        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 10u64 },
+        |ot|::KeyedUpdateRow { location: nested, value_tag: 20u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 2u64), value_tag: 30u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(1u64), value_tag: 40u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 50u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 2u64), value_tag: 60u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 1u64), value_tag: 70u64 },
+        |ot|::KeyedUpdateRow { location: nested, value_tag: 80u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 90u64 }
+    ];
+    assert_true(ready_with(|ot|::sort_and_dedup_last_wins(@mutable updates[..0u64]), 0u64));
+    assert_true(ready_with(|ot|::sort_and_dedup_last_wins(@mutable updates[..]), 5u64));
+    assert_true(ready_with(|ot|::sort_and_dedup_last_wins(@mutable updates[..5u64]), 5u64));
+    assert_true(updates[0u64].value_tag == 40u64);
+    assert_true(updates[1u64].value_tag == 70u64);
+    assert_true(updates[2u64].value_tag == 60u64);
+    assert_true(updates[3u64].value_tag == 80u64);
+    assert_true(updates[4u64].value_tag == 90u64);
+}
+
+public machine test_invalid_update_locations()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap
+{
+    mutable updates: [|ot|::KeyedUpdateRow; 1];
+    assert_true(
+        match |ot|::sort_and_dedup_last_wins(@mutable updates[..]) {
+            |ot|::UpdateBatch::InvalidLocation -> true,
+            _ -> false
+        }
+    );
+    updates[0u64].location.root = 1u64;
+    updates[0u64].location.len = 5u64;
+    assert_true(
+        match |ot|::sort_and_dedup_last_wins(@mutable updates[..]) {
+            |ot|::UpdateBatch::InvalidLocation -> true,
+            _ -> false
+        }
+    );
 }

@@ -3,11 +3,17 @@
 // the length of a slice descriptor, cannot discharge the obligation.
 machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, right: i32, bound: OmegaEntryBound, guard: i32, truth: i32, strict: i32) -> i32 {
-    transition self.value_kinds[right] {
-        OmegaCheckedValueKind::ForwardedReference -> base(self.value_payloads[right], bound.right_offset)
-        OmegaCheckedValueKind::Borrow -> borrowed(self.value_payloads[right])
-        OmegaCheckedValueKind::Place -> direct_place()
-        _ -> return 0
+    transition bound.field >= 0 {
+        true -> return self.prove_record_field_pair_order(source, state, before, left, right, bound, guard, truth, strict)
+        _ -> right_kind()
+    }
+    machine right_kind() {
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::ForwardedReference -> base(self.value_payloads[right], bound.right_offset)
+            OmegaCheckedValueKind::Borrow -> borrowed(self.value_payloads[right])
+            OmegaCheckedValueKind::Place -> direct_place()
+            _ -> return 0
+        }
     }
     machine direct_place() {
         transition (self.place_indirect[right] == 0) && (self.place_offsets[right] >= 0) {
@@ -23,6 +29,98 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
     }
     machine base(root: i32, offset: i32) {
         return self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict);
+    }
+}
+
+machine OmegaScalarCompiler::prove_record_field_pair_order(@mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, bound: OmegaEntryBound, guard: i32, truth: i32, strict: i32) -> i32 {
+    transition self.value_kinds[left] {
+        OmegaCheckedValueKind::ForwardedReference -> right_side(self.value_payloads[left], bound.offset)
+        OmegaCheckedValueKind::Borrow -> left_borrow(self.value_payloads[left])
+        OmegaCheckedValueKind::Place -> left_place()
+        _ -> return 0
+    }
+    machine left_place() {
+        transition (self.place_indirect[left] == 0) && (self.place_offsets[left] >= 0) {
+            true -> right_side(self.place_roots[left], self.place_offsets[left] + bound.offset)
+            _ -> return 0
+        }
+    }
+    machine left_borrow(place: i32) {
+        transition self.place_offsets[place] >= 0 {
+            true -> right_side(self.place_roots[place], self.place_offsets[place] + bound.offset)
+            _ -> return 0
+        }
+    }
+    machine right_side(lroot: i32, loff: i32) {
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::ForwardedReference -> check(lroot, loff, self.value_payloads[right], bound.right_offset)
+            OmegaCheckedValueKind::Borrow -> right_borrow(lroot, loff, self.value_payloads[right])
+            OmegaCheckedValueKind::Place -> right_place(lroot, loff)
+            _ -> return 0
+        }
+    }
+    machine right_place(lroot: i32, loff: i32) {
+        transition (self.place_indirect[right] == 0) && (self.place_offsets[right] >= 0) {
+            true -> check(lroot, loff, self.place_roots[right], self.place_offsets[right] + bound.right_offset)
+            _ -> return 0
+        }
+    }
+    machine right_borrow(lroot: i32, loff: i32, place: i32) {
+        transition self.place_offsets[place] >= 0 {
+            true -> check(lroot, loff, self.place_roots[place], self.place_offsets[place] + bound.right_offset)
+            _ -> return 0
+        }
+    }
+    machine check(lroot: i32, loff: i32, rroot: i32, roff: i32) {
+        transition (strict == 0) && (lroot == rroot) && (loff == roff) && (bound.field == bound.right_field) {
+            true -> return 1
+            _ -> guarded(lroot, loff, rroot, roff)
+        }
+    }
+    machine guarded(lroot: i32, loff: i32, rroot: i32, roff: i32) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(
+            lroot, loff, bound.field, rroot, roff, bound.right_field, strict);
+        transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state, before, goal) == 1) ||
+            (self.statement_arm_place_pair_goal(state, before,
+                lroot, loff, bound.field, self.field_types[bound.field],
+                rroot, roff, bound.right_field, self.field_types[bound.right_field], goal) == 1) {
+            true -> return 1
+            _ -> return self.entry_field_pair_order(state, before, lroot, loff, bound.field,
+                rroot, roff, bound.right_field, strict)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::entry_field_pair_order(@mutable self, state: i32, before: i32,
+    lroot: i32, loff: i32, lfield: i32, rroot: i32, roff: i32, rfield: i32, strict: i32) -> i32 {
+    transition (lroot >= 0) && (lroot < 16384) && (rroot >= 0) && (rroot < 16384) &&
+        (self.preserve_entry_place(state, before, lroot, loff) == 1) &&
+        (self.preserve_entry_place(state, before, rroot, roff) == 1) {
+        true -> scan(0)
+        _ -> return 0
+    }
+    machine scan(cursor: i32) {
+        transition cursor < self.bound_count[state] {
+            true -> inspect(cursor, self.entry_bounds[self.bound_first[state] + cursor])
+            _ -> return 0
+        }
+    }
+    machine inspect(cursor: i32, fact: OmegaEntryBound) {
+        transition fact.kind {
+            OmegaEntryBoundKind::StrictOrder -> matches(cursor, fact, 1)
+            OmegaEntryBoundKind::InclusiveOrder -> matches(cursor, fact, 0)
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine matches(cursor: i32, fact: OmegaEntryBound, strength: i32) {
+        transition (strength >= strict) &&
+            (fact.root == lroot) && (fact.offset == loff) && (fact.field == lfield) &&
+            (fact.right == rroot) && (fact.right_offset == roff) && (fact.right_field == rfield) {
+            true -> return 1
+            _ -> scan(cursor + 1)
+        }
     }
 }
 
@@ -107,7 +205,7 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
         }
     }
     machine matches(need: i32, index: i32, cursor: i32, fact: OmegaEntryBound, strength: i32) {
-        transition (strength >= need) && (fact.root == index) && (fact.right == root) &&
+        transition (strength >= need) && (fact.field < 0) && (fact.root == index) && (fact.right == root) &&
             (fact.right_field == field) && (fact.right_offset == offset) {
             true -> return 1
             _ -> row(need, index, cursor + 1)
@@ -190,7 +288,11 @@ machine OmegaScalarCompiler::checked_place_order(@mutable self, state: i32, befo
             (self.statement_arm_place_pair_goal(state, before,
                 self.place_roots[a], self.place_offsets[a], self.place_fields[a], self.place_types[a],
                 self.place_roots[b], self.place_offsets[b], self.place_fields[b], self.place_types[b],
-                goal) == 1);
+                goal) == 1) ||
+            (self.entry_field_pair_order(state, before,
+                self.place_roots[a], self.place_offsets[a], self.place_fields[a],
+                self.place_roots[b], self.place_offsets[b], self.place_fields[b],
+                strict) == 1);
     }
 }
 

@@ -329,53 +329,149 @@ public machine compact_sorted_locations_in_place(
     }
 }
 
-machine dedup_last_wins_loop(
-    updates: @mutable [KeyedUpdateRow],
-    item_count: u64,
-    read_cursor: u64,
-    write_cursor: u64
-) -> u64
-    requires item_count <= updates.length
-    requires write_cursor >= 1u64
-    requires write_cursor <= read_cursor
-    requires read_cursor <= item_count
-    ensures result <= item_count
-    terminates by item_count - read_cursor
-{
-    match read_cursor < item_count {
-        false -> write_cursor,
-        true -> {
-            let kept_prior: KeyedUpdateRow = updates[write_cursor - 1u64];
-            let candidate: KeyedUpdateRow = updates[read_cursor];
-            let same_key: bool = match kept_prior.location.len <= 4u64 && candidate.location.len <= 4u64 {
-                true -> loc_equal(kept_prior.location, candidate.location),
-                false -> false
-            };
-            match same_key {
-                true -> {
-                    updates[write_cursor - 1u64] = candidate;
-                    dedup_last_wins_loop(updates, item_count, read_cursor + 1u64, write_cursor)
-                },
-                false -> {
-                    updates[write_cursor] = candidate;
-                    dedup_last_wins_loop(updates, item_count, read_cursor + 1u64, write_cursor + 1u64)
-                }
-            }
+// A successful batch publishes a sorted prefix. A zero root or a path that
+// does not fit Location4 invalidates the batch, including any scratch writes.
+public data UpdateBatch [copy] {
+    case InvalidLocation;
+    case Ready(count: u64);
+}
+
+data LocationOrder [copy] {
+    case Before;
+    case Equal;
+    case After;
+}
+
+machine location_order(
+    left: Location4,
+    right: Location4
+) -> LocationOrder {
+    transition {
+        left.root < right.root -> LocationOrder::Before,
+        left.root > right.root -> LocationOrder::After,
+        _ -> compare_path(left, right, 0u64)
+    }
+
+    machine compare_path(
+        left: Location4,
+        right: Location4,
+        index: u64
+    ) -> LocationOrder
+        requires index <= 4u64
+        terminates by 4u64 - index
+    {
+        transition {
+            index == left.len && index == right.len -> LocationOrder::Equal,
+            index == left.len -> LocationOrder::Before,
+            index == right.len -> LocationOrder::After,
+            index == 4u64 -> LocationOrder::Equal,
+            left.segs[index] < right.segs[index] -> LocationOrder::Before,
+            left.segs[index] > right.segs[index] -> LocationOrder::After,
+            _ -> compare_path(left, right, index + 1u64)
         }
     }
 }
 
-/// In-place last-write-wins deduplication over a stably sorted slice of
-/// `(Location4, value_tag)` updates (mirrors `sort_and_dedup_last_wins` in `transfer.rs`).
-public machine dedup_last_wins_in_place(
-    updates: @mutable [KeyedUpdateRow],
-    item_count: u64
-) -> u64
-    requires item_count <= updates.length
-    ensures result <= item_count
-{
-    match item_count <= 1u64 {
-        true -> item_count,
-        false -> dedup_last_wins_loop(updates, item_count, 1u64, 1u64)
+// Match location_map.rs by retaining the final write to each exact path.
+// Ordered batches need one comparison per row. Only an out-of-order key
+// searches the prefix, and only a new key can shift existing rows.
+public machine sort_and_dedup_last_wins(
+    updates: @mutable [KeyedUpdateRow]
+) -> UpdateBatch {
+    compact(updates, 0u64, 0u64)
+
+    machine compact(
+        updates: @mutable [KeyedUpdateRow],
+        index: u64,
+        count: u64
+    ) -> UpdateBatch
+        requires count <= index && index <= updates.length
+        terminates by updates.length - index
+    {
+        transition index < updates.length {
+            false -> UpdateBatch::Ready { count: count },
+            true -> {
+                let candidate: KeyedUpdateRow = updates[index];
+                transition candidate.location.root == 0u64 || candidate.location.len > 4u64 {
+                    true -> UpdateBatch::InvalidLocation,
+                    false -> {
+                        let previous: LocationOrder = match count == 0u64 {
+                            true -> LocationOrder::Before,
+                            false -> location_order(updates[count - 1u64].location, candidate.location)
+                        };
+                        let position: u64 = match previous == LocationOrder::After && count > 0u64 {
+                            true -> lower_bound(@updates[..count], 0u64, count - 1u64, candidate.location),
+                            false -> count
+                        };
+                        transition {
+                            previous == LocationOrder::Equal && count > 0u64 -> {
+                                updates[count - 1u64] = candidate;
+                                compact(updates, index + 1u64, count)
+                            },
+                            position == index -> compact(updates, index + 1u64, count + 1u64),
+                            position < count && location_order(updates[position].location, candidate.location) == LocationOrder::Equal -> {
+                                updates[position] = candidate;
+                                compact(updates, index + 1u64, count)
+                            },
+                            _ -> {
+                                insert_update(updates, position, count, candidate);
+                                compact(updates, index + 1u64, count + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound(
+        rows: @[KeyedUpdateRow],
+        start: u64,
+        span: u64,
+        target: Location4
+    ) -> u64
+        requires start <= rows.length && span <= rows.length - start
+        ensures result <= rows.length
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> start,
+            false -> {
+                let remaining: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= remaining && half < rows.length - start {
+                    true -> {
+                        let middle: u64 = start + half;
+                        match location_order(rows[middle].location, target) {
+                            LocationOrder::Before -> lower_bound(rows, middle + 1u64, remaining - half, target),
+                            LocationOrder::After -> lower_bound(rows, start, half, target),
+                            LocationOrder::Equal -> middle
+                        }
+                    },
+                    false -> start
+                }
+            }
+        }
+    }
+
+    machine insert_update(
+        updates: @mutable [KeyedUpdateRow],
+        position: u64,
+        cursor: u64,
+        entry: KeyedUpdateRow
+    )
+        requires position <= cursor && cursor < updates.length
+        terminates by cursor - position
+    {
+        transition position == cursor {
+            true -> {
+                updates[position] = entry;
+            },
+            false -> {
+                let previous: u64 = cursor - 1u64;
+                updates[cursor] = updates[previous];
+                insert_update(updates, position, previous, entry)
+            }
+        }
     }
 }

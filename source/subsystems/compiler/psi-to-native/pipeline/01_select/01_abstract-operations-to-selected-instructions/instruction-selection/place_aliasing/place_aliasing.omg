@@ -630,3 +630,175 @@ public machine check_packed_gpr_return_placement(
             }
     }
 }
+
+public const TERMINATOR_MENTION_SITE: u32 = 4294967295u32;
+
+public data PlaceMentionEntry [copy] {
+    place_id: u32;
+    block_index: u32;
+    inst_index: u32;
+}
+
+public data OpaqueMentionSite [copy] {
+    block_index: u32;
+    inst_index: u32;
+}
+
+public data MentionRange [copy] {
+    start_index: u64;
+    count: u64;
+}
+
+// Mirrors `PlaceMentionIndex::mentions_of` binary search over sorted
+// `(place_id, block_index, inst_index)` tuples.
+public machine find_place_mention_range(
+    entries: @[PlaceMentionEntry],
+    target_place: u32
+) -> MentionRange {
+    let start_pos: u64 = lower_bound(entries, target_place, 0u64, entries.length);
+    transition start_pos <= entries.length {
+        false -> MentionRange { start_index: entries.length, count: 0u64 },
+        true -> {
+            let end_pos: u64 = upper_bound(entries, target_place, start_pos, entries.length - start_pos);
+            transition end_pos <= entries.length && start_pos <= end_pos {
+                true -> MentionRange { start_index: start_pos, count: end_pos - start_pos },
+                false -> MentionRange { start_index: start_pos, count: 0u64 }
+            }
+        }
+    }
+
+    machine lower_bound(
+        entries: @[PlaceMentionEntry],
+        target_place: u32,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires lo <= entries.length
+        requires span <= entries.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> lo,
+            true -> {
+                let half: u64 = span / 2u64;
+                let span_minus_one: u64 = span - 1u64;
+                transition half <= span_minus_one && half <= entries.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let right_span: u64 = span_minus_one - half;
+                        transition mid < entries.length && right_span <= entries.length - (mid + 1u64) {
+                            false -> lo,
+                            true ->
+                                match entries[mid].place_id < target_place {
+                                    true -> lower_bound(entries, target_place, mid + 1u64, right_span),
+                                    false -> lower_bound(entries, target_place, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine upper_bound(
+        entries: @[PlaceMentionEntry],
+        target_place: u32,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires lo <= entries.length
+        requires span <= entries.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> lo,
+            true -> {
+                let half: u64 = span / 2u64;
+                let span_minus_one: u64 = span - 1u64;
+                transition half <= span_minus_one && half <= entries.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let right_span: u64 = span_minus_one - half;
+                        transition mid < entries.length && right_span <= entries.length - (mid + 1u64) {
+                            false -> lo,
+                            true ->
+                                match entries[mid].place_id <= target_place {
+                                    true -> upper_bound(entries, target_place, mid + 1u64, right_span),
+                                    false -> upper_bound(entries, target_place, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Step 7's `PlaceMentionIndex` same-block containment check: returns true
+// when `target_place` has any cross-block mention, terminator mention, prior
+// same-block mention before `def_inst_index`, or an opaque site outside
+// `owner_block_index` / before `def_inst_index`.
+public machine place_escapes_same_block_window(
+    entries: @[PlaceMentionEntry],
+    opaque_sites: @[OpaqueMentionSite],
+    target_place: u32,
+    owner_block_index: u32,
+    def_inst_index: u32
+) -> bool {
+    let opaque_blocks: bool = scan_opaque_sites(opaque_sites, owner_block_index, def_inst_index, 0u64);
+    match opaque_blocks {
+        true -> true,
+        false -> {
+            let range: MentionRange = find_place_mention_range(entries, target_place);
+            transition range.start_index <= entries.length && range.count <= entries.length - range.start_index {
+                false -> true,
+                true -> scan_place_range(entries, range.start_index, range.start_index + range.count, owner_block_index, def_inst_index)
+            }
+        }
+    }
+
+    machine scan_opaque_sites(
+        opaque_sites: @[OpaqueMentionSite],
+        owner_block_index: u32,
+        def_inst_index: u32,
+        site_index: u64
+    ) -> bool
+        requires site_index <= opaque_sites.length
+        terminates by opaque_sites.length - site_index
+    {
+        transition site_index < opaque_sites.length {
+            false -> false,
+            true -> {
+                let site: OpaqueMentionSite = opaque_sites[site_index];
+                match site.block_index != owner_block_index || site.inst_index < def_inst_index {
+                    true -> true,
+                    false -> scan_opaque_sites(opaque_sites, owner_block_index, def_inst_index, site_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_place_range(
+        entries: @[PlaceMentionEntry],
+        entry_index: u64,
+        end_index: u64,
+        owner_block_index: u32,
+        def_inst_index: u32
+    ) -> bool
+        requires entry_index <= end_index && end_index <= entries.length
+        terminates by end_index - entry_index
+    {
+        transition entry_index < end_index {
+            false -> false,
+            true -> {
+                let entry: PlaceMentionEntry = entries[entry_index];
+                match entry.block_index != owner_block_index || entry.inst_index == TERMINATOR_MENTION_SITE || entry.inst_index < def_inst_index {
+                    true -> true,
+                    false -> scan_place_range(entries, entry_index + 1u64, end_index, owner_block_index, def_inst_index)
+                }
+            }
+        }
+    }
+}

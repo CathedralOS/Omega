@@ -511,29 +511,41 @@ fn encoded_row<'a>(
 }
 
 fn direct_call_effects(architecture: target::Architecture) -> Result<StateEffectsEvidence, Error> {
+    static X86_64_DIRECT_CALL_EFFECTS: std::sync::OnceLock<Result<StateEffectsEvidence, String>> =
+        std::sync::OnceLock::new();
+    static AARCH64_DIRECT_CALL_EFFECTS: std::sync::OnceLock<Result<StateEffectsEvidence, String>> =
+        std::sync::OnceLock::new();
+
     let decoded = match architecture {
-        target::Architecture::X86_64 => target_x86_64::decode_x86_64_generated_entry(
-            &target_x86_64::ORDINARY_DIRECT_CALL_BYTES,
-            Some(1),
-        ),
-        target::Architecture::Aarch64 => target_aarch64::decode_aarch64_generated_entry(
-            &target_aarch64::ORDINARY_DIRECT_CALL_BYTES,
-            Some(0),
-        ),
+        target::Architecture::X86_64 => X86_64_DIRECT_CALL_EFFECTS.get_or_init(|| {
+            target_x86_64::decode_x86_64_generated_entry(
+                &target_x86_64::ORDINARY_DIRECT_CALL_BYTES,
+                Some(1),
+            )
+            .map(|decoded| decoded.effects)
+            .map_err(|reason| reason.to_string())
+        }),
+        target::Architecture::Aarch64 => AARCH64_DIRECT_CALL_EFFECTS.get_or_init(|| {
+            target_aarch64::decode_aarch64_generated_entry(
+                &target_aarch64::ORDINARY_DIRECT_CALL_BYTES,
+                Some(0),
+            )
+            .map(|decoded| decoded.effects)
+            .map_err(|reason| reason.to_string())
+        }),
         target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
             return Err(Error::Unsupported(
                 "WebAssembly has no machine direct call template",
             ));
         }
-    }
-    .map_err(|reason| {
+    };
+    decoded.clone().map_err(|reason| {
         Error::NativeEntryBridge(
             physical_recipes::native_entry_bridge::NativeEntryBridgeError::GeneratedEntryEffects(
                 reason,
             ),
         )
-    })?;
-    Ok(decoded.effects)
+    })
 }
 
 #[cfg(test)]

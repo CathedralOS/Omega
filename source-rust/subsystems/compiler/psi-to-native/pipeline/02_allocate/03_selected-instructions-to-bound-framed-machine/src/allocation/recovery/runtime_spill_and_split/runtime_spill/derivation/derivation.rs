@@ -11,6 +11,119 @@ pub(crate) use call_boundary::HoistedLoopReload;
 pub(crate) use constraints::{SpillAccessConstraints, SpillTransferKind, verify_spill_constraints};
 pub(crate) use uses::is_foreign_call_return_transport;
 
+/// Sparse flat CSR storing per-block item slices only for blocks that have at least one item.
+/// Blocks must be finalized in strictly ascending `block_index` order.
+#[derive(Debug, Default)]
+pub(crate) struct SparseBlockLists<T> {
+    items: Vec<T>,
+    block_ranges: Vec<(usize, usize, usize)>,
+}
+
+impl<T> SparseBlockLists<T> {
+    pub(crate) fn empty() -> Self {
+        Self {
+            items: Vec::new(),
+            block_ranges: Vec::new(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn block_slice(&self, block_index: usize) -> &[T] {
+        match self.block_ranges.as_slice() {
+            [] => &[],
+            [(single_block, start, end)] => {
+                if *single_block == block_index {
+                    &self.items[*start..*end]
+                } else {
+                    &[]
+                }
+            }
+            ranges => match ranges.binary_search_by_key(&block_index, |&(block, _, _)| block) {
+                Ok(position) => {
+                    let (_, start, end) = ranges[position];
+                    &self.items[start..end]
+                }
+                Err(_) => &[],
+            },
+        }
+    }
+
+    #[inline]
+    pub(super) fn begin_block(&self) -> usize {
+        self.items.len()
+    }
+
+    #[inline]
+    pub(super) fn push_item(&mut self, item: T) {
+        self.items.push(item);
+    }
+
+    #[inline]
+    pub(super) fn current_block_last(&self, block_start: usize) -> Option<&T> {
+        if self.items.len() > block_start {
+            self.items.last()
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(super) fn finish_block(&mut self, block_index: usize, block_start: usize) {
+        let block_end = self.items.len();
+        if block_end > block_start {
+            debug_assert!(
+                self.block_ranges
+                    .last()
+                    .is_none_or(|&(prev_block, _, _)| prev_block < block_index)
+            );
+            self.block_ranges
+                .push((block_index, block_start, block_end));
+        }
+    }
+}
+
+impl<T: Copy> SparseBlockLists<T> {
+    #[inline]
+    pub(super) fn extend_from_slice(&mut self, slice: &[T]) {
+        self.items.extend_from_slice(slice);
+    }
+}
+
+impl<T: Ord> SparseBlockLists<T> {
+    pub(super) fn finish_block_sorted_dedup(&mut self, block_index: usize, block_start: usize) {
+        let block_end = self.items.len();
+        if block_end == block_start {
+            return;
+        }
+        if block_end - block_start > 1 {
+            let tail = &mut self.items[block_start..block_end];
+            tail.sort_unstable();
+            let mut write_offset = 1usize;
+            for read_offset in 1..tail.len() {
+                if tail[read_offset] != tail[write_offset - 1] {
+                    if write_offset != read_offset {
+                        tail.swap(write_offset, read_offset);
+                    }
+                    write_offset += 1;
+                }
+            }
+            self.items.truncate(block_start + write_offset);
+        }
+        let final_end = self.items.len();
+        debug_assert!(
+            self.block_ranges
+                .last()
+                .is_none_or(|&(prev_block, _, _)| prev_block < block_index)
+        );
+        self.block_ranges
+            .push((block_index, block_start, final_end));
+    }
+}
+
 use super::{
     BitsConversion, BlockDominance, RuntimeSpillError, RuntimeSpillSpanPolicy, SelfPassBackEdge,
     SpillWidth, StorageDefinition, StructuralArgumentUse, VictimLineage, next_instruction_id,
@@ -26,8 +139,8 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     /// Ascending, one entry per block that uses the victim.
     pub use_blocks: Vec<usize>,
     pub shared_reload: Vec<bool>,
-    pub dedicated_tie_uses: Vec<Vec<(usize, u16)>>,
-    pub span_closes: Vec<Vec<usize>>,
+    pub dedicated_tie_uses: SparseBlockLists<(usize, u16)>,
+    pub span_closes: SparseBlockLists<usize>,
     pub register_instruction_spans: Vec<Option<(usize, usize, bool)>>,
     pub definition_anchors: Vec<Option<usize>>,
     pub crossed_unit_write: bool,
@@ -366,10 +479,10 @@ fn retain_immediate_post_def_uses(
     definition_anchors: &[Option<usize>],
     self_pass_edges: &[SelfPassBackEdge],
     structural_uses: &[StructuralArgumentUse],
-    dedicated_tie_uses: &[Vec<(usize, u16)>],
+    dedicated_tie_uses: &SparseBlockLists<(usize, u16)>,
     use_positions: &mut [slot::BlockUsePositions],
     shared_reload: &[bool],
-    span_closes: &[Vec<usize>],
+    span_closes: &SparseBlockLists<usize>,
     total_reloaded_uses: usize,
     retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
 ) {
@@ -423,10 +536,14 @@ fn retain_immediate_post_def_uses(
                 .operands
                 .iter()
                 .any(|o| o.fixed_view.is_some() || o.early_clobber)
-                || span_closes[block_index].binary_search(&idx).is_ok())
+                || span_closes
+                    .block_slice(block_index)
+                    .binary_search(&idx)
+                    .is_ok())
         {
             return None;
         }
+        let block_dedicated_ties = dedicated_tie_uses.block_slice(block_index);
         for op in &inst.operands {
             if op.virtual_register != register {
                 continue;
@@ -435,7 +552,7 @@ fn retain_immediate_post_def_uses(
                 || op.fixed_view.is_some()
                 || op.tied_to.is_some()
                 || op.early_clobber
-                || dedicated_tie_uses[block_index]
+                || block_dedicated_ties
                     .binary_search(&(idx, op.operand))
                     .is_ok()
                 || retained.binary_search(&(inst.id, op.operand)).is_ok()
@@ -512,7 +629,7 @@ fn retain_immediate_post_def_uses(
         }
 
         if !def_is_fixed && shared_reload[block_index] {
-            let closes = &span_closes[block_index];
+            let closes = span_closes.block_slice(block_index);
             let positions = &use_positions[block_index];
             let mut close_cursor = closes.partition_point(|&c| c < use_idx);
             let mut pinned_cursor = positions.pinned.partition_point(|&p| p <= use_idx);
@@ -596,7 +713,44 @@ fn retain_sorted_excluding(values: &mut Vec<usize>, excluded: &[usize]) {
 
 #[cfg(test)]
 mod derivation_helper_tests {
-    use super::{advance_any_in_half_open, advance_any_in_open_closed, retain_sorted_excluding};
+    use super::{
+        SparseBlockLists, advance_any_in_half_open, advance_any_in_open_closed,
+        retain_sorted_excluding,
+    };
+
+    #[test]
+    fn sparse_block_lists_preserves_empty_single_and_multi_block_slices() {
+        let empty: SparseBlockLists<usize> = SparseBlockLists::empty();
+        assert!(empty.is_empty());
+        assert_eq!(empty.block_slice(0), &[]);
+
+        let mut single: SparseBlockLists<usize> = SparseBlockLists::empty();
+        let start = single.begin_block();
+        single.push_item(4);
+        single.push_item(9);
+        single.finish_block(3, start);
+        assert!(!single.is_empty());
+        assert_eq!(single.block_slice(0), &[]);
+        assert_eq!(single.block_slice(3), &[4, 9]);
+        assert_eq!(single.block_slice(4), &[]);
+
+        let mut multi: SparseBlockLists<usize> = SparseBlockLists::empty();
+        let b1 = multi.begin_block();
+        multi.push_item(7);
+        multi.push_item(2);
+        multi.push_item(7);
+        multi.finish_block_sorted_dedup(1, b1);
+        let b4 = multi.begin_block();
+        multi.finish_block_sorted_dedup(4, b4);
+        let b9 = multi.begin_block();
+        multi.extend_from_slice(&[10, 5, 10, 3]);
+        multi.finish_block_sorted_dedup(9, b9);
+        assert_eq!(multi.block_slice(0), &[]);
+        assert_eq!(multi.block_slice(1), &[2, 7]);
+        assert_eq!(multi.block_slice(4), &[]);
+        assert_eq!(multi.block_slice(9), &[3, 5, 10]);
+        assert_eq!(multi.block_slice(12), &[]);
+    }
 
     #[test]
     fn monotone_range_cursors_and_sorted_exclusion_match_reference_scans() {

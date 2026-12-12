@@ -1,0 +1,13 @@
+[
+  {
+    "name": "app",
+    "root": "source/application/construction",
+    "files": ["operator_driver.omg", "alpha_compiler_core.omg"]
+  },
+  {
+    "name": "omega_language_core",
+    "role": 1,
+    "root": "source/library/core",
+    "files": ["numeric/numeric_policy.omg", "numeric/integer.omg"]
+  }
+]

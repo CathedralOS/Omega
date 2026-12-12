@@ -184,14 +184,21 @@ fn a_shared_internal_literal_does_not_prevent_a_shorter_subtraction() {
         None,
     )
     .unwrap();
-    assert_eq!(output.len(), 3);
+    // Both consumers can encode the literal directly. Neither needs a
+    // register holding one, even though the original region shared it.
+    assert_eq!(output.len(), 2);
+    assert!(output.iter().any(|row| matches!(
+        row.kind,
+        SelectedInstructionKind::WrappingAddI64Immediate { offset: 4 }
+    ) && row.operands[0].virtual_register == VirtualRegisterId(1)
+        && row.operands.last().unwrap().virtual_register == VirtualRegisterId(4)));
     assert!(output.iter().any(|row| matches!(
         row.kind,
         SelectedInstructionKind::WrappingSubtractI64Immediate {
             immediate: IntegerValue::Unsigned(1)
         } | SelectedInstructionKind::WrappingAddI64Immediate { offset: -1 }
-    ) && row.operands.last().unwrap().virtual_register
-        == VirtualRegisterId(3)));
+    ) && row.operands[0].virtual_register == VirtualRegisterId(0)
+        && row.operands.last().unwrap().virtual_register == VirtualRegisterId(3)));
 }
 
 #[test]

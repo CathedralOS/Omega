@@ -9,6 +9,7 @@ use {compiler_psi}/psi.omg;
 use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use psi_wire.omg;
+use instructions/execution/execution.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_exec.omg as pw_exec;
 use psi_wire_eval.omg as pw_eval;
@@ -110,6 +111,193 @@ public machine add_v(
         _ -> 1
     };
     |psi|::push_val(ir, |psi|::Val { kind: kind, type_id: ty, def_inst: nxt, src_tok: 0 }, 0)
+}
+
+machine process_exit_has_no_continuation(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, module, 1, |psi|::TY_UNIT);
+    let status: u64 = add_c(ir, |psi|::TY_I32, 37);
+    let exit: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_PROCESS_EXIT,
+            type_id: |psi|::TY_NEVER,
+            dst: 0,
+            arg0: status,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    // A Never expression ends with the structural unreachable instruction.
+    let terminal: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_UNREACHABLE,
+            type_id: |psi|::TY_NEVER,
+            dst: 0,
+            arg0: 0,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+    module.entry_machine_id = 1;
+    require_true(exit == 2 && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    let direct: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+    require_true(direct.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && direct.exit_code == 37);
+    // reset_program starts an incomplete program. Only a finished one can be serialized.
+    prog.ok = true;
+    mutable wire: |pw_cod|::PsiBuffer;
+    require_true(|psi_wire|::encode_psi_module(prog, module, @mutable wire));
+    require_true(|psi_wire|::decode_psi_module(@mutable wire, |pw_cod|::PSI_MAX_BYTES, module));
+    let restored: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+    require_true(restored.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && restored.exit_code == 37);
+
+    // Without a live exit, an unreachable terminator must still fault.
+    |pw_cod|::reset_psi_module(module);
+    module.entry_machine_id = 1;
+    ir.inst_flags[2] = |psi|::INST_ERASED;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    let trap: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+    require_true(trap.outcome == |pw_cod|::PSI_OUTCOME_FAULTED);
+
+    // Unreachable source can contain a second exit. Its status must never
+    // replace the first status or cause the second literal to execute.
+    reset_clean(prog, ir, cs, module, 1, |psi|::TY_UNIT);
+    let first: u64 = add_c(ir, |psi|::TY_I32, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PROCESS_EXIT, type_id: |psi|::TY_NEVER, dst: 0, arg0: first, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let second: u64 = add_c(ir, |psi|::TY_I32, 12);
+    let last: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_PROCESS_EXIT,
+            type_id: |psi|::TY_NEVER,
+            dst: 0,
+            arg0: second,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    module.entry_machine_id = 1;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    let first_exit: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+    require_true(first_exit.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && first_exit.exit_code == 0 && module.op_count == 1);
+}
+
+machine process_exit_preserves_prior_output(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, module, 1, |psi|::TY_UNIT);
+    let before: u64 = add_c(ir, |psi|::TY_U8, 65);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IO_CALL, type_id: |psi|::TY_UNIT, arg0: before, imm: |psi|::IO_CONSOLE_WRITE,.. }, 0);
+    let status: u64 = add_c(ir, |psi|::TY_I32, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PROCESS_EXIT, type_id: |psi|::TY_NEVER, arg0: status,.. }, 0);
+    let after: u64 = add_c(ir, |psi|::TY_U8, 66);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IO_CALL, type_id: |psi|::TY_UNIT, arg0: after, imm: |psi|::IO_CONSOLE_WRITE,.. }, 0);
+    let terminal: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_UNREACHABLE, type_id: |psi|::TY_NEVER,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+    module.entry_machine_id = 1;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    require_true(run_host_io_check(module, state, |phost|::HOST_CAP_STDOUT, 65));
+    require_true(run_host_io_check(module, state, 0, 65));
+
+    // Publication must still reject unproved synchronization in the suffix.
+    |pw_cod|::reset_psi_module(module);
+    module.entry_machine_id = 1;
+    ir.insts[5].op = |psi|::OP_SIGNAL_WAIT;
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    require_true(module.err_code == |pw_cod|::PSI_ERR_UNCHECKED && module.machine_count == 0);
+}
+
+machine saved_integer_policies(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    check: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    // Identical count bits mean -1 or 255. The shift must retain that
+    // distinction across publication, encoding and decoding.
+    let width13: u16 = |psi|::width_int_tid(false, 13);
+    verify(program, body, check, module, state, |psi|::OP_SHL, |psi|::ARITH_WRAP, width13, 1, |psi|::TY_I8, 255, 4096, false);
+    verify(program, body, check, module, state, |psi|::OP_SHL, |psi|::ARITH_WRAP, width13, 1, |psi|::TY_U8, 255, 256, false);
+    verify(program, body, check, module, state, |psi|::OP_SHL, |psi|::ARITH_TRAP, width13, 4096, |psi|::TY_U8, 1, 0, true);
+    verify(program, body, check, module, state, |psi|::OP_DIV_TRAP, |psi|::ARITH_SAT, |psi|::TY_I8, 128, |psi|::TY_I8, 255, 127, false);
+    verify(program, body, check, module, state, |psi|::OP_MOD_TRAP, |psi|::ARITH_WRAP, |psi|::TY_I8, 128, |psi|::TY_I8, 255, 0, false);
+
+    machine verify(
+        program: @mutable |pops|::ProgramArena,
+        body: @mutable |psi|::TerminalMachine,
+        check: @mutable |cst|::CheckState,
+        module: @mutable |pw_cod|::PsiModule,
+        state: @mutable |pw_cod|::PsiExecState,
+        operation: u8,
+        policy: u64,
+        type_id: u16,
+        left: u64,
+        right_type: u16,
+        right: u64,
+        expected: u64,
+        traps: bool
+    )
+        crashes? Trap
+    {
+        reset_clean(program, body, check, module, 1, type_id);
+        program.ok = true;
+        let first: u64 = add_c(body, type_id, left);
+        let second: u64 = add_c(body, right_type, right);
+        let destination: u64 = add_v(body, |psi|::VAL_OP_RESULT, type_id);
+        _ = |psi|::push_inst(body, |psi|::Inst { op: operation, type_id: type_id, dst: destination, arg0: first, arg1: second, imm: policy, src_tok: 0 }, 0);
+        let terminal: u64 = |psi|::push_inst(
+            body,
+            |psi|::Inst {
+                op: |psi|::OP_RETURN,
+                type_id: type_id,
+                dst: 0,
+                arg0: destination,
+                arg1: 0,
+                imm: 0,
+                src_tok: 0
+            },
+            0
+        );
+        _ = |psi|::push_block(body, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+        module.entry_machine_id = 1;
+        require_true(|psi_wire|::append_checked_ir_to_psi(program, body, check, module));
+        mutable bytes: |pw_cod|::PsiBuffer;
+        require_true(|psi_wire|::encode_psi_module(program, module, @mutable bytes));
+        require_true(|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, module));
+        let observed: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+        match traps {
+            true -> require_true(observed.outcome == |pw_cod|::PSI_OUTCOME_FAULTED),
+            _ -> require_true(observed.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && observed.exit_code == expected)
+        };
+    }
 }
 
 machine signed_integer_float_conversion(
@@ -389,6 +577,10 @@ machine reject_raw_sync(
     require_true(mixed.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
     let batch: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_until_host(m, st, 64);
     require_true(batch.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    let application: |pw_cod|::PsiHostStep = |execution|::resume(m, st, |execution|::Mode::Application);
+    require_true(application.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    let plan: |pw_cod|::PsiHostStep = |execution|::resume(m, st, |execution|::Mode::BuildPlan);
+    require_true(plan.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
     m.build_invocation = true;
     m.op_build_request[1] = 1;
     let request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_for_build(m, st);
@@ -1294,6 +1486,112 @@ machine g8_case_payload_keeps_tag(
     prog.members[1].byte_offset = 0;
     let refused: bool = !|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     require_true(preserved && refused);
+}
+
+machine fresh_execution_owns_activations(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    check: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(program, body, check, module, 1, |psi|::TY_U64);
+    let id: u64 = add_v(body, |psi|::VAL_OP_RESULT, |psi|::TY_U64);
+    let prepare: u64 = (|psi|::ACT_OP_PREPARE << 8) | (|arena|::ACT_PLAN_FIXED as u64);
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_ACT_OP, type_id: |psi|::TY_U64, dst: id, arg0: 1, arg1: 0, imm: prepare, src_tok: 0 }, 0);
+    let ret: u64 = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: id, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(body, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    module.entry_machine_id = 1;
+    require_true(|evidence|::bind_local(program, body, @mutable check.local_progress));
+    require_true(|psi_wire|::append_checked_ir_to_psi(program, body, check, module));
+
+    // A pause retains the activation. A new invocation on the same storage
+    // must be able to allocate the first slot again.
+    require_true(|psi_wire|::psi_exec_init_host(module, 1, false, 0, 0, 0, state));
+    let step: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
+    require_true(step.status == 0 && state.act_pool.count == 1);
+    let paused: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
+    require_true(paused.status == |pw_cod|::PSI_OUTCOME_PAUSED && state.act_pool.count == 1);
+    require_true(|psi_wire|::psi_exec_init_host(module, 1, false, 0, 0, 0, state));
+    let exhausted: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_until_host(module, state, 18446744073709551615u64);
+    require_true(exhausted.status == |pw_cod|::PSI_OUTCOME_PAUSED && state.steps == 1);
+    require_true(|psi_wire|::psi_exec_init_host(module, 2, false, 0, 0, 0, state));
+    let batch: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_until_host(module, state, 1);
+    require_true(batch.status == |pw_cod|::PSI_OUTCOME_RETURNED && batch.exit_code == 1 && state.steps == 2);
+    let ordinary: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 2, state);
+    require_true(ordinary.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && ordinary.exit_code == 1 && ordinary.steps_used == 2);
+    mutable host: |pw_cod|::BuildPlanHost;
+    let build: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_build_module(module, 2, 42, state, @mutable host);
+    require_true(host.ok && build.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && build.exit_code == 1 && build.steps_used == 2);
+    let refused: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_build_module(module, 2, 0, state, @mutable host);
+    require_true(!host.ok && host.err_code == |cst|::CHK_BUILD_EVAL_TICKET && refused.steps_used == 0 && state.frame_depth == 0 && state.act_pool.count == 0);
+}
+
+machine build_callback_charges_one_step(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    check: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(program, body, check, module, 1, |psi|::TY_U64);
+    program.decls[1].param_count = 1;
+    let builder: u64 = |psi|::push_place(
+        body,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let token: u64 = add_v(body, |psi|::VAL_READ_PLACE, |psi|::TY_U64);
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: token, arg0: builder, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let kind: u64 = add_c(body, |psi|::TY_U64, 1);
+    let product: u64 = add_c(body, |psi|::TY_U64, 77);
+    let first: u64 = |psi|::push_call_arg(body, token, 0);
+    _ = |psi|::push_call_arg(body, kind, 0);
+    _ = |psi|::push_call_arg(body, product, 0);
+    let response: u64 = add_v(body, |psi|::VAL_OP_RESULT, |psi|::TY_U64);
+    _ = |psi|::push_inst(
+        body,
+        |psi|::Inst {
+            op: |psi|::OP_CALL,
+            type_id: |psi|::TY_U64,
+            dst: response,
+            arg0: |pw_cod|::HOST_BUILD_PRODUCT,
+            arg1: first,
+            imm: 3,
+            src_tok: 0
+        },
+        0
+    );
+    let ret: u64 = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: response, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(body, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    module.entry_machine_id = 1;
+    require_true(|evidence|::bind_local(program, body, @mutable check.local_progress));
+    require_true(|psi_wire|::append_checked_ir_to_psi(program, body, check, module));
+    mutable host: |pw_cod|::BuildPlanHost;
+    let before: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_build_module(module, 3, 42, state, @mutable host);
+    require_true(before.outcome == |pw_cod|::PSI_OUTCOME_PAUSED && before.steps_used == 3 && host.product_id == 0);
+    let after: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_build_module(module, 4, 42, state, @mutable host);
+    require_true(after.outcome == |pw_cod|::PSI_OUTCOME_PAUSED && after.steps_used == 4 && host.product_id == 77);
+    let done: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_build_module(module, 5, 42, state, @mutable host);
+    require_true(host.ok && done.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && done.steps_used == 5 && done.exit_code == 77);
 }
 
 machine g9_activation_claim_owns_view(

@@ -27,6 +27,8 @@ pub(super) fn require_nominal_selection(
     explicit_binding: Option<&crate::source_state::callable_values::ExplicitRequirementBinding>,
     supplying_owner: SymbolHandle,
     bindings: &[(SymbolHandle, TypeReferenceHandle)],
+    explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
+    callback_lifetimes: &[crate::source_state::name::Identifier],
 ) -> Served<()> {
     let Receiving {
         parameter,
@@ -40,7 +42,7 @@ pub(super) fn require_nominal_selection(
             program.symbols.get(parameter).parent,
             supplying_owner,
             bindings,
-            &[],
+            explicit_lifetimes,
         )
         .ok_or(unserved(
             "a nominal callback binder needs its call's static arguments",
@@ -156,12 +158,39 @@ pub(super) fn require_nominal_selection(
         .filter(|(_, row)| {
             row.requirement == requirement && row.realization_state == selected_entry.symbol
         })
-        .and_then(|(conformance, _)| AppliedTraitScope::from_conformance(program, conformance));
+        .and_then(|(conformance, _)| {
+            if conformance.lifetime_parameters.is_empty() && callback_lifetimes.is_empty() {
+                AppliedTraitScope::from_conformance(program, conformance)
+            } else {
+                AppliedTraitScope::from_conformance_application(
+                    program,
+                    conformance,
+                    TraitApplicationArguments {
+                        lexical_owner: supplying_owner,
+                        enclosing_data_applications: &[],
+                        arguments: &[],
+                        lifetimes: callback_lifetimes,
+                    },
+                )
+            }
+        });
     let direct = program
         .machine_trait_conformances(callback)
         .iter()
         .filter(|row| row.requirement_symbol == requirement)
-        .filter_map(|row| AppliedTraitScope::from_machine_conformance(program, callback, row));
+        .filter_map(|row| {
+            if callback.lifetime_parameters.is_empty() && callback_lifetimes.is_empty() {
+                AppliedTraitScope::from_machine_conformance(program, callback, row)
+            } else {
+                AppliedTraitScope::from_machine_conformance_application(
+                    program,
+                    callback,
+                    row,
+                    supplying_owner,
+                    callback_lifetimes,
+                )
+            }
+        });
     let mut exact = 0;
     for scope in owned.into_iter().chain(direct) {
         if matches(&scope)? {

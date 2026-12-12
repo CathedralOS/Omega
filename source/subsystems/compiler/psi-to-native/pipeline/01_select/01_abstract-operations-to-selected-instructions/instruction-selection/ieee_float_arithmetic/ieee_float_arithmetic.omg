@@ -186,23 +186,29 @@ public machine propagate_barrier_to_block_entries(
     requires
     blocks.length == after_barrier_at_entry.length
 {
-    init_false(after_barrier_at_entry, 0u64);
-    let max_rounds: u64 = blocks.length + 1u64;
-    fixpoint(blocks, succ_pool, block_has_barrier, after_barrier_at_entry, 0u64, max_rounds)
+    let any_barrier: bool = init_false_and_check_barriers(block_has_barrier, after_barrier_at_entry, 0u64, false);
+    match any_barrier {
+        false -> 0u64,
+        true -> {
+            let max_rounds: u64 = blocks.length + 1u64;
+            fixpoint(blocks, succ_pool, block_has_barrier, after_barrier_at_entry, 0u64, max_rounds)
+        }
+    }
 
-    machine init_false(
+    machine init_false_and_check_barriers(
+        block_has_barrier: @[bool],
         flags: @mutable [bool],
-        block_index: u64
-    )
-        requires block_index <= flags.length
+        block_index: u64,
+        any_barrier: bool
+    ) -> bool
+        requires block_has_barrier.length == flags.length && block_index <= flags.length
         terminates by flags.length - block_index
     {
         transition (block_index < flags.length) {
-            false -> {
-            },
+            false -> any_barrier,
             true -> {
                 flags[block_index] = false;
-                init_false(flags, block_index + 1u64)
+                init_false_and_check_barriers(block_has_barrier, flags, block_index + 1u64, any_barrier || block_has_barrier[block_index])
             }
         }
     }
@@ -498,11 +504,30 @@ public machine propagate_float64_fp_uses(
 ) -> u64
     requires candidates.length <= 256u64
 {
-    match binding_edges.length == 0u64 {
+    match binding_edges.length == 0u64 || !has_seeded_fp_use(@candidates[..], 0u64) {
         true -> 0u64,
         false -> {
             let max_rounds: u64 = candidates.length + 1u64;
             fixpoint(binding_edges, candidates, 0u64, max_rounds)
+        }
+    }
+
+    machine has_seeded_fp_use(
+        candidates: @[Float64CandidateRow],
+        candidate_index: u64
+    ) -> bool
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        transition (candidate_index < candidates.length) {
+            false -> false,
+            true -> {
+                let row: Float64CandidateRow = candidates[candidate_index];
+                match !row.unsupported && row.has_fp_use {
+                    true -> true,
+                    false -> has_seeded_fp_use(candidates, candidate_index + 1u64)
+                }
+            }
         }
     }
 

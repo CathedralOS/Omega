@@ -122,3 +122,53 @@ public machine test_block_slot_sharing_interference()
     let entry_res: |sl|::BlockSlotStepResult = |sl|::check_block_slot_interference(|sl|::STATE_EXISTING, @entry_bad[..]);
     require_ok(!entry_res.ok);
 }
+
+public machine test_csr_window_position_bucketing()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    let positions: [|sl|::WindowPositionEntry; 4] = [
+        |sl|::WindowPositionEntry {
+            block_index: 0u32,
+            inst_index: 2u32,
+            window_index: 1u32,
+            is_emitted: true
+        },
+        |sl|::WindowPositionEntry {
+            block_index: 1u32,
+            inst_index: 4u32,
+            window_index: 0u32,
+            is_emitted: false
+        },
+        |sl|::WindowPositionEntry {
+            block_index: 2u32,
+            inst_index: 7u32,
+            window_index: 1u32,
+            is_emitted: true
+        },
+        |sl|::WindowPositionEntry {
+            block_index: 3u32,
+            inst_index: 1u32,
+            window_index: 2u32,
+            is_emitted: true
+        }
+    ];
+    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable bucketed: [|sl|::WindowPositionEntry; 4] = [
+        positions[0u64],
+        positions[0u64],
+        positions[0u64],
+        positions[0u64]
+    ];
+    let total: u64 = |sl|::bucket_window_positions(3u64, @positions[..], @mutable offsets[..], @mutable cursors[..], @mutable bucketed[..]);
+    require_ok(total == 4u64);
+    // Window 0: [0..1) -> (1, 4, false)
+    // Window 1: [1..3) -> (0, 2, true), (2, 7, true)
+    // Window 2: [3..4) -> (3, 1, true)
+    require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 1u64 && offsets[2u64] == 3u64 && offsets[3u64] == 4u64);
+    require_ok(bucketed[0u64].block_index == 1u32 && bucketed[0u64].inst_index == 4u32 && !bucketed[0u64].is_emitted);
+    require_ok(bucketed[1u64].block_index == 0u32 && bucketed[1u64].inst_index == 2u32 && bucketed[1u64].is_emitted);
+    require_ok(bucketed[2u64].block_index == 2u32 && bucketed[2u64].inst_index == 7u32 && bucketed[2u64].is_emitted);
+    require_ok(bucketed[3u64].block_index == 3u32 && bucketed[3u64].inst_index == 1u32 && bucketed[3u64].is_emitted);
+}

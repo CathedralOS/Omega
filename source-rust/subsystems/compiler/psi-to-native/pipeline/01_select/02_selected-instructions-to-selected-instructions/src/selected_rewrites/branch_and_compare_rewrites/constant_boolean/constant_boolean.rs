@@ -68,7 +68,6 @@ pub(crate) fn surface_sizes(
 pub(crate) fn measured_steps(
     plan: &SelectedInstructionPlan,
     function: &SelectedFunction,
-    successors: &[Vec<usize>],
     implicit_uses: usize,
     flag_universe: usize,
     materialize_surface: usize,
@@ -77,7 +76,6 @@ pub(crate) fn measured_steps(
     let steps = crate::selected_rewrites::rewrites::constant_fold_steps(
         plan,
         function,
-        successors,
         implicit_uses,
         flag_universe,
         materialize_surface,

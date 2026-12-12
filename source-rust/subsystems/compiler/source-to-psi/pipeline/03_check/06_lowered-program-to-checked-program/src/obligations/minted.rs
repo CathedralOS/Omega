@@ -389,13 +389,17 @@ pub(crate) fn width_questions_are_minted(
                 Some((parameter, obligation, row.created_at))
             })
             .collect::<Vec<_>>();
-        questions.sort_unstable_by_key(|(parameter, _, _)| *parameter);
-        parameters.sort_unstable();
         if questions.len() != parameters.len() {
             return Err(foreign(
                 Construct::Machine,
                 "integer width questions do not match the exact used width parameters",
             ));
+        }
+        if questions.len() > 1 && !questions.is_sorted_by_key(|(parameter, _, _)| *parameter) {
+            questions.sort_unstable_by_key(|(parameter, _, _)| *parameter);
+        }
+        if parameters.len() > 1 && !parameters.is_sorted() {
+            parameters.sort_unstable();
         }
         let formals = if questions.is_empty() {
             Vec::new()
@@ -454,13 +458,7 @@ pub(crate) fn width_questions_are_minted(
             }
         }
     }
-    let mut owners = elaboration
-        .module
-        .machines
-        .iter()
-        .map(|machine| machine.id)
-        .collect::<Vec<_>>();
-    owners.sort_unstable();
+    let mut owners: Option<Vec<MachineId>> = None;
     // Reject width checks attached to machines outside the module without
     // allocating a table sized to the largest raw machine ID.
     for (machine, tables) in elaboration.tables.machines.iter() {
@@ -468,14 +466,27 @@ pub(crate) fn width_questions_are_minted(
             .obligations
             .iter()
             .any(|(_, row)| matches!(row.kind, ObligationKind::IntegerWidthPositive { .. }))
-            && owners.binary_search(&machine).is_err()
         {
-            return Err(refusal(
-                RefusalReason::ForeignIdentity,
-                machine,
-                Construct::Machine,
-                "an integer width question belongs to no actual module machine",
-            ));
+            let known_owners = owners.get_or_insert_with(|| {
+                let mut known = elaboration
+                    .module
+                    .machines
+                    .iter()
+                    .map(|row| row.id)
+                    .collect::<Vec<_>>();
+                if known.len() > 1 && !known.is_sorted() {
+                    known.sort_unstable();
+                }
+                known
+            });
+            if known_owners.binary_search(&machine).is_err() {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    Construct::Machine,
+                    "an integer width question belongs to no actual module machine",
+                ));
+            }
         }
     }
     Ok(())
@@ -1131,7 +1142,9 @@ pub(crate) fn follow_the_lowered_form(
         .iter()
         .map(|(invocation, row)| (row.site, invocation, false))
         .collect::<Vec<_>>();
-    invocations.sort_unstable_by_key(|(site, _, _)| *site);
+    if invocations.len() > 1 && !invocations.is_sorted_by_key(|(site, _, _)| *site) {
+        invocations.sort_unstable_by_key(|(site, _, _)| *site);
+    }
     if let Some(repeated) = invocations.windows(2).find(|rows| rows[0].0 == rows[1].0) {
         return Err(refusal(
             RefusalReason::ForeignIdentity,
@@ -1157,10 +1170,18 @@ pub(crate) fn follow_the_lowered_form(
         }
     }
     // Keep the first row per key; `claim` checks its point and duplicates fail as unclaimed.
-    normal_guarantees.rows.sort_unstable();
-    normal_guarantees.rows.dedup_by_key(|(key, _)| *key);
-    owed_index.sort_by_key(|(key, _)| *key);
-    owed_index.dedup_by_key(|(key, _)| *key);
+    if normal_guarantees.rows.len() > 1 {
+        if !normal_guarantees.rows.is_sorted() {
+            normal_guarantees.rows.sort_unstable();
+        }
+        normal_guarantees.rows.dedup_by_key(|(key, _)| *key);
+    }
+    if owed_index.len() > 1 {
+        if !owed_index.is_sorted_by_key(|(key, _)| *key) {
+            owed_index.sort_by_key(|(key, _)| *key);
+        }
+        owed_index.dedup_by_key(|(key, _)| *key);
+    }
     // Share one cleanup catalog and claim plan during module checks; build locally otherwise.
     let own_catalog;
     let cleanup_catalog =

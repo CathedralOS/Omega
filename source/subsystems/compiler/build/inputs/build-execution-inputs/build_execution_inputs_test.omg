@@ -1,0 +1,230 @@
+use execution_and_snapshot.omg as es;
+use restricted_requests.omg as rr;
+
+public trait BuildExecutionInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_execution_defaults_snapshot_dir_and_admission()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    // 1. Network state & whole-subject-first check.
+    let net_off: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_OFFLINE, has_peer: false, peer_id: 0u64 };
+    let net_on: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_GRANTED, has_peer: true, peer_id: 7u64 };
+    require_true(!|es|::network_is_granted(net_off));
+    require_true(|es|::network_is_granted(net_on));
+
+    require_true(|es|::checks_whole_subject_first(false, false, true, false));
+    require_true(!|es|::checks_whole_subject_first(true, false, true, false));
+    require_true(!|es|::checks_whole_subject_first(false, true, true, false));
+    require_true(!|es|::checks_whole_subject_first(false, false, true, true));
+
+    // 2. `resolve_compilation_defaults`: fills host profile & activation-scoped snapshot.
+    mutable base: |es|::BuildExecutionState;
+    base.dependency_activation = true;
+    let resolved: |es|::BuildExecutionState = |es|::resolve_compilation_defaults(base, true, 42u16, true, false);
+    require_true(resolved.has_profile && resolved.profile_id == 42u16);
+    require_true(resolved.has_snapshot && resolved.snapshot.capture_kind == |es|::CAPTURE_PACKAGE_INVENTORY);
+
+    let contract: |es|::BuildExecutionContractView = |es|::project_execution_contract(resolved);
+    require_true(contract.has_profile && contract.profile_id == 42u16 && contract.has_snapshot);
+
+    mutable root_in: |es|::BuildExecutionState;
+    root_in.dependency_activation = false;
+    let resolved_root: |es|::BuildExecutionState = |es|::resolve_compilation_defaults(root_in, true, 10u16, false, true);
+    require_true(resolved_root.has_snapshot && resolved_root.snapshot.capture_kind == |es|::CAPTURE_REQUIRED_SOURCES);
+
+    // 3. Canonical product source directory validation.
+    require_true(|es|::validate_product_source_dir("") == |es|::ADMIT_OK);
+    require_true(|es|::validate_product_source_dir("gen/src") == |es|::ADMIT_OK);
+    require_true(|es|::validate_product_source_dir("/abs") == |es|::ADMIT_ERR_INVALID_PRODUCT_DIR);
+    require_true(|es|::validate_product_source_dir("trailing/") == |es|::ADMIT_ERR_INVALID_PRODUCT_DIR);
+    require_true(|es|::validate_product_source_dir("a//b") == |es|::ADMIT_ERR_INVALID_PRODUCT_DIR);
+    require_true(|es|::validate_product_source_dir("a/./b") == |es|::ADMIT_ERR_INVALID_PRODUCT_DIR);
+    require_true(|es|::validate_product_source_dir("a/../b") == |es|::ADMIT_ERR_INVALID_PRODUCT_DIR);
+    require_true(|es|::validate_product_source_dir("a\\b") == |es|::ADMIT_ERR_INVALID_PRODUCT_DIR);
+
+    // 4. Unique Build machine admission & Pure/Granted mode.
+    let cands: [|es|::TypedMachineCandidate; 3] = [
+        |es|::TypedMachineCandidate {
+            symbol_id: 10u64,
+            source_is_selected: false,
+            has_source_span: true,
+            source_id: 1u64,
+            span_start: 0u64,
+            span_end: 20u64
+        },
+        |es|::TypedMachineCandidate {
+            symbol_id: 11u64,
+            source_is_selected: true,
+            has_source_span: true,
+            source_id: 1u64,
+            span_start: 0u64,
+            span_end: 20u64
+        },
+        |es|::TypedMachineCandidate {
+            symbol_id: 12u64,
+            source_is_selected: true,
+            has_source_span: true,
+            source_id: 1u64,
+            span_start: 30u64,
+            span_end: 50u64
+        }
+    ];
+    let sel_ok: |es|::BuildMachineSelectResult = |es|::select_unique_build_machine(@cands[..], 3u64, 1u64, 0u64, 20u64);
+    require_true(sel_ok.status == |es|::ADMIT_OK && sel_ok.symbol_id == 11u64);
+    let sel_none: |es|::BuildMachineSelectResult = |es|::select_unique_build_machine(@cands[..], 3u64, 9u64, 0u64, 20u64);
+    require_true(sel_none.status == |es|::ADMIT_ERR_NO_MATCH);
+
+    let dup_cands: [|es|::TypedMachineCandidate; 2] = [cands[1u64], cands[1u64]];
+    let sel_amb: |es|::BuildMachineSelectResult = |es|::select_unique_build_machine(@dup_cands[..], 2u64, 1u64, 0u64, 20u64);
+    require_true(sel_amb.status == |es|::ADMIT_ERR_AMBIGUOUS);
+
+    require_true(|es|::decide_build_execution_mode(false) == |es|::MODE_PURE);
+    require_true(|es|::decide_build_execution_mode(true) == |es|::MODE_GRANTED);
+}
+
+public machine test_restricted_build_request_projection()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    let reads: [|rr|::FilesystemGrantRootRow; 2] = [
+        |rr|::FilesystemGrantRootRow {
+            root_identity: |rr|::BUILD_SOURCE_ROOT_ID,
+            has_canonical_metadata: true
+        },
+        |rr|::FilesystemGrantRootRow { root_identity: 99u64, has_canonical_metadata: false }
+    ];
+    let writes: [|rr|::FilesystemGrantRootRow; 1] = [|rr|::FilesystemGrantRootRow { root_identity: |rr|::BUILD_OUTPUT_ROOT_ID, has_canonical_metadata: false }];
+    mutable out_r: [|rr|::RestrictedGrantRow; 4];
+    mutable out_w: [|rr|::RestrictedGrantRow; 4];
+
+    // 1. Pure, private snapshot, and virtual access emit no restricted request.
+    let r_pure: |rr|::RestrictedRequestOutcome = |rr|::project_restricted_build_request(
+        |es|::MODE_PURE,
+        false,
+        |rr|::FS_ACCESS_REAL_SCOPED,
+        false,
+        false,
+        false,
+        1u16,
+        true,
+        55u64,
+        77u64,
+        @reads[..],
+        2u64,
+        @writes[..],
+        1u64,
+        @mutable out_r[..],
+        @mutable out_w[..]
+    );
+    require_true(r_pure.status == |rr|::REQ_OK && !r_pure.has_request);
+
+    let r_priv: |rr|::RestrictedRequestOutcome = |rr|::project_restricted_build_request(
+        |es|::MODE_GRANTED,
+        true,
+        |rr|::FS_ACCESS_REAL_SCOPED,
+        false,
+        false,
+        false,
+        1u16,
+        true,
+        55u64,
+        77u64,
+        @reads[..],
+        2u64,
+        @writes[..],
+        1u64,
+        @mutable out_r[..],
+        @mutable out_w[..]
+    );
+    require_true(r_priv.status == |rr|::REQ_OK && !r_priv.has_request);
+
+    let r_virt: |rr|::RestrictedRequestOutcome = |rr|::project_restricted_build_request(
+        |es|::MODE_GRANTED,
+        false,
+        |rr|::FS_ACCESS_VIRTUAL,
+        false,
+        false,
+        false,
+        1u16,
+        true,
+        55u64,
+        77u64,
+        @reads[..],
+        2u64,
+        @writes[..],
+        1u64,
+        @mutable out_r[..],
+        @mutable out_w[..]
+    );
+    require_true(r_virt.status == |rr|::REQ_OK && !r_virt.has_request);
+
+    // 2. Unscoped filesystem emits OP_UNSCOPED_FS with 0 read/write grants.
+    let r_unscoped: |rr|::RestrictedRequestOutcome = |rr|::project_restricted_build_request(
+        |es|::MODE_GRANTED,
+        false,
+        |rr|::FS_ACCESS_REAL_UNSCOPED,
+        true,
+        true,
+        true,
+        3u16,
+        false,
+        0u64,
+        0u64,
+        @reads[..],
+        2u64,
+        @writes[..],
+        1u64,
+        @mutable out_r[..],
+        @mutable out_w[..]
+    );
+    require_true(r_unscoped.has_request && r_unscoped.operation == |rr|::RESTRICTED_OP_UNSCOPED_FS && r_unscoped.read_grant_count == 0u64 && r_unscoped.write_grant_count == 0u64
+        && !r_unscoped.has_fs_sponsor);
+
+    // 3. CapturedScoped appends synthetic SourceInventory read grant with captured_inventory_id=77.
+    let r_cap: |rr|::RestrictedRequestOutcome = |rr|::project_restricted_build_request(
+        |es|::MODE_GRANTED,
+        false,
+        |rr|::FS_ACCESS_CAPTURED_SCOPED,
+        true,
+        true,
+        false,
+        5u16,
+        true,
+        55u64,
+        77u64,
+        @reads[..],
+        2u64,
+        @writes[..],
+        1u64,
+        @mutable out_r[..],
+        @mutable out_w[..]
+    );
+    require_true(r_cap.status == |rr|::REQ_OK && r_cap.has_request && r_cap.operation == |rr|::RESTRICTED_OP_SCOPED_FS);
+    require_true(r_cap.read_grant_count == 3u64 && r_cap.write_grant_count == 1u64 && r_cap.has_fs_sponsor);
+    require_true(out_r[0u64].root_kind == |rr|::GRANT_ROOT_SOURCE_INVENTORY && out_r[0u64].captured_inventory_id == 55u64);
+    require_true(out_r[1u64].root_kind == |rr|::GRANT_ROOT_OTHER && out_r[1u64].other_identity == 99u64);
+    require_true(out_r[2u64].root_kind == |rr|::GRANT_ROOT_SOURCE_INVENTORY && out_r[2u64].captured_inventory_id == 77u64);
+    require_true(out_w[0u64].root_kind == |rr|::GRANT_ROOT_STAGED_OUTPUT);
+}

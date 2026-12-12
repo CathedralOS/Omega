@@ -7,11 +7,12 @@ public trait DescriptorDataflowStorageResolutionTests {
 }
 
 machine assert_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
+    ensures condition
 {
-    transition (cond) {
+    transition condition {
         true -> {
         },
         false -> {
@@ -20,149 +21,218 @@ machine assert_true(
     }
 }
 
+machine accepted(
+    status: |re|::ExpansionStatus
+) -> bool {
+    match status {
+        |re|::ExpansionStatus::Accepted -> true,
+        _ -> false
+    }
+}
+
+machine cycle(
+    status: |re|::ExpansionStatus
+) -> bool {
+    match status {
+        |re|::ExpansionStatus::Cycle -> true,
+        _ -> false
+    }
+}
+
+machine full(
+    status: |re|::ExpansionStatus
+) -> bool {
+    match status {
+        |re|::ExpansionStatus::Full -> true,
+        _ -> false
+    }
+}
+
 public machine test_expansion_history_cycle_guard()
     satisfies DescriptorDataflowStorageResolutionTests::run
     crashes? Trap
 {
-    let h0: |re|::ExpansionHistory = |re|::expansion_history_empty();
-    let e1: |re|::ExpandResult = |re|::expand_storage(h0, 10u64, 3u64);
-    assert_true(e1.accepted && e1.history.len == 1u64);
+    mutable entries: [|re|::StorageExpansion; 2];
+    let parent: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], 0u64, 0u64, 10u64, 5u64);
+    assert_true(accepted(parent.status) && parent.count == 1u64);
+    let equal: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, parent.count, 10u64, 5u64);
+    assert_true(cycle(equal.status) && equal.count == 1u64);
 
-    // Revisiting same equation with equal or larger remaining suffix is rejected as cyclic
-    let e_same: |re|::ExpandResult = |re|::expand_storage(e1.history, 10u64, 3u64);
-    assert_true(!e_same.accepted);
-    let e_grow: |re|::ExpandResult = |re|::expand_storage(e1.history, 10u64, 4u64);
-    assert_true(!e_grow.accepted);
+    // The child needs its own row for the inherited equation.
+    let short: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..1u64], parent.count, parent.count, 10u64, 3u64);
+    assert_true(full(short.status) && short.count == 1u64 && entries[0u64].remaining == 5u64);
+    let child: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, parent.count, 10u64, 3u64);
+    assert_true(accepted(child.status) && child.count == 2u64);
+    let smaller: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, child.count, 10u64, 1u64);
+    assert_true(accepted(smaller.status) && smaller.count == 2u64);
+    let larger: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, smaller.count, 10u64, 2u64);
+    assert_true(cycle(larger.status) && larger.count == 2u64);
+    assert_true(entries[0u64].remaining == 5u64 && entries[1u64].remaining == 1u64);
 
-    // Strictly smaller remaining suffix is accepted and updates the bound
-    let e_shrink: |re|::ExpandResult = |re|::expand_storage(e1.history, 10u64, 1u64);
-    assert_true(e_shrink.accepted && e_shrink.history.len == 1u64);
-    assert_true(e_shrink.history.remaining[0u64] == 1u64);
+    // A sibling starts from the parent's count and can reuse the discarded row.
+    let sibling: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, parent.count, 10u64, 4u64);
+    assert_true(accepted(sibling.status) && sibling.count == 2u64);
+    assert_true(entries[0u64].remaining == 5u64 && entries[1u64].remaining == 4u64);
+}
 
-    // Distinct equation appends cleanly
-    let e2: |re|::ExpandResult = |re|::expand_storage(e_shrink.history, 20u64, 2u64);
-    assert_true(e2.accepted && e2.history.len == 2u64);
+public machine test_expansion_history_uses_the_supplied_capacity()
+    satisfies DescriptorDataflowStorageResolutionTests::run
+    crashes? Trap
+{
+    mutable entries: [|re|::StorageExpansion; 12];
+    fill(@mutable entries[..], 0u64);
+    let overflow: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], 0u64, 12u64, 13u64, 3u64);
+    assert_true(full(overflow.status) && overflow.count == 12u64);
+    let first: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], 0u64, 12u64, 1u64, 0u64);
+    assert_true(accepted(first.status) && first.count == 12u64);
+    assert_true(entries[0u64].remaining == 0u64 && entries[11u64].equation == 12u64);
+
+    machine fill(
+        entries: @mutable [|re|::StorageExpansion],
+        count: u64
+    )
+        crashes? Trap
+        requires count <= entries.length
+        terminates by entries.length - count
+    {
+        transition count < entries.length {
+            false -> {
+            },
+            true -> {
+                let next: |re|::ExpandResult = |re|::expand_storage(entries, 0u64, count, count + 1u64, 3u64);
+                assert_true(accepted(next.status) && next.count == count + 1u64);
+                fill(entries, count + 1u64)
+            }
+        }
+    }
 }
 
 public machine test_alternatives_collapse_and_flow_location()
     satisfies DescriptorDataflowStorageResolutionTests::run
     crashes? Trap
 {
-    assert_true(|re|::collapse_storage_alternatives(0u64, false) == 0u64);
-    assert_true(|re|::collapse_storage_alternatives(1u64, false) == 1u64);
-    assert_true(|re|::collapse_storage_alternatives(1u64, true) == 2u64);
-    assert_true(|re|::collapse_storage_alternatives(3u64, false) == 3u64);
-    assert_true(|re|::collapse_storage_alternatives(3u64, true) == 4u64);
+    let missing: |re|::StorageResolutionKind = |re|::collapse_storage_alternatives(0u64, false);
+    let projected: |re|::StorageResolutionKind = |re|::collapse_storage_alternatives(1u64, false);
+    let opaque: |re|::StorageResolutionKind = |re|::collapse_storage_alternatives(1u64, true);
+    let alternatives: |re|::StorageResolutionKind = |re|::collapse_storage_alternatives(3u64, false);
+    let unavailable: |re|::StorageResolutionKind = |re|::collapse_storage_alternatives(3u64, true);
 
-    // UnknownContents packet uses canonical_contents_packet
-    assert_true(|re|::classify_flow_location(true, true, 0u64, false) == 1u64);
-    assert_true(|re|::classify_flow_location(true, false, 1u64, true) == 0u64);
-    // Unique/CapturedEntry/OpaqueLocation uses resolved location
-    assert_true(|re|::classify_flow_location(false, false, 1u64, false) == 2u64);
-    // Projected/Alternatives requires checked_storage_family
-    assert_true(|re|::classify_flow_location(false, false, 2u64, true) == 3u64);
-    assert_true(|re|::classify_flow_location(false, false, 2u64, false) == 0u64);
-    // OpaqueProjection keeps original local variable; OpaqueAlternatives errors
-    assert_true(|re|::classify_flow_location(false, false, 3u64, false) == 3u64);
-    assert_true(|re|::classify_flow_location(false, false, 4u64, true) == 0u64);
+    assert_true(|re|::classify_flow_location(true, true, missing, false) == |re|::FlowLocation::CanonicalPacket);
+    assert_true(|re|::classify_flow_location(true, false, projected, true) == |re|::FlowLocation::Unavailable);
+    assert_true(|re|::classify_flow_location(false, false, missing, true) == |re|::FlowLocation::Unavailable);
+    assert_true(|re|::classify_flow_location(false, false, |re|::StorageResolutionKind::Local, false) == |re|::FlowLocation::Resolved);
+
+    assert_true(|re|::classify_flow_location(false, false, projected, false) == |re|::FlowLocation::Unavailable);
+    assert_true(|re|::classify_flow_location(false, false, projected, true) == |re|::FlowLocation::Original);
+    assert_true(|re|::classify_flow_location(false, false, alternatives, false) == |re|::FlowLocation::Unavailable);
+    assert_true(|re|::classify_flow_location(false, false, alternatives, true) == |re|::FlowLocation::Original);
+    assert_true(|re|::classify_flow_location(false, false, opaque, false) == |re|::FlowLocation::Original);
+    assert_true(|re|::classify_flow_location(false, false, unavailable, true) == |re|::FlowLocation::Unavailable);
 }
 
-public machine test_read_slot_paths_and_backing_partition()
+public machine test_read_slot_paths_and_root_aliasing()
     satisfies DescriptorDataflowStorageResolutionTests::run
     crashes? Trap
 {
-    // Direct slot hit
-    let hit: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
-        ends_with_unknown_contents: false,
-        path_is_empty: false,
-        is_borrowed_arrival: false,
-        is_descriptor_root: false,
-        is_slot_root: false,
-        is_direct_storage: true,
-        has_referent_carrier: false,
-        has_slot_entry: true,
-        slot_value_is_some: true,
-        external_pointee: false,
-        tracks_references: true,
-        path_contains_referent: false,
-        endpoint_is_slot: false,
-        is_access_origins: false,
-        has_unknown_ancestor: false
-    };
-    assert_true(|rsb|::classify_read_slot_path(hit) == 3u64);
+    mutable input: |rsb|::ReadSlotInput;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::RootProjection);
+    input.has_unknown_ancestor = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.entry = |rsb|::SlotEntry::Known;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ExactSlot);
+    input.entry = |rsb|::SlotEntry::Unknown;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.external_pointee = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::RootProjection);
 
-    // Unknown ancestor blocks root projection when !external_pointee
-    let unk: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
-        ends_with_unknown_contents: false,
-        path_is_empty: false,
-        is_borrowed_arrival: false,
-        is_descriptor_root: false,
-        is_slot_root: false,
-        is_direct_storage: true,
-        has_referent_carrier: false,
-        has_slot_entry: false,
-        slot_value_is_some: false,
-        external_pointee: false,
-        tracks_references: true,
-        path_contains_referent: false,
-        endpoint_is_slot: false,
-        is_access_origins: false,
-        has_unknown_ancestor: true
-    };
-    assert_true(|rsb|::classify_read_slot_path(unk) == 6u64);
+    input.mode = |rsb|::SlotReadMode::AccessOrigins;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.entry = |rsb|::SlotEntry::Missing;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::AccessPrefix);
 
-    // Borrowed arrival non-descriptor non-slot uses arrival_backing
-    let arr: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
-        ends_with_unknown_contents: false,
-        path_is_empty: true,
-        is_borrowed_arrival: true,
-        is_descriptor_root: false,
-        is_slot_root: false,
-        is_direct_storage: false,
-        has_referent_carrier: false,
-        has_slot_entry: false,
-        slot_value_is_some: false,
-        external_pointee: false,
-        tracks_references: false,
-        path_contains_referent: false,
-        endpoint_is_slot: false,
-        is_access_origins: false,
-        has_unknown_ancestor: false
-    };
-    assert_true(|rsb|::classify_read_slot_path(arr) == 1u64);
+    input.mode = |rsb|::SlotReadMode::FollowReferences;
+    input.path_contains_referent = true;
+    input.endpoint_is_slot = true;
+    input.entry = |rsb|::SlotEntry::Unknown;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ReferentContents);
+    input.external_pointee = false;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.entry = |rsb|::SlotEntry::Missing;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ReferentContents);
 
-    // Root aliasing and descriptor backing partition
-    let ra1: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, false);
-    assert_true(ra1.aliases_backing && ra1.borrowed_arrival);
-    let ra2: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, true);
-    assert_true(ra2.aliases_backing && !ra2.borrowed_arrival);
+    input.path_contains_referent = false;
+    input.path_is_empty = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::Unavailable);
+    input.is_borrowed_arrival = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ArrivalBacking);
+    input.is_slot_root = true;
+    input.has_referent_carrier = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::ReferentCarrier);
+    input.path_is_empty = false;
+    input.ends_with_unknown_contents = true;
+    assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::UnknownContents);
 
-    let part: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing([0u64, 2u64, 1u64, 2u64], 4u64);
-    assert_true(part.captured_count == 2u64 && part.has_external);
+    // A borrowed non-descriptor arrival aliases its backing.
+    let borrowed: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, false);
+    assert_true(borrowed.aliases_backing && borrowed.borrowed_arrival);
+    let descriptor: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, true);
+    assert_true(descriptor.aliases_backing && !descriptor.borrowed_arrival);
 }
 
-machine test_dedup_storage_alternatives()
+public machine test_descriptor_backing_partition()
     satisfies DescriptorDataflowStorageResolutionTests::run
     crashes? Trap
 {
-    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable origins: [|rsb|::BackingOrigin; 8];
+    let defaults: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[..]);
+    assert_true(defaults.captured_count == 0u64 && !defaults.has_external);
+    let empty: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[2u64..2u64]);
+    assert_true(empty.captured_count == 0u64 && !empty.has_external);
 
-    // Duplicate single origin collapses to Projected (1) or OpaqueProjection (2).
-    let dup_one: [u64; 3] = [7u64, 7u64, 7u64];
-    let s1: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@dup_one[..], false, @mutable out[..]);
-    assert_true(s1.kind == 1u64 && s1.unique_count == 1u64 && s1.first_origin == 7u64);
-    let s1_op: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@dup_one[..], true, @mutable out[..]);
-    assert_true(s1_op.kind == 2u64 && s1_op.unique_count == 1u64 && s1_op.first_origin == 7u64);
+    origins[0u64] = |rsb|::BackingOrigin::Local;
+    origins[2u64] = |rsb|::BackingOrigin::Local;
+    origins[4u64] = |rsb|::BackingOrigin::Local;
+    origins[6u64] = |rsb|::BackingOrigin::External;
+    origins[7u64] = |rsb|::BackingOrigin::External;
+    let local: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[1u64..6u64]);
+    assert_true(local.captured_count == 2u64 && !local.has_external);
+    let external: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[6u64..]);
+    assert_true(external.captured_count == 0u64 && external.has_external);
+    let mixed: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[..]);
+    assert_true(mixed.captured_count == 3u64 && mixed.has_external);
+}
 
-    // Unsorted multi-origin list deduplicates in sorted order and collapses to Alternatives (3) / OpaqueAlternatives (4).
-    let multi: [u64; 5] = [9u64, 2u64, 9u64, 5u64, 2u64];
-    let sm: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@multi[..], false, @mutable out[..]);
-    assert_true(sm.kind == 3u64 && sm.unique_count == 3u64 && out[0u64] == 2u64 && out[1u64] == 5u64 && out[2u64] == 9u64);
-    let sm_op: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@multi[..], true, @mutable out[..]);
-    assert_true(sm_op.kind == 4u64 && sm_op.unique_count == 3u64);
+public machine test_dedup_storage_alternatives()
+    satisfies DescriptorDataflowStorageResolutionTests::run
+    crashes? Trap
+{
+    mutable repeated: [u64; 3] = [7u64, 7u64, 7u64];
+    let projected: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable repeated[..], false);
+    assert_true(projected.kind == |re|::StorageResolutionKind::Projected && projected.unique_count == 1u64 && projected.first_origin == 7u64);
+    let opaque: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable repeated[..], true);
+    assert_true(opaque.kind == |re|::StorageResolutionKind::OpaqueProjection && opaque.unique_count == 1u64 && opaque.first_origin == 7u64);
 
-    // Negative twin: empty input produces kind 0 (None).
-    let empty_arr: [u64; 1] = [0u64];
-    let se: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@empty_arr[0u64..0u64], false, @mutable out[..]);
-    assert_true(se.kind == 0u64 && se.unique_count == 0u64);
+    mutable mixed: [u64; 5] = [9u64, 2u64, 9u64, 5u64, 2u64];
+    let alternatives: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable mixed[..], false);
+    assert_true(alternatives.kind == |re|::StorageResolutionKind::Alternatives && alternatives.unique_count == 3u64 && alternatives.first_origin == 2u64);
+    assert_true(mixed[0u64] == 2u64 && mixed[1u64] == 5u64 && mixed[2u64] == 9u64);
+
+    let empty: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable mixed[0u64..0u64], false);
+    assert_true(empty.kind == |re|::StorageResolutionKind::Missing && empty.unique_count == 0u64 && empty.first_origin == 0u64);
+}
+
+public machine test_late_distinct_origin_prevents_a_single_projection()
+    satisfies DescriptorDataflowStorageResolutionTests::run
+    crashes? Trap
+{
+    mutable origins: [u64; 3] = [9u64, 9u64, 1u64];
+    let exact: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable origins[..], false);
+    assert_true(exact.kind == |re|::StorageResolutionKind::Alternatives && exact.unique_count == 2u64);
+    assert_true(|re|::classify_flow_location(false, false, exact.kind, false) == |re|::FlowLocation::Unavailable);
+    assert_true(origins[0u64] == 1u64 && origins[1u64] == 9u64);
+
+    mutable unavailable: [u64; 3] = [9u64, 9u64, 1u64];
+    let opaque: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable unavailable[..], true);
+    assert_true(opaque.kind == |re|::StorageResolutionKind::OpaqueAlternatives && opaque.unique_count == 2u64);
+    assert_true(unavailable[0u64] == 1u64 && unavailable[1u64] == 9u64);
 }

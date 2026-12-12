@@ -186,13 +186,18 @@ machine sort_points_step(
     len: u64,
     idx: u64
 )
+    requires idx >= 1u64
     requires idx <= points.length
     terminates by points.length - idx
 {
     match idx < len && idx < points.length {
         true -> {
             let key: PointRefutation = points[idx];
-            insert_sorted_point_step(points, idx, key);
+            match point_less(key.point, points[idx - 1u64].point) {
+                true -> insert_sorted_point_step(points, idx, key),
+                false -> {
+                }
+            };
             sort_points_step(points, len, idx + 1u64)
         },
         false -> {
@@ -289,14 +294,19 @@ public machine prepare_query_points(
         true -> 0u64,
         false -> {
             let raw_len: u64 = collect_branch_points_step(blocks, branches, 0u64, out, 0u64);
-            match out.length > 1u64 {
-                true -> {
-                    sort_points_step(out, raw_len, 1u64);
-                },
+            match raw_len <= 1u64 {
+                true -> raw_len,
                 false -> {
+                    match out.length > 1u64 {
+                        true -> {
+                            sort_points_step(out, raw_len, 1u64);
+                        },
+                        false -> {
+                        }
+                    };
+                    dedup_points_step(out, raw_len, 0u64, 0u64)
                 }
-            };
-            dedup_points_step(out, raw_len, 0u64, 0u64)
+            }
         }
     }
 }
@@ -307,16 +317,17 @@ machine find_query_point_step(
     target: ProgramPoint,
     lo: u64,
     hi: u64,
-    not_found: u64,
-    remaining_steps: u64
+    not_found: u64
 ) -> u64
-    terminates by remaining_steps
+    requires lo <= hi && hi <= points.length
+    terminates by hi - lo
 {
-    match remaining_steps > 0u64 && lo < hi {
+    match lo < hi {
         false -> not_found,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < points.length {
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 false -> not_found,
                 true -> {
                     let cur: ProgramPoint = points[mid].point;
@@ -324,8 +335,8 @@ machine find_query_point_step(
                         true -> mid,
                         false ->
                             match point_less(cur, target) {
-                                true -> find_query_point_step(points, target, mid + 1u64, hi, not_found, remaining_steps - 1u64),
-                                false -> find_query_point_step(points, target, lo, mid, not_found, remaining_steps - 1u64)
+                                true -> find_query_point_step(points, target, next_lo, hi, not_found),
+                                false -> find_query_point_step(points, target, lo, mid, not_found)
                             }
                     }
                 }
@@ -343,7 +354,7 @@ public machine find_query_point(
         true -> len,
         false -> points.length
     };
-    find_query_point_step(points, target, 0u64, clamped, clamped, clamped)
+    find_query_point_step(points, target, 0u64, clamped, clamped)
 }
 
 machine find_oracle_step(

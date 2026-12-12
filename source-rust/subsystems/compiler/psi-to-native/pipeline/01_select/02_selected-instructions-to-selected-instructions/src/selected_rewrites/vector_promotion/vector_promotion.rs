@@ -993,12 +993,50 @@ impl DomBitset {
 }
 
 struct CfgInfo {
-    succs: Vec<Vec<(usize, usize)>>,
-    incoming_edges: Vec<Vec<(usize, usize)>>,
+    succ_offsets: Vec<usize>,
+    succ_edges: Vec<(usize, usize)>,
+    in_offsets: Vec<usize>,
+    in_edges: Vec<(usize, usize)>,
     rpo: Vec<usize>,
     reachable: Vec<bool>,
     dom: DomBitset,
     in_call_cycle: Vec<bool>,
+}
+
+impl CfgInfo {
+    #[inline]
+    fn succs(&self, block_index: usize) -> &[(usize, usize)] {
+        &self.succ_edges[self.succ_offsets[block_index]..self.succ_offsets[block_index + 1]]
+    }
+
+    #[inline]
+    fn incoming_edges(&self, block_index: usize) -> &[(usize, usize)] {
+        &self.in_edges[self.in_offsets[block_index]..self.in_offsets[block_index + 1]]
+    }
+}
+
+struct ChunkBitset {
+    words_per_row: usize,
+    bits: Vec<u64>,
+}
+
+impl ChunkBitset {
+    fn empty() -> Self {
+        Self {
+            words_per_row: 0,
+            bits: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn contains(&self, block_index: usize, chunk_index: usize) -> bool {
+        if self.words_per_row == 0 {
+            return false;
+        }
+        let word = chunk_index >> 6;
+        let bit = 1u64 << (chunk_index & 63);
+        (self.bits[block_index * self.words_per_row + word] & bit) != 0
+    }
 }
 
 fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
@@ -1009,17 +1047,39 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
     }
     let entry_idx = id_to_idx.get(function.entry_block.0).copied().unwrap_or(0);
 
-    let mut succs: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
-    let mut incoming_edges: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
-    for (b_idx, block) in function.blocks.iter().enumerate() {
+    // Build flat CSR successor and incoming-edge graphs (4 Vecs total).
+    let mut succ_offsets = Vec::with_capacity(n + 1);
+    let mut succ_edges = Vec::with_capacity(n.saturating_mul(2));
+    let mut in_counts = vec![0usize; n];
+    for block in &function.blocks {
+        succ_offsets.push(succ_edges.len());
         for (edge_ord, edge) in terminator_successors(&block.terminator)
             .into_iter()
             .enumerate()
         {
             if let Some(&s_idx) = id_to_idx.get(edge.block.0) {
-                succs[b_idx].push((edge_ord, s_idx));
-                incoming_edges[s_idx].push((b_idx, edge_ord));
+                succ_edges.push((edge_ord, s_idx));
+                in_counts[s_idx] += 1;
             }
+        }
+    }
+    succ_offsets.push(succ_edges.len());
+
+    let mut in_offsets = Vec::with_capacity(n + 1);
+    let mut in_cursor = 0usize;
+    for &count in &in_counts {
+        in_offsets.push(in_cursor);
+        in_cursor += count;
+    }
+    in_offsets.push(in_cursor);
+
+    let mut in_edges = vec![(0usize, 0usize); in_cursor];
+    let mut write_cursors = in_offsets[..n].to_vec();
+    for b_idx in 0..n {
+        for &(edge_ord, s_idx) in &succ_edges[succ_offsets[b_idx]..succ_offsets[b_idx + 1]] {
+            let slot = write_cursors[s_idx];
+            in_edges[slot] = (b_idx, edge_ord);
+            write_cursors[s_idx] = slot + 1;
         }
     }
 
@@ -1031,8 +1091,9 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
         reachable[entry_idx] = true;
         while let Some((u, next_child)) = stack.last_mut() {
             let u_idx = *u;
-            if *next_child < succs[u_idx].len() {
-                let s_idx = succs[u_idx][*next_child].1;
+            let u_succs = &succ_edges[succ_offsets[u_idx]..succ_offsets[u_idx + 1]];
+            if *next_child < u_succs.len() {
+                let s_idx = u_succs[*next_child].1;
                 *next_child += 1;
                 if !reachable[s_idx] {
                     reachable[s_idx] = true;
@@ -1049,7 +1110,9 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
 
     // Exact dominator bitsets over reachable nodes (flat 64-bit word rows).
     let mut dom = DomBitset::new(n);
-    if n > 0 {
+    if n == 1 {
+        dom.row_mut(entry_idx)[0] = 1u64;
+    } else if n > 1 {
         let words = dom.words_per_row;
         let mut reachable_bits = vec![0u64; words];
         for (b, &is_reach) in reachable.iter().enumerate() {
@@ -1077,7 +1140,7 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
                 }
                 new_dom.fill(u64::MAX);
                 let mut any_pred = false;
-                for &(p, _) in &incoming_edges[b] {
+                for &(p, _) in &in_edges[in_offsets[b]..in_offsets[b + 1]] {
                     if !reachable[p] {
                         continue;
                     }
@@ -1123,16 +1186,22 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
         let mut bwd = vec![false; n];
         let mut dfs_stack: Vec<usize> = Vec::new();
         for (c, &block_has_call) in has_call.iter().enumerate() {
-            if !block_has_call {
+            // If `c` is already marked in a call cycle, its entire SCC was
+            // already marked by an earlier call block in the same SCC.
+            if !block_has_call || in_call_cycle[c] {
                 continue;
             }
             fwd.fill(false);
             dfs_stack.clear();
-            dfs_stack.extend(succs[c].iter().map(|&(_, s)| s));
+            dfs_stack.extend(
+                succ_edges[succ_offsets[c]..succ_offsets[c + 1]]
+                    .iter()
+                    .map(|&(_, s)| s),
+            );
             while let Some(u) = dfs_stack.pop() {
                 if !fwd[u] {
                     fwd[u] = true;
-                    for &(_, s) in &succs[u] {
+                    for &(_, s) in &succ_edges[succ_offsets[u]..succ_offsets[u + 1]] {
                         if !fwd[s] {
                             dfs_stack.push(s);
                         }
@@ -1144,11 +1213,15 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
             }
             bwd.fill(false);
             dfs_stack.clear();
-            dfs_stack.extend(incoming_edges[c].iter().map(|&(p, _)| p));
+            dfs_stack.extend(
+                in_edges[in_offsets[c]..in_offsets[c + 1]]
+                    .iter()
+                    .map(|&(p, _)| p),
+            );
             while let Some(u) = dfs_stack.pop() {
                 if !bwd[u] {
                     bwd[u] = true;
-                    for &(p, _) in &incoming_edges[u] {
+                    for &(p, _) in &in_edges[in_offsets[u]..in_offsets[u + 1]] {
                         if !bwd[p] {
                             dfs_stack.push(p);
                         }
@@ -1164,8 +1237,10 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
     }
 
     CfgInfo {
-        succs,
-        incoming_edges,
+        succ_offsets,
+        succ_edges,
+        in_offsets,
+        in_edges,
         rpo,
         reachable,
         dom,
@@ -1179,7 +1254,7 @@ fn compute_chunk_liveness(
     slot_analysis: &SlotAnalysis,
     packed_keys: &PackedRegKeys,
     cfg: &CfgInfo,
-) -> (Vec<(LocalStorageSlotId, u32)>, Vec<Vec<bool>>) {
+) -> (Vec<(LocalStorageSlotId, u32)>, ChunkBitset) {
     let mut touched: FlatSet<(LocalStorageSlotId, u32)> = FlatSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -1240,15 +1315,20 @@ fn compute_chunk_liveness(
     let m = chunks.len();
     let n = function.blocks.len();
     if m == 0 || n == 0 {
-        return (chunks, vec![Vec::new(); n]);
+        return (chunks, ChunkBitset::empty());
     }
     let mut slot_chunk_indices: SlotMap<Vec<usize>> = SlotMap::new();
     for (ci, &(slot, _)) in chunks.iter().enumerate() {
         slot_chunk_indices.entry(slot).or_default().push(ci);
     }
 
-    let mut chunk_use = vec![vec![false; m]; n];
-    let mut chunk_kill = vec![vec![false; m]; n];
+    let words_per_row = m.div_ceil(64);
+    let total_words = n * words_per_row;
+    let mut chunk_use_bits = vec![0u64; total_words];
+    let mut chunk_kill_bits = vec![0u64; total_words];
+    let set_chunk_bit = |bits: &mut [u64], b_idx: usize, ci: usize| {
+        bits[b_idx * words_per_row + (ci >> 6)] |= 1u64 << (ci & 63);
+    };
     let overlap_mask = |c_off: u32, off: u32, len: u32| -> u16 {
         let c_end = c_off + 16;
         let end = off.saturating_add(len);
@@ -1261,8 +1341,9 @@ fn compute_chunk_liveness(
         (((1u32 << width) - 1) as u16) << (lo - c_off)
     };
 
+    let mut written_mask = vec![0u16; m];
     for (b_idx, block) in function.blocks.iter().enumerate() {
-        let mut written_mask = vec![0u16; m];
+        written_mask.fill(0);
         for inst in &block.instructions {
             if let Some((FrameStorageSlotId::Local(s), writes, byte_offset, width)) =
                 direct_frame_access(&inst.kind)
@@ -1274,10 +1355,10 @@ fn compute_chunk_liveness(
                             if writes {
                                 written_mask[ci] |= mask;
                                 if written_mask[ci] == 0xFFFF {
-                                    chunk_kill[b_idx][ci] = true;
+                                    set_chunk_bit(&mut chunk_kill_bits, b_idx, ci);
                                 }
                             } else if (mask & !written_mask[ci]) != 0 {
-                                chunk_use[b_idx][ci] = true;
+                                set_chunk_bit(&mut chunk_use_bits, b_idx, ci);
                             }
                         }
                     }
@@ -1297,10 +1378,10 @@ fn compute_chunk_liveness(
                             if writes {
                                 written_mask[ci] |= mask;
                                 if written_mask[ci] == 0xFFFF {
-                                    chunk_kill[b_idx][ci] = true;
+                                    set_chunk_bit(&mut chunk_kill_bits, b_idx, ci);
                                 }
                             } else if (mask & !written_mask[ci]) != 0 {
-                                chunk_use[b_idx][ci] = true;
+                                set_chunk_bit(&mut chunk_use_bits, b_idx, ci);
                             }
                         }
                     }
@@ -1317,7 +1398,7 @@ fn compute_chunk_liveness(
                         for &ci in indices {
                             let mask = overlap_mask(chunks[ci].1, off, width);
                             if (mask & !written_mask[ci]) != 0 {
-                                chunk_use[b_idx][ci] = true;
+                                set_chunk_bit(&mut chunk_use_bits, b_idx, ci);
                             }
                         }
                     }
@@ -1332,7 +1413,7 @@ fn compute_chunk_liveness(
                         if mask != 0 {
                             written_mask[ci] |= mask;
                             if written_mask[ci] == 0xFFFF {
-                                chunk_kill[b_idx][ci] = true;
+                                set_chunk_bit(&mut chunk_kill_bits, b_idx, ci);
                             }
                         }
                     }
@@ -1353,7 +1434,7 @@ fn compute_chunk_liveness(
                     {
                         for &ci in indices {
                             if written_mask[ci] != 0xFFFF {
-                                chunk_use[b_idx][ci] = true;
+                                set_chunk_bit(&mut chunk_use_bits, b_idx, ci);
                             }
                         }
                     }
@@ -1362,29 +1443,33 @@ fn compute_chunk_liveness(
         }
     }
 
-    let mut live_in = vec![vec![false; m]; n];
-    loop {
-        let mut changed = false;
-        for &b_idx in cfg.rpo.iter().rev() {
-            let mut out = vec![false; m];
-            for &(_, succ) in &cfg.succs[b_idx] {
-                for ci in 0..m {
-                    out[ci] |= live_in[succ][ci];
-                }
-            }
-            if let Some(read_slots) = slot_analysis.structural_edge_read_slots.get(&b_idx) {
-                for s in read_slots {
-                    if let Some(indices) = slot_chunk_indices.get(s) {
-                        for &ci in indices {
-                            out[ci] = true;
-                        }
+    let mut edge_read_bits = vec![0u64; total_words];
+    for &b_idx in &cfg.rpo {
+        if let Some(read_slots) = slot_analysis.structural_edge_read_slots.get(&b_idx) {
+            for s in read_slots {
+                if let Some(indices) = slot_chunk_indices.get(s) {
+                    for &ci in indices {
+                        set_chunk_bit(&mut edge_read_bits, b_idx, ci);
                     }
                 }
             }
-            for ci in 0..m {
-                let next_in = chunk_use[b_idx][ci] || (out[ci] && !chunk_kill[b_idx][ci]);
-                if next_in != live_in[b_idx][ci] {
-                    live_in[b_idx][ci] = next_in;
+        }
+    }
+
+    let mut live_in_bits = vec![0u64; total_words];
+    loop {
+        let mut changed = false;
+        for &b_idx in cfg.rpo.iter().rev() {
+            let row = b_idx * words_per_row;
+            for word in 0..words_per_row {
+                let mut out_word = edge_read_bits[row + word];
+                for &(_, succ) in cfg.succs(b_idx) {
+                    out_word |= live_in_bits[succ * words_per_row + word];
+                }
+                let next_in =
+                    chunk_use_bits[row + word] | (out_word & !chunk_kill_bits[row + word]);
+                if next_in != live_in_bits[row + word] {
+                    live_in_bits[row + word] = next_in;
                     changed = true;
                 }
             }
@@ -1394,7 +1479,13 @@ fn compute_chunk_liveness(
         }
     }
 
-    (chunks, live_in)
+    (
+        chunks,
+        ChunkBitset {
+            words_per_row,
+            bits: live_in_bits,
+        },
+    )
 }
 
 fn ensure_edge_arg_source_value(
@@ -1595,9 +1686,9 @@ fn promote_function(
         if matches!(
             function.blocks[p].terminator,
             SelectedTerminator::Jump { .. }
-        ) && cfg.succs[p].len() == 1
+        ) && cfg.succs(p).len() == 1
         {
-            let s = cfg.succs[p][0].1;
+            let s = cfg.succs(p)[0].1;
             let edge = &terminator_successors(&function.blocks[p].terminator)[0];
             let structural_ok = edge.structural_case.is_none()
                 && (matches!(edge.role, SelectedSuccessorRole::EdgeTransferContinuation)
@@ -1610,7 +1701,7 @@ fn promote_function(
             if cfg.reachable[s]
                 && s != entry_idx
                 && s != p
-                && cfg.incoming_edges[s].len() == 1
+                && cfg.incoming_edges(s).len() == 1
                 && structural_ok
             {
                 linear_forward_target[p] = Some(s);
@@ -1634,7 +1725,7 @@ fn promote_function(
             if !cfg.reachable[b]
                 || b == entry_idx
                 || has_linear_pred[b]
-                || cfg.incoming_edges[b].is_empty()
+                || cfg.incoming_edges(b).is_empty()
                 || cfg.in_call_cycle[b]
             {
                 continue;
@@ -1645,7 +1736,7 @@ fn promote_function(
             let source_block = function.blocks[b].source_block();
             let mut base_len: Option<usize> = None;
             let mut edges_ok = true;
-            for &(p, edge_ord) in &cfg.incoming_edges[b] {
+            for &(p, edge_ord) in cfg.incoming_edges(b) {
                 let succs = terminator_successors(&function.blocks[p].terminator);
                 let Some(edge) = succs.get(edge_ord) else {
                     edges_ok = false;
@@ -1699,7 +1790,8 @@ fn promote_function(
                 if block_vec_params[b].len() >= max_vec_params {
                     break;
                 }
-                if !chunk_live_in[b][ci] || written_on_entry.is_some_and(|set| set.contains(&slot))
+                if !chunk_live_in.contains(b, ci)
+                    || written_on_entry.is_some_and(|set| set.contains(&slot))
                 {
                     continue;
                 }
@@ -1884,7 +1976,7 @@ fn promote_function(
                 FlatMap::new();
             let mut resolved_edges: Vec<(usize, Vec<(&VecBlockParam, VirtualRegisterId)>)> =
                 Vec::new();
-            for &(edge_ord, succ_idx) in &cfg.succs[block_idx] {
+            for &(edge_ord, succ_idx) in cfg.succs(block_idx) {
                 if block_vec_params[succ_idx].is_empty() {
                     continue;
                 }
@@ -1934,8 +2026,8 @@ fn promote_function(
                     let entry_end = entry.offset.saturating_add(entry.len);
                     while c_off < entry_end {
                         if let Ok(ci) = chunks.binary_search(&(slot, c_off)) {
-                            for &(_, succ_idx) in &cfg.succs[block_idx] {
-                                if chunk_live_in[succ_idx][ci]
+                            for &(_, succ_idx) in cfg.succs(block_idx) {
+                                if chunk_live_in.contains(succ_idx, ci)
                                     && !block_vec_params[succ_idx]
                                         .iter()
                                         .any(|vp| vp.slot == slot && vp.offset == c_off)
@@ -1944,7 +2036,7 @@ fn promote_function(
                                     break;
                                 }
                             }
-                        } else if !cfg.succs[block_idx].is_empty() {
+                        } else if !cfg.succs(block_idx).is_empty() {
                             needs_flush = true;
                         }
                         if needs_flush {
@@ -2284,14 +2376,8 @@ fn promote_function(
     );
     all_non_escaping.extend(split_forwarded_slots);
     let mut all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
-    for (b_idx, slots) in vec256_edge_reads
-        .into_iter()
-        .enumerate()
-        .chain(wide_edge_reads.into_iter().enumerate())
-    {
-        if !slots.is_empty() {
-            all_edge_reads.entry(b_idx).or_default().extend(slots);
-        }
+    for (b_idx, slot) in vec256_edge_reads.into_iter().chain(wide_edge_reads) {
+        all_edge_reads.entry(b_idx).or_default().insert(slot);
     }
 
     let mut folded_ext_load_ids = InstSet::new();

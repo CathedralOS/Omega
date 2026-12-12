@@ -258,7 +258,21 @@ machine lower_named_float_operations(
     let unsupported: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: u64) -> f64 { |fp|::F64::from_u64(value) }";
     require_true(|index|::scan_file(unsupported, ts, prog) && !lower_plain(unsupported, prog, mono, 1, ts, ir));
     let minimum: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::minimum(value, value) }";
-    require_true(|index|::scan_file(minimum, ts, prog) && !lower_plain(minimum, prog, mono, 1, ts, ir));
+    // A repeated read of one immutable parameter forwards the first value.
+    require_true(|index|::scan_file(minimum, ts, prog) && lower_plain(minimum, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCMP
+        && ir.insts[2].imm == |psi|::FCMP_LT && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].arg1 == ir.insts[1].dst && ir.insts[3].op == |psi|::OP_SELECT
+        && ir.insts[3].arg0 == ir.insts[2].dst && ir.insts[3].arg1 == ir.insts[1].dst && ir.insts[3].imm == ir.insts[1].dst);
+    let distinct: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f64) -> f64 { |fp|::F64::minimum(left, right) }";
+    require_true(|index|::scan_file(distinct, ts, prog) && lower_plain(distinct, prog, mono, 1, ts, ir) && ir.ok && ir.insts[3].op == |psi|::OP_FCMP
+        && ir.insts[3].imm == |psi|::FCMP_LT && ir.insts[3].arg0 == ir.insts[1].dst && ir.insts[3].arg1 == ir.insts[2].dst && ir.insts[4].op == |psi|::OP_SELECT
+        && ir.insts[4].arg0 == ir.insts[3].dst && ir.insts[4].arg1 == ir.insts[1].dst && ir.insts[4].imm == ir.insts[2].dst);
+    let maximum: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f32, right: f32) -> f32 { |fp|::F32::maximum(left, right) }";
+    require_true(|index|::scan_file(maximum, ts, prog) && lower_plain(maximum, prog, mono, 1, ts, ir) && ir.ok && ir.insts[3].op == |psi|::OP_FCMP
+        && ir.insts[3].imm == |psi|::FCMP_GT && ir.insts[4].op == |psi|::OP_SELECT && ir.insts[4].arg1 == ir.insts[1].dst && ir.insts[4].imm == ir.insts[2].dst);
+    let missing: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::minimum(value) }";
+    require_true(|index|::scan_file(missing, ts, prog) && !lower_plain(missing, prog, mono, 1, ts, ir));
+    let mismatch: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f32) -> f64 { |fp|::F64::maximum(left, right) }";
+    require_true(|index|::scan_file(mismatch, ts, prog) && !lower_plain(mismatch, prog, mono, 1, ts, ir));
     let square_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::square_root(value) }";
     require_true(|index|::scan_file(square_root, ts, prog) && !lower_plain(square_root, prog, mono, 1, ts, ir));
     let directed: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::fused_multiply_add_toward_zero(value, value, value) }";
@@ -2290,6 +2304,28 @@ machine lower_dereferenced_borrow_result_contract(
     require_true(|index|::scan_file(@invalid[..], ts, prog));
     let invalid_did: u64 = find_last_machine_did(prog);
     require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}
+
+machine lower_imported_index_constant(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Only the imported mask proves this index in bounds. A missing alias must
+    // not fall back to the constant in the calling file.
+    let files: [u8; 276] = "dep.omgmain.omgpublic const MASK: u64 = 3u64;use dep.omg as key; const MASK: u64 = 31u64; data Table { entries: [u32; 4]; } machine read(t: @Table, n: u64) -> u64 { let x: u64 = t.entries[n & |key|::MASK] as u64; x } machine bad(t: @Table) -> u32 { t.entries[|absent|::MASK] }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@files[..], 0, 7, 15, 30, ts, prog));
+    require_true(|index|::scan_file_append(@files[..], 7, 8, 45, 231, ts, prog));
+    require_true(|index|::resolve_layouts(@files[..], prog));
+    mutable checker: |cst|::CheckState;
+    require_true(lower_plain(@files[..], prog, mono, 4, ts, ir) && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(!lower_plain(@files[..], prog, mono, 5, ts, ir) && !ir.ok);
 }
 
 machine lower_selected_const_index_leaf(

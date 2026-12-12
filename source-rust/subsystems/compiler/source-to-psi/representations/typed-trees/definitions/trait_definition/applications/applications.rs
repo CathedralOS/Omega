@@ -578,6 +578,34 @@ impl<'program> AppliedTraitScope<'program> {
         )
     }
 
+    pub fn from_machine_conformance_application(
+        program: &'program TypedTrees,
+        machine: &crate::source_state::machine::Machine,
+        conformance: &crate::source_state::machine::TraitConformance,
+        lexical_owner: SymbolHandle,
+        lifetimes: &[Identifier],
+    ) -> Option<Self> {
+        let mut scope = Self::from_machine_conformance(program, machine, conformance)?;
+        let owner = program.lifetime_declaration_owner(machine.symbol);
+        if machine.lifetime_parameters.len() != lifetimes.len() {
+            return None;
+        }
+        if !lifetimes.is_empty() {
+            scope.substitution_scope_starts.insert(0, 0);
+            scope.region_scopes.insert(
+                0,
+                AppliedDeclarationRegionScope::new(
+                    owner,
+                    lexical_owner,
+                    &machine.lifetime_parameters,
+                    lifetimes,
+                ),
+            );
+            scope.argument_owner = lexical_owner;
+        }
+        Some(scope)
+    }
+
     pub fn new(
         program: &TypedTrees,
         declaration: &'program TraitDefinition,

@@ -246,18 +246,20 @@ public machine compute_loop_fp_liveness_and_peaks(
     blocks.length == live_out.length
     requires loop_blocks.length <= 256u64
 {
-    init_liveness(live_in, live_out, 0u64);
-    seed_loop_live_in(loop_blocks, live_in, 0u64);
+    mutable param_mask_by_block: [u64; 256];
+    init_liveness(live_in, live_out, @mutable param_mask_by_block[..], 0u64);
+    seed_loop_live_in_and_params(loop_blocks, live_in, @mutable param_mask_by_block[..], 0u64);
     let max_rounds: u64 = loop_blocks.length + 2u64;
-    run_liveness_fixpoint(blocks, succ_pool, in_loop, loop_blocks, live_in, live_out, max_rounds);
+    run_liveness_fixpoint(blocks, succ_pool, in_loop, loop_blocks, @param_mask_by_block[..], live_in, live_out, max_rounds);
     compute_peaks(loop_blocks, instructions, @live_out[..], 0u64, PeakFpLiveness { peak_live_fp: 0u64, peak_live_across_call: 0u64 })
 
     machine init_liveness(
         live_in: @mutable [u64],
         live_out: @mutable [u64],
+        param_mask_by_block: @mutable [u64],
         block_index: u64
     )
-        requires live_in.length == live_out.length && block_index <= live_in.length
+        requires live_in.length <= 256u64 && live_in.length == live_out.length && param_mask_by_block.length == 256u64 && block_index <= live_in.length
         terminates by live_in.length - block_index
     {
         transition (block_index < live_in.length) {
@@ -266,17 +268,19 @@ public machine compute_loop_fp_liveness_and_peaks(
             true -> {
                 live_in[block_index] = 0u64;
                 live_out[block_index] = 0u64;
-                init_liveness(live_in, live_out, block_index + 1u64)
+                param_mask_by_block[block_index] = 0u64;
+                init_liveness(live_in, live_out, param_mask_by_block, block_index + 1u64)
             }
         }
     }
 
-    machine seed_loop_live_in(
+    machine seed_loop_live_in_and_params(
         loop_blocks: @[LoopBlockLivenessInfo],
         live_in: @mutable [u64],
+        param_mask_by_block: @mutable [u64],
         loop_index: u64
     )
-        requires loop_index <= loop_blocks.length
+        requires live_in.length <= 256u64 && param_mask_by_block.length == 256u64 && loop_index <= loop_blocks.length
         terminates by loop_blocks.length - loop_index
     {
         transition (loop_index < loop_blocks.length) {
@@ -287,31 +291,12 @@ public machine compute_loop_fp_liveness_and_peaks(
                 match info.block_index < live_in.length {
                     true -> {
                         live_in[info.block_index] = info.block_use_mask;
+                        param_mask_by_block[info.block_index] = info.block_param_mask;
                     },
                     false -> {
                     }
                 };
-                seed_loop_live_in(loop_blocks, live_in, loop_index + 1u64)
-            }
-        }
-    }
-
-    machine lookup_block_param_mask(
-        loop_blocks: @[LoopBlockLivenessInfo],
-        target_block: u64,
-        loop_index: u64
-    ) -> u64
-        requires loop_index <= loop_blocks.length
-        terminates by loop_blocks.length - loop_index
-    {
-        transition (loop_index < loop_blocks.length) {
-            false -> 0u64,
-            true -> {
-                let info: LoopBlockLivenessInfo = loop_blocks[loop_index];
-                match info.block_index == target_block {
-                    true -> info.block_param_mask,
-                    false -> lookup_block_param_mask(loop_blocks, target_block, loop_index + 1u64)
-                }
+                seed_loop_live_in_and_params(loop_blocks, live_in, param_mask_by_block, loop_index + 1u64)
             }
         }
     }
@@ -321,12 +306,12 @@ public machine compute_loop_fp_liveness_and_peaks(
         succ_start: u64,
         succ_count: u64,
         in_loop: @[bool],
-        loop_blocks: @[LoopBlockLivenessInfo],
+        param_mask_by_block: @[u64],
         live_in: @[u64],
         edge_index: u64,
         acc_mask: u64
     ) -> u64
-        requires in_loop.length == live_in.length
+        requires in_loop.length == live_in.length && in_loop.length <= 256u64 && param_mask_by_block.length == 256u64
         requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
         requires edge_index <= succ_count
         terminates by succ_count - edge_index
@@ -338,11 +323,11 @@ public machine compute_loop_fp_liveness_and_peaks(
                 let next_mask: u64 = match succ_block < in_loop.length && in_loop[succ_block] {
                     false -> acc_mask,
                     true -> {
-                        let succ_params: u64 = lookup_block_param_mask(loop_blocks, succ_block, 0u64);
+                        let succ_params: u64 = param_mask_by_block[succ_block];
                         acc_mask | (live_in[succ_block] & (~succ_params))
                     }
                 };
-                union_succ_live_in(succ_pool, succ_start, succ_count, in_loop, loop_blocks, live_in, edge_index + 1u64, next_mask)
+                union_succ_live_in(succ_pool, succ_start, succ_count, in_loop, param_mask_by_block, live_in, edge_index + 1u64, next_mask)
             }
         }
     }
@@ -352,15 +337,17 @@ public machine compute_loop_fp_liveness_and_peaks(
         succ_pool: @[u64],
         in_loop: @[bool],
         loop_blocks: @[LoopBlockLivenessInfo],
+        param_mask_by_block: @[u64],
         live_in: @mutable [u64],
         live_out: @mutable [u64],
         remaining: u64,
         changed: bool
     ) -> bool
         requires
+        blocks.length <= 256u64 &&
         blocks.length == in_loop.length &&
         blocks.length == live_in.length &&
-        blocks.length == live_out.length
+        blocks.length == live_out.length && param_mask_by_block.length == 256u64
         requires remaining <= loop_blocks.length
         terminates by remaining
     {
@@ -370,20 +357,41 @@ public machine compute_loop_fp_liveness_and_peaks(
                 let info: LoopBlockLivenessInfo = loop_blocks[remaining - 1u64];
                 let b_idx: u64 = info.block_index;
                 match b_idx < blocks.length {
-                    false -> sweep_liveness_reverse(blocks, succ_pool, in_loop, loop_blocks, live_in, live_out, remaining - 1u64, changed),
+                    false -> sweep_liveness_reverse(blocks, succ_pool, in_loop, loop_blocks, param_mask_by_block, live_in, live_out, remaining - 1u64, changed),
                     true -> {
                         let edges: |vdl|::BlockEdges = blocks[b_idx];
                         let s_start: u64 = edges.succ_start;
                         let s_count: u64 = edges.succ_count;
                         transition s_start <= succ_pool.length && s_count <= succ_pool.length - s_start {
-                            false -> sweep_liveness_reverse(blocks, succ_pool, in_loop, loop_blocks, live_in, live_out, remaining - 1u64, changed),
+                            false ->
+                                sweep_liveness_reverse(
+                                    blocks,
+                                    succ_pool,
+                                    in_loop,
+                                    loop_blocks,
+                                    param_mask_by_block,
+                                    live_in,
+                                    live_out,
+                                    remaining - 1u64,
+                                    changed
+                                ),
                             true -> {
-                                let new_out: u64 = union_succ_live_in(succ_pool, s_start, s_count, in_loop, loop_blocks, @live_in[..], 0u64, 0u64);
+                                let new_out: u64 = union_succ_live_in(succ_pool, s_start, s_count, in_loop, param_mask_by_block, @live_in[..], 0u64, 0u64);
                                 let new_in: u64 = info.block_use_mask | (new_out & (~info.block_def_mask));
                                 let block_changed: bool = new_out != live_out[b_idx] || new_in != live_in[b_idx];
                                 live_out[b_idx] = new_out;
                                 live_in[b_idx] = new_in;
-                                sweep_liveness_reverse(blocks, succ_pool, in_loop, loop_blocks, live_in, live_out, remaining - 1u64, changed || block_changed)
+                                sweep_liveness_reverse(
+                                    blocks,
+                                    succ_pool,
+                                    in_loop,
+                                    loop_blocks,
+                                    param_mask_by_block,
+                                    live_in,
+                                    live_out,
+                                    remaining - 1u64,
+                                    changed || block_changed
+                                )
                             }
                         }
                     }
@@ -397,25 +405,37 @@ public machine compute_loop_fp_liveness_and_peaks(
         succ_pool: @[u64],
         in_loop: @[bool],
         loop_blocks: @[LoopBlockLivenessInfo],
+        param_mask_by_block: @[u64],
         live_in: @mutable [u64],
         live_out: @mutable [u64],
         budget: u64
     )
         requires
+        blocks.length <= 256u64 &&
         blocks.length == in_loop.length &&
         blocks.length == live_in.length &&
-        blocks.length == live_out.length
+        blocks.length == live_out.length && param_mask_by_block.length == 256u64
         terminates by budget
     {
         transition (budget == 0u64) {
             true -> {
             },
             false -> {
-                let changed: bool = sweep_liveness_reverse(blocks, succ_pool, in_loop, loop_blocks, live_in, live_out, loop_blocks.length, false);
+                let changed: bool = sweep_liveness_reverse(
+                    blocks,
+                    succ_pool,
+                    in_loop,
+                    loop_blocks,
+                    param_mask_by_block,
+                    live_in,
+                    live_out,
+                    loop_blocks.length,
+                    false
+                );
                 match changed {
                     false -> {
                     },
-                    true -> run_liveness_fixpoint(blocks, succ_pool, in_loop, loop_blocks, live_in, live_out, budget - 1u64)
+                    true -> run_liveness_fixpoint(blocks, succ_pool, in_loop, loop_blocks, param_mask_by_block, live_in, live_out, budget - 1u64)
                 }
             }
         }

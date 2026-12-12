@@ -427,3 +427,77 @@ public machine test_empirical_profile_overrides_static_priors()
     );
     require_ok(res.order_len == 3u64 && order[0] == 0u64 && order[1] == 2u64 && order[2] == 1u64 && flipped[0] && is_cold[1] && !is_cold[2]);
 }
+
+// Single-block fast path (with and without self-loop) plus scratch-buffer reuse across calls:
+// verifies `in_loop` and `dfs_state` are reset cleanly between runs and single-block self-loops
+// set `in_loop[0] == true` without needing a full DFS or linear back-edge scan.
+public machine test_single_block_and_scratch_reuse_fast_paths()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+{
+    let single_leaf: [|pgo|::BlockSummary; 1] = [|pgo|::BlockSummary { block_id: 0u32, directly_cold: true, has_call: false, has_return: true, term_kind: |pgo|::TERM_NONE, taken_or_jump: 0u64, fallthrough: 0u64, can_flip: false }];
+    let single_self_loop: [|pgo|::BlockSummary; 1] = [|pgo|::BlockSummary { block_id: 0u32, directly_cold: false, has_call: false, has_return: false, term_kind: |pgo|::TERM_JUMP, taken_or_jump: 0u64, fallthrough: 0u64, can_flip: false }];
+    let empty_profile: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
+    mutable is_cold: [bool; 1] = [true];
+    mutable in_loop: [bool; 1] = [true];
+    mutable dfs_state: [u8; 1] = [2u8];
+    mutable dfs_node: [u64; 1] = [0u64];
+    mutable dfs_edge: [u8; 1] = [0u8];
+    mutable back_tails: [u64; 1] = [0u64];
+    mutable back_headers: [u64; 1] = [0u64];
+    mutable loop_queue: [u64; 1] = [0u64];
+    mutable following: [u64; 1] = [0u64];
+    mutable preceding: [u64; 1] = [0u64];
+    mutable flip_cands: [|pgo|::FlipCandidate; 1] = [|pgo|::FlipCandidate { src: 0u64, taken: 0u64, fall: 0u64, cold_fall_hot_taken: false, delta: 0u64, w_taken: 0u64 }];
+    mutable jump_cands: [|pgo|::JumpCandidate; 1] = [|pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }];
+    mutable flipped: [bool; 1] = [true];
+    mutable placed: [bool; 1] = [false];
+    mutable order: [u64; 1] = [9u64];
+
+    let leaf_result: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+        @single_leaf[..],
+        1u64,
+        @empty_profile[..],
+        0u64,
+        @mutable is_cold[..],
+        @mutable in_loop[..],
+        @mutable dfs_state[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable back_tails[..],
+        @mutable back_headers[..],
+        @mutable loop_queue[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable flip_cands[..],
+        @mutable jump_cands[..],
+        @mutable flipped[..],
+        @mutable placed[..],
+        @mutable order[..]
+    );
+    require_ok(leaf_result.order_len == 1u64 && leaf_result.flipped_count == 0u64 && leaf_result.cold_count == 0u64 && leaf_result.loop_block_count == 0u64
+        && order[0] == 0u64 && !is_cold[0] && !in_loop[0] && !flipped[0]);
+
+    let loop_result: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+        @single_self_loop[..],
+        1u64,
+        @empty_profile[..],
+        0u64,
+        @mutable is_cold[..],
+        @mutable in_loop[..],
+        @mutable dfs_state[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable back_tails[..],
+        @mutable back_headers[..],
+        @mutable loop_queue[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable flip_cands[..],
+        @mutable jump_cands[..],
+        @mutable flipped[..],
+        @mutable placed[..],
+        @mutable order[..]
+    );
+    require_ok(loop_result.order_len == 1u64 && loop_result.loop_block_count == 1u64 && loop_result.cold_count == 0u64 && in_loop[0] && order[0] == 0u64);
+}

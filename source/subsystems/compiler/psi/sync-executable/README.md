@@ -8,7 +8,7 @@ before interpreting any worker.
 
 ## Certified production entry
 
-Use the [PSISYNC v3 host](https://github.com/CathedralOS/omega-proofs/blob/3b90bcf705368d4cb9535b2b8adb31eb878b6afe/soundness/synchronization/PSISYNC-V3.md)
+Use the [PSISYNC v3 host](https://github.com/CathedralOS/omega-proofs/blob/dc5c93ca7b21f48e667ac16db56e9e760a3e9934/soundness/synchronization/PSISYNC-V3.md)
 for a production claim. It accepts the unchanged v1 and v2 images from
 both producers and the ordinary saved synchronization image. The 15
 ranks are a proposal. Production requires the complete certificate and

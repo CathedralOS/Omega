@@ -6,7 +6,6 @@ use frame_planning::SelectedInstructionRoster;
 use installation_admission::cpu::{
     BodyCpuEffects, Error, Footprint, callable_cpu_targets, check_mask_operation, is_call,
 };
-use machine_code::SelectedFormDecodedFootprint;
 use register_model::RegisterUnitKind;
 use selected_instructions::MachineAlternativeFamily;
 use semantic_vocabulary::MachineId;
@@ -204,21 +203,32 @@ pub fn plan(
                 continue;
             }
             let effects = &row.alternative.encoded;
-            let operands = |ordinals: &[u16]| {
-                ordinals
-                    .iter()
-                    .map(|ordinal| row.operand_footprint(*ordinal).map(|operand| operand.view))
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or(Error::Mismatch("physical effect has no exact operand"))
+            for ordinal in &effects.external_operand_reads {
+                if row.operand_footprint(*ordinal).is_none() {
+                    return Err(Error::Mismatch("physical effect has no exact operand"));
+                }
+            }
+            for ordinal in &effects.external_operand_writes {
+                if row.operand_footprint(*ordinal).is_none() {
+                    return Err(Error::Mismatch("physical effect has no exact operand"));
+                }
+            }
+            let record_row_effects = |footprint: &mut Footprint| -> Result<(), Error> {
+                for ordinal in &effects.external_operand_reads {
+                    let operand = row
+                        .operand_footprint(*ordinal)
+                        .ok_or(Error::Mismatch("physical effect has no exact operand"))?;
+                    footprint.read_view(model, operand.view)?;
+                }
+                for ordinal in &effects.external_operand_writes {
+                    let operand = row
+                        .operand_footprint(*ordinal)
+                        .ok_or(Error::Mismatch("physical effect has no exact operand"))?;
+                    footprint.view(model, operand.view)?;
+                }
+                footprint.effects(model, effects)
             };
-            let encoded = SelectedFormDecodedFootprint {
-                register_reads: operands(&effects.external_operand_reads)?,
-                register_writes: operands(&effects.external_operand_writes)?,
-                implicit_defs: effects.implicit_unit_defs.clone(),
-                implicit_clobbers: effects.implicit_unit_clobbers.clone(),
-                encoded: effects.clone(),
-            };
-            if is_call(encoded.encoded.control) {
+            if is_call(effects.control) {
                 let instruction =
                     roster
                         .body_instruction(row.instruction)
@@ -243,7 +253,7 @@ pub fn plan(
                     )? {
                         pending.extend(callees.iter().copied());
                     }
-                    footprint.decoded(model, &encoded)?;
+                    record_row_effects(&mut footprint)?;
                     continue;
                 }
                 let call = selected
@@ -279,7 +289,7 @@ pub fn plan(
                     .is_empty();
                 footprint.add_states(ceiling, ceiling);
             }
-            footprint.decoded(model, &encoded)?;
+            record_row_effects(&mut footprint)?;
             match row.alternative.key.family {
                 MachineAlternativeFamily::CodeSegmentReload
                 | MachineAlternativeFamily::DataSegmentReload => {

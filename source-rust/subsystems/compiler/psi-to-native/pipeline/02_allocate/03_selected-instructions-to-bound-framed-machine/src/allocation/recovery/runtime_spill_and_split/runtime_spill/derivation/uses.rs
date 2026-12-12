@@ -5,6 +5,7 @@ use super::super::{
     StoragePosition, StructuralArgumentUse, VictimLineage, case_payload_address, control,
     resident_whole_value, slot, stored_transport_size,
 };
+use super::SparseBlockLists;
 use operation_evidence::provenance::ValueDefinitionSite;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
@@ -25,8 +26,8 @@ pub(super) struct VictimUses<'source> {
     pub block_index: usize,
     pub definitions: Vec<StorageDefinition>,
     pub self_pass_edges: Vec<SelfPassBackEdge>,
-    pub redefinitions: Vec<Vec<usize>>,
-    pub dedicated_tie_uses: Vec<Vec<(usize, u16)>>,
+    pub redefinitions: SparseBlockLists<usize>,
+    pub dedicated_tie_uses: SparseBlockLists<(usize, u16)>,
     pub uses: usize,
     pub use_blocks: Vec<usize>,
     pub flexible_uses: Vec<bool>,
@@ -309,8 +310,8 @@ pub(super) fn collect_victim_uses<'source>(
             dominance,
         )?
     };
-    let mut redefinitions: Vec<Vec<usize>> = vec![Vec::new(); function.blocks.len()];
-    let mut dedicated_tie_uses: Vec<Vec<(usize, u16)>> = vec![Vec::new(); function.blocks.len()];
+    let mut redefinitions: SparseBlockLists<usize> = SparseBlockLists::empty();
+    let mut dedicated_tie_uses: SparseBlockLists<(usize, u16)> = SparseBlockLists::empty();
     let mut defined = definition.is_none();
     let mut uses = 0usize;
     let mut use_blocks = Vec::new();
@@ -590,6 +591,8 @@ pub(super) fn collect_victim_uses<'source>(
             .scan_register_instruction_span_detail(current_block_index, register);
         register_instruction_spans[current_block_index] = span_detail;
         if let Some((start_idx, end_idx, has_interior)) = span_detail {
+            let redef_block_start = redefinitions.begin_block();
+            let tie_block_start = dedicated_tie_uses.begin_block();
             let block_removed = if self_pass_edges.is_empty() {
                 &[][..]
             } else {
@@ -624,9 +627,10 @@ pub(super) fn collect_victim_uses<'source>(
                                     && Some(instruction.id) != definition
                                     && operand.class == victim.class =>
                             {
-                                let block_redefs = &mut redefinitions[current_block_index];
-                                if block_redefs.last() != Some(&instruction_index) {
-                                    block_redefs.push(instruction_index);
+                                if redefinitions.current_block_last(redef_block_start)
+                                    != Some(&instruction_index)
+                                {
+                                    redefinitions.push_item(instruction_index);
                                     definitions.push(StorageDefinition {
                                         block_index: current_block_index,
                                         position: StoragePosition::AfterInstruction(instruction.id),
@@ -695,8 +699,8 @@ pub(super) fn collect_victim_uses<'source>(
                                             && co.fixed_view.is_none()
                                     })
                                 {
-                                    dedicated_tie_uses[current_block_index]
-                                        .push((instruction_index, operand.operand));
+                                    dedicated_tie_uses
+                                        .push_item((instruction_index, operand.operand));
                                     let dedicated =
                                         &mut use_positions[current_block_index].dedicated;
                                     if dedicated.last() != Some(&instruction_index) {
@@ -719,18 +723,18 @@ pub(super) fn collect_victim_uses<'source>(
                                     && !operand.early_clobber
                                     && operand.class == victim.class =>
                             {
-                                let block_redefs = &mut redefinitions[current_block_index];
                                 if (!established_stores.is_empty()
                                     && established_stores.binary_search(&instruction.id).is_ok())
                                     || instruction
                                         .operands
                                         .iter()
                                         .any(|other| other.tied_to == Some(operand.operand))
-                                    || block_redefs.last() == Some(&instruction_index)
+                                    || redefinitions.current_block_last(redef_block_start)
+                                        == Some(&instruction_index)
                                 {
                                     return Err(RuntimeSpillError::UnsupportedUse);
                                 }
-                                block_redefs.push(instruction_index);
+                                redefinitions.push_item(instruction_index);
                                 instruction_has_usedef = true;
                                 definitions.push(StorageDefinition {
                                     block_index: current_block_index,
@@ -766,11 +770,9 @@ pub(super) fn collect_victim_uses<'source>(
                     visit_instruction(start_idx + offset, instruction)?;
                 }
             }
-        }
-        let block_ties = &mut dedicated_tie_uses[current_block_index];
-        if block_ties.len() > 1 {
-            block_ties.sort_unstable();
-            block_ties.dedup();
+            drop(visit_instruction);
+            redefinitions.finish_block(current_block_index, redef_block_start);
+            dedicated_tie_uses.finish_block_sorted_dedup(current_block_index, tie_block_start);
         }
         if uses != previous_uses {
             use_blocks.push(current_block_index);

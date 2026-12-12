@@ -615,10 +615,18 @@ fn referenced_compaction(
     ) {
         return None;
     }
-    kept_assumptions.sort_unstable();
-    kept_assumptions.dedup();
-    kept_axioms.sort_unstable();
-    kept_axioms.dedup();
+    if kept_assumptions.len() > 1 {
+        if !kept_assumptions.is_sorted() {
+            kept_assumptions.sort_unstable();
+        }
+        kept_assumptions.dedup();
+    }
+    if kept_axioms.len() > 1 {
+        if !kept_axioms.is_sorted() {
+            kept_axioms.sort_unstable();
+        }
+        kept_axioms.dedup();
+    }
     if kept_assumptions.len() == old_ambient && kept_axioms.len() == old_graph_axioms {
         return None;
     }
@@ -825,8 +833,14 @@ pub(crate) fn derive_theorem_obligation(
     context
         .validate(goal)
         .map_err(|_| malformed("contract obligation escapes its formal namespace"))?;
-    let mut declarations = declarations.to_vec();
-    declarations.sort_unstable_by_key(|(id, _)| *id);
+    let declarations: std::borrow::Cow<'_, [(ValueId, ScalarType)]> =
+        if declarations.is_sorted_by_key(|(id, _)| *id) {
+            std::borrow::Cow::Borrowed(declarations)
+        } else {
+            let mut ordered = declarations.to_vec();
+            ordered.sort_unstable_by_key(|(id, _)| *id);
+            std::borrow::Cow::Owned(ordered)
+        };
     let values = IdTable::from_rows(
         declarations
             .iter()

@@ -5900,8 +5900,11 @@ public machine emit_arm64_with_ready_plan(
         let is_sib: bool = !erased && !is_st && is_sibling_tail_a64(prog, ir, plan, idx, end_i);
         let is_madd: bool = !erased && !is_st && !is_sib && idx < 1023 && |a64o|::is_madd_pair_a64(ir, plan, idx, end_i);
         let is_shalu: bool = !erased && !is_st && !is_sib && !is_madd && idx < 1023 && |a64o|::is_shifted_alu_pair_a64(ir, plan, idx, end_i);
-        let ok: bool = match erased {
-            true -> true,
+        let field: |a64o|::Arm64Field = |a64o|::select_arm64_field(ir, plan, idx, end_i);
+        let consumed: u64 = field.count;
+        let ok: bool = match {
+            erased -> true,
+            consumed > 0 -> |a64o|::emit_arm64_field(ir, plan, pc_slots, field, out),
             _ ->
                 match is_st {
                     true -> emit_self_tail_loop_a64(ir, plan, pc_slots, ir.insts[idx], out),
@@ -5920,11 +5923,12 @@ public machine emit_arm64_with_ready_plan(
                         }
                 }
         };
-        let step_n: u64 = match is_st || is_sib || is_madd || is_shalu {
-            true -> 2,
+        let step_n: u64 = match {
+            consumed == 3 -> 3,
+            consumed == 2 || is_st || is_sib || is_madd || is_shalu -> 2,
             _ -> 1
         };
-        transition ok {
+        transition ok && idx + step_n <= 1025 {
             true -> walk_insts(prog, ir, plan, cs_base, abi, bi, idx + step_n, end_i, out),
             _ -> false
         }

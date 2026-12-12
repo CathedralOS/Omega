@@ -20,6 +20,7 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
     RegisterClassId, RegisterInstructionConstraint, RegisterOperandAccess, RegisterViewId,
 };
+use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
     FrameStorageSlotId, IeeeFloatFormat, LocalStorageSlotId, OutgoingArgumentSlotId,
     OutgoingArgumentSlotRole, SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
@@ -127,10 +128,6 @@ impl<K: Ord> SortedSet<K> {
         Self {
             entries: Vec::new(),
         }
-    }
-
-    fn len(&self) -> usize {
-        self.entries.len()
     }
 
     fn contains(&self, key: &K) -> bool {
@@ -574,10 +571,21 @@ fn callee_has_byte_literal(callee: &SelectedFunction) -> bool {
 
 fn compute_callee_cycles(
     callee: &SelectedFunction,
-    index_by_id: &SortedMap<SelectedBlockId, usize>,
+    index_by_id: &StampMap<usize>,
 ) -> Option<(Vec<usize>, Vec<bool>)> {
     const UNVISITED: usize = usize::MAX;
     let n = callee.blocks.len();
+    if n == 1 {
+        let single_id = callee.blocks[0].id;
+        let mut self_edges = 0usize;
+        for succ in terminator_successors(&callee.blocks[0].terminator) {
+            if succ.block != single_id {
+                return None;
+            }
+            self_edges += 1;
+        }
+        return Some((vec![self_edges], vec![self_edges > 0]));
+    }
     let mut pred_counts = vec![0usize; n];
     let mut edge_offsets = Vec::with_capacity(n + 1);
     edge_offsets.push(0);
@@ -586,7 +594,7 @@ fn compute_callee_cycles(
     for (src_idx, block) in callee.blocks.iter().enumerate() {
         let row_start = edge_targets.len();
         for succ in terminator_successors(&block.terminator) {
-            let &dst_idx = index_by_id.get(&succ.block)?;
+            let &dst_idx = index_by_id.get(succ.block.0)?;
             pred_counts[dst_idx] += 1;
             if dst_idx == src_idx {
                 has_self_loop[src_idx] = true;
@@ -595,6 +603,9 @@ fn compute_callee_cycles(
             }
         }
         edge_offsets.push(edge_targets.len());
+    }
+    if edge_targets.is_empty() {
+        return Some((pred_counts, has_self_loop));
     }
 
     struct TarjanState<'a> {
@@ -985,21 +996,19 @@ fn check_inline_eligibility(
         })
         .collect();
 
-    let callee_block_index: SortedMap<SelectedBlockId, usize> = callee
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(idx, block)| (block.id, idx))
-        .collect();
+    let mut callee_block_index: StampMap<usize> = StampMap::with_capacity(callee.blocks.len());
+    for (idx, block) in callee.blocks.iter().enumerate() {
+        callee_block_index.insert(block.id.0, idx);
+    }
     let (pred_counts, block_in_cycle) = compute_callee_cycles(callee, &callee_block_index)?;
 
-    let mut callee_inst_ids = SortedSet::new();
-    let mut callee_body_inst_ids = SortedSet::new();
+    let mut callee_inst_ids = StampSet::with_capacity(callee_inst_count + callee.blocks.len());
+    let mut callee_body_inst_ids = StampSet::with_capacity(callee_inst_count);
     let mut callee_tail_call_count = 0usize;
     let mut demoted_tail_calls: Vec<Option<DemotedTailCallSpec>> =
         (0..callee.blocks.len()).map(|_| None).collect();
     let mut demoted_tail_call_count = 0usize;
-    let mut demoted_tail_call_inst_ids = SortedSet::new();
+    let mut demoted_tail_call_inst_ids = StampSet::new();
     let allow_demote_tail_calls = tail_return_edge.is_none()
         && callee_inst_count <= SMALL_LEAF_CALLEE_INSTRUCTIONS
         && callee.blocks.len() <= SMALL_LEAF_CALLEE_BLOCKS;
@@ -1008,15 +1017,15 @@ fn check_inline_eligibility(
             if !instruction_is_inline_safe(inst, &slot_map, &outgoing_slots, &callee_outgoing_map) {
                 return None;
             }
-            callee_inst_ids.insert(inst.id);
-            callee_body_inst_ids.insert(inst.id);
+            callee_inst_ids.insert(inst.id.0);
+            callee_body_inst_ids.insert(inst.id.0);
         }
         let term_inst = terminator_instruction(&block.terminator);
         if !instruction_is_inline_safe(term_inst, &slot_map, &outgoing_slots, &callee_outgoing_map)
         {
             return None;
         }
-        callee_inst_ids.insert(term_inst.id);
+        callee_inst_ids.insert(term_inst.id.0);
         match &block.terminator {
             SelectedTerminator::Return { .. } => return_block_indices.push(b_idx),
             SelectedTerminator::TailCall { .. } if tail_return_edge.is_some() => {
@@ -1032,7 +1041,7 @@ fn check_inline_eligibility(
                 )?;
                 demoted_tail_calls[b_idx] = Some(spec);
                 demoted_tail_call_count += 1;
-                demoted_tail_call_inst_ids.insert(instruction.id);
+                demoted_tail_call_inst_ids.insert(instruction.id.0);
             }
             SelectedTerminator::Jump { .. }
             | SelectedTerminator::ConditionalBranch { .. }
@@ -1053,15 +1062,19 @@ fn check_inline_eligibility(
             | SelectedTerminator::TailCall { .. } => return None,
         }
     }
-    let mut seen_callee_call_insts = SortedSet::new();
+    let mut seen_callee_call_insts = if callee.calls.is_empty() {
+        StampSet::new()
+    } else {
+        StampSet::with_capacity(callee.calls.len())
+    };
     for callee_call in &callee.calls {
         let allowed_inst = if tail_return_edge.is_some() {
-            callee_inst_ids.contains(&callee_call.instruction)
+            callee_inst_ids.contains(callee_call.instruction.0)
         } else {
-            callee_body_inst_ids.contains(&callee_call.instruction)
-                || demoted_tail_call_inst_ids.contains(&callee_call.instruction)
+            callee_body_inst_ids.contains(callee_call.instruction.0)
+                || demoted_tail_call_inst_ids.contains(callee_call.instruction.0)
         };
-        if !seen_callee_call_insts.insert(callee_call.instruction)
+        if !seen_callee_call_insts.insert(callee_call.instruction.0)
             || !allowed_inst
             || !matches!(callee_call.call.source, NativeCallOrigin::Authored)
             || callee_call.call.suspension_crossing.is_some()
@@ -1076,18 +1089,21 @@ fn check_inline_eligibility(
     }
     for block in &callee.blocks {
         for inst in &block.instructions {
-            if inst.kind.call_target().is_some() && !seen_callee_call_insts.contains(&inst.id) {
+            if inst.kind.call_target().is_some()
+                && (callee.calls.is_empty() || !seen_callee_call_insts.contains(inst.id.0))
+            {
                 return None;
             }
         }
         let term_inst = terminator_instruction(&block.terminator);
-        if term_inst.kind.call_target().is_some() && !seen_callee_call_insts.contains(&term_inst.id)
+        if term_inst.kind.call_target().is_some()
+            && (callee.calls.is_empty() || !seen_callee_call_insts.contains(term_inst.id.0))
         {
             return None;
         }
     }
     for access in &callee.memory_accesses {
-        if !callee_inst_ids.contains(&access.instruction) {
+        if !callee_inst_ids.contains(access.instruction.0) {
             return None;
         }
         match access.role {
@@ -1129,21 +1145,42 @@ fn check_inline_eligibility(
         }
     }
 
-    // Collect and validate callee BlockParameters and incoming edge transfers.
-    let mut block_params: Vec<Vec<usize>> = vec![Vec::new(); callee.blocks.len()];
+    // Collect and validate callee BlockParameters and incoming edge transfers
+    // using a sparse flat sorted `(block_index, reg_index)` table (zero allocs when empty).
+    let mut block_param_entries: Vec<(usize, usize)> = Vec::new();
     for (r_idx, reg) in callee.virtual_registers.iter().enumerate() {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
-            let &b_idx = callee_block_index.get(&block)?;
-            block_params[b_idx].push(r_idx);
+            let &b_idx = callee_block_index.get(block.0)?;
+            block_param_entries.push((b_idx, r_idx));
         }
     }
+    if block_param_entries.len() > 1 && !block_param_entries.is_sorted() {
+        block_param_entries.sort_unstable();
+    }
+    let block_params_for = |target_block_idx: usize| -> &[(usize, usize)] {
+        if block_param_entries.is_empty() {
+            return &[];
+        }
+        let start = block_param_entries.partition_point(|&(b, _)| b < target_block_idx);
+        let mut end = start;
+        while end < block_param_entries.len() && block_param_entries[end].0 == target_block_idx {
+            end += 1;
+        }
+        &block_param_entries[start..end]
+    };
     let mut multi_pred_joins = Vec::new();
     let mut multi_pred_param_slots = SortedMap::new();
     let mut multi_pred_candidates = Vec::new();
-    for (b_idx, param_indices) in block_params.iter().enumerate() {
-        if param_indices.is_empty() {
-            continue;
+    let mut param_cursor = 0usize;
+    while param_cursor < block_param_entries.len() {
+        let b_idx = block_param_entries[param_cursor].0;
+        let group_start = param_cursor;
+        while param_cursor < block_param_entries.len()
+            && block_param_entries[param_cursor].0 == b_idx
+        {
+            param_cursor += 1;
         }
+        let param_indices = &block_param_entries[group_start..param_cursor];
         if callee.blocks[b_idx].id == callee.entry_block
             || pred_counts[b_idx] == 0
             || (block_in_cycle[b_idx]
@@ -1156,7 +1193,7 @@ fn check_inline_eligibility(
             // Decided once the incoming edges are known (below).
             multi_pred_candidates.push(b_idx);
         } else {
-            for &r_idx in param_indices {
+            for &(_, r_idx) in param_indices {
                 let reg = &callee.virtual_registers[r_idx];
                 if !can_copy_value(env, reg.scalar_type, reg.class) {
                     return None;
@@ -1167,20 +1204,23 @@ fn check_inline_eligibility(
 
     let mut edge_transfers = Vec::new();
     let mut case_payload_targets: SortedSet<usize> = SortedSet::new();
+    let mut seen_params = StampSet::new();
     for (src_b_idx, block) in callee.blocks.iter().enumerate() {
         for (succ_idx, succ) in terminator_successors(&block.terminator).iter().enumerate() {
-            let &target_idx = callee_block_index.get(&succ.block)?;
+            let &target_idx = callee_block_index.get(succ.block.0)?;
             let mut transfers: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
-            let mut seen_params: SortedSet<VirtualRegisterId> = SortedSet::new();
+            seen_params.clear();
+            let mut seen_param_count = 0usize;
             for binding in &succ.bindings {
                 if let SelectedValueTransport::Registers {
                     argument,
                     parameter,
                 } = binding.transport
                 {
-                    if !seen_params.insert(parameter) {
+                    if !seen_params.insert(parameter.0) {
                         return None;
                     }
+                    seen_param_count += 1;
                     transfers.push((argument, parameter));
                 }
             }
@@ -1198,23 +1238,24 @@ fn check_inline_eligibility(
                             argument,
                             parameter,
                         } => {
-                            if !seen_params.insert(parameter) {
+                            if !seen_params.insert(parameter.0) {
                                 return None;
                             }
+                            seen_param_count += 1;
                             case_payload_targets.insert(target_idx);
                             transfers.push((argument, parameter));
                         }
                     }
                 }
             }
-            let target_params = &block_params[target_idx];
-            if seen_params.len() != target_params.len() {
+            let target_params = block_params_for(target_idx);
+            if seen_param_count != target_params.len() {
                 return None;
             }
             for &(argument, parameter) in &transfers {
                 if !target_params
                     .iter()
-                    .any(|&r_idx| callee.virtual_registers[r_idx].id == parameter)
+                    .any(|&(_, r_idx)| callee.virtual_registers[r_idx].id == parameter)
                 {
                     return None;
                 }
@@ -1245,9 +1286,9 @@ fn check_inline_eligibility(
     // 8-byte frame slot, which costs a store on every incoming edge and a
     // dependent reload at the join.
     for b_idx in multi_pred_candidates {
-        let param_indices = &block_params[b_idx];
+        let param_indices = block_params_for(b_idx);
         if !case_payload_targets.contains(&b_idx) {
-            for &r_idx in param_indices {
+            for &(_, r_idx) in param_indices {
                 let reg = &callee.virtual_registers[r_idx];
                 if !can_copy_value(env, reg.scalar_type, reg.class) {
                     return None;
@@ -1270,7 +1311,7 @@ fn check_inline_eligibility(
         env.store_row?;
         {
             let mut params = Vec::with_capacity(param_indices.len());
-            for &r_idx in param_indices {
+            for &(_, r_idx) in param_indices {
                 let reg = &callee.virtual_registers[r_idx];
                 if reg.class != env.copy_class {
                     return None;

@@ -1,0 +1,12 @@
+machine take(index: u64, end: u64) -> u8 requires index <= end { 42 }
+
+machine run(position: u64, end: u64) -> u8
+    requires position <= 60, end <= 64
+{
+    transition position + 1 <= end {
+        true -> take(position + 2, end),
+        _ -> 7
+    }
+}
+
+machine main() -> u8 { run(4, 5) }

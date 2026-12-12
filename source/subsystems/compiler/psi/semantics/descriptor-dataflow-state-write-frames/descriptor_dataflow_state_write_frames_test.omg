@@ -25,76 +25,172 @@ public machine test_alias_index_and_unknown_ancestor()
     satisfies DescriptorDataflowStateWriteFramesTests::run
     crashes? Trap
 {
-    // Dependent root (0) always redirects
-    assert_true(|al|::may_redirect_for_root(0u64, 0u64, false, false));
-    // Independent with direct fields (2): whole or plain field does not redirect; Referent / UnknownContents does
-    assert_true(!|al|::may_redirect_for_root(2u64, 0u64, false, false));
-    assert_true(!|al|::may_redirect_for_root(2u64, 2u64, false, false));
-    assert_true(|al|::may_redirect_for_root(2u64, 2u64, true, false));
-    assert_true(|al|::may_redirect_for_root(2u64, 2u64, false, true));
-    // Independent without direct fields (1): whole doesn't redirect, any non-empty path does
-    assert_true(!|al|::may_redirect_for_root(1u64, 0u64, false, false));
-    assert_true(|al|::may_redirect_for_root(1u64, 1u64, false, false));
+    mutable missing: |al|::RootStorage;
+    assert_true(|al|::may_redirect_for_root(missing, 0u64, false, false));
+    let fields: |al|::RootStorage = |al|::RootStorage::DirectFields;
+    let reference: |al|::RootStorage = |al|::RootStorage::DirectRoot;
+    assert_true(!|al|::may_redirect_for_root(fields, 0u64, false, false));
+    assert_true(!|al|::may_redirect_for_root(fields, 2u64, false, false));
+    assert_true(|al|::may_redirect_for_root(fields, 2u64, true, false));
+    assert_true(|al|::may_redirect_for_root(fields, 2u64, false, true));
+    assert_true(!|al|::may_redirect_for_root(reference, 0u64, false, false));
+    assert_true(|al|::may_redirect_for_root(reference, 1u64, false, false));
 
-    // StorageResolution singular coordinate and unavailability
-    assert_true(|al|::resolution_singular_kind(0u64) == 1u64 && !|al|::resolution_is_unavailable(0u64));
-    assert_true(|al|::resolution_singular_kind(2u64) == 2u64 && !|al|::resolution_is_unavailable(2u64));
-    assert_true(|al|::resolution_singular_kind(3u64) == 0u64);
-    assert_true(|al|::resolution_singular_kind(4u64) == 1u64 && |al|::resolution_is_unavailable(4u64));
+    let unknown: [u64; 1] = [4u64];
+    assert_true(!|al|::has_unknown_ancestor(0u64, true, @unknown[..0u64]));
+    assert_true(!|al|::has_unknown_ancestor(1u64, true, @unknown[..0u64]));
+    assert_true(!|al|::has_unknown_ancestor(4u64, false, @unknown[..0u64]));
+    assert_true(!|al|::has_unknown_ancestor(2u64, true, @unknown[..]));
+    assert_true(!|al|::has_unknown_ancestor(3u64, true, @unknown[..]));
+    assert_true(|al|::has_unknown_ancestor(4u64, true, @unknown[..]));
+}
 
-    // has_unknown_ancestor fast-paths and prefix probing
-    assert_true(!|al|::has_unknown_ancestor(0u64, true, 255u64));
-    assert_true(!|al|::has_unknown_ancestor(3u64, false, 255u64));
-    assert_true(!|al|::has_unknown_ancestor(2u64, true, 4u64));
-    assert_true(|al|::has_unknown_ancestor(3u64, true, 4u64));
+public machine test_initial_alias_lookup_handles_out_of_order_places()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    mutable rows: [|al|::RootAlias; 6];
+    let fields: |al|::RootStorage = |al|::RootStorage::DirectFields;
+    let reference: |al|::RootStorage = |al|::RootStorage::DirectRoot;
+    let dependent: |al|::RootStorage = |al|::RootStorage::Dependent;
+    mutable count: u64 = |al|::index_root(@mutable rows[..], 0u64, 3u64, fields);
+    count = |al|::index_root(@mutable rows[..], count, 1u64, reference);
+    count = |al|::index_root(@mutable rows[..], count, 4u64, dependent);
+    count = |al|::index_root(@mutable rows[..], count, 2u64, fields);
+    count = |al|::index_root(@mutable rows[..], count, 2u64, fields);
+    count = |al|::index_root(@mutable rows[..], count, 0u64, fields);
+    assert_true(count == 3u64);
+    assert_true(|al|::root_storage(@rows[..count], 3u64) == fields);
+    assert_true(|al|::root_storage(@rows[..count], 1u64) == reference);
+    assert_true(|al|::root_storage(@rows[..count], 2u64) == fields);
+    assert_true(|al|::root_storage(@rows[..count], 4u64) == dependent);
+    assert_true(|al|::root_storage(@rows[..count], 0u64) == dependent);
+}
+
+public machine test_resolved_coordinates_retain_their_handles()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    mutable missing: |al|::StorageResolution;
+    assert_true(|al|::local_coordinate(missing) == 0u64 && |al|::resolution_is_unavailable(missing));
+    let unique: |al|::StorageResolution = |al|::StorageResolution::Unique { location: 71u64 };
+    let captured: |al|::StorageResolution = |al|::StorageResolution::CapturedEntry { location: 71u64, entry: 35u64 };
+    let opaque: |al|::StorageResolution = |al|::StorageResolution::OpaqueLocation { location: 71u64 };
+    assert_true(|al|::local_coordinate(unique) == 71u64 && !|al|::resolution_is_unavailable(unique));
+    assert_true(|al|::local_coordinate(captured) == 71u64 && !|al|::resolution_is_unavailable(captured));
+    assert_true(|al|::local_coordinate(opaque) == 71u64 && |al|::resolution_is_unavailable(opaque));
+
+    let projected: |al|::StorageResolution = |al|::StorageResolution::Projected { origin: 81u64 };
+    let opaque_projection: |al|::StorageResolution = |al|::StorageResolution::OpaqueProjection { origin: 81u64 };
+    assert_true(|al|::local_coordinate(projected) == 0u64 && !|al|::resolution_is_unavailable(projected));
+    assert_true(|al|::local_coordinate(opaque_projection) == 0u64 && |al|::resolution_is_unavailable(opaque_projection));
+    assert_true(
+        match |al|::singular_coordinate(projected) {
+            |al|::StorageCoordinate::Projected { origin as address } -> address == 81u64,
+            _ -> false
+        }
+    );
+
+    let family: |al|::StorageResolution = |al|::StorageResolution::Alternatives;
+    let opaque_family: |al|::StorageResolution = |al|::StorageResolution::OpaqueAlternatives;
+    assert_true(|al|::local_coordinate(family) == 0u64 && !|al|::resolution_is_unavailable(family));
+    assert_true(|al|::local_coordinate(opaque_family) == 0u64 && |al|::resolution_is_unavailable(opaque_family));
+    let invalid: |al|::StorageResolution = |al|::StorageResolution::Unique { location: 0u64 };
+    assert_true(|al|::local_coordinate(invalid) == 0u64 && |al|::resolution_is_unavailable(invalid));
+    let missing_entry: |al|::StorageResolution = |al|::StorageResolution::CapturedEntry { location: 71u64, entry: 0u64 };
+    assert_true(|al|::local_coordinate(missing_entry) == 71u64 && |al|::resolution_is_unavailable(missing_entry));
+    let missing_origin: |al|::StorageResolution = |al|::StorageResolution::Projected { origin: 0u64 };
+    assert_true(|al|::resolution_is_unavailable(missing_origin));
+    assert_true(
+        match |al|::singular_coordinate(missing_origin) {
+            |al|::StorageCoordinate::Missing -> true,
+            _ -> false
+        }
+    );
+
+    assert_true(|al|::slot_coordinate(missing, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(unique, 53u64) == 71u64);
+    assert_true(|al|::slot_coordinate(captured, 53u64) == 71u64);
+    assert_true(|al|::slot_coordinate(opaque, 53u64) == 71u64);
+    assert_true(|al|::slot_coordinate(projected, 53u64) == 53u64);
+    assert_true(|al|::slot_coordinate(opaque_projection, 53u64) == 53u64);
+    assert_true(|al|::slot_coordinate(family, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(opaque_family, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(invalid, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(missing_origin, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(projected, 0u64) == 0u64);
+    assert_true(|al|::slot_coordinate(captured, 0u64) == 71u64);
+}
+
+public machine test_unknown_ancestors_across_words()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    let eighth: [u64; 1] = [128u64];
+    assert_true(!|al|::has_unknown_ancestor(8u64, true, @eighth[..]));
+    assert_true(|al|::has_unknown_ancestor(9u64, true, @eighth[..]));
+    let boundary: [u64; 3] = [1u64 << 63u64, 0u64, 0u64];
+    assert_true(!|al|::has_unknown_ancestor(64u64, true, @boundary[..]));
+    assert_true(|al|::has_unknown_ancestor(65u64, true, @boundary[..1u64]));
+    assert_true(|al|::has_unknown_ancestor(130u64, true, @boundary[..]));
+    let second_word: [u64; 2] = [0u64, 1u64];
+    assert_true(!|al|::has_unknown_ancestor(65u64, true, @second_word[..]));
+    assert_true(|al|::has_unknown_ancestor(66u64, true, @second_word[..]));
 }
 
 public machine test_slot_merge_lattice()
     satisfies DescriptorDataflowStateWriteFramesTests::run
     crashes? Trap
 {
-    // Unknown is absorbing
-    let u1: |al|::SlotMergeResult = |al|::merge_slot_entry(|al|::SlotMergeInput {
-        prev_state: 1u64,
-        prev_mask: 0u64,
-        prev_excluded_by_case: false,
-        arr_state: 2u64,
-        arr_mask: 2u64,
-        arr_excluded_by_case: false
-    });
-    assert_true(!u1.changed && u1.next_state == 1u64);
+    mutable absent: |al|::SlotValue;
+    let unknown: |al|::SlotValue = |al|::SlotValue::Unknown;
+    let no_origins: |al|::SlotValue = |al|::SlotValue::Known { origins: 0u64 };
+    let empty_payload: |al|::SlotValue = |al|::SlotValue::Known { origins: 1u64 };
+    let first: |al|::SlotValue = |al|::SlotValue::Known { origins: 2u64 };
+    let second: |al|::SlotValue = |al|::SlotValue::Known { origins: 4u64 };
+    let both: |al|::SlotValue = |al|::SlotValue::Known { origins: 6u64 };
 
-    // Excluded empty previous slot gets replaced by arriving non-empty slot
-    let e1: |al|::SlotMergeResult = |al|::merge_slot_entry(|al|::SlotMergeInput {
-        prev_state: 2u64,
-        prev_mask: 1u64,
-        prev_excluded_by_case: true,
-        arr_state: 2u64,
-        arr_mask: 4u64,
-        arr_excluded_by_case: false
-    });
-    assert_true(e1.changed && e1.next_state == 2u64 && e1.next_mask == 4u64);
+    check(|al|::merge_slot_entry(absent, absent, false, false), false, absent);
+    check(|al|::merge_slot_entry(absent, first, false, false), true, unknown);
+    check(|al|::merge_slot_entry(first, absent, false, false), true, unknown);
+    check(|al|::merge_slot_entry(unknown, first, false, false), false, unknown);
+    check(|al|::merge_slot_entry(first, unknown, false, false), true, unknown);
+    check(|al|::merge_slot_entry(no_origins, first, false, false), true, first);
 
-    // Subset arriving slot is unchanged; disjoint arriving slot unions
-    let s1: |al|::SlotMergeResult = |al|::merge_slot_entry(|al|::SlotMergeInput {
-        prev_state: 2u64,
-        prev_mask: 6u64,
-        prev_excluded_by_case: false,
-        arr_state: 2u64,
-        arr_mask: 2u64,
-        arr_excluded_by_case: false
-    });
-    assert_true(!s1.changed && s1.next_mask == 6u64);
+    check(|al|::merge_slot_entry(empty_payload, empty_payload, true, true), false, empty_payload);
+    check(|al|::merge_slot_entry(empty_payload, second, true, false), true, second);
+    check(|al|::merge_slot_entry(first, empty_payload, false, true), false, first);
+    check(|al|::merge_slot_entry(first, both, false, false), true, both);
+    check(|al|::merge_slot_entry(both, first, false, false), false, both);
+    check(|al|::merge_slot_entry(first, second, false, false), true, both);
 
-    let j1: |al|::SlotMergeResult = |al|::merge_slot_entry(|al|::SlotMergeInput {
-        prev_state: 2u64,
-        prev_mask: 2u64,
-        prev_excluded_by_case: false,
-        arr_state: 2u64,
-        arr_mask: 8u64,
-        arr_excluded_by_case: false
-    });
-    assert_true(j1.changed && j1.next_mask == 10u64);
+    machine check(
+        joined: |al|::SlotMergeResult,
+        changed: bool,
+        expected: |al|::SlotValue
+    )
+        crashes? Trap
+    {
+        let actual: |al|::SlotValue = joined.value;
+        let same: bool = match expected {
+            |al|::SlotValue::Absent ->
+                match actual {
+                    |al|::SlotValue::Absent -> true,
+                    _ -> false
+                },
+            |al|::SlotValue::Unknown ->
+                match actual {
+                    |al|::SlotValue::Unknown -> true,
+                    _ -> false
+                },
+            |al|::SlotValue::Known { origins as wanted } ->
+                match actual {
+                    |al|::SlotValue::Known { origins as found } -> found == wanted,
+                    _ -> false
+                }
+        };
+        assert_true(joined.changed == changed && same);
+    }
 }
 
 public machine test_write_frame_policy_and_scc_publication()

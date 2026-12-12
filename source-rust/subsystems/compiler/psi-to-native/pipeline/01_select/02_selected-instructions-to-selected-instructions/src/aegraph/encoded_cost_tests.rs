@@ -82,6 +82,167 @@ fn optimize_with_range<const REGISTERS: usize>(
 }
 
 #[test]
+fn all_ones_xor_can_use_a_single_complement() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        for (left, right) in [(0, 1), (1, 0)] {
+            for mask in [u64::MAX, u64::MAX - 1] {
+                let (before, after, rows) = optimize(
+                    target,
+                    &[
+                        (ENode::Const(mask), 1),
+                        (ENode::Xor(EClassId(left), EClassId(right)), 2),
+                    ],
+                    [1, 1, 1],
+                    [None, Some(mask), None],
+                );
+                let complement = rows.len() == 1
+                    && matches!(rows[0].kind, SelectedInstructionKind::BitwiseNotI64);
+                assert_eq!(complement, mask == u64::MAX, "{target:?} {left} {mask}");
+                if complement {
+                    assert!(after < before);
+                    assert_eq!(rows[0].operands[0].virtual_register, VirtualRegisterId(0));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_left_and_right_shifts_extract_the_low_signed_or_unsigned_field() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        for (width, signed, unsigned) in [
+            (
+                8,
+                SelectedInstructionKind::SignExtendI8,
+                SelectedInstructionKind::ZeroExtendU8,
+            ),
+            (
+                16,
+                SelectedInstructionKind::SignExtendI16,
+                SelectedInstructionKind::ZeroExtendU16,
+            ),
+            (
+                32,
+                SelectedInstructionKind::SignExtendI32,
+                SelectedInstructionKind::ZeroExtendU32,
+            ),
+        ] {
+            let shift = 64 - width;
+            for (outer, expected) in [
+                (ENode::ShrSImm(EClassId(1), shift), signed),
+                (ENode::ShrUImm(EClassId(1), shift), unsigned),
+            ] {
+                for inner in [shift, shift - 1] {
+                    let (before, after, rows) = optimize(
+                        target,
+                        &[(ENode::ShlImm(EClassId(0), inner), 1), (outer, 2)],
+                        [1, 1, 1],
+                        [None; 3],
+                    );
+                    let direct = rows.len() == 1 && rows[0].kind == expected;
+                    assert_eq!(direct, inner == shift, "{target:?} {outer:?} {inner}");
+                    if direct {
+                        assert!(after < before);
+                        assert_eq!(rows[0].operands[0].virtual_register, VirtualRegisterId(0));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_outer_extension_can_bypass_only_preserved_low_bits() {
+    let forms = [
+        (
+            ENode::Sext as fn(EClassId, u8) -> ENode,
+            8,
+            SelectedInstructionKind::SignExtendI8,
+        ),
+        (ENode::Sext, 16, SelectedInstructionKind::SignExtendI16),
+        (ENode::Sext, 32, SelectedInstructionKind::SignExtendI32),
+        (ENode::Zext, 8, SelectedInstructionKind::ZeroExtendU8),
+        (ENode::Zext, 16, SelectedInstructionKind::ZeroExtendU16),
+        (ENode::Zext, 32, SelectedInstructionKind::ZeroExtendU32),
+    ];
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        for (producer, inner, first_kind) in forms {
+            for (consumer, outer, last_kind) in forms {
+                let first = producer(EClassId(0), inner);
+                let last = consumer(EClassId(1), outer);
+                let (before, after, rows) =
+                    optimize(target, &[(first, 1), (last, 2)], [1, 1, 1], [None; 3]);
+                if outer <= inner {
+                    assert_eq!(rows.len(), 1, "{target:?} {first:?} {last:?}");
+                    assert!(after < before);
+                    assert_eq!(rows[0].kind, last_kind);
+                } else if rows.len() == 1 {
+                    // The outer extension may be redundant. It cannot replace
+                    // the inner extension and expose discarded bits.
+                    assert_eq!(rows[0].kind, first_kind);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scaled_index_must_fit_the_target_displacement_or_scale() {
+    let target = NativeTarget::linux_x64();
+    let scaled = |index, shift| ENode::AddShiftedLeft {
+        base: EClassId(0),
+        index: EClassId(index),
+        shift,
+    };
+    for (index, eligible) in [(3, true), (1 << 29, false), (u64::MAX, true)] {
+        let (before, after, rows) = optimize(
+            target,
+            &[(ENode::Const(index), 1), (scaled(1, 2), 2)],
+            [1, 1, 1],
+            [None, Some(index), None],
+        );
+        assert_eq!(rows.len() == 1, eligible, "{index}");
+        if eligible {
+            assert!(after < before);
+            let displacement = index.wrapping_shl(2);
+            let kind = rows[0].kind;
+            assert!(
+                matches!(kind, SelectedInstructionKind::WrappingAddI64Immediate { offset }
+                    if offset as u64 == displacement)
+                    || matches!(kind, SelectedInstructionKind::WrappingSubtractI64Immediate {
+                    immediate: IntegerValue::Unsigned(magnitude),
+                } if magnitude == u128::from(displacement.wrapping_neg())),
+                "unexpected displacement in {kind:?}"
+            );
+            assert_eq!(rows[0].operands[0].virtual_register, VirtualRegisterId(0));
+        }
+    }
+    for (inner, outer, eligible) in [(2, 1, true), (2, 2, false)] {
+        let (before, after, rows) = optimize_with_range(
+            target,
+            &[
+                (ENode::ShlImm(EClassId(1), inner), 2),
+                (scaled(2, outer), 3),
+            ],
+            [1; 4],
+            [None; 4],
+            None,
+        );
+        assert_eq!(rows.len() == 1, eligible);
+        if eligible {
+            assert!(after < before);
+            assert_eq!(
+                rows[0].kind,
+                SelectedInstructionKind::AddShiftedLeftI64 {
+                    shift: inner + outer
+                }
+            );
+            assert_eq!(rows[0].operands[1].virtual_register, VirtualRegisterId(1));
+        }
+    }
+}
+
+#[test]
 fn untied_x86_left_shifts_can_avoid_a_copy_without_clobbering_live_flags() {
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
@@ -337,6 +498,173 @@ fn low_masks_charge_for_the_zero_extending_copy_and_immediate() {
         );
         assert_eq!((before, after), (expected, expected), "width {width}");
     }
+}
+
+#[test]
+fn arm_extracts_unshifted_source_bits_before_sign_fill() {
+    let arm = NativeTarget::linux_arm64();
+    for (shift, width) in [
+        (1, 1),
+        (3, 12),
+        (8, 8),
+        (16, 16),
+        (23, 8),
+        (31, 32),
+        (52, 11),
+    ] {
+        let input = EClassId(0);
+        let shifted = EClassId(1);
+        for right in [ENode::ShrUImm(input, shift), ENode::ShrSImm(input, shift)] {
+            let mut projections = vec![ENode::AndMask(shifted, width)];
+            if matches!(width, 8 | 16 | 32) {
+                projections.push(ENode::Zext(shifted, width));
+            }
+            for projection in projections {
+                let (before, after, output) =
+                    optimize(arm, &[(right, 1), (projection, 2)], [1, 1, 1], [None; 3]);
+                assert_eq!((before, after), (8, 4), "shift {shift}, width {width}");
+                assert_eq!(output.len(), 1);
+                assert_eq!(
+                    output[0].kind,
+                    SelectedInstructionKind::ExtractBitsU64 { shift, width }
+                );
+                assert_eq!(output[0].operands[0].virtual_register, VirtualRegisterId(0));
+                assert_eq!(output[0].operands[1].virtual_register, VirtualRegisterId(2));
+            }
+        }
+    }
+    // A signed shift by 57 duplicates the sign bit into the eighth result
+    // bit. Reading eight bits from bit 57 would cross the source boundary.
+    let (before, after, output) = optimize(
+        arm,
+        &[
+            (ENode::ShrSImm(EClassId(0), 57), 1),
+            (ENode::Zext(EClassId(1), 8), 2),
+        ],
+        [1, 1, 1],
+        [None; 3],
+    );
+    assert_eq!((before, after), (8, 8));
+    assert!(
+        !output
+            .iter()
+            .any(|row| matches!(row.kind, SelectedInstructionKind::ExtractBitsU64 { .. }))
+    );
+}
+
+#[test]
+fn extracting_a_field_cannot_discard_a_separately_live_shift() {
+    let nodes = [
+        (ENode::ShrUImm(EClassId(0), 8), 1),
+        (ENode::Zext(EClassId(1), 8), 2),
+    ];
+    let (before, after, output) =
+        optimize(NativeTarget::linux_arm64(), &nodes, [1, 2, 1], [None; 3]);
+    assert_eq!((before, after), (8, 8));
+    assert!(output.iter().any(|row| matches!(
+        row.kind,
+        SelectedInstructionKind::ShiftRightU64Immediate { shift: 8 }
+    ) && row.operands[1].virtual_register == VirtualRegisterId(1)));
+    let (_, _, output) = optimize(NativeTarget::linux_x64(), &nodes, [1, 1, 1], [None; 3]);
+    assert!(
+        !output
+            .iter()
+            .any(|row| matches!(row.kind, SelectedInstructionKind::ExtractBitsU64 { .. }))
+    );
+}
+
+#[test]
+fn shared_shift_with_two_distinct_fields_can_be_eliminated() {
+    // (value >> 9) & 7 and (value >> 9) & 31 are separate outputs.
+    // A single-use peephole cannot consume the shared shift.
+    let (before, after, output) = optimize_with_range(
+        NativeTarget::linux_arm64(),
+        &[
+            (ENode::ShrUImm(EClassId(0), 9), 1),
+            (ENode::AndMask(EClassId(1), 3), 2),
+            (ENode::AndMask(EClassId(1), 5), 3),
+            // This independent output keeps the input available until
+            // both projections are written, so neither needs a copy.
+            (ENode::Not(EClassId(0)), 4),
+        ],
+        [2, 2, 1, 1, 1],
+        [None; 5],
+        None,
+    );
+    assert_eq!((before, after), (16, 12));
+    assert_eq!(output.len(), 3);
+    for (destination, width) in [(2, 3), (3, 5)] {
+        assert!(output.iter().any(|row| row.kind
+            == SelectedInstructionKind::ExtractBitsU64 { shift: 9, width }
+            && row.operands[0].virtual_register == VirtualRegisterId(0)
+            && row.operands[1].virtual_register == VirtualRegisterId(destination)));
+    }
+}
+
+#[test]
+fn unsigned_field_admission_tracks_target_and_source_bounds() {
+    let input = EClassId(0);
+    for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        for (shift, width, valid) in [
+            (1, 63, true),
+            (63, 1, true),
+            (0, 1, false),
+            (63, 2, false),
+            (1, 0, false),
+            (255, 255, false),
+        ] {
+            let node = ENode::ExtractBits(input, shift, width);
+            let legal = valid && target.architecture == Architecture::Aarch64;
+            assert_eq!(rows.can_emit_node(node, &[]), legal);
+            let built = rows.build_instruction(
+                node,
+                VirtualRegisterId(1),
+                SelectedInstructionId(0),
+                SelectedInstructionProvenance::default(),
+                |_| Some(VirtualRegisterId(0)),
+            );
+            assert_eq!(built.is_some(), legal);
+        }
+    }
+    let mut graph = AeGraph::with_capacity(4);
+    let external = graph.add(ENode::External(VirtualRegisterId(0)));
+    let shifted = graph.add(ENode::ShrUImm(external, 4));
+    let root = graph.add(ENode::AndMask(shifted, 7));
+    let target = NativeTarget::linux_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let mut unavailable = rows.rewrite_caps(&[], None);
+    unavailable.can_introduce_shift_or_mask = false;
+    rewrites::saturate(&mut graph, unavailable, 3);
+    let root = graph.find(root);
+    assert!(
+        !graph
+            .class_nodes(root)
+            .iter()
+            .any(|&id| matches!(graph.node(id), ENode::ExtractBits(..)))
+    );
+}
+
+#[test]
+fn unsigned_field_range_is_monotone_only_within_the_same_period() {
+    use operation_evidence::value_ranges::ValueRange;
+    assert_eq!(
+        egraph::extracted_range(ValueRange::new(0x1210, 0x123f), 4, 4),
+        ValueRange::new(1, 3)
+    );
+    assert_eq!(
+        egraph::extracted_range(ValueRange::new(0x12f0, 0x130f), 4, 4),
+        ValueRange::new(0, 15)
+    );
+    assert_eq!(
+        egraph::extracted_range(ValueRange::new(-1, -1), 63, 1),
+        ValueRange::new(1, 1)
+    );
+    assert_eq!(egraph::extracted_range(None, 63, 2), None);
 }
 
 #[test]

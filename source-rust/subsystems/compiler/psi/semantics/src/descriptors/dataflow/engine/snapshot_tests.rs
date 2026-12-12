@@ -1,3 +1,4 @@
+use super::state::RootStorage;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,7 +21,10 @@ fn multiple_writes_find_indirect_aliases_and_preserve_sibling_snapshots() {
     let written = vec![nested.clone(), field.clone(), location(3)];
     let mut slots = Slots {
         alias_index: Some(AliasIndex {
-            independent: Arc::from([(root.root, true), (location(3).root, true)]),
+            independent: Arc::from([
+                (root.root, RootStorage::DirectFields),
+                (location(3).root, RootStorage::DirectFields),
+            ]),
             indirect: Arc::default(),
         }),
         ..Default::default()
@@ -544,6 +548,267 @@ fn equal_input_states_still_materialize_incoming_contents_at_join() {
     assert_eq!(before.contents.get(&query), Some(&Some(original)));
     assert!(!merge_state(std::iter::empty(), &mut joined, &before));
 }
+
+#[test]
+fn borrowed_contents_prefixes_distinguish_the_leaf_on_flat_and_chunked_pages() {
+    for sibling_count in [0, 48] {
+        let mut state = State::default();
+        for index in 0..sibling_count {
+            let mut sibling = location(1);
+            sibling.path.push(DescriptorPathSegment::FixedIndex(index));
+            state.slots_mut().insert(sibling, None);
+        }
+        let mut parent = location(1);
+        parent.path = vec![DescriptorPathSegment::FixedIndex(24); 64];
+        parent.path.push(DescriptorPathSegment::Referent);
+        let mut leaf = parent.clone();
+        leaf.path.push(DescriptorPathSegment::FixedIndex(5));
+        let query = DescriptorContentsQuery::from_location(&leaf);
+        let known = Some(OriginSet::singleton(Origin::Incoming(location(2))));
+        let mut first = parent.clone();
+        first.path.truncate(1);
+        state.slots_mut().insert(first, known.clone());
+        state.slots_mut().insert(parent.clone(), None);
+        assert!(!state.slots.has_unknown_ancestor(&parent));
+        assert!(state.slots.has_unknown_ancestor(&leaf));
+        assert!(!state.any_unknown_prefix(&query, 64, |_, _| true));
+        assert!(state.any_unknown_prefix(&query, 65, |depth, referent| depth == 65 && referent));
+        assert!(state.contents_path_invalidated(&query));
+        assert!(!state.leaf_known(&query));
+
+        state.slots_mut().insert(leaf.clone(), known.clone());
+        assert!(state.leaf_known(&query));
+        assert!(!state.contents_path_invalidated(&query));
+        let mut dynamic = query.clone();
+        dynamic.steps[63] = DescriptorContentsStep::any_element(StructuralTypeId::new(1).unwrap());
+        assert!(!state.leaf_known(&dynamic));
+        assert!(state.contents_path_invalidated(&dynamic));
+        assert!(!state.any_unknown_prefix(&dynamic, 64, |_, _| true));
+        assert!(state.any_unknown_prefix(&dynamic, 65, |_, referent| referent));
+
+        state.slots_mut().insert(parent, known);
+        assert!(!state.contents_path_invalidated(&dynamic));
+        state.slots_mut().insert(leaf.clone(), None);
+        assert!(!state.slots.has_unknown_ancestor(&leaf));
+        assert!(state.contents_path_invalidated(&query));
+        assert!(
+            state.any_unknown_prefix(&query, usize::MAX, |depth, referent| depth == 66
+                && !referent)
+        );
+    }
+}
+
+#[test]
+fn owned_resolutions_reuse_only_the_local_path() {
+    let mut local = location(1);
+    local.path.push(DescriptorPathSegment::FixedIndex(7));
+    for resolution in [
+        StorageResolution::Unique(local.clone()),
+        StorageResolution::CapturedEntry {
+            location: local.clone(),
+            entry: location(2),
+        },
+        StorageResolution::OpaqueLocation(local.clone(), "opaque"),
+    ] {
+        let original = resolution.local_coordinate().unwrap().path.as_ptr();
+        let moved = resolution.into_local_coordinate().unwrap();
+        assert_eq!(moved, local);
+        assert_eq!(moved.path.as_ptr(), original);
+    }
+
+    let argument = |source| DescriptorCallOrigin::Argument {
+        source: location(source).root,
+        projection: Projection::new(&[]),
+    };
+    for resolution in [
+        StorageResolution::Projected(argument(1)),
+        StorageResolution::OpaqueProjection(argument(1), "opaque"),
+        StorageResolution::Alternatives(vec![argument(1), argument(2)]),
+        StorageResolution::OpaqueAlternatives(vec![argument(1), argument(2)], "opaque"),
+    ] {
+        assert!(resolution.local_coordinate().is_none());
+        assert!(resolution.into_local_coordinate().is_none());
+    }
+}
+
+#[test]
+fn slot_coordinates_move_the_local_path_or_the_projected_carrier() {
+    let mut local = location(1);
+    local.path.push(DescriptorPathSegment::FixedIndex(5));
+    let mut carrier = location(2);
+    carrier.path.push(DescriptorPathSegment::Referent);
+    for resolution in [
+        StorageResolution::Unique(local.clone()),
+        StorageResolution::CapturedEntry {
+            location: local.clone(),
+            entry: location(3),
+        },
+        StorageResolution::OpaqueLocation(local.clone(), "opaque"),
+    ] {
+        let original = resolution.local_coordinate().unwrap().path.as_ptr();
+        let slot = resolution.into_slot_coordinate(carrier.clone()).unwrap();
+        assert_eq!(slot, local);
+        assert_eq!(slot.path.as_ptr(), original);
+    }
+    let argument = |source| DescriptorCallOrigin::Argument {
+        source: location(source).root,
+        projection: Projection::new(&[]),
+    };
+    for resolution in [
+        StorageResolution::Projected(argument(1)),
+        StorageResolution::OpaqueProjection(argument(1), "opaque"),
+    ] {
+        let input = carrier.clone();
+        let original = input.path.as_ptr();
+        let slot = resolution.into_slot_coordinate(input).unwrap();
+        assert_eq!(slot, carrier);
+        assert_eq!(slot.path.as_ptr(), original);
+    }
+    for resolution in [
+        StorageResolution::Alternatives(vec![argument(1), argument(2)]),
+        StorageResolution::OpaqueAlternatives(vec![argument(1), argument(2)], "opaque"),
+    ] {
+        assert!(resolution.into_slot_coordinate(carrier.clone()).is_none());
+    }
+}
+
+#[test]
+fn initial_alias_lookup_handles_out_of_order_places() {
+    let scalar = scalar_type(1);
+    let array = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::FixedArray {
+            element: scalar.id,
+            length: terminal_psi::ArrayExtent::Literal(2),
+        },
+        ..scalar_type(2)
+    };
+    let reference = reference_type(3, scalar.id, StructuralAccess::SharedBorrow);
+    let places = [3, 1, 4, 2].map(|number| DescriptorPlace {
+        producer: None,
+        place: location(number).root,
+        definition: if number == 4 {
+            DescriptorDefinition::Arrival {
+                access: StructuralAccess::SharedBorrow,
+            }
+        } else {
+            DescriptorDefinition::Local
+        },
+    });
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        places.into(),
+        BTreeMap::from([
+            (location(1).root, reference.id),
+            (location(2).root, scalar.id),
+            (location(3).root, array.id),
+            (location(4).root, scalar.id),
+        ]),
+        BTreeSet::new(),
+    );
+    let types = [scalar, array, reference];
+    let dataflow = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::References,
+    );
+    let state = dataflow.initial(&machine).unwrap();
+    let slots = &state.slots;
+    assert!(slots.is_direct_storage(&location(3)));
+    assert!(slots.is_direct_storage(&location(1)));
+    assert!(slots.is_direct_storage(&location(2)));
+    assert!(!slots.is_direct_storage(&location(4)));
+    let mut element = location(3);
+    element.path.push(DescriptorPathSegment::FixedIndex(1));
+    assert!(slots.is_direct_storage(&element));
+    let mut referent = location(1);
+    referent.path.push(DescriptorPathSegment::Referent);
+    assert!(!slots.is_direct_storage(&referent));
+}
+
+#[test]
+fn canonical_storage_borrows_direct_paths_and_owns_resolved_coordinates() {
+    let root = location(1);
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        vec![DescriptorPlace {
+            producer: None,
+            place: root.root,
+            definition: DescriptorDefinition::Local,
+        }],
+        BTreeMap::from([(root.root, StructuralTypeId::new(1).unwrap())]),
+        BTreeSet::new(),
+    );
+    let types = [scalar_type(1)];
+    let dataflow = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::References,
+    );
+    let mut state = State::default();
+    assert!(matches!(
+        dataflow.canonical_storage_cow(&machine, &state, &root, None),
+        Some(std::borrow::Cow::Owned(resolved)) if resolved == root
+    ));
+    state.slots_mut().alias_index = Some(AliasIndex {
+        independent: Arc::from([(root.root, RootStorage::DirectFields)]),
+        indirect: Arc::default(),
+    });
+    let mut child = root;
+    child.path.push(DescriptorPathSegment::FixedIndex(7));
+    assert!(matches!(
+        dataflow.canonical_storage_cow(&machine, &state, &child, None),
+        Some(std::borrow::Cow::Borrowed(resolved)) if std::ptr::eq(resolved, &child)
+    ));
+    assert_eq!(
+        dataflow.canonical_storage(&machine, &state, &child, None),
+        Some(child)
+    );
+}
+
+#[test]
+fn access_reads_stop_at_the_nearest_stored_slot_even_when_unknown() {
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        Vec::new(),
+        BTreeMap::new(),
+        BTreeSet::new(),
+    );
+    let dataflow = DescriptorDataflow::with_slot_kind(
+        &[],
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::AccessOrigins,
+    );
+    let root = location(1);
+    let mut parent = root.clone();
+    parent.path.push(DescriptorPathSegment::FixedIndex(2));
+    let mut leaf = parent.clone();
+    leaf.path.push(DescriptorPathSegment::FixedIndex(3));
+    let mut state = State::default();
+    state.slots_mut().alias_index = Some(AliasIndex {
+        independent: Arc::from([(root.root, RootStorage::DirectFields)]),
+        indirect: Arc::default(),
+    });
+    let incoming = |source| Some(OriginSet::singleton(Origin::Incoming(location(source))));
+    let read = |state: &State| dataflow.read(&machine, state, &leaf);
+    assert_eq!(read(&state), None);
+    state.slots_mut().insert(root.clone(), incoming(5));
+    assert_eq!(read(&state), incoming(5));
+    state.slots_mut().insert(parent.clone(), incoming(6));
+    assert_eq!(read(&state), incoming(6));
+    state.slots_mut().insert(parent.clone(), None);
+    assert_eq!(read(&state), None);
+    state.slots_mut().insert(leaf.clone(), incoming(7));
+    assert_eq!(read(&state), incoming(7));
+    state.slots_mut().insert(parent, incoming(6));
+    state.slots_mut().insert(leaf.clone(), None);
+    assert_eq!(read(&state), None);
+    state.slots_mut().insert(
+        root,
+        Some(OriginSet::singleton(Origin::Storage(location(9)))),
+    );
+    assert_eq!(read(&state), None);
+}
+
 #[test]
 fn ordered_slot_join_preserves_absence_unknown_and_captured_origins() {
     let variants = [
@@ -619,6 +884,38 @@ fn ordered_slot_join_preserves_absence_unknown_and_captured_origins() {
         }
     }
 }
+
+#[test]
+fn slot_joins_share_supersets_and_merge_distinct_sets_of_equal_size() {
+    let key = location(1);
+    let with_origins = |sources: &[u64]| {
+        let mut state = State::default();
+        let origins = sources
+            .iter()
+            .map(|&source| Origin::Storage(location(source)))
+            .collect();
+        state.slots_mut().insert(key.clone(), Some(origins));
+        state
+    };
+    let smaller = with_origins(&[2]);
+    let larger = with_origins(&[2, 3]);
+    let mut joined = smaller.clone();
+    assert!(merge_state(std::iter::empty(), &mut joined, &larger));
+    assert!(std::ptr::eq(
+        joined.slots.get(&key).unwrap(),
+        larger.slots.get(&key).unwrap(),
+    ));
+    let retained = joined.clone();
+    assert!(!merge_state(std::iter::empty(), &mut joined, &smaller));
+    assert!(Arc::ptr_eq(&retained.slots, &joined.slots));
+
+    let overlapping = with_origins(&[3, 4]);
+    assert!(merge_state(std::iter::empty(), &mut joined, &overlapping));
+    assert_eq!(joined.slots, with_origins(&[2, 3, 4]).slots);
+    assert_eq!(retained.slots, larger.slots);
+    assert!(!merge_state(std::iter::empty(), &mut joined, &overlapping));
+}
+
 #[test]
 fn join_slot_updates_release_only_the_scratch_snapshot_before_writing() {
     let mut existing = State::default();
@@ -2953,6 +3250,82 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
 }
 
 #[test]
+fn flow_location_checks_every_projected_origin() {
+    let types = [scalar_type(1)];
+    let variable = location(2);
+    let source = location(1).root;
+    let local = |place| DescriptorPlace {
+        producer: None,
+        place,
+        definition: DescriptorDefinition::Local,
+    };
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        vec![local(source), local(variable.root)],
+        BTreeMap::from([(source, types[0].id), (variable.root, types[0].id)]),
+        BTreeSet::new(),
+    );
+    let dataflow = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::BorrowedStorage,
+    );
+    let state = State::default();
+    let flow = |resolution| dataflow.flow_location(&machine, &state, &variable, Some(resolution));
+    let argument = |source| DescriptorCallOrigin::Argument {
+        source,
+        projection: Projection::new(&[]),
+    };
+    let stale = location(3).root;
+    assert_eq!(
+        flow(StorageResolution::Projected(argument(source))),
+        Ok(variable.clone())
+    );
+    assert_eq!(
+        flow(StorageResolution::Alternatives(vec![
+            argument(source),
+            argument(variable.root)
+        ])),
+        Ok(variable.clone())
+    );
+    let refused = Err("captured storage source is absent or stale");
+    assert_eq!(flow(StorageResolution::Projected(argument(stale))), refused);
+    assert_eq!(
+        flow(StorageResolution::Alternatives(vec![
+            argument(source),
+            argument(stale)
+        ])),
+        refused
+    );
+    assert_eq!(
+        flow(StorageResolution::Alternatives(Vec::new())),
+        Err("captured storage family is empty")
+    );
+    assert_eq!(
+        dataflow.checked_storage_family_if_active(
+            &machine,
+            &state,
+            StorageResolution::Alternatives(Vec::new())
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        flow(StorageResolution::OpaqueAlternatives(
+            vec![argument(source), argument(stale)],
+            "opaque"
+        )),
+        Err("opaque")
+    );
+    assert_eq!(
+        flow(StorageResolution::OpaqueProjection(
+            argument(stale),
+            "opaque"
+        )),
+        Ok(variable)
+    );
+}
+
+#[test]
 fn projected_reference_families_keep_the_declared_referee_type() {
     let scalar = StructuralTypeId::new(1).unwrap();
     let reference = StructuralTypeId::new(2).unwrap();
@@ -4606,6 +4979,37 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
             source: holder_loc.root,
             projection: Projection::new(&[StructuralPathSegment::Field(TerminalIdentityIndex(10))]),
         }]
+    );
+
+    // A mixed view retains both local sources and the displayed external slot.
+    let mut mixed = captured_bytes
+        .union_with(&incoming_origin)
+        .into_union(owner_backing);
+    mixed.insert(Origin::Backing(DescriptorCallOrigin::Empty));
+    let resolution = dataflow
+        .descriptor_backing_storage(machine, &state, &holder_view_loc, &mixed, &depth)
+        .expect("mixed descriptor backing must resolve");
+    let mixed_family = dataflow
+        .checked_storage_family(machine, &state, resolution)
+        .expect("all three backing coordinates must validate");
+    assert_eq!(
+        mixed_family,
+        vec![
+            DescriptorCallOrigin::Argument {
+                source: bytes_loc.root,
+                projection: Projection::new(&[]),
+            },
+            DescriptorCallOrigin::Argument {
+                source: holder_loc.root,
+                projection: Projection::new(&[StructuralPathSegment::Field(
+                    TerminalIdentityIndex(10)
+                )]),
+            },
+            DescriptorCallOrigin::Argument {
+                source: incoming_view_loc.root,
+                projection: Projection::new(&[]),
+            },
+        ]
     );
 
     // Recast formation captures the backing range before appending the viewed type.

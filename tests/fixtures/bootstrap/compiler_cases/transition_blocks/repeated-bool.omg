@@ -1,0 +1,10 @@
+machine choose(flag: bool) -> u8 {
+    transition flag {
+        true -> 42,
+        true -> 7
+    }
+}
+
+machine main() -> u8 {
+    choose(true)
+}

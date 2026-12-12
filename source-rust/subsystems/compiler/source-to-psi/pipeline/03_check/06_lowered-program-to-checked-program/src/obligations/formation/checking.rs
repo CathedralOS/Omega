@@ -323,6 +323,41 @@ pub(crate) fn module(
     Ok(())
 }
 
+fn ordered_declarations<'cell, 'types>(
+    ordered: &'cell OnceCell<Vec<&'types StructuralTypeDeclaration>>,
+    types: &'types [StructuralTypeDeclaration],
+) -> &'cell [&'types StructuralTypeDeclaration] {
+    ordered.get_or_init(|| {
+        let mut rows = types.iter().collect::<Vec<_>>();
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.id) {
+            rows.sort_unstable_by_key(|row| row.id);
+        }
+        rows
+    })
+}
+
+fn lookup_unique_declaration<'types>(
+    declarations: &[&'types StructuralTypeDeclaration],
+    id: semantic_vocabulary::StructuralTypeId,
+) -> Option<&'types StructuralTypeDeclaration> {
+    let direct_slot = (id.get() as usize).wrapping_sub(1);
+    let position = if declarations
+        .get(direct_slot)
+        .is_some_and(|row| row.id == id)
+        && (direct_slot == 0 || declarations[direct_slot - 1].id < id)
+    {
+        direct_slot
+    } else {
+        declarations.partition_point(|row| row.id < id)
+    };
+    let row = *declarations.get(position)?;
+    (row.id == id
+        && declarations
+            .get(position + 1)
+            .is_none_or(|next| next.id != id))
+    .then_some(row)
+}
+
 /// Seed the declared default-domain invariants of a machine contract's
 /// structural root (and any nested inline carriers observed in the contract or
 /// its invariants) before checking `requires`/`ensures` totality.
@@ -334,22 +369,10 @@ pub(super) fn add_contract_root_defaults<'types>(
 ) -> Checked<()> {
     let root = scope.roots[root_index];
     let types = &scope.module.types.structural_types;
-    let declarations = ordered.get_or_init(|| {
-        let mut rows = types.iter().collect::<Vec<_>>();
-        rows.sort_unstable_by_key(|row| row.id);
-        rows
-    });
-    let start = declarations.partition_point(|row| row.id < root.ty);
-    let Some(&carrier) = declarations.get(start) else {
+    let declarations = ordered_declarations(ordered, types);
+    let Some(carrier) = lookup_unique_declaration(declarations, root.ty) else {
         return Ok(());
     };
-    if carrier.id != root.ty
-        || declarations
-            .get(start + 1)
-            .is_some_and(|next| next.id == root.ty)
-    {
-        return Ok(());
-    }
     let default_subject = PlaceId::new(1).expect("one is a place");
     let mut pending = Vec::new();
     if !carrier.requires.is_empty() {
@@ -445,8 +468,12 @@ impl DataSubject<'_, '_> {
                 }
             });
         }
-        paths.sort_unstable();
-        paths.dedup();
+        if paths.len() > 1 {
+            if !paths.is_sorted() {
+                paths.sort_unstable();
+            }
+            paths.dedup();
+        }
         paths
     }
 
@@ -499,17 +526,8 @@ where
             ));
         }
         for path in subject.observed_inline_paths() {
-            let declarations = ordered.get_or_init(|| {
-                let mut rows = types.iter().collect::<Vec<_>>();
-                rows.sort_unstable_by_key(|row| row.id);
-                rows
-            });
-            let lookup = |id| {
-                let start = declarations.partition_point(|row| row.id < id);
-                let row = *declarations.get(start)?;
-                (row.id == id && declarations.get(start + 1).is_none_or(|next| next.id != id))
-                    .then_some(row)
-            };
+            let declarations = ordered_declarations(ordered, types);
+            let lookup = |id| lookup_unique_declaration(declarations, id);
             let selected = terminal_semantics::visit_canonical_inline_carriers(
                 declarations.iter().copied(),
                 lookup,
@@ -542,13 +560,15 @@ where
             defaults.push(subject);
         }
     }
-    defaults.sort_unstable_by(|left, right| {
-        right
-            .prefix
-            .len()
-            .cmp(&left.prefix.len())
-            .then_with(|| left.prefix.cmp(&right.prefix))
-    });
+    if defaults.len() > 1 {
+        defaults.sort_unstable_by(|left, right| {
+            right
+                .prefix
+                .len()
+                .cmp(&left.prefix.len())
+                .then_with(|| left.prefix.cmp(&right.prefix))
+        });
+    }
     for mut default in defaults {
         scope.subject_prefix = std::mem::take(&mut default.prefix);
         let clauses = default
@@ -576,7 +596,11 @@ fn data_domains<'a>(
             owes([&predicate.proposition]).then_some((domain.carrier, domain.id, Some(predicate)))
         })
         .collect::<Vec<_>>();
-    predicates.sort_unstable_by_key(|&(carrier, domain, _)| (carrier, domain));
+    if predicates.len() > 1
+        && !predicates.is_sorted_by_key(|&(carrier, domain, _)| (carrier, domain))
+    {
+        predicates.sort_unstable_by_key(|&(carrier, domain, _)| (carrier, domain));
+    }
     let carrier_error = |detail| {
         crate::refusal(
             RefusalReason::ForeignIdentity,

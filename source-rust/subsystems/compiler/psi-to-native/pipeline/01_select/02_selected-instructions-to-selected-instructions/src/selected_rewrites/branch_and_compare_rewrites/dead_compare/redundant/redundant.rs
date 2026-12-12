@@ -33,13 +33,11 @@ pub(crate) fn remove_redundant_compare(
 pub(crate) fn measured_steps(
     plan: &SelectedInstructionPlan,
     function: &SelectedFunction,
-    successors: &[Vec<usize>],
     units: usize,
 ) -> Result<u64, RedundantCompareError> {
     let steps = compare_removal_steps(
         plan,
         function,
-        successors,
         units,
         |cone| Ok(cone.per_unit_base),
         || RedundantCompareError::IdentityOverflow,

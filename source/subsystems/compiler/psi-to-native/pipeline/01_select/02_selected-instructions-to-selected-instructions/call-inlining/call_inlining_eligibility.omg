@@ -518,3 +518,303 @@ public machine can_copy_value(
         && caps.has_f64_bits_pair && class_id == caps.f64_class) || (caps.has_copy_128 && class_id == caps.copy_128_class) || (caps.has_copy_256
         && class_id == caps.copy_256_class) || (caps.has_copy_512 && class_id == caps.copy_512_class)
 }
+
+// =========================================================================
+// 6. CSR callee cycle detection & sparse block-parameter range lookup
+// =========================================================================
+
+// 1:1 port of `compute_callee_cycles` fast-exit & cycle classification over a
+// flat CSR CFG (`succ_offsets`, `succ_targets`): returns a 64-bit bitmask of
+// blocks participating in a cycle (either self-loop or multi-block SCC) and
+// writes exact `pred_counts_out`.
+public machine compute_callee_cycles_csr(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    pred_counts_out: @mutable [u64]
+) -> u64
+    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length
+{
+    zero_counts(block_count, pred_counts_out, 0u64);
+    let self_loop_mask: u64 = scan_preds_and_self_loops(block_count, succ_offsets, succ_targets, pred_counts_out, 0u64, 0u64);
+    match block_count <= 1u64 {
+        true -> self_loop_mask,
+        false -> collect_cycle_blocks(block_count, succ_offsets, succ_targets, self_loop_mask, 0u64)
+    }
+
+    machine zero_counts(
+        block_count: u64,
+        counts: @mutable [u64],
+        block_index: u64
+    )
+        requires block_count <= counts.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                counts[block_index] = 0u64;
+                zero_counts(block_count, counts, block_index + 1u64)
+            }
+        }
+    }
+
+    machine scan_block_edges_preds(
+        src_block: u64,
+        block_count: u64,
+        succ_targets: @[u64],
+        edge_index: u64,
+        edge_end: u64,
+        pred_counts_out: @mutable [u64],
+        self_loop_mask: u64
+    ) -> u64
+        requires src_block < block_count
+            && block_count <= 64u64
+            && block_count <= pred_counts_out.length
+            && edge_index <= edge_end
+            && edge_end <= succ_targets.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> self_loop_mask,
+            true -> {
+                let dst_block: u64 = succ_targets[edge_index];
+                let next_mask: u64 = match dst_block < block_count && dst_block < pred_counts_out.length {
+                    false -> self_loop_mask,
+                    true -> {
+                        let current_count: u64 = pred_counts_out[dst_block];
+                        match current_count < 18446744073709551615u64 {
+                            true -> {
+                                pred_counts_out[dst_block] = current_count + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                        match dst_block == src_block {
+                            true -> self_loop_mask | (1u64 << src_block),
+                            false -> self_loop_mask
+                        }
+                    }
+                };
+                scan_block_edges_preds(src_block, block_count, succ_targets, edge_index + 1u64, edge_end, pred_counts_out, next_mask)
+            }
+        }
+    }
+
+    machine scan_preds_and_self_loops(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        pred_counts_out: @mutable [u64],
+        src_block: u64,
+        self_loop_mask: u64
+    ) -> u64
+        requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length && src_block <= block_count
+        terminates by block_count - src_block
+    {
+        transition src_block < block_count {
+            false -> self_loop_mask,
+            true -> {
+                let start_offset: u64 = succ_offsets[src_block];
+                let end_offset: u64 = succ_offsets[src_block + 1u64];
+                let next_mask: u64 = run_block_pred_scan(src_block, block_count, succ_targets, start_offset, end_offset, pred_counts_out, self_loop_mask);
+                scan_preds_and_self_loops(block_count, succ_offsets, succ_targets, pred_counts_out, src_block + 1u64, next_mask)
+            }
+        }
+    }
+
+    machine run_block_pred_scan(
+        src_block: u64,
+        block_count: u64,
+        succ_targets: @[u64],
+        start_offset: u64,
+        end_offset: u64,
+        pred_counts_out: @mutable [u64],
+        self_loop_mask: u64
+    ) -> u64
+        requires src_block < block_count && block_count <= 64u64 && block_count <= pred_counts_out.length
+    {
+        transition start_offset <= end_offset && end_offset <= succ_targets.length {
+            true -> scan_block_edges_preds(src_block, block_count, succ_targets, start_offset, end_offset, pred_counts_out, self_loop_mask),
+            false -> self_loop_mask
+        }
+    }
+
+    machine block_succ_bits(
+        block_index: u64,
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64]
+    ) -> u64
+        requires block_index < block_count && block_count <= 64u64 && block_count < succ_offsets.length
+    {
+        let start_offset: u64 = succ_offsets[block_index];
+        let end_offset: u64 = succ_offsets[block_index + 1u64];
+        transition start_offset <= end_offset && end_offset <= succ_targets.length {
+            false -> 0u64,
+            true -> scan_succ_bits(block_count, succ_targets, start_offset, end_offset, 0u64)
+        }
+    }
+
+    machine scan_succ_bits(
+        block_count: u64,
+        succ_targets: @[u64],
+        edge_index: u64,
+        edge_end: u64,
+        acc_mask: u64
+    ) -> u64
+        requires block_count <= 64u64 && edge_index <= edge_end && edge_end <= succ_targets.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> acc_mask,
+            true -> {
+                let dst_block: u64 = succ_targets[edge_index];
+                let next_mask: u64 = match dst_block < block_count {
+                    true -> acc_mask | (1u64 << dst_block),
+                    false -> acc_mask
+                };
+                scan_succ_bits(block_count, succ_targets, edge_index + 1u64, edge_end, next_mask)
+            }
+        }
+    }
+
+    machine expand_frontier_step(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        frontier_mask: u64,
+        scan_block: u64,
+        acc_mask: u64
+    ) -> u64
+        requires block_count <= 64u64 && block_count < succ_offsets.length && scan_block <= block_count
+        terminates by block_count - scan_block
+    {
+        transition scan_block < block_count {
+            false -> acc_mask,
+            true -> {
+                let next_mask: u64 = match (frontier_mask & (1u64 << scan_block)) != 0u64 {
+                    true -> acc_mask | block_succ_bits(scan_block, block_count, succ_offsets, succ_targets),
+                    false -> acc_mask
+                };
+                expand_frontier_step(block_count, succ_offsets, succ_targets, frontier_mask, scan_block + 1u64, next_mask)
+            }
+        }
+    }
+
+    machine reach_from_succs(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        reached_mask: u64,
+        rounds_left: u64
+    ) -> u64
+        requires block_count <= 64u64 && block_count < succ_offsets.length
+        terminates by rounds_left
+    {
+        transition rounds_left == 0u64 {
+            true -> reached_mask,
+            false -> {
+                let expanded: u64 = expand_frontier_step(block_count, succ_offsets, succ_targets, reached_mask, 0u64, reached_mask);
+                match expanded == reached_mask {
+                    true -> reached_mask,
+                    false -> reach_from_succs(block_count, succ_offsets, succ_targets, expanded, rounds_left - 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_cycle_blocks(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        cycle_mask: u64,
+        block_index: u64
+    ) -> u64
+        requires block_count <= 64u64 && block_count < succ_offsets.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> cycle_mask,
+            true -> {
+                let bit: u64 = 1u64 << block_index;
+                let next_mask: u64 = match (cycle_mask & bit) != 0u64 {
+                    true -> cycle_mask,
+                    false -> {
+                        let seed_mask: u64 = block_succ_bits(block_index, block_count, succ_offsets, succ_targets);
+                        let reached: u64 = reach_from_succs(block_count, succ_offsets, succ_targets, seed_mask, block_count);
+                        match (reached & bit) != 0u64 {
+                            true -> cycle_mask | bit,
+                            false -> cycle_mask
+                        }
+                    }
+                };
+                collect_cycle_blocks(block_count, succ_offsets, succ_targets, next_mask, block_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of the sparse sorted `(block_index, reg_index)` block-parameter count
+// lookup in `check_inline_eligibility` (`block_params_for`).
+public data SparseBlockParamEntry [copy] {
+    block_index: u64;
+    register_index: u64;
+}
+
+public machine count_sparse_block_params(
+    entries: @[SparseBlockParamEntry],
+    target_block: u64
+) -> u64 {
+    let start_index: u64 = lower_bound_block(entries, target_block, 0u64, entries.length);
+    count_run(entries, target_block, start_index, 0u64)
+
+    machine lower_bound_block(
+        entries: @[SparseBlockParamEntry],
+        target_block: u64,
+        lower: u64,
+        span: u64
+    ) -> u64
+        requires lower <= entries.length && span <= entries.length - lower
+        ensures result <= entries.length
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> lower,
+            false -> {
+                let span_minus_one: u64 = span - 1u64;
+                let half_span: u64 = span / 2u64;
+                transition half_span <= span_minus_one && half_span < entries.length - lower {
+                    false -> lower,
+                    true -> {
+                        let mid: u64 = lower + half_span;
+                        match entries[mid].block_index < target_block {
+                            true -> lower_bound_block(entries, target_block, mid + 1u64, span_minus_one - half_span),
+                            false -> lower_bound_block(entries, target_block, lower, half_span)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_run(
+        entries: @[SparseBlockParamEntry],
+        target_block: u64,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= entries.length && acc <= cursor
+        terminates by entries.length - cursor
+    {
+        transition cursor < entries.length {
+            false -> acc,
+            true ->
+                match entries[cursor].block_index == target_block {
+                    true -> count_run(entries, target_block, cursor + 1u64, acc + 1u64),
+                    false -> acc
+                }
+        }
+    }
+}

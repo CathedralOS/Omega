@@ -591,6 +591,185 @@ fn a_nested_machine_inherits_its_enclosing_nominal_callback_contract() {
 }
 
 #[test]
+fn lifetime_qualified_static_callbacks_check_and_reject_mismatches() {
+    let package = PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
+    let conformance_source = r#"
+        data State<'ram> { ram: @'ram mutable u64; }
+        trait Work<T> { machine run(state: @mutable T) -> u64; }
+        Worker<'ram> satisfies Work<State<'ram>> {
+            machine run(state: @mutable State<'ram>) -> u64 { $state.ram }
+        }
+        machine call<T, const Run: Work<T>::run>(state: @mutable T) -> u64 { Run(state) }
+        machine enter<'ram>(ram: @'ram mutable u64) -> u64 {
+            mutable state: State<'ram> = State { ram: ram };
+            call::<State<'ram>, Worker::<'ram>::run>(@mutable state)
+        }
+        public machine entry() crashes? Trap {
+            mutable ram: u64 = 42;
+            transition enter(@mutable ram) == 42 { true -> {}, false -> { crash Trap; } }
+        }"#;
+    let (files, root) = captured(package, conformance_source);
+    compile(product(files, root, package, &[]).unwrap(), None)
+        .expect("lifetime-qualified conformance member callback must check");
+
+    let standalone_source = r#"
+        data State<'ram> { ram: @'ram mutable u64; }
+        trait Work<T> { machine run(state: @mutable T) -> u64; }
+        machine direct<'ram>(state: @mutable State<'ram>) -> u64 satisfies Work<State<'ram>>::run {
+            $state.ram
+        }
+        machine call<T, const Run: Work<T>::run>(state: @mutable T) -> u64 { Run(state) }
+        machine enter<'ram>(ram: @'ram mutable u64) -> u64 {
+            mutable state: State<'ram> = State { ram: ram };
+            call::<State<'ram>, direct::<'ram>>(@mutable state)
+        }
+        public machine entry() crashes? Trap {
+            mutable ram: u64 = 42;
+            transition enter(@mutable ram) == 42 { true -> {}, false -> { crash Trap; } }
+        }"#;
+    let (files, root) = captured(package, standalone_source);
+    compile(product(files, root, package, &[]).unwrap(), None)
+        .expect("lifetime-qualified standalone machine callback must check");
+
+    // Negative twin 1: omitting required lifetime argument on `Worker<'ram>` is refused.
+    let missing_lifetime = conformance_source.replace("Worker::<'ram>::run", "Worker::run");
+    let (files, root) = captured(package, &missing_lifetime);
+    assert!(
+        compile(product(files, root, package, &[]).unwrap(), None).is_err(),
+        "omitting a required conformance lifetime argument must be refused"
+    );
+
+    // Negative twin 2: passing a different lifetime `'other` than `State<'ram>` is refused.
+    let mismatched_lifetime = r#"
+        data State<'ram> { ram: @'ram mutable u64; }
+        trait Work<T> { machine run(state: @mutable T) -> u64; }
+        Worker<'ram> satisfies Work<State<'ram>> {
+            machine run(state: @mutable State<'ram>) -> u64 { $state.ram }
+        }
+        machine call<T, const Run: Work<T>::run>(state: @mutable T) -> u64 { Run(state) }
+        machine enter<'ram, 'other>(ram: @'ram mutable u64, _other: @'other u64) -> u64 {
+            mutable state: State<'ram> = State { ram: ram };
+            call::<State<'ram>, Worker::<'other>::run>(@mutable state)
+        }
+        public machine entry() {
+            mutable ram: u64 = 42;
+            let other: u64 = 7;
+            _ = enter(@mutable ram, @other);
+        }"#;
+    let (files, root) = captured(package, mismatched_lifetime);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None)
+        .expect_err("mismatched callback lifetime argument must be refused");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("must satisfy the exact requirement of `Run`")),
+        "{errors:?}"
+    );
+
+    // Negative twin 3: swapped pair lifetimes `'b, 'a` vs `Pair<'a, 'b>` is refused,
+    // while matching `'a, 'b` succeeds.
+    let pair_source = r#"
+        data Pair<'a, 'b> { first: @'a mutable u64; second: @'b u64; }
+        trait Work<T> { machine run(state: @mutable T) -> u64; }
+        PairWorker<'x, 'y> satisfies Work<Pair<'x, 'y>> {
+            machine run(state: @mutable Pair<'x, 'y>) -> u64 { $state.first +% $state.second }
+        }
+        machine call<T, const Run: Work<T>::run>(state: @mutable T) -> u64 { Run(state) }
+        machine enter<'a, 'b>(first: @'a mutable u64, second: @'b u64) -> u64 {
+            mutable pair: Pair<'a, 'b> = Pair { first: first, second: second };
+            call::<Pair<'a, 'b>, PairWorker::<'a, 'b>::run>(@mutable pair)
+        }
+        public machine entry() {
+            mutable first: u64 = 40;
+            let second: u64 = 2;
+            _ = enter(@mutable first, @second);
+        }"#;
+    let (files, root) = captured(package, pair_source);
+    compile(product(files, root, package, &[]).unwrap(), None)
+        .expect("matching two-lifetime conformance callback must check");
+
+    let swapped_pair =
+        pair_source.replace("PairWorker::<'a, 'b>::run", "PairWorker::<'b, 'a>::run");
+    let (files, root) = captured(package, &swapped_pair);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None)
+        .expect_err("swapped lifetime arguments must be refused");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("must satisfy the exact requirement of `Run`")),
+        "{errors:?}"
+    );
+
+    // Negative twin 4: wrong lifetime arity is refused.
+    let wrong_arity = pair_source.replace("PairWorker::<'a, 'b>::run", "PairWorker::<'a>::run");
+    let (files, root) = captured(package, &wrong_arity);
+    assert!(
+        compile(product(files, root, package, &[]).unwrap(), None).is_err(),
+        "wrong lifetime argument arity must be refused"
+    );
+
+    // Negative twin 5: out-of-scope lifetime argument is refused.
+    let unknown_lifetime =
+        conformance_source.replace("Worker::<'ram>::run", "Worker::<'missing>::run");
+    let (files, root) = captured(package, &unknown_lifetime);
+    assert!(
+        compile(product(files, root, package, &[]).unwrap(), None).is_err(),
+        "out-of-scope lifetime argument must be refused"
+    );
+
+    // Negative twin 6: mismatched lifetime on standalone machine callback is refused.
+    let standalone_mismatch = r#"
+        data State<'ram> { ram: @'ram mutable u64; }
+        trait Work<T> { machine run(state: @mutable T) -> u64; }
+        machine direct<'ram>(state: @mutable State<'ram>) -> u64 satisfies Work<State<'ram>>::run {
+            $state.ram
+        }
+        machine call<T, const Run: Work<T>::run>(state: @mutable T) -> u64 { Run(state) }
+        machine enter<'ram, 'other>(ram: @'ram mutable u64, _other: @'other u64) -> u64 {
+            mutable state: State<'ram> = State { ram: ram };
+            call::<State<'ram>, direct::<'other>>(@mutable state)
+        }
+        public machine entry() {
+            mutable ram: u64 = 42;
+            let other: u64 = 7;
+            _ = enter(@mutable ram, @other);
+        }"#;
+    let (files, root) = captured(package, standalone_mismatch);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None)
+        .expect_err("mismatched lifetime on standalone machine callback must be refused");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("must satisfy the exact requirement of `Run`")),
+        "{errors:?}"
+    );
+
+    // Positive: forwarding a lifetime-qualified callback through an outer generic machine.
+    let forwarded_source = r#"
+        data State<'ram> { ram: @'ram mutable u64; }
+        trait Work<T> { machine run(state: @mutable T) -> u64; }
+        Worker<'ram> satisfies Work<State<'ram>> {
+            machine run(state: @mutable State<'ram>) -> u64 { $state.ram }
+        }
+        machine call<T, const Run: Work<T>::run>(state: @mutable T) -> u64 { Run(state) }
+        machine forward<U, const Cb: Work<U>::run>(state: @mutable U) -> u64 {
+            call::<U, Cb>(state)
+        }
+        machine enter<'ram>(ram: @'ram mutable u64) -> u64 {
+            mutable state: State<'ram> = State { ram: ram };
+            forward::<State<'ram>, Worker::<'ram>::run>(@mutable state)
+        }
+        public machine entry() crashes? Trap {
+            mutable ram: u64 = 42;
+            transition enter(@mutable ram) == 42 { true -> {}, false -> { crash Trap; } }
+        }"#;
+    let (files, root) = captured(package, forwarded_source);
+    compile(product(files, root, package, &[]).unwrap(), None).expect(
+        "forwarding a lifetime-qualified static callback through a generic machine must check",
+    );
+}
+
+#[test]
 fn a_nominal_callback_uses_the_values_of_its_closed_trait_indices() {
     let package = PackageKeyIdentity::from_digest([0x50; 32]).unwrap();
     let check = |parameter: &str, supplied: &str, required: &str, size_body: &str| {

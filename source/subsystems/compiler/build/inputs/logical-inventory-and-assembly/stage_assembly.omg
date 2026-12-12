@@ -1,0 +1,592 @@
+// Stage assembly helpers: sorted source-ID collection, handoff source
+// filtering, Build-scope stage extraction, and fixed-point provider source
+// seeding.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/assembly/{assembly.rs,imports.rs}`.
+
+public const SCOPE_BUILD: u8 = 0u8;
+public const SCOPE_PRODUCT: u8 = 1u8;
+
+public const ASM_OK: u8 = 0u8;
+public const ASM_ERR_CAPACITY: u8 = 1u8;
+public const ASM_ERR_MISSING_BUILD_ENTRY: u8 = 2u8;
+public const ASM_ERR_UNRESOLVED_PROVIDER_IMPORT: u8 = 3u8;
+
+public data SortedSearchU64 [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data SortedIdsOutcome [copy] {
+    status: u8;
+    len: u64;
+}
+
+public data StageFileRecord [copy] {
+    source_id: u64;
+    dependency_scope: u8;
+    selected: bool;
+}
+
+public data StageBindingRecord [copy] {
+    reference_source_id: u64;
+    target_symbol_id: u64;
+}
+
+public data BuildScopeExtractOutcome [copy] {
+    status: u8;
+    file_count: u64;
+    root_count: u64;
+    binding_count: u64;
+}
+
+public data ProviderSeedRule [copy] {
+    trigger_source_id: u64;
+    required_source_id: u64;
+    resolves: bool;
+}
+
+public data ProviderSeedOutcome [copy] {
+    status: u8;
+    queued_count: u64;
+    rounds: u64;
+}
+
+// Mirrors `imports.rs::search_sorted` and `assembly.rs::lookup_sorted_by`
+// with endpoint guards.
+public machine search_sorted_u64(
+    rows: @[u64],
+    len: u64,
+    target: u64
+) -> SortedSearchU64
+    requires len <= rows.length
+    ensures result.index <= len
+{
+    transition len == 0u64 {
+        true -> SortedSearchU64 { found: false, index: 0u64 },
+        _ -> {
+            let first: u64 = rows[0u64];
+            transition first == target {
+                true -> SortedSearchU64 { found: true, index: 0u64 },
+                _ -> {
+                    transition first > target {
+                        true -> SortedSearchU64 { found: false, index: 0u64 },
+                        _ -> {
+                            let last_idx: u64 = len - 1u64;
+                            transition last_idx == 0u64 {
+                                true -> SortedSearchU64 { found: false, index: 1u64 },
+                                _ -> {
+                                    let last: u64 = rows[last_idx];
+                                    transition last == target {
+                                        true -> SortedSearchU64 { found: true, index: last_idx },
+                                        _ -> {
+                                            transition last < target {
+                                                true -> SortedSearchU64 { found: false, index: len },
+                                                _ -> {
+                                                    transition last_idx == 1u64 {
+                                                        true -> SortedSearchU64 { found: false, index: 1u64 },
+                                                        _ -> bsearch(rows, len, target, 1u64, last_idx - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine bsearch(
+        rows: @[u64],
+        len: u64,
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> SortedSearchU64
+        requires len <= rows.length
+        requires lo <= len
+        requires span <= len - lo
+        ensures result.index <= len
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> SortedSearchU64 { found: false, index: lo },
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half <= len - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let v: u64 = rows[mid];
+                        transition v == target {
+                            true -> SortedSearchU64 { found: true, index: mid },
+                            _ -> {
+                                transition v < target {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem >= 1u64 {
+                                            true -> bsearch(rows, len, target, mid + 1u64, rem - 1u64),
+                                            _ -> SortedSearchU64 { found: false, index: lo }
+                                        }
+                                    },
+                                    _ -> bsearch(rows, len, target, lo, half)
+                                }
+                            }
+                        }
+                    },
+                    _ -> SortedSearchU64 { found: false, index: lo }
+                }
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    out: @mutable [u64],
+    len: u64,
+    pos: u64,
+    cur: u64,
+    val: u64
+)
+    requires len < out.length
+    requires pos <= cur
+    requires cur <= len
+    terminates by cur - pos
+{
+    transition cur == pos {
+        true -> {
+            out[pos] = val;
+        },
+        _ -> {
+            out[cur] = out[cur - 1u64];
+            shift_u64_right(out, len, pos, cur - 1u64, val)
+        }
+    }
+}
+
+// Mirrors `assembly.rs::collect_sorted_source_ids`: collects, sorts ascending,
+// and deduplicates `SourceId`s.
+public machine collect_sorted_source_ids(
+    input: @[u64],
+    input_len: u64,
+    out: @mutable [u64]
+) -> SortedIdsOutcome
+    requires input_len <= input.length
+{
+    walk(input, input_len, out, 0u64, 0u64)
+    machine walk(
+        input: @[u64],
+        input_len: u64,
+        out: @mutable [u64],
+        idx: u64,
+        len: u64
+    ) -> SortedIdsOutcome
+        requires input_len <= input.length
+        requires idx <= input_len
+        requires len <= out.length
+        terminates by input_len - idx
+    {
+        transition idx == input_len {
+            true -> SortedIdsOutcome { status: ASM_OK, len: len },
+            _ -> {
+                let id: u64 = input[idx];
+                let hit: SortedSearchU64 = search_sorted_u64(@out[..], len, id);
+                transition hit.found {
+                    true -> walk(input, input_len, out, idx + 1u64, len),
+                    _ -> {
+                        transition len == out.length {
+                            true -> SortedIdsOutcome { status: ASM_ERR_CAPACITY, len: len },
+                            _ -> {
+                                shift_u64_right(out, len, hit.index, len, id);
+                                walk(input, input_len, out, idx + 1u64, len + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `AssembledSyntax::handoff_source_files`: keeps selected files when
+// `has_handoff_filter` is false, or when `file.source_id` appears in the
+// sorted `handoff_sources` list.
+public machine filter_handoff_source_ids(
+    files: @[StageFileRecord],
+    file_len: u64,
+    has_handoff_filter: bool,
+    handoff_sources: @[u64],
+    handoff_len: u64,
+    out_ids: @mutable [u64]
+) -> SortedIdsOutcome
+    requires file_len <= files.length
+    requires handoff_len <= handoff_sources.length
+{
+    walk(files, file_len, has_handoff_filter, handoff_sources, handoff_len, out_ids, 0u64, 0u64)
+    machine walk(
+        files: @[StageFileRecord],
+        file_len: u64,
+        has_handoff_filter: bool,
+        handoff_sources: @[u64],
+        handoff_len: u64,
+        out_ids: @mutable [u64],
+        idx: u64,
+        written: u64
+    ) -> SortedIdsOutcome
+        requires file_len <= files.length
+        requires handoff_len <= handoff_sources.length
+        requires idx <= file_len
+        requires written <= out_ids.length
+        terminates by file_len - idx
+    {
+        transition idx == file_len {
+            true -> SortedIdsOutcome { status: ASM_OK, len: written },
+            _ -> {
+                let f: StageFileRecord = files[idx];
+                let keep: bool = match f.selected {
+                    false -> false,
+                    true ->
+                        match has_handoff_filter {
+                            false -> true,
+                            true -> search_sorted_u64(handoff_sources, handoff_len, f.source_id).found
+                        }
+                };
+                transition !keep {
+                    true -> walk(files, file_len, has_handoff_filter, handoff_sources, handoff_len, out_ids, idx + 1u64, written),
+                    _ -> {
+                        transition written == out_ids.length {
+                            true -> SortedIdsOutcome { status: ASM_ERR_CAPACITY, len: written },
+                            _ -> {
+                                out_ids[written] = f.source_id;
+                                walk(files, file_len, has_handoff_filter, handoff_sources, handoff_len, out_ids, idx + 1u64, written + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine filter_build_files(
+    files: @[StageFileRecord],
+    file_len: u64,
+    out_build_ids: @mutable [u64],
+    idx: u64,
+    len: u64
+) -> SortedIdsOutcome
+    requires file_len <= files.length
+    requires idx <= file_len
+    requires len <= out_build_ids.length
+    terminates by file_len - idx
+{
+    transition idx == file_len {
+        true -> SortedIdsOutcome { status: ASM_OK, len: len },
+        _ -> {
+            let f: StageFileRecord = files[idx];
+            transition f.selected && f.dependency_scope == SCOPE_BUILD {
+                false -> filter_build_files(files, file_len, out_build_ids, idx + 1u64, len),
+                true -> {
+                    let hit: SortedSearchU64 = search_sorted_u64(@out_build_ids[..], len, f.source_id);
+                    transition hit.found {
+                        true -> filter_build_files(files, file_len, out_build_ids, idx + 1u64, len),
+                        _ -> {
+                            transition len == out_build_ids.length {
+                                true -> SortedIdsOutcome { status: ASM_ERR_CAPACITY, len: len },
+                                _ -> {
+                                    shift_u64_right(out_build_ids, len, hit.index, len, f.source_id);
+                                    filter_build_files(files, file_len, out_build_ids, idx + 1u64, len + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine filter_roots_by_set(
+    roots: @[u64],
+    root_len: u64,
+    allowed: @[u64],
+    allowed_len: u64,
+    out_roots: @mutable [u64],
+    idx: u64,
+    written: u64
+) -> SortedIdsOutcome
+    requires root_len <= roots.length
+    requires allowed_len <= allowed.length
+    requires idx <= root_len
+    requires written <= out_roots.length
+    terminates by root_len - idx
+{
+    transition idx == root_len {
+        true -> SortedIdsOutcome { status: ASM_OK, len: written },
+        _ -> {
+            let r: u64 = roots[idx];
+            transition !search_sorted_u64(allowed, allowed_len, r).found {
+                true -> filter_roots_by_set(roots, root_len, allowed, allowed_len, out_roots, idx + 1u64, written),
+                _ -> {
+                    transition written == out_roots.length {
+                        true -> SortedIdsOutcome { status: ASM_ERR_CAPACITY, len: written },
+                        _ -> {
+                            out_roots[written] = r;
+                            filter_roots_by_set(roots, root_len, allowed, allowed_len, out_roots, idx + 1u64, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine filter_bindings_by_set(
+    bindings: @[StageBindingRecord],
+    binding_len: u64,
+    allowed: @[u64],
+    allowed_len: u64,
+    out_bindings: @mutable [StageBindingRecord],
+    idx: u64,
+    written: u64
+) -> SortedIdsOutcome
+    requires binding_len <= bindings.length
+    requires allowed_len <= allowed.length
+    requires idx <= binding_len
+    requires written <= out_bindings.length
+    terminates by binding_len - idx
+{
+    transition idx == binding_len {
+        true -> SortedIdsOutcome { status: ASM_OK, len: written },
+        _ -> {
+            let b: StageBindingRecord = bindings[idx];
+            transition !search_sorted_u64(allowed, allowed_len, b.reference_source_id).found {
+                true -> filter_bindings_by_set(bindings, binding_len, allowed, allowed_len, out_bindings, idx + 1u64, written),
+                _ -> {
+                    transition written == out_bindings.length {
+                        true -> SortedIdsOutcome { status: ASM_ERR_CAPACITY, len: written },
+                        _ -> {
+                            out_bindings[written] = b;
+                            filter_bindings_by_set(bindings, binding_len, allowed, allowed_len, out_bindings, idx + 1u64, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `AssembledSyntax::build_scope_stage_inputs`: requires a selected
+// Build entry, retains only `SCOPE_BUILD` selected files, and filters roots
+// and import bindings to those retained Build-scope sources.
+public machine extract_build_scope_stage(
+    has_build_source: bool,
+    files: @[StageFileRecord],
+    file_len: u64,
+    roots: @[u64],
+    root_len: u64,
+    bindings: @[StageBindingRecord],
+    binding_len: u64,
+    out_build_ids: @mutable [u64],
+    out_roots: @mutable [u64],
+    out_bindings: @mutable [StageBindingRecord]
+) -> BuildScopeExtractOutcome
+    requires file_len <= files.length
+    requires root_len <= roots.length
+    requires binding_len <= bindings.length
+{
+    transition !has_build_source {
+        true -> BuildScopeExtractOutcome {
+                status: ASM_ERR_MISSING_BUILD_ENTRY,
+                file_count: 0u64,
+                root_count: 0u64,
+                binding_count: 0u64
+            },
+        _ -> {
+            let rf: SortedIdsOutcome = filter_build_files(files, file_len, out_build_ids, 0u64, 0u64);
+            transition rf.status != ASM_OK || rf.len > out_build_ids.length {
+                true -> BuildScopeExtractOutcome {
+                        status: rf.status,
+                        file_count: rf.len,
+                        root_count: 0u64,
+                        binding_count: 0u64
+                    },
+                _ -> {
+                    let rr: SortedIdsOutcome = filter_roots_by_set(roots, root_len, @out_build_ids[..], rf.len, out_roots, 0u64, 0u64);
+                    transition rr.status != ASM_OK {
+                        true -> BuildScopeExtractOutcome {
+                                status: rr.status,
+                                file_count: rf.len,
+                                root_count: rr.len,
+                                binding_count: 0u64
+                            },
+                        _ -> {
+                            let rb: SortedIdsOutcome = filter_bindings_by_set(bindings, binding_len, @out_build_ids[..], rf.len, out_bindings, 0u64, 0u64);
+                            BuildScopeExtractOutcome {
+                                status: rb.status,
+                                file_count: rf.len,
+                                root_count: rr.len,
+                                binding_count: rb.len
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data SeedRoundResult [copy] {
+    status: u8;
+    added: bool;
+    queued_len: u64;
+    loaded_len: u64;
+}
+
+machine seed_one_round(
+    rules: @[ProviderSeedRule],
+    rule_len: u64,
+    loaded: @mutable [u64],
+    loaded_len: u64,
+    queued: @mutable [u64],
+    queued_len: u64,
+    idx: u64,
+    added: bool
+) -> SeedRoundResult
+    requires rule_len <= rules.length
+    requires loaded_len <= loaded.length
+    requires queued_len <= queued.length
+    requires idx <= rule_len
+    terminates by rule_len - idx
+{
+    transition idx == rule_len {
+        true -> SeedRoundResult {
+                status: ASM_OK,
+                added: added,
+                queued_len: queued_len,
+                loaded_len: loaded_len
+            },
+        _ -> {
+            let rule: ProviderSeedRule = rules[idx];
+            let triggered: bool = search_sorted_u64(@loaded[..], loaded_len, rule.trigger_source_id).found;
+            transition !triggered {
+                true -> seed_one_round(rules, rule_len, loaded, loaded_len, queued, queued_len, idx + 1u64, added),
+                _ -> {
+                    let qhit: SortedSearchU64 = search_sorted_u64(@queued[..], queued_len, rule.required_source_id);
+                    transition qhit.found {
+                        true -> seed_one_round(rules, rule_len, loaded, loaded_len, queued, queued_len, idx + 1u64, added),
+                        _ -> {
+                            transition !rule.resolves {
+                                true ->
+                                    SeedRoundResult {
+                                        status: ASM_ERR_UNRESOLVED_PROVIDER_IMPORT,
+                                        added: added,
+                                        queued_len: queued_len,
+                                        loaded_len: loaded_len
+                                    },
+                                _ -> {
+                                    transition queued_len == queued.length {
+                                        true -> SeedRoundResult {
+                                                status: ASM_ERR_CAPACITY,
+                                                added: added,
+                                                queued_len: queued_len,
+                                                loaded_len: loaded_len
+                                            },
+                                        _ -> {
+                                            shift_u64_right(queued, queued_len, qhit.index, queued_len, rule.required_source_id);
+                                            let lhit: SortedSearchU64 = search_sorted_u64(@loaded[..], loaded_len, rule.required_source_id);
+                                            transition lhit.found {
+                                                true -> seed_one_round(rules, rule_len, loaded, loaded_len, queued, queued_len + 1u64, idx + 1u64, true),
+                                                _ -> {
+                                                    transition loaded_len == loaded.length {
+                                                        true ->
+                                                            SeedRoundResult {
+                                                                status: ASM_ERR_CAPACITY,
+                                                                added: added,
+                                                                queued_len: queued_len + 1u64,
+                                                                loaded_len: loaded_len
+                                                            },
+                                                        _ -> {
+                                                            shift_u64_right(loaded, loaded_len, lhit.index, loaded_len, rule.required_source_id);
+                                                            seed_one_round(
+                                                                rules,
+                                                                rule_len,
+                                                                loaded,
+                                                                loaded_len + 1u64,
+                                                                queued,
+                                                                queued_len + 1u64,
+                                                                idx + 1u64,
+                                                                true
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `imports.rs::load_provider_sources`: iteratively seeds newly
+// required provider sources into a sorted queue until a fixed point is reached
+// (terminates genuinely because `queued_len` strictly grows toward `queued.length`).
+public machine seed_provider_sources_fixed_point(
+    rules: @[ProviderSeedRule],
+    rule_len: u64,
+    loaded: @mutable [u64],
+    initial_loaded_len: u64,
+    queued: @mutable [u64]
+) -> ProviderSeedOutcome
+    requires rule_len <= rules.length
+    requires initial_loaded_len <= loaded.length
+{
+    let cap: u64 = queued.length;
+    step(rules, rule_len, loaded, initial_loaded_len, queued, cap, 0u64, cap, 0u64)
+    machine step(
+        rules: @[ProviderSeedRule],
+        rule_len: u64,
+        loaded: @mutable [u64],
+        loaded_len: u64,
+        queued: @mutable [u64],
+        cap: u64,
+        queued_len: u64,
+        remaining_slots: u64,
+        rounds: u64
+    ) -> ProviderSeedOutcome
+        requires rule_len <= rules.length
+        requires loaded_len <= loaded.length
+        requires cap == queued.length
+        requires queued_len <= cap
+        requires remaining_slots == cap - queued_len
+        requires rounds <= queued_len
+        terminates by remaining_slots
+    {
+        let r: SeedRoundResult = seed_one_round(rules, rule_len, loaded, loaded_len, queued, queued_len, 0u64, false);
+        let next_q: u64 = r.queued_len;
+        let next_l: u64 = r.loaded_len;
+        transition r.status != ASM_OK {
+            true -> ProviderSeedOutcome { status: r.status, queued_count: next_q, rounds: rounds },
+            _ -> {
+                transition r.added && next_q <= cap && next_q <= queued.length && next_l <= loaded.length && next_q > queued_len {
+                    true -> {
+                        let next_rem: u64 = cap - next_q;
+                        transition next_rem < remaining_slots {
+                            true -> step(rules, rule_len, loaded, next_l, queued, cap, next_q, next_rem, rounds + 1u64),
+                            _ -> ProviderSeedOutcome { status: ASM_OK, queued_count: next_q, rounds: rounds }
+                        }
+                    },
+                    _ -> ProviderSeedOutcome { status: ASM_OK, queued_count: next_q, rounds: rounds }
+                }
+            }
+        }
+    }
+}

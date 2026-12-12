@@ -4777,6 +4777,56 @@ fn packed_i16x8_mla_mls_and_uaddl_encode_exact_neon_words() {
 }
 
 #[test]
+fn every_legal_ubfx_field_matches_the_arm64_assembler() {
+    let physical = phys();
+    let key = MachineAlternativeKey {
+        family: Fam::ExtractBitsU64,
+        variant: 0,
+    };
+    let registers = [["x1", "x2"], ["x12", "x12"], ["x9", "x14"]].map(|pair| vs(physical, &pair));
+    let mut bytes = Vec::new();
+    for shift in 1..=63 {
+        for width in 1..=64 - shift {
+            let kind = Kind::ExtractBitsU64 { shift, width };
+            for operands in &registers {
+                let encoded = encode_aarch64_selected_form(physical, kind, key, operands).unwrap();
+                assert_eq!(encoded.bytes().len(), 4);
+                bytes.extend_from_slice(encoded.bytes());
+                assert_eq!(
+                    validate_aarch64_selected_form_encoding(
+                        physical,
+                        kind,
+                        key,
+                        operands,
+                        encoded.bytes()
+                    )
+                    .unwrap(),
+                    encoded
+                );
+            }
+        }
+        for width in [0, 65 - shift] {
+            let kind = Kind::ExtractBitsU64 { shift, width };
+            assert!(encode_aarch64_selected_form(physical, kind, key, &registers[0]).is_err());
+        }
+    }
+    // Apple clang -cc1as -triple arm64-apple-macos -show-encoding.
+    // Emit "ubfx destination, source, #shift, #width" in the order above.
+    assert_eq!(bytes.len(), 24_192);
+    if let Some(path) = std::env::var_os("OMEGA_ARM64_UBFX_REFERENCE") {
+        let reference = std::fs::read(path).unwrap();
+        assert_eq!(reference.len(), bytes.len());
+        for (offset, (encoded, assembled)) in bytes.iter().zip(reference).enumerate() {
+            assert_eq!(*encoded, assembled, "assembler byte {offset}");
+        }
+    }
+    let digest = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    assert_eq!(digest, 0x3235_97d9_8040_1c25);
+}
+
+#[test]
 fn logical_immediates_and_extract_bits_encode_validate_and_reject_invalid() {
     let p = crate::validated_aarch64_physical_register_model();
     let ops = vs(p, &["x1", "x2"]);

@@ -1,125 +1,310 @@
-// 1:1 Omega port of `AliasIndex::may_redirect_for_root`, `StorageResolution`
-// coordinate classification, `Slots::has_unknown_ancestor`, and `merge_slots`
-// join semantics from `descriptors/dataflow/engine/state.rs`.
-// root_indep: 0 = Dependent(None), 1 = IndependentIndirect(Some(false)),
-//             2 = IndependentDirectFields(Some(true)).
+// Root storage and redirect checks mirror the dataflow alias index. Missing
+// roots conservatively redirect, including a default or zero place handle.
+public data RootStorage [copy] {
+    case Dependent;
+    case DirectRoot;
+    case DirectFields;
+}
+
+public data RootAlias [copy] {
+    root: u64;
+    storage: RootStorage;
+}
+
+machine root_lower_bound(
+    rows: @[RootAlias],
+    start: u64,
+    span: u64,
+    root: u64
+) -> u64
+    requires start <= rows.length && span <= rows.length - start
+    ensures result <= rows.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> start,
+        false -> {
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= remaining && half < rows.length - start {
+                true -> {
+                    let middle: u64 = start + half;
+                    match rows[middle].root < root {
+                        true -> root_lower_bound(rows, middle + 1u64, remaining - half, root),
+                        false -> root_lower_bound(rows, start, half, root)
+                    }
+                },
+                false -> start
+            }
+        }
+    }
+}
+
+// Append ordered roots directly. Only an out-of-order declaration moves
+// existing rows. The caller provides one slot per place during initialization.
+public machine index_root(
+    rows: @mutable [RootAlias],
+    count: u64,
+    root: u64,
+    storage: RootStorage
+) -> u64
+    requires count < rows.length
+    ensures result <= rows.length && result <= count + 1u64
+{
+    transition root == 0u64 || storage == RootStorage::Dependent {
+        true -> count,
+        false -> {
+            let position: u64 = match count == 0u64 || rows[count - 1u64].root < root {
+                true -> count,
+                false -> root_lower_bound(@rows[..count], 0u64, count, root)
+            };
+            transition position < count && rows[position].root == root {
+                true -> count,
+                false -> {
+                    insert_root(rows, position, count, RootAlias { root: root, storage: storage });
+                    count + 1u64
+                }
+            }
+        }
+    }
+
+    machine insert_root(
+        rows: @mutable [RootAlias],
+        position: u64,
+        cursor: u64,
+        entry: RootAlias
+    )
+        requires position <= cursor && cursor < rows.length
+        terminates by cursor - position
+    {
+        transition cursor == position {
+            true -> {
+                rows[position] = entry;
+            },
+            false -> {
+                let previous: u64 = cursor - 1u64;
+                rows[cursor] = rows[previous];
+                insert_root(rows, position, previous, entry)
+            }
+        }
+    }
+}
+
+public machine root_storage(
+    rows: @[RootAlias],
+    root: u64
+) -> RootStorage {
+    let position: u64 = root_lower_bound(rows, 0u64, rows.length, root);
+    match root != 0u64 && position < rows.length && rows[position].root == root {
+        true -> rows[position].storage,
+        false -> RootStorage::Dependent
+    }
+}
+
 public machine may_redirect_for_root(
-    root_indep: u64,
-    path_len: u64,
+    storage: RootStorage,
+    path_length: u64,
     contains_referent: bool,
     ends_with_unknown_contents: bool
 ) -> bool {
-    transition (root_indep == 0u64) {
-        true -> true,
+    match storage {
+        RootStorage::Dependent -> true,
+        RootStorage::DirectRoot -> path_length != 0u64,
+        RootStorage::DirectFields -> path_length != 0u64 && (ends_with_unknown_contents || contains_referent)
+    }
+}
+
+// Locations and origins are handles into the caller's storage. Zero
+// represents a missing handle, including in a default resolution.
+public data StorageResolution [copy] {
+    case Missing;
+    case Unique(location: u64);
+    case CapturedEntry(location: u64, entry: u64);
+    case Projected(origin: u64);
+    case Alternatives;
+    case OpaqueLocation(location: u64);
+    case OpaqueProjection(origin: u64);
+    case OpaqueAlternatives;
+}
+
+public data StorageCoordinate [copy] {
+    case Missing;
+    case Local(location: u64);
+    case Projected(origin: u64);
+}
+
+public machine singular_coordinate(
+    resolution: StorageResolution
+) -> StorageCoordinate
+    reaches none
+{
+    match resolution {
+        StorageResolution::Missing -> StorageCoordinate::Missing,
+        StorageResolution::Unique { location as local } -> local_handle(local),
+        StorageResolution::CapturedEntry { location as local, entry as _entry } -> local_handle(local),
+        StorageResolution::Projected { origin as address } -> projected_handle(address),
+        StorageResolution::Alternatives -> StorageCoordinate::Missing,
+        StorageResolution::OpaqueLocation { location as local } -> local_handle(local),
+        StorageResolution::OpaqueProjection { origin as address } -> projected_handle(address),
+        StorageResolution::OpaqueAlternatives -> StorageCoordinate::Missing
+    }
+
+    machine local_handle(
+        location: u64
+    ) -> StorageCoordinate
+        reaches none
+    {
+        match location == 0u64 {
+            true -> StorageCoordinate::Missing,
+            false -> StorageCoordinate::Local { location: location }
+        }
+    }
+
+    machine projected_handle(
+        origin: u64
+    ) -> StorageCoordinate
+        reaches none
+    {
+        match origin == 0u64 {
+            true -> StorageCoordinate::Missing,
+            false -> StorageCoordinate::Projected { origin: origin }
+        }
+    }
+}
+
+public machine local_coordinate(
+    resolution: StorageResolution
+) -> u64
+    reaches none
+{
+    match singular_coordinate(resolution) {
+        StorageCoordinate::Local { location as local } -> local,
+        _ -> 0u64
+    }
+}
+
+// A projected slot uses its original carrier. Multiple addresses have
+// no single slot, even when the caller supplies a valid carrier.
+public machine slot_coordinate(
+    resolution: StorageResolution,
+    carrier: u64
+) -> u64
+    reaches none
+{
+    match singular_coordinate(resolution) {
+        StorageCoordinate::Local { location as local } -> local,
+        StorageCoordinate::Projected { origin as _origin } -> carrier,
+        StorageCoordinate::Missing -> 0u64
+    }
+}
+
+// A logical coordinate may survive even when the address is unavailable.
+public machine resolution_is_unavailable(
+    resolution: StorageResolution
+) -> bool
+    reaches none
+{
+    match resolution {
+        StorageResolution::Unique { location as local } -> local == 0u64,
+        StorageResolution::CapturedEntry { location as local, entry as captured } -> local == 0u64 || captured == 0u64,
+        StorageResolution::Projected { origin as address } -> address == 0u64,
+        StorageResolution::Alternatives -> false,
+        _ -> true
+    }
+}
+
+// Bit zero records the first projection. The whole root and the leaf
+// are checked separately, so only path_length - 1 bits can be ancestors.
+public machine has_unknown_ancestor(
+    path_length: u64,
+    root_may_have_unknown_projected: bool,
+    unknown_prefixes: @[u64]
+) -> bool
+    reaches none
+    requires !root_may_have_unknown_projected || path_length < 2u64 || (path_length - 2u64) / 64u64 < unknown_prefixes.length
+{
+    transition path_length < 2u64 || !root_may_have_unknown_projected {
+        true -> false,
         false -> {
-            transition (path_len == 0u64) {
-                true -> false,
-                false -> {
-                    transition (root_indep == 1u64) {
-                        true -> true,
-                        false -> {
-                            contains_referent || ends_with_unknown_contents
-                        }
-                    }
+            let last: u64 = path_length - 2u64;
+            let last_word: u64 = last / 64u64;
+            let last_bit: u64 = last % 64u64;
+            let mask: u64 = 18446744073709551615u64 >>(63u64 - last_bit);
+            match (unknown_prefixes[last_word] & mask) != 0u64 {
+                true -> true,
+                false -> any_unknown_word(unknown_prefixes, last_word)
+            }
+        }
+    }
+
+    machine any_unknown_word(
+        words: @[u64],
+        count: u64
+    ) -> bool
+        reaches none
+        requires count <= words.length
+        terminates by count
+    {
+        transition count == 0u64 {
+            true -> false,
+            false -> {
+                match words[count - 1u64] != 0u64 {
+                    true -> true,
+                    false -> any_unknown_word(words, count - 1u64)
                 }
             }
         }
     }
 }
 
-// StorageResolution variant:
-// 0 = Unique, 1 = CapturedEntry, 2 = Projected, 3 = Alternatives,
-// 4 = OpaqueLocation, 5 = OpaqueProjection, 6 = OpaqueAlternatives.
-// Coordinate kind: 0 = None, 1 = Local, 2 = Projected.
-public machine resolution_singular_kind(
-    variant: u64
-) -> u64 {
-    transition (variant == 0u64 || variant == 1u64 || variant == 4u64) {
-        true -> 1u64,
-        false -> {
-            transition (variant == 2u64 || variant == 5u64) {
-                true -> 2u64,
-                false -> 0u64
-            }
-        }
-    }
-}
-
-public machine resolution_is_unavailable(
-    variant: u64
-) -> bool {
-    variant == 4u64 || variant == 5u64 || variant == 6u64
-}
-
-// Mirrors `Slots::has_unknown_ancestor` using root fast-path + prefix mask.
-// `unknown_prefix_mask`: bit k (0-based) is set if path[..k+1] is recorded as None.
-public machine has_unknown_ancestor(
-    path_len: u64,
-    root_may_have_unknown_projected: bool,
-    unknown_prefix_mask: u64
-) -> bool
-    requires path_len <= 8u64
-{
-    transition (path_len == 0u64 || !root_may_have_unknown_projected) {
-        true -> false,
-        false -> {
-            let valid_bits: u64 = (1u64 << path_len) - 1u64;
-            (unknown_prefix_mask & valid_bits) != 0u64
-        }
-    }
-}
-
-// Mirrors `merge_slots` value lattice join for one slot:
-// state: 0 = Absent, 1 = Unknown(None), 2 = Known(origin_mask; bit 0 = Empty sentinel).
-public data SlotMergeInput [copy] {
-    prev_state: u64;
-    prev_mask: u64;
-    prev_excluded_by_case: bool;
-    arr_state: u64;
-    arr_mask: u64;
-    arr_excluded_by_case: bool;
+// A known value has a packed set of origins. Bit zero represents the
+// empty case payload, distinct from a known set with no origins.
+public data SlotValue [copy] {
+    case Absent;
+    case Unknown;
+    case Known(origins: u64);
 }
 
 public data SlotMergeResult [copy] {
     changed: bool;
-    next_state: u64;
-    next_mask: u64;
+    value: SlotValue;
 }
 
 public machine merge_slot_entry(
-    input: SlotMergeInput
-) -> SlotMergeResult {
-    // Unknown is absorbing on existing slots.
-    transition (input.prev_state == 1u64) {
-        true -> SlotMergeResult { changed: false, next_state: 1u64, next_mask: 0u64 },
-        false -> {
-            transition (input.arr_state == 1u64) {
-                true -> SlotMergeResult { changed: true, next_state: 1u64, next_mask: 0u64 },
-                false -> {
-                    transition (input.prev_state == 2u64 && input.arr_state == 2u64) {
-                        false -> SlotMergeResult { changed: true, next_state: 1u64, next_mask: 0u64 },
-                        true -> {
-                            // Empty sentinel is bit 0 alone (mask == 1).
-                            transition (input.prev_mask == 1u64 && input.prev_excluded_by_case) {
-                                true -> SlotMergeResult { changed: true, next_state: 2u64, next_mask: input.arr_mask },
-                                false -> {
-                                    let arr_ignored_empty: bool = input.arr_mask == 1u64 && input.arr_excluded_by_case;
-                                    let arr_is_subset: bool = (input.arr_mask & input.prev_mask) == input.arr_mask;
-                                    transition (arr_ignored_empty || arr_is_subset) {
-                                        true -> SlotMergeResult { changed: false, next_state: 2u64, next_mask: input.prev_mask },
-                                        false -> SlotMergeResult {
-                                                changed: true,
-                                                next_state: 2u64,
-                                                next_mask: input.prev_mask | input.arr_mask
-                                            }
-                                    }
-                                }
+    previous: SlotValue,
+    arriving: SlotValue,
+    previous_excluded_by_case: bool,
+    arriving_excluded_by_case: bool
+) -> SlotMergeResult
+    reaches none
+{
+    let unchanged: SlotMergeResult = SlotMergeResult { changed: false, value: previous };
+    let unknown: SlotMergeResult = SlotMergeResult { changed: true, value: SlotValue::Unknown };
+    match previous {
+        SlotValue::Unknown -> unchanged,
+        SlotValue::Absent ->
+            match arriving {
+                SlotValue::Absent -> unchanged,
+                _ -> unknown
+            },
+        SlotValue::Known { origins as left } ->
+            match arriving {
+                SlotValue::Known { origins as right } -> {
+                    let origins: u64 = match left == 1u64 && previous_excluded_by_case {
+                        true -> right,
+                        false ->
+                            match right == 1u64 && arriving_excluded_by_case {
+                                true -> left,
+                                false -> left | right
                             }
-                        }
+                    };
+                    SlotMergeResult {
+                        changed: origins != left,
+                        value: SlotValue::Known { origins: origins }
                     }
-                }
+                },
+                _ -> unknown
             }
-        }
     }
 }
 

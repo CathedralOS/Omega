@@ -1032,3 +1032,141 @@ public machine refine_span_candidates(
         _ -> refined
     }
 }
+
+// 1:1 port of flat CSR call-graph adjacency construction in `CallGraphOrder::compute`:
+// counts non-self-loop outgoing call edges per caller, prefix-sums offsets, and
+// scatters callee targets into flat CSR storage (`adj_offsets`, `adj_targets`).
+public machine build_call_graph_csr(
+    node_count: u64,
+    edges: @[CallEdge],
+    adj_offsets: @mutable [u64],
+    cursors: @mutable [u64],
+    adj_targets: @mutable [u32]
+) -> u64
+    requires node_count <= 256u64
+        && node_count < adj_offsets.length
+        && node_count <= cursors.length
+        && edges.length <= adj_targets.length
+        && edges.length <= 1048576u64
+{
+    zero_cursors(node_count, cursors, 0u64);
+    let total_edges: u64 = count_non_self_edges(node_count, edges, cursors, 0u64, 0u64);
+    prefix_sum_adj_offsets(node_count, cursors, adj_offsets, 0u64, 0u64);
+    scatter_call_targets(node_count, edges, cursors, adj_targets, 0u64);
+    total_edges
+
+    machine zero_cursors(
+        node_count: u64,
+        cursors: @mutable [u64],
+        node_index: u64
+    )
+        requires node_count <= cursors.length && node_index <= node_count
+        terminates by node_count - node_index
+    {
+        transition node_index < node_count {
+            false -> {
+            },
+            true -> {
+                cursors[node_index] = 0u64;
+                zero_cursors(node_count, cursors, node_index + 1u64)
+            }
+        }
+    }
+
+    machine count_non_self_edges(
+        node_count: u64,
+        edges: @[CallEdge],
+        counts: @mutable [u64],
+        edge_index: u64,
+        total_edges: u64
+    ) -> u64
+        requires node_count <= counts.length && edge_index <= edges.length && edges.length <= 1048576u64 && total_edges <= edge_index
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> total_edges,
+            true -> {
+                let edge: CallEdge = edges[edge_index];
+                let caller_idx: u64 = edge.caller as u64;
+                let callee_idx: u64 = edge.callee as u64;
+                match caller_idx < node_count && callee_idx < node_count && caller_idx != callee_idx {
+                    false -> count_non_self_edges(node_count, edges, counts, edge_index + 1u64, total_edges),
+                    true -> {
+                        match counts[caller_idx] < 1048576u64 {
+                            true -> {
+                                counts[caller_idx] = counts[caller_idx] + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                        count_non_self_edges(node_count, edges, counts, edge_index + 1u64, total_edges + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_adj_offsets(
+        node_count: u64,
+        cursors: @mutable [u64],
+        adj_offsets: @mutable [u64],
+        node_index: u64,
+        running_offset: u64
+    )
+        requires node_count < adj_offsets.length && node_count <= cursors.length && node_index <= node_count && running_offset <= 1048576u64
+        terminates by node_count - node_index
+    {
+        transition node_index < node_count {
+            false -> {
+                adj_offsets[node_count] = running_offset;
+            },
+            true -> {
+                let degree: u64 = cursors[node_index];
+                adj_offsets[node_index] = running_offset;
+                cursors[node_index] = running_offset;
+                let next_offset: u64 = match degree <= 1048576u64 - running_offset {
+                    true -> running_offset + degree,
+                    false -> 1048576u64
+                };
+                prefix_sum_adj_offsets(node_count, cursors, adj_offsets, node_index + 1u64, next_offset)
+            }
+        }
+    }
+
+    machine scatter_call_targets(
+        node_count: u64,
+        edges: @[CallEdge],
+        cursors: @mutable [u64],
+        adj_targets: @mutable [u32],
+        edge_index: u64
+    )
+        requires node_count <= cursors.length && edge_index <= edges.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> {
+            },
+            true -> {
+                let edge: CallEdge = edges[edge_index];
+                let caller_idx: u64 = edge.caller as u64;
+                let callee_idx: u64 = edge.callee as u64;
+                match caller_idx < node_count && callee_idx < node_count && caller_idx != callee_idx {
+                    false -> {
+                    },
+                    true -> {
+                        let write_slot: u64 = cursors[caller_idx];
+                        match write_slot < adj_targets.length {
+                            true -> {
+                                adj_targets[write_slot] = edge.callee;
+                                cursors[caller_idx] = write_slot + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    }
+                };
+                scatter_call_targets(node_count, edges, cursors, adj_targets, edge_index + 1u64)
+            }
+        }
+    }
+}

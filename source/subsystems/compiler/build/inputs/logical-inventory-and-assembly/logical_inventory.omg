@@ -1,0 +1,754 @@
+// Logical source inventory, excluded-prefix filtering, sorted-index lookup,
+// and retained-parse take semantics.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_imports/logical.rs`.
+
+public const INV_OK: u8 = 0u8;
+public const INV_ERR_CAPACITY: u8 = 1u8;
+
+public data TextSpan [copy] {
+    offset: u64;
+    len: u64;
+}
+
+public data CapturedUnitCandidate [copy] {
+    name: TextSpan;
+    declares_operator_family: bool;
+    syntax_handle: u64;
+}
+
+public data LogicalUnitRecord [copy] {
+    name: TextSpan;
+    declares_operator_family: bool;
+    has_syntax: bool;
+    syntax_handle: u64;
+}
+
+public data LookupIndexResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data TakeSyntaxResult [copy] {
+    found: bool;
+    syntax_handle: u64;
+}
+
+public data MergeSpansResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+public data BuildInventoryResult [copy] {
+    status: u8;
+    unit_count: u64;
+}
+
+public machine cmp_text_spans(
+    pool: @[u8],
+    a: TextSpan,
+    b: TextSpan
+) -> i8 {
+    transition a.offset <= pool.length && b.offset <= pool.length {
+        false -> 0i8,
+        true -> {
+            let a_avail: u64 = pool.length - a.offset;
+            let b_avail: u64 = pool.length - b.offset;
+            transition a.len <= a_avail && b.len <= b_avail {
+                false -> 0i8,
+                true -> {
+                    let limit: u64 = match a.len < b.len {
+                        true -> a.len,
+                        _ -> b.len
+                    };
+                    transition limit <= pool.length - a.offset && limit <= pool.length - b.offset {
+                        true -> walk(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
+                        _ -> 0i8
+                    }
+                }
+            }
+        }
+    }
+    machine walk(
+        pool: @[u8],
+        a_off: u64,
+        b_off: u64,
+        a_len: u64,
+        b_len: u64,
+        limit: u64,
+        idx: u64
+    ) -> i8
+        requires a_off <= pool.length
+        requires b_off <= pool.length
+        requires limit <= pool.length - a_off
+        requires limit <= pool.length - b_off
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        transition idx == limit {
+            true -> {
+                transition a_len < b_len {
+                    true -> -1i8,
+                    _ -> {
+                        transition a_len > b_len {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let ca: u8 = pool[a_off + idx];
+                let cb: u8 = pool[b_off + idx];
+                transition ca < cb {
+                    true -> -1i8,
+                    _ -> {
+                        transition ca > cb {
+                            true -> 1i8,
+                            _ -> walk(pool, a_off, b_off, a_len, b_len, limit, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine spans_equal(
+    pool: @[u8],
+    a: TextSpan,
+    b: TextSpan
+) -> bool {
+    transition a.len != b.len {
+        true -> false,
+        _ -> {
+            cmp_text_spans(pool, a, b) == 0i8
+        }
+    }
+}
+
+// Mirrors `path.extension().and_then(|ext| ext.to_str()) == Some("omg")`.
+// Requires at least one filename byte before `.omg` (and not `/.omg`).
+public machine has_omg_extension(
+    pool: @[u8],
+    span: TextSpan
+) -> bool {
+    transition span.offset <= pool.length {
+        false -> false,
+        true -> {
+            let avail: u64 = pool.length - span.offset;
+            transition span.len <= avail && span.len >= 5u64 {
+                false -> false,
+                true -> {
+                    let end_pos: u64 = span.offset + span.len;
+                    transition end_pos >= 5u64 && end_pos <= pool.length {
+                        false -> false,
+                        true -> {
+                            let p3: u64 = end_pos - 1u64;
+                            let p2: u64 = p3 - 1u64;
+                            let p1: u64 = p2 - 1u64;
+                            let dot_pos: u64 = p1 - 1u64;
+                            let prev_pos: u64 = dot_pos - 1u64;
+                            transition prev_pos < pool.length && dot_pos < pool.length && p1 < pool.length && p2 < pool.length && p3 < pool.length {
+                                true -> {
+                                    pool[prev_pos] != 47u8 && pool[dot_pos] == 46u8 && pool[p1] == 111u8 && pool[p2] == 109u8 && pool[p3] == 103u8
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Path::starts_with(prefix)` on normalized `/`-separated paths:
+// matches exact equality or component boundary (`/` after `prefix`).
+public machine span_has_dir_prefix(
+    pool: @[u8],
+    candidate: TextSpan,
+    prefix: TextSpan
+) -> bool {
+    transition candidate.offset <= pool.length && prefix.offset <= pool.length {
+        false -> false,
+        true -> {
+            let c_avail: u64 = pool.length - candidate.offset;
+            let p_avail: u64 = pool.length - prefix.offset;
+            transition candidate.len <= c_avail && prefix.len <= p_avail {
+                false -> false,
+                true -> {
+                    transition prefix.len == 0u64 {
+                        true -> true,
+                        _ -> {
+                            transition candidate.len < prefix.len {
+                                true -> false,
+                                _ -> {
+                                    let head: TextSpan = TextSpan { offset: candidate.offset, len: prefix.len };
+                                    transition !spans_equal(pool, head, prefix) {
+                                        true -> false,
+                                        _ -> {
+                                            transition candidate.len == prefix.len {
+                                                true -> true,
+                                                _ -> {
+                                                    let p_end: u64 = prefix.offset + prefix.len;
+                                                    let boundary: u64 = candidate.offset + prefix.len;
+                                                    let last_off: u64 = p_end - 1u64;
+                                                    transition last_off < pool.length {
+                                                        true -> {
+                                                            let last_p: u8 = pool[last_off];
+                                                            last_p == 47u8 || pool[boundary] == 47u8
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_excluded_by_any(
+    pool: @[u8],
+    candidate: TextSpan,
+    excluded: @[TextSpan],
+    excluded_len: u64,
+    idx: u64
+) -> bool
+    requires excluded_len <= excluded.length
+    requires idx <= excluded_len
+    terminates by excluded_len - idx
+{
+    transition idx == excluded_len {
+        true -> false,
+        _ -> {
+            transition span_has_dir_prefix(pool, candidate, excluded[idx]) {
+                true -> true,
+                _ -> is_excluded_by_any(pool, candidate, excluded, excluded_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine shift_span_right(
+    out: @mutable [TextSpan],
+    len: u64,
+    pos: u64,
+    cur: u64,
+    val: TextSpan
+)
+    requires len < out.length
+    requires pos <= cur
+    requires cur <= len
+    terminates by cur - pos
+{
+    transition cur == pos {
+        true -> {
+            out[pos] = val;
+        },
+        _ -> {
+            out[cur] = out[cur - 1u64];
+            shift_span_right(out, len, pos, cur - 1u64, val)
+        }
+    }
+}
+
+machine search_sorted_span(
+    pool: @[u8],
+    rows: @[TextSpan],
+    len: u64,
+    target: TextSpan
+) -> LookupIndexResult
+    requires len <= rows.length
+    ensures result.index <= len
+{
+    bsearch(pool, rows, len, target, 0u64, len)
+    machine bsearch(
+        pool: @[u8],
+        rows: @[TextSpan],
+        len: u64,
+        target: TextSpan,
+        lo: u64,
+        span: u64
+    ) -> LookupIndexResult
+        requires len <= rows.length
+        requires lo <= len
+        requires span <= len - lo
+        ensures result.index <= len
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> LookupIndexResult { found: false, index: lo },
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half <= len - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let c: i8 = cmp_text_spans(pool, rows[mid], target);
+                        transition c == 0i8 {
+                            true -> LookupIndexResult { found: true, index: mid },
+                            _ -> {
+                                transition c < 0i8 {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem >= 1u64 {
+                                            true -> bsearch(pool, rows, len, target, mid + 1u64, rem - 1u64),
+                                            _ -> LookupIndexResult { found: false, index: lo }
+                                        }
+                                    },
+                                    _ -> bsearch(pool, rows, len, target, lo, half)
+                                }
+                            }
+                        }
+                    },
+                    _ -> LookupIndexResult { found: false, index: lo }
+                }
+            }
+        }
+    }
+}
+
+machine insert_unique_sorted_spans(
+    pool: @[u8],
+    src: @[TextSpan],
+    src_len: u64,
+    out: @mutable [TextSpan],
+    cur_len: u64,
+    idx: u64
+) -> MergeSpansResult
+    requires src_len <= src.length
+    requires idx <= src_len
+    requires cur_len <= out.length
+    terminates by src_len - idx
+{
+    transition idx == src_len {
+        true -> MergeSpansResult { status: INV_OK, len: cur_len },
+        _ -> {
+            let item: TextSpan = src[idx];
+            let hit: LookupIndexResult = search_sorted_span(pool, @out[..], cur_len, item);
+            transition hit.found {
+                true -> insert_unique_sorted_spans(pool, src, src_len, out, cur_len, idx + 1u64),
+                _ -> {
+                    transition cur_len == out.length {
+                        true -> MergeSpansResult { status: INV_ERR_CAPACITY, len: cur_len },
+                        _ -> {
+                            shift_span_right(out, cur_len, hit.index, cur_len, item);
+                            insert_unique_sorted_spans(pool, src, src_len, out, cur_len + 1u64, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `owner_inventory` merging `excluded_paths` + `owner.build_files`,
+// sorted and deduplicated.
+public machine merge_combined_excluded(
+    pool: @[u8],
+    excluded: @[TextSpan],
+    excluded_len: u64,
+    build_files: @[TextSpan],
+    build_len: u64,
+    out: @mutable [TextSpan]
+) -> MergeSpansResult
+    requires excluded_len <= excluded.length
+    requires build_len <= build_files.length
+{
+    let r1: MergeSpansResult = insert_unique_sorted_spans(pool, excluded, excluded_len, out, 0u64, 0u64);
+    transition r1.status != INV_OK || r1.len > out.length {
+        true -> r1,
+        _ -> insert_unique_sorted_spans(pool, build_files, build_len, out, r1.len, 0u64)
+    }
+}
+
+// Mirrors `owner_inventory` refresh check: returns true when filesystem id
+// or sorted `excluded_paths` list differs from the retained inventory.
+public machine inventory_needs_refresh(
+    pool: @[u8],
+    retained_fs_id: u64,
+    current_fs_id: u64,
+    retained_excluded: @[TextSpan],
+    retained_len: u64,
+    current_excluded: @[TextSpan],
+    current_len: u64
+) -> bool
+    requires retained_len <= retained_excluded.length
+    requires current_len <= current_excluded.length
+{
+    transition retained_fs_id != current_fs_id || retained_len != current_len {
+        true -> true,
+        _ -> walk(pool, retained_excluded, current_excluded, retained_len, 0u64)
+    }
+    machine walk(
+        pool: @[u8],
+        a: @[TextSpan],
+        b: @[TextSpan],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= a.length
+        requires len <= b.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        transition idx == len {
+            true -> false,
+            _ -> {
+                transition !spans_equal(pool, a[idx], b[idx]) {
+                    true -> true,
+                    _ -> walk(pool, a, b, len, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine shift_u32_right(
+    by_name: @mutable [u32],
+    len: u64,
+    pos: u64,
+    cur: u64,
+    val: u32
+)
+    requires len < by_name.length
+    requires pos <= cur
+    requires cur <= len
+    terminates by cur - pos
+{
+    transition cur == pos {
+        true -> {
+            by_name[pos] = val;
+        },
+        _ -> {
+            by_name[cur] = by_name[cur - 1u64];
+            shift_u32_right(by_name, len, pos, cur - 1u64, val)
+        }
+    }
+}
+
+machine find_by_name_insert_pos(
+    pool: @[u8],
+    units: @[LogicalUnitRecord],
+    unit_count: u64,
+    by_name: @[u32],
+    sorted_len: u64,
+    target: TextSpan
+) -> u64
+    requires unit_count <= units.length
+    requires sorted_len <= by_name.length
+    ensures result <= sorted_len
+{
+    bsearch(pool, units, unit_count, by_name, sorted_len, target, 0u64, sorted_len)
+    machine bsearch(
+        pool: @[u8],
+        units: @[LogicalUnitRecord],
+        unit_count: u64,
+        by_name: @[u32],
+        sorted_len: u64,
+        target: TextSpan,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires unit_count <= units.length
+        requires sorted_len <= by_name.length
+        requires lo <= sorted_len
+        requires span <= sorted_len - lo
+        ensures result <= sorted_len
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> lo,
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half <= sorted_len - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let u_idx: u64 = by_name[mid] as u64;
+                        transition u_idx < unit_count && u_idx < units.length {
+                            true -> {
+                                let c: i8 = cmp_text_spans(pool, units[u_idx].name, target);
+                                transition c < 0i8 {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem >= 1u64 {
+                                            true -> bsearch(pool, units, unit_count, by_name, sorted_len, target, mid + 1u64, rem - 1u64),
+                                            _ -> lo
+                                        }
+                                    },
+                                    _ -> bsearch(pool, units, unit_count, by_name, sorted_len, target, lo, half)
+                                }
+                            },
+                            _ -> lo
+                        }
+                    },
+                    _ -> lo
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LogicalSourceInventory::parse`: filters `.omg` candidates outside
+// `excluded`, retains deterministic capture order in `units_out`, and builds
+// the sorted index `by_name_out`.
+public machine build_logical_inventory(
+    pool: @[u8],
+    candidates: @[CapturedUnitCandidate],
+    cand_len: u64,
+    excluded: @[TextSpan],
+    excluded_len: u64,
+    units_out: @mutable [LogicalUnitRecord],
+    by_name_out: @mutable [u32]
+) -> BuildInventoryResult
+    requires cand_len <= candidates.length
+    requires excluded_len <= excluded.length
+    requires units_out.length == by_name_out.length
+{
+    walk(pool, candidates, cand_len, excluded, excluded_len, units_out, by_name_out, 0u64, 0u64)
+    machine walk(
+        pool: @[u8],
+        candidates: @[CapturedUnitCandidate],
+        cand_len: u64,
+        excluded: @[TextSpan],
+        excluded_len: u64,
+        units_out: @mutable [LogicalUnitRecord],
+        by_name_out: @mutable [u32],
+        idx: u64,
+        count: u64
+    ) -> BuildInventoryResult
+        requires cand_len <= candidates.length
+        requires excluded_len <= excluded.length
+        requires units_out.length == by_name_out.length
+        requires idx <= cand_len
+        requires count <= units_out.length
+        terminates by cand_len - idx
+    {
+        transition idx == cand_len {
+            true -> BuildInventoryResult { status: INV_OK, unit_count: count },
+            _ -> {
+                let c: CapturedUnitCandidate = candidates[idx];
+                let keep: bool = has_omg_extension(pool, c.name) && !is_excluded_by_any(pool, c.name, excluded, excluded_len, 0u64);
+                transition !keep {
+                    true -> walk(pool, candidates, cand_len, excluded, excluded_len, units_out, by_name_out, idx + 1u64, count),
+                    _ -> {
+                        transition count == units_out.length || count >= 4294967295u64 {
+                            true -> BuildInventoryResult { status: INV_ERR_CAPACITY, unit_count: count },
+                            _ -> {
+                                units_out[count] = LogicalUnitRecord {
+                                    name: c.name,
+                                    declares_operator_family: c.declares_operator_family,
+                                    has_syntax: c.syntax_handle != 0u64,
+                                    syntax_handle: c.syntax_handle
+                                };
+                                let pos: u64 = find_by_name_insert_pos(pool, @units_out[..], count + 1u64, @by_name_out[..], count, c.name);
+                                shift_u32_right(by_name_out, count, pos, count, count as u32);
+                                walk(pool, candidates, cand_len, excluded, excluded_len, units_out, by_name_out, idx + 1u64, count + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `logical.rs::lookup_sorted_by` (endpoint-guarded binary search over
+// `by_name` returning the index into `units`).
+public machine lookup_unit_index(
+    pool: @[u8],
+    units: @[LogicalUnitRecord],
+    unit_count: u64,
+    by_name: @[u32],
+    target: TextSpan
+) -> LookupIndexResult
+    requires unit_count <= units.length
+    requires unit_count <= by_name.length
+{
+    transition unit_count == 0u64 {
+        true -> LookupIndexResult { found: false, index: 0u64 },
+        _ -> {
+            let first_u: u64 = by_name[0u64] as u64;
+            transition first_u < unit_count && first_u < units.length {
+                false -> LookupIndexResult { found: false, index: 0u64 },
+                true -> {
+                    let c_first: i8 = cmp_text_spans(pool, units[first_u].name, target);
+                    transition c_first == 0i8 {
+                        true -> LookupIndexResult { found: true, index: first_u },
+                        _ -> {
+                            transition c_first > 0i8 {
+                                true -> LookupIndexResult { found: false, index: 0u64 },
+                                _ -> {
+                                    let last_pos: u64 = unit_count - 1u64;
+                                    transition last_pos == 0u64 {
+                                        true -> LookupIndexResult { found: false, index: 0u64 },
+                                        _ -> {
+                                            let last_u: u64 = by_name[last_pos] as u64;
+                                            transition last_u < unit_count && last_u < units.length {
+                                                false -> LookupIndexResult { found: false, index: 0u64 },
+                                                true -> {
+                                                    let c_last: i8 = cmp_text_spans(pool, units[last_u].name, target);
+                                                    transition c_last == 0i8 {
+                                                        true -> LookupIndexResult { found: true, index: last_u },
+                                                        _ -> {
+                                                            transition c_last < 0i8 || last_pos <= 1u64 {
+                                                                true -> LookupIndexResult { found: false, index: 0u64 },
+                                                                _ -> bsearch(pool, units, unit_count, by_name, target, 1u64, last_pos - 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine bsearch(
+        pool: @[u8],
+        units: @[LogicalUnitRecord],
+        unit_count: u64,
+        by_name: @[u32],
+        target: TextSpan,
+        lo: u64,
+        span: u64
+    ) -> LookupIndexResult
+        requires unit_count <= units.length
+        requires unit_count <= by_name.length
+        requires lo <= unit_count
+        requires span <= unit_count - lo
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> LookupIndexResult { found: false, index: 0u64 },
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half <= unit_count - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let u_idx: u64 = by_name[mid] as u64;
+                        transition u_idx < unit_count && u_idx < units.length {
+                            true -> {
+                                let c: i8 = cmp_text_spans(pool, units[u_idx].name, target);
+                                transition c == 0i8 {
+                                    true -> LookupIndexResult { found: true, index: u_idx },
+                                    _ -> {
+                                        transition c < 0i8 {
+                                            true -> {
+                                                let rem: u64 = span - half;
+                                                transition rem >= 1u64 {
+                                                    true -> bsearch(pool, units, unit_count, by_name, target, mid + 1u64, rem - 1u64),
+                                                    _ -> LookupIndexResult { found: false, index: 0u64 }
+                                                }
+                                            },
+                                            _ -> bsearch(pool, units, unit_count, by_name, target, lo, half)
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> LookupIndexResult { found: false, index: 0u64 }
+                        }
+                    },
+                    _ -> LookupIndexResult { found: false, index: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LogicalSourceInventory::take_retained`: moves the retained parse
+// handle out on first admission so subsequent takes observe `found = false`.
+public machine take_retained_syntax(
+    pool: @[u8],
+    units: @mutable [LogicalUnitRecord],
+    unit_count: u64,
+    by_name: @[u32],
+    target: TextSpan
+) -> TakeSyntaxResult
+    requires unit_count <= units.length
+    requires unit_count <= by_name.length
+{
+    let hit: LookupIndexResult = lookup_unit_index(pool, @units[..], unit_count, by_name, target);
+    transition !hit.found || hit.index >= unit_count {
+        true -> TakeSyntaxResult { found: false, syntax_handle: 0u64 },
+        _ -> {
+            let rec: LogicalUnitRecord = units[hit.index];
+            transition !rec.has_syntax {
+                true -> TakeSyntaxResult { found: false, syntax_handle: 0u64 },
+                _ -> {
+                    units[hit.index].has_syntax = false;
+                    units[hit.index].syntax_handle = 0u64;
+                    TakeSyntaxResult { found: true, syntax_handle: rec.syntax_handle }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LogicalSourceDiscovery::operator_family_sources`:
+// returns operator-family units in deterministic capture order when `selected`
+// is either an owned Build file (`selected_is_build_file`) or present in the
+// logical inventory; otherwise returns 0.
+public machine select_operator_family_sources(
+    pool: @[u8],
+    units: @[LogicalUnitRecord],
+    unit_count: u64,
+    by_name: @[u32],
+    selected: TextSpan,
+    selected_is_build_file: bool,
+    out: @mutable [TextSpan]
+) -> MergeSpansResult
+    requires unit_count <= units.length
+    requires unit_count <= by_name.length
+{
+    let admitted: bool = match selected_is_build_file {
+        true -> true,
+        _ -> lookup_unit_index(pool, units, unit_count, by_name, selected).found
+    };
+    transition !admitted {
+        true -> MergeSpansResult { status: INV_OK, len: 0u64 },
+        _ -> collect(units, unit_count, out, 0u64, 0u64)
+    }
+    machine collect(
+        units: @[LogicalUnitRecord],
+        unit_count: u64,
+        out: @mutable [TextSpan],
+        idx: u64,
+        written: u64
+    ) -> MergeSpansResult
+        requires unit_count <= units.length
+        requires idx <= unit_count
+        requires written <= out.length
+        terminates by unit_count - idx
+    {
+        transition idx == unit_count {
+            true -> MergeSpansResult { status: INV_OK, len: written },
+            _ -> {
+                transition !units[idx].declares_operator_family {
+                    true -> collect(units, unit_count, out, idx + 1u64, written),
+                    _ -> {
+                        transition written == out.length {
+                            true -> MergeSpansResult { status: INV_ERR_CAPACITY, len: written },
+                            _ -> {
+                                out[written] = units[idx].name;
+                                collect(units, unit_count, out, idx + 1u64, written + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

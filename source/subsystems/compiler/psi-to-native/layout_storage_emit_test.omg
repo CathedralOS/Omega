@@ -17,6 +17,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as a64words;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_ops.omg as a64ops;
 use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as lp;
 
 public trait LayoutStorageEmitTests {
@@ -349,6 +350,155 @@ machine arm64_materialization_emit(
     require_true(out.len == 8);
     require_true(|a64words|::emit_mov_imm64(out, 31, 0x1234555555555555u64));
     require_true(out.len == 24);
+}
+
+machine arm64_unsigned_field_emit(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    check_arm64_fields(prog, ir, cs, out, false);
+    check_arm64_fields(prog, ir, cs, out, true);
+}
+
+machine check_arm64_fields(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    shared: bool
+)
+    crashes? Trap
+{
+    mutable plan: |ra|::RegAllocPlan;
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    |obuf|::reset_output(out);
+    ir.decl_id = 10;
+    ir.ret_type = |psi|::TY_U64;
+    ir.ok = true;
+    let word: u16 = |psi|::TY_U64;
+    let source: u64 = read_operand(ir, word, 1);
+    let distance: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: word, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: word, dst: distance, arg0: 0, arg1: 0, imm: 9, src_tok: 0 }, 0);
+    let shifted: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: word, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SHR, type_id: word, dst: shifted, arg0: source, arg1: distance, imm: 0, src_tok: 0 }, 0);
+    let mask: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: word, def_inst: 4, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: word, dst: mask, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    let projected: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: word, def_inst: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BIT_AND, type_id: word, dst: projected, arg0: shifted, arg1: mask, imm: 0, src_tok: 0 }, 0);
+    let result: u64 = match shared {
+        true -> {
+            let other_mask: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: word, def_inst: 6, src_tok: 0 }, 0);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: word, dst: other_mask, arg0: 0, arg1: 0, imm: 31, src_tok: 0 }, 0);
+            let other_field: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: word, def_inst: 7, src_tok: 0 }, 0);
+            _ = |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_BIT_AND,
+                    type_id: word,
+                    dst: other_field,
+                    arg0: other_mask,
+                    arg1: shifted,
+                    imm: 0,
+                    src_tok: 0
+                },
+                0
+            );
+            let sum: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: word, def_inst: 8, src_tok: 0 }, 0);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: word, dst: sum, arg0: projected, arg1: other_field, imm: 0, src_tok: 0 }, 0);
+            sum
+        },
+        _ -> projected
+    };
+    let last: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: word, dst: 0, arg0: result, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    require_true(|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out));
+    // UBFX Xd, Xn, #9, #3. Ignore only allocated register numbers.
+    require_true(has_arm64_immediate(out, 0, 0xFFFFFC00u32, 0xD3492C00u32) == !shared);
+    transition shared {
+        true -> {
+            require_true(has_arm64_immediate(out, 0, 0xFFFFFC00u32, 0xD349FC00u32)); // LSR #9 stays live.
+            require_true(has_arm64_immediate(out, 0, 0xFFFFFC00u32, 0xD3400800u32)); // UBFX #0, #3
+            require_true(has_arm64_immediate(out, 0, 0xFFFFFC00u32, 0xD3401000u32)); // UBFX #0, #5
+        },
+        _ -> check_arm64_field_controls(ir, @mutable plan)
+    }
+}
+
+machine check_arm64_field_controls(
+    ir: @mutable |psi|::TerminalMachine,
+    plan: @mutable |ra|::RegAllocPlan
+)
+    crashes? Trap
+{
+    let mask: u64 = ir.insts[4].dst;
+    let shifted: u64 = ir.insts[3].dst;
+    let distance: u64 = ir.insts[2].dst;
+    // The mask-only suffix remains legal for a shared or signed shift.
+    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 2);
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 5).count == 0);
+    ir.insts[5].arg0 = mask;
+    ir.insts[5].arg1 = shifted;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 3);
+
+    // Fusion cannot delete a live shift or a live literal. Even a single
+    // use has to occur at this precise consumer.
+    plan.val_use_count[3] = 2;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 2);
+    plan.val_use_count[3] = 1;
+    plan.val_use_count[4] = 2;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 0);
+    plan.val_use_count[4] = 1;
+    plan.val_last_use[4] = 6;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    plan.val_last_use[4] = 5;
+
+    // Intervening stores, erased operations and aliases break the window.
+    ir.insts[4].op = |psi|::OP_STORE;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    ir.insts[4].op = |psi|::OP_CONST_INT;
+    ir.inst_flags[4] = |psi|::INST_ERASED;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    ir.inst_flags[4] = 0;
+    ir.insts[5].arg1 = mask;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 0);
+    ir.insts[5].arg1 = shifted;
+    ir.insts[2].dst = mask;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    ir.insts[2].dst = distance;
+
+    // Keep only contiguous low masks. Including any sign-fill bit is
+    // invalid for a signed right shift.
+    ir.insts[4].imm = 0xFFFFFFFFFFFFFFFFu64;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 0);
+    ir.insts[4].imm = 0xFFFFFFFFFFFFFFF8u64;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    ir.insts[4].imm = 5;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    ir.insts[4].imm = 0;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 0);
+    ir.insts[4].imm = 7;
+    ir.insts[2].imm = 61;
+    ir.vals[1].type_id = |psi|::TY_I64;
+    ir.vals[3].type_id = |psi|::TY_I64;
+    ir.insts[3].type_id = |psi|::TY_I64;
+    ir.insts[4].type_id = |psi|::TY_I64;
+    ir.insts[5].type_id = |psi|::TY_I64;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 3);
+    ir.insts[2].imm = 62;
+    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
 }
 
 machine arm64_shifted_arithmetic_emit(

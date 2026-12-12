@@ -1211,33 +1211,48 @@ pub fn descriptor_contents_query_with(
     let mut tip = root_type;
     let mut static_path = Vec::new();
     for segment in path {
-        if let StructuralPathSegment::RuntimeIndex { index, .. } = segment {
-            let prefix = descriptor_location(types, root, tip, &static_path, None)?;
-            tip = descriptor_location_type(types, tip, &prefix.path)?;
-            query
-                .steps
-                .extend(prefix.path.into_iter().map(DescriptorContentsStep::Address));
-            let declaration = terminal_psi::find_structural_type(types, tip)?;
-            let element = match declaration.shape {
-                StructuralTypeShape::FixedArray { element, .. }
-                | StructuralTypeShape::ElementView { element, .. } => element,
-                _ => return None,
-            };
-            let selector = select(*index);
-            let fixed = inline_selected_index(&declaration.shape, selector.as_ref());
-            query.steps.push(match fixed {
-                Some(index) => {
-                    DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(index))
-                }
-                None => DescriptorContentsStep::Element {
-                    element,
-                    selector: selector.map(Box::new),
-                },
-            });
-            tip = element;
-            static_path.clear();
-        } else {
-            static_path.push(segment.clone());
+        match segment {
+            StructuralPathSegment::RuntimeIndex { index, .. } => {
+                let prefix = descriptor_location(types, root, tip, &static_path, None)?;
+                tip = descriptor_location_type(types, tip, &prefix.path)?;
+                query
+                    .steps
+                    .extend(prefix.path.into_iter().map(DescriptorContentsStep::Address));
+                let declaration = terminal_psi::find_structural_type(types, tip)?;
+                let element = match declaration.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                let selector = select(*index);
+                let fixed = inline_selected_index(&declaration.shape, selector.as_ref());
+                query.steps.push(match fixed {
+                    Some(index) => {
+                        DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(index))
+                    }
+                    None => DescriptorContentsStep::Element {
+                        element,
+                        selector: selector.map(Box::new),
+                    },
+                });
+                tip = element;
+                static_path.clear();
+            }
+            StructuralPathSegment::FixedIndex(idx) => {
+                let prefix = descriptor_location(types, root, tip, &static_path, None)?;
+                tip = descriptor_location_type(types, tip, &prefix.path)?;
+                query
+                    .steps
+                    .extend(prefix.path.into_iter().map(DescriptorContentsStep::Address));
+                let declaration = terminal_psi::find_structural_type(types, tip)?;
+                let (step, element) = fixed_index_contents_step(&declaration.shape, *idx)?;
+                query.steps.push(step);
+                tip = element;
+                static_path.clear();
+            }
+            _ => {
+                static_path.push(segment.clone());
+            }
         }
     }
     let suffix = descriptor_location(types, root, tip, &static_path, final_field)?;
@@ -1246,6 +1261,35 @@ pub fn descriptor_contents_query_with(
         .extend(suffix.path.into_iter().map(DescriptorContentsStep::Address));
     query.validate(types, root_type)?;
     Some(query)
+}
+
+fn fixed_index_contents_step(
+    shape: &StructuralTypeShape,
+    idx: u64,
+) -> Option<(DescriptorContentsStep, StructuralTypeId)> {
+    match shape {
+        StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(extent),
+        } => {
+            if idx >= *extent {
+                return None;
+            }
+            Some((
+                DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(idx)),
+                *element,
+            ))
+        }
+        StructuralTypeShape::FixedArray { element, .. }
+        | StructuralTypeShape::ElementView { element, .. } => Some((
+            DescriptorContentsStep::Element {
+                element: *element,
+                selector: None,
+            },
+            *element,
+        )),
+        _ => None,
+    }
 }
 
 fn descriptor_contents_query_for_origin_path(
@@ -1278,6 +1322,20 @@ fn descriptor_contents_query_for_origin_path(
                     element,
                     selector: None,
                 });
+                tip = element;
+                static_path.clear();
+            }
+            terminal_psi::ReferenceOriginProjection::Exact(StructuralPathSegment::FixedIndex(
+                idx,
+            )) => {
+                let prefix = descriptor_location(types, root, tip, &static_path, None)?;
+                tip = descriptor_location_type(types, tip, &prefix.path)?;
+                query
+                    .steps
+                    .extend(prefix.path.into_iter().map(DescriptorContentsStep::Address));
+                let declaration = terminal_psi::find_structural_type(types, tip)?;
+                let (step, element) = fixed_index_contents_step(&declaration.shape, *idx)?;
+                query.steps.push(step);
                 tip = element;
                 static_path.clear();
             }
@@ -1327,33 +1385,48 @@ pub(crate) fn descriptor_contents_query_with_indexed(
     let mut tip = root_type;
     let mut static_path = Vec::new();
     for segment in path {
-        if let StructuralPathSegment::RuntimeIndex { index: idx, .. } = segment {
-            let prefix = index.descriptor_location(root, tip, &static_path, None)?;
-            tip = index.descriptor_location_type(tip, &prefix.path)?;
-            query
-                .steps
-                .extend(prefix.path.into_iter().map(DescriptorContentsStep::Address));
-            let declaration = index.find(tip)?;
-            let element = match declaration.shape {
-                StructuralTypeShape::FixedArray { element, .. }
-                | StructuralTypeShape::ElementView { element, .. } => element,
-                _ => return None,
-            };
-            let selector = select(*idx);
-            let fixed = inline_selected_index(&declaration.shape, selector.as_ref());
-            query.steps.push(match fixed {
-                Some(index) => {
-                    DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(index))
-                }
-                None => DescriptorContentsStep::Element {
-                    element,
-                    selector: selector.map(Box::new),
-                },
-            });
-            tip = element;
-            static_path.clear();
-        } else {
-            static_path.push(segment.clone());
+        match segment {
+            StructuralPathSegment::RuntimeIndex { index: idx, .. } => {
+                let prefix = index.descriptor_location(root, tip, &static_path, None)?;
+                tip = index.descriptor_location_type(tip, &prefix.path)?;
+                query
+                    .steps
+                    .extend(prefix.path.into_iter().map(DescriptorContentsStep::Address));
+                let declaration = index.find(tip)?;
+                let element = match declaration.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                let selector = select(*idx);
+                let fixed = inline_selected_index(&declaration.shape, selector.as_ref());
+                query.steps.push(match fixed {
+                    Some(index) => {
+                        DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(index))
+                    }
+                    None => DescriptorContentsStep::Element {
+                        element,
+                        selector: selector.map(Box::new),
+                    },
+                });
+                tip = element;
+                static_path.clear();
+            }
+            StructuralPathSegment::FixedIndex(idx) => {
+                let prefix = index.descriptor_location(root, tip, &static_path, None)?;
+                tip = index.descriptor_location_type(tip, &prefix.path)?;
+                query
+                    .steps
+                    .extend(prefix.path.into_iter().map(DescriptorContentsStep::Address));
+                let declaration = index.find(tip)?;
+                let (step, element) = fixed_index_contents_step(&declaration.shape, *idx)?;
+                query.steps.push(step);
+                tip = element;
+                static_path.clear();
+            }
+            _ => {
+                static_path.push(segment.clone());
+            }
         }
     }
     let suffix = index.descriptor_location(root, tip, &static_path, final_field)?;

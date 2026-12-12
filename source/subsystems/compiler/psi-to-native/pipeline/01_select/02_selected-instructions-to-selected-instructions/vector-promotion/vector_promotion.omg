@@ -258,7 +258,7 @@ public machine compute_in_call_cycle(
     {
         transition c < num_blocks {
             true -> {
-                match (has_call_mask & bit_u64(c)) == 0u64 {
+                match (has_call_mask & bit_u64(c)) == 0u64 || (acc & bit_u64(c)) != 0u64 {
                     true -> scan(num_blocks, succ_masks, pred_masks, has_call_mask, c + 1u64, acc),
                     _ -> {
                         let fwd: u64 = reach_from(succ_masks, num_blocks, succ_masks[c]);
@@ -312,4 +312,138 @@ public machine can_fuse_movemask_pair(
     has_vec_bitwise_op: bool
 ) -> bool {
     has_vec_bitwise_op && lhs_vreg != rhs_vreg && lhs_has_mm_def && rhs_has_mm_def && !any_chain_deleted
+}
+
+/// 1:1 port of bitset backward chunk liveness in `vector_promotion::compute_chunk_liveness`.
+/// Each `u64` entry is a 64-chunk bitmask for that block.
+public machine compute_chunk_liveness(
+    num_blocks: u64,
+    succ_masks: @[u64],
+    chunk_use_masks: @[u64],
+    chunk_kill_masks: @[u64],
+    edge_read_masks: @[u64],
+    live_in_out: @mutable [u64]
+)
+    requires num_blocks <= 64u64
+        && num_blocks <= succ_masks.length
+        && num_blocks <= chunk_use_masks.length
+        && num_blocks <= chunk_kill_masks.length
+        && num_blocks <= edge_read_masks.length
+        && num_blocks <= live_in_out.length
+{
+    init_live(num_blocks, live_in_out, 0u64);
+    let max_rounds: u64 = num_blocks + 1u64;
+    run_fixpoint(num_blocks, succ_masks, chunk_use_masks, chunk_kill_masks, edge_read_masks, live_in_out, max_rounds);
+
+    machine init_live(
+        num_blocks: u64,
+        live_in_out: @mutable [u64],
+        block_index: u64
+    )
+        requires num_blocks <= live_in_out.length && block_index <= num_blocks
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            true -> {
+                live_in_out[block_index] = 0u64;
+                init_live(num_blocks, live_in_out, block_index + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine union_succ_live(
+        num_blocks: u64,
+        succ_mask: u64,
+        live_in_out: @[u64],
+        succ_index: u64,
+        acc_mask: u64
+    ) -> u64
+        requires num_blocks <= 64u64 && num_blocks <= live_in_out.length && succ_index <= num_blocks
+        terminates by num_blocks - succ_index
+    {
+        transition succ_index < num_blocks {
+            true -> {
+                let next_mask: u64 = match (succ_mask & bit_u64(succ_index)) != 0u64 {
+                    true -> acc_mask | live_in_out[succ_index],
+                    false -> acc_mask
+                };
+                union_succ_live(num_blocks, succ_mask, live_in_out, succ_index + 1u64, next_mask)
+            },
+            false -> acc_mask
+        }
+    }
+
+    machine sweep_reverse(
+        num_blocks: u64,
+        succ_masks: @[u64],
+        chunk_use_masks: @[u64],
+        chunk_kill_masks: @[u64],
+        edge_read_masks: @[u64],
+        live_in_out: @mutable [u64],
+        remaining: u64,
+        changed: bool
+    ) -> bool
+        requires num_blocks <= 64u64
+            && num_blocks <= succ_masks.length
+            && num_blocks <= chunk_use_masks.length
+            && num_blocks <= chunk_kill_masks.length
+            && num_blocks <= edge_read_masks.length
+            && num_blocks <= live_in_out.length
+            && remaining <= num_blocks
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> changed,
+            false -> {
+                let block_index: u64 = remaining - 1u64;
+                let out_mask: u64 = union_succ_live(num_blocks, succ_masks[block_index], @live_in_out[..], 0u64, edge_read_masks[block_index]);
+                let next_in: u64 = chunk_use_masks[block_index] | (out_mask & (~chunk_kill_masks[block_index]));
+                let block_changed: bool = next_in != live_in_out[block_index];
+                live_in_out[block_index] = next_in;
+                sweep_reverse(
+                    num_blocks,
+                    succ_masks,
+                    chunk_use_masks,
+                    chunk_kill_masks,
+                    edge_read_masks,
+                    live_in_out,
+                    remaining - 1u64,
+                    changed || block_changed
+                )
+            }
+        }
+    }
+
+    machine run_fixpoint(
+        num_blocks: u64,
+        succ_masks: @[u64],
+        chunk_use_masks: @[u64],
+        chunk_kill_masks: @[u64],
+        edge_read_masks: @[u64],
+        live_in_out: @mutable [u64],
+        remaining_rounds: u64
+    )
+        requires num_blocks <= 64u64
+            && num_blocks <= succ_masks.length
+            && num_blocks <= chunk_use_masks.length
+            && num_blocks <= chunk_kill_masks.length
+            && num_blocks <= edge_read_masks.length
+            && num_blocks <= live_in_out.length
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds == 0u64 {
+            true -> {
+            },
+            false -> {
+                let changed: bool = sweep_reverse(num_blocks, succ_masks, chunk_use_masks, chunk_kill_masks, edge_read_masks, live_in_out, num_blocks, false);
+                match changed {
+                    true -> run_fixpoint(num_blocks, succ_masks, chunk_use_masks, chunk_kill_masks, edge_read_masks, live_in_out, remaining_rounds - 1u64),
+                    false -> {
+                    }
+                }
+            }
+        }
+    }
 }

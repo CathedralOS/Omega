@@ -625,13 +625,134 @@ pub(super) fn close_machine_argument_with_owner(
     let Some(selected) = argument.application.as_ref() else {
         return Ok(true);
     };
-    if selected.member.is_valid()
-        || !selected.lifetime_arguments.is_empty()
-        || argument.evidence_projection.is_some()
-        || argument.const_literal.is_some()
-        || (argument.type_reference.is_valid()
-            && !matches!(program.type_reference_table.type_reference(argument.type_reference),
-                TypeReferenceNode::Named { symbol, .. } if *symbol == argument.symbol))
+    if argument.evidence_projection.is_some() || argument.const_literal.is_some() {
+        return Err(unserved(
+            "a static callback application needs an exact named machine and its static arguments",
+        ));
+    }
+    if selected.member.is_valid() {
+        let Some(conformance) = program.conformance_by_symbol(argument.symbol).cloned() else {
+            return Err(unserved(
+                "a static callback application needs an exact named machine and its static arguments",
+            ));
+        };
+        if !selected.arguments.is_empty() || !conformance.type_parameters.is_empty() {
+            return Err(unserved(
+                "a static callback application needs an exact named machine and its static arguments",
+            ));
+        }
+        if selected.lifetime_arguments.len() != conformance.lifetime_parameters.len() {
+            return Err(Stop::Rejected(format!(
+                "callback implementation `{}` expects {} lifetime argument(s), got {}",
+                program.symbols.name(conformance.symbol),
+                conformance.lifetime_parameters.len(),
+                selected.lifetime_arguments.len(),
+            )));
+        }
+        let conformance_lifetimes = selected.lifetime_arguments.clone();
+        for lifetime in &conformance_lifetimes {
+            if crate::source_state::type_identity::lifetime_parameter_identity(
+                program,
+                owner,
+                lifetime.as_str(),
+            )
+            .is_none()
+            {
+                return Err(Stop::Rejected(format!(
+                    "callback lifetime argument `'{}` is not in scope",
+                    lifetime.as_str(),
+                )));
+            }
+        }
+        let Some(mut member_arg) = program
+            .expression_table
+            .static_member(selected.member)
+            .cloned()
+        else {
+            return Err(unserved(
+                "a static callback application lost its implementation member",
+            ));
+        };
+        let member_closed = if member_arg.application.is_some() {
+            close_machine_argument_with_owner(program, owner, &mut member_arg, generated)?
+        } else {
+            true
+        };
+        if !member_closed {
+            return Ok(false);
+        }
+        if member_arg.application.is_some() {
+            return Err(unserved(
+                "a static callback application needs an exact named machine and its static arguments",
+            ));
+        }
+        let resolved_symbol = if let Some((member_machine, names_state)) =
+            entered_machine(program, member_arg.symbol)
+        {
+            let mut rows = conformance
+                .rows
+                .iter()
+                .filter(|row| row.realization_machine == member_machine);
+            let Some(row) = rows.next() else {
+                return Err(unserved(
+                    "a static callback application names no realization of that implementation",
+                ));
+            };
+            if rows.next().is_some() {
+                return Err(unserved(
+                    "a static callback application matches multiple realizations",
+                ));
+            }
+            if names_state {
+                row.realization_state
+            } else {
+                row.realization_machine
+            }
+        } else {
+            let mut rows = conformance
+                .rows
+                .iter()
+                .filter(|row| row.requirement == member_arg.symbol);
+            let Some(row) = rows.next() else {
+                return Err(unserved(
+                    "a static callback application names no realization of that implementation",
+                ));
+            };
+            if rows.next().is_some() {
+                return Err(unserved(
+                    "a static callback application matches multiple realizations",
+                ));
+            }
+            row.realization_machine
+        };
+        argument.symbol = resolved_symbol;
+        if member_arg.authored_selection.is_some() {
+            argument.authored_selection = member_arg.authored_selection;
+        }
+        if !member_arg.path.is_empty() {
+            argument.path = member_arg.path;
+        }
+        argument.type_reference = TypeReferenceHandle::invalid();
+        argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
+        argument.application = if conformance_lifetimes.is_empty() {
+            None
+        } else {
+            Some(Box::new(
+                crate::source_state::expression::StaticSymbolApplication {
+                    member: Default::default(),
+                    lifetime_arguments: conformance_lifetimes,
+                    arguments: Box::default(),
+                },
+            ))
+        };
+        return Ok(true);
+    }
+    if argument.type_reference.is_valid()
+        && !matches!(program.type_reference_table.type_reference(argument.type_reference),
+            TypeReferenceNode::Named { symbol, .. } if *symbol == argument.symbol)
+        && !matches!(program.type_reference_table.type_reference(argument.type_reference),
+            TypeReferenceNode::Generic { base_symbol, arguments, .. }
+                if *base_symbol == argument.symbol && arguments.is_empty())
     {
         return Err(unserved(
             "a static callback application needs an exact named machine and its static arguments",
@@ -645,18 +766,61 @@ pub(super) fn close_machine_argument_with_owner(
     let machine = program.machine_by_symbol(callee).ok_or(unserved(
         "a static callback application has no body-bearing declaration",
     ))?;
-    if !machine_has_callable_parameters(machine) && selected.arguments.is_empty() {
-        if program
-            .executable_application_template(callee)
-            .map_err(Stop::Defect)?
+    let callback_lifetimes = selected.lifetime_arguments.clone();
+    if !callback_lifetimes.is_empty() {
+        let declared_lifetime_count = if !machine.lifetime_parameters.is_empty() {
+            machine.lifetime_parameters.len()
+        } else if let Some((conformance, _)) = program.owned_conformance_realization(callee) {
+            conformance.lifetime_parameters.len()
+        } else {
+            0
+        };
+        if callback_lifetimes.len() != declared_lifetime_count {
+            return Err(Stop::Rejected(format!(
+                "callback `{}` expects {} lifetime argument(s), got {}",
+                program.symbols.name(callee),
+                declared_lifetime_count,
+                callback_lifetimes.len(),
+            )));
+        }
+        for lifetime in &callback_lifetimes {
+            if crate::source_state::type_identity::lifetime_parameter_identity(
+                program,
+                owner,
+                lifetime.as_str(),
+            )
             .is_none()
+            {
+                return Err(Stop::Rejected(format!(
+                    "callback lifetime argument `'{}` is not in scope",
+                    lifetime.as_str(),
+                )));
+            }
+        }
+    }
+    if !machine_has_callable_parameters(machine) && selected.arguments.is_empty() {
+        if callback_lifetimes.is_empty()
+            && program
+                .executable_application_template(callee)
+                .map_err(Stop::Defect)?
+                .is_none()
         {
             return Err(unserved(
                 "a static callback application binds no declared parameter",
             ));
         }
         argument.type_reference = TypeReferenceHandle::invalid();
-        argument.application = None;
+        argument.application = if callback_lifetimes.is_empty() {
+            None
+        } else {
+            Some(Box::new(
+                crate::source_state::expression::StaticSymbolApplication {
+                    member: Default::default(),
+                    lifetime_arguments: callback_lifetimes,
+                    arguments: Box::default(),
+                },
+            ))
+        };
         argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
         return Ok(true);
     }
@@ -672,17 +836,28 @@ pub(super) fn close_machine_argument_with_owner(
         ));
     }
     if parameters.is_empty() {
-        if program
-            .executable_application_template(callee)
-            .map_err(Stop::Defect)?
-            .is_none()
+        if callback_lifetimes.is_empty()
+            && program
+                .executable_application_template(callee)
+                .map_err(Stop::Defect)?
+                .is_none()
         {
             return Err(unserved(
                 "a static callback application binds no declared parameter",
             ));
         }
         argument.type_reference = TypeReferenceHandle::invalid();
-        argument.application = None;
+        argument.application = if callback_lifetimes.is_empty() {
+            None
+        } else {
+            Some(Box::new(
+                crate::source_state::expression::StaticSymbolApplication {
+                    member: Default::default(),
+                    lifetime_arguments: callback_lifetimes,
+                    arguments: Box::default(),
+                },
+            ))
+        };
         argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
         return Ok(true);
     }
@@ -726,7 +901,17 @@ pub(super) fn close_machine_argument_with_owner(
     // that exact executable entry and keeps the original authored occurrence.
     argument.symbol = if names_state { state } else { machine };
     argument.type_reference = TypeReferenceHandle::invalid();
-    argument.application = None;
+    argument.application = if callback_lifetimes.is_empty() {
+        None
+    } else {
+        Some(Box::new(
+            crate::source_state::expression::StaticSymbolApplication {
+                member: Default::default(),
+                lifetime_arguments: callback_lifetimes,
+                arguments: Box::default(),
+            },
+        ))
+    };
     argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
     Ok(true)
 }

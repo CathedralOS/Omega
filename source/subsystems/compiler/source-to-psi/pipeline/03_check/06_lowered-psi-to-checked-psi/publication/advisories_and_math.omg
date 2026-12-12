@@ -254,19 +254,23 @@ machine find_carrier_insert_pos(
     table: @[MathCarrierRow],
     lo: u64,
     hi: u64,
-    type_identity: u64,
-    remaining_steps: u64
+    type_identity: u64
 ) -> u64
     requires lo <= hi && hi <= table.length
-    terminates by remaining_steps
+    terminates by hi - lo
 {
-    match remaining_steps > 0u64 && lo < hi {
+    match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match table[mid].type_identity < type_identity {
-                true -> find_carrier_insert_pos(table, mid + 1u64, hi, type_identity, remaining_steps - 1u64),
-                false -> find_carrier_insert_pos(table, lo, mid, type_identity, remaining_steps - 1u64)
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true ->
+                    match table[mid].type_identity < type_identity {
+                        true -> find_carrier_insert_pos(table, next_lo, hi, type_identity),
+                        false -> find_carrier_insert_pos(table, lo, mid, type_identity)
+                    }
             }
         }
     }
@@ -302,27 +306,43 @@ machine publish_math_step(
         false -> MathPublishResult { status: MATH_OK, total_len: cur_len },
         true -> {
             let row: MathCarrierRow = judged[idx];
-            let pos: u64 = find_carrier_insert_pos(table, 0u64, cur_len, row.type_identity, cur_len);
-            match pos < cur_len && pos < table.length && table[pos].type_identity == row.type_identity {
+            let append_fast: bool = match cur_len == 0u64 {
+                true -> true,
+                false -> table[cur_len - 1u64].type_identity < row.type_identity
+            };
+            match append_fast {
                 true ->
-                    match table[pos].carrier_key == row.carrier_key {
-                        true -> publish_math_step(judged, idx + 1u64, table, cur_len),
-                        false -> MathPublishResult { status: MATH_CONFLICT, total_len: cur_len }
-                    },
-                false ->
-                    match cur_len < table.length && pos <= cur_len {
+                    match cur_len < table.length {
                         false -> MathPublishResult { status: MATH_CAPACITY, total_len: cur_len },
                         true -> {
-                            let target: u64 = shift_carriers_right(table, pos, cur_len);
-                            match target < table.length {
+                            table[cur_len] = row;
+                            publish_math_step(judged, idx + 1u64, table, cur_len + 1u64)
+                        }
+                    },
+                false -> {
+                    let pos: u64 = find_carrier_insert_pos(table, 0u64, cur_len, row.type_identity);
+                    match pos < cur_len && pos < table.length && table[pos].type_identity == row.type_identity {
+                        true ->
+                            match table[pos].carrier_key == row.carrier_key {
+                                true -> publish_math_step(judged, idx + 1u64, table, cur_len),
+                                false -> MathPublishResult { status: MATH_CONFLICT, total_len: cur_len }
+                            },
+                        false ->
+                            match cur_len < table.length && pos <= cur_len {
                                 false -> MathPublishResult { status: MATH_CAPACITY, total_len: cur_len },
                                 true -> {
-                                    table[target] = row;
-                                    publish_math_step(judged, idx + 1u64, table, cur_len + 1u64)
+                                    let target: u64 = shift_carriers_right(table, pos, cur_len);
+                                    match target < table.length {
+                                        false -> MathPublishResult { status: MATH_CAPACITY, total_len: cur_len },
+                                        true -> {
+                                            table[target] = row;
+                                            publish_math_step(judged, idx + 1u64, table, cur_len + 1u64)
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
+                }
             }
         }
     }

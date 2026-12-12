@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use semantic_vocabulary::PlaceId;
 
-use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
+use crate::descriptors::descriptor_lifetimes::{
+    DescriptorContentsStep, DescriptorLocation, DescriptorPathSegment,
+};
 
 // A step that changes one root's row copies that root's whole page, and the
 // saved state that later drops the copy frees all of it. Analysis changes a
@@ -35,17 +37,6 @@ pub(super) enum PageData<Value> {
 }
 
 type Page<Value> = (u64, Arc<PageData<Value>>);
-
-#[inline]
-fn cmp_key_parts(
-    key: &DescriptorLocation,
-    root: PlaceId,
-    path: &[DescriptorPathSegment],
-) -> Ordering {
-    key.root
-        .cmp(&root)
-        .then_with(|| key.path.as_slice().cmp(path))
-}
 
 #[inline]
 fn chunk_index_for<Value>(
@@ -122,22 +113,22 @@ impl<Value> PageData<Value> {
     }
 
     #[inline]
-    fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
-        match self {
-            Self::Flat(rows) => {
-                let idx = rows.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
-                Some(&rows[idx].1)
-            }
+    fn get_by(&self, compare: impl Fn(&DescriptorLocation) -> Ordering) -> Option<&Value> {
+        let rows = match self {
+            Self::Flat(rows) => rows,
             Self::Chunked(chunks) => {
-                let after = chunks.partition_point(|chunk| chunk[0].0 <= *location);
-                if after == 0 {
-                    return None;
-                }
-                let chunk = &chunks[after - 1];
-                let idx = chunk.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
-                Some(&chunk[idx].1)
+                let after =
+                    chunks.partition_point(|chunk| compare(&chunk[0].0) != Ordering::Greater);
+                chunks[after.checked_sub(1)?].as_ref()
             }
-        }
+        };
+        let index = rows.binary_search_by(|(key, _)| compare(key)).ok()?;
+        Some(&rows[index].1)
+    }
+
+    #[inline]
+    fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
+        self.get_by(|key| key.cmp(location))
     }
 
     #[inline]
@@ -146,57 +137,40 @@ impl<Value> PageData<Value> {
         root: PlaceId,
         path: &[DescriptorPathSegment],
     ) -> Option<&Value> {
-        match self {
-            Self::Flat(rows) => {
-                let idx = rows
-                    .binary_search_by(|(key, _)| cmp_key_parts(key, root, path))
-                    .ok()?;
-                Some(&rows[idx].1)
-            }
-            Self::Chunked(chunks) => {
-                let after = chunks.partition_point(|chunk| {
-                    cmp_key_parts(&chunk[0].0, root, path) != Ordering::Greater
-                });
-                if after == 0 {
-                    return None;
+        self.get_by(|key| {
+            key.root
+                .cmp(&root)
+                .then_with(|| key.path.as_slice().cmp(path))
+        })
+    }
+
+    /// Compare address steps in stored path order without materializing a path.
+    /// A dynamic element sorts after all addresses and cannot be an exact hit.
+    #[inline]
+    pub(super) fn get_by_steps(
+        &self,
+        root: PlaceId,
+        steps: &[DescriptorContentsStep],
+    ) -> Option<&Value> {
+        self.get_by(|key| {
+            key.root.cmp(&root).then_with(|| {
+                for (segment, step) in key.path.iter().zip(steps) {
+                    let DescriptorContentsStep::Address(address) = step else {
+                        return Ordering::Less;
+                    };
+                    let order = segment.cmp(address);
+                    if order != Ordering::Equal {
+                        return order;
+                    }
                 }
-                let chunk = &chunks[after - 1];
-                let idx = chunk
-                    .binary_search_by(|(key, _)| cmp_key_parts(key, root, path))
-                    .ok()?;
-                Some(&chunk[idx].1)
-            }
-        }
+                key.path.len().cmp(&steps.len())
+            })
+        })
     }
 
     #[inline]
     fn get_whole(&self, root: PlaceId) -> Option<&Value> {
-        match self {
-            Self::Flat(rows) => {
-                let idx = rows
-                    .binary_search_by(|(key, _)| {
-                        (key.root, !key.path.is_empty()).cmp(&(root, false))
-                    })
-                    .ok()?;
-                Some(&rows[idx].1)
-            }
-            Self::Chunked(chunks) => {
-                let after = chunks.partition_point(|chunk| {
-                    let first = &chunk[0].0;
-                    (first.root, !first.path.is_empty()) <= (root, false)
-                });
-                if after == 0 {
-                    return None;
-                }
-                let chunk = &chunks[after - 1];
-                let idx = chunk
-                    .binary_search_by(|(key, _)| {
-                        (key.root, !key.path.is_empty()).cmp(&(root, false))
-                    })
-                    .ok()?;
-                Some(&chunk[idx].1)
-            }
-        }
+        self.get_by(|key| (key.root, !key.path.is_empty()).cmp(&(root, false)))
     }
 
     fn iter_from(&self, start: &DescriptorLocation) -> PageRowsIter<'_, Value> {
@@ -1510,84 +1484,69 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
     /// Merge a strictly sorted, deduplicated batch of entries into `self` in
     /// O(N + M) per touched chunk instead of repeated O(N) `Vec::insert` shifts.
     /// Existing keys are overwritten by the incoming values, matching `insert`.
-    pub(super) fn extend_sorted(&mut self, entries: Vec<(DescriptorLocation, Value)>) {
-        debug_assert!(entries.windows(2).all(|w| w[0].0 < w[1].0));
-        if entries.is_empty() {
-            return;
-        }
+    pub(super) fn extend_sorted(&mut self, entries: ChunkRows<Value>) {
+        debug_assert!(entries.windows(2).all(|pair| pair[0].0 < pair[1].0));
         if entries.len() <= 4 {
             for (location, value) in entries {
                 self.insert(location, value);
             }
             return;
         }
-        let mut iter = entries.into_iter().peekable();
-        let mut page_cursor = 0usize;
-        while let Some((first_loc, _)) = iter.peek() {
-            let page_num = (first_loc.root.get() - 1) / ROOTS_PER_PAGE;
-            let mut chunk = Vec::new();
-            while let Some((loc, _)) = iter.peek() {
-                if (loc.root.get() - 1) / ROOTS_PER_PAGE != page_num {
-                    break;
-                }
-                chunk.push(iter.next().expect("peeked entry"));
-            }
-            let rel = self.pages[page_cursor..]
-                .binary_search_by_key(&page_num, |(existing_num, _)| *existing_num);
-            match rel {
-                Err(offset) => {
-                    let index = page_cursor + offset;
-                    self.pages.insert(
-                        index,
-                        (page_num, Arc::new(PageData::from_sorted_rows(chunk))),
-                    );
-                    page_cursor = index + 1;
-                }
-                Ok(offset) => {
-                    let index = page_cursor + offset;
-                    extend_sorted_page(&mut self.pages[index].1, chunk);
-                    page_cursor = index + 1;
-                }
-            }
-        }
+        self.apply_sorted_pages(entries, extend_sorted_page);
     }
 
     /// Replace each root in a strictly sorted, deduplicated batch and drain all
     /// strict descendants of each root from existing rows, in O(N + M) per
     /// touched chunk instead of repeated O(N) `replace_subtree` shifts.
-    pub(super) fn replace_subtrees_sorted(&mut self, entries: Vec<(DescriptorLocation, Value)>) {
-        debug_assert!(entries.windows(2).all(|w| w[0].0 < w[1].0));
-        if entries.is_empty() {
+    pub(super) fn replace_subtrees_sorted(&mut self, entries: ChunkRows<Value>) {
+        debug_assert!(entries.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        self.apply_sorted_pages(entries, replace_subtrees_page);
+    }
+
+    fn apply_sorted_pages(
+        &mut self,
+        entries: ChunkRows<Value>,
+        update_existing: impl Fn(&mut Arc<PageData<Value>>, ChunkRows<Value>),
+    ) {
+        let Some((first, _)) = entries.first() else {
+            return;
+        };
+        let page_number =
+            |location: &DescriptorLocation| (location.root.get() - 1) / ROOTS_PER_PAGE;
+        let mut page_cursor = 0;
+        let mut apply_page = |number, rows| {
+            let position = self.pages[page_cursor..].binary_search_by_key(&number, |page| page.0);
+            match position {
+                Ok(offset) => {
+                    page_cursor += offset;
+                    update_existing(&mut self.pages[page_cursor].1, rows);
+                }
+                Err(offset) => {
+                    page_cursor += offset;
+                    self.pages.insert(
+                        page_cursor,
+                        (number, Arc::new(PageData::from_sorted_rows(rows))),
+                    );
+                }
+            }
+            page_cursor += 1;
+        };
+
+        // A batch within one page already owns the exact rows that page needs.
+        let first_page = page_number(first);
+        if page_number(&entries[entries.len() - 1].0) == first_page {
+            apply_page(first_page, entries);
             return;
         }
-        let mut iter = entries.into_iter().peekable();
-        let mut page_cursor = 0usize;
-        while let Some((first_loc, _)) = iter.peek() {
-            let page_num = (first_loc.root.get() - 1) / ROOTS_PER_PAGE;
-            let mut chunk = Vec::new();
-            while let Some((loc, _)) = iter.peek() {
-                if (loc.root.get() - 1) / ROOTS_PER_PAGE != page_num {
-                    break;
-                }
-                chunk.push(iter.next().expect("peeked entry"));
+        let mut remaining = entries.into_iter().peekable();
+        while let Some((first, _)) = remaining.peek() {
+            let number = page_number(first);
+            let mut rows = Vec::new();
+            while let Some(row) = remaining.next_if(|(location, _)| page_number(location) == number)
+            {
+                rows.push(row);
             }
-            let rel = self.pages[page_cursor..]
-                .binary_search_by_key(&page_num, |(existing_num, _)| *existing_num);
-            match rel {
-                Err(offset) => {
-                    let index = page_cursor + offset;
-                    self.pages.insert(
-                        index,
-                        (page_num, Arc::new(PageData::from_sorted_rows(chunk))),
-                    );
-                    page_cursor = index + 1;
-                }
-                Ok(offset) => {
-                    let index = page_cursor + offset;
-                    replace_subtrees_page(&mut self.pages[index].1, chunk);
-                    page_cursor = index + 1;
-                }
-            }
+            apply_page(number, rows);
         }
     }
 }
@@ -1764,21 +1723,21 @@ fn extend_sorted_page<Value: Clone + PartialEq>(
         return;
     }
     if matches!(page.as_ref(), PageData::Flat(_)) {
-        if let PageData::Flat(existing) = page.as_ref()
-            && Arc::strong_count(page) > 1
-            && page_already_matches(existing.as_slice(), &incoming)
-        {
-            return;
-        }
-        let merged = if let Some(PageData::Flat(rows)) = Arc::get_mut(page) {
-            merge_sorted_owned(std::mem::take(rows), incoming.into_iter())
+        if let Some(data) = Arc::get_mut(page) {
+            let PageData::Flat(rows) = data else {
+                unreachable!()
+            };
+            let merged = merge_sorted_owned(std::mem::take(rows), incoming.into_iter());
+            *data = PageData::from_sorted_rows(merged);
         } else {
             let PageData::Flat(existing) = page.as_ref() else {
-                unreachable!();
+                unreachable!()
             };
-            merge_sorted_cloned(existing.as_slice(), incoming.into_iter())
-        };
-        *page = Arc::new(PageData::from_sorted_rows(merged));
+            if !page_already_matches(existing, &incoming) {
+                let merged = merge_sorted_cloned(existing, incoming.into_iter());
+                *page = Arc::new(PageData::from_sorted_rows(merged));
+            }
+        }
         return;
     }
     let start_ci = {
@@ -2195,63 +2154,75 @@ fn page_already_matches<Value: PartialEq>(
     existing: &[(DescriptorLocation, Value)],
     incoming: &[(DescriptorLocation, Value)],
 ) -> bool {
-    let mut ei = 0usize;
-    for (inc_loc, inc_val) in incoming {
-        while ei < existing.len() && existing[ei].0 < *inc_loc {
-            ei += 1;
-        }
-        if ei >= existing.len() || existing[ei].0 != *inc_loc || existing[ei].1 != *inc_val {
-            return false;
-        }
-        ei += 1;
-    }
-    true
+    let mut rows = existing.iter();
+    incoming
+        .iter()
+        .all(|update| rows.find(|(key, _)| *key >= update.0) == Some(update))
 }
 
-fn merge_sorted_owned<Value>(
-    existing: Vec<(DescriptorLocation, Value)>,
-    incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
-) -> Vec<(DescriptorLocation, Value)> {
-    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
-    let mut left = existing.into_iter().peekable();
-    let mut right = incoming.peekable();
-    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-        match lk.cmp(rk) {
-            Ordering::Less => merged.push(left.next().expect("peeked")),
-            Ordering::Greater => merged.push(right.next().expect("peeked")),
-            Ordering::Equal => {
-                let _ = left.next();
-                merged.push(right.next().expect("peeked"));
-            }
-        }
+/// Apply updates in input order for each location, as sequential insertion would.
+/// Only unordered batches need a stable sort. Compact equal runs in the same buffer.
+pub(super) fn sort_and_dedup_last_wins<Value>(entries: &mut ChunkRows<Value>) {
+    let Some(first_repeat_or_inversion) =
+        entries.windows(2).position(|pair| pair[0].0 >= pair[1].0)
+    else {
+        return;
+    };
+    if !entries[first_repeat_or_inversion..].is_sorted_by(|earlier, later| earlier.0 <= later.0) {
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
     }
-    merged.extend(left);
-    merged.extend(right);
-    merged
+    // dedup_by passes the row it would discard first.
+    entries.dedup_by(|later, earlier| {
+        if later.0 != earlier.0 {
+            return false;
+        }
+        std::mem::swap(earlier, later);
+        true
+    });
+}
+
+pub(super) fn merge_sorted_owned<Value>(
+    mut existing: ChunkRows<Value>,
+    incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
+) -> ChunkRows<Value> {
+    let mut incoming = incoming.peekable();
+    let Some((first, _)) = incoming.peek() else {
+        return existing;
+    };
+    if existing.last().is_none_or(|(last, _)| last < first) {
+        existing.extend(incoming);
+        return existing;
+    }
+    merge_sorted_rows(existing.into_iter(), incoming, std::convert::identity)
 }
 
 fn merge_sorted_cloned<Value: Clone>(
     existing: &[(DescriptorLocation, Value)],
     incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
-) -> Vec<(DescriptorLocation, Value)> {
+) -> ChunkRows<Value> {
+    merge_sorted_rows(existing.iter(), incoming.peekable(), Clone::clone)
+}
+
+// Move owned rows or clone retained shared rows only after resolving equal keys.
+fn merge_sorted_rows<Value, Row: Borrow<(DescriptorLocation, Value)>>(
+    existing: impl ExactSizeIterator<Item = Row>,
+    mut incoming: std::iter::Peekable<impl ExactSizeIterator<Item = (DescriptorLocation, Value)>>,
+    retain: impl Fn(Row) -> (DescriptorLocation, Value),
+) -> ChunkRows<Value> {
     let mut merged = Vec::with_capacity(existing.len() + incoming.len());
-    let mut left = existing.iter().peekable();
-    let mut right = incoming.peekable();
-    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-        match lk.cmp(rk) {
-            Ordering::Less => {
-                let (k, v) = left.next().expect("peeked");
-                merged.push((k.clone(), v.clone()));
-            }
-            Ordering::Greater => merged.push(right.next().expect("peeked")),
+    let mut existing = existing.peekable();
+    while let (Some(previous), Some((key, _))) = (existing.peek(), incoming.peek()) {
+        match previous.borrow().0.cmp(key) {
+            Ordering::Less => merged.push(retain(existing.next().expect("peeked"))),
+            Ordering::Greater => merged.push(incoming.next().expect("peeked")),
             Ordering::Equal => {
-                let _ = left.next();
-                merged.push(right.next().expect("peeked"));
+                existing.next();
+                merged.push(incoming.next().expect("peeked"));
             }
         }
     }
-    merged.extend(left.map(|(k, v)| (k.clone(), v.clone())));
-    merged.extend(right);
+    merged.extend(existing.map(retain));
+    merged.extend(incoming);
     merged
 }
 
@@ -2264,23 +2235,8 @@ impl<Value: Clone + PartialEq> Extend<(DescriptorLocation, Value)> for LocationM
             }
             return;
         }
-        // Stable sort + keep last-write-wins matches sequential `insert`.
-        if entries.windows(2).all(|w| w[0].0 < w[1].0) {
-            self.extend_sorted(entries);
-            return;
-        }
-        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-        let mut deduped: Vec<(DescriptorLocation, Value)> = Vec::with_capacity(entries.len());
-        for entry in entries {
-            if let Some(last) = deduped.last_mut()
-                && last.0 == entry.0
-            {
-                *last = entry;
-            } else {
-                deduped.push(entry);
-            }
-        }
-        self.extend_sorted(deduped);
+        sort_and_dedup_last_wins(&mut entries);
+        self.extend_sorted(entries);
     }
 }
 
@@ -2650,6 +2606,77 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(1, Some(9)), (65, None), (u64::MAX, Some(7))]
         );
+    }
+
+    #[test]
+    fn update_compaction_keeps_the_last_write_per_exact_location() {
+        let mut nested = field(1, 2);
+        nested.path.push(DescriptorPathSegment::FixedIndex(1));
+        let mut updates = vec![
+            (root(3), 10),
+            (nested.clone(), 20),
+            (field(1, 2), 30),
+            (root(1), 40),
+            (root(3), 50),
+            (field(1, 2), 60),
+            (field(1, 1), 70),
+            (nested.clone(), 80),
+            (root(3), 90),
+        ];
+        let buffer = updates.as_ptr();
+        let expected = [
+            (root(1), 40),
+            (field(1, 1), 70),
+            (field(1, 2), 60),
+            (nested, 80),
+            (root(3), 90),
+        ];
+        sort_and_dedup_last_wins(&mut updates);
+        assert_eq!(updates, expected);
+        assert_eq!(updates.as_ptr(), buffer);
+        sort_and_dedup_last_wins(&mut updates);
+        assert_eq!(updates, expected);
+
+        updates.extend([(root(3), 100), (root(3), 110)]);
+        sort_and_dedup_last_wins(&mut updates);
+        assert_eq!(updates.len(), expected.len());
+        assert_eq!(updates.last(), Some(&(root(3), 110)));
+    }
+
+    #[test]
+    fn sorted_batches_reuse_single_page_storage_and_keep_every_row() {
+        let mut initial = Vec::with_capacity(16);
+        initial.extend((1..=8).map(|number| (field(1, number), number)));
+        let buffer = initial.as_ptr();
+        let mut locations = LocationMap::new();
+        locations.extend_sorted(initial);
+        let page = Arc::as_ptr(&locations.pages[0].1);
+        locations.extend_sorted((9..=16).map(|number| (field(1, number), number)).collect());
+        assert_eq!(Arc::as_ptr(&locations.pages[0].1), page);
+        let PageData::Flat(rows) = locations.pages[0].1.as_ref() else {
+            panic!("sixteen rows fit on a flat page");
+        };
+        assert_eq!(rows.as_ptr(), buffer);
+        assert_eq!(rows.len(), 16);
+        for number in 1..=16 {
+            assert_eq!(locations.get(&field(1, number)), Some(&number));
+        }
+
+        let saved = locations.clone();
+        locations.extend_sorted(
+            (8..=18)
+                .map(|number| (field(1, number), number + 100))
+                .collect(),
+        );
+        let common = saved.intersect_with(&locations, |left, right| left | right);
+        for number in 1..=16 {
+            assert_eq!(saved.get(&field(1, number)), Some(&number));
+            let current = if number < 8 { number } else { number + 100 };
+            assert_eq!(locations.get(&field(1, number)), Some(&current));
+            assert_eq!(common.get(&field(1, number)), Some(&(number | current)));
+        }
+        assert_eq!(locations.get(&field(1, 18)), Some(&118));
+        assert_eq!(common.get(&field(1, 17)), None);
     }
 
     #[test]

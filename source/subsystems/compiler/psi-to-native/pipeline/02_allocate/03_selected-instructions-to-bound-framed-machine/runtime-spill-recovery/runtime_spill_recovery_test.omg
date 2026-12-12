@@ -39,15 +39,26 @@ public machine test_candidates_loop_weights_and_neighbors()
     require_true(|cand|::loop_depth_weight(3u32) == 64u64);
     require_true(|cand|::loop_depth_weight(20u32) == 281474976710656u64);
 
-    // Recovery candidate classification.
+    // Recovery candidate classification (including 512-bit AVX-512 scratch integer parity).
     require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_RESULT, |cand|::SCALAR_INTEGER, 64u16, false, false, false, false));
     require_true(!|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_RESULT, |cand|::SCALAR_INTEGER, 64u16, true, false, false, false));
     require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_INTEGER, 128u16, false, false, false, false));
+    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_INTEGER, 512u16, false, false, false, false));
     require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_FLOAT, 64u16, false, true, false, false));
     require_true(!|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_FLOAT, 64u16, false, false, false, false));
     require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_BOOL, 1u16, false, false, true, false));
     require_true(|cand|::is_zero_relief_range(2u64, 1u64, 0u64, false));
     require_true(!|cand|::is_zero_relief_range(2u64, 1u64, 1u64, false));
+
+    // Conditional cold-call depth discounting:
+    // Loop over {B1 (header, call), B2 (cold side-branch, call), B3 (latch -> B1)}.
+    // B1 dominates latch B3 -> keeps depth 1; B2 does NOT dominate latch B3 -> discounted to 0.
+    let dom_masks: [u64; 4] = [1u64, 3u64, 7u64, 11u64];
+    let has_call_mask: u64 = (1u64 << 1u64) | (1u64 << 2u64);
+    let latch_mask: u64 = 1u64 << 3u64;
+    mutable loop_depths: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
+    |cand|::discount_conditional_cold_call_depths(4u64, has_call_mask, latch_mask, @dom_masks[..], @mutable loop_depths[..]);
+    require_true(loop_depths[0u64] == 0u32 && loop_depths[1u64] == 1u32 && loop_depths[2u64] == 0u32 && loop_depths[3u64] == 1u32);
 
     // Loop use scoring across two nested loop domains + edge transfer uses.
     let domains: [|cand|::LoopDomain; 2] = [
@@ -87,7 +98,8 @@ public machine test_spill_widths_and_established_stores()
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 64u16) == |u|::SPILL_WIDTH_WORD);
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 128u16) == |u|::SPILL_WIDTH_PACKED128);
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 256u16) == |u|::SPILL_WIDTH_PACKED256);
-    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 512u16) == |u|::SPILL_WIDTH_NONE);
+    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 512u16) == |u|::SPILL_WIDTH_PACKED512);
+    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 1024u16) == |u|::SPILL_WIDTH_NONE);
     require_true(|u|::classify_spill_width(|cand|::SCALAR_FLOAT, 64u16) == |u|::SPILL_WIDTH_WORD);
 
     // Definition inst 10 establishes (op=3, place=7). Writes matching (3, 7) are inst 40 and inst 15 (duplicate 40 deduped).

@@ -1,0 +1,273 @@
+use canonical_fs_and_toolchain.omg as cfs;
+use stage_entry_roots.omg as entry;
+
+public trait SourceEntryAndCanonicalFsTests {
+    machine run()
+        crashes? Trap;
+}
+
+data PoolWrite [copy] {
+    span: |entry|::TextSpan;
+    next_len: u64;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine append_literal(
+    pool: @mutable [u8],
+    pool_len: u64,
+    text: @[u8]
+) -> PoolWrite
+    requires pool_len <= pool.length
+    ensures result.next_len <= pool.length
+    crashes? Trap
+{
+    transition text.length <= pool.length - pool_len {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            copy_literal(pool, pool_len, text, 0u64);
+            let span: |entry|::TextSpan = |entry|::TextSpan { offset: pool_len, len: text.length };
+            PoolWrite { span: span, next_len: pool_len + text.length }
+        }
+    }
+}
+
+machine copy_literal(
+    pool: @mutable [u8],
+    dst: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires dst <= pool.length
+    requires src.length <= pool.length - dst
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx == src.length {
+        true -> {
+        },
+        false -> {
+            pool[dst + idx] = src[idx];
+            copy_literal(pool, dst, src, idx + 1u64)
+        }
+    }
+}
+
+public machine test_canonical_fs_diagnostics_loading_and_toolchain()
+    satisfies SourceEntryAndCanonicalFsTests::run
+    crashes? Trap
+{
+    // 1. canonical_fs mode, executable, symlink budget, and row ceiling checks.
+    require_true(|cfs|::require_canonical_mode(16749u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_OK);
+    require_true(|cfs|::require_canonical_mode(493u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE);
+
+    let f_ro: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 33060u32);
+    require_true(f_ro.status == |cfs|::CFS_OK && !f_ro.executable);
+    let f_exec: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 33133u32);
+    require_true(f_exec.status == |cfs|::CFS_OK && f_exec.executable);
+    let f_bad: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 420u32);
+    require_true(f_bad.status == |cfs|::CFS_ERR_NONCANONICAL_MODE);
+    let f_non_unix: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(false, 420u32);
+    require_true(f_non_unix.status == |cfs|::CFS_OK && !f_non_unix.executable);
+
+    let sym_ok: |cfs|::SymlinkAccountingResult = |cfs|::account_symlink_target_bytes(100u64, 28u64, 128u64);
+    require_true(sym_ok.status == |cfs|::CFS_OK && sym_ok.next_aggregate == 128u64);
+    let sym_over: |cfs|::SymlinkAccountingResult = |cfs|::account_symlink_target_bytes(100u64, 29u64, 128u64);
+    require_true(sym_over.status == |cfs|::CFS_ERR_CONTENT_LIMIT);
+
+    require_true(|cfs|::check_metadata_row_ceiling(262140u64, 4u64) == |cfs|::CFS_OK);
+    require_true(|cfs|::check_metadata_row_ceiling(262141u64, 4u64) == |cfs|::CFS_ERR_METADATA_ROW_LIMIT);
+
+    // 2. diagnostic_locations line/column & attribution.
+    mutable pool: [u8; 256];
+    let src_txt: PoolWrite = append_literal(@mutable pool[..], 0u64, "line1\nline2\nabc");
+    let pos: |cfs|::LineColumn = |cfs|::compute_line_column(@pool[..], src_txt.span.offset, src_txt.span.len, 14u64);
+    require_true(pos.line == 3u32 && pos.column == 3u32);
+
+    let files: [|cfs|::AdmittedSourceFile; 1] = [|cfs|::AdmittedSourceFile { source_id: 7u64, file_id: 70u64, has_package: true, package_id: 700u64, text_offset: src_txt.span.offset, text_len: src_txt.span.len }];
+    mutable diags: [|cfs|::DiagnosticRecord; 3];
+    diags[0u64] = |cfs|::DiagnosticRecord {
+        has_resolved_location: false,
+        has_source_span: true,
+        is_default_span: false,
+        source_id: 7u64,
+        span_start: 8u64,
+        resolved_package_id: 0u64,
+        resolved_has_package: false,
+        resolved_file_id: 0u64,
+        resolved_line: 0u32,
+        resolved_column: 0u32
+    };
+    diags[1u64] = |cfs|::DiagnosticRecord {
+        has_resolved_location: true,
+        has_source_span: true,
+        is_default_span: false,
+        source_id: 7u64,
+        span_start: 0u64,
+        resolved_package_id: 999u64,
+        resolved_has_package: true,
+        resolved_file_id: 1u64,
+        resolved_line: 9u32,
+        resolved_column: 9u32
+    };
+    diags[2u64] = |cfs|::DiagnosticRecord {
+        has_resolved_location: false,
+        has_source_span: true,
+        is_default_span: true,
+        source_id: 7u64,
+        span_start: 0u64,
+        resolved_package_id: 0u64,
+        resolved_has_package: false,
+        resolved_file_id: 0u64,
+        resolved_line: 0u32,
+        resolved_column: 0u32
+    };
+    |cfs|::attribute_diagnostics(@pool[..], @mutable diags[..], 3u64, @files[..], 1u64, true);
+    require_true(diags[0u64].has_resolved_location && diags[0u64].resolved_has_package && diags[0u64].resolved_package_id == 700u64 && diags[0u64].resolved_file_id == 70u64
+        && diags[0u64].resolved_line == 2u32 && diags[0u64].resolved_column == 3u32);
+    // Already-resolved diagnostic untouched; default span skipped.
+    require_true(diags[1u64].resolved_package_id == 999u64 && diags[1u64].resolved_line == 9u32);
+    require_true(!diags[2u64].has_resolved_location);
+
+    // 3. source_loading preserves order & distinct scopes and reports first unreadable.
+    let reqs: [|cfs|::FrontierRequest; 2] = [
+        |cfs|::FrontierRequest {
+            path_id: 5u64,
+            scope: |cfs|::SCOPE_BUILD,
+            readable: true,
+            byte_len: 32u64
+        },
+        |cfs|::FrontierRequest {
+            path_id: 5u64,
+            scope: |cfs|::SCOPE_PRODUCT,
+            readable: true,
+            byte_len: 32u64
+        }
+    ];
+    mutable loaded: [|cfs|::LoadedFrontierEntry; 2];
+    let ld_ok: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@reqs[..], 2u64, @mutable loaded[..]);
+    require_true(ld_ok.status == |cfs|::LOAD_OK && ld_ok.loaded_count == 2u64 && ld_ok.total_bytes == 64u64);
+    require_true(loaded[0u64].scope == |cfs|::SCOPE_BUILD && loaded[1u64].scope == |cfs|::SCOPE_PRODUCT);
+
+    let bad_reqs: [|cfs|::FrontierRequest; 2] = [
+        reqs[0u64],
+        |cfs|::FrontierRequest {
+            path_id: 6u64,
+            scope: |cfs|::SCOPE_PRODUCT,
+            readable: false,
+            byte_len: 0u64
+        }
+    ];
+    let ld_err: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@bad_reqs[..], 2u64, @mutable loaded[..]);
+    require_true(ld_err.status == |cfs|::LOAD_ERR_UNREADABLE && ld_err.failed_index == 1u64);
+
+    // 4. toolchain_library selection, root policy, and capture validation.
+    let unset: |cfs|::ToolchainLibrarySlot = |cfs|::ToolchainLibrarySlot { state: |cfs|::LIB_SLOT_UNSET, selected_root_id: 0u64 };
+    let s1: |cfs|::ToolchainSelectOutcome = |cfs|::toolchain_select_library(unset, 42u64);
+    require_true(s1.status == |cfs|::LIB_OK);
+    let s2: |cfs|::ToolchainSelectOutcome = |cfs|::toolchain_select_library(s1.slot, 42u64);
+    require_true(s2.status == |cfs|::LIB_OK);
+    let s3: |cfs|::ToolchainSelectOutcome = |cfs|::toolchain_select_library(s2.slot, 99u64);
+    require_true(s3.status == |cfs|::LIB_ERR_DIFFERENT_ALREADY_SELECTED);
+    let failed_slot: |cfs|::ToolchainLibrarySlot = |cfs|::ToolchainLibrarySlot { state: |cfs|::LIB_SLOT_FAILED, selected_root_id: 0u64 };
+    let s4: |cfs|::ToolchainSelectOutcome = |cfs|::toolchain_select_library(failed_slot, 42u64);
+    require_true(s4.status == |cfs|::LIB_ERR_DISCOVERY_ALREADY_FAILED);
+
+    let r_rel: |cfs|::ToolchainRootChoice = |cfs|::toolchain_select_root_policy(true, false, 1u64, true, false, 2u64, true, 3u64);
+    require_true(r_rel.status == |cfs|::LIB_ERR_RELATIVE_ROOT);
+    let r_dev: |cfs|::ToolchainRootChoice = |cfs|::toolchain_select_root_policy(false, false, 0u64, true, false, 2u64, true, 3u64);
+    require_true(r_dev.status == |cfs|::LIB_OK && r_dev.choice_kind == |cfs|::LIB_CHOICE_DEVELOPMENT && r_dev.root_id == 3u64);
+    require_true(|cfs|::toolchain_validate_capture(true, true, false, true, 555u64, 555u64) == |cfs|::LIB_OK);
+    require_true(|cfs|::toolchain_validate_capture(true, false, false, false, 0u64, 0u64) == |cfs|::LIB_ERR_MISSING_CORE);
+    require_true(|cfs|::toolchain_validate_capture(true, true, true, false, 0u64, 0u64) == |cfs|::LIB_ERR_CONTAINS_SYMLINK);
+    require_true(|cfs|::toolchain_validate_capture(true, true, false, true, 555u64, 666u64) == |cfs|::LIB_ERR_DIGEST_MISMATCH);
+}
+
+public machine test_stage_entry_roots_and_spelling()
+    satisfies SourceEntryAndCanonicalFsTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    let p_unix: PoolWrite = append_literal(@mutable pool[..], 0u64, "a/b/build.omg");
+    let p_win: PoolWrite = append_literal(@mutable pool[..], p_unix.next_len, "a\\b\\build.omg");
+    let p_dot: PoolWrite = append_literal(@mutable pool[..], p_win.next_len, "a/./b/build.omg");
+
+    // 1. same_file_spelling normalizes Windows separator without discarding `.`.
+    require_true(|entry|::same_file_spelling(@pool[..], p_unix.span, p_win.span, 92u8));
+    require_true(!|entry|::same_file_spelling(@pool[..], p_unix.span, p_win.span, 47u8));
+    require_true(!|entry|::same_file_spelling(@pool[..], p_unix.span, p_dot.span, 47u8));
+
+    // 2. NamedSource::selected_by and product_main.
+    let bindings: [|entry|::RootBindingItem; 2] = [
+        |entry|::RootBindingItem {
+            kind: |entry|::BINDING_AUTHORED_PATH,
+            described_path_id: 0u64,
+            authored_is_build: true,
+            has_matching_free_machine: true
+        },
+        |entry|::RootBindingItem {
+            kind: |entry|::BINDING_DESCRIBED,
+            described_path_id: 44u64,
+            authored_is_build: false,
+            has_matching_free_machine: false
+        }
+    ];
+    require_true(|entry|::named_source_selected_by(44u64, @bindings[..], 2u64));
+    require_true(!|entry|::named_source_selected_by(45u64, @bindings[..], 2u64));
+
+    require_true(|entry|::select_product_main(false, 1u64) == |entry|::ENTRY_NONE);
+    require_true(|entry|::select_product_main(true, 1u64) == |entry|::ENTRY_OK);
+    require_true(|entry|::select_product_main(true, 2u64) == |entry|::ENTRY_ERR_MULTIPLE_MAIN);
+
+    // 3. CapturedBuildEntry::check_capture.
+    require_true(|entry|::check_captured_build_entry(false, false, false, false, false, false) == |entry|::ENTRY_OK);
+    require_true(|entry|::check_captured_build_entry(true, true, false, true, false, true) == |entry|::ENTRY_ERR_OWNER_CAPTURE_MISMATCH);
+    require_true(|entry|::check_captured_build_entry(true, false, false, false, false, true) == |entry|::ENTRY_ERR_SUCCESSOR_NEEDS_FROZEN_SOURCE);
+    require_true(|entry|::check_captured_build_entry(true, false, false, true, false, false) == |entry|::ENTRY_ERR_SUCCESSOR_INVALID_OMG_PATH);
+    require_true(|entry|::check_captured_build_entry(true, true, true, true, false, true) == |entry|::ENTRY_OK);
+
+    // 4. StageRoots::prepare and build_entry.
+    let init_build: |entry|::StageRootsOutcome = |entry|::prepare_stage_roots(false, true, true, true, true, 1u64, false, true);
+    require_true(init_build.status == |entry|::ENTRY_OK && init_build.selected_entry_is_build_omg && init_build.has_build_machine && init_build.product_root_kind == |entry|::PRODUCT_ROOT_SIBLING_MAIN);
+    let succ_ok: |entry|::StageRootsOutcome = |entry|::prepare_stage_roots(true, false, false, true, true, 1u64, false, true);
+    require_true(succ_ok.status == |entry|::ENTRY_OK && succ_ok.product_root_kind == |entry|::PRODUCT_ROOT_PACKAGE_MAIN);
+    let succ_no_build: |entry|::StageRootsOutcome = |entry|::prepare_stage_roots(true, false, false, true, true, 0u64, true, false);
+    require_true(succ_no_build.status == |entry|::ENTRY_ERR_SUCCESSOR_NO_FREE_BUILD);
+    let succ_bad_spell: |entry|::StageRootsOutcome = |entry|::prepare_stage_roots(true, false, false, false, true, 1u64, false, false);
+    require_true(succ_bad_spell.status == |entry|::ENTRY_ERR_SUCCESSOR_NOT_DIRECT_REGULAR_FILE);
+    let multi_build: |entry|::StageRootsOutcome = |entry|::prepare_stage_roots(false, false, false, true, true, 2u64, false, false);
+    require_true(multi_build.status == |entry|::ENTRY_ERR_MULTIPLE_BUILD);
+
+    let sel_rows: [|entry|::SelectedSourceRow; 2] = [
+        |entry|::SelectedSourceRow {
+            path_id: 10u64,
+            scope: |cfs|::SCOPE_PRODUCT,
+            source_id: 100u64
+        },
+        |entry|::SelectedSourceRow { path_id: 10u64, scope: |cfs|::SCOPE_BUILD, source_id: 200u64 }
+    ];
+    let be_ok: |entry|::BuildEntryResolveOutcome = |entry|::resolve_build_entry(true, 10u64, @sel_rows[..], 2u64);
+    require_true(be_ok.status == |entry|::ENTRY_OK && be_ok.source_id == 200u64);
+    let be_miss: |entry|::BuildEntryResolveOutcome = |entry|::resolve_build_entry(true, 99u64, @sel_rows[..], 2u64);
+    require_true(be_miss.status == |entry|::ENTRY_ERR_BUILD_SOURCE_NOT_ALLOWED);
+    let be_none: |entry|::BuildEntryResolveOutcome = |entry|::resolve_build_entry(false, 10u64, @sel_rows[..], 2u64);
+    require_true(be_none.status == |entry|::ENTRY_NONE);
+}

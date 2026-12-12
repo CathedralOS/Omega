@@ -1,9 +1,9 @@
-// Unit tests for interpreter/scalar-operations: trapping unsigned integer ops,
-// float result policies (trapping & saturating), and boolean/float/host-address comparisons.
-
-use boolean_and_float_ops.omg as bf;
-use float_result_policy.omg as fp;
-use trapping_integer.omg as ti;
+use {compiler_psi}/psi.omg;
+use {compiler_foundation}/semantic-records/integer_types.omg as types;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use scalar-operations/boolean_and_float_ops.omg as bf;
+use scalar-operations/float_result_policy.omg as fp;
+use scalar-operations/integer.omg as integers;
 
 public trait InterpreterScalarOperationsTests {
     machine run()
@@ -24,76 +24,121 @@ machine assert_true(
     }
 }
 
+machine expect_value(
+    actual: |integers|::IntegerResult,
+    expected: u64
+)
+    crashes? Trap
+{
+    assert_true(!actual.trapped && actual.value == expected);
+}
+
+machine expect_trap(
+    actual: |integers|::IntegerResult
+)
+    crashes? Trap
+{
+    assert_true(actual.trapped);
+}
+
 machine test_trapping_unsigned_integer_operations()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap
 {
-    assert_true(|ti|::max_unsigned_for_bits(8u64) == 255u64);
-    assert_true(|ti|::max_unsigned_for_bits(64u64) == |ti|::U64_MAX_TI);
+    let byte: u16 = |psi|::TY_U8;
+    let trapping: u64 = |psi|::ARITH_TRAP;
+    expect_value(|integers|::arithmetic(|psi|::OP_ADD_TRAP, byte, trapping, 200, 55), 255);
+    expect_trap(|integers|::arithmetic(|psi|::OP_ADD_TRAP, byte, trapping, 200, 56));
+    expect_value(|integers|::arithmetic(|psi|::OP_SUB_TRAP, byte, trapping, 10, 4), 6);
+    expect_trap(|integers|::arithmetic(|psi|::OP_SUB_TRAP, byte, trapping, 4, 10));
+    expect_value(|integers|::arithmetic(|psi|::OP_MUL_TRAP, byte, trapping, 15, 17), 255);
+    expect_trap(|integers|::arithmetic(|psi|::OP_MUL_TRAP, byte, trapping, 16, 16));
+    expect_value(|integers|::arithmetic(|psi|::OP_DIV_TRAP, byte, trapping, 25, 4), 6);
+    expect_trap(|integers|::arithmetic(|psi|::OP_DIV_TRAP, byte, trapping, 25, 0));
+    expect_value(|integers|::arithmetic(|psi|::OP_MOD_TRAP, byte, trapping, 25, 4), 1);
+    expect_value(|integers|::shift(true, byte, trapping, 15, byte, 4), 240);
+    expect_trap(|integers|::shift(true, byte, trapping, 16, byte, 4));
+    expect_trap(|integers|::shift(true, byte, trapping, 1, byte, 8));
+    expect_value(|integers|::shift(false, byte, trapping, 240, byte, 4), 15);
 
-    let add_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_ADD, 8u64, 200u64, 55u64);
-    let add_ov: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_ADD, 8u64, 200u64, 56u64);
-    let sub_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SUB, 8u64, 10u64, 4u64);
-    let sub_uf: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SUB, 8u64, 4u64, 10u64);
-    let mul_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_MUL, 8u64, 15u64, 17u64);
-    let mul_ov: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_MUL, 8u64, 16u64, 16u64);
-    let div_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_DIV, 8u64, 25u64, 4u64);
-    let div_z: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_DIV, 8u64, 25u64, 0u64);
-    let rem_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_REM, 8u64, 25u64, 4u64);
-    let shl_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SHL, 8u64, 15u64, 4u64);
-    let shl_ov: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SHL, 8u64, 16u64, 4u64);
-    let shl_cnt: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SHL, 8u64, 1u64, 8u64);
-    let shr_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SHR, 8u64, 240u64, 4u64);
-    let cvt_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_CONVERT, 8u64, 255u64, 0u64);
-    let cvt_ov: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_CONVERT, 8u64, 256u64, 0u64);
+    let source: |types|::IntegerType = |types|::int_type_width_binder();
+    let target: |types|::OptIntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 8);
+    let fits: |types|::OptIntegerVal = |types|::int_type_exact_cast_val(source, target.value, |types|::int_val_u(255));
+    let exceeds: |types|::OptIntegerVal = |types|::int_type_exact_cast_val(source, target.value, |types|::int_val_u(256));
+    assert_true(fits.some && fits.value.unsigned_val == 255 && !exceeds.some);
+}
 
-    assert_true(!add_ok.trapped && add_ok.value == 255u64);
-    assert_true(add_ov.trapped);
-    assert_true(!sub_ok.trapped && sub_ok.value == 6u64);
-    assert_true(sub_uf.trapped);
-    assert_true(!mul_ok.trapped && mul_ok.value == 255u64);
-    assert_true(mul_ov.trapped);
-    assert_true(!div_ok.trapped && div_ok.value == 6u64);
-    assert_true(div_z.trapped);
-    assert_true(!rem_ok.trapped && rem_ok.value == 1u64);
-    assert_true(!shl_ok.trapped && shl_ok.value == 240u64);
-    assert_true(shl_ov.trapped && shl_cnt.trapped);
-    assert_true(!shr_ok.trapped && shr_ok.value == 15u64);
-    assert_true(!cvt_ok.trapped && cvt_ok.value == 255u64);
-    assert_true(cvt_ov.trapped);
+machine signed_arithmetic_policies()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+{
+    let signed_byte: u16 = |psi|::TY_I8;
+    let wrapping: u64 = |psi|::ARITH_WRAP;
+    let saturating: u64 = |psi|::ARITH_SAT;
+    let trapping: u64 = |psi|::ARITH_TRAP;
+    let divide: u8 = |psi|::OP_DIV_TRAP;
+    let remainder: u8 = |psi|::OP_MOD_TRAP;
+    // -7 / 2 = -3, -7 % 2 = -1. Values are stored as low carrier bits.
+    expect_value(|integers|::arithmetic(divide, signed_byte, trapping, 249, 2), 253);
+    expect_value(|integers|::arithmetic(remainder, signed_byte, trapping, 249, 2), 255);
+    expect_trap(|integers|::arithmetic(divide, signed_byte, trapping, 128, 255));
+    expect_trap(|integers|::arithmetic(remainder, signed_byte, trapping, 128, 255));
+    expect_value(|integers|::arithmetic(divide, signed_byte, wrapping, 128, 255), 128);
+    expect_value(|integers|::arithmetic(divide, signed_byte, saturating, 128, 255), 127);
+    expect_value(|integers|::arithmetic(remainder, signed_byte, wrapping, 128, 255), 0);
+    expect_value(|integers|::arithmetic(remainder, signed_byte, saturating, 128, 255), 0);
+    expect_trap(|integers|::arithmetic(divide, signed_byte, wrapping, 7, 0));
+    expect_trap(|integers|::arithmetic(remainder, signed_byte, saturating, 7, 0));
+    expect_value(|integers|::arithmetic(|psi|::OP_MUL_TRAP, signed_byte, saturating, 128, 255), 127);
+    expect_value(|integers|::arithmetic(|psi|::OP_MUL_TRAP, signed_byte, saturating, 128, 2), 128);
+    expect_value(|integers|::arithmetic(|psi|::OP_MUL_TRAP, |psi|::TY_I64, trapping, 9223372036854775808u64, 1), 9223372036854775808u64);
+    expect_trap(|integers|::arithmetic(|psi|::OP_MUL_TRAP, |psi|::TY_U64, trapping, 18446744073709551615u64, 2));
+}
+
+machine width_indexed_arithmetic()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+{
+    let signed: u16 = |psi|::width_int_tid(true, 13);
+    let unsigned: u16 = |psi|::width_int_tid(false, 13);
+    let saturating: u64 = |psi|::ARITH_SAT;
+    let wrapping: u64 = |psi|::ARITH_WRAP;
+    assert_true(|integers|::ordered(false, signed, 4096, 0));
+    assert_true(!|integers|::ordered(false, unsigned, 4096, 0));
+    assert_true(|integers|::ordered(true, signed, 8191, 8191));
+    expect_value(|integers|::arithmetic(|psi|::OP_ADD_TRAP, signed, saturating, 4095, 1), 4095);
+    expect_value(|integers|::arithmetic(|psi|::OP_SUB_TRAP, signed, saturating, 4096, 1), 4096);
+    expect_value(|integers|::arithmetic(|psi|::OP_ADD_TRAP, unsigned, wrapping, 8191, 1), 0);
+    expect_value(|integers|::shift(true, unsigned, wrapping, 1, |psi|::TY_I8, 255), 4096);
+    expect_value(|integers|::shift(true, unsigned, wrapping, 1, |psi|::TY_U8, 255), 256);
+    expect_value(|integers|::shift(false, signed, |psi|::ARITH_EXACT, 4096, |psi|::TY_U32, 12), 8191);
+    expect_value(|integers|::shift(true, signed, saturating, 4095, |psi|::TY_U8, 1), 4095);
+    expect_value(|integers|::shift(true, signed, saturating, 4096, |psi|::TY_U8, 1), 4096);
+    expect_trap(|integers|::shift(true, signed, saturating, 1, |psi|::TY_I8, 255));
+    expect_trap(|integers|::shift(false, signed, |psi|::ARITH_TRAP, 1, |psi|::TY_U64, 256));
 }
 
 machine test_float_result_policies_and_compile_time_nan()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap
 {
-    let ct_nan: |fp|::FloatValueMeta = |fp|::arithmetic_result_meta(|fp|::EVAL_COMPILE_TIME, |fp|::FMT_BINARY64, |fp|::FLOAT_NAN, false, 0u64);
-    let rt_nan: |fp|::FloatValueMeta = |fp|::arithmetic_result_meta(|fp|::EVAL_RUNTIME, |fp|::FMT_BINARY64, |fp|::FLOAT_NAN, false, 99u64);
-    assert_true(ct_nan.is_undetermined_nan && !rt_nan.is_undetermined_nan && rt_nan.bits == 99u64);
+    let nan_bits: u64 = 9221120237041090561u64;
+    let compile_nan: |fp|::FloatValue = |fp|::arithmetic_result(false, nan_bits, true);
+    let runtime_nan: |fp|::FloatValue = |fp|::arithmetic_result(false, nan_bits, false);
+    assert_true(compile_nan.undetermined_nan && !runtime_nan.undetermined_nan && runtime_nan.bits == nan_bits);
+    let trap_nan: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(false, |psi|::ARITH_TRAP, false, compile_nan);
+    let keep_nan: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(false, |psi|::ARITH_SAT, true, runtime_nan);
+    assert_true(trap_nan.trapped && !keep_nan.trapped && keep_nan.value.bits == nan_bits);
 
-    let neg_inf: |fp|::FloatValueMeta = |fp|::FloatValueMeta {
-        format: |fp|::FMT_BINARY32,
-        class: |fp|::FLOAT_INF,
-        is_negative: true,
-        is_undetermined_nan: false,
-        bits: 4286578688u64
-    };
-    let finite: |fp|::FloatValueMeta = |fp|::FloatValueMeta {
-        format: |fp|::FMT_BINARY32,
-        class: |fp|::FLOAT_FINITE,
-        is_negative: false,
-        is_undetermined_nan: false,
-        bits: 1065353216u64
-    };
-
-    let trap_inf: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_TRAPPING, false, neg_inf);
-    let trap_ok: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_TRAPPING, false, finite);
-    let sat_elig: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_SATURATING, true, neg_inf);
-    let sat_inelig: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_SATURATING, false, neg_inf);
-
-    assert_true(trap_inf.trapped && !trap_ok.trapped);
-    assert_true(!sat_elig.trapped && sat_elig.value.class == |fp|::FLOAT_FINITE && sat_elig.value.bits == |fp|::F32_MAX_FINITE_NEG_BITS);
-    assert_true(!sat_inelig.trapped && sat_inelig.value.class == |fp|::FLOAT_INF);
+    let negative_infinity: |fp|::FloatValue = |fp|::arithmetic_result(true, 4286578688u64, false);
+    let finite: |fp|::FloatValue = |fp|::arithmetic_result(true, 1065353216u64, false);
+    let trap_inf: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(true, |psi|::ARITH_TRAP, false, negative_infinity);
+    let trap_ok: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(true, |psi|::ARITH_TRAP, false, finite);
+    let clamp: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(true, |psi|::ARITH_SAT, true, negative_infinity);
+    let preserve: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(true, |psi|::ARITH_SAT, false, negative_infinity);
+    assert_true(trap_inf.trapped && !trap_ok.trapped && trap_ok.value.bits == finite.bits);
+    assert_true(!clamp.trapped && clamp.value.bits == 4286578687u64);
+    assert_true(!preserve.trapped && preserve.value.bits == negative_infinity.bits);
 }
 
 machine test_boolean_float_and_host_address_comparisons()
@@ -103,41 +148,17 @@ machine test_boolean_float_and_host_address_comparisons()
     assert_true(|bf|::eval_boolean_not(false) && !|bf|::eval_boolean_not(true));
     assert_true(|bf|::eval_boolean_equal(true, true) && !|bf|::eval_boolean_equal(true, false));
 
-    let pos_zero: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: false,
-        is_zero: true,
-        is_negative: false,
-        magnitude_order: 0u64
-    };
-    let neg_zero: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: false,
-        is_zero: true,
-        is_negative: true,
-        magnitude_order: 0u64
-    };
-    let nan_val: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: true,
-        is_zero: false,
-        is_negative: false,
-        magnitude_order: 0u64
-    };
-    let neg_two: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: false,
-        is_zero: false,
-        is_negative: true,
-        magnitude_order: 20u64
-    };
-    let neg_one: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
-        is_nan: false,
-        is_zero: false,
-        is_negative: true,
-        magnitude_order: 10u64
-    };
-
-    assert_true(|bf|::eval_ieee_float_compare(|bf|::FCMP_EQ, pos_zero, neg_zero));
-    assert_true(!|bf|::eval_ieee_float_compare(|bf|::FCMP_EQ, nan_val, nan_val));
-    assert_true(|bf|::eval_ieee_float_compare(|bf|::FCMP_NE, nan_val, pos_zero));
-    assert_true(|bf|::eval_ieee_float_compare(|bf|::FCMP_LT, neg_two, neg_one));
+    let negative_zero: u64 = 9223372036854775808u64;
+    let nan_bits: u64 = 9221120237041090560u64;
+    assert_true(|bf|::eval_ieee_float_compare(false, |psi|::FCMP_EQ, 0, negative_zero));
+    assert_true(!|bf|::eval_ieee_float_compare(false, |psi|::FCMP_EQ, nan_bits, nan_bits));
+    assert_true(|bf|::eval_ieee_float_compare(false, |psi|::FCMP_NEQ, nan_bits, 0));
+    assert_true(!|bf|::eval_ieee_float_compare(false, |psi|::FCMP_GE, 0, nan_bits));
+    assert_true(|bf|::eval_ieee_float_compare(true, |psi|::FCMP_LT, 3221225472u64, 3212836864u64));
+    assert_true(|bf|::eval_ieee_float_compare(true, |psi|::FCMP_LE, 2147483648u64, 0));
+    assert_true(|bf|::eval_ieee_float_compare(true, |psi|::FCMP_GT, 1, 2147483648u64));
+    assert_true(!|bf|::eval_ieee_float_compare(true, |psi|::FCMP_GE, 2143289344u64, 0));
+    assert_true(!|bf|::eval_ieee_float_compare(false, 6, 1, 0));
 
     let h1: |bf|::HostAddrOperand = |bf|::HostAddrOperand {
         is_host_address: true,

@@ -5,7 +5,6 @@ use selected_instruction_analyses::SelectedProgramView;
 
 use crate::selected_rewrites::analyses::prepared_machine_effect_catalog;
 use crate::selected_rewrites::analyses::{RecoveryReanalysisError, reanalyze_rewritten_functions};
-use crate::selected_rewrites::rewrites::condition_state::adjacency;
 use crate::selected_rewrites::rewrites::{
     SelectedFunction, address_fold_measured_steps, constant_boolean_measured_steps,
     constant_boolean_surface_sizes, constant_branch_measured_steps, constant_branch_surface_sizes,
@@ -612,7 +611,6 @@ pre_allocation_candidate!(
     setup: let (flag_universe, materialize_surface) =
         constant_boolean_surface_sizes(context.environment)
             .map_err(OptimizedPreAllocationCustodyError::ConstantBoolean)?;
-    setup: let (successors, _) = adjacency(function);
     setup: let effect_catalog = prepared_machine_effect_catalog(
         context.environment.target(),
         context.environment.constraints(),
@@ -621,7 +619,6 @@ pre_allocation_candidate!(
     audit: constant_boolean_measured_steps(
         current.selected_plan(),
         function,
-        &successors,
         instruction.implicit_uses.len(),
         flag_universe,
         materialize_surface,
@@ -647,7 +644,6 @@ pre_allocation_candidate!(
     current, function_index, function, instruction, context,
     setup: let (flag_universe, jump_surface) = constant_branch_surface_sizes(context.environment)
         .map_err(OptimizedPreAllocationCustodyError::ConstantBranch)?;
-    setup: let (successors, _) = adjacency(function);
     setup: let effect_catalog = prepared_machine_effect_catalog(
         context.environment.target(),
         context.environment.constraints(),
@@ -656,7 +652,6 @@ pre_allocation_candidate!(
     audit: constant_branch_measured_steps(
         current.selected_plan(),
         function,
-        &successors,
         instruction.implicit_uses.len(),
         flag_universe,
         jump_surface,
@@ -702,11 +697,9 @@ pre_allocation_candidate!(
     #[doc = "Admit the current redundant-compare proposal."]
     redundant_compare_candidate,
     current, function_index, function, instruction, context,
-    setup: let (successors, _) = adjacency(function);
     audit: redundant_compare_measured_steps(
         current.selected_plan(),
         function,
-        &successors,
         published_flag_units(instruction),
     )
     .map_err(OptimizedPreAllocationCustodyError::RedundantCompare)?,
@@ -726,11 +719,9 @@ pre_allocation_candidate!(
     #[doc = "Admit the current equivalent-compare proposal."]
     equivalent_compare_candidate,
     current, function_index, function, instruction, context,
-    setup: let (successors, _) = adjacency(function);
     audit: equivalent_compare_measured_steps(
         current.selected_plan(),
         function,
-        &successors,
         published_flag_units(instruction),
     )
     .map_err(OptimizedPreAllocationCustodyError::EquivalentCompare)?,

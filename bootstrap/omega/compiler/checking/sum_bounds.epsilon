@@ -123,7 +123,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     machine slice_sum_left_field(strict: i32, left_expr: i32, right_expr: i32, limit: i32) {
         transition (strict < 2) && (self.bound_total < 16384) && (self.check_place(source, state, 0, left_expr, 0) == 1) {
             true -> slice_sum_left_field_ok(strict, left_expr, self.place_roots[left_expr], right_expr, limit)
-            _ -> unsupported()
+            _ -> try_field_variable_sum(strict, left_expr, right_expr, limit)
         }
     }
     machine slice_sum_left_field_ok(strict: i32, left_expr: i32, root: i32, right_expr: i32, limit: i32) {
@@ -134,7 +134,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
             true -> slice_sum_right(strict, root, self.place_offsets[left_expr], self.place_fields[left_expr], right_expr, limit,
                 self.unsigned_formal(source, state, 0, right_expr, 1),
                 self.slice_length_cell(source, state, 0, right_expr))
-            _ -> unsupported()
+            _ -> try_field_variable_sum(strict, left_expr, right_expr, limit)
         }
     }
     machine slice_sum_right(strict: i32, lslot: i32, loff: i32, lfield: i32, right_expr: i32, limit: i32, scalar: i32, slice: i32) {
@@ -163,15 +163,106 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
             (self.parameter_types[root] >= 400000) && (omega_slice_element(self.parameter_types[root]) == 0) {
             true -> slice_sum_limit(strict, lslot, loff, lfield, root, self.place_offsets[right_expr], self.place_fields[right_expr],
                 limit, self.parser.expressions[limit])
-            _ -> unsupported()
+            _ -> field_var_sum_check_right(strict, lslot, loff, lfield, 64, right_expr, limit)
         }
     }
     machine slice_sum_limit(strict: i32, lslot: i32, loff: i32, lfield: i32, rslot: i32, roff: i32, rfield: i32, limit: i32, value: OmegaExpressionSyntax) {
         transition value.kind {
             OmegaExpressionKind::Integer -> scan_at(strict, lslot, loff, lfield, rslot, roff, rfield, 64, value)
-            OmegaExpressionKind::Path -> const_at(strict, lslot, loff, lfield, rslot, roff, rfield, 64, limit)
+            OmegaExpressionKind::Path -> const_or_field_limit(strict, lslot, loff, lfield, rslot, roff, rfield, 64, limit)
             _ -> unsupported()
         }
+    }
+    machine const_or_field_limit(strict: i32, lslot: i32, loff: i32, lfield: i32, rslot: i32, roff: i32, rfield: i32, kind: i32, limit: i32) {
+        transition self.parser.expressions[limit].path_kind {
+            OmegaPathExpressionKind::Name -> const_at(strict, lslot, loff, lfield, rslot, roff, rfield, kind, limit)
+            _ -> field_var_sum_limit(strict, lslot, loff, lfield, rslot, roff, rfield, kind, limit)
+        }
+    }
+    machine try_field_variable_sum(strict: i32, left_expr: i32, right_expr: i32, limit: i32) {
+        transition (self.bound_total < 16384) && (self.check_place(source, state, 0, left_expr, 0) == 1) {
+            true -> field_var_sum_left(strict, left_expr, self.place_roots[left_expr], self.place_types[left_expr], right_expr, limit)
+            _ -> unsupported()
+        }
+    }
+    machine field_var_sum_left(strict: i32, left_expr: i32, root: i32, kind: i32, right_expr: i32, limit: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition ((kind == 32) || (kind == 64)) &&
+            (root >= first) && (root - first < self.state_parameter_count(state)) &&
+            (((self.place_fields[left_expr] < 0) && (self.place_offsets[left_expr] == 0) &&
+              (self.place_indirect[left_expr] == 0) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+             ((self.place_fields[left_expr] >= 0) && (self.place_indirect[left_expr] == 1) &&
+              (self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096)) ||
+             ((self.place_fields[left_expr] >= 0) && (self.place_indirect[left_expr] == 0) &&
+              (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
+            true -> field_var_sum_check_right(strict, root, self.place_offsets[left_expr], self.place_fields[left_expr], kind, right_expr, limit)
+            _ -> unsupported()
+        }
+    }
+    machine field_var_sum_check_right(strict: i32, a_root: i32, a_off: i32, a_fld: i32, kind: i32, right_expr: i32, limit: i32) {
+        transition self.check_place(source, state, 0, right_expr, 0) == 1 {
+            true -> field_var_sum_right(strict, a_root, a_off, a_fld, kind, right_expr, self.place_roots[right_expr], limit)
+            _ -> unsupported()
+        }
+    }
+    machine field_var_sum_right(strict: i32, a_root: i32, a_off: i32, a_fld: i32, kind: i32, right_expr: i32, root: i32, limit: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (self.place_types[right_expr] == kind) &&
+            (root >= first) && (root - first < self.state_parameter_count(state)) &&
+            (((self.place_fields[right_expr] < 0) && (self.place_offsets[right_expr] == 0) &&
+              (self.place_indirect[right_expr] == 0) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+             ((self.place_fields[right_expr] >= 0) && (self.place_indirect[right_expr] == 1) &&
+              (self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096)) ||
+             ((self.place_fields[right_expr] >= 0) && (self.place_indirect[right_expr] == 0) &&
+              (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
+            true -> field_var_sum_limit(strict, a_root, a_off, a_fld, root, self.place_offsets[right_expr], self.place_fields[right_expr], kind, limit)
+            _ -> unsupported()
+        }
+    }
+    machine field_var_sum_limit(strict: i32, a_root: i32, a_off: i32, a_fld: i32,
+        b_root: i32, b_off: i32, b_fld: i32, kind: i32, limit: i32) {
+        transition self.check_place(source, state, 0, limit, 0) == 1 {
+            true -> field_var_sum_limit_ok(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, limit, self.place_roots[limit])
+            _ -> unsupported()
+        }
+    }
+    machine field_var_sum_limit_ok(strict: i32, a_root: i32, a_off: i32, a_fld: i32,
+        b_root: i32, b_off: i32, b_fld: i32, kind: i32, limit: i32, root: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition ((a_fld >= 0) || (b_fld >= 0) || (self.place_fields[limit] >= 0)) &&
+            (self.place_types[limit] == kind) &&
+            (root >= first) && (root - first < self.state_parameter_count(state)) &&
+            (((self.place_fields[limit] < 0) && (self.place_offsets[limit] == 0) &&
+              (self.place_indirect[limit] == 0) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+             ((self.place_fields[limit] >= 0) && (self.place_indirect[limit] == 1) &&
+              (self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096)) ||
+             ((self.place_fields[limit] >= 0) && (self.place_indirect[limit] == 0) &&
+              (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
+            true -> retain_field_variable_sum(strict, a_root, a_off, a_fld, b_root, b_off, b_fld,
+                root, self.place_offsets[limit], self.place_fields[limit])
+            _ -> unsupported()
+        }
+    }
+    machine retain_field_variable_sum(strict: i32, a_root: i32, a_off: i32, a_fld: i32,
+        b_root: i32, b_off: i32, b_fld: i32, l_root: i32, l_off: i32, l_fld: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::FieldVariableSum(omega_sum_relation(strict));
+        self.entry_bounds[self.bound_total].root = a_root;
+        self.entry_bounds[self.bound_total].offset = a_off;
+        self.entry_bounds[self.bound_total].field = a_fld;
+        self.entry_bounds[self.bound_total].right = b_root;
+        self.entry_bounds[self.bound_total].right_offset = b_off;
+        self.entry_bounds[self.bound_total].right_field = b_fld;
+        self.entry_bounds[self.bound_total].minimum = l_root;
+        self.entry_bounds[self.bound_total].maximum = l_off;
+        self.entry_bounds[self.bound_total].ceiling_high = l_fld;
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine capture_slice_left(strict: i32, slot: i32, right_expr: i32, left_term: i32) {
         transition left_term >= 0 {
@@ -221,30 +312,30 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     machine formal_or_const(strict: i32, left: i32, right: i32, limit: i32, formal: i32) {
         transition formal >= 0 {
             true -> variable(strict, left, right, formal)
-            _ -> const_at(strict, left, 0, -1, right, 0, -1, self.parameter_types[left], limit)
+            _ -> const_or_field_limit(strict, left, 0, -1, right, 0, -1, self.parameter_types[left], limit)
         }
     }
     machine const_at(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, limit: i32) {
         transition strict < 2 {
-            true -> const_kind(strict, left, loff, lfield, right, roff, rfield, kind, self.parser.expressions[limit])
+            true -> const_kind(strict, left, loff, lfield, right, roff, rfield, kind, limit, self.parser.expressions[limit])
             _ -> unsupported()
         }
     }
-    machine const_kind(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, value: OmegaExpressionSyntax) {
+    machine const_kind(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, limit: i32, value: OmegaExpressionSyntax) {
         transition value.path_kind {
-            OmegaPathExpressionKind::Name -> const_single(strict, left, loff, lfield, right, roff, rfield, kind, value)
+            OmegaPathExpressionKind::Name -> const_single(strict, left, loff, lfield, right, roff, rfield, kind, limit, value)
             _ -> unsupported()
         }
     }
-    machine const_single(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, value: OmegaExpressionSyntax) {
+    machine const_single(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, limit: i32, value: OmegaExpressionSyntax) {
         transition (value.payload1 == 1) && (value.payload2 == 0) && (value.payload3 == 1) {
-            true -> const_unshadowed(strict, left, loff, lfield, right, roff, rfield, kind, self.parser.members[value.payload0])
+            true -> const_unshadowed(strict, left, loff, lfield, right, roff, rfield, kind, limit, self.parser.members[value.payload0])
             _ -> unsupported()
         }
     }
-    machine const_unshadowed(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, name: OmegaRelativeSpan) {
+    machine const_unshadowed(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, limit: i32, name: OmegaRelativeSpan) {
         transition self.value_cell(source, state, 0, name.start, name.end) >= 0 {
-            true -> unsupported()
+            true -> field_var_sum_limit(strict, left, loff, lfield, right, roff, rfield, kind, limit)
             _ -> const_resolved(strict, left, loff, lfield, right, roff, rfield, kind, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const))
         }
     }

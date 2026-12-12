@@ -1,111 +1,102 @@
-// 1:1 Omega port of
-// source-rust/subsystems/interpreter/instructions/execution/scalar_operations/float_result_policy.rs.
+use {compiler_psi}/psi.omg;
 
-public const EVAL_RUNTIME: u8 = 0u8;
-public const EVAL_COMPILE_TIME: u8 = 1u8;
+public const F32_INFINITY: u64 = 2139095040u64;
+public const F64_INFINITY: u64 = 9218868437227405312u64;
+public const F32_MAX_FINITE: u64 = F32_INFINITY - 1;
+public const F64_MAX_FINITE: u64 = F64_INFINITY - 1;
 
-public const FLOAT_FINITE: u8 = 0u8;
-public const FLOAT_INF: u8 = 1u8;
-public const FLOAT_NAN: u8 = 2u8;
+public const FLOAT_FINITE: u8 = 0;
+public const FLOAT_INF: u8 = 1;
+public const FLOAT_NAN: u8 = 2;
 
-public const POLICY_TRAPPING: u8 = 0u8;
-public const POLICY_SATURATING: u8 = 1u8;
-
-public const FMT_BINARY32: u8 = 0u8;
-public const FMT_BINARY64: u8 = 1u8;
-
-public const F32_MAX_FINITE_POS_BITS: u64 = 2139095039u64;
-public const F32_MAX_FINITE_NEG_BITS: u64 = 4286578687u64;
-public const F64_MAX_FINITE_POS_BITS: u64 = 9218868437227405311u64;
-public const F64_MAX_FINITE_NEG_BITS: u64 = 18442240474082181119u64;
-
-public data FloatValueMeta [copy] {
-    format: u8;
-    class: u8;
-    is_negative: bool;
-    is_undetermined_nan: bool;
+public data FloatValue [copy] {
     bits: u64;
+    undetermined_nan: bool;
 }
 
 public data FloatPolicyOutcome [copy] {
     trapped: bool;
-    value: FloatValueMeta;
+    value: FloatValue;
 }
 
-// Mirrors `FloatEvaluation::arithmetic_result`: preserves undetermined NaN at compile time.
-public machine arithmetic_result_meta(
-    eval_mode: u8,
-    format: u8,
-    class: u8,
-    is_negative: bool,
-    bits: u64
-) -> FloatValueMeta {
-    transition (eval_mode == EVAL_COMPILE_TIME && class == FLOAT_NAN) {
-        true -> FloatValueMeta {
-                format: format,
-                class: FLOAT_NAN,
-                is_negative: false,
-                is_undetermined_nan: true,
-                bits: 0u64
-            },
-        false -> FloatValueMeta {
-                format: format,
-                class: class,
-                is_negative: is_negative,
-                is_undetermined_nan: false,
-                bits: bits
-            }
-    }
-}
-
-machine max_finite_bits(
-    format: u8,
-    is_negative: bool
+public machine sign_mask(
+    binary32: bool
 ) -> u64 {
-    transition (format == FMT_BINARY32) {
-        true -> {
-            transition (is_negative) {
-                true -> F32_MAX_FINITE_NEG_BITS,
-                false -> F32_MAX_FINITE_POS_BITS
-            }
-        },
-        false -> {
-            transition (is_negative) {
-                true -> F64_MAX_FINITE_NEG_BITS,
-                false -> F64_MAX_FINITE_POS_BITS
-            }
-        }
+    transition binary32 {
+        true -> 2147483648u64,
+        _ -> 9223372036854775808u64
     }
 }
 
-// Mirrors `TerminalExecution::execute_float_result_policy`.
+machine max_finite(
+    binary32: bool
+) -> u64 {
+    transition binary32 {
+        true -> F32_MAX_FINITE,
+        _ -> F64_MAX_FINITE
+    }
+}
+
+// Magnitude encodings increase from zero through infinity, then NaN payloads.
+public machine magnitude(
+    binary32: bool,
+    bits: u64
+) -> u64 {
+    match binary32 {
+        true -> bits & 2147483647u64,
+        _ -> bits & 9223372036854775807u64
+    }
+}
+
+public machine float_class(
+    binary32: bool,
+    bits: u64
+) -> u8 {
+    let absolute: u64 = magnitude(binary32, bits);
+    let infinity: u64 = match binary32 {
+        true -> F32_INFINITY,
+        _ -> F64_INFINITY
+    };
+    transition {
+        absolute < infinity -> FLOAT_FINITE,
+        absolute == infinity -> FLOAT_INF,
+        _ -> FLOAT_NAN
+    }
+}
+
+// Compile-time evaluation cannot choose the bits of an arithmetic NaN.
+public machine arithmetic_result(
+    binary32: bool,
+    bits: u64,
+    compile_time: bool
+) -> FloatValue {
+    transition compile_time && float_class(binary32, bits) == FLOAT_NAN {
+        true -> FloatValue { bits: 0, undetermined_nan: true },
+        _ -> FloatValue { bits: bits, undetermined_nan: false }
+    }
+}
+
 public machine apply_float_result_policy(
-    policy_kind: u8,
+    binary32: bool,
+    policy: u64,
     eligible: bool,
-    raw: FloatValueMeta
+    raw: FloatValue
 ) -> FloatPolicyOutcome {
-    transition (policy_kind == POLICY_TRAPPING) {
-        true -> {
-            transition (raw.class != FLOAT_FINITE) {
-                true -> FloatPolicyOutcome { trapped: true, value: raw },
-                false -> FloatPolicyOutcome { trapped: false, value: raw }
+    let kind: u8 = match raw.undetermined_nan {
+        true -> FLOAT_NAN,
+        _ -> float_class(binary32, raw.bits)
+    };
+    transition {
+        policy == |psi|::ARITH_SAT && eligible && kind == FLOAT_INF -> {
+            let clamped: u64 = (raw.bits & sign_mask(binary32)) | max_finite(binary32);
+            FloatPolicyOutcome {
+                trapped: false,
+                value: FloatValue { bits: clamped, undetermined_nan: false }
             }
         },
-        false -> {
-            transition (eligible && raw.class == FLOAT_INF) {
-                true ->
-                    FloatPolicyOutcome {
-                        trapped: false,
-                        value: FloatValueMeta {
-                            format: raw.format,
-                            class: FLOAT_FINITE,
-                            is_negative: raw.is_negative,
-                            is_undetermined_nan: false,
-                            bits: max_finite_bits(raw.format, raw.is_negative)
-                        }
-                    },
-                false -> FloatPolicyOutcome { trapped: false, value: raw }
+        _ -> FloatPolicyOutcome {
+                trapped: policy == |psi|::ARITH_TRAP && kind != FLOAT_FINITE,
+                value: raw
             }
-        }
     }
 }

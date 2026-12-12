@@ -1,0 +1,7 @@
+machine main() -> u8 {
+    transition { _ -> pick(42) }
+
+    machine pick() -> u8 {
+        7
+    }
+}

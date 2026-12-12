@@ -1,0 +1,12 @@
+use alpha_compiler_core.omg as compiler;
+
+machine main() -> u8 {
+    let plus: u64 = |compiler|::tok_to_binop(|compiler|::TK_PLUS);
+    let times: u64 = |compiler|::tok_to_binop(|compiler|::TK_STAR);
+    let either: u64 = |compiler|::tok_to_binop(|compiler|::TK_OROR);
+    match |compiler|::op_prec(plus) == 4 && |compiler|::op_prec(times) == 5 &&
+        |compiler|::op_prec(either) == 1 {
+        true -> 42,
+        _ -> 7
+    }
+}

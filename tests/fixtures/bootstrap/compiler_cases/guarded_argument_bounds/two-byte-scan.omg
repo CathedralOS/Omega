@@ -1,0 +1,18 @@
+machine main() -> u8 {
+    scan(0, 6)
+
+    machine scan(position: u64, end: u64) -> u8
+        requires position <= end
+        terminates by end - position
+    {
+        transition position < end {
+            true -> {
+                transition position + 1 < end {
+                    true -> scan(position + 2, end),
+                    _ -> 7
+                }
+            },
+            _ -> 42
+        }
+    }
+}

@@ -501,3 +501,310 @@ public machine verify_structural_use_chunks(
         }
     }
 }
+
+// 1:1 port of `derivation/call_boundary.rs` Part A reachability & Part B acyclic gate:
+// computes `call_free_entry_mask` and `via_clobber_entry_mask` over a 64-block CSR CFG,
+// and detects whether any natural-loop backedge exists (`has_any_backedge`).
+public data CallBoundaryReachability [copy] {
+    call_free_entry_mask: u64;
+    via_clobber_entry_mask: u64;
+    strictly_call_free_mask: u64;
+}
+
+public machine compute_call_boundary_reachability(
+    block_count: u64,
+    def_block: u64,
+    def_has_clobber_after: bool,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    block_has_clobber_mask: u64
+) -> CallBoundaryReachability
+    requires block_count <= 64u64 && block_count < succ_offsets.length
+{
+    match def_block >= block_count {
+        true -> CallBoundaryReachability {
+                call_free_entry_mask: 0u64,
+                via_clobber_entry_mask: 0u64,
+                strictly_call_free_mask: 0u64
+            },
+        false -> {
+            let def_succs: u64 = block_succ_mask(def_block, block_count, succ_offsets, succ_targets);
+            let call_free_seed: u64 = match def_has_clobber_after {
+                true -> 0u64,
+                false -> def_succs
+            };
+            let call_free: u64 = propagate_call_free(block_count, succ_offsets, succ_targets, block_has_clobber_mask, call_free_seed, block_count);
+            let clobber_seed_from_def: u64 = match def_has_clobber_after {
+                true -> def_succs,
+                false -> 0u64
+            };
+            let via_seed: u64 = collect_clobber_succs(block_count, succ_offsets, succ_targets, call_free & block_has_clobber_mask, 0u64, clobber_seed_from_def);
+            let via_clobber: u64 = propagate_all(block_count, succ_offsets, succ_targets, via_seed, block_count);
+            CallBoundaryReachability {
+                call_free_entry_mask: call_free,
+                via_clobber_entry_mask: via_clobber,
+                strictly_call_free_mask: call_free & (~via_clobber)
+            }
+        }
+    }
+
+    machine block_succ_mask(
+        block_index: u64,
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64]
+    ) -> u64
+        requires block_index < block_count && block_count <= 64u64 && block_count < succ_offsets.length
+    {
+        let start_offset: u64 = succ_offsets[block_index];
+        let end_offset: u64 = succ_offsets[block_index + 1u64];
+        transition start_offset <= end_offset && end_offset <= succ_targets.length {
+            false -> 0u64,
+            true -> scan_succ_bits(succ_targets, start_offset, end_offset, block_count, 0u64)
+        }
+    }
+
+    machine scan_succ_bits(
+        succ_targets: @[u64],
+        edge_index: u64,
+        edge_end: u64,
+        block_count: u64,
+        acc_mask: u64
+    ) -> u64
+        requires edge_index <= edge_end && edge_end <= succ_targets.length && block_count <= 64u64
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> acc_mask,
+            true -> {
+                let target_block: u64 = succ_targets[edge_index];
+                let next_mask: u64 = match target_block < block_count {
+                    true -> acc_mask | (1u64 << target_block),
+                    false -> acc_mask
+                };
+                scan_succ_bits(succ_targets, edge_index + 1u64, edge_end, block_count, next_mask)
+            }
+        }
+    }
+
+    machine collect_clobber_succs(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        active_mask: u64,
+        block_index: u64,
+        acc_mask: u64
+    ) -> u64
+        requires block_count <= 64u64 && block_count < succ_offsets.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> acc_mask,
+            true -> {
+                let next_mask: u64 = match (active_mask & (1u64 << block_index)) != 0u64 {
+                    true -> acc_mask | block_succ_mask(block_index, block_count, succ_offsets, succ_targets),
+                    false -> acc_mask
+                };
+                collect_clobber_succs(block_count, succ_offsets, succ_targets, active_mask, block_index + 1u64, next_mask)
+            }
+        }
+    }
+
+    machine propagate_call_free(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        block_has_clobber_mask: u64,
+        current_mask: u64,
+        remaining_rounds: u64
+    ) -> u64
+        requires block_count <= 64u64 && block_count < succ_offsets.length
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds == 0u64 {
+            true -> current_mask,
+            false -> {
+                let expandable: u64 = current_mask & (~block_has_clobber_mask);
+                let next_mask: u64 = collect_clobber_succs(block_count, succ_offsets, succ_targets, expandable, 0u64, current_mask);
+                match next_mask == current_mask {
+                    true -> current_mask,
+                    false -> propagate_call_free(block_count, succ_offsets, succ_targets, block_has_clobber_mask, next_mask, remaining_rounds - 1u64)
+                }
+            }
+        }
+    }
+
+    machine propagate_all(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        current_mask: u64,
+        remaining_rounds: u64
+    ) -> u64
+        requires block_count <= 64u64 && block_count < succ_offsets.length
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds == 0u64 {
+            true -> current_mask,
+            false -> {
+                let next_mask: u64 = collect_clobber_succs(block_count, succ_offsets, succ_targets, current_mask, 0u64, current_mask);
+                match next_mask == current_mask {
+                    true -> current_mask,
+                    false -> propagate_all(block_count, succ_offsets, succ_targets, next_mask, remaining_rounds - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the acyclic Part B fast-exit gate in `call_boundary.rs`:
+// returns true iff at least one CSR edge `(src -> tgt)` is a dominating backedge (`tgt dom src`).
+public machine has_any_natural_loop_backedge(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    dom_masks: @[u64]
+) -> bool
+    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= dom_masks.length
+{
+    scan_blocks(block_count, succ_offsets, succ_targets, dom_masks, 0u64)
+
+    machine scan_edges(
+        src_dom_mask: u64,
+        succ_targets: @[u64],
+        edge_index: u64,
+        edge_end: u64,
+        block_count: u64
+    ) -> bool
+        requires edge_index <= edge_end && edge_end <= succ_targets.length && block_count <= 64u64
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> false,
+            true -> {
+                let tgt: u64 = succ_targets[edge_index];
+                match tgt < block_count && (src_dom_mask & (1u64 << tgt)) != 0u64 {
+                    true -> true,
+                    false -> scan_edges(src_dom_mask, succ_targets, edge_index + 1u64, edge_end, block_count)
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        dom_masks: @[u64],
+        src_block: u64
+    ) -> bool
+        requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= dom_masks.length && src_block <= block_count
+        terminates by block_count - src_block
+    {
+        transition src_block < block_count {
+            false -> false,
+            true -> {
+                let start_offset: u64 = succ_offsets[src_block];
+                let end_offset: u64 = succ_offsets[src_block + 1u64];
+                transition start_offset <= end_offset && end_offset <= succ_targets.length {
+                    false -> scan_blocks(block_count, succ_offsets, succ_targets, dom_masks, src_block + 1u64),
+                    true ->
+                        match scan_edges(dom_masks[src_block], succ_targets, start_offset, end_offset, block_count) {
+                            true -> true,
+                            false -> scan_blocks(block_count, succ_offsets, succ_targets, dom_masks, src_block + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the `reload_spans.rs::plan_reload_spans` fast-exit gate:
+// when no block has a flexible shared-reload candidate, no block has redefinitions,
+// and there are no structural uses, reload-span analysis is empty and skips scanning
+// the register model and use blocks.
+public machine can_skip_reload_span_analysis(
+    policy: u8,
+    any_flexible_use: bool,
+    has_redefinitions: bool,
+    has_structural_uses: bool
+) -> bool {
+    let allow_shared: bool = policy != POLICY_PER_USE;
+    let any_flexible: bool = allow_shared && any_flexible_use;
+    !any_flexible && !has_redefinitions && !has_structural_uses
+}
+
+// 1:1 port of `derivation.rs::SparseBlockLists::block_slice`:
+// sparse flat CSR block range descriptor + O(1)/O(log K) lookup over ascending `block_index`.
+public data SparseBlockRange [copy] {
+    block_index: u64;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public data SparseSliceOutcome [copy] {
+    found: bool;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public machine lookup_sparse_block_range(
+    block_ranges: @[SparseBlockRange],
+    target_block: u64
+) -> SparseSliceOutcome {
+    match block_ranges.length == 0u64 {
+        true -> SparseSliceOutcome { found: false, start_offset: 0u64, end_offset: 0u64 },
+        false ->
+            match block_ranges.length == 1u64 {
+                true -> {
+                    let single_entry: SparseBlockRange = block_ranges[0u64];
+                    match single_entry.block_index == target_block {
+                        true -> SparseSliceOutcome {
+                                found: true,
+                                start_offset: single_entry.start_offset,
+                                end_offset: single_entry.end_offset
+                            },
+                        false -> SparseSliceOutcome { found: false, start_offset: 0u64, end_offset: 0u64 }
+                    }
+                },
+                false -> search_range(block_ranges, target_block, 0u64, block_ranges.length)
+            }
+    }
+
+    machine search_range(
+        block_ranges: @[SparseBlockRange],
+        target_block: u64,
+        lower_bound: u64,
+        span_length: u64
+    ) -> SparseSliceOutcome
+        requires lower_bound <= block_ranges.length && span_length <= block_ranges.length - lower_bound
+        terminates by span_length
+    {
+        match span_length == 0u64 {
+            true -> SparseSliceOutcome { found: false, start_offset: 0u64, end_offset: 0u64 },
+            false -> {
+                let span_minus_one: u64 = span_length - 1u64;
+                let half_span: u64 = span_length / 2u64;
+                transition half_span <= span_minus_one && half_span < block_ranges.length - lower_bound {
+                    false -> SparseSliceOutcome { found: false, start_offset: 0u64, end_offset: 0u64 },
+                    true -> {
+                        let mid_index: u64 = lower_bound + half_span;
+                        let entry: SparseBlockRange = block_ranges[mid_index];
+                        match entry.block_index == target_block {
+                            true -> SparseSliceOutcome {
+                                    found: true,
+                                    start_offset: entry.start_offset,
+                                    end_offset: entry.end_offset
+                                },
+                            false ->
+                                match entry.block_index < target_block {
+                                    true -> search_range(block_ranges, target_block, mid_index + 1u64, span_minus_one - half_span),
+                                    false -> search_range(block_ranges, target_block, lower_bound, half_span)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

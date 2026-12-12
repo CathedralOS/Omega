@@ -24,15 +24,40 @@ fn same_source_ignoring_id(existing: &SourceFile, candidate: &SourceFile) -> boo
         && (Arc::ptr_eq(&existing.source, &candidate.source) || existing.source == candidate.source)
 }
 
+fn fnv1a_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn hash_source_identity(source: &SourceFile) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    hash = fnv1a_bytes(hash, source.path.as_os_str().as_encoded_bytes());
+    hash = fnv1a_bytes(hash, &[0]);
+    hash = fnv1a_bytes(hash, source.package_root.as_os_str().as_encoded_bytes());
+    hash = fnv1a_bytes(hash, &(source.source.len() as u64).to_le_bytes());
+    hash
+}
+
 struct SelectionSources {
     sources: Vec<SourceFile>,
+    // Open-addressed hash index over `sources` (0 = empty, non-zero = 1-based slot).
+    // Populated lazily once `sources.len() > 8`.
+    buckets: Vec<u32>,
 }
 
 impl SelectionSources {
-    fn collect(rows: &[RetainedProviderSelection]) -> Self {
-        let mut pool = Self {
+    fn new() -> Self {
+        Self {
             sources: Vec::new(),
-        };
+            buckets: Vec::new(),
+        }
+    }
+
+    fn collect(rows: &[RetainedProviderSelection]) -> Self {
+        let mut pool = Self::new();
         for row in rows {
             for anchor in row
                 .subject
@@ -52,13 +77,77 @@ impl SelectionSources {
         pool
     }
 
+    fn insert_bucket(buckets: &mut [u32], hash: u64, raw_slot: u32) {
+        let mask = buckets.len() - 1;
+        let mut idx = (hash as usize) & mask;
+        while buckets[idx] != 0 {
+            idx = (idx + 1) & mask;
+        }
+        buckets[idx] = raw_slot;
+    }
+
+    fn ensure_bucket_capacity(&mut self, next_len: usize) {
+        if next_len <= 8 {
+            return;
+        }
+        if self.buckets.len() * 7 >= next_len * 10 {
+            return;
+        }
+        let capacity = (next_len * 2).next_power_of_two().max(32);
+        let mut buckets = vec![0u32; capacity];
+        for (slot, existing) in self.sources.iter().enumerate() {
+            Self::insert_bucket(
+                &mut buckets,
+                hash_source_identity(existing),
+                slot as u32 + 1,
+            );
+        }
+        self.buckets = buckets;
+    }
+
+    fn find_source_slot_with_hash(&self, source: &SourceFile, hash: u64) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return self
+                .sources
+                .iter()
+                .position(|existing| same_source_ignoring_id(existing, source));
+        }
+        let mask = self.buckets.len() - 1;
+        let mut idx = (hash as usize) & mask;
+        loop {
+            let raw = self.buckets[idx];
+            if raw == 0 {
+                return None;
+            }
+            let slot = raw as usize - 1;
+            if same_source_ignoring_id(&self.sources[slot], source) {
+                return Some(slot);
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn find_source_slot(&self, source: &SourceFile) -> Option<usize> {
+        if self.buckets.is_empty() {
+            self.sources
+                .iter()
+                .position(|existing| same_source_ignoring_id(existing, source))
+        } else {
+            self.find_source_slot_with_hash(source, hash_source_identity(source))
+        }
+    }
+
     fn intern_application(&mut self, application: &RetainedProductApplication) {
-        let mut seen_source_ids: Vec<SourceId> = Vec::new();
+        let mut seen_source_ids: Vec<bool> = Vec::new();
         let mut visit_span = |span: source_text::SourceSpan| {
-            if seen_source_ids.contains(&span.source_id) {
+            let id = span.source_id.0;
+            if seen_source_ids.get(id).copied().unwrap_or(false) {
                 return;
             }
-            seen_source_ids.push(span.source_id);
+            if id >= seen_source_ids.len() {
+                seen_source_ids.resize(id + 1, false);
+            }
+            seen_source_ids[id] = true;
             let source = application
                 .sources
                 .get(span.source_id)
@@ -106,17 +195,34 @@ impl SelectionSources {
     }
 
     fn intern_source(&mut self, source: &SourceFile) -> SourceId {
-        if let Some(slot) = self
-            .sources
-            .iter()
-            .position(|existing| same_source_ignoring_id(existing, source))
-        {
+        if self.buckets.is_empty() {
+            if let Some(slot) = self
+                .sources
+                .iter()
+                .position(|existing| same_source_ignoring_id(existing, source))
+            {
+                return SourceId(slot);
+            }
+            let slot = self.sources.len();
+            let mut normalized = source.clone();
+            normalized.source_id = SourceId(0);
+            self.sources.push(normalized);
+            self.ensure_bucket_capacity(self.sources.len());
+            return SourceId(slot);
+        }
+        let hash = hash_source_identity(source);
+        if let Some(slot) = self.find_source_slot_with_hash(source, hash) {
             return SourceId(slot);
         }
         let slot = self.sources.len();
         let mut normalized = source.clone();
         normalized.source_id = SourceId(0);
         self.sources.push(normalized);
+        let prev_buckets = self.buckets.len();
+        self.ensure_bucket_capacity(self.sources.len());
+        if self.buckets.len() == prev_buckets {
+            Self::insert_bucket(&mut self.buckets, hash, slot as u32 + 1);
+        }
         SourceId(slot)
     }
 
@@ -127,26 +233,25 @@ impl SelectionSources {
         };
         output.push(1);
         push_framed(output, application.identity.as_bytes());
-        let mut remapped_ids: Vec<(SourceId, SourceId)> = Vec::new();
+        let mut remapped_ids: Vec<Option<SourceId>> = Vec::new();
         let mut graph = application.graph.clone();
         graph.remap_source_spans(|span| {
-            let mapped_source_id = if let Some(&(_, mapped)) = remapped_ids
-                .iter()
-                .find(|&&(original, _)| original == span.source_id)
-            {
-                mapped
+            let id = span.source_id.0;
+            let mapped_source_id = if let Some(Some(mapped)) = remapped_ids.get(id) {
+                *mapped
             } else {
                 let source = application
                     .sources
                     .get(span.source_id)
                     .expect("captured application retains its source coordinates");
                 let slot = self
-                    .sources
-                    .iter()
-                    .position(|existing| same_source_ignoring_id(existing, source))
+                    .find_source_slot(source)
                     .expect("selection source pool contains every closed application coordinate");
                 let mapped = SourceId(slot);
-                remapped_ids.push((span.source_id, mapped));
+                if id >= remapped_ids.len() {
+                    remapped_ids.resize(id + 1, None);
+                }
+                remapped_ids[id] = Some(mapped);
                 mapped
             };
             source_text::SourceSpan::new(mapped_source_id, span.span)
@@ -164,9 +269,7 @@ impl SelectionSources {
 
     fn anchor(&self, anchor: &RetainedDeclaration, output: &mut Vec<u8>) {
         let source_position = self
-            .sources
-            .iter()
-            .position(|source| same_source_ignoring_id(source, anchor.source()))
+            .find_source_slot(anchor.source())
             .expect("selection source pool contains every retained anchor");
         integer(output, source_position as u64);
         integer(output, anchor.span().start as u64);
@@ -250,9 +353,7 @@ impl SelectionSources {
 }
 
 pub(super) fn retained_declarations_digest(anchors: &[&RetainedDeclaration]) -> [u8; 32] {
-    let mut pool = SelectionSources {
-        sources: Vec::new(),
-    };
+    let mut pool = SelectionSources::new();
     for anchor in anchors {
         pool.intern_source(anchor.source());
     }
@@ -331,9 +432,7 @@ pub(super) fn package_provider_selections_digest(
 pub(super) fn product_applications_digest(
     rows: &[Option<&RetainedProductApplication>],
 ) -> [u8; 32] {
-    let mut pool = SelectionSources {
-        sources: Vec::new(),
-    };
+    let mut pool = SelectionSources::new();
     for application in rows.iter().flatten() {
         pool.intern_application(application);
     }
@@ -587,5 +686,41 @@ mod tests {
             product_applications_digest(&[Some(&first)]),
             product_applications_digest(&[Some(&modified)])
         );
+    }
+
+    #[test]
+    fn selection_sources_hash_index_handles_growth_duplicates_and_collisions() {
+        let mut pool = SelectionSources::new();
+        let make_file = |idx: usize, body: &str| SourceFile {
+            source_id: SourceId(idx + 100),
+            path: std::path::PathBuf::from(format!("/pkg/file_{idx}.omg")),
+            package_root: std::path::PathBuf::from("/pkg"),
+            source: Arc::from(body),
+            origin: SourceOrigin::User,
+            resolution_stratum: SourceResolutionStratum::Base,
+            dependency_scope: DependencyScope::Product,
+            package_identity: None,
+        };
+        let mut inserted = Vec::new();
+        for idx in 0..20 {
+            let file = make_file(idx, "machine m() {}");
+            let slot = pool.intern_source(&file);
+            assert_eq!(slot, SourceId(idx));
+            inserted.push(file);
+        }
+        assert!(!pool.buckets.is_empty());
+        // Re-interning with different SourceId returns the exact existing slot.
+        for (idx, file) in inserted.iter().enumerate() {
+            let mut copy = file.clone();
+            copy.source_id = SourceId(9999 + idx);
+            assert_eq!(pool.intern_source(&copy), SourceId(idx));
+            assert_eq!(pool.find_source_slot(&copy), Some(idx));
+        }
+        // Same path and length, different body text -> distinct slot despite identical hash.
+        let collision = make_file(0, "machine n() {}");
+        let collision_slot = pool.intern_source(&collision);
+        assert_eq!(collision_slot, SourceId(20));
+        assert_eq!(pool.find_source_slot(&collision), Some(20));
+        assert_eq!(pool.find_source_slot(&inserted[0]), Some(0));
     }
 }

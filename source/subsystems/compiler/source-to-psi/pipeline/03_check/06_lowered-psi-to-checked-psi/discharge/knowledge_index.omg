@@ -340,7 +340,6 @@ public machine build_cone_of_influence(
     requires val_count <= cone_val_row_offsets.length - 1u64
 {
     zero_u64(val_def_offsets, 0u64, val_count + 1u64);
-    zero_u8(val_constrained, 0u64, val_count);
     zero_u8(def_reaches_constraint, 0u64, row_count);
 
     // 1. Build CSR `val_def_offsets` / `val_def_rows` mapping dense value -> definition rows.
@@ -348,33 +347,45 @@ public machine build_cone_of_influence(
     let total_defs: u64 = prefix_sum_offsets(0u64, val_count, 0u64, val_def_offsets, val_def_cursor);
     match total_defs <= val_def_rows.length {
         true -> {
-            scatter_val_defs(0u64, row_count, val_count, row_def_dense, val_def_cursor, val_def_rows);
-            // 2. Seed constrained values from every non-FormalType constraint row.
-            let initial_sp: u64 = seed_constrained_rows(
-                0u64,
-                0u64,
-                row_count,
-                val_count,
-                row_seeds_constraint,
-                row_val_offsets,
-                row_vals,
-                val_constrained,
-                work
-            );
-            // 3. Backward-propagate through pure definitions to mark `def_reaches_constraint`.
-            propagate_constraints(
-                initial_sp,
-                val_count + 1u64,
-                val_count,
-                row_count,
-                val_def_offsets,
-                val_def_rows,
-                row_val_offsets,
-                row_vals,
-                val_constrained,
-                def_reaches_constraint,
-                work
-            );
+            match total_defs > 0u64 {
+                true -> {
+                    zero_u8(val_constrained, 0u64, val_count);
+                    scatter_val_defs(0u64, row_count, val_count, row_def_dense, val_def_cursor, val_def_rows);
+                    // 2. Seed constrained values from every non-FormalType constraint row.
+                    let initial_sp: u64 = seed_constrained_rows(
+                        0u64,
+                        0u64,
+                        row_count,
+                        val_count,
+                        row_seeds_constraint,
+                        row_val_offsets,
+                        row_vals,
+                        val_constrained,
+                        work
+                    );
+                    // 3. Backward-propagate through pure definitions to mark `def_reaches_constraint`.
+                    match initial_sp > 0u64 {
+                        true ->
+                            propagate_constraints(
+                                initial_sp,
+                                val_count + 1u64,
+                                val_count,
+                                row_count,
+                                val_def_offsets,
+                                val_def_rows,
+                                row_val_offsets,
+                                row_vals,
+                                val_constrained,
+                                def_reaches_constraint,
+                                work
+                            ),
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
             // 4. Filter `val_rows` into `cone_val_rows`.
             cone_val_row_offsets[0u64] = 0u64;
             filter_cone_values(
@@ -890,25 +901,25 @@ machine partition_val_rows(
     entries: @[ValueRowRef],
     lo: u64,
     hi: u64,
-    budget: u64,
     used_start: u64,
     used_pos: u64
 ) -> u64
     requires lo <= hi
     requires hi <= entries.length
-    terminates by budget
+    terminates by hi - lo
 {
-    match lo >= hi || budget == 0u64 {
+    match lo >= hi {
         true -> lo,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 true -> {
                     let e: ValueRowRef = entries[mid];
                     let le: bool = e.traversal_start < used_start || (e.traversal_start == used_start && e.pos <= used_pos);
                     match le {
-                        true -> partition_val_rows(entries, mid + 1u64, hi, budget - 1u64, used_start, used_pos),
-                        false -> partition_val_rows(entries, lo, mid, budget - 1u64, used_start, used_pos)
+                        true -> partition_val_rows(entries, next_lo, hi, used_start, used_pos),
+                        false -> partition_val_rows(entries, lo, mid, used_start, used_pos)
                     }
                 },
                 false -> lo
@@ -921,22 +932,22 @@ machine partition_block_rows(
     rows: @[BlockKnowledgeRow],
     lo: u64,
     hi: u64,
-    budget: u64,
     used_pos: u64
 ) -> u64
     requires lo <= hi
     requires hi <= rows.length
-    terminates by budget
+    terminates by hi - lo
 {
-    match lo >= hi || budget == 0u64 {
+    match lo >= hi {
         true -> lo,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 true -> {
                     match rows[mid].pos <= used_pos {
-                        true -> partition_block_rows(rows, mid + 1u64, hi, budget - 1u64, used_pos),
-                        false -> partition_block_rows(rows, lo, mid, budget - 1u64, used_pos)
+                        true -> partition_block_rows(rows, next_lo, hi, used_pos),
+                        false -> partition_block_rows(rows, lo, mid, used_pos)
                     }
                 },
                 false -> lo
@@ -949,22 +960,22 @@ machine partition_exact_edges(
     rows: @[ExactEdgeRow],
     lo: u64,
     hi: u64,
-    budget: u64,
     used_edge: u64
 ) -> u64
     requires lo <= hi
     requires hi <= rows.length
-    terminates by budget
+    terminates by hi - lo
 {
-    match lo >= hi || budget == 0u64 {
+    match lo >= hi {
         true -> lo,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 true -> {
                     match rows[mid].edge_id < used_edge {
-                        true -> partition_exact_edges(rows, mid + 1u64, hi, budget - 1u64, used_edge),
-                        false -> partition_exact_edges(rows, lo, mid, budget - 1u64, used_edge)
+                        true -> partition_exact_edges(rows, next_lo, hi, used_edge),
+                        false -> partition_exact_edges(rows, lo, mid, used_edge)
                     }
                 },
                 false -> lo
@@ -1072,7 +1083,7 @@ public machine count_dominating_rows(
     let b_end: u64 = block_row_offsets[used_block + 1u64];
     let in_block: u64 = match b_start <= b_end && b_end <= block_rows.length {
         true -> {
-            let cut: u64 = partition_block_rows(block_rows, b_start, b_end, b_end - b_start, used_pos);
+            let cut: u64 = partition_block_rows(block_rows, b_start, b_end, used_pos);
             match cut >= b_start {
                 true -> {
                     cut - b_start
@@ -1117,7 +1128,7 @@ public machine count_dominating_rows(
                     let with_chain: u64 = saturating_add_u64(base_total, chain_edges);
                     match query_kind == QUERY_EDGE_POINT {
                         true -> {
-                            let start_idx: u64 = partition_exact_edges(exact_edge_rows, 0u64, exact_edge_count, exact_edge_count, used_edge);
+                            let start_idx: u64 = partition_exact_edges(exact_edge_rows, 0u64, exact_edge_count, used_edge);
                             let extra: u64 = match start_idx <= exact_edge_count {
                                 true -> count_exact_edge_extra(start_idx, exact_edge_count, 0u64, used_edge, used_block, doms, row_locations, exact_edge_rows),
                                 false -> 0u64
@@ -1544,7 +1555,7 @@ machine run_stamped_bfs(
                             let end: u64 = adj_offsets[dense + 1u64];
                             match start <= end && end <= adj_rows.length {
                                 true -> {
-                                    let limit: u64 = partition_val_rows(adj_rows, start, end, end - start, used_start, used_pos);
+                                    let limit: u64 = partition_val_rows(adj_rows, start, end, used_start, used_pos);
                                     let step_out: BfsStepOut = match start <= limit && limit <= adj_rows.length {
                                         true ->
                                             visit_adj_rows(
@@ -1861,6 +1872,7 @@ machine sort_u32_outer(
     idx: u64,
     count: u64
 )
+    requires idx >= 1u64
     requires idx <= count
     requires count <= buf.length
     terminates by count - idx
@@ -1870,7 +1882,11 @@ machine sort_u32_outer(
         },
         false -> {
             let key: u32 = buf[idx];
-            sort_u32_inner(buf, idx, key);
+            match buf[idx - 1u64] > key {
+                true -> sort_u32_inner(buf, idx, key),
+                false -> {
+                }
+            };
             sort_u32_outer(buf, idx + 1u64, count)
         }
     }

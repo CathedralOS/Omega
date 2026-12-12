@@ -3417,8 +3417,26 @@ machine try_qual_call(
             |lcor|::ctok_len(ts, call_token + 11),
             "IntervalSet"
         );
-        transition (is_counted_quantity || is_interval_set) && (expected_type == |psi|::TY_NONE || expected_type == |psi|::TY_BOOL) {
-            true -> lower_content_identity(src, prog, ts, arg_i, is_interval_set, pos, base, scope_file, subst_did, subst_ca, res_vid, ir),
+        let qualified_meaning: bool = has_type_args && call_token < 114 && arg_i == call_token + 14 && |lcor|::ctok_kind(ts, call_token + 7) == |lex|::TOK_PIPE
+            && |lcor|::ctok_kind(ts, call_token + 8) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, call_token + 9) == |lex|::TOK_PIPE && |lcor|::ctok_kind(
+            ts,
+            call_token + 10
+        ) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, call_token + 11) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, call_token + 12) == |lex|::TOK_GT
+            && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, call_token + 11, base), |lcor|::ctok_len(ts, call_token + 11), "FloatMeaning")
+            && is_bundled_core_import(
+            src,
+            prog,
+            scope_file,
+            |lcor|::ctok_abs_start(ts, call_token + 8, base),
+            |lcor|::ctok_len(ts, call_token + 8),
+            "language/core/float/float_meaning.omg",
+            "float/float_meaning.omg"
+        );
+        let predicate: bool = expected_type == |psi|::TY_NONE || expected_type == |psi|::TY_BOOL;
+        transition {
+            qualified_meaning && predicate -> lower_float_identity(src, prog, ts, arg_i, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
+            (is_counted_quantity || is_interval_set) && predicate ->
+                lower_content_identity(src, prog, ts, arg_i, is_interval_set, pos, base, scope_file, subst_did, subst_ca, res_vid, ir),
             _ -> lower_ordinary_identity(src, prog, ts, call_token, arg_i, expected_type, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir)
         }
     }
@@ -7869,6 +7887,280 @@ machine emit_checked_subslice(
                 next_tok: next_token
             },
         _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
+    }
+}
+
+public machine is_core_float_operations(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    owner_file: u64,
+    alias_start: u64,
+    alias_length: u64
+) -> bool
+    terminates?
+{
+    is_bundled_core_import(src, program, owner_file, alias_start, alias_length, "language/core/float/float_operations.omg", "float/float_operations.omg")
+}
+
+public const NO_FLOAT_EXTREMUM: u64 = 6;
+
+public machine float_extremum_comparison(
+    src: @[u8],
+    start: u64,
+    length: u64
+) -> u64
+    terminates?
+{
+    match {
+        |lcor|::span_eq(src, start, length, "minimum") -> |psi|::FCMP_LT,
+        |lcor|::span_eq(src, start, length, "maximum") -> |psi|::FCMP_GT,
+        _ -> NO_FLOAT_EXTREMUM
+    }
+}
+
+// Keep both inputs in source order. Ordered comparison is false on NaNs
+// and ties, including opposite signed zeros, so the second input wins.
+machine finish_float_extremum(
+    left: |lcor|::ExprResult,
+    right: |lcor|::ExprResult,
+    comparison: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let valid: bool = (comparison == |psi|::FCMP_LT || comparison == |psi|::FCMP_GT) && |psi|::is_float_type(left.type_id) && right.type_id == left.type_id
+        && left.val_id > 0 && left.val_id < |psi|::MAX_VALS && right.val_id > 0 && right.val_id < |psi|::MAX_VALS && ir.vals[left.val_id].type_id == left.type_id
+        && ir.vals[right.val_id].type_id == right.type_id;
+    let condition: u64 = match valid {
+        true -> |lcor|::emit_val_inst_local(|psi|::OP_FCMP, |psi|::TY_BOOL, left.val_id, right.val_id, comparison, position, ir),
+        _ -> 0
+    };
+    let result: u64 = match condition > 0 {
+        true -> |lcor|::emit_val_inst_local(|psi|::OP_SELECT, left.type_id, condition, left.val_id, right.val_id, position, ir),
+        _ -> 0
+    };
+    transition result > 0 && right.next_tok < |lex|::TOK_LAST {
+        true -> |lcor|::ExprResult {
+                val_id: result,
+                type_id: left.type_id,
+                next_tok: right.next_tok + 1
+            },
+        _ -> |lcor|::err_expr_d(ir, 156, position)
+    }
+}
+
+// Source arguments and proof terms use the same stack. A pending call has
+// either no operands or one already lowered operand.
+public data ExtremumStack {
+    comparisons: [u64; 16];
+    positions: [u64; 16];
+    first: [|lcor|::ExprResult; 16];
+    count: u64;
+}
+
+public machine begin_extremum(
+    stack: @mutable ExtremumStack,
+    comparison: u64,
+    position: u64
+) -> bool {
+    let frame: u64 = stack.count;
+    transition frame < 16 && (comparison == |psi|::FCMP_LT || comparison == |psi|::FCMP_GT) {
+        true -> {
+            stack.comparisons[frame] = comparison;
+            stack.positions[frame] = position;
+            stack.first[frame] = |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 };
+            stack.count = frame + 1;
+            true
+        },
+        _ -> false
+    }
+}
+
+// A return value with no ID and a nonzero next token requests the
+// second argument. Errors have neither a value nor a next token.
+public machine accept_extremum_operand(
+    value: |lcor|::ExprResult,
+    delimiter: u16,
+    stack: @mutable ExtremumStack,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let count: u64 = stack.count;
+    transition count > 0 && count <= 16 {
+        true -> {
+            let frame: u64 = count - 1;
+            let position: u64 = stack.positions[frame];
+            let first: |lcor|::ExprResult = stack.first[frame];
+            transition {
+                value.val_id == 0 || value.next_tok >= |lex|::TOK_LAST -> |lcor|::err_expr_d(ir, 156, position),
+                first.val_id == 0 && delimiter == |lex|::TOK_COMMA -> {
+                    stack.first[frame] = value;
+                    |lcor|::ExprResult {
+                        val_id: 0,
+                        type_id: |psi|::TY_NONE,
+                        next_tok: value.next_tok + 1
+                    }
+                },
+                first.val_id > 0 && delimiter == |lex|::TOK_RPAREN -> {
+                    stack.count = frame;
+                    finish_float_extremum(first, value, stack.comparisons[frame], position, ir)
+                },
+                _ -> |lcor|::err_expr_d(ir, 156, position)
+            }
+        },
+        _ -> |lcor|::err_expr(ir, 0)
+    }
+}
+
+// A projection preserves its float value ID. An ordered extremum over
+// projections has the same choice in the erased and executable graphs.
+machine lower_float_meaning(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::SmallTokenStream,
+    token: u64,
+    base: u64,
+    scope_file: u64,
+    subst_did: u64,
+    subst_ca: u64,
+    res_vid: u64,
+    rval_sub: @|mcor|::TypeSubst,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    mutable stack: ExtremumStack;
+    let empty: |lcor|::ExprResult = |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: token };
+    walk(src, prog, ts, empty, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, @mutable stack, ir)
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        state: |lcor|::ExprResult,
+        base: u64,
+        scope_file: u64,
+        subst_did: u64,
+        subst_ca: u64,
+        res_vid: u64,
+        rval_sub: @|mcor|::TypeSubst,
+        stack: @mutable ExtremumStack,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let token: u64 = state.next_tok;
+        let position: u64 = |lcor|::ctok_abs_start(ts, token, base);
+        transition {
+            token == 0 || token >= 128 -> |lcor|::err_expr(ir, position),
+            state.val_id > 0 && stack.count == 0 -> state,
+            state.val_id > 0 -> {
+                let next: |lcor|::ExprResult = accept_extremum_operand(state, |lcor|::ctok_kind(ts, token), stack, ir);
+                transition {
+                    _ -> walk(src, prog, ts, next, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, stack, ir)
+                }
+            },
+            token < 120 && |lcor|::ctok_kind(ts, token) == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, token + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, token + 2) == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, token + 3) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, token + 4) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, token + 5) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, token + 6) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, token + 7) == |lex|::TOK_LPAREN && is_core_float_operations(src, prog, scope_file, |lcor|::ctok_abs_start(ts, token + 1, base), |lcor|::ctok_len(ts, token + 1)) -> {
+                let owner_start: u64 = |lcor|::ctok_abs_start(ts, token + 4, base);
+                let owner_length: u64 = |lcor|::ctok_len(ts, token + 4);
+                let name_start: u64 = |lcor|::ctok_abs_start(ts, token + 6, base);
+                let name_length: u64 = |lcor|::ctok_len(ts, token + 6);
+                let carrier: u16 = match {
+                    |lcor|::span_eq(src, owner_start, owner_length, "F32") -> |psi|::TY_F32,
+                    |lcor|::span_eq(src, owner_start, owner_length, "F64") -> |psi|::TY_F64,
+                    _ -> |psi|::TY_NONE
+                };
+                let comparison: u64 = float_extremum_comparison(src, name_start, name_length);
+                let next: |lcor|::ExprResult = match {
+                    carrier != |psi|::TY_NONE && |lcor|::span_eq(src, name_start, name_length, "meaning") -> {
+                        let value: |lcor|::ExprResult = lower_contract_plain_leaf(
+                            src,
+                            prog,
+                            ts,
+                            token + 8,
+                            base,
+                            carrier,
+                            subst_did,
+                            subst_ca,
+                            res_vid,
+                            rval_sub,
+                            ir
+                        );
+                        match value.val_id > 0 && value.val_id < |psi|::MAX_VALS && value.type_id == carrier && ir.vals[value.val_id].type_id == carrier
+                                && value.next_tok < 127 && |lcor|::ctok_kind(ts, value.next_tok) == |lex|::TOK_RPAREN {
+                            true -> |lcor|::ExprResult {
+                                    val_id: value.val_id,
+                                    type_id: carrier,
+                                    next_tok: value.next_tok + 1
+                                },
+                            _ -> |lcor|::err_expr(ir, position)
+                        }
+                    },
+                    |lcor|::span_eq(src, owner_start, owner_length, "FloatSemantics") && begin_extremum(stack, comparison, position) ->
+                        |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: token + 8 },
+                    _ -> |lcor|::err_expr(ir, position)
+                };
+                transition {
+                    _ -> walk(src, prog, ts, next, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, stack, ir)
+                }
+            },
+            _ -> |lcor|::err_expr(ir, position)
+        }
+    }
+}
+
+// At one width each non-NaN meaning has unique bits, including the
+// sign of zero and infinity. All NaN encodings project to the same case.
+machine lower_float_identity(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::SmallTokenStream,
+    argument: u64,
+    position: u64,
+    base: u64,
+    scope_file: u64,
+    subst_did: u64,
+    subst_ca: u64,
+    res_vid: u64,
+    rval_sub: @|mcor|::TypeSubst,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let saved: u8 = ir.erased_mode;
+    ir.erased_mode = |psi|::INST_ERASED;
+    let left: |lcor|::ExprResult = lower_float_meaning(src, prog, ts, argument, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir);
+    let right: |lcor|::ExprResult = match left.val_id > 0 && left.next_tok < 127 && |lcor|::ctok_kind(ts, left.next_tok) == |lex|::TOK_COMMA {
+        true -> lower_float_meaning(src, prog, ts, left.next_tok + 1, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
+        _ -> |lcor|::err_expr(ir, position)
+    };
+    let identity: u64 = match right.val_id > 0 && left.type_id == right.type_id && right.next_tok < 127 && |lcor|::ctok_kind(ts, right.next_tok) == |lex|::TOK_RPAREN
+            && ir.inst_count < |psi|::MAX_INSTS - 7 && ir.val_count < |psi|::MAX_VALS - 7 {
+        true -> {
+            let bits: u16 = match left.type_id == |psi|::TY_F64 {
+                true -> |psi|::TY_U64,
+                _ -> |psi|::TY_U32
+            };
+            let first: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FCVT, bits, left.val_id, 0, |psi|::FCVT_TO_BITS << 4, position, ir);
+            let second: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FCVT, bits, right.val_id, 0, |psi|::FCVT_TO_BITS << 4, position, ir);
+            let same_bits: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, first, second, 0, position, ir);
+            let left_nan: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FCLASS, |psi|::TY_BOOL, left.val_id, 0, |psi|::FCLASS_IS_NAN, position, ir);
+            let right_nan: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FCLASS, |psi|::TY_BOOL, right.val_id, 0, |psi|::FCLASS_IS_NAN, position, ir);
+            let both_nan: u64 = |lcor|::emit_val_inst_local(|psi|::OP_LOG_AND, |psi|::TY_BOOL, left_nan, right_nan, 0, position, ir);
+            |lcor|::emit_val_inst_local(|psi|::OP_LOG_OR, |psi|::TY_BOOL, same_bits, both_nan, 0, position, ir)
+        },
+        _ -> 0
+    };
+    ir.erased_mode = saved;
+    transition identity > 0 && right.next_tok < 127 {
+        true -> |lcor|::ExprResult {
+                val_id: identity,
+                type_id: |psi|::TY_BOOL,
+                next_tok: right.next_tok + 1
+            },
+        _ -> |lcor|::err_expr(ir, position)
     }
 }
 

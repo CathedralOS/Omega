@@ -1,0 +1,314 @@
+use logical_inventory.omg as inv;
+use stage_assembly.omg as asm;
+
+public trait LogicalInventoryAndAssemblyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_logical_inventory_filtering_lookup_and_take()
+    satisfies LogicalInventoryAndAssemblyTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    let w_root: PoolWrite = push_str(@mutable pool[..], 0u64, "root.omg");
+    let w_units: PoolWrite = push_str(@mutable pool[..], w_root.next_offset, "units/units.omg");
+    let w_ops: PoolWrite = push_str(@mutable pool[..], w_units.next_offset, "operations/operators.omg");
+    let w_child_f: PoolWrite = push_str(@mutable pool[..], w_ops.next_offset, "child/foreign.omg");
+    let w_child2: PoolWrite = push_str(@mutable pool[..], w_child_f.next_offset, "childhood/ok.omg");
+    let w_prep: PoolWrite = push_str(@mutable pool[..], w_child2.next_offset, "prepare.omg");
+    let w_txt: PoolWrite = push_str(@mutable pool[..], w_prep.next_offset, "readme.txt");
+    let w_ex_child: PoolWrite = push_str(@mutable pool[..], w_txt.next_offset, "child");
+    let w_missing: PoolWrite = push_str(@mutable pool[..], w_ex_child.next_offset, "elsewhere/odd.omg");
+    let s_root: |inv|::TextSpan = w_root.span;
+    let s_units: |inv|::TextSpan = w_units.span;
+    let s_ops: |inv|::TextSpan = w_ops.span;
+    let s_child_f: |inv|::TextSpan = w_child_f.span;
+    let s_child2: |inv|::TextSpan = w_child2.span;
+    let s_prep: |inv|::TextSpan = w_prep.span;
+    let s_txt: |inv|::TextSpan = w_txt.span;
+    let s_ex_child: |inv|::TextSpan = w_ex_child.span;
+    let s_missing: |inv|::TextSpan = w_missing.span;
+
+    // Extension & directory-boundary prefix checks
+    require_true(|inv|::has_omg_extension(@pool[..], s_root));
+    require_true(!|inv|::has_omg_extension(@pool[..], s_txt));
+    require_true(|inv|::span_has_dir_prefix(@pool[..], s_child_f, s_ex_child));
+    // `childhood/ok.omg` must NOT be excluded by directory prefix `child`!
+    require_true(!|inv|::span_has_dir_prefix(@pool[..], s_child2, s_ex_child));
+
+    // Merge combined excluded (`excluded_paths` + `owner.build_files`), sorted & deduped.
+    let ex_in: [|inv|::TextSpan; 2] = [s_ex_child, s_prep];
+    let bf_in: [|inv|::TextSpan; 1] = [s_prep];
+    mutable merged_ex: [|inv|::TextSpan; 4];
+    let mres: |inv|::MergeSpansResult = |inv|::merge_combined_excluded(@pool[..], @ex_in[..], 2u64, @bf_in[..], 1u64, @mutable merged_ex[..]);
+    require_true(mres.status == |inv|::INV_OK && mres.len == 2u64);
+
+    // Refresh detection: same fs + same excluded -> false; different fs or excluded -> true.
+    require_true(!|inv|::inventory_needs_refresh(@pool[..], 11u64, 11u64, @merged_ex[..], 2u64, @merged_ex[..], 2u64));
+    require_true(|inv|::inventory_needs_refresh(@pool[..], 11u64, 12u64, @merged_ex[..], 2u64, @merged_ex[..], 2u64));
+    require_true(|inv|::inventory_needs_refresh(@pool[..], 11u64, 11u64, @merged_ex[..], 2u64, @merged_ex[..], 1u64));
+
+    // Build inventory preserving capture order in `units` while indexing `by_name` sorted.
+    let cands: [|inv|::CapturedUnitCandidate; 7] = [
+        |inv|::CapturedUnitCandidate {
+            name: s_root,
+            declares_operator_family: false,
+            syntax_handle: 101u64
+        },
+        |inv|::CapturedUnitCandidate {
+            name: s_units,
+            declares_operator_family: false,
+            syntax_handle: 102u64
+        },
+        |inv|::CapturedUnitCandidate {
+            name: s_ops,
+            declares_operator_family: true,
+            syntax_handle: 103u64
+        },
+        |inv|::CapturedUnitCandidate {
+            name: s_child_f,
+            declares_operator_family: true,
+            syntax_handle: 104u64
+        },
+        |inv|::CapturedUnitCandidate {
+            name: s_child2,
+            declares_operator_family: true,
+            syntax_handle: 105u64
+        },
+        |inv|::CapturedUnitCandidate {
+            name: s_prep,
+            declares_operator_family: false,
+            syntax_handle: 106u64
+        },
+        |inv|::CapturedUnitCandidate {
+            name: s_txt,
+            declares_operator_family: true,
+            syntax_handle: 107u64
+        }
+    ];
+    mutable units: [|inv|::LogicalUnitRecord; 8];
+    mutable by_name: [u32; 8];
+    let bres: |inv|::BuildInventoryResult = |inv|::build_logical_inventory(
+        @pool[..],
+        @cands[..],
+        7u64,
+        @merged_ex[..],
+        2u64,
+        @mutable units[..],
+        @mutable by_name[..]
+    );
+    // Kept: root.omg, units/units.omg, operations/operators.omg, childhood/ok.omg (4 units).
+    // Excluded: child/foreign.omg (prefix), prepare.omg (build file), readme.txt (non-.omg).
+    require_true(bres.status == |inv|::INV_OK && bres.unit_count == 4u64);
+
+    // Endpoint-guarded sorted lookup hits kept units and misses excluded/foreign ones.
+    let h_ops: |inv|::LookupIndexResult = |inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_ops);
+    require_true(h_ops.found && h_ops.index == 2u64);
+    require_true(!|inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_child_f).found);
+    require_true(!|inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_prep).found);
+    require_true(!|inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_missing).found);
+
+    // `operator_family_sources`:
+    // 1) Admitted Product unit (`units/units.omg`) gets operator homes in capture order:
+    //    `operations/operators.omg` then `childhood/ok.omg`.
+    mutable op_out: [|inv|::TextSpan; 4];
+    let op1: |inv|::MergeSpansResult = |inv|::select_operator_family_sources(@pool[..], @units[..], 4u64, @by_name[..], s_units, false, @mutable op_out[..]);
+    require_true(op1.status == |inv|::INV_OK && op1.len == 2u64);
+    require_true(|inv|::spans_equal(@pool[..], op_out[0u64], s_ops) && |inv|::spans_equal(@pool[..], op_out[1u64], s_child2));
+
+    // 2) Selected Build file (`prepare.omg`, excluded from inventory) still acquires operator homes.
+    let op2: |inv|::MergeSpansResult = |inv|::select_operator_family_sources(@pool[..], @units[..], 4u64, @by_name[..], s_prep, true, @mutable op_out[..]);
+    require_true(op2.status == |inv|::INV_OK && op2.len == 2u64);
+
+    // 3) Unknown file outside inventory & not a Build file returns 0.
+    let op3: |inv|::MergeSpansResult = |inv|::select_operator_family_sources(@pool[..], @units[..], 4u64, @by_name[..], s_missing, false, @mutable op_out[..]);
+    require_true(op3.status == |inv|::INV_OK && op3.len == 0u64);
+
+    // `take_retained_syntax`: moves out on first call; second call returns found = false.
+    let t1: |inv|::TakeSyntaxResult = |inv|::take_retained_syntax(@pool[..], @mutable units[..], 4u64, @by_name[..], s_ops);
+    require_true(t1.found && t1.syntax_handle == 103u64);
+    let t2: |inv|::TakeSyntaxResult = |inv|::take_retained_syntax(@pool[..], @mutable units[..], 4u64, @by_name[..], s_ops);
+    require_true(!t2.found);
+}
+
+public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
+    satisfies LogicalInventoryAndAssemblyTests::run
+    crashes? Trap
+{
+    // 1. `collect_sorted_source_ids` sorts and deduplicates.
+    let raw_ids: [u64; 6] = [40u64, 10u64, 30u64, 10u64, 20u64, 40u64];
+    mutable sorted_ids: [u64; 6];
+    let sres: |asm|::SortedIdsOutcome = |asm|::collect_sorted_source_ids(@raw_ids[..], 6u64, @mutable sorted_ids[..]);
+    require_true(sres.status == |asm|::ASM_OK && sres.len == 4u64);
+    require_true(sorted_ids[0u64] == 10u64 && sorted_ids[1u64] == 20u64 && sorted_ids[2u64] == 30u64 && sorted_ids[3u64] == 40u64);
+
+    // 2. `filter_handoff_source_ids` with and without filter.
+    let files: [|asm|::StageFileRecord; 4] = [
+        |asm|::StageFileRecord {
+            source_id: 10u64,
+            dependency_scope: |asm|::SCOPE_BUILD,
+            selected: true
+        },
+        |asm|::StageFileRecord {
+            source_id: 20u64,
+            dependency_scope: |asm|::SCOPE_PRODUCT,
+            selected: true
+        },
+        |asm|::StageFileRecord {
+            source_id: 30u64,
+            dependency_scope: |asm|::SCOPE_BUILD,
+            selected: false
+        },
+        |asm|::StageFileRecord {
+            source_id: 40u64,
+            dependency_scope: |asm|::SCOPE_BUILD,
+            selected: true
+        }
+    ];
+    let handoff_allow: [u64; 2] = [10u64, 20u64];
+    mutable kept_ids: [u64; 4];
+    let h_all: |asm|::SortedIdsOutcome = |asm|::filter_handoff_source_ids(@files[..], 4u64, false, @handoff_allow[..], 2u64, @mutable kept_ids[..]);
+    require_true(h_all.status == |asm|::ASM_OK && h_all.len == 3u64);
+    let h_filt: |asm|::SortedIdsOutcome = |asm|::filter_handoff_source_ids(@files[..], 4u64, true, @handoff_allow[..], 2u64, @mutable kept_ids[..]);
+    require_true(h_filt.status == |asm|::ASM_OK && h_filt.len == 2u64 && kept_ids[0u64] == 10u64 && kept_ids[1u64] == 20u64);
+
+    // 3. `extract_build_scope_stage`: missing build entry fails; present retains only Build-scope selected sources.
+    let roots: [u64; 3] = [10u64, 20u64, 40u64];
+    let bindings: [|asm|::StageBindingRecord; 3] = [
+        |asm|::StageBindingRecord { reference_source_id: 10u64, target_symbol_id: 1u64 },
+        |asm|::StageBindingRecord { reference_source_id: 20u64, target_symbol_id: 2u64 },
+        |asm|::StageBindingRecord { reference_source_id: 40u64, target_symbol_id: 3u64 }
+    ];
+    mutable out_build_ids: [u64; 4];
+    mutable out_roots: [u64; 4];
+    mutable out_bindings: [|asm|::StageBindingRecord; 4];
+
+    let no_entry: |asm|::BuildScopeExtractOutcome = |asm|::extract_build_scope_stage(
+        false,
+        @files[..],
+        4u64,
+        @roots[..],
+        3u64,
+        @bindings[..],
+        3u64,
+        @mutable out_build_ids[..],
+        @mutable out_roots[..],
+        @mutable out_bindings[..]
+    );
+    require_true(no_entry.status == |asm|::ASM_ERR_MISSING_BUILD_ENTRY);
+
+    let ok_stage: |asm|::BuildScopeExtractOutcome = |asm|::extract_build_scope_stage(
+        true,
+        @files[..],
+        4u64,
+        @roots[..],
+        3u64,
+        @bindings[..],
+        3u64,
+        @mutable out_build_ids[..],
+        @mutable out_roots[..],
+        @mutable out_bindings[..]
+    );
+    require_true(ok_stage.status == |asm|::ASM_OK && ok_stage.file_count == 2u64 && ok_stage.root_count == 2u64 && ok_stage.binding_count == 2u64);
+    require_true(out_build_ids[0u64] == 10u64 && out_build_ids[1u64] == 40u64 && out_bindings[1u64].target_symbol_id == 3u64);
+
+    // 4. `seed_provider_sources_fixed_point`: transitive chain 10 -> 50 -> 60 reaches fixed point.
+    let rules_ok: [|asm|::ProviderSeedRule; 3] = [
+        |asm|::ProviderSeedRule {
+            trigger_source_id: 10u64,
+            required_source_id: 50u64,
+            resolves: true
+        },
+        |asm|::ProviderSeedRule {
+            trigger_source_id: 50u64,
+            required_source_id: 60u64,
+            resolves: true
+        },
+        |asm|::ProviderSeedRule {
+            trigger_source_id: 60u64,
+            required_source_id: 50u64,
+            resolves: true
+        }
+    ];
+    mutable loaded: [u64; 8];
+    loaded[0u64] = 10u64;
+    mutable queued: [u64; 8];
+    let p_ok: |asm|::ProviderSeedOutcome = |asm|::seed_provider_sources_fixed_point(@rules_ok[..], 3u64, @mutable loaded[..], 1u64, @mutable queued[..]);
+    require_true(p_ok.status == |asm|::ASM_OK && p_ok.queued_count == 2u64 && queued[0u64] == 50u64 && queued[1u64] == 60u64);
+
+    // Unresolved provider import refuses closed.
+    let rules_bad: [|asm|::ProviderSeedRule; 1] = [|asm|::ProviderSeedRule { trigger_source_id: 10u64, required_source_id: 99u64, resolves: false }];
+    loaded[0u64] = 10u64;
+    let p_bad: |asm|::ProviderSeedOutcome = |asm|::seed_provider_sources_fixed_point(@rules_bad[..], 1u64, @mutable loaded[..], 1u64, @mutable queued[..]);
+    require_true(p_bad.status == |asm|::ASM_ERR_UNRESOLVED_PROVIDER_IMPORT);
+}
+
+data PoolWrite [copy] {
+    span: |inv|::TextSpan;
+    next_offset: u64;
+}
+
+machine push_str(
+    pool: @mutable [u8],
+    offset: u64,
+    src: @[u8]
+) -> PoolWrite
+    requires offset <= pool.length
+    ensures result.next_offset <= pool.length
+{
+    let n: u64 = src.length;
+    transition n <= pool.length - offset {
+        false -> PoolWrite {
+                span: |inv|::TextSpan { offset: offset, len: 0u64 },
+                next_offset: offset
+            },
+        true -> {
+            copy(pool, offset, src, n, 0u64);
+            PoolWrite {
+                span: |inv|::TextSpan { offset: offset, len: n },
+                next_offset: offset + n
+            }
+        }
+    }
+    machine copy(
+        pool: @mutable [u8],
+        offset: u64,
+        src: @[u8],
+        n: u64,
+        idx: u64
+    )
+        requires offset <= pool.length
+        requires n <= src.length
+        requires n <= pool.length - offset
+        requires idx <= n
+        terminates by n - idx
+    {
+        transition idx == n {
+            true -> {
+            },
+            _ -> {
+                pool[offset + idx] = src[idx];
+                copy(pool, offset, src, n, idx + 1u64)
+            }
+        }
+    }
+}

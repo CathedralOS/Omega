@@ -36,17 +36,22 @@ pub fn derive_provider_realization_inventory(
     calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
     candidate: semantic_vocabulary::MachineId,
 ) -> Result<ProviderRealizationInventory, String> {
+    derive_provider_realization_inventory_with_index(module, calls, candidate, None)
+}
+
+fn derive_provider_realization_inventory_with_index(
+    module: &terminal_psi::TerminalModule,
+    calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
+    candidate: semantic_vocabulary::MachineId,
+    service_index: Option<&ServiceEntryIndex<'_>>,
+) -> Result<ProviderRealizationInventory, String> {
     let (reached, callback_invocations) = calls.from_root_with_callback_invocations(candidate)?;
     let mut provider_slots = Vec::with_capacity(reached.boundaries.len());
-    let mut synchronous_entries = Vec::new();
+    let mut service_ids = Vec::with_capacity(callback_invocations.len());
     for machine in &reached.machines {
-        for &service in &machine.contract.published_synchronous_entries {
-            synchronous_entries.push(service_entry_identity(module, service)?);
-        }
+        service_ids.extend_from_slice(&machine.contract.published_synchronous_entries);
     }
-    for service in callback_invocations {
-        synchronous_entries.push(service_entry_identity(module, service)?);
-    }
+    service_ids.extend(callback_invocations);
     for boundary in reached.boundaries {
         let declaration = module
             .boundary_machine(boundary)
@@ -57,9 +62,19 @@ pub fn derive_provider_realization_inventory(
             .filter(|text| !text.is_empty())
             .ok_or_else(|| "invoked boundary has no canonical identity".to_owned())?;
         provider_slots.push(requirement.to_owned());
-        for &service in &declaration.published_synchronous_entries {
-            synchronous_entries.push(service_entry_identity(module, service)?);
-        }
+        service_ids.extend_from_slice(&declaration.published_synchronous_entries);
+    }
+    if service_ids.len() > 1 {
+        service_ids.sort_unstable();
+        service_ids.dedup();
+    }
+    let mut synchronous_entries = Vec::with_capacity(service_ids.len());
+    for service in service_ids {
+        let entry = match service_index {
+            Some(index) => index.resolve(module, service)?,
+            None => service_entry_identity(module, service)?,
+        };
+        synchronous_entries.push(entry);
     }
     if provider_slots.len() > 1 {
         provider_slots.sort();
@@ -73,6 +88,114 @@ pub fn derive_provider_realization_inventory(
         provider_slots,
         synchronous_entries,
     })
+}
+
+struct ServiceEntryIndex<'a> {
+    /// Sorted by `application`, retaining the earliest matching `(schema_index, is_schema_fallback)`.
+    rows: Vec<(
+        &'a str,
+        Option<&'a str>,
+        Option<semantic_vocabulary::PackageKeyIdentity>,
+    )>,
+}
+
+impl<'a> ServiceEntryIndex<'a> {
+    fn build(module: &'a terminal_psi::TerminalModule) -> Self {
+        let mut raw: Vec<(
+            &'a str,
+            usize,
+            bool,
+            usize,
+            Option<&'a str>,
+            Option<semantic_vocabulary::PackageKeyIdentity>,
+        )> = Vec::new();
+        for (schema_index, schema) in module.interfaces.service_schemas.iter().enumerate() {
+            for (recv_index, receiver) in schema.surface.receiver_applications.iter().enumerate() {
+                let app = schema.surface.identity_text(receiver.application);
+                let decl = if receiver.argument_identities.is_empty()
+                    && receiver.lifetime_argument_identities.is_empty()
+                {
+                    let trait_name = schema.surface.identity_text(receiver.trait_name);
+                    (!trait_name.is_empty() && trait_name != app).then_some(trait_name)
+                } else {
+                    None
+                };
+                raw.push((
+                    app,
+                    schema_index,
+                    false,
+                    recv_index,
+                    decl,
+                    receiver.trait_package_identity,
+                ));
+            }
+            if let Some(app) = module.identities.text(schema.application) {
+                let unparameterized =
+                    schema
+                        .surface
+                        .receiver_applications
+                        .first()
+                        .is_none_or(|receiver| {
+                            receiver.argument_identities.is_empty()
+                                && receiver.lifetime_argument_identities.is_empty()
+                        });
+                let decl = if unparameterized {
+                    let trait_name = schema.surface.identity_text(schema.surface.trait_name);
+                    (!trait_name.is_empty() && trait_name != app).then_some(trait_name)
+                } else {
+                    None
+                };
+                raw.push((
+                    app,
+                    schema_index,
+                    true,
+                    0,
+                    decl,
+                    schema.surface.trait_package_identity,
+                ));
+            }
+        }
+        raw.sort_unstable_by(|left, right| {
+            left.0
+                .cmp(right.0)
+                .then_with(|| left.1.cmp(&right.1))
+                .then_with(|| left.2.cmp(&right.2))
+                .then_with(|| left.3.cmp(&right.3))
+        });
+        raw.dedup_by(|right, left| left.0 == right.0);
+        let rows = raw
+            .into_iter()
+            .map(|(app, _, _, _, decl, pkg)| (app, decl, pkg))
+            .collect();
+        Self { rows }
+    }
+
+    fn resolve(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        service: semantic_vocabulary::ServiceId,
+    ) -> Result<SynchronousEntryIdentity, String> {
+        let declaration = module.service(service).ok_or_else(|| {
+            "published synchronous entry references an unknown service".to_owned()
+        })?;
+        let application = module
+            .identities
+            .text(declaration.identity)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| "published synchronous entry has no canonical identity".to_owned())?;
+        let (matched_declaration, matched_package) = match self
+            .rows
+            .binary_search_by_key(&application, |&(app, _, _)| app)
+        {
+            Ok(pos) => (self.rows[pos].1.map(str::to_owned), self.rows[pos].2),
+            Err(_) => (None, None),
+        };
+        Ok(SynchronousEntryIdentity {
+            application: application.to_owned(),
+            declaration: matched_declaration,
+            package: matched_package,
+        })
+    }
 }
 
 fn service_entry_identity(
@@ -154,14 +277,28 @@ pub fn validate_provider_composition_with_analyses(
     independent: &[IndependentProviderModule<'_>],
     analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
 ) -> Result<(), String> {
+    let independent_by_digest: Vec<(build_providers::plans::ProviderPlanDigest, usize)> =
+        if independent.is_empty() {
+            Vec::new()
+        } else {
+            let mut rows: Vec<_> = independent
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| (entry.plan_digest, index))
+                .collect();
+            rows.sort_unstable_by_key(|&(digest, index)| (digest, index));
+            rows
+        };
     let candidates = if independent.is_empty() {
         selected_checked_candidates_for(selected.plans().iter(), module)?
     } else {
-        let independent_digests: Vec<_> =
-            independent.iter().map(|entry| entry.plan_digest).collect();
         let fused_plans = selected
             .plans_with_digests()
-            .filter(|(_, digest)| !independent_digests.contains(digest))
+            .filter(|(_, digest)| {
+                independent_by_digest
+                    .binary_search_by_key(digest, |&(known, _)| known)
+                    .is_err()
+            })
             .map(|(plan, _)| plan);
         selected_checked_candidates_for(fused_plans, module)?
     };
@@ -169,11 +306,24 @@ pub fn validate_provider_composition_with_analyses(
         Some(analyses) if std::ptr::eq(analyses.module(), module) => analyses.calls(),
         _ => terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)?,
     };
+    let module_service_index = (!candidates.is_empty()).then(|| ServiceEntryIndex::build(module));
     let mut independent_graphs = Vec::with_capacity(independent.len());
+    let mut independent_service_indices = Vec::with_capacity(independent.len());
+    let mut independent_outgoing_sorted: Vec<Vec<&str>> = Vec::with_capacity(independent.len());
     for entry in independent {
         independent_graphs.push(
             terminal_semantics::synchronous_calls::SynchronousCallGraph::new(entry.module, None)?,
         );
+        independent_service_indices.push(ServiceEntryIndex::build(entry.module));
+        let mut outgoing: Vec<&str> = entry
+            .outgoing_requirements
+            .iter()
+            .map(String::as_str)
+            .collect();
+        if outgoing.len() > 1 && !outgoing.is_sorted() {
+            outgoing.sort_unstable();
+        }
+        independent_outgoing_sorted.push(outgoing);
     }
 
     // Index each selected slot by its candidates' requirement text once, so a
@@ -265,12 +415,16 @@ pub fn validate_provider_composition_with_analyses(
         let mut targets = Vec::new();
         let mut direct_entries = Vec::new();
         if !independent.is_empty()
-            && let Some(position) = independent
-                .iter()
-                .position(|entry| entry.plan_digest == selected.plan_digest_for(plan))
+            && let target_digest = selected.plan_digest_for(plan)
+            && let pos = independent_by_digest.partition_point(|&(digest, _)| digest < target_digest)
+            && let Some(&(_, position)) = independent_by_digest
+                .get(pos)
+                .filter(|&&(digest, _)| digest == target_digest)
         {
             let entry = &independent[position];
             let graph = &independent_graphs[position];
+            let entry_service_index = &independent_service_indices[position];
+            let outgoing_sorted = &independent_outgoing_sorted[position];
             let req = plan.identities.text(row.requirement_identity);
             let declared_req = plan.identities.text(row.declared_requirement_identity);
             let matched: Vec<_> = entry
@@ -287,11 +441,15 @@ pub fn validate_provider_composition_with_analyses(
                 ));
             }
             for machine in matched {
-                let inventory =
-                    derive_provider_realization_inventory(entry.module, graph, machine)
-                        .map_err(&failure)?;
+                let inventory = derive_provider_realization_inventory_with_index(
+                    entry.module,
+                    graph,
+                    machine,
+                    Some(entry_service_index),
+                )
+                .map_err(&failure)?;
                 for slot in &inventory.provider_slots {
-                    if !entry.outgoing_requirements.iter().any(|known| known == slot) {
+                    if outgoing_sorted.binary_search(&slot.as_str()).is_err() {
                         return Err(failure(format!(
                             "independent provider realization inventory names requirement `{slot}` absent from the component's outgoing requirements"
                         )));
@@ -329,9 +487,13 @@ pub fn validate_provider_composition_with_analyses(
         }
         .ok_or_else(|| failure("checked row lost its canonical selection association".into()))?;
         for candidate in &matched.candidates {
-            let inventory =
-                derive_provider_realization_inventory(module, &calls, candidate.candidate)
-                    .map_err(&failure)?;
+            let inventory = derive_provider_realization_inventory_with_index(
+                module,
+                &calls,
+                candidate.candidate,
+                module_service_index.as_ref(),
+            )
+            .map_err(&failure)?;
             for slot in &inventory.provider_slots {
                 if let Some(target) = resolve_slot(slot).map_err(&failure)? {
                     targets.push(target);
@@ -597,4 +759,122 @@ pub fn validate_selected_service_schemas(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use build_providers::plans::{
+        ProviderIdentityTable, ServiceReceiverApplication, ServiceSurface,
+    };
+    use semantic_vocabulary::{MachineId, PackageKeyIdentity, ServiceId};
+    use terminal_psi::{
+        ServiceDeclaration, TerminalIdentityTableBuilder, TerminalModule, TerminalServiceSchema,
+    };
+
+    #[test]
+    fn service_entry_index_matches_linear_resolution_precedence() {
+        let pkg_a = PackageKeyIdentity::from_digest([1u8; 32]).unwrap();
+        let pkg_b = PackageKeyIdentity::from_digest([2u8; 32]).unwrap();
+
+        let mut mod_ids = TerminalIdentityTableBuilder::default();
+        let id_recv_app = mod_ids.intern("pkg::ServiceApp");
+        let id_fallback_app = mod_ids.intern("pkg::FallbackApp");
+        let id_param_app = mod_ids.intern("pkg::Param<u64>");
+        let id_unknown_app = mod_ids.intern("pkg::Unknown");
+        let id_decl_a = mod_ids.intern("pkg::SchemaA");
+        let id_decl_b = mod_ids.intern("pkg::SchemaB");
+
+        let mut s1_ids = ProviderIdentityTable::default();
+        let s1_app = s1_ids.intern("pkg::ServiceApp");
+        let s1_trait = s1_ids.intern("ServiceTrait");
+        let s1_param_app = s1_ids.intern("pkg::Param<u64>");
+        let s1_param_trait = s1_ids.intern("Param");
+        let s1_arg = s1_ids.intern("u64");
+        let surface1 = std::sync::Arc::new(ServiceSurface {
+            trait_name: s1_trait,
+            trait_package_identity: Some(pkg_b),
+            receiver_applications: vec![
+                ServiceReceiverApplication {
+                    application: s1_app,
+                    trait_name: s1_trait,
+                    trait_package_identity: Some(pkg_a),
+                    argument_identities: vec![],
+                    lifetime_argument_identities: vec![],
+                    requirement_identities: vec![],
+                },
+                ServiceReceiverApplication {
+                    application: s1_param_app,
+                    trait_name: s1_param_trait,
+                    trait_package_identity: Some(pkg_a),
+                    argument_identities: vec![s1_arg],
+                    lifetime_argument_identities: vec![],
+                    requirement_identities: vec![],
+                },
+            ],
+            identities: s1_ids,
+            ..ServiceSurface::default()
+        });
+
+        let mut s2_ids = ProviderIdentityTable::default();
+        let s2_trait = s2_ids.intern("FallbackTrait");
+        let surface2 = std::sync::Arc::new(ServiceSurface {
+            trait_name: s2_trait,
+            trait_package_identity: Some(pkg_b),
+            receiver_applications: vec![],
+            identities: s2_ids,
+            ..ServiceSurface::default()
+        });
+
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        module.identities = mod_ids.build();
+        module.interfaces.service_schemas = vec![
+            TerminalServiceSchema {
+                declaration: id_decl_a,
+                application: id_recv_app,
+                surface: surface1,
+            },
+            TerminalServiceSchema {
+                declaration: id_decl_b,
+                application: id_fallback_app,
+                surface: surface2,
+            },
+        ];
+        let services = [
+            ServiceId::new(1).unwrap(),
+            ServiceId::new(2).unwrap(),
+            ServiceId::new(3).unwrap(),
+            ServiceId::new(4).unwrap(),
+        ];
+        module.interfaces.services = vec![
+            ServiceDeclaration {
+                id: services[0],
+                identity: id_recv_app,
+                parents: Vec::new(),
+            },
+            ServiceDeclaration {
+                id: services[1],
+                identity: id_fallback_app,
+                parents: Vec::new(),
+            },
+            ServiceDeclaration {
+                id: services[2],
+                identity: id_param_app,
+                parents: Vec::new(),
+            },
+            ServiceDeclaration {
+                id: services[3],
+                identity: id_unknown_app,
+                parents: Vec::new(),
+            },
+        ];
+
+        let index = ServiceEntryIndex::build(&module);
+        for service in services {
+            assert_eq!(
+                index.resolve(&module, service).unwrap(),
+                service_entry_identity(&module, service).unwrap()
+            );
+        }
+    }
 }

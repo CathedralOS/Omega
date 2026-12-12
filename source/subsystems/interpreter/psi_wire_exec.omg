@@ -5,6 +5,9 @@ use {compiler_psi}/psi.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
 use psi_wire_progress.omg as progress;
+use scalar-operations/boolean_and_float_ops.omg as comparisons;
+use scalar-operations/float_result_policy.omg as floats;
+use scalar-operations/integer.omg as integers;
 
 // Wire integers occupy the low bits of the carrier. Restore the sign before
 // a widening operation observes the whole word, including conversion to IEEE.
@@ -381,13 +384,13 @@ machine eval_simple_inner(
             45 -> do_ffma(st, f, dst, rty, v0, v1, v2),
             65 -> do_fcmp(st, f, dst, v0, v1, imm),
             93 -> atomic(m, st, f, dst, a0, a1, pv, v1, rty, imm),
-            3 -> do_add_wrap(st, f, dst, rty, v0, v1),
-            5 -> do_sub_wrap(st, f, dst, rty, v0, v1),
-            24 -> do_add_trap(st, f, dst, rty, v0, v1, imm),
-            25 -> do_sub_trap(st, f, dst, rty, v0, v1, imm),
-            26 -> do_mul_trap(st, f, dst, rty, v0, v1, imm),
-            27 -> do_div_trap(st, f, dst, rty, v0, v1),
-            28 -> do_mod_trap(st, f, dst, rty, v0, v1),
+            3 -> store_integer(st, f, dst, |integers|::arithmetic(|psi|::OP_ADD_TRAP, rty, |psi|::ARITH_WRAP, v0, v1)),
+            5 -> store_integer(st, f, dst, |integers|::arithmetic(|psi|::OP_SUB_TRAP, rty, |psi|::ARITH_WRAP, v0, v1)),
+            24 -> store_integer(st, f, dst, |integers|::arithmetic(|psi|::OP_ADD_TRAP, rty, imm, v0, v1)),
+            25 -> store_integer(st, f, dst, |integers|::arithmetic(|psi|::OP_SUB_TRAP, rty, imm, v0, v1)),
+            26 -> store_integer(st, f, dst, |integers|::arithmetic(|psi|::OP_MUL_TRAP, rty, imm, v0, v1)),
+            27 -> store_integer(st, f, dst, |integers|::arithmetic(|psi|::OP_DIV_TRAP, rty, imm, v0, v1)),
+            28 -> store_integer(st, f, dst, |integers|::arithmetic(|psi|::OP_MOD_TRAP, rty, imm, v0, v1)),
             69 -> {
                 let addr: u64 = |pw_cod|::place_addr(st, f, a0);
                 do_set_ptr(st, f, dst, addr, 1)
@@ -404,8 +407,8 @@ machine eval_simple_inner(
                         _ -> 0
                     }
                 ),
-            12 -> do_cmp_lt(st, f, dst, v0, v1, imm),
-            13 -> do_cmp_le(st, f, dst, v0, v1, imm),
+            12 -> compare_integer(st, f, dst, v0, v1, imm, false),
+            13 -> compare_integer(st, f, dst, v0, v1, imm, true),
             14 -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, v0 & v1)),
             15 -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, v0 | v1)),
             16 -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, v0 ^ v1)),
@@ -422,8 +425,8 @@ machine eval_simple_inner(
             19 -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, ~v0)),
             20 -> do_int_cast_widen(m, st, f, dst, rty, a0, v0, imm),
             21 -> do_int_cast_widen(m, st, f, dst, rty, a0, v0, imm),
-            22 -> do_shr(st, f, dst, rty, v0, v1),
-            23 -> do_shl(st, f, dst, rty, v0, v1),
+            22 -> store_integer(st, f, dst, |integers|::shift(false, rty, imm & 255, v0, ((imm >> 16) & 65535) as u16, v1)),
+            23 -> store_integer(st, f, dst, |integers|::shift(true, rty, imm & 255, v0, ((imm >> 16) & 65535) as u16, v1)),
             _ -> false
         }
     }
@@ -870,67 +873,27 @@ machine eval_simple_inner(
         |pw_cod|::set_vec_hi(st, f, dst, phi);
         true
     }
-    machine do_cmp_lt(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        a: u64,
-        b: u64,
-        imm: u64
+    machine compare_integer(
+        state: @mutable |pw_cod|::PsiExecState,
+        frame: u64,
+        destination: u64,
+        left: u64,
+        right: u64,
+        descriptor: u64,
+        inclusive: bool
     ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
+        requires frame < |pw_cod|::PSI_MAX_FRAMES
     {
-        let is_sig: bool = (imm & 1) != 0;
-        let w: u64 = (imm >> 1) & 127;
-        let sb: u64 = match w {
-            8 -> 128u64,
-            16 -> 32768u64,
-            32 -> 2147483648u64,
-            64 -> 9223372036854775808u64,
-            _ -> 0u64
+        let type_id: u16 = match (descriptor & 1) != 0 {
+            true -> |psi|::width_int_tid(true, (descriptor >> 1) & 127),
+            _ -> |psi|::TY_U64
         };
-        let res: bool = match is_sig && sb != 0 {
-            true -> ((a ^ sb) < (b ^ sb)),
-            _ -> (a < b)
-        };
+        let ordered: bool = |integers|::ordered(inclusive, type_id, left, right);
         do_set(
-            st,
-            f,
-            dst,
-            match res {
-                true -> 1,
-                _ -> 0
-            }
-        )
-    }
-    machine do_cmp_le(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        a: u64,
-        b: u64,
-        imm: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let is_sig: bool = (imm & 1) != 0;
-        let w: u64 = (imm >> 1) & 127;
-        let sb: u64 = match w {
-            8 -> 128u64,
-            16 -> 32768u64,
-            32 -> 2147483648u64,
-            64 -> 9223372036854775808u64,
-            _ -> 0u64
-        };
-        let res: bool = match is_sig && sb != 0 {
-            true -> ((a ^ sb) <= (b ^ sb)),
-            _ -> (a <= b)
-        };
-        do_set(
-            st,
-            f,
-            dst,
-            match res {
+            state,
+            frame,
+            destination,
+            match ordered {
                 true -> 1,
                 _ -> 0
             }
@@ -2521,17 +2484,17 @@ machine eval_simple_inner(
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
     {
-        let is_f64: bool = ((imm >> 8) & 1) != 0;
-        let cmp_op: u64 = imm & 15;
-        let fa: u64 = match is_f64 {
-            true -> a,
-            _ -> |pw_cod|::ieee_f32_to_f64(a)
-        };
-        let fb: u64 = match is_f64 {
-            true -> b,
-            _ -> |pw_cod|::ieee_f32_to_f64(b)
-        };
-        do_set(st, f, dst, |pw_cod|::ieee_f64_cmp(fa, fb, cmp_op))
+        let binary32: bool = ((imm >> 8) & 1) == 0;
+        let matches: bool = |comparisons|::eval_ieee_float_compare(binary32, imm & 15, a, b);
+        do_set(
+            st,
+            f,
+            dst,
+            match matches {
+                true -> 1,
+                _ -> 0
+            }
+        )
     }
     machine do_fpol(
         st: @mutable |pw_cod|::PsiExecState,
@@ -2587,26 +2550,12 @@ machine eval_simple_inner(
                 true -> |pw_cod|::ieee_f64_to_f32(r64),
                 _ -> r64
             };
-            let is_fin_res: bool = match is_f32 {
-                true -> |pw_cod|::f32_is_finite(res),
-                _ -> |pw_cod|::f64_is_finite(res)
-            };
-            let is_inf_res: bool = match is_f32 {
-                true -> |pw_cod|::f32_is_inf(res),
-                _ -> |pw_cod|::f64_is_inf(res)
-            };
-            let both_fin: bool = |pw_cod|::f64_is_finite(fa) && |pw_cod|::f64_is_finite(fb) && !(sub == 3 && |pw_cod|::f64_is_zero(fb));
-            let clamped: u64 = match pol == |psi|::ARITH_SAT && is_inf_res && both_fin {
-                true ->
-                    match is_f32 {
-                        true -> (res & 2147483648u64) | |pw_cod|::F32_MAX,
-                        _ -> (res & 9223372036854775808u64) | |pw_cod|::F64_MAX
-                    },
-                _ -> res
-            };
-            transition pol == |psi|::ARITH_TRAP && !is_fin_res {
-                true -> false, // Trap fault!
-                _ -> do_set(st, f, dst, clamped)
+            let eligible: bool = |pw_cod|::f64_is_finite(fa) && |pw_cod|::f64_is_finite(fb) && !(sub == 3 && |pw_cod|::f64_is_zero(fb));
+            let raw: |floats|::FloatValue = |floats|::arithmetic_result(is_f32, res, false);
+            let outcome: |floats|::FloatPolicyOutcome = |floats|::apply_float_result_policy(is_f32, pol, eligible, raw);
+            transition outcome.trapped {
+                true -> false,
+                _ -> do_set(st, f, dst, outcome.value.bits)
             }
         }
     }
@@ -2637,28 +2586,17 @@ machine eval_simple_inner(
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
         {
-            let b: bool = match fc {
-                0 ->
-                    match is_f64 {
-                        true -> |pw_cod|::f64_is_nan(a),
-                        _ -> |pw_cod|::f32_is_nan(a)
-                    },
-                1 ->
-                    match is_f64 {
-                        true -> |pw_cod|::f64_is_finite(a),
-                        _ -> |pw_cod|::f32_is_finite(a)
-                    },
-                _ ->
-                    match is_f64 {
-                        true -> |pw_cod|::f64_is_inf(a),
-                        _ -> |pw_cod|::f32_is_inf(a)
-                    }
+            let kind: u8 = |floats|::float_class(!is_f64, a);
+            let matches: bool = match fc {
+                0 -> kind == |floats|::FLOAT_NAN,
+                1 -> kind == |floats|::FLOAT_FINITE,
+                _ -> kind == |floats|::FLOAT_INF
             };
             do_set(
                 st,
                 f,
                 dst,
-                match b {
+                match matches {
                     true -> 1,
                     _ -> 0
                 }
@@ -3438,428 +3376,17 @@ machine eval_simple_inner(
             true
         }
     }
-    machine do_add_wrap(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64
+    machine store_integer(
+        state: @mutable |pw_cod|::PsiExecState,
+        frame: u64,
+        destination: u64,
+        outcome: |integers|::IntegerResult
     ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
+        requires frame < |pw_cod|::PSI_MAX_FRAMES
     {
-        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-        |pw_cod|::set_val(st, f, dst, |pw_cod|::mask_carrier(rty, (aw + bw) as - |numeric_policy|::Wrapping));
-        true
-    }
-    machine do_sub_wrap(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-        |pw_cod|::set_val(st, f, dst, |pw_cod|::mask_carrier(rty, (aw - bw) as - |numeric_policy|::Wrapping));
-        true
-    }
-    machine do_add_trap(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64,
-        mode: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-        let sum: u64 = |pw_cod|::mask_carrier(rty, (aw + bw) as - |numeric_policy|::Wrapping);
-        let is_sig: bool = |psi|::is_signed_type(rty);
-        let w: u64 = |psi|::int_bit_width(rty);
-        let sb: u64 = match w {
-            8 -> 128u64,
-            16 -> 32768u64,
-            32 -> 2147483648u64,
-            64 -> 9223372036854775808u64,
-            _ -> 0u64
-        };
-        let max_v: u64 = |pw_cod|::mask_carrier(rty, 18446744073709551615);
-        let u_ok: bool = a <= max_v && b <= max_v - a;
-        let s_ovf: bool = (((a ^ sum) & (b ^ sum)) & sb) != 0;
-        let ok: bool = match is_sig && sb != 0 {
-            true -> !s_ovf,
-            _ -> u_ok
-        };
-        transition {
-            mode == |psi|::ARITH_WRAP -> do_set(st, f, dst, sum),
-            mode == |psi|::ARITH_SAT ->
-                do_set(
-                    st,
-                    f,
-                    dst,
-                    match ok {
-                        true -> sum,
-                        _ ->
-                            match is_sig && sb > 0 {
-                                true ->
-                                    match (a & sb) != 0 {
-                                        true -> sb,
-                                        _ -> sb - 1
-                                    },
-                                _ -> max_v
-                            }
-                    }
-                ),
-            ok -> do_set(st, f, dst, sum),
-            _ -> false
+        transition outcome.trapped {
+            true -> false,
+            _ -> do_set(state, frame, destination, outcome.value)
         }
-    }
-    machine do_sub_trap(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64,
-        mode: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-        let diff: u64 = |pw_cod|::mask_carrier(rty, (aw - bw) as - |numeric_policy|::Wrapping);
-        let is_sig: bool = |psi|::is_signed_type(rty);
-        let w: u64 = |psi|::int_bit_width(rty);
-        let sb: u64 = match w {
-            8 -> 128u64,
-            16 -> 32768u64,
-            32 -> 2147483648u64,
-            64 -> 9223372036854775808u64,
-            _ -> 0u64
-        };
-        let s_ovf: bool = (((a ^ b) & (a ^ diff)) & sb) != 0;
-        let ok: bool = match is_sig && sb != 0 {
-            true -> !s_ovf,
-            _ -> (b <= a)
-        };
-        transition {
-            mode == |psi|::ARITH_WRAP -> do_set(st, f, dst, diff),
-            mode == |psi|::ARITH_SAT ->
-                do_set(
-                    st,
-                    f,
-                    dst,
-                    match ok {
-                        true -> diff,
-                        _ ->
-                            match is_sig && sb > 0 {
-                                true ->
-                                    match (a & sb) != 0 {
-                                        true -> sb,
-                                        _ -> sb - 1
-                                    },
-                                _ -> 0
-                            }
-                    }
-                ),
-            ok -> do_set(st, f, dst, diff),
-            _ -> false
-        }
-    }
-    machine do_mul_trap(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64,
-        mode: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-        let prod: u64 = |pw_cod|::mask_carrier(rty, (aw * bw) as - |numeric_policy|::Wrapping);
-        let is_sig: bool = |psi|::is_signed_type(rty);
-        let w: u64 = |psi|::int_bit_width(rty);
-        transition is_sig && w > 0 && w <= 64 {
-            true -> {
-                let lmask: u64 = match w == 64 {
-                    true -> 18446744073709551615u64,
-                    _ -> |pw_cod|::sub_w(|pw_cod|::shl_w(1u64, w), 1)
-                };
-                let sbit: u64 = |pw_cod|::shl_w(1u64, w - 1);
-                let ma: u64 = a & lmask;
-                let mb: u64 = b & lmask;
-                let neg_a: bool = (ma & sbit) != 0;
-                let neg_b: bool = (mb & sbit) != 0;
-                let sa: u64 = match neg_a {
-                    true -> ma | (~lmask),
-                    _ -> ma
-                };
-                let sb_v: u64 = match neg_b {
-                    true -> mb | (~lmask),
-                    _ -> mb
-                };
-                let abs_a: u64 = match neg_a {
-                    true -> |pw_cod|::sub_w(0, sa),
-                    _ -> sa
-                };
-                let abs_b: u64 = match neg_b {
-                    true -> |pw_cod|::sub_w(0, sb_v),
-                    _ -> sb_v
-                };
-                let neg_p: bool = neg_a != neg_b;
-                let sbit_m1: u64 = |pw_cod|::sub_w(sbit, 1);
-                let mag_lim: u64 = match neg_p {
-                    true -> sbit,
-                    _ -> sbit_m1
-                };
-                let no_ovf_s: bool = match abs_a > 0 {
-                    true -> abs_b <= (mag_lim / abs_a),
-                    _ -> true
-                };
-                let sat_v: u64 = match neg_p {
-                    true -> sbit,
-                    _ -> sbit_m1
-                };
-                transition {
-                    mode == |psi|::ARITH_WRAP -> do_set(st, f, dst, prod),
-                    mode == |psi|::ARITH_SAT ->
-                        do_set(
-                            st,
-                            f,
-                            dst,
-                            match no_ovf_s {
-                                true -> prod,
-                                _ -> sat_v
-                            }
-                        ),
-                    no_ovf_s -> do_set(st, f, dst, prod),
-                    _ -> false
-                }
-            },
-            _ -> {
-                let max_v: u64 = |pw_cod|::mask_carrier(rty, 18446744073709551615);
-                let no_ovf: bool = a == 0 || b <= (max_v / a);
-                transition {
-                    mode == |psi|::ARITH_WRAP -> do_set(st, f, dst, prod),
-                    mode == |psi|::ARITH_SAT ->
-                        do_set(
-                            st,
-                            f,
-                            dst,
-                            match no_ovf && prod <= max_v {
-                                true -> prod,
-                                _ -> max_v
-                            }
-                        ),
-                    no_ovf && prod <= max_v -> do_set(st, f, dst, prod),
-                    _ -> false
-                }
-            }
-        }
-    }
-    machine do_div_trap(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let is_sig: bool = |psi|::is_signed_type(rty);
-        let w: u64 = |psi|::int_bit_width(rty);
-        transition is_sig && w > 0 && w <= 64 {
-            true -> {
-                let lmask: u64 = match w == 64 {
-                    true -> 18446744073709551615u64,
-                    _ -> |pw_cod|::sub_w(|pw_cod|::shl_w(1u64, w), 1)
-                };
-                let sbit: u64 = |pw_cod|::shl_w(1u64, w - 1);
-                let ma: u64 = a & lmask;
-                let mb: u64 = b & lmask;
-                let ovf: bool = ma == sbit && mb == lmask;
-                let neg_a: bool = (ma & sbit) != 0;
-                let neg_b: bool = (mb & sbit) != 0;
-                let sa: u64 = match neg_a {
-                    true -> ma | (~lmask),
-                    _ -> ma
-                };
-                let sb_v: u64 = match neg_b {
-                    true -> mb | (~lmask),
-                    _ -> mb
-                };
-                let abs_a: u64 = match neg_a {
-                    true -> |pw_cod|::sub_w(0, sa),
-                    _ -> sa
-                };
-                let abs_b: u64 = match neg_b {
-                    true -> |pw_cod|::sub_w(0, sb_v),
-                    _ -> sb_v
-                };
-                transition mb > 0 && !ovf && abs_b > 0 {
-                    true -> {
-                        let q_mag: u64 = abs_a / abs_b;
-                        let q_u: u64 = match neg_a != neg_b {
-                            true -> |pw_cod|::sub_w(0, q_mag),
-                            _ -> q_mag
-                        };
-                        do_set(st, f, dst, |pw_cod|::mask_carrier(rty, q_u))
-                    },
-                    _ -> false
-                }
-            },
-            _ ->
-                match b > 0 {
-                    true -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, a / b)),
-                    _ -> false
-                }
-        }
-    }
-    machine do_mod_trap(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let is_sig: bool = |psi|::is_signed_type(rty);
-        let w: u64 = |psi|::int_bit_width(rty);
-        transition is_sig && w > 0 && w <= 64 {
-            true -> {
-                let lmask: u64 = match w == 64 {
-                    true -> 18446744073709551615u64,
-                    _ -> |pw_cod|::sub_w(|pw_cod|::shl_w(1u64, w), 1)
-                };
-                let sbit: u64 = |pw_cod|::shl_w(1u64, w - 1);
-                let ma: u64 = a & lmask;
-                let mb: u64 = b & lmask;
-                let ovf: bool = ma == sbit && mb == lmask;
-                let neg_a: bool = (ma & sbit) != 0;
-                let neg_b: bool = (mb & sbit) != 0;
-                let sa: u64 = match neg_a {
-                    true -> ma | (~lmask),
-                    _ -> ma
-                };
-                let sb_v: u64 = match neg_b {
-                    true -> mb | (~lmask),
-                    _ -> mb
-                };
-                let abs_a: u64 = match neg_a {
-                    true -> |pw_cod|::sub_w(0, sa),
-                    _ -> sa
-                };
-                let abs_b: u64 = match neg_b {
-                    true -> |pw_cod|::sub_w(0, sb_v),
-                    _ -> sb_v
-                };
-                transition mb > 0 && !ovf && abs_b > 0 {
-                    true -> {
-                        let r_mag: u64 = abs_a % abs_b;
-                        let r_u: u64 = match neg_a {
-                            true -> |pw_cod|::sub_w(0, r_mag),
-                            _ -> r_mag
-                        };
-                        do_set(st, f, dst, |pw_cod|::mask_carrier(rty, r_u))
-                    },
-                    _ -> false
-                }
-            },
-            _ ->
-                match b > 0 {
-                    true -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, a % b)),
-                    _ -> false
-                }
-        }
-    }
-    machine do_shr(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let is_sig: bool = |psi|::is_signed_type(rty);
-        let w: u64 = |psi|::int_bit_width(rty);
-        let lim: u64 = match w > 0 && w <= 64 {
-            true -> w,
-            _ -> 64
-        };
-        transition b < lim {
-            true ->
-                match is_sig && w > 0 && w <= 64 {
-                    true -> {
-                        let lmask: u64 = match w == 64 {
-                            true -> 18446744073709551615u64,
-                            _ -> |pw_cod|::sub_w(|pw_cod|::shl_w(1u64, w), 1)
-                        };
-                        let sbit: u64 = |pw_cod|::shl_w(1u64, w - 1);
-                        let ma: u64 = a & lmask;
-                        let neg: bool = (ma & sbit) != 0;
-                        let sext: u64 = match neg {
-                            true -> ma | (~lmask),
-                            _ -> ma
-                        };
-                        let fill_hi: u64 = match neg && b > 0 {
-                            true -> |pw_cod|::shl_w(18446744073709551615u64, 64 - b),
-                            _ -> 0u64
-                        };
-                        do_set(st, f, dst, |pw_cod|::mask_carrier(rty, (sext >>(b as u8)) | fill_hi))
-                    },
-                    _ -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, a >>(b as u8)))
-                },
-            _ -> false
-        }
-    }
-    machine do_shl(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let w: u64 = |psi|::int_bit_width(rty);
-        let lim: u64 = match w > 0 && w <= 64 {
-            true -> w,
-            _ -> 64
-        };
-        transition b < lim {
-            true -> do_shl_w(st, f, dst, rty, a, b),
-            _ -> false
-        }
-    }
-    machine do_shl_w(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        a: u64,
-        b: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES, b < 64
-    {
-        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-        let sw: u64 in |numeric_policy|::Wrapping = aw << (b as u8);
-        do_set(st, f, dst, |pw_cod|::mask_carrier(rty, sw as - |numeric_policy|::Wrapping))
     }
 }

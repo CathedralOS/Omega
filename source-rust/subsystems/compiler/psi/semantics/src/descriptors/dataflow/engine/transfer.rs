@@ -1,29 +1,8 @@
 //! Initial state setup, operation/edge transfers, invocations, and cleanup effects.
 
+use super::super::location_map::{merge_sorted_owned, sort_and_dedup_last_wins};
+use super::state::RootStorage;
 use super::*;
-
-/// Stably sort `(DescriptorLocation, Value)` updates by location and compact
-/// duplicate keys in-place preserving last-write-wins order without allocating.
-fn sort_and_dedup_last_wins(entries: &mut Vec<(DescriptorLocation, Value)>) {
-    if entries.len() <= 1 || entries.windows(2).all(|w| w[0].0 < w[1].0) {
-        return;
-    }
-    if !entries.is_sorted_by(|(a, _), (b, _)| a <= b) {
-        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-    }
-    let mut write_cursor = 1usize;
-    for read_cursor in 1..entries.len() {
-        if entries[write_cursor - 1].0 == entries[read_cursor].0 {
-            entries.swap(write_cursor - 1, read_cursor);
-        } else {
-            if write_cursor != read_cursor {
-                entries.swap(write_cursor, read_cursor);
-            }
-            write_cursor += 1;
-        }
-    }
-    entries.truncate(write_cursor);
-}
 
 impl<'a> DescriptorDataflow<'a> {
     pub(crate) fn initial(&self, machine: &DescriptorMachine) -> Option<State> {
@@ -37,35 +16,37 @@ impl<'a> DescriptorDataflow<'a> {
     }
 
     fn build_initial(&self, machine: &DescriptorMachine) -> Option<State> {
-        let mut independent_vec = Vec::with_capacity(machine.places.len());
-        let mut place_info: Vec<(StructuralTypeId, Option<bool>)> =
-            Vec::with_capacity(machine.places.len());
-        for row in &machine.places {
-            let ty = *machine.place_types.get(&row.place)?;
-            let direct_fields = self.type_index.find(ty).is_some_and(|decl| {
-                !matches!(decl.shape, StructuralTypeShape::Reference { .. })
-                    && !self.is_descriptor(ty)
-            });
-            if row.definition.has_independent_storage() {
-                independent_vec.push((row.place, direct_fields));
-                place_info.push((ty, Some(direct_fields)));
-            } else {
-                place_info.push((ty, None));
-            }
-        }
-        let independent: Arc<[(PlaceId, bool)]> = independent_vec.into();
+        let mut independent = Vec::with_capacity(machine.places.len());
         let none = shared_none_value();
         let mut root_entries = Vec::with_capacity(machine.places.len());
         let mut indirect = Vec::new();
         let mut unknown_projected_roots = Vec::new();
         let mut places_strictly_sorted = true;
-        let mut prev_place: Option<PlaceId> = None;
+        let mut previous_place = None;
 
-        for (row, (structural_type, root_indep)) in machine.places.iter().zip(place_info) {
-            if prev_place.is_some_and(|prev| prev >= row.place) {
+        for row in &machine.places {
+            if previous_place.is_some_and(|previous| previous >= row.place) {
                 places_strictly_sorted = false;
             }
-            prev_place = Some(row.place);
+            previous_place = Some(row.place);
+            let structural_type = *machine.place_types.get(&row.place)?;
+            let storage = if !row.definition.has_independent_storage() {
+                RootStorage::Dependent
+            } else if self
+                .type_index
+                .find(structural_type)
+                .is_some_and(|declaration| {
+                    !matches!(declaration.shape, StructuralTypeShape::Reference { .. })
+                        && !self.is_descriptor(structural_type)
+                })
+            {
+                RootStorage::DirectFields
+            } else {
+                RootStorage::DirectRoot
+            };
+            if storage != RootStorage::Dependent {
+                independent.push((row.place, storage));
+            }
             let template = self.slot_kind.entry_inventory_template_for_place_indexed(
                 &self.type_index,
                 structural_type,
@@ -89,15 +70,16 @@ impl<'a> DescriptorDataflow<'a> {
                 _ => false,
             };
 
-            let all_projected_redirect = !matches!(root_indep, Some(true));
-            let check_per_path_redirect =
-                matches!(root_indep, Some(true)) && template.any_path_may_redirect;
+            let all_projected_redirect = storage != RootStorage::DirectFields;
+            let check_per_path_redirect = !all_projected_redirect && template.any_path_may_redirect;
             if all_projected_redirect {
-                indirect.reserve(sorted_non_empty.len() + usize::from(root_indep.is_none()));
+                indirect.reserve(
+                    sorted_non_empty.len() + usize::from(storage == RootStorage::Dependent),
+                );
             }
             // Push the whole root before its sorted non-empty paths so `indirect`
             // stays strictly sorted whenever `machine.places` is strictly ordered.
-            if root_indep.is_none() {
+            if storage == RootStorage::Dependent {
                 indirect.push(DescriptorLocation::whole(row.place));
             }
 
@@ -183,6 +165,8 @@ impl<'a> DescriptorDataflow<'a> {
         }
 
         if !places_strictly_sorted {
+            independent.sort_unstable_by_key(|&(root, _)| root);
+            independent.dedup_by_key(|(root, _)| *root);
             if indirect.len() > 1 && indirect.windows(2).any(|pair| pair[0] >= pair[1]) {
                 indirect.sort_unstable();
                 indirect.dedup();
@@ -196,6 +180,7 @@ impl<'a> DescriptorDataflow<'a> {
                 unknown_projected_roots.dedup();
             }
         }
+        debug_assert!(independent.windows(2).all(|pair| pair[0].0 < pair[1].0));
         debug_assert!(indirect.windows(2).all(|w| w[0] < w[1]));
         debug_assert!(unknown_projected_roots.windows(2).all(|w| w[0] < w[1]));
 
@@ -203,7 +188,7 @@ impl<'a> DescriptorDataflow<'a> {
             slots: Arc::new(super::state::Slots {
                 values: LocationMap::from_sorted_root_entries(root_entries),
                 alias_index: Some(AliasIndex {
-                    independent,
+                    independent: independent.into(),
                     indirect: Arc::new(indirect),
                 }),
                 unknown_projected_roots: Arc::new(unknown_projected_roots),
@@ -632,46 +617,49 @@ impl<'a> DescriptorDataflow<'a> {
         let reads = transfer.reads();
         let position = transfer.position();
         let canonical = |location: &DescriptorLocation| {
-            if position.is_some() {
-                if before.slots.is_direct_storage(location) {
-                    return Some(TransferDestination::Slot(location.clone()));
+            if position.is_none() || before.slots.is_direct_storage(location) {
+                return Some(TransferDestination::Slot(location.clone()));
+            }
+            if location.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+                return self
+                    .canonical_contents_packet(machine, before, location)
+                    .map(TransferDestination::Slot);
+            }
+            let resolution = self.resolve_indirect_storage(machine, before, location, None)?;
+            match resolution {
+                StorageResolution::Unique(slot)
+                | StorageResolution::CapturedEntry { location: slot, .. }
+                | StorageResolution::OpaqueLocation(slot, _) => {
+                    Some(TransferDestination::Slot(slot))
                 }
-                if location.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
-                    return self
-                        .canonical_contents_packet(machine, before, location)
-                        .map(TransferDestination::Slot);
-                }
-                let resolution = self.resolve_storage(machine, before, location, None)?;
-                if let Some(slot) = resolution.local_coordinate() {
-                    return Some(TransferDestination::Slot(slot.clone()));
-                }
-                if let Some(slot) = resolution.slot_coordinate(location) {
+                StorageResolution::Projected(ref origin)
+                | StorageResolution::OpaqueProjection(ref origin, _) => {
+                    let slot = location.clone();
+                    let guest_storage = match origin {
+                        DescriptorCallOrigin::Argument { projection, .. } => {
+                            !projection.is_native_enclosing_storage()
+                                && !projection.is_resident_extent_view()
+                        }
+                        DescriptorCallOrigin::NativeAddress { .. }
+                        | DescriptorCallOrigin::AccessFormation { .. } => false,
+                        _ => true,
+                    };
+                    if !guest_storage {
+                        return Some(TransferDestination::Slot(slot));
+                    }
                     let relative_slots =
                         self.relative_tracked_slots(machine, before, location, reads);
                     if matches!(relative_slots.as_deref(), Some([])) {
                         return Some(TransferDestination::Slot(slot));
                     }
-                    let guest_storage = match &resolution {
-                        StorageResolution::Projected(origin)
-                        | StorageResolution::OpaqueProjection(origin, _) => match origin {
-                            DescriptorCallOrigin::Argument { projection, .. } => {
-                                !projection.is_native_enclosing_storage()
-                                    && !projection.is_resident_extent_view()
-                            }
-                            DescriptorCallOrigin::NativeAddress { .. }
-                            | DescriptorCallOrigin::AccessFormation { .. } => false,
-                            _ => true,
-                        },
-                        _ => false,
-                    };
-                    if !guest_storage {
-                        return Some(TransferDestination::Slot(slot));
-                    }
+                    // An opaque projection keeps the carrier but cannot establish
+                    // the storage targets needed to apply a tracked write.
+                    let origins = std::slice::from_ref(origin);
                     if let Some(relative_slots) = relative_slots
-                        && let Ok(origins) =
-                            self.checked_storage_family(machine, before, resolution)
+                        && resolution.unavailable().is_none()
+                        && self.validate_storage_origins(machine, origins).is_ok()
                         && let Some(targets) =
-                            self.storage_family_targets(machine, before, &origins, reads)
+                            self.storage_family_targets(machine, before, origins, reads)
                     {
                         return Some(TransferDestination::ProjectedSlot {
                             slot,
@@ -679,23 +667,23 @@ impl<'a> DescriptorDataflow<'a> {
                             relative_slots,
                         });
                     }
-                    return Some(TransferDestination::UnresolvedProjectedSlot(slot));
+                    Some(TransferDestination::UnresolvedProjectedSlot(slot))
                 }
-                let origins = self
-                    .checked_storage_family(machine, before, resolution)
-                    .ok()?;
-                let relative_slots =
-                    self.relative_tracked_slots(machine, before, location, reads)?;
-                if relative_slots.is_empty() {
-                    return Some(TransferDestination::UntrackedFamily);
+                StorageResolution::Alternatives(_) | StorageResolution::OpaqueAlternatives(..) => {
+                    let origins = self
+                        .checked_storage_family(machine, before, resolution)
+                        .ok()?;
+                    let relative_slots =
+                        self.relative_tracked_slots(machine, before, location, reads)?;
+                    if relative_slots.is_empty() {
+                        return Some(TransferDestination::UntrackedFamily);
+                    }
+                    let targets = self.storage_family_targets(machine, before, &origins, reads)?;
+                    Some(TransferDestination::TargetFamily {
+                        targets,
+                        relative_slots,
+                    })
                 }
-                let targets = self.storage_family_targets(machine, before, &origins, reads)?;
-                Some(TransferDestination::TargetFamily {
-                    targets,
-                    relative_slots,
-                })
-            } else {
-                Some(TransferDestination::Slot(location.clone()))
             }
         };
         // Moving an owned parameter ends its name for loan liveness, but
@@ -1026,26 +1014,7 @@ impl<'a> DescriptorDataflow<'a> {
             filtered_assigned
         } else {
             sort_and_dedup_last_wins(&mut cleared);
-            if filtered_assigned.is_empty() {
-                cleared
-            } else {
-                let mut merged = Vec::with_capacity(cleared.len() + filtered_assigned.len());
-                let mut left = cleared.into_iter().peekable();
-                let mut right = filtered_assigned.into_iter().peekable();
-                while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-                    match lk.cmp(rk) {
-                        std::cmp::Ordering::Less => merged.push(left.next().expect("peeked")),
-                        std::cmp::Ordering::Greater => merged.push(right.next().expect("peeked")),
-                        std::cmp::Ordering::Equal => {
-                            let _ = left.next();
-                            merged.push(right.next().expect("peeked"));
-                        }
-                    }
-                }
-                merged.extend(left);
-                merged.extend(right);
-                merged
-            }
+            merge_sorted_owned(cleared, filtered_assigned.into_iter())
         };
         if !updates.is_empty() {
             after.slots_mut().insert_sorted_batch(updates);
@@ -1742,34 +1711,13 @@ impl<'a> DescriptorDataflow<'a> {
             }
             if use_direct_vec {
                 if !direct_overwrites.is_empty() {
-                    // Preserve last-write-wins order across contents then unknown
-                    // overwrites via stable sort + dedup, then overlay onto slot_updates.
+                    // Unknown contents follow explicit writes and take precedence.
                     sort_and_dedup_last_wins(&mut direct_overwrites);
-                    if slot_updates.is_empty() {
-                        slot_updates = direct_overwrites;
+                    slot_updates = if slot_updates.is_empty() {
+                        direct_overwrites
                     } else {
-                        let mut combined =
-                            Vec::with_capacity(slot_updates.len() + direct_overwrites.len());
-                        let mut left = slot_updates.into_iter().peekable();
-                        let mut right = direct_overwrites.into_iter().peekable();
-                        while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-                            match lk.cmp(rk) {
-                                std::cmp::Ordering::Less => {
-                                    combined.push(left.next().expect("peeked"));
-                                }
-                                std::cmp::Ordering::Greater => {
-                                    combined.push(right.next().expect("peeked"));
-                                }
-                                std::cmp::Ordering::Equal => {
-                                    let _ = left.next();
-                                    combined.push(right.next().expect("peeked"));
-                                }
-                            }
-                        }
-                        combined.extend(left);
-                        combined.extend(right);
-                        slot_updates = combined;
-                    }
+                        merge_sorted_owned(slot_updates, direct_overwrites.into_iter())
+                    };
                 }
                 direct_result_updates = Some(slot_updates);
             }

@@ -797,3 +797,69 @@ machine main() crashes? Trap {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn a_returned_view_and_a_literal_keep_the_selected_borrow_live() {
+    let returned = Program::new(
+        r#"
+machine view(bytes: @[u8; 2]) -> @[u8] { @bytes[0..1] }
+
+machine matches(value: @[u8], present: bool) -> bool {
+    transition present {
+        true -> (value.length == 1 && value[0] == 65),
+        false -> (value.length == 0)
+    }
+}
+
+machine check(bytes: @[u8; 2], present: bool) -> bool {
+    let slice: @[u8] = view(bytes);
+    let chosen: @[u8] = match present { true -> slice, false -> "" };
+    matches(chosen, present)
+}
+
+machine main() crashes? Trap {
+    let bytes: [u8; 2] = [65, 66];
+    transition check(@bytes, true) && check(@bytes, false) {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#,
+        &[],
+    );
+    returned.assert_psi_returns();
+    returned.assert_native_returns();
+
+    let local = r#"
+machine view(bytes: @[u8; 2]) -> @[u8] { @bytes[0..1] }
+
+machine matches(value: @[u8], present: bool) -> bool {
+    transition present {
+        true -> (value.length == 1 && value[0] == 65),
+        false -> (value.length == 0)
+    }
+}
+
+machine check(present: bool) -> bool {
+    mutable bytes: [u8; 2] = [65, 66];
+    let slice: @[u8] = view(@bytes);
+    let chosen: @[u8] = match present { true -> slice, false -> "" };
+    WRITE
+    matches(chosen, present)
+}
+
+machine main() crashes? Trap {
+    transition check(true) && check(false) {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#;
+    let valid = Program::new(&local.replace("WRITE", ""), &[]);
+    valid.assert_psi_returns();
+    valid.assert_native_returns();
+    let refused = Program::new(&local.replace("WRITE", "bytes[0] = 5;"), &[]).check();
+    let diagnostic = super::report(&refused);
+    assert!(
+        !refused.status.success() && diagnostic.contains("conflicting loans"),
+        "{diagnostic}"
+    );
+}

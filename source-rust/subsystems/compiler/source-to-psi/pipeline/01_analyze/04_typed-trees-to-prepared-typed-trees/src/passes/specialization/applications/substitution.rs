@@ -1101,6 +1101,20 @@ fn replace_static_arguments(
                     .find(|(binder, _)| *binder == operand.parameter)
             {
                 argument.type_reference = *applied;
+            } else if matches!(operand.value, StaticMachineBindingValue::Machine(_))
+                && argument.is_lifetime_only_application()
+                && let Some((_, applied)) = substitutions
+                    .iter()
+                    .find(|(binder, _)| *binder == operand.parameter)
+                && let TypeReferenceNode::Generic {
+                    lifetime_arguments, ..
+                } = program.type_reference_table.type_reference(*applied)
+            {
+                let lifetimes = lifetime_arguments.clone().into_boxed_slice();
+                if let Some(application) = &mut argument.application {
+                    application.lifetime_arguments = lifetimes;
+                }
+                argument.type_reference = *applied;
             }
             continue;
         }

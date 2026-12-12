@@ -1,14 +1,16 @@
 use {omega}/language/core/process/process_exit.omg;
 
 // Closed source-set packet storage. All byte intervals are half-open within
-// `bytes[0..buffer_length]`. Capacity is 64 KiB so the hosted application runs
-// safely within standard thread stacks on all five hosted targets and under Psi.
+// `bytes[0..buffer_length]`. Keep this aggregate arena in sync with PKT_CAP.
+// A single authored unit has a 192 KiB limit.
 public const MAX_PACKAGES: u32 = 64;
 public const MAX_EDGES: u32 = 256;
 public const MAX_UNITS: u32 = 512;
 public const MAX_BUILD_UNITS: u32 = 512;
 public const MAX_ROW_WORDS: u64 = 6464;
-public const MAX_BUFFER_BYTES: u64 = 196608;
+// The packet header uses u32 lengths and array accesses use u64 indices.
+public const MAX_BUFFER_LENGTH: u32 = 229376;
+public const MAX_BUFFER_BYTES: u64 = 229376;
 public const MAX_STREAM_BYTES: u64 = 4194304;
 
 public const STATUS_UNSUPPORTED_EXECUTION: i32 = 246;
@@ -28,32 +30,43 @@ public data ConstructionInput {
     // Three Product tables (64*3 + 256*4 + 512*5 = 3776), up to 64 two-word
     // Build entry selections (128), and up to 512 five-word Build file rows (2560).
     rows: [u32; 6464];
-    bytes: [u8; 196608];
+    bytes: [u8; 229376];
 }
 
-public machine malformed() reaches |process_exit|::ProcessExit {
+public machine malformed()
+    reaches |process_exit|::ProcessExit
+{
     |process_exit|::ProcessExit::exit_process(STATUS_MALFORMED);
 }
 
-public machine capacity_exceeded() reaches |process_exit|::ProcessExit {
+public machine capacity_exceeded()
+    reaches |process_exit|::ProcessExit
+{
     |process_exit|::ProcessExit::exit_process(STATUS_CAPACITY);
 }
 
-public machine row_word(input: @ConstructionInput, index: u64) -> u32
-reaches |process_exit|::ProcessExit
+public machine row_word(
+    input: @ConstructionInput,
+    index: u64
+) -> u32
+    reaches |process_exit|::ProcessExit
 {
     transition index < 6464 {
         true -> word(input, index),
         _ -> invalid()
     }
 
-    machine word(input: @ConstructionInput, index: u64) -> u32
-    requires index < 6464
+    machine word(
+        input: @ConstructionInput,
+        index: u64
+    ) -> u32
+        requires index < 6464
     {
         input.rows[index]
     }
 
-    machine invalid() -> u32 {
+    machine invalid(
+    ) -> u32 {
         |process_exit|::ProcessExit::exit_process(STATUS_MALFORMED);
     }
 }

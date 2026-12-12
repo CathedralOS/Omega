@@ -294,3 +294,44 @@ public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()
     let res_edge: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable func_edge);
     assert_eq_bool(res_edge.any_removed, false);
 }
+
+public machine test_csr_protected_liveness_and_skip_gate()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // Skip gate triggers when protected_count == 0 or edge_count == 0.
+    assert_eq_bool(|cl|::can_skip_protected_liveness(0u64, 4u64), true);
+    assert_eq_bool(|cl|::can_skip_protected_liveness(3u64, 0u64), true);
+    assert_eq_bool(|cl|::can_skip_protected_liveness(3u64, 2u64), false);
+
+    // 3-block CFG: B0 -> B1 -> {B1 (backedge), B2}.
+    // Protected bits:
+    //   bit 0: passed as edge arg on B0 -> B1, defined as block param of B1 (must NOT flow back into B0 via live_in[1], only via B0's edge_arg_mask!).
+    //   bit 1: used before def in B2, flows backward through B1 into B0!
+    //   bit 2: used before def in B2, but killed (def) in B1 (so live-out of B1, NOT live-out of B0!).
+    let succ_offsets: [u64; 4] = [0u64, 1u64, 3u64, 3u64];
+    let succ_targets: [u64; 3] = [1u64, 1u64, 2u64];
+    let block_param_masks: [u64; 3] = [0u64, 1u64, 0u64];
+    let edge_arg_masks: [u64; 3] = [1u64, 0u64, 0u64];
+    let use_before_def_masks: [u64; 3] = [0u64, 1u64, 6u64];
+    let def_masks: [u64; 3] = [0u64, 4u64, 0u64];
+    mutable live_in: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable live_out: [u64; 3] = [0u64, 0u64, 0u64];
+    |cl|::compute_protected_live_out_csr(
+        3u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @block_param_masks[..],
+        @edge_arg_masks[..],
+        @use_before_def_masks[..],
+        @def_masks[..],
+        @mutable live_in[..],
+        @mutable live_out[..]
+    );
+    // B2: live_out = 0, live_in = bit 1 | bit 2 = 6.
+    // B1: live_out = bit 1 | bit 2 = 6 (bit 0 masked by B1's block_param_mask on backedge!), live_in = bit 0 | bit 1 = 3.
+    // B0: live_out = edge_arg(bit 0) | (live_in[1] & ~param[1] = bit 1) = 3.
+    assert_eq_u64(live_out[2u64], 0u64);
+    assert_eq_u64(live_out[1u64], 6u64);
+    assert_eq_u64(live_out[0u64], 3u64);
+}

@@ -1,0 +1,8 @@
+use package_selection_and_generated_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_inputs_package_selection_and_generated" };
+    _ = builder.tests.group::<|test|::PackageSelectionAndGeneratedTests::run>();
+}

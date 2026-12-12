@@ -98,10 +98,43 @@ impl BodyCpuEffects {
     }
 }
 
+const INLINE_UNIT_WORDS: usize = 4;
+const INLINE_UNIT_CAPACITY: usize = INLINE_UNIT_WORDS * 64;
+
+#[derive(Default)]
+struct UnitSet {
+    words: [u64; INLINE_UNIT_WORDS],
+    overflow: Vec<RegisterUnitId>,
+}
+
+impl UnitSet {
+    #[inline]
+    fn insert(&mut self, unit: RegisterUnitId) {
+        let idx = unit.0 as usize;
+        if idx < INLINE_UNIT_CAPACITY {
+            self.words[idx >> 6] |= 1u64 << (idx & 63);
+        } else {
+            self.overflow.push(unit);
+        }
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, units: &[RegisterUnitId]) {
+        for &unit in units {
+            self.insert(unit);
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.words == [0; INLINE_UNIT_WORDS] && self.overflow.is_empty()
+    }
+}
+
 #[derive(Default)]
 pub struct Footprint {
-    units: Vec<RegisterUnitId>,
-    reads: Vec<RegisterUnitId>,
+    units: UnitSet,
+    reads: UnitSet,
     states: MachineStateSet,
     clobbered: MachineStateSet,
 }
@@ -115,7 +148,7 @@ impl Footprint {
         self.clobbered = self.clobbered.union(MachineStateSet::new([state]));
     }
     pub fn write_unit(&mut self, unit: RegisterUnitId) {
-        self.units.push(unit);
+        self.units.insert(unit);
     }
 
     pub fn state(&mut self, state: MachineState) {
@@ -201,90 +234,114 @@ impl Footprint {
     }
 
     pub fn finish(mut self, model: &PhysicalRegisterModel) -> Result<BodyCpuEffects, Error> {
-        self.units.sort_unstable();
-        self.units.dedup();
-        self.reads.sort_unstable();
-        self.reads.dedup();
         let mut registers = Vec::new();
         let mut reads = Vec::new();
         let mut floating_control = false;
-        let unit_table = (!self.units.is_empty() || !self.reads.is_empty())
-            .then(|| UnitRegisterTable::build(model));
-        let mut ui = 0;
-        let mut ri = 0;
-        while ui < self.units.len() || ri < self.reads.len() {
-            let (unit, in_units, in_reads) = match (self.units.get(ui), self.reads.get(ri)) {
-                (Some(&u), Some(&r)) => match u.cmp(&r) {
-                    Ordering::Less => {
-                        ui += 1;
-                        (u, true, false)
-                    }
-                    Ordering::Greater => {
-                        ri += 1;
-                        (r, false, true)
-                    }
-                    Ordering::Equal => {
-                        ui += 1;
-                        ri += 1;
-                        (u, true, true)
-                    }
-                },
-                (Some(&u), None) => {
-                    ui += 1;
-                    (u, true, false)
+        let has_units = !self.units.is_empty() || !self.reads.is_empty();
+        let unit_table = has_units.then(|| UnitRegisterTable::build(model));
+        let states = &mut self.states;
+        let clobbered = &mut self.clobbered;
+        let mut record_unit =
+            |unit: RegisterUnitId, in_units: bool, in_reads: bool| -> Result<(), Error> {
+                let declaration = model.unit(unit).ok_or(Error::Mismatch(
+                    "interrupt effect names unknown register unit",
+                ))?;
+                floating_control |= declaration.kind == RegisterUnitKind::FloatingControl;
+                let state = match declaration.kind {
+                    RegisterUnitKind::IntegerLane => MachineState::GeneralRegisters,
+                    RegisterUnitKind::VectorLane => MachineState::VectorRegisters,
+                    RegisterUnitKind::Flags => MachineState::Flags,
+                    RegisterUnitKind::StackPointer => MachineState::StackPointer,
+                    RegisterUnitKind::InstructionPointer => MachineState::InstructionPointer,
+                    RegisterUnitKind::FloatingControl => MachineState::ControlState,
+                    RegisterUnitKind::Zero => return Ok(()),
+                };
+                *states = states.union(MachineStateSet::new([state]));
+                if in_units {
+                    *clobbered = clobbered.union(MachineStateSet::new([state]));
                 }
-                (None, Some(&r)) => {
-                    ri += 1;
-                    (r, false, true)
-                }
-                (None, None) => break,
-            };
-            let declaration = model.unit(unit).ok_or(Error::Mismatch(
-                "interrupt effect names unknown register unit",
-            ))?;
-            floating_control |= declaration.kind == RegisterUnitKind::FloatingControl;
-            let state = match declaration.kind {
-                RegisterUnitKind::IntegerLane => MachineState::GeneralRegisters,
-                RegisterUnitKind::VectorLane => MachineState::VectorRegisters,
-                RegisterUnitKind::Flags => MachineState::Flags,
-                RegisterUnitKind::StackPointer => MachineState::StackPointer,
-                RegisterUnitKind::InstructionPointer => MachineState::InstructionPointer,
-                RegisterUnitKind::FloatingControl => MachineState::ControlState,
-                RegisterUnitKind::Zero => continue,
-            };
-            self.states = self.states.union(MachineStateSet::new([state]));
-            if in_units {
-                self.clobbered = self.clobbered.union(MachineStateSet::new([state]));
-            }
-            let tracks_write = in_units
-                && matches!(
-                    declaration.kind,
-                    RegisterUnitKind::IntegerLane
-                        | RegisterUnitKind::VectorLane
-                        | RegisterUnitKind::StackPointer
-                );
-            let register = if in_reads || tracks_write {
-                unit_table
-                    .as_ref()
-                    .and_then(|table| table.register_for_unit(unit, declaration.kind))
-            } else {
-                None
-            };
-            if in_reads && let Some(register) = register {
-                reads.push(register);
-            }
-            if tracks_write {
-                if let Some(register) = register {
-                    registers.push(register);
-                } else if declaration.kind != RegisterUnitKind::StackPointer
-                    && !unit_table
+                let tracks_write = in_units
+                    && matches!(
+                        declaration.kind,
+                        RegisterUnitKind::IntegerLane
+                            | RegisterUnitKind::VectorLane
+                            | RegisterUnitKind::StackPointer
+                    );
+                let register = if in_reads || tracks_write {
+                    unit_table
                         .as_ref()
-                        .is_some_and(|table| table.is_evex_volatile_zmm(unit))
-                {
-                    return Err(Error::Unsupported(
-                        "entry register unit has no calling-plan identity",
-                    ));
+                        .and_then(|table| table.register_for_unit(unit, declaration.kind))
+                } else {
+                    None
+                };
+                if in_reads && let Some(register) = register {
+                    reads.push(register);
                 }
+                if tracks_write {
+                    if let Some(register) = register {
+                        registers.push(register);
+                    } else if declaration.kind != RegisterUnitKind::StackPointer
+                        && !unit_table
+                            .as_ref()
+                            .is_some_and(|table| table.is_evex_volatile_zmm(unit))
+                    {
+                        return Err(Error::Unsupported(
+                            "entry register unit has no calling-plan identity",
+                        ));
+                    }
+                }
+                Ok(())
+            };
+
+        for word_index in 0..INLINE_UNIT_WORDS {
+            let write_word = self.units.words[word_index];
+            let read_word = self.reads.words[word_index];
+            let mut combined = write_word | read_word;
+            while combined != 0 {
+                let bit = combined.trailing_zeros() as usize;
+                let mask = 1u64 << bit;
+                combined &= combined - 1;
+                let unit = RegisterUnitId((word_index * 64 + bit) as _);
+                record_unit(unit, (write_word & mask) != 0, (read_word & mask) != 0)?;
+            }
+        }
+
+        if !self.units.overflow.is_empty() || !self.reads.overflow.is_empty() {
+            self.units.overflow.sort_unstable();
+            self.units.overflow.dedup();
+            self.reads.overflow.sort_unstable();
+            self.reads.overflow.dedup();
+            let mut ui = 0;
+            let mut ri = 0;
+            while ui < self.units.overflow.len() || ri < self.reads.overflow.len() {
+                let (unit, in_units, in_reads) =
+                    match (self.units.overflow.get(ui), self.reads.overflow.get(ri)) {
+                        (Some(&u), Some(&r)) => match u.cmp(&r) {
+                            Ordering::Less => {
+                                ui += 1;
+                                (u, true, false)
+                            }
+                            Ordering::Greater => {
+                                ri += 1;
+                                (r, false, true)
+                            }
+                            Ordering::Equal => {
+                                ui += 1;
+                                ri += 1;
+                                (u, true, true)
+                            }
+                        },
+                        (Some(&u), None) => {
+                            ui += 1;
+                            (u, true, false)
+                        }
+                        (None, Some(&r)) => {
+                            ri += 1;
+                            (r, false, true)
+                        }
+                        (None, None) => break,
+                    };
+                record_unit(unit, in_units, in_reads)?;
             }
         }
         Ok(BodyCpuEffects {
@@ -627,7 +684,7 @@ mod tests {
     fn evex_volatile_zmm_clobbers_track_vector_state_while_unknown_vector_units_reject() {
         let model = minimal_x86_model();
         let mut zmm_footprint = Footprint::default();
-        zmm_footprint.units.push(RegisterUnitId(0));
+        zmm_footprint.write_unit(RegisterUnitId(0));
         let zmm_effects = zmm_footprint
             .finish(&model)
             .expect("EVEX volatile zmm16..zmm31 clobber must not fail calling-plan identity")
@@ -637,11 +694,69 @@ mod tests {
         assert!(zmm_effects.clobbered_state().contains_all(vec_state));
 
         let mut unknown_footprint = Footprint::default();
-        unknown_footprint.units.push(RegisterUnitId(1));
+        unknown_footprint.write_unit(RegisterUnitId(1));
         let err = unknown_footprint
             .finish(&model)
             .expect_err("unrecognized VectorLane unit must still fail closed");
         assert!(err.to_string().contains("no calling-plan identity"));
+    }
+
+    #[test]
+    fn footprint_tracks_inline_and_overflow_units_identically() {
+        let mut units = Vec::with_capacity(261);
+        for i in 0..=260u16 {
+            units.push(RegisterUnit {
+                id: RegisterUnitId(i),
+                name: format!("u{i}"),
+                bits: 64,
+                kind: RegisterUnitKind::IntegerLane,
+            });
+        }
+        let model = PhysicalRegisterModel {
+            architecture: target::Architecture::Aarch64,
+            units,
+            views: vec![
+                RegisterView {
+                    id: RegisterViewId(0),
+                    name: "x0".into(),
+                    class: RegisterClassId(0),
+                    units: vec![RegisterUnitId(0)],
+                    write_units: vec![RegisterUnitId(0)],
+                    bits: 64,
+                    write_semantics: RegisterWriteSemantics::ExactView,
+                    allocatable: true,
+                },
+                RegisterView {
+                    id: RegisterViewId(1),
+                    name: "x1".into(),
+                    class: RegisterClassId(0),
+                    units: vec![RegisterUnitId(260)],
+                    write_units: vec![RegisterUnitId(260)],
+                    bits: 64,
+                    write_semantics: RegisterWriteSemantics::ExactView,
+                    allocatable: true,
+                },
+            ],
+            classes: Vec::new(),
+            conventions: Vec::new(),
+            reservations: Vec::new(),
+        };
+        let mut fp = Footprint::default();
+        fp.read_view(&model, RegisterViewId(0)).unwrap();
+        fp.read_view(&model, RegisterViewId(1)).unwrap();
+        fp.read_view(&model, RegisterViewId(1)).unwrap();
+        fp.view(&model, RegisterViewId(1)).unwrap();
+        fp.view(&model, RegisterViewId(0)).unwrap();
+        fp.view(&model, RegisterViewId(0)).unwrap();
+        let effects = fp.finish(&model).unwrap().into_effects();
+        assert_eq!(
+            effects.registers_read(),
+            &RegisterSet::new([MachineRegister::Aarch64X(0), MachineRegister::Aarch64X(1)])
+        );
+        assert_eq!(
+            effects.registers(),
+            &RegisterSet::new([MachineRegister::Aarch64X(0), MachineRegister::Aarch64X(1)])
+        );
     }
 
     #[test]

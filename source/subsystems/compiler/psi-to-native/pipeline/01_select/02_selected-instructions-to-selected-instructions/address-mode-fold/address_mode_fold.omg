@@ -330,3 +330,68 @@ public machine check_x86_add_mem_flags_dead(
         }
     }
 }
+
+public data ImplicitUnitEffects [copy] {
+    implicit_uses_mask: u64;
+    implicit_defs_and_clobbers_mask: u64;
+}
+
+// Mirrors the backward bitmask implicit register-unit liveness pass in
+// `fold_load_store_addressing_modes_with_policy` (`live_implicit_after_bits`).
+public machine compute_live_implicit_after_masks(
+    instructions: @[ImplicitUnitEffects],
+    terminator_implicit_uses_mask: u64,
+    live_after_out: @mutable [u64]
+)
+    requires instructions.length == live_after_out.length
+{
+    sweep_backward(instructions, live_after_out, instructions.length, terminator_implicit_uses_mask);
+
+    machine sweep_backward(
+        instructions: @[ImplicitUnitEffects],
+        live_after_out: @mutable [u64],
+        remaining_count: u64,
+        live_mask: u64
+    )
+        requires remaining_count <= instructions.length && instructions.length == live_after_out.length
+        terminates by remaining_count
+    {
+        transition remaining_count > 0u64 {
+            false -> {
+            },
+            true -> {
+                let inst_index: u64 = remaining_count - 1u64;
+                live_after_out[inst_index] = live_mask;
+                let effects: ImplicitUnitEffects = instructions[inst_index];
+                let cleared_mask: u64 = live_mask & (effects.implicit_defs_and_clobbers_mask ^ 18446744073709551615u64);
+                let next_live_mask: u64 = cleared_mask | effects.implicit_uses_mask;
+                sweep_backward(instructions, live_after_out, inst_index, next_live_mask)
+            }
+        }
+    }
+}
+
+// Mirrors `clobbers_live_unit` bitmask check: true if the replacement row
+// introduces a new clobber on any implicit unit live after the instruction.
+public machine clobbers_live_implicit_unit(
+    live_after_mask: u64,
+    existing_clobbers_mask: u64,
+    candidate_clobbers_mask: u64
+) -> bool {
+    let added_clobbers_mask: u64 = candidate_clobbers_mask & (existing_clobbers_mask ^ 18446744073709551615u64);
+    (live_after_mask & added_clobbers_mask) != 0u64
+}
+
+// Mirrors the sign-extended indexed load fusion and AArch64 common-base fast exits.
+public machine can_skip_sext_indexed_load_fusion(
+    has_unsigned_indexed_load: bool,
+    has_sign_extend_consumer: bool
+) -> bool {
+    !has_unsigned_indexed_load || !has_sign_extend_consumer
+}
+
+public machine can_skip_aarch64_common_base(
+    max_indexed_accesses_in_any_block: u64
+) -> bool {
+    max_indexed_accesses_in_any_block < 2u64
+}

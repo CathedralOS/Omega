@@ -8,51 +8,68 @@ use super::*;
 pub(crate) struct Slots {
     pub(super) values: LocationMap<Arc<Value>>,
     pub(super) alias_index: Option<AliasIndex>,
-    /// Conservative sorted set of roots that may hold a non-empty projected
-    /// slot with value `None`, letting `State::unknown_prefixes` skip roots
-    /// with no unknown projections in O(1).
+    /// Conservative sorted set of roots that may hold an unknown projection.
+    /// Skip prefix probes when the root is absent.
     pub(super) unknown_projected_roots: Arc<Vec<PlaceId>>,
+}
+
+/// Missing roots conservatively redirect, including the whole place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum RootStorage {
+    #[default]
+    Dependent,
+    DirectRoot,
+    DirectFields,
+}
+
+impl RootStorage {
+    fn may_redirect(self, path: &[DescriptorPathSegment]) -> bool {
+        match self {
+            Self::Dependent => true,
+            Self::DirectRoot => !path.is_empty(),
+            Self::DirectFields => {
+                matches!(path.last(), Some(DescriptorPathSegment::UnknownContents))
+                    || path.contains(&DescriptorPathSegment::Referent)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct AliasIndex {
-    // Sorted independent roots. The flag includes direct projections when
-    // the root itself cannot redirect them through a reference or view.
-    pub(super) independent: Arc<[(PlaceId, bool)]>,
+    /// Strictly sorted by place. Dependent roots have no row.
+    pub(super) independent: Arc<[(PlaceId, RootStorage)]>,
     pub(super) indirect: Arc<Vec<DescriptorLocation>>,
 }
 
 impl AliasIndex {
-    #[inline]
-    pub(super) fn root_indep(&self, root: PlaceId) -> Option<bool> {
-        self.independent
+    fn root_storage(independent: &[(PlaceId, RootStorage)], root: PlaceId) -> RootStorage {
+        independent
             .binary_search_by_key(&root, |row| row.0)
-            .ok()
-            .map(|index| self.independent[index].1)
-    }
-
-    #[inline]
-    pub(super) fn may_redirect_for_root(
-        root_indep: Option<bool>,
-        location: &DescriptorLocation,
-    ) -> bool {
-        let Some(direct_fields) = root_indep else {
-            return true;
-        };
-        !location.path.is_empty()
-            && (!direct_fields
-                || location
-                    .path
-                    .iter()
-                    .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
-                || matches!(
-                    location.path.last(),
-                    Some(DescriptorPathSegment::UnknownContents)
-                ))
+            .map_or(RootStorage::Dependent, |index| independent[index].1)
     }
 
     pub(super) fn may_redirect(&self, location: &DescriptorLocation) -> bool {
-        Self::may_redirect_for_root(self.root_indep(location.root), location)
+        Self::root_storage(&self.independent, location.root).may_redirect(&location.path)
+    }
+
+    /// Sorted batches group paths by place. Search once per root while leaving
+    /// the indirect keys free for an in-place merge.
+    fn cached_redirect_check(
+        independent: &[(PlaceId, RootStorage)],
+    ) -> impl FnMut(&DescriptorLocation) -> bool + '_ {
+        let mut cached = None;
+        move |location| {
+            let storage = match cached {
+                Some((root, storage)) if root == location.root => storage,
+                _ => {
+                    let storage = Self::root_storage(independent, location.root);
+                    cached = Some((location.root, storage));
+                    storage
+                }
+            };
+            storage.may_redirect(&location.path)
+        }
     }
 
     fn insert_indirect(&mut self, location: &DescriptorLocation) {
@@ -69,20 +86,12 @@ impl AliasIndex {
     /// in a single O(M + N) pass, leaving `self.indirect` untouched without cloning
     /// when every redirecting key is already present.
     fn insert_indirect_sorted<V>(&mut self, entries: &[(DescriptorLocation, V)]) {
-        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
+        let mut may_redirect = Self::cached_redirect_check(&self.independent);
         let existing = self.indirect.as_slice();
         let mut cursor = 0usize;
         let mut missing: Vec<&DescriptorLocation> = Vec::new();
         for (location, _) in entries {
-            let root_indep = match last_root {
-                Some((prev_root, indep)) if prev_root == location.root => indep,
-                _ => {
-                    let indep = self.root_indep(location.root);
-                    last_root = Some((location.root, indep));
-                    indep
-                }
-            };
-            if !Self::may_redirect_for_root(root_indep, location) {
+            if !may_redirect(location) {
                 continue;
             }
             if cursor < existing.len() && existing[cursor] < *location {
@@ -140,18 +149,7 @@ impl AliasIndex {
             return;
         }
         let existing = self.indirect.as_slice();
-        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
-        let mut root_may_redirect = |location: &DescriptorLocation| {
-            let root_indep = match last_root {
-                Some((prev_root, indep)) if prev_root == location.root => indep,
-                _ => {
-                    let indep = self.root_indep(location.root);
-                    last_root = Some((location.root, indep));
-                    indep
-                }
-            };
-            Self::may_redirect_for_root(root_indep, location)
-        };
+        let mut may_redirect = Self::cached_redirect_check(&self.independent);
         // Fast read-only check: most call returns update existing slots without
         // removing or adding any indirect key.
         let mut changed = false;
@@ -176,7 +174,7 @@ impl AliasIndex {
                         ei += 1;
                     }
                     std::cmp::Ordering::Greater => {
-                        if root_may_redirect(rk) {
+                        if may_redirect(rk) {
                             changed = true;
                             break;
                         }
@@ -196,7 +194,7 @@ impl AliasIndex {
                         {
                             active_prefixes.pop();
                         }
-                        if !active_prefixes.is_empty() && !root_may_redirect(rk) {
+                        if !active_prefixes.is_empty() && !may_redirect(rk) {
                             changed = true;
                             break;
                         }
@@ -222,7 +220,7 @@ impl AliasIndex {
             }
             if !changed {
                 for (rk, _) in &entries[ri..] {
-                    if root_may_redirect(rk) {
+                    if may_redirect(rk) {
                         changed = true;
                         break;
                     }
@@ -234,22 +232,6 @@ impl AliasIndex {
         }
         // Rebuild the sorted indirect key vector in one O(M + N) merge.
         let mut active_prefixes: Vec<&DescriptorLocation> = Vec::new();
-        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
-        let independent = &self.independent;
-        let mut may_redirect = |location: &DescriptorLocation| {
-            let root_indep = match last_root {
-                Some((prev_root, indep)) if prev_root == location.root => indep,
-                _ => {
-                    let indep = independent
-                        .binary_search_by_key(&location.root, |row| row.0)
-                        .ok()
-                        .map(|index| independent[index].1);
-                    last_root = Some((location.root, indep));
-                    indep
-                }
-            };
-            Self::may_redirect_for_root(root_indep, location)
-        };
         let mut merged = Vec::with_capacity(self.indirect.len());
         if let Some(owned) = Arc::get_mut(&mut self.indirect) {
             let old = std::mem::take(owned);
@@ -699,15 +681,24 @@ impl Slots {
             .collect()
     }
 
+    /// Search strict prefixes on one page. A stored unknown is a match.
+    pub(super) fn nearest_ancestor(&self, location: &DescriptorLocation) -> Option<&Value> {
+        let page = self.values.page_data_for_root(location.root)?;
+        (0..location.path.len()).rev().find_map(|prefix_length| {
+            page.get_by_parts(location.root, &location.path[..prefix_length])
+                .map(Arc::as_ref)
+        })
+    }
+
     pub(super) fn has_unknown_ancestor(&self, location: &DescriptorLocation) -> bool {
-        if location.path.is_empty() || !self.may_have_unknown_projected(location.root) {
+        if location.path.len() < 2 || !self.may_have_unknown_projected(location.root) {
             return false;
         }
         let Some(page) = self.values.page_data_for_root(location.root) else {
             return false;
         };
-        (1..=location.path.len()).any(|len| {
-            page.get_by_parts(location.root, &location.path[..len])
+        (1..location.path.len()).any(|prefix_length| {
+            page.get_by_parts(location.root, &location.path[..prefix_length])
                 .is_some_and(|value| value.is_none())
         })
     }
@@ -1055,15 +1046,31 @@ impl StorageResolution {
         }
     }
 
+    /// Move the resolved path when the caller owns the resolution. Captured
+    /// entries retain the local coordinate independently of their entry path.
+    pub(in crate::descriptors::dataflow) fn into_local_coordinate(
+        self,
+    ) -> Option<DescriptorLocation> {
+        match self {
+            Self::Unique(location)
+            | Self::CapturedEntry { location, .. }
+            | Self::OpaqueLocation(location, _) => Some(location),
+            Self::Projected(_)
+            | Self::OpaqueProjection(..)
+            | Self::Alternatives(_)
+            | Self::OpaqueAlternatives(..) => None,
+        }
+    }
+
     /// Slot transfers and unknown-contents packets use the original carrier
     /// for a singular projected address. A family has no single carrier.
-    pub(in crate::descriptors::dataflow) fn slot_coordinate(
-        &self,
-        carrier: &DescriptorLocation,
+    pub(in crate::descriptors::dataflow) fn into_slot_coordinate(
+        self,
+        carrier: DescriptorLocation,
     ) -> Option<DescriptorLocation> {
-        match self.singular_coordinate()? {
-            StorageCoordinate::Local(location) => Some(location.clone()),
-            StorageCoordinate::Projected(_) => Some(carrier.clone()),
+        match self {
+            Self::Projected(_) | Self::OpaqueProjection(..) => Some(carrier),
+            other => other.into_local_coordinate(),
         }
     }
 
@@ -1315,6 +1322,7 @@ pub(super) fn merge_state<'a>(
     );
     changed
 }
+
 pub(super) fn is_empty_case_slot(origins: &OriginSet) -> bool {
     origins.len() == 1
         && matches!(
@@ -1335,79 +1343,68 @@ pub(super) fn merge_slots<'a>(
     if Arc::ptr_eq(existing, incoming) {
         return false;
     }
-    let mut updates = Vec::new();
+    // Delay writes until the comparison releases both snapshots. A join
+    // that changes just one slot needs no heap storage for the update list.
+    let mut first_update = None;
+    let mut additional_updates = Vec::new();
     existing
         .values
         .for_each_difference_shared(&incoming.values, |location, previous, arriving| {
-            // Unknown is absorbing, but an absent key must acquire an explicit unknown.
-            if previous.is_some_and(|value| value.is_none()) {
-                return;
-            }
             let joined = match (
-                previous.and_then(|value| value.as_ref().as_ref()),
+                previous.map(Arc::as_ref),
                 arriving.map(|value| (value, value.as_ref())),
             ) {
+                // An existing unknown absorbs every incoming value.
+                (Some(None), _) => return,
                 (_, Some((value, None))) => Arc::clone(value),
-                (Some(left), Some((value, Some(right)))) => {
+                (Some(Some(left)), Some((value, Some(right)))) => {
                     if is_empty_case_slot(left)
                         && cases.is_some_and(|(before, _)| {
                             before.excludes_payload(types.clone(), location)
                         })
                     {
                         Arc::clone(value)
-                    } else if (is_empty_case_slot(right)
+                    } else if is_empty_case_slot(right)
                         && cases.is_some_and(|(_, incoming)| {
                             incoming.excludes_payload(types.clone(), location)
-                        }))
-                        || right.is_subset(left)
+                        })
                     {
                         return;
-                    } else if left.is_subset(right) {
-                        Arc::clone(value)
                     } else {
-                        Arc::new(Some(left.union_with(right)))
+                        // Equal sets were skipped by the difference walk. Only
+                        // the smaller set can still be a subset.
+                        match left.len().cmp(&right.len()) {
+                            std::cmp::Ordering::Less if left.is_subset(right) => Arc::clone(value),
+                            std::cmp::Ordering::Greater if right.is_subset(left) => return,
+                            _ => Arc::new(Some(left.union_with(right))),
+                        }
                     }
                 }
+                // A key present on just one side becomes explicitly unknown.
                 _ => shared_none_value(),
             };
-            updates.push((location.clone(), joined));
+            let update = (location.clone(), joined);
+            if first_update.is_none() {
+                first_update = Some(update);
+            } else {
+                additional_updates.push(update);
+            }
         });
-    if updates.is_empty() {
+    let Some((location, value)) = first_update else {
         return false;
-    }
+    };
     let slots = Arc::make_mut(existing);
-    for (location, value) in updates {
+    slots.insert_shared(location, value);
+    for (location, value) in additional_updates {
         slots.insert_shared(location, value);
     }
     true
 }
 
-const INLINE_QUERY_PATH_CAP: usize = 8;
-
-#[inline]
-fn with_exact_prefix_path<R>(
-    steps: &[DescriptorContentsStep],
-    f: impl FnOnce(&[DescriptorPathSegment]) -> R,
-) -> Option<R> {
-    if steps.len() <= INLINE_QUERY_PATH_CAP {
-        let mut buf = [DescriptorPathSegment::Referent; INLINE_QUERY_PATH_CAP];
-        for (dst, step) in buf.iter_mut().zip(steps) {
-            let DescriptorContentsStep::Address(segment) = *step else {
-                return None;
-            };
-            *dst = segment;
-        }
-        Some(f(&buf[..steps.len()]))
-    } else {
-        let mut path = Vec::with_capacity(steps.len());
-        for step in steps {
-            let DescriptorContentsStep::Address(segment) = *step else {
-                return None;
-            };
-            path.push(segment);
-        }
-        Some(f(&path))
-    }
+fn has_dynamic_element(steps: &[DescriptorContentsStep]) -> bool {
+    steps
+        .iter()
+        .any(|step| matches!(step, DescriptorContentsStep::Element { .. }))
 }
 
 impl State {
@@ -1424,47 +1421,40 @@ impl State {
         )
     }
 
-    /// Whether a read of `query` must be unknown: the leaf has no known
-    /// value and the leaf or one of its ancestors is recorded as unknown.
+    /// A known leaf overrides unknown ancestors. Dynamic elements can match
+    /// multiple fixed indices and have no single leaf to override a prefix.
     pub(crate) fn contents_path_invalidated(&self, query: &DescriptorContentsQuery) -> bool {
-        if query.steps.is_empty() {
+        let steps = query.steps.as_slice();
+        if steps.is_empty() {
             return false;
         }
-        if let Some(invalidated) = with_exact_prefix_path(&query.steps, |full_path| {
-            let Some(page) = self.slots.values.page_data_for_root(query.root) else {
-                return false;
-            };
-            if let Some(leaf) = page.get_by_parts(query.root, full_path) {
-                return leaf.is_none();
-            }
-            if !self.slots.may_have_unknown_projected(query.root) {
-                return false;
-            }
-            (1..full_path.len()).any(|len| {
-                page.get_by_parts(query.root, &full_path[..len])
+        if has_dynamic_element(steps) {
+            return self.slots.may_have_unknown_projected(query.root)
+                && self.unknown_prefixes(query, steps.len()).next().is_some();
+        }
+        let Some(page) = self.slots.values.page_data_for_root(query.root) else {
+            return false;
+        };
+        if let Some(leaf) = page.get_by_steps(query.root, steps) {
+            return leaf.is_none();
+        }
+        self.slots.may_have_unknown_projected(query.root)
+            && (1..steps.len()).any(|prefix_length| {
+                page.get_by_steps(query.root, &steps[..prefix_length])
                     .is_some_and(|value| value.is_none())
             })
-        }) {
-            return invalidated;
-        }
-        self.any_unknown_prefix(query, query.steps.len(), |_, _| true)
     }
 
     pub(crate) fn leaf_known(&self, query: &DescriptorContentsQuery) -> bool {
-        with_exact_prefix_path(&query.steps, |path| {
-            self.slots
-                .get_by_parts(query.root, path)
-                .is_some_and(Option::is_some)
-        })
-        .unwrap_or(false)
+        self.slots
+            .values
+            .page_data_for_root(query.root)
+            .and_then(|page| page.get_by_steps(query.root, &query.steps))
+            .is_some_and(|value| value.is_some())
     }
 
-    /// Whether any non-empty prefix of `query` up to `depth` steps is recorded
-    /// as unknown and satisfies `predicate(prefix_len, ends_with_referent)`.
-    ///
-    /// When `query.steps[..depth]` contains only exact `Address` steps, probes
-    /// those `depth` prefixes directly on the root's page instead of scanning
-    /// every projected slot under `query.root`.
+    /// Check non-empty prefixes through the requested depth, including the
+    /// final step. Exact queries probe one page in increasing depth order.
     pub(crate) fn any_unknown_prefix(
         &self,
         query: &DescriptorContentsQuery,
@@ -1475,66 +1465,59 @@ impl State {
         if depth == 0 || !self.slots.may_have_unknown_projected(query.root) {
             return false;
         }
-        if let Some(matched) = with_exact_prefix_path(&query.steps[..depth], |path| {
-            let Some(page) = self.slots.values.page_data_for_root(query.root) else {
-                return false;
-            };
-            for len in 1..=depth {
-                if page
-                    .get_by_parts(query.root, &path[..len])
-                    .is_some_and(|value| value.is_none())
-                    && predicate(len, path[len - 1] == DescriptorPathSegment::Referent)
-                {
-                    return true;
-                }
-            }
-            false
-        }) {
-            return matched;
+        let steps = &query.steps[..depth];
+        if has_dynamic_element(steps) {
+            return self.unknown_prefixes(query, depth).any(|prefix| {
+                predicate(
+                    prefix.path.len(),
+                    prefix.path.last() == Some(&DescriptorPathSegment::Referent),
+                )
+            });
         }
-        self.unknown_prefixes(query, depth).any(|prefix| {
-            predicate(
-                prefix.path.len(),
-                prefix.path.last() == Some(&DescriptorPathSegment::Referent),
-            )
+        let Some(page) = self.slots.values.page_data_for_root(query.root) else {
+            return false;
+        };
+        (1..=depth).any(|prefix_length| {
+            page.get_by_steps(query.root, &steps[..prefix_length])
+                .is_some_and(|value| value.is_none())
+                && predicate(
+                    prefix_length,
+                    matches!(
+                        steps[prefix_length - 1],
+                        DescriptorContentsStep::Address(DescriptorPathSegment::Referent)
+                    ),
+                )
         })
     }
 
-    /// Locations at most `depth` steps along `query` whose value is
-    /// recorded as unknown.
+    /// Match dynamic element steps against fixed indices on candidate rows.
     fn unknown_prefixes<'state>(
         &'state self,
         query: &'state DescriptorContentsQuery,
         depth: usize,
     ) -> impl Iterator<Item = &'state DescriptorLocation> {
-        let active = depth > 0 && self.slots.may_have_unknown_projected(query.root);
-        let first_seg = match query.steps.first() {
+        let first_segment = match query.steps.first() {
             Some(DescriptorContentsStep::Address(actual)) => Some(*actual),
             _ => None,
         };
-        let rows = active
-            .then(|| {
-                self.slots
-                    .values
-                    .projected_rows_starting_with(query.root, first_seg)
+        self.slots
+            .values
+            .projected_rows_starting_with(query.root, first_segment)
+            .filter_map(move |(prefix, value)| {
+                (value.is_none()
+                    && prefix.path.len() <= depth
+                    && prefix
+                        .path
+                        .iter()
+                        .zip(&query.steps)
+                        .all(|(segment, step)| match step {
+                            DescriptorContentsStep::Address(address) => address == segment,
+                            DescriptorContentsStep::Element { .. } => {
+                                matches!(segment, DescriptorPathSegment::FixedIndex(_))
+                            }
+                        }))
+                .then_some(prefix)
             })
-            .into_iter()
-            .flatten();
-        rows.filter_map(move |(prefix, value)| {
-            (value.is_none()
-                && prefix.path.len() <= depth
-                && prefix.path.iter().zip(&query.steps).all(|(segment, step)| {
-                    matches!(step, DescriptorContentsStep::Address(actual) if actual == segment)
-                        || matches!(
-                            (segment, step),
-                            (
-                                DescriptorPathSegment::FixedIndex(_),
-                                DescriptorContentsStep::Element { .. }
-                            )
-                        )
-                }))
-            .then_some(prefix)
-        })
     }
 
     pub(crate) fn slots_mut(&mut self) -> &mut Slots {
@@ -1652,11 +1635,8 @@ mod tests {
         indirect.dedup();
         AliasIndex {
             independent: Arc::from([
-                // Place 1: independent with direct fields (only Referent/UnknownContents redirect)
-                (PlaceId::new(1).expect("p1"), true),
-                // Place 2: independent without direct fields (all non-empty paths redirect)
-                (PlaceId::new(2).expect("p2"), false),
-                // Place 3: not in independent -> whole + all paths redirect
+                (PlaceId::new(1).expect("p1"), RootStorage::DirectFields),
+                (PlaceId::new(2).expect("p2"), RootStorage::DirectRoot),
             ]),
             indirect: Arc::new(indirect),
         }

@@ -196,4 +196,52 @@ public machine test_cfg_rpo_and_loop_header_detection()
     require_true(rpo[0u64] == 0u32 && rpo[1u64] == 1u32);
     require_true(reachable[0u64] && reachable[1u64] && reachable[2u64] && reachable[3u64] && !reachable[4u64]);
     require_true(!is_loop_header[0u64] && is_loop_header[1u64] && !is_loop_header[2u64] && !is_loop_header[3u64]);
+
+    // Single-block acyclic fast path and sparse op_blocks map gates.
+    require_true(|sr|::can_use_single_block_fast_path(1u64, false));
+    require_true(!|sr|::can_use_single_block_fast_path(1u64, true));
+    require_true(!|sr|::can_use_single_block_fast_path(2u64, false));
+    require_true(!|sr|::should_build_operation_block_map(0u64));
+    require_true(|sr|::should_build_operation_block_map(1u64));
+}
+
+public machine test_csr_block_refinement_lookup_and_skip_gates()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    require_true(|sr|::can_skip_edge_refinements(false));
+    require_true(!|sr|::can_skip_edge_refinements(true));
+    require_true(|sr|::can_skip_edge_param_ranges(0u64));
+    require_true(!|sr|::can_skip_edge_param_ranges(2u64));
+
+    // 3 blocks: B0 empty [0..0], B1 has sorted v3=[1, 10] and v9=[0, 63] [0..2], B2 has v5=[4, 8] [2..3].
+    let offsets: [u64; 4] = [0u64, 0u64, 2u64, 3u64];
+    let entries: [|sr|::RefinementEntry; 3] = [
+        |sr|::RefinementEntry {
+            value_id: 3u32,
+            interval: |sr|::ClosedInterval { min_value: 1i64, max_value: 10i64 }
+        },
+        |sr|::RefinementEntry {
+            value_id: 9u32,
+            interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 63i64 }
+        },
+        |sr|::RefinementEntry {
+            value_id: 5u32,
+            interval: |sr|::ClosedInterval { min_value: 4i64, max_value: 8i64 }
+        }
+    ];
+
+    let b0_miss: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 0u64, 3u32);
+    let b1_hit_lo: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 1u64, 3u32);
+    let b1_hit_hi: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 1u64, 9u32);
+    let b1_miss: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 1u64, 5u32);
+    let b2_hit: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 2u64, 5u32);
+    let oob_miss: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 3u64, 5u32);
+
+    require_true(!b0_miss.present);
+    require_true(b1_hit_lo.present && b1_hit_lo.interval.min_value == 1i64 && b1_hit_lo.interval.max_value == 10i64);
+    require_true(b1_hit_hi.present && b1_hit_hi.interval.min_value == 0i64 && b1_hit_hi.interval.max_value == 63i64);
+    require_true(!b1_miss.present);
+    require_true(b2_hit.present && b2_hit.interval.min_value == 4i64 && b2_hit.interval.max_value == 8i64);
+    require_true(!oob_miss.present);
 }

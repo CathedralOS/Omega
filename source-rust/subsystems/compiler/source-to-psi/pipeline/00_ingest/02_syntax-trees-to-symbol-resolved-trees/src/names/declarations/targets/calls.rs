@@ -670,6 +670,16 @@ fn assign_role_argument_symbol(
             assign_projected_value_symbol(symbols, machine, subjects, argument);
         }
     } else {
+        let effective_role = if role == BinderRole::Callable
+            && argument
+                .application
+                .as_ref()
+                .is_some_and(|application| application.member.is_valid())
+        {
+            BinderRole::Implementation
+        } else {
+            role
+        };
         let name = match argument.path.as_ref() {
             [name] => Some(name),
             _ => None,
@@ -677,7 +687,7 @@ fn assign_role_argument_symbol(
         let binder = name.and_then(|name| {
             machine.type_parameters.iter().find(|parameter| {
                 parameter.name == *name
-                    && match role {
+                    && match effective_role {
                         BinderRole::Type => {
                             crate::names::type_references::introduces_type(symbols, &parameter.kind)
                         }
@@ -702,7 +712,7 @@ fn assign_role_argument_symbol(
         argument.symbol = match binder {
             Some(binder) => binder.symbol,
             None => {
-                let subject = match (role, name) {
+                let subject = match (effective_role, name) {
                     (BinderRole::Value, Some(name))
                         if subjects.is_valid() && argument.application.is_none() =>
                     {
@@ -722,7 +732,7 @@ fn assign_role_argument_symbol(
                         symbols,
                         machine.symbol,
                         &argument.path,
-                        role,
+                        effective_role,
                     )
                 }
             }
