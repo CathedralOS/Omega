@@ -1441,7 +1441,7 @@ public machine pool_has_loaded_system_dep(
     ) -> bool
         terminates?
     {
-        transition f < pool.file_count && f < 256 {
+        transition f < pool.file_count && f < |pl_pool|::MAX_LOADED_FILES {
             true -> step_f(pool, pid, f),
             _ -> false
         }
@@ -1451,7 +1451,7 @@ public machine pool_has_loaded_system_dep(
         pid: u16,
         f: u64
     ) -> bool
-        requires f < 256
+        requires f < |pl_pool|::MAX_LOADED_FILES
         terminates?
     {
         transition pool.file_pkg[f] == |arena|::PKG_ROOT && root_file_dep_sys(pool, pid, f, 0) {
@@ -1465,10 +1465,10 @@ public machine pool_has_loaded_system_dep(
         f: u64,
         sf: u64
     ) -> bool
-        requires f < 256
+        requires f < |pl_pool|::MAX_LOADED_FILES
         terminates?
     {
-        transition sf < pool.file_count && sf < 256 {
+        transition sf < pool.file_count && sf < |pl_pool|::MAX_LOADED_FILES {
             true -> step_sf(pool, pid, f, sf),
             _ -> false
         }
@@ -1479,12 +1479,10 @@ public machine pool_has_loaded_system_dep(
         f: u64,
         sf: u64
     ) -> bool
-        requires f < 256, sf < 256
+        requires f < |pl_pool|::MAX_LOADED_FILES, sf < |pl_pool|::MAX_LOADED_FILES
         terminates?
     {
-        let w: u64 = f * 4 + (sf >> 6);
-        let b: u64 = 1u64 << (sf & 63);
-        let dep_hit: bool = pool.file_pkg[sf] == pid && w < 1024 && (pool.file_deps[w] & b) != 0;
+        let dep_hit: bool = pool.file_pkg[sf] == pid && |pl_pool|::done_mask_has(pool.file_deps[f], sf);
         transition dep_hit {
             true -> true,
             _ -> root_file_dep_sys(pool, pid, f, sf + 1)
@@ -1504,7 +1502,7 @@ public machine pool_has_core_unsafe(
     ) -> bool
         terminates?
     {
-        transition f < pool.file_count && f < 256 {
+        transition f < pool.file_count && f < |pl_pool|::MAX_LOADED_FILES {
             true -> step_f(pool, f),
             _ -> false
         }
@@ -1513,7 +1511,7 @@ public machine pool_has_core_unsafe(
         pool: @|pl_pool|::ProjectPool,
         f: u64
     ) -> bool
-        requires f < 256
+        requires f < |pl_pool|::MAX_LOADED_FILES
         terminates?
     {
         let ps: u64 = pool.file_path_start[f];
@@ -2932,13 +2930,6 @@ public data PolBatchRetryState {
     round_passed: u64;
 }
 
-public data PolDoneMask256 [copy] {
-    w0: u64;
-    w1: u64;
-    w2: u64;
-    w3: u64;
-}
-
 public data PolStreamStep [copy] {
     cont: bool;
     ok: bool;
@@ -3193,7 +3184,7 @@ public machine fail_p2(
 ) -> bool
     terminates?
 {
-    match fidx < 256 {
+    match fidx < |pl_pool|::MAX_LOADED_FILES {
         true -> rec_f(stats, fidx, st, ek, pos),
         _ -> {
         }
@@ -3217,7 +3208,7 @@ public machine fail_p2(
         ek: u8,
         pos: u64
     )
-        requires fidx < 256
+        requires fidx < |pl_pool|::MAX_LOADED_FILES
         terminates?
     {
         match stats.file_fail_stage[fidx] == 0 {

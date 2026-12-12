@@ -2249,14 +2249,14 @@ public machine stream_project_passes(
     |emit|::reset_output(out);
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    let init_done: |pl_pool|::DoneMask256 = compute_skip_mask_p2(pool, 0, |pl_pool|::done_mask_zero());
+    let init_done: |pl_pool|::FileSet = compute_skip_mask_p2(pool, 0, |pl_pool|::done_mask_zero());
     blocks? file_topo_loop(pool, sidx, mode, target, disable_opt, 0, init_done, ts, prog, @mutable mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target)
 
     machine compute_skip_mask_p2(
         pool: @|pl_pool|::ProjectPool,
         i: u64,
-        acc: |pl_pool|::DoneMask256
-    ) -> |pl_pool|::DoneMask256
+        acc: |pl_pool|::FileSet
+    ) -> |pl_pool|::FileSet
         terminates?
     {
         transition i < pool.file_count && i < |pl_pool|::MAX_LOADED_FILES {
@@ -2266,12 +2266,12 @@ public machine stream_project_passes(
         machine step_sm(
             pool: @|pl_pool|::ProjectPool,
             i: u64,
-            acc: |pl_pool|::DoneMask256
-        ) -> |pl_pool|::DoneMask256
+            acc: |pl_pool|::FileSet
+        ) -> |pl_pool|::FileSet
             requires i < |pl_pool|::MAX_LOADED_FILES
             terminates?
         {
-            let nacc: |pl_pool|::DoneMask256 = match pool.file_scanned[i] != 1 && pool.file_scanned[i] != 5 {
+            let nacc: |pl_pool|::FileSet = match pool.file_scanned[i] != 1 && pool.file_scanned[i] != 5 {
                 true -> |pl_pool|::done_mask_set(acc, i),
                 _ -> acc
             };
@@ -2283,7 +2283,7 @@ public machine stream_project_passes(
 
     machine pick_next_p2(
         pool: @|pl_pool|::ProjectPool,
-        done_mask: |pl_pool|::DoneMask256,
+        done_mask: |pl_pool|::FileSet,
         i: u64,
         fallback: u64
     ) -> u64
@@ -2295,14 +2295,14 @@ public machine stream_project_passes(
         }
         machine step_p2(
             pool: @|pl_pool|::ProjectPool,
-            done_mask: |pl_pool|::DoneMask256,
+            done_mask: |pl_pool|::FileSet,
             i: u64,
             fallback: u64
         ) -> u64
             requires i < |pl_pool|::MAX_LOADED_FILES
             terminates?
         {
-            let is_pending: bool = (pool.file_scanned[i] == 1 || pool.file_scanned[i] == 5) && !done_mask_has(done_mask, i);
+            let is_pending: bool = (pool.file_scanned[i] == 1 || pool.file_scanned[i] == 5) && !|pl_pool|::done_mask_has(done_mask, i);
             let ready: bool = is_pending && |pl_pool|::file_deps_ready(pool, i, done_mask);
             let next_fb: u64 = match is_pending && fallback >= |pl_pool|::MAX_LOADED_FILES {
                 true -> i,
@@ -2315,23 +2315,6 @@ public machine stream_project_passes(
         }
     }
 
-    machine done_mask_has(
-        m: |pl_pool|::DoneMask256,
-        bit: u64
-    ) -> bool
-        terminates?
-    {
-        let w: u64 = bit >> 6;
-        let b: u64 = bit & 63;
-        transition w {
-            0 -> ((m.w0 & (1u64 << b)) != 0),
-            1 -> ((m.w1 & (1u64 << b)) != 0),
-            2 -> ((m.w2 & (1u64 << b)) != 0),
-            3 -> ((m.w3 & (1u64 << b)) != 0),
-            _ -> true
-        }
-    }
-
     machine file_topo_loop(
         pool: @mutable |pl_pool|::ProjectPool,
         sidx: @mutable |pops|::StreamDeclIndex,
@@ -2339,7 +2322,7 @@ public machine stream_project_passes(
         target: u8,
         disable_opt: bool,
         rounds: u64,
-        done_mask: |pl_pool|::DoneMask256,
+        done_mask: |pl_pool|::FileSet,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mt: @mutable |mcor|::MonoTable,
@@ -2432,7 +2415,7 @@ public machine stream_project_passes(
         target: u8,
         disable_opt: bool,
         rounds: u64,
-        done_mask: |pl_pool|::DoneMask256,
+        done_mask: |pl_pool|::FileSet,
         fidx: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,

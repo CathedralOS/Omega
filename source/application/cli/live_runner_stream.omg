@@ -3140,7 +3140,7 @@ machine file_topo_loop(
     target: u8,
     disable_opt: bool,
     rounds: u64,
-    dm: |lr_hlp|::PolDoneMask256,
+    dm: |pl_pool|::FileSet,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
@@ -3201,7 +3201,7 @@ machine file_topo_loop(
                 target,
                 disable_opt,
                 rounds + 1,
-                |lr_pol|::dm_set(dm, next_idx),
+                |pl_pool|::done_mask_set(dm, next_idx),
                 ts,
                 prog,
                 ms,
@@ -3258,7 +3258,7 @@ machine stream_project_passes_pol(
     };
     ledger.miss_un_std_mask = miss_un_std;
     let excl_active: bool = excl_svc_mask != 0 || excl_std_mask != 0 || excl_targets.count > 0 || miss_un_std != 0;
-    let init_done: |lr_hlp|::PolDoneMask256 = |lr_pol|::compute_skip(pool, 0, |lr_hlp|::PolDoneMask256 { w0: 0, w1: 0, w2: 0, w3: 0 });
+    let init_done: |pl_pool|::FileSet = |lr_pol|::compute_skip(pool, 0, |pl_pool|::done_mask_zero());
     blocks? file_topo_loop(
         pool,
         sidx,
