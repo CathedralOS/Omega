@@ -8,7 +8,6 @@ use semantic_vocabulary::{
     IntegerMathTerm as Term, IntegerSign, IntegerValue, PlaceId, Proposition, ScalarTerm,
     ScalarType, StructuralDomainId, StructuralFieldId, StructuralTypeId, ValueId,
 };
-use std::collections::BTreeSet;
 use std::rc::Rc;
 use terminal_psi::{
     Operation, OperationKind as Op, RecordFieldValue, StructuralAccess, StructuralArgument,
@@ -988,7 +987,7 @@ pub(super) fn check(
         .collect::<Vec<_>>();
     let mut returned = false;
     let mut retained = super::Casts::new();
-    let mut lost: BTreeSet<(EdgeId, PlaceId)> = BTreeSet::new();
+    let mut lost: Vec<(EdgeId, PlaceId)> = Vec::new();
     while let Some((current, mut flow, mut visited)) = pending.pop() {
         if visited
             .last()
@@ -1109,7 +1108,7 @@ pub(super) fn check(
                     if let Some(&domain) = origins.get(origin) {
                         retained.insert((arrival.0, arrival.1, domain));
                     } else {
-                        lost.insert(*arrival);
+                        lost.push(*arrival);
                     }
                 }
                 returned = true;
@@ -1206,6 +1205,12 @@ pub(super) fn check(
     if !returned {
         return Err("content partition has no checked normal return".into());
     }
-    retained.retain(|(edge, place, _)| !lost.contains(&(*edge, *place)));
+    if !lost.is_empty() {
+        if lost.len() > 1 {
+            lost.sort_unstable();
+            lost.dedup();
+        }
+        retained.retain(|(edge, place, _)| lost.binary_search(&(*edge, *place)).is_err());
+    }
     Ok(retained)
 }

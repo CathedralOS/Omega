@@ -590,8 +590,7 @@ pub(crate) fn validate_flow(
         blocks_by_id.sort_unstable_by_key(|row| row.id);
     }
     let mut work = vec![(entry, State::default())];
-    let mut seen: std::collections::BTreeSet<(semantic_vocabulary::BlockId, State)> =
-        std::collections::BTreeSet::new();
+    let mut seen: Vec<(semantic_vocabulary::BlockId, State)> = Vec::new();
     let mut maximum = 0;
     let mut observations: Vec<_> = blocks
         .iter()
@@ -618,8 +617,14 @@ pub(crate) fn validate_flow(
     observations.sort_unstable_by_key(|(value, _)| *value);
     while let Some((block, mut state)) = work.pop() {
         state.validate_paths(types, &roots, claim_types)?;
-        if !seen.insert((block, state.clone())) {
-            continue;
+        let key = (block, state.clone());
+        if seen.last().is_some_and(|last| *last < key) {
+            seen.push(key);
+        } else {
+            match seen.binary_search(&key) {
+                Ok(_) => continue,
+                Err(position) => seen.insert(position, key),
+            }
         }
         let block = blocks_by_id
             .binary_search_by_key(&block, |row| row.id)

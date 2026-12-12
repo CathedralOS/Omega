@@ -344,24 +344,84 @@ public machine projection_before_edge(
     }
 }
 
-machine has_pair_loop(
+machine pair_lt(
+    left: BlockPlacePair,
+    right: BlockPlacePair
+) -> bool {
+    match left.block_id < right.block_id {
+        true -> true,
+        false -> left.block_id == right.block_id && left.place_id < right.place_id
+    }
+}
+
+machine pair_eq(
+    left: BlockPlacePair,
+    right: BlockPlacePair
+) -> bool {
+    left.block_id == right.block_id && left.place_id == right.place_id
+}
+
+machine pair_lower_bound(
     pairs: @[BlockPlacePair],
+    lo: u64,
+    span: u64,
+    target: BlockPlacePair
+) -> u64
+    requires lo <= pairs.length && span <= pairs.length - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < pairs.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match pair_lt(pairs[mid], target) {
+                        true -> pair_lower_bound(pairs, mid + 1u64, span_m1 - half, target),
+                        false -> pair_lower_bound(pairs, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine pair_shift_right(
+    pairs: @mutable [BlockPlacePair],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < pairs.length
+    terminates by cur - pos
+{
+    match cur == pos {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = cur - 1u64;
+            pairs[cur] = pairs[prev];
+            pair_shift_right(pairs, pos, prev)
+        }
+    }
+}
+
+public machine storage_names_contains(
+    behind: @[BlockPlacePair],
     count: u64,
     block_id: u64,
-    place_id: u64,
-    idx: u64
-) -> bool
-    requires count <= pairs.length
-    requires idx <= count
-    terminates by count - idx
-{
-    transition (idx == count) {
-        true -> false,
-        false -> {
-            let p: BlockPlacePair = pairs[idx];
-            transition (p.block_id == block_id && p.place_id == place_id) {
-                true -> true,
-                false -> has_pair_loop(pairs, count, block_id, place_id, idx + 1u64)
+    place_id: u64
+) -> bool {
+    match count <= behind.length {
+        false -> false,
+        true -> {
+            let target: BlockPlacePair = BlockPlacePair { block_id: block_id, place_id: place_id };
+            let pos: u64 = pair_lower_bound(behind, 0u64, count, target);
+            match pos < count && pos < behind.length {
+                true -> pair_eq(behind[pos], target),
+                false -> false
             }
         }
     }
@@ -419,17 +479,36 @@ machine storage_names_loop(
     ensures result <= behind.length
     terminates by fuel
 {
-    transition (pending_count == 0u64 || fuel == 0u64) {
+    match pending_count == 0u64 || fuel == 0u64 {
         true -> behind_count,
         false -> {
             let next_pending_count: u64 = pending_count - 1u64;
             let cur: BlockPlacePair = pending[next_pending_count];
-            transition (has_pair_loop(behind, behind_count, cur.block_id, cur.place_id, 0u64) || behind_count == behind.length) {
-                true -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, fuel - 1u64),
+            match behind_count > 0u64 && pair_lt(behind[behind_count - 1u64], cur) {
+                true ->
+                    match behind_count < behind.length {
+                        false -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, fuel - 1u64),
+                        true -> {
+                            behind[behind_count] = cur;
+                            let pushed: u64 = enqueue_preds_loop(places, forwards, edges, 0u64, cur.block_id, cur.place_id, pending, next_pending_count);
+                            storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, fuel - 1u64)
+                        }
+                    },
                 false -> {
-                    behind[behind_count] = cur;
-                    let pushed: u64 = enqueue_preds_loop(places, forwards, edges, 0u64, cur.block_id, cur.place_id, pending, next_pending_count);
-                    storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, fuel - 1u64)
+                    let pos: u64 = pair_lower_bound(behind, 0u64, behind_count, cur);
+                    let exists: bool = match pos < behind_count && pos < behind.length {
+                        true -> pair_eq(behind[pos], cur),
+                        false -> false
+                    };
+                    match exists || behind_count == behind.length || pos > behind_count {
+                        true -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, fuel - 1u64),
+                        false -> {
+                            pair_shift_right(behind, pos, behind_count);
+                            behind[pos] = cur;
+                            let pushed: u64 = enqueue_preds_loop(places, forwards, edges, 0u64, cur.block_id, cur.place_id, pending, next_pending_count);
+                            storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, fuel - 1u64)
+                        }
+                    }
                 }
             }
         }
