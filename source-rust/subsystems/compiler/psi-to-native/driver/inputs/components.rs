@@ -94,9 +94,13 @@ pub(super) fn verify(
                             diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
                         )]
                     })?;
-                let children: Vec<_> = dependencies.iter().copied().map(Visit::Open).collect();
-                pending.push(Visit::Finish(Box::new(component), dependencies));
-                pending.extend(children);
+                if dependencies.is_empty() {
+                    pending.push(Visit::Finish(Box::new(component), dependencies));
+                } else {
+                    let children: Vec<_> = dependencies.iter().copied().map(Visit::Open).collect();
+                    pending.push(Visit::Finish(Box::new(component), dependencies));
+                    pending.extend(children);
+                }
             }
             Visit::Finish(component, dependencies) => {
                 let package = component.package;
