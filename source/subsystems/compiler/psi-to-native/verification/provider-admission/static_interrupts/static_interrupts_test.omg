@@ -1,0 +1,537 @@
+use static_interrupts.omg as si;
+
+public trait StaticInterruptsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+machine make_valid_admit_input(
+) -> |si|::AdmitInput
+    reaches none
+{
+    mutable inp: |si|::AdmitInput;
+    inp.plan_psi = 777;
+    inp.artifact_psi = 777;
+    inp.plan_entry = 10;
+    inp.is_wasm = false;
+
+    // Reached sorted: (1, 10), (1, 20), (2, 30)
+    inp.reached[0] = |si|::OperationSite { machine_id: 1, operation_id: 10 };
+    inp.reached[1] = |si|::OperationSite { machine_id: 1, operation_id: 20 };
+    inp.reached[2] = |si|::OperationSite { machine_id: 2, operation_id: 30 };
+    inp.reached_len = 3;
+
+    // Boundaries: 100 = Install, 200 = ReadVector, 300 = registrar (non-si)
+    inp.boundaries[0] = |si|::BoundaryDecl {
+        boundary_id: 100,
+        static_interrupt_op: |si|::SI_OP_INSTALL,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    inp.boundaries[1] = |si|::BoundaryDecl {
+        boundary_id: 200,
+        static_interrupt_op: |si|::SI_OP_READ_VECTOR,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    inp.boundaries[2] = |si|::BoundaryDecl {
+        boundary_id: 300,
+        static_interrupt_op: |si|::SI_OP_NONE,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    inp.boundaries_len = 3;
+
+    // Deliberately unsorted module operations to exercise guarded sort
+    inp.operations[0] = |si|::ModuleOperation {
+        machine_id: 2,
+        operation_id: 30,
+        kind: |si|::OP_KIND_BOUNDARY_CALL,
+        boundary_id: 200
+    };
+    inp.operations[1] = |si|::ModuleOperation {
+        machine_id: 1,
+        operation_id: 10,
+        kind: |si|::OP_KIND_BOUNDARY_CALL,
+        boundary_id: 100
+    };
+    inp.operations[2] = |si|::ModuleOperation {
+        machine_id: 1,
+        operation_id: 20,
+        kind: |si|::OP_KIND_OTHER,
+        boundary_id: 0
+    };
+    inp.operations_len = 3;
+
+    // Registration at (1, 10)
+    inp.registrations[0] = |si|::CheckedRegistration {
+        machine_id: 1,
+        operation_id: 10,
+        installer_boundary: 100,
+        registrar_boundary: 300,
+        registrar_app_id: 500
+    };
+    inp.registrations_len = 1;
+
+    // Two callbacks (deliberately reverse order)
+    inp.callbacks[0] = |si|::CheckedCallback {
+        machine_id: 1,
+        operation_id: 10,
+        application_index: 2,
+        entry_admitted: true,
+        registrar_machine: 1,
+        registrar_op: 10,
+        static_machine_ordinal: 12,
+        requirement: 82,
+        body_contract: 902
+    };
+    inp.callbacks[1] = |si|::CheckedCallback {
+        machine_id: 1,
+        operation_id: 10,
+        application_index: 1,
+        entry_admitted: true,
+        registrar_machine: 1,
+        registrar_op: 10,
+        static_machine_ordinal: 11,
+        requirement: 81,
+        body_contract: 901
+    };
+    inp.callbacks_len = 2;
+
+    // Admitted helper covers (2, 30) with duplicate to exercise dedup
+    inp.helpers[0] = |si|::AdmittedHelperRow {
+        machine_id: 2,
+        operation_id: 30,
+        kind: |si|::SI_OP_READ_VECTOR
+    };
+    inp.helpers[1] = |si|::AdmittedHelperRow {
+        machine_id: 2,
+        operation_id: 30,
+        kind: |si|::SI_OP_READ_VECTOR
+    };
+    inp.helpers_len = 2;
+
+    // Selected registrar
+    inp.registrars[0] = |si|::SelectedRegistrar {
+        present: true,
+        boundary_id: 300,
+        application_id: 500,
+        commitment: 600,
+        plan_id: 700,
+        expected_geometry_hash: 8888
+    };
+    inp.registrars_len = 1;
+
+    // Unique binders for both callbacks
+    inp.binders[0] = |si|::RegistrarBinder {
+        registrar_boundary: 300,
+        registrar_app_id: 500,
+        static_machine_ordinal: 11,
+        requirement_identity: 81,
+        binder_id: 41,
+        requirement_id: 51,
+        invokes_synchronously: false
+    };
+    inp.binders[1] = |si|::RegistrarBinder {
+        registrar_boundary: 300,
+        registrar_app_id: 500,
+        static_machine_ordinal: 12,
+        requirement_identity: 82,
+        binder_id: 42,
+        requirement_id: 52,
+        invokes_synchronously: true
+    };
+    inp.binders_len = 2;
+
+    // Occurrences at placement indices 0 and 1
+    inp.occurrences[0] = |si|::RetainedOccurrence {
+        present: true,
+        application_index: 1,
+        terminal_operation: 10,
+        callback_thunk_identity: 1001,
+        boundary_entry_plan: 2001,
+        entry_parameters_hash: 3001,
+        thunk_entry: 99,
+        custody_ok: true
+    };
+    inp.occurrences[1] = |si|::RetainedOccurrence {
+        present: true,
+        application_index: 2,
+        terminal_operation: 10,
+        callback_thunk_identity: 1002,
+        boundary_entry_plan: 2002,
+        entry_parameters_hash: 3002,
+        thunk_entry: 99,
+        custody_ok: true
+    };
+
+    // Proposals (out of order by application_index to exercise insert_unique_sorted_u64)
+    inp.proposals[0] = |si|::InstalledInterruptProposal {
+        machine_id: 1,
+        operation_id: 10,
+        placement_index: 1,
+        callback_caller_psi: 777,
+        callback_thunk_placement: 1,
+        callback_thunk_identity: 1002,
+        application_index: 2,
+        static_machine_ordinal: 12,
+        canonical_requirement_overload: 82,
+        contract_commitment: 902,
+        boundary_entry_plan: 2002,
+        entry_parameters_hash: 3002,
+        materialization: |si|::Materialization {
+            present: true,
+            registrar_app_id: 500,
+            registrar_commitment: 600,
+            registrar_plan_id: 700,
+            binder_id: 42,
+            requirement_id: 52,
+            registrar_invokes_callback: true,
+            destination_geometry_hash: 8888
+        }
+    };
+    inp.proposals[1] = |si|::InstalledInterruptProposal {
+        machine_id: 1,
+        operation_id: 10,
+        placement_index: 0,
+        callback_caller_psi: 777,
+        callback_thunk_placement: 0,
+        callback_thunk_identity: 1001,
+        application_index: 1,
+        static_machine_ordinal: 11,
+        canonical_requirement_overload: 81,
+        contract_commitment: 901,
+        boundary_entry_plan: 2001,
+        entry_parameters_hash: 3001,
+        materialization: |si|::Materialization {
+            present: true,
+            registrar_app_id: 500,
+            registrar_commitment: 600,
+            registrar_plan_id: 700,
+            binder_id: 41,
+            requirement_id: 51,
+            registrar_invokes_callback: false,
+            destination_geometry_hash: 8888
+        }
+    };
+    inp.proposals_len = 2;
+    inp
+}
+
+machine make_valid_settle_input(
+) -> |si|::SettleInput
+    reaches none
+{
+    mutable inp: |si|::SettleInput;
+    inp.plan_psi = 777;
+    inp.cohort_psi = 777;
+
+    // Unsorted scopes
+    inp.scopes[0] = |si|::AdmittedScopeRow { machine_id: 2, operation_id: 15, boundary_id: 101 };
+    inp.scopes[1] = |si|::AdmittedScopeRow { machine_id: 1, operation_id: 10, boundary_id: 100 };
+    inp.scopes_len = 2;
+
+    // Duplicate identical helper rows (allowed, deduped)
+    inp.helpers[0] = |si|::AdmittedHelperRow {
+        machine_id: 3,
+        operation_id: 30,
+        kind: |si|::SI_OP_END_OF_INTERRUPT
+    };
+    inp.helpers[1] = |si|::AdmittedHelperRow {
+        machine_id: 2,
+        operation_id: 20,
+        kind: |si|::SI_OP_READ_VECTOR
+    };
+    inp.helpers[2] = |si|::AdmittedHelperRow {
+        machine_id: 2,
+        operation_id: 20,
+        kind: |si|::SI_OP_READ_VECTOR
+    };
+    inp.helpers_len = 3;
+
+    // Unsorted boundaries
+    inp.boundaries[0] = |si|::BoundaryDecl {
+        boundary_id: 201,
+        static_interrupt_op: |si|::SI_OP_END_OF_INTERRUPT,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    inp.boundaries[1] = |si|::BoundaryDecl {
+        boundary_id: 100,
+        static_interrupt_op: |si|::SI_OP_INSTALL,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    inp.boundaries[2] = |si|::BoundaryDecl {
+        boundary_id: 200,
+        static_interrupt_op: |si|::SI_OP_READ_VECTOR,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    inp.boundaries[3] = |si|::BoundaryDecl {
+        boundary_id: 101,
+        static_interrupt_op: |si|::SI_OP_INSTALL,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    inp.boundaries[4] = |si|::BoundaryDecl {
+        boundary_id: 300,
+        static_interrupt_op: |si|::SI_OP_NONE,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    inp.boundaries_len = 5;
+
+    // Plan operations (including duplicate boundary settlement + non-SI boundary + non-boundary op)
+    inp.plan_ops[0] = |si|::PlanOperation {
+        machine_id: 3,
+        psi_operation: 30,
+        kind: |si|::OP_KIND_BOUNDARY_CALL,
+        boundary_id: 201
+    };
+    inp.plan_ops[1] = |si|::PlanOperation {
+        machine_id: 1,
+        psi_operation: 10,
+        kind: |si|::OP_KIND_BOUNDARY_CALL,
+        boundary_id: 100
+    };
+    inp.plan_ops[2] = |si|::PlanOperation {
+        machine_id: 2,
+        psi_operation: 20,
+        kind: |si|::OP_KIND_BOUNDARY_CALL,
+        boundary_id: 200
+    };
+    inp.plan_ops[3] = |si|::PlanOperation {
+        machine_id: 2,
+        psi_operation: 20,
+        kind: |si|::OP_KIND_BOUNDARY_CALL,
+        boundary_id: 200
+    };
+    inp.plan_ops[4] = |si|::PlanOperation {
+        machine_id: 1,
+        psi_operation: 99,
+        kind: |si|::OP_KIND_BOUNDARY_CALL,
+        boundary_id: 300
+    };
+    inp.plan_ops[5] = |si|::PlanOperation {
+        machine_id: 1,
+        psi_operation: 88,
+        kind: |si|::OP_KIND_OTHER,
+        boundary_id: 100
+    };
+    inp.plan_ops_len = 6;
+    inp
+}
+
+public machine test_admit_paths()
+    satisfies StaticInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Valid full admission (unsorted ops/callbacks/proposals + deduped helper)
+    let valid: |si|::AdmitInput = make_valid_admit_input();
+    let r_ok: |si|::AdmitResult = |si|::admit_static_interrupts(@valid);
+    require_true(r_ok.status == |si|::SI_OK);
+    require_true(!r_ok.empty_fast_path);
+    require_true(r_ok.admitted_count == 2);
+    require_true(r_ok.admitted_apps[0] == 1 && r_ok.admitted_apps[1] == 2);
+    require_true(r_ok.admitted_placements[0] == 0 && r_ok.admitted_placements[1] == 1);
+
+    // 2. Empty fast path (no helpers, no proposals, no reached registrations)
+    mutable empty_inp: |si|::AdmitInput;
+    empty_inp.plan_psi = 42;
+    empty_inp.artifact_psi = 42;
+    let r_empty: |si|::AdmitResult = |si|::admit_static_interrupts(@empty_inp);
+    require_true(r_empty.status == |si|::SI_OK && r_empty.empty_fast_path);
+
+    // 3. Uncovered reached helper refused
+    mutable uncovered: |si|::AdmitInput = make_valid_admit_input();
+    uncovered.helpers_len = 0;
+    require_true(|si|::admit_static_interrupts(@uncovered).status == |si|::SI_ERR_HELPER_UNCOVERED);
+
+    // 4. Program mismatch & WebAssembly refusal
+    mutable bad_psi: |si|::AdmitInput = make_valid_admit_input();
+    bad_psi.artifact_psi = 999;
+    require_true(|si|::admit_static_interrupts(@bad_psi).status == |si|::SI_ERR_PROGRAM_MISMATCH);
+
+    mutable wasm_inp: |si|::AdmitInput = make_valid_admit_input();
+    wasm_inp.is_wasm = true;
+    require_true(|si|::admit_static_interrupts(@wasm_inp).status == |si|::SI_ERR_WASM_UNSUPPORTED);
+
+    // 5. Duplicate operation, registration, callback
+    mutable dup_op: |si|::AdmitInput = make_valid_admit_input();
+    dup_op.operations[3] = dup_op.operations[1];
+    dup_op.operations_len = 4;
+    require_true(|si|::admit_static_interrupts(@dup_op).status == |si|::SI_ERR_DUPLICATE_OPERATION);
+
+    mutable dup_reg: |si|::AdmitInput = make_valid_admit_input();
+    dup_reg.registrations[1] = dup_reg.registrations[0];
+    dup_reg.registrations_len = 2;
+    require_true(|si|::admit_static_interrupts(@dup_reg).status == |si|::SI_ERR_DUPLICATE_REGISTRATION);
+
+    mutable dup_cb: |si|::AdmitInput = make_valid_admit_input();
+    dup_cb.callbacks[2] = dup_cb.callbacks[0];
+    dup_cb.callbacks_len = 3;
+    require_true(|si|::admit_static_interrupts(@dup_cb).status == |si|::SI_ERR_DUPLICATE_CALLBACK);
+
+    // 6. Mutated installer boundary, callback contract, placement identity, occurrence
+    mutable bad_inst: |si|::AdmitInput = make_valid_admit_input();
+    bad_inst.operations[1].boundary_id = 199;
+    require_true(|si|::admit_static_interrupts(@bad_inst).status == |si|::SI_ERR_INSTALLER_CHANGED);
+
+    mutable bad_cb: |si|::AdmitInput = make_valid_admit_input();
+    bad_cb.proposals[0].contract_commitment = 12345;
+    require_true(|si|::admit_static_interrupts(@bad_cb).status == |si|::SI_ERR_CALLBACK_CONTRACT_CHANGED);
+
+    mutable bad_place: |si|::AdmitInput = make_valid_admit_input();
+    bad_place.proposals[0].callback_caller_psi = 111;
+    require_true(|si|::admit_static_interrupts(@bad_place).status == |si|::SI_ERR_PLACEMENT_IDENTITY_CHANGED);
+
+    mutable bad_occ: |si|::AdmitInput = make_valid_admit_input();
+    bad_occ.occurrences[1].entry_parameters_hash = 9999;
+    require_true(|si|::admit_static_interrupts(@bad_occ).status == |si|::SI_ERR_OCCURRENCE_CHANGED);
+
+    // 7. Unreached installation: refused unless thunk_entry == plan_entry
+    mutable unreached_bad: |si|::AdmitInput = make_valid_admit_input();
+    unreached_bad.reached[0] = |si|::OperationSite { machine_id: 2, operation_id: 30 };
+    unreached_bad.reached_len = 1;
+    require_true(|si|::admit_static_interrupts(@unreached_bad).status == |si|::SI_ERR_UNREACHED_NON_ENTRY);
+
+    unreached_bad.occurrences[0].thunk_entry = 10;
+    unreached_bad.occurrences[1].thunk_entry = 10;
+    require_true(|si|::admit_static_interrupts(@unreached_bad).status == |si|::SI_OK);
+
+    // 8. Registrar plan, ambiguous binder, binder contract, geometry, duplicate app, missing reached handler
+    mutable bad_mat: |si|::AdmitInput = make_valid_admit_input();
+    bad_mat.proposals[0].materialization.present = false;
+    require_true(|si|::admit_static_interrupts(@bad_mat).status == |si|::SI_ERR_MATERIALIZATION_MISSING);
+
+    mutable bad_reg_plan: |si|::AdmitInput = make_valid_admit_input();
+    bad_reg_plan.proposals[0].materialization.registrar_plan_id = 999;
+    require_true(|si|::admit_static_interrupts(@bad_reg_plan).status == |si|::SI_ERR_REGISTRAR_PLAN_CHANGED);
+
+    mutable ambig_binder: |si|::AdmitInput = make_valid_admit_input();
+    ambig_binder.binders[2] = ambig_binder.binders[1];
+    ambig_binder.binders_len = 3;
+    require_true(|si|::admit_static_interrupts(@ambig_binder).status == |si|::SI_ERR_BINDER_NOT_UNIQUE);
+
+    mutable bad_binder: |si|::AdmitInput = make_valid_admit_input();
+    bad_binder.proposals[0].materialization.registrar_invokes_callback = false;
+    require_true(|si|::admit_static_interrupts(@bad_binder).status == |si|::SI_ERR_BINDER_CONTRACT_CHANGED);
+
+    mutable bad_geom: |si|::AdmitInput = make_valid_admit_input();
+    bad_geom.proposals[0].materialization.destination_geometry_hash = 4444;
+    require_true(|si|::admit_static_interrupts(@bad_geom).status == |si|::SI_ERR_GEOMETRY_CHANGED);
+
+    mutable dup_prop: |si|::AdmitInput = make_valid_admit_input();
+    dup_prop.proposals[1] = dup_prop.proposals[0];
+    require_true(|si|::admit_static_interrupts(@dup_prop).status == |si|::SI_ERR_DUPLICATE_APP_OR_PLACEMENT);
+
+    mutable missing_handler: |si|::AdmitInput = make_valid_admit_input();
+    missing_handler.proposals_len = 1;
+    require_true(|si|::admit_static_interrupts(@missing_handler).status == |si|::SI_ERR_MISSING_REACHED_HANDLER);
+}
+
+public machine test_settle_paths()
+    satisfies StaticInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Valid settlement (dedups duplicate execution for boundary 200, sorts output)
+    let valid: |si|::SettleInput = make_valid_settle_input();
+    let s_ok: |si|::SettleResult = |si|::settle_static_interrupts(@valid);
+    require_true(s_ok.status == |si|::SI_OK && !s_ok.fast_path_skipped_ops);
+    require_true(s_ok.settlement_count == 3);
+    require_true(s_ok.settlements[0].boundary_id == 100 && s_ok.settlements[0].operation_kind == |si|::SI_OP_INSTALL);
+    require_true(s_ok.settlements[1].boundary_id == 200 && s_ok.settlements[1].operation_kind == |si|::SI_OP_READ_VECTOR);
+    require_true(s_ok.settlements[2].boundary_id == 201 && s_ok.settlements[2].operation_kind == |si|::SI_OP_END_OF_INTERRUPT);
+
+    // 2. Zero-static-interrupt-boundary fast path skips scanning plan ops
+    mutable no_si: |si|::SettleInput;
+    no_si.plan_psi = 55;
+    no_si.cohort_psi = 55;
+    no_si.boundaries[0] = |si|::BoundaryDecl {
+        boundary_id: 1,
+        static_interrupt_op: |si|::SI_OP_NONE,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    no_si.boundaries_len = 1;
+    no_si.plan_ops[0] = |si|::PlanOperation {
+        machine_id: 1,
+        psi_operation: 1,
+        kind: |si|::OP_KIND_BOUNDARY_CALL,
+        boundary_id: 1
+    };
+    no_si.plan_ops_len = 1;
+    let s_fast: |si|::SettleResult = |si|::settle_static_interrupts(@no_si);
+    require_true(s_fast.status == |si|::SI_OK && s_fast.fast_path_skipped_ops && s_fast.settlement_count == 0);
+
+    // 3. Cohort PSI mismatch, duplicate scope, conflicting helper kind, duplicate boundary
+    mutable bad_psi: |si|::SettleInput = make_valid_settle_input();
+    bad_psi.cohort_psi = 888;
+    require_true(|si|::settle_static_interrupts(@bad_psi).status == |si|::SI_ERR_COHORT_PSI_MISMATCH);
+
+    mutable dup_scope: |si|::SettleInput = make_valid_settle_input();
+    dup_scope.scopes[2] = dup_scope.scopes[0];
+    dup_scope.scopes_len = 3;
+    require_true(|si|::settle_static_interrupts(@dup_scope).status == |si|::SI_ERR_DUPLICATE_SCOPE);
+
+    mutable conflict_helper: |si|::SettleInput = make_valid_settle_input();
+    conflict_helper.helpers[2].kind = |si|::SI_OP_ENABLE;
+    require_true(|si|::settle_static_interrupts(@conflict_helper).status == |si|::SI_ERR_CONFLICTING_HELPER_KIND);
+
+    mutable dup_bound: |si|::SettleInput = make_valid_settle_input();
+    dup_bound.boundaries[5] = dup_bound.boundaries[0];
+    dup_bound.boundaries_len = 6;
+    require_true(|si|::settle_static_interrupts(@dup_bound).status == |si|::SI_ERR_DUPLICATE_BOUNDARY);
+
+    // 4. Missing scope, changed scope boundary, missing helper, changed helper kind
+    mutable no_scope: |si|::SettleInput = make_valid_settle_input();
+    no_scope.scopes_len = 1;
+    require_true(|si|::settle_static_interrupts(@no_scope).status == |si|::SI_ERR_NO_ADMITTED_SCOPE);
+
+    mutable bad_scope_b: |si|::SettleInput = make_valid_settle_input();
+    bad_scope_b.scopes[1].boundary_id = 101;
+    require_true(|si|::settle_static_interrupts(@bad_scope_b).status == |si|::SI_ERR_SCOPE_BOUNDARY_CHANGED);
+
+    mutable no_helper: |si|::SettleInput = make_valid_settle_input();
+    no_helper.helpers_len = 1;
+    require_true(|si|::settle_static_interrupts(@no_helper).status == |si|::SI_ERR_NO_ADMITTED_HELPER);
+
+    mutable bad_helper_k: |si|::SettleInput = make_valid_settle_input();
+    bad_helper_k.helpers[0].kind = |si|::SI_OP_ENABLE;
+    require_true(|si|::settle_static_interrupts(@bad_helper_k).status == |si|::SI_ERR_HELPER_KIND_CHANGED);
+
+    // 5. Policy refusal and catalog absence
+    mutable no_policy: |si|::SettleInput = make_valid_settle_input();
+    no_policy.boundaries[1].policy_allowed = false;
+    require_true(|si|::settle_static_interrupts(@no_policy).status == |si|::SI_ERR_POLICY_REFUSED);
+
+    mutable no_cat: |si|::SettleInput = make_valid_settle_input();
+    no_cat.boundaries[2].in_catalog = false;
+    require_true(|si|::settle_static_interrupts(@no_cat).status == |si|::SI_ERR_CATALOG_ABSENT);
+}
