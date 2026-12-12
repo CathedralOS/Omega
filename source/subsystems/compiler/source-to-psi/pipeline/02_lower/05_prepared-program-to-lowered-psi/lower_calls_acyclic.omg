@@ -3914,8 +3914,10 @@ public machine lower_acyclic_call(
             is_q2 && i < 4087 -> i + 8,
             _ -> i + 2
         };
-        let cid: u64 = match raw_cid > 0 {
-            true -> resolve_overload_by_args(src, prog, mono, ts, raw_cid, arg_start, cur_fid, is_q || is_q2, base, ir),
+        let substitution: |mcor|::TypeSubst = mono.cur_subst;
+        let cid: u64 = match {
+            raw_cid > 0 -> resolve_overload_by_args(src, prog, mono, ts, raw_cid, arg_start, cur_fid, is_q || is_q2, base, ir),
+            !is_q && !is_q2 && |lcor|::lookup_place(src, ir, pos, len) == 0 -> |mono|::bound_callable_target(src, prog, @substitution, pos, len),
             _ -> 0
         };
         let lp_ok: bool = is_q || is_q2 || |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LPAREN;

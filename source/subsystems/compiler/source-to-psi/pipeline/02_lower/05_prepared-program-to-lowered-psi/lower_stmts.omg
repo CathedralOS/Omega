@@ -3271,9 +3271,21 @@ machine direct_array_result_matches(
     ) -> bool
         terminates?
     {
-        transition inst > 0 && inst <= ir.inst_count && inst < |psi|::MAX_INSTS && ir.insts[inst].op == |psi|::OP_CALL {
-            true -> check_callee(src, prog, mono, ir.insts[inst].arg0, elem, extent),
-            _ -> true
+        transition inst > 0 && inst <= ir.inst_count && inst < |psi|::MAX_INSTS {
+            true -> {
+                let definition: |psi|::Inst = ir.insts[inst];
+                let source: u64 = definition.arg0;
+                transition {
+                    definition.op == |psi|::OP_CALL -> check_callee(src, prog, mono, source, elem, extent),
+                    definition.op == |psi|::OP_ADMIT_DOMAIN || definition.op == |psi|::OP_STRIP_DOMAIN ->
+                        check_definition(src, prog, mono, ir, |psi|::defining_inst(ir, source, inst), elem, extent),
+                    definition.op == |psi|::OP_READ ->
+                        (source > 0 && source < |psi|::MAX_PLACES && |psi|::strip_domains(prog, ir.places[source].type_id) == |psi|::TY_ARRAY
+                            && ir.places[source].elem_type == elem && ir.places[source].field_count == extent),
+                    _ -> true
+                }
+            },
+            _ -> false
         }
     }
     machine check_callee(
@@ -3549,7 +3561,7 @@ machine lower_let_array(
                 alloc_lit_arr(src, prog, mono, prov, ts, term_i + 2, n_pos, n_len, mut_flag, ety, in_ety, arr_len, base, ir),
             arr_dm == 0 && arr_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, term_i + 2) == |lex|::TOK_SEMI && |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, term_i + 1, base), |lcor|::tok_len(ts, term_i + 1)) == 0 ->
                 alloc_const_arr(src, prog, mono, ts, term_i + 1, term_i + 3, n_pos, n_len, mut_flag, ety, arr_len, base, ir),
-            arr_dm != 0 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && (|lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_STRING || |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_LBRACKET) -> {
+            arr_dm != 0 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && ((|lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_STRING && |lcor|::tok_kind(ts, term_i + 2) != |lex|::TOK_AS) || |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_LBRACKET) -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos);
                 0
             },
