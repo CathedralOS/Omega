@@ -1,0 +1,553 @@
+// Stage 05 closed boundary requirement applications and callback completion.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/declare/requirement_applications.rs
+// with zero-waste header_arguments fast paths and binary-searched sorted contract tables.
+// ActivationOperation tags:
+//   0 = None, 1 = Prepare, 2 = Park, 3 = Resume,
+//   4 = ParkShared, 5 = ParkMutable, 6 = OpenLease,
+//   7 = LeaseGet, 8 = ResumeLease, 9 = LeaseGetMutable
+// Returns bitmask of static argument positions requiring exact owner type identities.
+public machine activation_exact_positions_mask(
+    op: u64
+) -> u64 {
+    match op {
+        2u64 -> 1u64,
+        3u64 -> 4u64,
+        4u64 -> 3u64,
+        5u64 -> 3u64,
+        6u64 -> 24u64,
+        7u64 -> 24u64,
+        8u64 -> 24u64,
+        9u64 -> 12u64,
+        _ -> 0u64
+    }
+}
+
+// RequirementArgumentSource kind:
+//   0 = Empty, 1 = Type(a = identity_id), 2 = Const(a = identity_id),
+//   3 = Machine(a = symbol_key, b = bounds_required_mask, c = has_bounds),
+//   4 = Conformance(a = identity_id, b = value_id)
+public data ReqArgSource [copy] {
+    kind: u64;
+    a: u64;
+    b: u64;
+    has_bounds: bool;
+}
+
+public data ReqAppSource [copy] {
+    callable_id: u64;
+    arg_count: u64;
+    args: [ReqArgSource; 6];
+    commitment: u64;
+}
+
+public data ClosedReachArg [copy] {
+    kind: u64;
+    identity: u64;
+    extra: u64;
+}
+
+public data PublishedArgsResult [copy] {
+    ok: bool;
+    count: u64;
+    args: [ClosedReachArg; 6];
+    prepare_entry_machine: u64;
+    error_code: u64;
+}
+
+public data MachineContractRow [copy] {
+    symbol_key: u64;
+    machine_id: u64;
+    semantic_decl: u64;
+    contract_hash: u64;
+    // capability/behavior bits: bit0=service_exceeds, bit1=may_suspend, bit2=may_block, bit3=may_crash, bit4=terminates
+    behavior_bits: u64;
+}
+
+public data BoundaryCallbackRow [copy] {
+    boundary_id: u64;
+    is_prepare: bool;
+    has_application: bool;
+    app: ReqAppSource;
+    completed_arg_count: u64;
+    completed_args: [ClosedReachArg; 6];
+}
+
+public data PreparedActivationEntry [copy] {
+    preparation_boundary: u64;
+    entry_machine: u64;
+    storage_plan: u64;
+}
+
+public data InternTable [copy] {
+    intern_calls: u64;
+}
+
+machine intern_id(
+    table: @mutable InternTable,
+    raw: u64
+) -> u64 {
+    match table.intern_calls < 10000u64 {
+        true -> {
+            table.intern_calls = table.intern_calls + 1u64;
+        },
+        false -> {
+        }
+    };
+    raw
+}
+
+machine app_has_machine_loop(
+    app: @ReqAppSource,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < app.arg_count) && (idx < 6u64) {
+        false -> false,
+        true ->
+            match app.args[idx].kind == 3u64 {
+                true -> true,
+                false -> app_has_machine_loop(app, idx + 1u64)
+            }
+    }
+}
+
+public machine app_has_machine_arg(
+    app: @ReqAppSource
+) -> bool
+    terminates?
+{
+    match app.arg_count == 0u64 {
+        true -> false,
+        false -> app_has_machine_loop(app, 0u64)
+    }
+}
+
+machine header_args_loop(
+    app: @ReqAppSource,
+    interner: @mutable InternTable,
+    out: @mutable [ClosedReachArg; 6],
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < app.arg_count) && (idx < 6u64) {
+        false -> true,
+        true -> {
+            let arg: ReqArgSource = app.args[idx];
+            match arg.kind {
+                1u64 -> {
+                    out[idx] = ClosedReachArg {
+                        kind: 1u64,
+                        identity: intern_id(interner, arg.a),
+                        extra: 0u64
+                    };
+                    header_args_loop(app, interner, out, idx + 1u64)
+                },
+                2u64 -> {
+                    out[idx] = ClosedReachArg {
+                        kind: 2u64,
+                        identity: intern_id(interner, arg.a),
+                        extra: 0u64
+                    };
+                    header_args_loop(app, interner, out, idx + 1u64)
+                },
+                4u64 -> {
+                    let id_tok: u64 = intern_id(interner, arg.a);
+                    let val_tok: u64 = intern_id(interner, arg.b);
+                    out[idx] = ClosedReachArg { kind: 4u64, identity: id_tok, extra: val_tok };
+                    header_args_loop(app, interner, out, idx + 1u64)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Header arguments are self-contained (Type, Const, Conformance only).
+// Fast-path skips interning and allocation when empty or when any Machine arg exists.
+public machine header_arguments(
+    app: @ReqAppSource,
+    interner: @mutable InternTable
+) -> PublishedArgsResult
+    terminates?
+{
+    mutable out: [ClosedReachArg; 6];
+    match (app.arg_count == 0u64) || app_has_machine_arg(app) {
+        true -> PublishedArgsResult {
+                ok: true,
+                count: 0u64,
+                args: out,
+                prepare_entry_machine: 0u64,
+                error_code: 0u64
+            },
+        false -> {
+            let ok: bool = header_args_loop(app, interner, @mutable out, 0u64);
+            match ok {
+                true -> PublishedArgsResult {
+                        ok: true,
+                        count: app.arg_count,
+                        args: out,
+                        prepare_entry_machine: 0u64,
+                        error_code: 0u64
+                    },
+                false -> PublishedArgsResult {
+                        ok: false,
+                        count: 0u64,
+                        args: out,
+                        prepare_entry_machine: 0u64,
+                        error_code: 1u64
+                    }
+            }
+        }
+    }
+}
+
+machine insert_contract_down(
+    rows: @mutable [MachineContractRow; 8],
+    key: MachineContractRow,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos > 0u64) && (pos < 8u64) {
+        false -> {
+            rows[0u64] = key;
+            true
+        },
+        true -> {
+            let prev: u64 = pos - 1u64;
+            let prev_val: MachineContractRow = rows[prev];
+            match prev_val.symbol_key <= key.symbol_key {
+                true -> {
+                    rows[pos] = key;
+                    true
+                },
+                false -> {
+                    rows[pos] = prev_val;
+                    insert_contract_down(rows, key, prev)
+                }
+            }
+        }
+    }
+}
+
+machine sort_contracts_insertion(
+    rows: @mutable [MachineContractRow; 8],
+    len: u64,
+    i: u64
+) -> bool
+    terminates?
+{
+    match (i < len) && (i < 8u64) {
+        false -> true,
+        true -> {
+            let key: MachineContractRow = rows[i];
+            _ = insert_contract_down(rows, key, i);
+            sort_contracts_insertion(rows, len, i + 1u64)
+        }
+    }
+}
+
+machine lower_bound_contract(
+    rows: @[MachineContractRow; 8],
+    key: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    match (lo < hi) && (hi <= 8u64) {
+        false -> lo,
+        true -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            match mid < 8u64 {
+                false -> lo,
+                true ->
+                    match rows[mid].symbol_key < key {
+                        true -> lower_bound_contract(rows, key, mid + 1u64, hi),
+                        false -> lower_bound_contract(rows, key, lo, mid)
+                    }
+            }
+        }
+    }
+}
+
+// Bounds admission check:
+//   required_mask bits: bit0=forbid_service_exceed, bit1=forbid_suspend, bit2=forbid_block, bit3=forbid_crash, bit4=require_terminates
+public machine callback_bounds_admits(
+    required_mask: u64,
+    behavior_bits: u64
+) -> bool {
+    let forbid_svc: bool = (required_mask % 2u64) == 1u64;
+    let forbid_susp: bool = ((required_mask / 2u64) % 2u64) == 1u64;
+    let forbid_blk: bool = ((required_mask / 4u64) % 2u64) == 1u64;
+    let forbid_cr: bool = ((required_mask / 8u64) % 2u64) == 1u64;
+    let req_term: bool = ((required_mask / 16u64) % 2u64) == 1u64;
+
+    let svc_bad: bool = forbid_svc && ((behavior_bits % 2u64) == 1u64);
+    let susp_bad: bool = forbid_susp && (((behavior_bits / 2u64) % 2u64) == 1u64);
+    let blk_bad: bool = forbid_blk && (((behavior_bits / 4u64) % 2u64) == 1u64);
+    let cr_bad: bool = forbid_cr && (((behavior_bits / 8u64) % 2u64) == 1u64);
+    let term_bad: bool = req_term && (((behavior_bits / 16u64) % 2u64) == 0u64);
+    (!svc_bad) && (!susp_bad) && (!blk_bad) && (!cr_bad) && (!term_bad)
+}
+
+// Error codes: 0 = ok, 1 = missing/ambiguous contract, 2 = bounds rejected, 3 = duplicate prepare entry, 4 = invalid prepare shape
+machine publish_callback_arg(
+    arg: ReqArgSource,
+    contracts: @[MachineContractRow; 8],
+    contract_count: u64,
+    is_prepare: bool,
+    interner: @mutable InternTable,
+    entry_machine: @mutable u64,
+    out_arg: @mutable ClosedReachArg
+) -> u64
+    terminates?
+{
+    match arg.kind {
+        1u64 -> {
+            $out_arg = ClosedReachArg {
+                kind: 1u64,
+                identity: intern_id(interner, arg.a),
+                extra: 0u64
+            };
+            0u64
+        },
+        2u64 -> {
+            $out_arg = ClosedReachArg {
+                kind: 2u64,
+                identity: intern_id(interner, arg.a),
+                extra: 0u64
+            };
+            0u64
+        },
+        4u64 -> {
+            let id_tok: u64 = intern_id(interner, arg.a);
+            let val_tok: u64 = intern_id(interner, arg.b);
+            $out_arg = ClosedReachArg { kind: 4u64, identity: id_tok, extra: val_tok };
+            0u64
+        },
+        3u64 -> {
+            let start: u64 = lower_bound_contract(contracts, arg.a, 0u64, contract_count);
+            match (start < contract_count) && (start < 8u64) {
+                false -> 1u64,
+                true -> {
+                    let row: MachineContractRow = contracts[start];
+                    let has_dup: bool = match (start + 1u64 < contract_count) && (start + 1u64 < 8u64) {
+                        true -> contracts[start + 1u64].symbol_key == arg.a,
+                        false -> false
+                    };
+                    match (row.symbol_key != arg.a) || has_dup {
+                        true -> 1u64,
+                        false -> {
+                            let bounds_ok: bool = match arg.has_bounds {
+                                true -> callback_bounds_admits(arg.b, row.behavior_bits),
+                                false -> true
+                            };
+                            match bounds_ok {
+                                false -> 2u64,
+                                true -> {
+                                    let dup_entry: bool = is_prepare && ($entry_machine != 0u64);
+                                    match dup_entry {
+                                        true -> 3u64,
+                                        false -> {
+                                            match is_prepare {
+                                                true -> {
+                                                    $entry_machine = row.machine_id;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            $out_arg = ClosedReachArg {
+                                                kind: 3u64,
+                                                identity: row.semantic_decl,
+                                                extra: row.contract_hash
+                                            };
+                                            0u64
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> 1u64
+    }
+}
+
+machine publish_callback_args_loop(
+    app: @ReqAppSource,
+    contracts: @[MachineContractRow; 8],
+    contract_count: u64,
+    is_prepare: bool,
+    interner: @mutable InternTable,
+    out: @mutable [ClosedReachArg; 6],
+    entry_machine: @mutable u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < app.arg_count) && (idx < 6u64) {
+        false -> 0u64,
+        true -> {
+            mutable single: ClosedReachArg = ClosedReachArg { kind: 0u64, identity: 0u64, extra: 0u64 };
+            let err: u64 = publish_callback_arg(app.args[idx], contracts, contract_count, is_prepare, interner, entry_machine, @mutable single);
+            match err != 0u64 {
+                true -> err,
+                false -> {
+                    out[idx] = single;
+                    publish_callback_args_loop(app, contracts, contract_count, is_prepare, interner, out, entry_machine, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine any_boundary_has_machine_loop(
+    boundaries: @[BoundaryCallbackRow; 4],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < count) && (idx < 4u64) {
+        false -> false,
+        true -> {
+            let row: BoundaryCallbackRow = boundaries[idx];
+            match row.has_application && app_has_machine_arg(@row.app) {
+                true -> true,
+                false -> any_boundary_has_machine_loop(boundaries, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine complete_boundaries_loop(
+    boundaries: @mutable [BoundaryCallbackRow; 4],
+    boundary_count: u64,
+    contracts: @[MachineContractRow; 8],
+    contract_count: u64,
+    interner: @mutable InternTable,
+    caller_entries: @mutable [PreparedActivationEntry; 4],
+    caller_entry_count: @mutable u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < boundary_count) && (idx < 4u64) {
+        false -> 0u64,
+        true -> {
+            let row: BoundaryCallbackRow = boundaries[idx];
+            match !(row.has_application && app_has_machine_arg(@row.app)) {
+                true ->
+                    complete_boundaries_loop(boundaries, boundary_count, contracts, contract_count, interner, caller_entries, caller_entry_count, idx + 1u64),
+                false -> {
+                    mutable out: [ClosedReachArg; 6];
+                    mutable entry_machine: u64 = 0u64;
+                    let err: u64 = publish_callback_args_loop(
+                        @row.app,
+                        contracts,
+                        contract_count,
+                        row.is_prepare,
+                        interner,
+                        @mutable out,
+                        @mutable entry_machine,
+                        0u64
+                    );
+                    match err != 0u64 {
+                        true -> err,
+                        false -> {
+                            mutable shape_err: u64 = 0u64;
+                            match row.is_prepare {
+                                true -> {
+                                    let valid_shape: bool = (row.app.arg_count == 4u64) && (out[0u64].kind == 1u64) && (out[1u64].kind == 1u64)
+                                        && (out[2u64].kind == 3u64) && (out[3u64].kind == 2u64) && (entry_machine != 0u64);
+                                    match valid_shape {
+                                        false -> {
+                                            shape_err = 4u64;
+                                        },
+                                        true -> {
+                                            match $caller_entry_count < 4u64 {
+                                                true -> {
+                                                    let c: u64 = $caller_entry_count;
+                                                    caller_entries[c] = PreparedActivationEntry {
+                                                        preparation_boundary: row.boundary_id,
+                                                        entry_machine: entry_machine,
+                                                        storage_plan: out[3u64].identity
+                                                    };
+                                                    $caller_entry_count = c + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                            match shape_err != 0u64 {
+                                true -> shape_err,
+                                false -> {
+                                    boundaries[idx] = BoundaryCallbackRow {
+                                        boundary_id: row.boundary_id,
+                                        is_prepare: row.is_prepare,
+                                        has_application: row.has_application,
+                                        app: row.app,
+                                        completed_arg_count: row.app.arg_count,
+                                        completed_args: out
+                                    };
+                                    complete_boundaries_loop(
+                                        boundaries,
+                                        boundary_count,
+                                        contracts,
+                                        contract_count,
+                                        interner,
+                                        caller_entries,
+                                        caller_entry_count,
+                                        idx + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Complete callback method_arguments for boundaries carrying Machine arguments.
+// Returns 0 on success or error_code (1..4); sets did_sort_contracts = true only when sorting ran.
+public machine complete_callbacks(
+    boundaries: @mutable [BoundaryCallbackRow; 4],
+    boundary_count: u64,
+    contracts: @mutable [MachineContractRow; 8],
+    contract_count: u64,
+    interner: @mutable InternTable,
+    caller_entries: @mutable [PreparedActivationEntry; 4],
+    caller_entry_count: @mutable u64,
+    did_sort_contracts: @mutable bool
+) -> u64
+    terminates?
+{
+    $did_sort_contracts = false;
+    match (boundary_count == 0u64) || (!any_boundary_has_machine_loop(@$boundaries, boundary_count, 0u64)) {
+        true -> 0u64,
+        false -> {
+            match (contract_count > 1u64) && (contract_count <= 8u64) {
+                true -> {
+                    _ = sort_contracts_insertion(contracts, contract_count, 1u64);
+                    $did_sort_contracts = true;
+                },
+                false -> {
+                }
+            };
+            complete_boundaries_loop(boundaries, boundary_count, @$contracts, contract_count, interner, caller_entries, caller_entry_count, 0u64)
+        }
+    }
+}

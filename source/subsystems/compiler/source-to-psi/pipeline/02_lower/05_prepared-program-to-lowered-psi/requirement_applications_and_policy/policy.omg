@@ -1,0 +1,401 @@
+// Stage 05 policy operator classification, total operation mapping, and
+// branchless saturating left-shift computation for contracts and execution.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/policy.rs
+// ArithmeticDomain tags: 0 = Exact, 1 = Wrapping, 2 = Saturating, 3 = Trapping
+// Suffix tags:           0 = Unwritten, 1 = Total(Wrapping), 2 = Total(Saturating), 3 = Trapping
+public machine classify_suffix(
+    arithmetic_domain: u64
+) -> u64 {
+    match arithmetic_domain {
+        0u64 -> 0u64,
+        1u64 -> 1u64,
+        2u64 -> 2u64,
+        3u64 -> 3u64,
+        _ -> 0u64
+    }
+}
+
+// BinaryOperator tags:
+//   1=Add, 2=Sub, 3=Mul, 4=Div, 5=Mod, 6=Shl, 7=Shr,
+//   8=And, 9=Or, 10=BitAnd, 11=BitOr, 12=BitXor,
+//   13=Eq, 14=Ne, 15=Lt, 16=Le, 17=Gt, 18=Ge, 19=CaseMembership
+// Returns Strict op tag (1..7) or 0 if operator cannot carry a policy suffix.
+public machine suffixed_op(
+    binary_op: u64
+) -> u64 {
+    match binary_op {
+        1u64 -> 1u64,
+        2u64 -> 2u64,
+        3u64 -> 3u64,
+        4u64 -> 4u64,
+        5u64 -> 5u64,
+        6u64 -> 6u64,
+        7u64 -> 7u64,
+        _ -> 0u64
+    }
+}
+
+public machine is_shift_op(
+    strict_op: u64
+) -> bool {
+    (strict_op == 6u64) || (strict_op == 7u64)
+}
+
+// Bitwise complement keeps exact operand type only for non-address integers with empty domains.
+public machine bitwise_not_allowed(
+    is_integer: bool,
+    is_address: bool,
+    domain_count: u64
+) -> bool {
+    is_integer && (!is_address) && (domain_count == 0u64)
+}
+
+// Policy tags: 0 = Exact(None), 1 = Wrapping, 2 = Saturating, 3 = Trapping
+// Returns canonical OperationKind tag (1..8) for total operations, or 0 (None) when
+// the operation still owes a divisor proof, traps, or has no policy form.
+//   1=WrapAdd, 2=SatAdd, 3=WrapSub, 4=SatSub, 5=WrapMul, 6=SatMul, 7=WrapShl, 8=WrapShr
+public machine total_operation_kind(
+    strict_op: u64,
+    policy: u64
+) -> u64 {
+    match policy {
+        1u64 ->
+            match strict_op {
+                1u64 -> 1u64,
+                2u64 -> 3u64,
+                3u64 -> 5u64,
+                6u64 -> 7u64,
+                7u64 -> 8u64,
+                _ -> 0u64
+            },
+        2u64 ->
+            match strict_op {
+                1u64 -> 2u64,
+                2u64 -> 4u64,
+                3u64 -> 6u64,
+                _ -> 0u64
+            },
+        _ -> 0u64
+    }
+}
+
+// Canonical contract ScalarTerm constructor tag (1..23), or 0 for unsupported.
+//   1..5:   Exact Add/Sub/Mul/Div/Rem
+//   6..10:  Wrapping Add/Sub/Mul/Div/Rem
+//   11..15: Saturating Add/Sub/Mul/Div/Rem
+//   16..18: BitAnd/BitOr/BitXor
+//   19:     Exact Shl, 20: Exact Shr (also used for Saturating Shr),
+//   21:     Wrap Shl,  22: Wrap Shr,
+//   23:     Saturating Shl (expanded via branchless saturating_shift_left)
+public machine policy_term_kind(
+    strict_op: u64,
+    policy: u64,
+    count_is_integer: bool
+) -> u64 {
+    match (strict_op == 6u64) && (policy == 2u64) {
+        true ->
+            match count_is_integer {
+                true -> 23u64,
+                false -> 0u64
+            },
+        false ->
+            match is_shift_op(strict_op) {
+                true ->
+                    match count_is_integer {
+                        false -> 0u64,
+                        true ->
+                            match policy {
+                                0u64 ->
+                                    match strict_op == 6u64 {
+                                        true -> 19u64,
+                                        false -> 20u64
+                                    },
+                                1u64 ->
+                                    match strict_op == 6u64 {
+                                        true -> 21u64,
+                                        false -> 22u64
+                                    },
+                                2u64 ->
+                                    match strict_op == 7u64 {
+                                        true -> 20u64,
+                                        false -> 0u64
+                                    },
+                                _ -> 0u64
+                            }
+                    },
+                false ->
+                    match policy {
+                        0u64 ->
+                            match strict_op {
+                                1u64 -> 1u64,
+                                2u64 -> 2u64,
+                                3u64 -> 3u64,
+                                4u64 -> 4u64,
+                                5u64 -> 5u64,
+                                10u64 -> 16u64,
+                                11u64 -> 17u64,
+                                12u64 -> 18u64,
+                                _ -> 0u64
+                            },
+                        1u64 ->
+                            match strict_op {
+                                1u64 -> 6u64,
+                                2u64 -> 7u64,
+                                3u64 -> 8u64,
+                                4u64 -> 9u64,
+                                5u64 -> 10u64,
+                                _ -> 0u64
+                            },
+                        2u64 ->
+                            match strict_op {
+                                1u64 -> 11u64,
+                                2u64 -> 12u64,
+                                3u64 -> 13u64,
+                                4u64 -> 14u64,
+                                5u64 -> 15u64,
+                                _ -> 0u64
+                            },
+                        _ -> 0u64
+                    }
+            }
+    }
+}
+
+// Compute 2^bits for 1 <= bits <= 32 via tail loop (exact u64 arithmetic).
+machine pow2_loop(
+    bits: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match (bits > 0u64) && (bits <= 32u64) && (acc <= 4294967296u64) {
+        false -> acc,
+        true -> pow2_loop(bits - 1u64, acc * 2u64)
+    }
+}
+
+public machine pow2_u64(
+    bits: u64
+) -> u64
+    terminates?
+{
+    match bits <= 32u64 {
+        true -> pow2_loop(bits, 1u64),
+        false -> 1u64
+    }
+}
+
+// Bitwise operations on bounded unsigned words (up to 32-bit carriers in u64)
+// so we can run the exact branchless saturating_shift_left bit-twiddling algorithm!
+machine bit_op_loop(
+    op: u64,
+    a: u64,
+    b: u64,
+    bit_val: u64,
+    rem: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match (rem > 0u64) && (rem <= 32u64) && (bit_val <= 4294967296u64) && (acc <= 8589934592u64) {
+        false -> acc,
+        true -> {
+            let ba: u64 = a % 2u64;
+            let bb: u64 = b % 2u64;
+            let out_bit: u64 = match op {
+                0u64 -> ba * bb,
+                1u64 ->
+                    match (ba == 1u64) || (bb == 1u64) {
+                        true -> 1u64,
+                        false -> 0u64
+                    },
+                _ ->
+                    match ba != bb {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            let next_acc: u64 = match out_bit == 1u64 {
+                true -> acc + bit_val,
+                false -> acc
+            };
+            bit_op_loop(op, a / 2u64, b / 2u64, bit_val * 2u64, rem - 1u64, next_acc)
+        }
+    }
+}
+
+public machine word_and(
+    a: u64,
+    b: u64,
+    bits: u64
+) -> u64
+    terminates?
+{
+    bit_op_loop(0u64, a, b, 1u64, bits, 0u64)
+}
+
+public machine word_or(
+    a: u64,
+    b: u64,
+    bits: u64
+) -> u64
+    terminates?
+{
+    bit_op_loop(1u64, a, b, 1u64, bits, 0u64)
+}
+
+public machine word_xor(
+    a: u64,
+    b: u64,
+    bits: u64
+) -> u64
+    terminates?
+{
+    bit_op_loop(2u64, a, b, 1u64, bits, 0u64)
+}
+
+// Exact branchless saturating_shift_left algorithm from policy.rs over an N-bit
+// two's-complement word (1 <= bits <= 32, 0 <= count < bits).
+// Mirrors every single step: shifted, restored, difference, negative, either,
+// sign, mask, maximum, endpoint, correction, final xor.
+public machine saturating_shift_left_word(
+    is_signed: bool,
+    bits: u64,
+    raw_value: u64,
+    count: u64
+) -> u64
+    terminates?
+{
+    match (bits >= 1u64) && (bits <= 32u64) && (count < bits) {
+        false -> 0u64,
+        true -> {
+            let modulus: u64 = pow2_u64(bits);
+            let highest_bit: u64 = bits - 1u64;
+            let sign_div: u64 = pow2_u64(highest_bit);
+            let shift_mul: u64 = pow2_u64(count);
+            let top_ones_base: u64 = pow2_u64(bits - count);
+            match (modulus >= 2u64) && (modulus <= 4294967296u64) && (sign_div >= 1u64) && (sign_div <= modulus) && (shift_mul >= 1u64) && (shift_mul <= 2147483648u64)
+                    && (top_ones_base >= 1u64) && (top_ones_base <= modulus) {
+                false -> 0u64,
+                true -> {
+                    let val: u64 = raw_value % modulus;
+                    let shifted: u64 = (val * shift_mul) % modulus;
+
+                    let shifted_neg: bool = is_signed && (shifted >= sign_div);
+                    let logical_restored: u64 = shifted / shift_mul;
+                    let restored: u64 = match shifted_neg && (count > 0u64) {
+                        true -> {
+                            let fill_mask: u64 = (modulus - 1u64) - (top_ones_base - 1u64);
+                            word_or(logical_restored, fill_mask, bits)
+                        },
+                        false -> logical_restored
+                    };
+
+                    let difference: u64 = word_xor(val, restored, bits);
+                    let diff_mod: u64 = difference % modulus;
+                    let negative: u64 = (modulus - diff_mod) % modulus;
+                    let either: u64 = word_or(difference, negative, bits);
+                    let either_msb: u64 = (either / sign_div) % 2u64;
+                    let mask: u64 = match is_signed {
+                        true ->
+                            match either_msb == 1u64 {
+                                true -> modulus - 1u64,
+                                false -> 0u64
+                            },
+                        false -> (modulus - either_msb) % modulus
+                    };
+
+                    let maximum: u64 = match is_signed {
+                        true -> sign_div - 1u64,
+                        false -> modulus - 1u64
+                    };
+                    let endpoint: u64 = match is_signed {
+                        true -> {
+                            let val_sign_mask: u64 = match (val / sign_div) == 1u64 {
+                                true -> modulus - 1u64,
+                                false -> 0u64
+                            };
+                            word_xor(maximum, val_sign_mask, bits)
+                        },
+                        false -> maximum
+                    };
+
+                    let diff_end: u64 = word_xor(shifted, endpoint, bits);
+                    let correction: u64 = word_and(diff_end, mask, bits);
+                    word_xor(shifted, correction, bits)
+                }
+            }
+        }
+    }
+}
+
+// Reference mathematical clamping for unsigned N-bit left shift (1 <= bits <= 32).
+public machine math_clamped_shl_unsigned(
+    bits: u64,
+    value: u64,
+    count: u64
+) -> u64
+    terminates?
+{
+    match (bits >= 1u64) && (bits <= 32u64) && (count < bits) {
+        false -> 0u64,
+        true -> {
+            let modulus: u64 = pow2_u64(bits);
+            let mul: u64 = pow2_u64(count);
+            match (modulus >= 2u64) && (modulus <= 4294967296u64) && (mul >= 1u64) && (mul <= 2147483648u64) {
+                false -> 0u64,
+                true -> {
+                    let max_val: u64 = modulus - 1u64;
+                    let clamped_in: u64 = value % modulus;
+                    let prod: u64 = clamped_in * mul;
+                    match prod > max_val {
+                        true -> max_val,
+                        false -> prod
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Reference mathematical clamping for signed N-bit left shift (represented in two's complement).
+public machine math_clamped_shl_signed(
+    bits: u64,
+    raw_value: u64,
+    count: u64
+) -> u64
+    terminates?
+{
+    match (bits >= 1u64) && (bits <= 32u64) && (count < bits) {
+        false -> 0u64,
+        true -> {
+            let modulus: u64 = pow2_u64(bits);
+            let half: u64 = pow2_u64(bits - 1u64);
+            let mul: u64 = pow2_u64(count);
+            match (modulus >= 2u64) && (modulus <= 4294967296u64) && (half >= 1u64) && (half <= modulus) && (mul >= 1u64) && (mul <= 2147483648u64) {
+                false -> 0u64,
+                true -> {
+                    let max_pos: u64 = half - 1u64;
+                    let v: u64 = raw_value % modulus;
+                    match v < half {
+                        true -> {
+                            let prod: u64 = v * mul;
+                            match prod > max_pos {
+                                true -> max_pos,
+                                false -> prod
+                            }
+                        },
+                        false -> {
+                            let mag: u64 = modulus - v;
+                            let prod_mag: u64 = mag * mul;
+                            match (prod_mag >= half) || (prod_mag > modulus) {
+                                true -> half,
+                                false -> modulus - prod_mag
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
