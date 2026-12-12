@@ -1,0 +1,8 @@
+use entry_roots_and_product_roster_test.omg as roster_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_entry_roots_and_product_roster" };
+    _ = builder.tests.group::<|roster_tests|::CompilerDriverEntryRootsAndProductRosterTests::run>();
+}

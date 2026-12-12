@@ -11,6 +11,12 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 pub(super) fn program_roots(bindings: &[crate::RootBinding]) -> Vec<symbols::SymbolHandle> {
+    if bindings.len() <= 1 {
+        return bindings
+            .iter()
+            .map(|binding| binding.implementation_symbol)
+            .collect();
+    }
     let mut roots = bindings
         .iter()
         .map(|binding| binding.implementation_symbol)
@@ -54,13 +60,19 @@ pub(super) fn prepare_roster(
         build.targets,
         build.calling_targets,
     )?;
+    let has_native_exports =
+        !pass.native_export_machines.is_empty() || !pass.native_export_constants.is_empty();
     for scope in &mut layout_scopes {
         scope
             .provider_declarations
             .extend(pass.exported_providers.iter().cloned());
+        if !has_native_exports {
+            continue;
+        }
+        let target_name = scope.target.as_str();
         let mut target_has_native_export = false;
         for export in &pass.native_export_machines {
-            if scope.target == export.target.canonical_name() {
+            if target_name == export.target.canonical_name() {
                 target_has_native_export = true;
                 if !scope.entry_declarations.contains(&export.symbol) {
                     scope.entry_declarations.push(export.symbol);
@@ -68,7 +80,7 @@ pub(super) fn prepare_roster(
             }
         }
         for export in &pass.native_export_constants {
-            if scope.target == export.target.canonical_name() {
+            if target_name == export.target.canonical_name() {
                 target_has_native_export = true;
                 if !scope.entry_declarations.contains(&export.symbol) {
                     scope.entry_declarations.push(export.symbol);
@@ -343,7 +355,7 @@ pub(super) fn prepare_roster(
     }
     let specialized = pass.roots.specialized(&prepared)?;
     let (root_bindings, cohort_entries, cohort_applied_checks) =
-        if let Some((entry, applied_checks, all_cohort_entries)) = &specialized {
+        if let Some((entry, applied_checks, all_cohort_entries)) = specialized {
             // Preparation needs both authored bodies' constants and layouts. The
             // executable closure follows the closed entry's actual calls.
             roster.selected.clear();
@@ -356,7 +368,7 @@ pub(super) fn prepare_roster(
                     roster.exported_machines.push(sym);
                 }
             }
-            let bindings = std::slice::from_ref(entry);
+            let bindings = std::slice::from_ref(&entry);
             roster.entries = program_roots(bindings);
             roster.bindings = crate::compile_product::entry_shapes::bound_program_entry_shapes(
                 program,
@@ -368,11 +380,7 @@ pub(super) fn prepare_roster(
             {
                 roster.selected.push(entry.implementation_symbol);
             }
-            (
-                Cow::Owned(vec![entry.clone()]),
-                all_cohort_entries.clone(),
-                applied_checks.clone(),
-            )
+            (Cow::Owned(vec![entry]), all_cohort_entries, applied_checks)
         } else {
             (Cow::Borrowed(direct), program_roots(direct), Vec::new())
         };
@@ -418,13 +426,13 @@ pub(super) fn prepare_roster(
         }
         provider_inputs.push(record);
     }
-    let mut entry_contracts = Vec::with_capacity(build.calling_targets.len());
+    let mut entry_inputs = Vec::with_capacity(build.calling_targets.len());
     for name in build.calling_targets {
         let profile = crate::compile_product::source_targets::target_named(build.targets, name)
             .map_err(|error| vec![error])?;
-        if entry_contracts
+        if entry_inputs
             .iter()
-            .any(|(selected, _, _, _)| *selected == profile.name)
+            .any(|entry: &source_roster::SourceProgramEntryInput| entry.target == profile.name)
         {
             continue;
         }
@@ -455,24 +463,13 @@ pub(super) fn prepare_roster(
                     .with_refusal_kind(DriverRefusalKind::EntryContractInvalid),
             ]
         })?;
-        entry_contracts.push((
-            profile.name,
-            nomination,
+        entry_inputs.push(source_roster::SourceProgramEntryInput {
+            target: profile.name.to_owned(),
+            application: nomination.application().clone(),
+            physical_source_digest: contract.source_digest,
             implementation,
-            contract.source_digest,
-        ));
+        });
     }
-    let entry_inputs = entry_contracts
-        .iter()
-        .map(|(profile, nomination, implementation, digest)| {
-            source_roster::SourceProgramEntryInput {
-                target: (*profile).to_owned(),
-                application: nomination.application().clone(),
-                physical_source_digest: *digest,
-                implementation: *implementation,
-            }
-        })
-        .collect::<Vec<_>>();
     let calling_inputs = source_roster::SourceCallingInputs {
         applications: calling_applications,
         entries: entry_inputs,
@@ -483,16 +480,16 @@ pub(super) fn prepare_roster(
     });
     let dependencies =
         Arc::new(crate::source_state::references::ComputationDependencyRows::of(program));
-    let mut selected_with_exports = roster.selected.clone();
+    let mut selected_with_exports = Cow::Borrowed(roster.selected.as_slice());
     for &symbol in &roster.exported_machines {
         if !selected_with_exports.contains(&symbol) {
-            selected_with_exports.push(symbol);
+            selected_with_exports.to_mut().push(symbol);
         }
     }
     if let Some(inspection) = roster.inspection_root
         && !selected_with_exports.contains(&inspection)
     {
-        selected_with_exports.push(inspection);
+        selected_with_exports.to_mut().push(inspection);
     }
     let demanded = {
         let calling = roster.normalization.calling.borrow(program);
@@ -541,6 +538,7 @@ pub(super) fn product_provider_defaults(
     let mut defaults = crate::compile_product::provider_choices::retain_provider_defaults(
         ProviderPlanningContext::new(program, source_provenance::DependencyScope::Product),
     )?;
+    defaults.reserve(retained.len());
     defaults.extend(retained.iter().map(|selection| {
         provider_choice_inputs::TargetProviderDefaults {
             target: selection
@@ -599,4 +597,44 @@ fn inspection_root(
             .with_refusal_kind(DriverRefusalKind::InspectionTargetInvalid),
         ]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::program_roots;
+    use crate::RootBinding;
+    use symbols::SymbolHandle;
+
+    fn binding(slot: &str, symbol: SymbolHandle) -> RootBinding {
+        RootBinding {
+            slot: slot.to_owned(),
+            implementation: slot.to_owned(),
+            implementation_symbol: symbol,
+            source_span: None,
+        }
+    }
+
+    #[test]
+    fn program_roots_fast_paths_empty_and_single_and_dedups_sorted_multi() {
+        assert!(program_roots(&[]).is_empty());
+
+        let single_symbol = SymbolHandle::from_parts(4, 1);
+        assert_eq!(
+            program_roots(&[binding("main", single_symbol)]),
+            vec![single_symbol]
+        );
+
+        let symbol_a = SymbolHandle::from_parts(2, 1);
+        let symbol_b = SymbolHandle::from_parts(5, 1);
+        let symbol_c = SymbolHandle::from_parts(5, 2);
+        assert_eq!(
+            program_roots(&[
+                binding("c", symbol_c),
+                binding("a", symbol_a),
+                binding("b", symbol_b),
+                binding("a_dup", symbol_a),
+            ]),
+            vec![symbol_a, symbol_b, symbol_c]
+        );
+    }
 }

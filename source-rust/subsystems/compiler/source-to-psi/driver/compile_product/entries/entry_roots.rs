@@ -267,3 +267,43 @@ fn check_test_invocation_at_entry(
         InvocationOnReturn::Unreached => Err(refuse("does not invoke")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CohortTestBinding, ProductRoots};
+    use crate::RootBinding;
+    use symbols::SymbolHandle;
+
+    fn root_binding(slot: &str, symbol: SymbolHandle) -> RootBinding {
+        RootBinding {
+            slot: slot.to_owned(),
+            implementation: format!("pkg::{slot}"),
+            implementation_symbol: symbol,
+            source_span: None,
+        }
+    }
+
+    #[test]
+    fn product_roots_direct_returns_primary_for_direct_and_direct_first_cohort() {
+        let primary = root_binding("main", SymbolHandle::from_parts(1, 1));
+        let secondary = root_binding("helper", SymbolHandle::from_parts(2, 1));
+
+        let direct = ProductRoots::Direct(vec![primary.clone(), secondary.clone()]);
+        assert_eq!(direct.direct().len(), 2);
+        assert!(direct.applications().is_empty());
+
+        let cohort = ProductRoots::Cohort {
+            slots: vec![
+                CohortTestBinding::Direct(primary.clone()),
+                CohortTestBinding::Direct(secondary),
+            ],
+            applications: Vec::new(),
+        };
+        assert_eq!(cohort.direct().len(), 1);
+        assert_eq!(
+            cohort.direct()[0].implementation_symbol,
+            primary.implementation_symbol
+        );
+        assert!(cohort.applications().is_empty());
+    }
+}
