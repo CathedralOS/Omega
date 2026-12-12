@@ -22,10 +22,14 @@ pub(crate) mod callable_signature {
             spelling: signature.spelling,
             lifetime_parameters: lower_names(&signature.lifetime_parameters),
             type_parameters: Default::default(),
-            conformance_bounds: crate::signatures::evidence::lower_conformance_bounds(
-                lowerer,
-                &signature.conformance_bounds,
-            )?,
+            conformance_bounds: if signature.conformance_bounds.is_empty() {
+                Vec::new()
+            } else {
+                crate::signatures::evidence::lower_conformance_bounds(
+                    lowerer,
+                    &signature.conformance_bounds,
+                )?
+            },
             is_default: signature.is_default,
             parameters: Default::default(),
             native_callback_parameters: signature
@@ -66,24 +70,26 @@ pub(crate) mod callable_signature {
             lower_type_parameters(lowerer, signature.type_parameters)?;
 
         let domain_constrained_parameters =
-    crate::contracts::parameter_domains::lower_state_parameters_collecting_domain_constraints(
-        lowerer,
-        signature.parameters,
-        |typed_trees, parameter| {
-            typed_trees.push_state_signature_parameter(&mut typed_signature, parameter)
-        },
-    )?;
+            crate::contracts::parameter_domains::lower_state_parameters_collecting_domain_constraints(
+                lowerer,
+                signature.parameters,
+                |typed_trees, parameter| {
+                    typed_trees.push_state_signature_parameter(&mut typed_signature, parameter)
+                },
+            )?;
 
-        let invocations = lower_authored_invocations(
-            lowerer.source_trees,
-            lowerer.source_trees.signature_invokes(signature.invokes),
-            lowerer.source_trees.state_parameters(signature.parameters),
-            signature.name.as_str(),
-        )?;
-        for invocation in invocations {
-            lowerer
-                .typed_trees
-                .push_state_signature_invoke(&mut typed_signature, invocation);
+        if !signature.invokes.is_empty() {
+            let invocations = lower_authored_invocations(
+                lowerer.source_trees,
+                lowerer.source_trees.signature_invokes(signature.invokes),
+                lowerer.source_trees.state_parameters(signature.parameters),
+                signature.name.as_str(),
+            )?;
+            for invocation in invocations {
+                lowerer
+                    .typed_trees
+                    .push_state_signature_invoke(&mut typed_signature, invocation);
+            }
         }
 
         for contract in lowerer
@@ -97,15 +103,25 @@ pub(crate) mod callable_signature {
                 .push_state_signature_contract(&mut typed_signature, contract);
         }
 
-        crate::contracts::parameter_domains::push_domain_membership_contracts(
-            lowerer,
-            domain_constrained_parameters,
-            |typed_trees, contract| {
-                typed_trees.push_state_signature_contract(&mut typed_signature, contract)
-            },
-        );
+        if !domain_constrained_parameters.is_empty() {
+            crate::contracts::parameter_domains::push_domain_membership_contracts(
+                lowerer,
+                domain_constrained_parameters,
+                |typed_trees, contract| {
+                    typed_trees.push_state_signature_contract(&mut typed_signature, contract)
+                },
+            );
+        }
 
-        if typed_signature.symbol.is_valid() && typed_signature.symbol != lowerer.source_owner {
+        if typed_signature.symbol.is_valid()
+            && typed_signature.symbol != lowerer.source_owner
+            && !typed_signature.lifetime_parameters.is_empty()
+            && lowerer
+                .typed_trees
+                .type_reference_table
+                .type_reference_count()
+                > first_type_reference
+        {
             bind_invocation_lifetimes(
                 &mut lowerer.typed_trees,
                 &typed_signature,
@@ -152,35 +168,37 @@ pub(crate) mod callable_signature {
                     return None;
                 }
                 let retained = table.operand_lifetimes(reference);
-                let any_changed = tags.iter().enumerate().any(|(slot, tag)| {
+                let mut regions: Option<Vec<LifetimeParameterIdentity>> = None;
+                for (slot, tag) in tags.iter().enumerate() {
                     let original = retained.get(slot).copied().unwrap_or_default();
-                    !original.declaration.is_valid()
-                        && signature.lifetime_parameters.iter().any(|own| own == tag)
-                });
-                if !any_changed {
-                    return None;
-                }
-                let regions = tags
-                    .iter()
-                    .enumerate()
-                    .map(|(slot, tag)| {
-                        let original = retained.get(slot).copied().unwrap_or_default();
-                        if !original.declaration.is_valid()
-                            && let Some(ordinal) = signature
-                                .lifetime_parameters
-                                .iter()
-                                .position(|own| own == tag)
-                        {
-                            LifetimeParameterIdentity {
-                                declaration: signature.symbol,
-                                ordinal,
+                    let bound_slot = if !original.declaration.is_valid()
+                        && let Some(ordinal) = signature
+                            .lifetime_parameters
+                            .iter()
+                            .position(|own| own == tag)
+                    {
+                        Some(LifetimeParameterIdentity {
+                            declaration: signature.symbol,
+                            ordinal,
+                        })
+                    } else {
+                        None
+                    };
+                    match (&mut regions, bound_slot) {
+                        (None, Some(identity)) => {
+                            let mut filled = Vec::with_capacity(tags.len());
+                            for prev in 0..slot {
+                                filled.push(retained.get(prev).copied().unwrap_or_default());
                             }
-                        } else {
-                            original
+                            filled.push(identity);
+                            regions = Some(filled);
                         }
-                    })
-                    .collect::<Vec<_>>();
-                Some((reference, regions))
+                        (Some(filled), Some(identity)) => filled.push(identity),
+                        (Some(filled), None) => filled.push(original),
+                        (None, None) => {}
+                    }
+                }
+                regions.map(|regions| (reference, regions))
             })
             .collect::<Vec<_>>();
         for (reference, regions) in bound {
@@ -422,18 +440,23 @@ pub(crate) mod lexical_context {
     ) -> Result<Box<[typed::expression::StaticMachineArgument]>, Diagnostic> {
         let first = target.type_reference_table.type_reference_count();
         let mut arguments = captured_arguments(program, callee);
-        for argument in authored {
-            arguments.push(
-                crate::expressions::expression::lower_static_machine_argument_with_occurrences(
-                    program,
-                    target,
-                    exposure,
-                    argument,
-                    occurrences,
-                )?,
-            );
+        if !authored.is_empty() {
+            arguments.reserve(authored.len());
+            for argument in authored {
+                arguments.push(
+                    crate::expressions::expression::lower_static_machine_argument_with_occurrences(
+                        program,
+                        target,
+                        exposure,
+                        argument,
+                        occurrences,
+                    )?,
+                );
+            }
         }
-        crate::types::type_reference::retain_new_type_owners(target, owner, first)?;
+        if target.type_reference_table.type_reference_count() > first {
+            crate::types::type_reference::retain_new_type_owners(target, owner, first)?;
+        }
         Ok(arguments.into_boxed_slice())
     }
 
@@ -461,16 +484,19 @@ pub(crate) mod lexical_context {
         };
         let mut owners = Vec::new();
         let mut parent = machine.lexical_parent;
+        let mut total = 0usize;
         while parent.is_valid() {
             let ancestor = program.machines.get(parent);
+            total +=
+                program.machine_type_parameters(ancestor).len() + ancestor.conformance_bounds.len();
             owners.push(ancestor);
             parent = ancestor.lexical_parent;
         }
-        if owners.is_empty() {
+        if total == 0 {
             return Vec::new();
         }
         owners.reverse();
-        let mut captured = Vec::new();
+        let mut captured = Vec::with_capacity(total);
         for ancestor in &owners {
             for parameter in program.machine_type_parameters(ancestor) {
                 captured.push(typed::expression::StaticMachineArgument {
@@ -704,15 +730,18 @@ pub(crate) mod type_parameters {
                     .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidRelationFamily)
                     .with_source_span(contract.name.source_span()));
                 }
-                let mut parameters = arena::HandleSpan::empty();
-                for parameter in lowerer.source_trees.state_parameters(contract.parameters) {
-                    let parameter =
-                        crate::signatures::parameters::lower_state_parameter(lowerer, parameter)?;
-                    lowerer
-                        .typed_trees
-                        .state_parameters
-                        .append_to_span(&mut parameters, parameter);
-                }
+                let source_parameters = lowerer.source_trees.state_parameters(contract.parameters);
+                let parameters = if source_parameters.is_empty() {
+                    arena::HandleSpan::empty()
+                } else {
+                    let lowered = source_parameters
+                        .iter()
+                        .map(|parameter| {
+                            crate::signatures::parameters::lower_state_parameter(lowerer, parameter)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    lowerer.typed_trees.state_parameters.insert_many(lowered)
+                };
                 Ok(typed::data::TypeParameterKind::Proposition {
                     contract: typed::data::PropositionParameterSignature {
                         name: crate::lowerer::name::lower_name(&contract.name),
