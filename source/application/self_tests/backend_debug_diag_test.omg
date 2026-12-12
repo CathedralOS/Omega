@@ -561,6 +561,25 @@ machine m22_g5_macho64_debug(
     |fix|::require_true(test_g5_macho64_debug(ts, prog, ir, cs, out));
 }
 
+machine diagnostic_source_site()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    let starts: [u64; 4] = [32782, 0, 32768, 32800];
+    let lengths: [u64; 4] = [18, 0, 14, 5];
+    let first: |diag|::SourceSite = |diag|::resolve_source_site(@starts[..], @lengths[..], 3, 32768);
+    let edge: |diag|::SourceSite = |diag|::resolve_source_site(@starts[..], @lengths[..], 3, 32782);
+    let site: |diag|::SourceSite = |diag|::resolve_source_site(@starts[..], @lengths[..], 3, 32793);
+    let span: |diag|::LineSpan = |diag|::resolve_line_col("line1\r\n    err_tok", site.offset);
+    |fix|::require_true(first.found && first.file == 2 && first.offset == 0);
+    |fix|::require_true(edge.found && edge.file == 0 && edge.offset == 0);
+    |fix|::require_true(site.found && site.file == 0 && site.offset == 11 && span.line == 2 && span.col == 5);
+    |fix|::require_true(!|diag|::resolve_source_site(@starts[..], @lengths[..], 3, 0).found);
+    |fix|::require_true(!|diag|::resolve_source_site(@starts[..], @lengths[..], 3, 32800).found);
+    |fix|::require_true(!|diag|::resolve_source_site(@starts[..], @lengths[..], 5, 32782).found);
+}
+
 machine m22_g6_diagnostics_renderer(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

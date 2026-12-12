@@ -363,6 +363,43 @@ public machine reset_err_state(
     cs.err_pos = 0;
 }
 
+public data CompilerFailure [copy] {
+    code: u8;
+    position: u64;
+}
+
+machine compiler_failure(
+    ts: @|lex|::TokenStream,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+) -> CompilerFailure {
+    let prior: CompilerFailure = load_failure(ts, prog);
+    match {
+        cs.err_kind != 0 -> CompilerFailure { code: cs.err_kind, position: cs.err_pos },
+        ir.err_kind != 0 -> CompilerFailure { code: ir.err_kind, position: ir.err_pos },
+        !ir.ok -> CompilerFailure { code: prior.code, position: ir.err_pos },
+        _ -> prior
+    }
+}
+
+public machine load_failure(
+    ts: @|lex|::TokenStream,
+    prog: @|pops|::ProgramArena
+) -> CompilerFailure {
+    let code: u8 = match {
+        prog.err_kind != 0 -> prog.err_kind,
+        !ts.ok -> 6,
+        _ -> 0
+    };
+    let position: u64 = match {
+        prog.err_kind != 0 || !prog.ok -> prog.err_pos,
+        !ts.ok -> ts.err_pos,
+        _ -> 0
+    };
+    CompilerFailure { code: code, position: position }
+}
+
 public machine report_compiler_fail(
     cmd_name: @[u8],
     path: @[u8],
@@ -375,38 +412,9 @@ public machine report_compiler_fail(
     reaches |process_authority|::StandardOutput
     terminates?
 {
-    let code: u8 = match cs.err_kind != 0 {
-        true -> cs.err_kind,
-        _ ->
-            match ir.err_kind != 0 {
-                true -> ir.err_kind,
-                _ ->
-                    match prog.err_kind != 0 {
-                        true -> prog.err_kind,
-                        _ ->
-                            match !ts.ok {
-                                true -> 6,
-                                _ -> 0
-                            }
-                    }
-            }
-    };
-    let pos: u64 = match cs.err_kind != 0 {
-        true -> cs.err_pos,
-        _ ->
-            match !ir.ok || ir.err_kind != 0 {
-                true -> ir.err_pos,
-                _ ->
-                    match !prog.ok || prog.err_kind != 0 {
-                        true -> prog.err_pos,
-                        _ ->
-                            match !ts.ok {
-                                true -> ts.err_pos,
-                                _ -> 0
-                            }
-                    }
-            }
-    };
+    let failure: CompilerFailure = compiler_failure(ts, prog, ir, cs);
+    let code: u8 = failure.code;
+    let pos: u64 = failure.position;
     |console|::Console::write("FAIL ");
     |console|::Console::write(cmd_name);
     |console|::Console::write(" ");
@@ -604,27 +612,15 @@ public machine write_err_u64(
     }
 }
 
-public machine report_err_source_context(
+machine report_err_source_context(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
-    cs: @|cst|::CheckState
+    pos: u64
 )
     reaches |process_authority|::StandardError
     terminates?
 {
-    let pos: u64 = match cs.err_kind != 0 {
-        true -> cs.err_pos,
-        _ ->
-            match !ir.ok || ir.err_kind != 0 {
-                true -> ir.err_pos,
-                _ ->
-                    match !prog.ok || prog.err_kind != 0 {
-                        true -> prog.err_pos,
-                        _ -> 0
-                    }
-            }
-    };
     let did: u64 = ir.decl_id;
     let has_decl: bool = did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS;
     let has_pos: bool = pos < src.length;
@@ -807,10 +803,84 @@ public machine report_err_psi_dump(
     }
 }
 
-public machine report_err_compiler_fail(
+public machine project_site(
+    pool: @|pl_pool|::ProjectPool,
+    position: u64
+) -> |diag|::SourceSite {
+    match pool.streaming_mode {
+        true -> |diag|::SourceSite { offset: position, .. },
+        _ -> |diag|::resolve_source_site(@pool.file_src_start[..], @pool.file_src_len[..], pool.file_count, position)
+    }
+}
+
+public machine write_project_site(
+    pool: @|pl_pool|::ProjectPool,
+    file: u64,
+    position: u64
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    transition file < pool.file_count && file < |pl_pool|::MAX_LOADED_FILES && position > 0 {
+        true -> write_site(pool, file, position),
+        _ -> {
+        }
+    }
+
+    machine write_site(
+        pool: @|pl_pool|::ProjectPool,
+        file: u64,
+        site: u64
+    )
+        requires file < |pl_pool|::MAX_LOADED_FILES
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let start: u64 = pool.file_src_start[file];
+        let pkg: u64 = pool.file_pkg[file] as u64;
+        let rel_start: u64 = pool.file_path_start[file];
+        let rel_len: u64 = pool.file_path_len[file];
+        transition rel_len > 0 && start <= site && site < |pl_pool|::POOL_CAP && pkg < |pl_pool|::MAX_PKG_ROOTS && rel_start <= |pl_pool|::POOL_CAP
+                && rel_len <= |pl_pool|::POOL_CAP - rel_start {
+            true -> {
+                let pos: |diag|::LineSpan = |diag|::resolve_line_col(@pool.buf[start..site + 1], site - start);
+                let dir_start: u64 = pool.pkg_dir_start[pkg];
+                let dir_len: u64 = pool.pkg_dir_len[pkg];
+                let dir_end: u64 = match dir_start <= |pl_pool|::POOL_CAP && dir_len <= |pl_pool|::POOL_CAP && dir_len <= |pl_pool|::POOL_CAP - dir_start {
+                    true -> dir_start + dir_len,
+                    _ -> dir_start
+                };
+                |stderr_svc|::ErrorConsole::write("  at ");
+                match dir_start < dir_end && dir_end <= |pl_pool|::POOL_CAP {
+                    true -> {
+                        |stderr_svc|::ErrorConsole::write(@pool.buf[dir_start..dir_end]);
+                        match pool.buf[dir_end - 1] != 47 {
+                            true -> |stderr_svc|::ErrorConsole::write("/"),
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                |stderr_svc|::ErrorConsole::write(@pool.buf[rel_start..rel_start + rel_len]);
+                |stderr_svc|::ErrorConsole::write(":");
+                write_err_u64(pos.line as u64);
+                |stderr_svc|::ErrorConsole::write(":");
+                write_err_u64(pos.col as u64);
+                |stderr_svc|::ErrorConsole::write_line("");
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine report_project_failure(
     cmd_name: @[u8],
     path: @[u8],
     fallback_stage: @[u8],
+    pool: @|pl_pool|::ProjectPool,
     ts: @|lex|::TokenStream,
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -819,38 +889,37 @@ public machine report_err_compiler_fail(
     reaches |process_authority|::StandardError
     terminates?
 {
-    let code: u8 = match cs.err_kind != 0 {
-        true -> cs.err_kind,
-        _ ->
-            match ir.err_kind != 0 {
-                true -> ir.err_kind,
-                _ ->
-                    match prog.err_kind != 0 {
-                        true -> prog.err_kind,
-                        _ ->
-                            match !ts.ok {
-                                true -> 6,
-                                _ -> 0
-                            }
-                    }
-            }
+    let failure: CompilerFailure = compiler_failure(ts, prog, ir, cs);
+    let site: |diag|::SourceSite = project_site(pool, failure.position);
+    report_err_compiler_fail(cmd_name, path, fallback_stage, failure.code, site.offset, ts, prog, ir, cs);
+    match site.found {
+        true -> {
+            write_project_site(pool, site.file, failure.position);
+            match pool.len <= |pl_pool|::POOL_CAP {
+                true -> report_err_source_context(@pool.buf[0..pool.len], prog, ir, failure.position),
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
     };
-    let pos: u64 = match cs.err_kind != 0 {
-        true -> cs.err_pos,
-        _ ->
-            match !ir.ok || ir.err_kind != 0 {
-                true -> ir.err_pos,
-                _ ->
-                    match !prog.ok || prog.err_kind != 0 {
-                        true -> prog.err_pos,
-                        _ ->
-                            match !ts.ok {
-                                true -> ts.err_pos,
-                                _ -> 0
-                            }
-                    }
-            }
-    };
+}
+
+public machine report_err_compiler_fail(
+    cmd_name: @[u8],
+    path: @[u8],
+    fallback_stage: @[u8],
+    code: u8,
+    pos: u64,
+    ts: @|lex|::TokenStream,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
     |stderr_svc|::ErrorConsole::write("error: ");
     |stderr_svc|::ErrorConsole::write(cmd_name);
     |stderr_svc|::ErrorConsole::write(" ");

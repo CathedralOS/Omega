@@ -462,7 +462,7 @@ machine run_project(
         let cmd_rc: i32 = blocks? load_and_run_project(av, plan, path, out_path, use_stream_p2, plen0, pool, sidx, ts, prog, @mutable pol);
         let cmd_us: u64 = |lr_hlp|::elapsed_us_since(t_cmd);
         let ver_rc: i32 = match plan.verify && cmd_rc == 0 && plan.cmd == |cli_spec|::SCMD_BUILD && !pool.streaming_mode && pool.len <= |loader|::POOL_CAP {
-            true -> run_post_verify(plan, path, @pool.buf[0..pool.len], pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog),
+            true -> run_post_verify(plan, path, pool, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog),
             _ -> cmd_rc
         };
         let total_us: u64 = |lr_hlp|::elapsed_us_since(t_start);
@@ -870,7 +870,7 @@ machine run_project(
     machine run_post_verify(
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
-        src: @[u8],
+        pool: @|pl_pool|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
@@ -878,10 +878,11 @@ machine run_project(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
+        requires pool.len <= |pl_pool|::POOL_CAP
         reaches |process_authority|::StandardError
         terminates?
     {
-        let vrc: i32 = |lr_pol|::os_handle_check_loaded(path, src, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
+        let vrc: i32 = |lr_pol|::os_handle_check_loaded(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
         match (plan.verbose || plan.timings) && vrc == 0 {
             true -> |stderr_svc|::ErrorConsole::write_line("verify: ok"),
             _ -> {
@@ -1157,7 +1158,6 @@ machine run_project(
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
-        let src: @[u8] = @pool.buf[0..pool.len];
         let ms: u64 = plan.inspect_machine_start as u64;
         let ml: u64 = plan.inspect_machine_len as u64;
         let me: u64 = match ms <= 2048 && ml <= 2048 - ms {
@@ -1182,7 +1182,7 @@ machine run_project(
                 blocks? |lr_pol|::os_handle_emit_psi_loaded(
                     path,
                     out_path,
-                    src,
+                    pool,
                     req_efid,
                     req_ens,
                     req_enl,
@@ -1193,13 +1193,13 @@ machine run_project(
                     ts,
                     prog
                 ),
-            plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(path, src, bld_efid, bld_ens, bld_enl, pol, ts, prog),
+            plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(path, pool, bld_efid, bld_ens, bld_enl, pol, ts, prog),
             plan.cmd == |cli_spec|::SCMD_RUN ->
                 blocks? |lr_stm|::os_handle_run_loaded(
                     path,
                     av,
                     plan,
-                    src,
+                    pool,
                     req_efid,
                     req_ens,
                     req_enl,
@@ -1217,7 +1217,7 @@ machine run_project(
                     path,
                     out_path,
                     plan,
-                    src,
+                    pool,
                     bld_efid,
                     bld_ens,
                     bld_enl,
@@ -1233,7 +1233,6 @@ machine run_project(
                     av,
                     plan,
                     path,
-                    src,
                     pool,
                     pool.entry_fid,
                     pool.entry_name_start,
@@ -1247,7 +1246,7 @@ machine run_project(
                 blocks? |lr_pol|::os_handle_build_loaded(
                     path,
                     out_path,
-                    src,
+                    pool,
                     bld_efid,
                     bld_ens,
                     bld_enl,
@@ -1259,7 +1258,7 @@ machine run_project(
                     prog
                 ),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->
-                |lr_pol|::os_handle_psi_inspect_machine_loaded(path, src, @av.buf[ms..me], ts, prog),
+                |lr_pol|::os_handle_psi_inspect_machine_loaded(path, pool, @av.buf[ms..me], ts, prog),
             _ -> 64
         }
     }

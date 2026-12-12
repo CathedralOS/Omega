@@ -266,7 +266,7 @@ public machine os_handle_source_parse_leaf(
     transition rc == |cli_spec|::EXIT_COMPLETE {
         true -> 0,
         _ -> {
-            |lr_pol|::report_load_fail(path, |loader|::LOAD_ERR_INDEX, false, ts, prog);
+            |lr_pol|::report_load_fail(path, |loader|::LOAD_ERR_INDEX, false, |lr_hlp|::load_failure(ts, prog), ts, prog);
             1
         }
     }
@@ -276,7 +276,7 @@ public machine os_handle_run_loaded(
     path: @[u8],
     av: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan,
-    src: @[u8],
+    pool: @|pl_pool|::ProjectPool,
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
@@ -285,13 +285,14 @@ public machine os_handle_run_loaded(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
+    requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
     mutable pm: |pw_cod|::PsiModule;
     let disable_opt_mask: u64 = plan.disable_opt_mask;
-    let compiled: bool = compile_to_psi_leaf(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, plan.target, pol, ts, prog, @mutable pm);
+    let compiled: bool = compile_to_psi_leaf(path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, plan.target, pol, ts, prog, @mutable pm);
     transition compiled {
         true -> {
             match pm.has_native_provider_calls && (plan.target == |cli|::TGT_LINUX_X86_64 || plan.target == |cli|::TGT_NONE) {
@@ -345,7 +346,7 @@ public machine os_handle_run_loaded(
 
     machine compile_to_psi_leaf(
         path: @[u8],
-        src: @[u8],
+        pool: @|pl_pool|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
@@ -356,9 +357,11 @@ public machine os_handle_run_loaded(
         prog: @mutable |pops|::ProgramArena,
         pm: @mutable |pw_cod|::PsiModule
     ) -> bool
+        requires pool.len <= |pl_pool|::POOL_CAP
         reaches |process_authority|::StandardError
         terminates?
     {
+        let src: @[u8] = @pool.buf[0..pool.len];
         mutable ir: |psi|::TerminalMachine;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
@@ -424,7 +427,7 @@ public machine os_handle_run_loaded(
                 false
             },
             _ -> {
-                |lr_hlp|::report_err_compiler_fail("run", path, "psi", ts, prog, @ir, @cs);
+                |lr_hlp|::report_project_failure("run", path, "psi", pool, ts, prog, @ir, @cs);
                 false
             }
         }
@@ -521,7 +524,6 @@ public machine os_handle_build_multi_target(
     av: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan,
     path: @[u8],
-    src: @[u8],
     pool: @|pl_pool|::ProjectPool,
     entry_fid: u64,
     entry_name_s: u64,
@@ -536,13 +538,12 @@ public machine os_handle_build_multi_target(
     reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    blocks? walk_targets(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, 1, pol, ts, prog)
+    blocks? walk_targets(av, plan, path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, 1, pol, ts, prog)
 
     machine walk_targets(
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
-        src: @[u8],
         pool: @|pl_pool|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
@@ -559,7 +560,7 @@ public machine os_handle_build_multi_target(
         terminates?
     {
         transition tgt >= 1 && tgt <= 6 {
-            true -> blocks? step_target(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
+            true -> blocks? step_target(av, plan, path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
             _ -> 0
         }
     }
@@ -568,7 +569,6 @@ public machine os_handle_build_multi_target(
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
-        src: @[u8],
         pool: @|pl_pool|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
@@ -586,8 +586,8 @@ public machine os_handle_build_multi_target(
     {
         let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
         transition want {
-            true -> blocks? emit_one(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
-            _ -> blocks? walk_targets(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pol, ts, prog)
+            true -> blocks? emit_one(av, plan, path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
+            _ -> blocks? walk_targets(av, plan, path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pol, ts, prog)
         }
     }
 
@@ -595,7 +595,6 @@ public machine os_handle_build_multi_target(
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
-        src: @[u8],
         pool: @|pl_pool|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
@@ -617,7 +616,7 @@ public machine os_handle_build_multi_target(
                 |lr_hlp|::report_err_simple("build", path, "build.omg does not bind ProgramEntry for requested target");
                 1
             },
-            _ -> blocks? do_emit_one(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog)
+            _ -> blocks? do_emit_one(av, plan, path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog)
         }
     }
 
@@ -625,7 +624,6 @@ public machine os_handle_build_multi_target(
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
-        src: @[u8],
         pool: @|pl_pool|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
@@ -664,12 +662,12 @@ public machine os_handle_build_multi_target(
             _ -> 0
         };
         let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
-            true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, src, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog),
-            _ -> blocks? |lr_pol|::os_handle_build_loaded(path, fname, src, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog)
+            true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, pool, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog),
+            _ -> blocks? |lr_pol|::os_handle_build_loaded(path, fname, pool, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog)
         };
         pol.prov.active_target = orig_at;
         transition rc == 0 {
-            true -> blocks? walk_targets(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pol, ts, prog),
+            true -> blocks? walk_targets(av, plan, path, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pol, ts, prog),
             _ -> rc
         }
     }
@@ -678,7 +676,7 @@ public machine os_handle_build_multi_target(
         build_dir: @[u8],
         fname: @[u8],
         path: @[u8],
-        src: @[u8],
+        pool: @|pl_pool|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
@@ -689,6 +687,7 @@ public machine os_handle_build_multi_target(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
+        requires pool.len <= |pl_pool|::POOL_CAP
         blocks?
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -700,7 +699,7 @@ public machine os_handle_build_multi_target(
                 blocks? |lr_pol|::os_handle_build_loaded(
                     path,
                     @out_buf[0..olen],
-                    src,
+                    pool,
                     entry_fid,
                     entry_name_s,
                     entry_name_l,
@@ -723,7 +722,7 @@ public machine os_handle_build_compare_tests(
     path: @[u8],
     out_path: @[u8],
     plan: @|cli_spec|::SpecCliPlan,
-    src: @[u8],
+    pool: @|pl_pool|::ProjectPool,
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
@@ -734,15 +733,17 @@ public machine os_handle_build_compare_tests(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
+    requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
+    let src: @[u8] = @pool.buf[0..pool.len];
     // Leaf 1: compile & emit native executable, then verify on-disk executable header magic.
     let native_rc: i32 = blocks? |lr_pol|::os_handle_build_loaded(
         path,
         out_path,
-        src,
+        pool,
         entry_fid,
         entry_name_s,
         entry_name_l,
