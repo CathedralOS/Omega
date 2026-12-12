@@ -1,4 +1,5 @@
 use custody_reconciliation_and_payload.omg;
+use dependency_traversal_and_classification.omg;
 use initializer_destination_and_literals.omg;
 use initializer_leaves_and_normalized_arguments.omg;
 
@@ -518,4 +519,229 @@ public machine test_custody_reconciliation_and_lane_replacement()
     assert_equal_u32(out_ids[1u64], 5u32);
     assert_equal_u32(out_ids[2u64], 90u32);
     assert_equal_u32(out_ids[3u64], 91u32);
+}
+
+// 8. Constant call target classification distinguishes trait requirements, logical bindings, machine states, and deferred math defs.
+public machine test_constant_call_target_classification()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    let trait_req: |dependency_traversal_and_classification|::CallDispatchAction = |dependency_traversal_and_classification|::classify_constant_call_target(|dependency_traversal_and_classification|::CallTargetInput {
+        symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_STATE,
+        parent_kind: |dependency_traversal_and_classification|::SYM_KIND_OTHER,
+        parent_valid: true,
+        is_trait_requirement: true,
+        deferred_mode: false,
+        follow_dependencies: true
+    });
+    assert_equal_u32(trait_req.action as u32, |dependency_traversal_and_classification|::CALL_ACTION_LOGICAL_ONLY as u32);
+    assert_equal_bool(trait_req.pending_target_observation, true);
+
+    let machine_state: |dependency_traversal_and_classification|::CallDispatchAction = |dependency_traversal_and_classification|::classify_constant_call_target(|dependency_traversal_and_classification|::CallTargetInput {
+        symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_STATE,
+        parent_kind: |dependency_traversal_and_classification|::SYM_KIND_MACHINE,
+        parent_valid: true,
+        is_trait_requirement: false,
+        deferred_mode: false,
+        follow_dependencies: true
+    });
+    assert_equal_u32(machine_state.action as u32, |dependency_traversal_and_classification|::CALL_ACTION_MACHINE_CALL as u32);
+    assert_equal_bool(machine_state.queue_machine_target, true);
+    assert_equal_bool(machine_state.use_parent_as_machine, true);
+
+    let deferred_math: |dependency_traversal_and_classification|::CallDispatchAction = |dependency_traversal_and_classification|::classify_constant_call_target(|dependency_traversal_and_classification|::CallTargetInput {
+        symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_MATH_DEF,
+        parent_kind: |dependency_traversal_and_classification|::SYM_KIND_OTHER,
+        parent_valid: false,
+        is_trait_requirement: false,
+        deferred_mode: true,
+        follow_dependencies: true
+    });
+    assert_equal_u32(deferred_math.action as u32, |dependency_traversal_and_classification|::CALL_ACTION_TYPE_DECL as u32);
+
+    let strict_other: |dependency_traversal_and_classification|::CallDispatchAction = |dependency_traversal_and_classification|::classify_constant_call_target(|dependency_traversal_and_classification|::CallTargetInput {
+        symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_OTHER,
+        parent_kind: |dependency_traversal_and_classification|::SYM_KIND_OTHER,
+        parent_valid: false,
+        is_trait_requirement: false,
+        deferred_mode: false,
+        follow_dependencies: true
+    });
+    assert_equal_u32(strict_other.action as u32, |dependency_traversal_and_classification|::CALL_ACTION_ERROR_NON_MACHINE as u32);
+}
+
+// 9. Builtin call query gating and single-pass unique overload family reconciliation.
+public machine test_constant_call_queries_and_overload_selection()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(
+        |dependency_traversal_and_classification|::classify_constant_call_query(
+            |dependency_traversal_and_classification|::BUILTIN_CODE_LAYOUT,
+            false,
+            false,
+            false
+        ) as u32,
+        |dependency_traversal_and_classification|::CALL_QUERY_ERROR_CODE_LAYOUT as u32
+    );
+    assert_equal_u32(
+        |dependency_traversal_and_classification|::classify_constant_call_query(
+            |dependency_traversal_and_classification|::BUILTIN_ADDRESS_OF,
+            false,
+            false,
+            false
+        ) as u32,
+        |dependency_traversal_and_classification|::CALL_QUERY_ERROR_ADDRESS_OF as u32
+    );
+    assert_equal_u32(
+        |dependency_traversal_and_classification|::classify_constant_call_query(|dependency_traversal_and_classification|::BUILTIN_NONE, false, true, false) as u32,
+        |dependency_traversal_and_classification|::CALL_QUERY_LAYOUT_OBSERVATION as u32
+    );
+
+    mutable candidates: [u32; 3];
+    candidates[0u64] = 11u32;
+    candidates[1u64] = 22u32;
+    candidates[2u64] = 33u32;
+
+    mutable candidate_decls: [u64; 3];
+    candidate_decls[0u64] = 1001u64;
+    candidate_decls[1u64] = 1002u64;
+    candidate_decls[2u64] = 1003u64;
+
+    mutable selected_spans: [u64; 2];
+    selected_spans[0u64] = 500u64;
+    selected_spans[1u64] = 600u64;
+
+    mutable selected_decls: [u64; 2];
+    selected_decls[0u64] = 1002u64;
+    selected_decls[1u64] = 9999u64;
+
+    let chosen: |dependency_traversal_and_classification|::OverloadSelectionResult = |dependency_traversal_and_classification|::select_unique_constant_overload(
+        @candidates[..],
+        @candidate_decls[..],
+        @selected_spans[..],
+        @selected_decls[..],
+        500u64
+    );
+    assert_equal_u32(chosen.status as u32, |dependency_traversal_and_classification|::OVERLOAD_SELECTED as u32);
+    assert_equal_u32(chosen.selected_candidate, 22u32);
+
+    let outside: |dependency_traversal_and_classification|::OverloadSelectionResult = |dependency_traversal_and_classification|::select_unique_constant_overload(
+        @candidates[..],
+        @candidate_decls[..],
+        @selected_spans[..],
+        @selected_decls[..],
+        600u64
+    );
+    assert_equal_u32(outside.status as u32, |dependency_traversal_and_classification|::OVERLOAD_OUTSIDE_FAMILY as u32);
+
+    // Duplicate selection for same target_span reports ambiguity.
+    selected_spans[1u64] = 500u64;
+    let ambiguous: |dependency_traversal_and_classification|::OverloadSelectionResult = |dependency_traversal_and_classification|::select_unique_constant_overload(
+        @candidates[..],
+        @candidate_decls[..],
+        @selected_spans[..],
+        @selected_decls[..],
+        500u64
+    );
+    assert_equal_u32(ambiguous.status as u32, |dependency_traversal_and_classification|::OVERLOAD_AMBIGUOUS_CHOICE as u32);
+}
+
+// 10. Iterative expression/type dependency closure enforces DeclarationReadiness and fixed-core exemptions.
+public machine test_constant_dependency_closure_traversal()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: Expr (initializer op) -> edges [1, 2, 3]
+    // Node 1: Data -> edge [4]
+    // Node 2: User MathDef -> edge [4] (only followed in DeclarationReadiness)
+    // Node 3: Fixed-core MathDef -> edge [4] (never expanded)
+    // Node 4: Expr (initializer op) -> no children
+    mutable nodes: [|dependency_traversal_and_classification|::DepWorkNode; 5];
+    nodes[0u64] = |dependency_traversal_and_classification|::DepWorkNode {
+        node_kind: |dependency_traversal_and_classification|::DEP_NODE_EXPR,
+        symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_OTHER,
+        child_start: 0u32,
+        child_count: 3u32,
+        is_fixed_core: false,
+        is_builtin_member: false,
+        is_initializer_op: true
+    };
+    nodes[1u64] = |dependency_traversal_and_classification|::DepWorkNode {
+        node_kind: |dependency_traversal_and_classification|::DEP_NODE_TYPE_DECL,
+        symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_DATA,
+        child_start: 3u32,
+        child_count: 1u32,
+        is_fixed_core: false,
+        is_builtin_member: false,
+        is_initializer_op: false
+    };
+    nodes[2u64] = |dependency_traversal_and_classification|::DepWorkNode {
+        node_kind: |dependency_traversal_and_classification|::DEP_NODE_TYPE_DECL,
+        symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_MATH_DEF,
+        child_start: 4u32,
+        child_count: 1u32,
+        is_fixed_core: false,
+        is_builtin_member: false,
+        is_initializer_op: false
+    };
+    nodes[3u64] = |dependency_traversal_and_classification|::DepWorkNode {
+        node_kind: |dependency_traversal_and_classification|::DEP_NODE_TYPE_DECL,
+        symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_MATH_DEF,
+        child_start: 5u32,
+        child_count: 1u32,
+        is_fixed_core: true,
+        is_builtin_member: false,
+        is_initializer_op: false
+    };
+    nodes[4u64] = |dependency_traversal_and_classification|::DepWorkNode {
+        node_kind: |dependency_traversal_and_classification|::DEP_NODE_EXPR,
+        symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_OTHER,
+        child_start: 0u32,
+        child_count: 0u32,
+        is_fixed_core: false,
+        is_builtin_member: false,
+        is_initializer_op: true
+    };
+
+    mutable edges: [u32; 6];
+    edges[0u64] = 1u32;
+    edges[1u64] = 2u32;
+    edges[2u64] = 3u32;
+    edges[3u64] = 4u32;
+    edges[4u64] = 4u32;
+    edges[5u64] = 4u32;
+
+    mutable visited: [u8; 5];
+    mutable work_stack: [u32; 16];
+
+    let readiness: |dependency_traversal_and_classification|::DepClosureSummary = |dependency_traversal_and_classification|::traverse_constant_dependency_closure(
+        @nodes[..],
+        @edges[..],
+        0u32,
+        true,
+        true,
+        @mutable visited[..],
+        @mutable work_stack[..]
+    );
+    assert_equal_u32(readiness.visited_nodes, 5u32);
+    assert_equal_u32(readiness.recorded_operators, 2u32);
+    assert_equal_u32(readiness.followed_math_or_prop, 1u32);
+    assert_equal_u32(readiness.followed_data_or_alias, 1u32);
+
+    // Authored mode (declaration_readiness = false) does not expand MathDef (node 2).
+    let authored: |dependency_traversal_and_classification|::DepClosureSummary = |dependency_traversal_and_classification|::traverse_constant_dependency_closure(
+        @nodes[..],
+        @edges[..],
+        0u32,
+        true,
+        false,
+        @mutable visited[..],
+        @mutable work_stack[..]
+    );
+    assert_equal_u32(authored.followed_math_or_prop, 0u32);
+    assert_equal_u32(authored.followed_data_or_alias, 1u32);
 }
