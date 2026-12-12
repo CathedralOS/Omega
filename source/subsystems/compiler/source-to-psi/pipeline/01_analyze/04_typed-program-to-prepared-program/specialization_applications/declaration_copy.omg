@@ -529,13 +529,13 @@ public data BatchedStateCopyPlan [copy] {
 machine type_ref_may_contain_embedded_expr(
     nodes: @[TypeRefNodeSpec],
     index: u64,
-    fuel: u64
+    depth: u64
 ) -> bool
     requires nodes.length <= 4096u64
-    requires fuel <= nodes.length
-    terminates by fuel
+    requires depth <= nodes.length
+    terminates by nodes.length - depth
 {
-    transition fuel == 0u64 {
+    transition depth == nodes.length {
         true -> true,
         false -> {
             transition index < nodes.length {
@@ -550,7 +550,7 @@ machine type_ref_may_contain_embedded_expr(
                                 true -> {
                                     transition node.child_index == TY_CHILD_NONE {
                                         true -> false,
-                                        false -> type_ref_may_contain_embedded_expr(nodes, node.child_index as u64, fuel - 1u64)
+                                        false -> type_ref_may_contain_embedded_expr(nodes, node.child_index as u64, depth + 1u64)
                                     }
                                 }
                             }
@@ -586,7 +586,7 @@ machine prefilter_type_refs_loop(
             let r: u32 = refs[cursor];
             let may_have: bool = match r == TY_CHILD_NONE {
                 true -> false,
-                false -> type_ref_may_contain_embedded_expr(nodes, r as u64, nodes.length)
+                false -> type_ref_may_contain_embedded_expr(nodes, r as u64, 0u64)
             };
             transition may_have {
                 true -> prefilter_type_refs_loop(nodes, refs, cursor + 1u64, needs_staging + 1u64, skipped),
