@@ -1,0 +1,203 @@
+use {wire}/digest_encoder.omg as dde;
+use file_read_drift.omg as fr;
+use source_frontier.omg as sf;
+
+public trait SourceFrontierAndFileReadTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine digests_equal(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    walk(a, b, 0u64)
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        idx: u64
+    ) -> bool
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx == 32u64 {
+            true -> true,
+            _ -> {
+                transition a[idx] != b[idx] {
+                    true -> false,
+                    _ -> walk(a, b, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `file_read.rs` 4-point drift checks and chunked BLAKE3 streaming.
+public machine test_drift_checked_canonical_file_hash()
+    satisfies SourceFrontierAndFileReadTests::run
+    crashes? Trap
+{
+    let payload: [u8; 25] = "public machine entry() {}";
+    let base: |fr|::CanonicalFileMetadata = |fr|::CanonicalFileMetadata {
+        is_file: true,
+        byte_length: 25u64,
+        permissions_mode: 420u32,
+        modified_secs: 1700000000i64,
+        modified_nanos: 123u32,
+        is_unix: true,
+        dev: 1u64,
+        ino: 999u64,
+        ctime_secs: 1700000000i64,
+        ctime_nanos: 123i64,
+        creation_time: 0u64,
+        file_attributes: 0u32
+    };
+    mutable enc: |dde|::DomainDigestEncoder;
+
+    // Single-shot reference BLAKE3 digest.
+    |dde|::dde_init(@mutable enc, "");
+    |dde|::dde_raw(@mutable enc, @payload[..]);
+    let expected: [u8; 32] = |dde|::dde_finish(@mutable enc);
+
+    // 7-byte chunked streaming must match single-shot BLAKE3 byte-for-byte.
+    let ok_res: |fr|::DriftCheckedHashResult = |fr|::hash_canonical_source_file_checked(@mutable enc, base, base, base, base, @payload[..], 7u64);
+    require_true(ok_res.status == |fr|::FILE_READ_OK && ok_res.observed_bytes == 25u64);
+    require_true(digests_equal(@ok_res.digest, @expected));
+
+    // Inode swap before open -> FILE_READ_ERR_CHANGED_BEFORE_READ.
+    mutable swapped_ino: |fr|::CanonicalFileMetadata = base;
+    swapped_ino.ino = 1000u64;
+    let r_open: |fr|::DriftCheckedHashResult = |fr|::hash_canonical_source_file_checked(
+        @mutable enc,
+        base,
+        swapped_ino,
+        swapped_ino,
+        swapped_ino,
+        @payload[..],
+        7u64
+    );
+    require_true(r_open.status == |fr|::FILE_READ_ERR_CHANGED_BEFORE_READ);
+
+    // File grew during read -> FILE_READ_ERR_GREW_DURING_READ.
+    mutable smaller: |fr|::CanonicalFileMetadata = base;
+    smaller.byte_length = 20u64;
+    let r_grew: |fr|::DriftCheckedHashResult = |fr|::hash_canonical_source_file_checked(@mutable enc, smaller, smaller, smaller, smaller, @payload[..], 7u64);
+    require_true(r_grew.status == |fr|::FILE_READ_ERR_GREW_DURING_READ);
+
+    // Short EOF -> FILE_READ_ERR_SIZE_MISMATCH_AT_EOF.
+    let r_short: |fr|::DriftCheckedHashResult = |fr|::hash_canonical_source_file_checked(@mutable enc, base, base, base, base, @payload[0..10], 7u64);
+    require_true(r_short.status == |fr|::FILE_READ_ERR_SIZE_MISMATCH_AT_EOF);
+
+    // mtime changed at EOF -> FILE_READ_ERR_CHANGED_AT_EOF.
+    mutable changed_mtime: |fr|::CanonicalFileMetadata = base;
+    changed_mtime.modified_nanos = 124u32;
+    let r_eof: |fr|::DriftCheckedHashResult = |fr|::hash_canonical_source_file_checked(
+        @mutable enc,
+        base,
+        base,
+        changed_mtime,
+        changed_mtime,
+        @payload[..],
+        7u64
+    );
+    require_true(r_eof.status == |fr|::FILE_READ_ERR_CHANGED_AT_EOF);
+
+    // Final symlink_metadata permissions changed -> FILE_READ_ERR_CHANGED_FINAL_STAT.
+    mutable changed_perm: |fr|::CanonicalFileMetadata = base;
+    changed_perm.permissions_mode = 493u32;
+    let r_final: |fr|::DriftCheckedHashResult = |fr|::hash_canonical_source_file_checked(@mutable enc, base, base, base, changed_perm, @payload[..], 7u64);
+    require_true(r_final.status == |fr|::FILE_READ_ERR_CHANGED_FINAL_STAT);
+}
+
+// Mirrors `frontier.rs` and `checkpoint.rs` sorted lookup, toolchain admission,
+// visited operand dedup, and described entry seeding.
+public machine test_source_frontier_and_checkpoint_seeding()
+    satisfies SourceFrontierAndFileReadTests::run
+    crashes? Trap
+{
+    // Sorted unique `build_files` insertion and fast-path lookup.
+    mutable build_files: [u64; 4];
+    let i1: |sf|::SortedInsertResult = |sf|::insert_sorted_unique_u64(@mutable build_files[..], 0u64, 30u64);
+    require_true(i1.status == |sf|::INSERT_OK_NEW && i1.new_len == 1u64);
+    let i2: |sf|::SortedInsertResult = |sf|::insert_sorted_unique_u64(@mutable build_files[..], 1u64, 10u64);
+    require_true(i2.status == |sf|::INSERT_OK_NEW && i2.new_len == 2u64);
+    let i3: |sf|::SortedInsertResult = |sf|::insert_sorted_unique_u64(@mutable build_files[..], 2u64, 20u64);
+    require_true(i3.status == |sf|::INSERT_OK_NEW && i3.new_len == 3u64);
+    let i4: |sf|::SortedInsertResult = |sf|::insert_sorted_unique_u64(@mutable build_files[..], 3u64, 20u64);
+    require_true(i4.status == |sf|::INSERT_OK_ALREADY_PRESENT && i4.new_len == 3u64);
+    require_true(build_files[0u64] == 10u64 && build_files[1u64] == 20u64 && build_files[2u64] == 30u64);
+    require_true(|sf|::registered_root_contains_build_file(@build_files[..], 3u64, 10u64));
+    require_true(|sf|::registered_root_contains_build_file(@build_files[..], 3u64, 20u64));
+    require_true(|sf|::registered_root_contains_build_file(@build_files[..], 3u64, 30u64));
+    require_true(!|sf|::registered_root_contains_build_file(@build_files[..], 3u64, 15u64));
+
+    // admit_toolchain_capture validation.
+    let core_rows_ok: [|sf|::SelectedCoreFileRow; 2] = [
+        |sf|::SelectedCoreFileRow {
+            under_core_root: false,
+            origin: |sf|::ORIGIN_USER,
+            expected_core_origin: |sf|::ORIGIN_TOOLCHAIN,
+            has_package_identity: true,
+            bytes_match_capture: false
+        },
+        |sf|::SelectedCoreFileRow {
+            under_core_root: true,
+            origin: |sf|::ORIGIN_TOOLCHAIN,
+            expected_core_origin: |sf|::ORIGIN_TOOLCHAIN,
+            has_package_identity: false,
+            bytes_match_capture: true
+        }
+    ];
+    let core_rows_drift: [|sf|::SelectedCoreFileRow; 1] = [|sf|::SelectedCoreFileRow { under_core_root: true, origin: |sf|::ORIGIN_TOOLCHAIN, expected_core_origin: |sf|::ORIGIN_TOOLCHAIN, has_package_identity: false, bytes_match_capture: false }];
+    require_true(|sf|::validate_admit_toolchain_capture(true, true, true, @core_rows_ok[..]) == |sf|::TOOLCHAIN_ADMIT_OK);
+    require_true(|sf|::validate_admit_toolchain_capture(false, false, false, @core_rows_ok[..]) == |sf|::TOOLCHAIN_ADMIT_ERR_ROOT_MISMATCH);
+    require_true(|sf|::validate_admit_toolchain_capture(true, true, false, @core_rows_ok[..]) == |sf|::TOOLCHAIN_ADMIT_ERR_ORIGINAL_CAPTURE_MISMATCH);
+    require_true(|sf|::validate_admit_toolchain_capture(true, false, false, @core_rows_drift[..]) == |sf|::TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT);
+
+    // checkpoint::insert_visited_operand sorted dedup (fast append + middle insert + duplicate reject).
+    mutable visited: [|sf|::OperandVisitKey; 4];
+    let v1: |sf|::SortedInsertResult = |sf|::insert_visited_operand(@mutable visited[..], 0u64, |sf|::OperandVisitKey { source_id: 1u64, alias_id: 2u64 });
+    require_true(v1.status == |sf|::INSERT_OK_NEW && v1.new_len == 1u64);
+    let v2: |sf|::SortedInsertResult = |sf|::insert_visited_operand(@mutable visited[..], 1u64, |sf|::OperandVisitKey { source_id: 3u64, alias_id: 1u64 });
+    require_true(v2.status == |sf|::INSERT_OK_NEW && v2.new_len == 2u64);
+    let v3: |sf|::SortedInsertResult = |sf|::insert_visited_operand(@mutable visited[..], 2u64, |sf|::OperandVisitKey { source_id: 2u64, alias_id: 5u64 });
+    require_true(v3.status == |sf|::INSERT_OK_NEW && v3.new_len == 3u64);
+    let v4: |sf|::SortedInsertResult = |sf|::insert_visited_operand(@mutable visited[..], 3u64, |sf|::OperandVisitKey { source_id: 2u64, alias_id: 5u64 });
+    require_true(v4.status == |sf|::INSERT_OK_ALREADY_PRESENT && v4.new_len == 3u64);
+    require_true(visited[0u64].source_id == 1u64 && visited[1u64].source_id == 2u64 && visited[2u64].source_id == 3u64);
+
+    // checkpoint::seed_described_entries gate.
+    let good_desc: |sf|::DescribedEntrySeedInput = |sf|::DescribedEntrySeedInput {
+        has_owner: true,
+        origin: |sf|::ORIGIN_USER,
+        resolution_stratum: |sf|::STRATUM_BASE,
+        dependency_scope: |sf|::SCOPE_PRODUCT,
+        package_root_matches: true,
+        package_for_source_matches: true,
+        owner_in_closure: true,
+        has_captured_namespace: true,
+        capture_bytes_match: true
+    };
+    require_true(|sf|::should_seed_described_entry(good_desc));
+    mutable bad_desc: |sf|::DescribedEntrySeedInput = good_desc;
+    bad_desc.capture_bytes_match = false;
+    require_true(!|sf|::should_seed_described_entry(bad_desc));
+}

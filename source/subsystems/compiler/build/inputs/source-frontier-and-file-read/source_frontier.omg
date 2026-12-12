@@ -1,0 +1,410 @@
+// Sorted frontier lookup/insertion helpers, toolchain capture verification,
+// visited operand deduplication, and described Product entry seeding gates.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/build/inputs/source/source_imports/frontier.rs`
+// - `source-rust/subsystems/compiler/build/inputs/source/assembly/checkpoint.rs`
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_TOOLCHAIN: u8 = 1u8;
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_CURRENT_EXT: u8 = 1u8;
+public const STRATUM_DEP_EXT: u8 = 2u8;
+
+public const SCOPE_PRODUCT: u8 = 0u8;
+public const SCOPE_BUILD: u8 = 1u8;
+
+public const TOOLCHAIN_ADMIT_OK: u8 = 0u8;
+public const TOOLCHAIN_ADMIT_ERR_ROOT_MISMATCH: u8 = 1u8;
+public const TOOLCHAIN_ADMIT_ERR_ORIGINAL_CAPTURE_MISMATCH: u8 = 2u8;
+public const TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT: u8 = 3u8;
+
+public const INSERT_OK_NEW: u8 = 0u8;
+public const INSERT_OK_ALREADY_PRESENT: u8 = 1u8;
+public const INSERT_ERR_CAPACITY: u8 = 2u8;
+
+public data SearchIndexResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data SortedInsertResult [copy] {
+    status: u8;
+    new_len: u64;
+}
+
+public data SelectedCoreFileRow [copy] {
+    under_core_root: bool;
+    origin: u8;
+    expected_core_origin: u8;
+    has_package_identity: bool;
+    bytes_match_capture: bool;
+}
+
+public data OperandVisitKey [copy] {
+    source_id: u64;
+    alias_id: u64;
+}
+
+public data DescribedEntrySeedInput [copy] {
+    has_owner: bool;
+    origin: u8;
+    resolution_stratum: u8;
+    dependency_scope: u8;
+    package_root_matches: bool;
+    package_for_source_matches: bool;
+    owner_in_closure: bool;
+    has_captured_namespace: bool;
+    capture_bytes_match: bool;
+}
+
+// Mirrors `frontier.rs::search_sorted_by` over sorted `u64` file IDs with
+// first/last fast paths and binary search.
+public machine search_sorted_u64(
+    sorted: @[u64],
+    len: u64,
+    target: u64
+) -> SearchIndexResult
+    requires len <= sorted.length
+    ensures result.index <= len
+{
+    transition len == 0u64 {
+        true -> SearchIndexResult { found: false, index: 0u64 },
+        _ -> {
+            let first: u64 = sorted[0u64];
+            transition first == target {
+                true -> SearchIndexResult { found: true, index: 0u64 },
+                _ -> {
+                    transition first > target {
+                        true -> SearchIndexResult { found: false, index: 0u64 },
+                        _ -> {
+                            let last_idx: u64 = len - 1u64;
+                            transition last_idx == 0u64 {
+                                true -> SearchIndexResult { found: false, index: 1u64 },
+                                _ -> {
+                                    let last: u64 = sorted[last_idx];
+                                    transition last == target {
+                                        true -> SearchIndexResult { found: true, index: last_idx },
+                                        _ -> {
+                                            transition last < target {
+                                                true -> SearchIndexResult { found: false, index: len },
+                                                _ -> {
+                                                    transition last_idx == 1u64 {
+                                                        true -> SearchIndexResult { found: false, index: 1u64 },
+                                                        _ -> bsearch(sorted, len, target, 1u64, last_idx - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine bsearch(
+        sorted: @[u64],
+        len: u64,
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> SearchIndexResult
+        requires len <= sorted.length
+        requires lo <= len
+        requires span <= len - lo
+        ensures result.index <= len
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> SearchIndexResult { found: false, index: lo },
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half <= len - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let val: u64 = sorted[mid];
+                        transition val == target {
+                            true -> SearchIndexResult { found: true, index: mid },
+                            _ -> {
+                                transition val < target {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem >= 1u64 {
+                                            true -> bsearch(sorted, len, target, mid + 1u64, rem - 1u64),
+                                            _ -> SearchIndexResult { found: false, index: lo }
+                                        }
+                                    },
+                                    _ -> bsearch(sorted, len, target, lo, half)
+                                }
+                            }
+                        }
+                    },
+                    _ -> SearchIndexResult { found: false, index: lo }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `frontier.rs::RegisteredPackageRoot::contains_build_file`.
+public machine registered_root_contains_build_file(
+    build_files_sorted: @[u64],
+    len: u64,
+    file_id: u64
+) -> bool
+    requires len <= build_files_sorted.length
+{
+    let hit: SearchIndexResult = search_sorted_u64(build_files_sorted, len, file_id);
+    hit.found
+}
+
+// Inserts `file_id` into sorted unique `build_files` slice.
+public machine insert_sorted_unique_u64(
+    buf: @mutable [u64],
+    len: u64,
+    file_id: u64
+) -> SortedInsertResult
+    requires len <= buf.length
+{
+    let hit: SearchIndexResult = search_sorted_u64(@buf[..], len, file_id);
+    transition hit.found {
+        true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+        _ -> {
+            transition len == buf.length {
+                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
+                _ -> shift_right(buf, len, hit.index, len, file_id)
+            }
+        }
+    }
+    machine shift_right(
+        buf: @mutable [u64],
+        len: u64,
+        pos: u64,
+        cur: u64,
+        val: u64
+    ) -> SortedInsertResult
+        requires len < buf.length
+        requires pos <= cur
+        requires cur <= len
+        terminates by cur - pos
+    {
+        transition cur == pos {
+            true -> {
+                buf[pos] = val;
+                SortedInsertResult { status: INSERT_OK_NEW, new_len: len + 1u64 }
+            },
+            _ -> {
+                buf[cur] = buf[cur - 1u64];
+                shift_right(buf, len, pos, cur - 1u64, val)
+            }
+        }
+    }
+}
+
+// Mirrors `frontier.rs::SourceStorage::admit_toolchain_capture` validation checks.
+public machine validate_admit_toolchain_capture(
+    capture_root_matches_core: bool,
+    has_existing_core_capture: bool,
+    existing_capture_matches: bool,
+    selected_files: @[SelectedCoreFileRow]
+) -> u8 {
+    transition !capture_root_matches_core {
+        true -> TOOLCHAIN_ADMIT_ERR_ROOT_MISMATCH,
+        _ -> {
+            transition has_existing_core_capture && !existing_capture_matches {
+                true -> TOOLCHAIN_ADMIT_ERR_ORIGINAL_CAPTURE_MISMATCH,
+                _ -> walk(selected_files, 0u64)
+            }
+        }
+    }
+    machine walk(
+        selected_files: @[SelectedCoreFileRow],
+        idx: u64
+    ) -> u8
+        requires idx <= selected_files.length
+        terminates by selected_files.length - idx
+    {
+        transition idx == selected_files.length {
+            true -> TOOLCHAIN_ADMIT_OK,
+            _ -> {
+                let row: SelectedCoreFileRow = selected_files[idx];
+                transition !row.under_core_root {
+                    true -> walk(selected_files, idx + 1u64),
+                    _ -> {
+                        let ok: bool = row.origin == row.expected_core_origin && !row.has_package_identity && row.bytes_match_capture;
+                        transition !ok {
+                            true -> TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT,
+                            _ -> walk(selected_files, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cmp_operand_key(
+    a: OperandVisitKey,
+    b: OperandVisitKey
+) -> i8 {
+    transition a.source_id < b.source_id {
+        true -> -1i8,
+        _ -> {
+            transition a.source_id > b.source_id {
+                true -> 1i8,
+                _ -> {
+                    transition a.alias_id < b.alias_id {
+                        true -> -1i8,
+                        _ -> {
+                            transition a.alias_id > b.alias_id {
+                                true -> 1i8,
+                                _ -> 0i8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine search_sorted_operand(
+    sorted: @[OperandVisitKey],
+    len: u64,
+    target: OperandVisitKey
+) -> SearchIndexResult
+    requires len <= sorted.length
+    ensures result.index <= len
+{
+    bsearch(sorted, len, target, 0u64, len)
+    machine bsearch(
+        sorted: @[OperandVisitKey],
+        len: u64,
+        target: OperandVisitKey,
+        lo: u64,
+        span: u64
+    ) -> SearchIndexResult
+        requires len <= sorted.length
+        requires lo <= len
+        requires span <= len - lo
+        ensures result.index <= len
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> SearchIndexResult { found: false, index: lo },
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half <= len - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let c: i8 = cmp_operand_key(sorted[mid], target);
+                        transition c == 0i8 {
+                            true -> SearchIndexResult { found: true, index: mid },
+                            _ -> {
+                                transition c < 0i8 {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem >= 1u64 {
+                                            true -> bsearch(sorted, len, target, mid + 1u64, rem - 1u64),
+                                            _ -> SearchIndexResult { found: false, index: lo }
+                                        }
+                                    },
+                                    _ -> bsearch(sorted, len, target, lo, half)
+                                }
+                            }
+                        }
+                    },
+                    _ -> SearchIndexResult { found: false, index: lo }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `checkpoint.rs::insert_visited_operand` with fast-path append when
+// strictly greater than the last inserted element.
+public machine insert_visited_operand(
+    visited: @mutable [OperandVisitKey],
+    len: u64,
+    key: OperandVisitKey
+) -> SortedInsertResult
+    requires len <= visited.length
+{
+    transition len == 0u64 {
+        true -> {
+            transition visited.length == 0u64 {
+                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: 0u64 },
+                _ -> {
+                    visited[0u64] = key;
+                    SortedInsertResult { status: INSERT_OK_NEW, new_len: 1u64 }
+                }
+            }
+        },
+        _ -> {
+            let last_cmp: i8 = cmp_operand_key(visited[len - 1u64], key);
+            transition last_cmp == 0i8 {
+                true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+                _ -> {
+                    transition last_cmp < 0i8 {
+                        true -> {
+                            transition len == visited.length {
+                                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
+                                _ -> {
+                                    visited[len] = key;
+                                    SortedInsertResult { status: INSERT_OK_NEW, new_len: len + 1u64 }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let hit: SearchIndexResult = search_sorted_operand(@visited[..], len, key);
+                            transition hit.found {
+                                true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+                                _ -> {
+                                    transition len == visited.length {
+                                        true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
+                                        _ -> shift_right(visited, len, hit.index, len, key)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine shift_right(
+        buf: @mutable [OperandVisitKey],
+        len: u64,
+        pos: u64,
+        cur: u64,
+        val: OperandVisitKey
+    ) -> SortedInsertResult
+        requires len < buf.length
+        requires pos <= cur
+        requires cur <= len
+        terminates by cur - pos
+    {
+        transition cur == pos {
+            true -> {
+                buf[pos] = val;
+                SortedInsertResult { status: INSERT_OK_NEW, new_len: len + 1u64 }
+            },
+            _ -> {
+                buf[cur] = buf[cur - 1u64];
+                shift_right(buf, len, pos, cur - 1u64, val)
+            }
+        }
+    }
+}
+
+// Mirrors `checkpoint.rs::seed_described_entries` admission predicate.
+public machine should_seed_described_entry(
+    input: DescribedEntrySeedInput
+) -> bool {
+    input.has_owner && input.origin == ORIGIN_USER && input.resolution_stratum == STRATUM_BASE && input.dependency_scope == SCOPE_PRODUCT && input.package_root_matches
+        && input.package_for_source_matches && input.owner_in_closure && input.has_captured_namespace && input.capture_bytes_match
+}
