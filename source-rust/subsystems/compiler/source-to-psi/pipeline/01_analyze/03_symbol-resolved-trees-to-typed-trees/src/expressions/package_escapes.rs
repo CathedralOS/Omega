@@ -38,7 +38,7 @@ pub(crate) fn check_cohort(
     }
     if named_by_state.len() > 1 && !named_by_state.is_sorted_by_key(|&(state, _, _)| sym_key(state))
     {
-        named_by_state.sort_by_key(|&(state, _, _)| sym_key(state));
+        named_by_state.sort_unstable_by_key(|&(state, _, _)| sym_key(state));
     }
 
     let mut typed_by_state: Vec<(SymbolHandle, &typed::package_openings::PackageOpening)> =
@@ -47,12 +47,20 @@ pub(crate) fn check_cohort(
         typed_by_state.push((opening.state, opening));
     }
     if typed_by_state.len() > 1 && !typed_by_state.is_sorted_by_key(|&(state, _)| sym_key(state)) {
-        typed_by_state.sort_by_key(|&(state, _)| sym_key(state));
+        typed_by_state.sort_unstable_by_key(|&(state, _)| sym_key(state));
     }
 
     if named_by_state.is_empty() && typed_by_state.is_empty() {
         return Ok(());
     }
+
+    let named_bounds = named_by_state.first().zip(named_by_state.last()).map(
+        |(&(first_state, _, _), &(last_state, _, _))| (sym_key(first_state), sym_key(last_state)),
+    );
+    let typed_bounds = typed_by_state
+        .first()
+        .zip(typed_by_state.last())
+        .map(|(&(first_state, _), &(last_state, _))| (sym_key(first_state), sym_key(last_state)));
 
     let mut witnesses: Vec<(SymbolHandle, PackageSubject)> = Vec::new();
     for (ordinal, machine) in program.machines().iter().enumerate() {
@@ -61,15 +69,17 @@ pub(crate) fn check_cohort(
         }
         for state in program.machine_states(machine) {
             let state_key = sym_key(state.symbol);
-            let named_start = if named_by_state.is_empty() {
-                0
-            } else {
-                named_by_state.partition_point(|&(s, _, _)| sym_key(s) < state_key)
+            let named_start = match named_bounds {
+                Some((min_key, max_key)) if state_key >= min_key && state_key <= max_key => {
+                    named_by_state.partition_point(|&(s, _, _)| sym_key(s) < state_key)
+                }
+                _ => named_by_state.len(),
             };
-            let typed_start = if typed_by_state.is_empty() {
-                0
-            } else {
-                typed_by_state.partition_point(|&(s, _)| sym_key(s) < state_key)
+            let typed_start = match typed_bounds {
+                Some((min_key, max_key)) if state_key >= min_key && state_key <= max_key => {
+                    typed_by_state.partition_point(|&(s, _)| sym_key(s) < state_key)
+                }
+                _ => typed_by_state.len(),
             };
             let has_named = named_by_state
                 .get(named_start)
@@ -164,10 +174,10 @@ struct Scope<'program> {
 
 /// Only locals and parameters carrying this opening's witness need a row.
 /// Keep full symbol handles so reusing an arena slot cannot revive a binding.
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct WitnessBindings(Vec<WitnessBinding>);
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct WitnessBinding {
     symbol: SymbolHandle,
     stale: bool,
@@ -225,9 +235,18 @@ impl WitnessBindings {
             self.0 = other.0;
             return;
         }
+        if self.0 == other.0 {
+            return;
+        }
         if other.0.len() == 1 {
             let binding = other.0[0];
             self.record(binding.symbol, binding.stale);
+            return;
+        }
+        if let Some(last_left) = self.0.last()
+            && Self::key(last_left.symbol) < Self::key(other.0[0].symbol)
+        {
+            self.0.extend(other.0);
             return;
         }
         let mut merged = Vec::with_capacity(self.0.len() + other.0.len());
@@ -754,5 +773,19 @@ mod tests {
         let mut empty = WitnessBindings::default();
         empty.merge(left.clone());
         assert_eq!(empty.0.len(), 5);
+
+        let before_identical = left.clone();
+        left.merge(before_identical.clone());
+        assert_eq!(left, before_identical);
+
+        let s6 = SymbolHandle::from_parts(6, 1);
+        let s7 = SymbolHandle::from_parts(7, 1);
+        let mut tail = WitnessBindings::default();
+        tail.record(s6, false);
+        tail.record(s7, true);
+        left.merge(tail);
+        assert_eq!(left.0.len(), 7);
+        assert_eq!(left.get(s6).map(|b| b.stale), Some(false));
+        assert_eq!(left.get(s7).map(|b| b.stale), Some(true));
     }
 }

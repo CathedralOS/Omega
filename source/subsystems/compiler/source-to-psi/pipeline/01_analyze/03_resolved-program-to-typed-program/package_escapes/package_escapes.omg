@@ -1,0 +1,393 @@
+// Stage 03 package opening state envelope lookup and sorted `WitnessBindings`
+// tracking (record, invalidate, and sorted union-merge with stale OR) mirroring
+// `src/expressions/package_escapes.rs`.
+
+public data SymbolKey [copy] {
+    valid: bool;
+    arena_index: u32;
+    generation: u32;
+}
+
+public data WitnessBinding [copy] {
+    symbol: SymbolKey;
+    stale: bool;
+}
+
+public data WitnessLookupResult [copy] {
+    found: bool;
+    slot_index: u64;
+    stale: bool;
+}
+
+public data StateOpeningRow [copy] {
+    state_symbol: SymbolKey;
+    opening_symbol: SymbolKey;
+}
+
+public data StateEnvelope [copy] {
+    row_count: u64;
+    min_arena_index: u32;
+    max_arena_index: u32;
+}
+
+public data StateOpeningRange [copy] {
+    start_index: u64;
+    row_count: u64;
+}
+
+machine symbol_less(
+    left_key: SymbolKey,
+    right_key: SymbolKey
+) -> bool {
+    left_key.arena_index < right_key.arena_index || (left_key.arena_index == right_key.arena_index && left_key.generation < right_key.generation)
+}
+
+machine symbol_equal(
+    left_key: SymbolKey,
+    right_key: SymbolKey
+) -> bool {
+    left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
+}
+
+machine binary_search_witness_loop(
+    bindings: @[WitnessBinding],
+    low_index: u64,
+    remaining_span: u64,
+    target_symbol: SymbolKey
+) -> WitnessLookupResult
+    requires low_index <= bindings.length, remaining_span <= bindings.length - low_index
+    ensures result.slot_index <= bindings.length
+    terminates by remaining_span
+{
+    transition remaining_span > 0u64 {
+        false -> WitnessLookupResult { found: false, slot_index: low_index, stale: false },
+        true -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < bindings.length - low_index {
+                false -> WitnessLookupResult { found: false, slot_index: low_index, stale: false },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_row: WitnessBinding = bindings[mid_index];
+                    match {
+                        symbol_equal(mid_row.symbol, target_symbol) -> WitnessLookupResult { found: true, slot_index: mid_index, stale: mid_row.stale },
+                        symbol_less(mid_row.symbol, target_symbol) ->
+                            binary_search_witness_loop(bindings, mid_index + 1u64, remaining_minus_one - half_span, target_symbol),
+                        _ -> binary_search_witness_loop(bindings, low_index, half_span, target_symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_witness_binding(
+    bindings: @[WitnessBinding],
+    binding_count: u64,
+    target_symbol: SymbolKey
+) -> WitnessLookupResult
+    requires binding_count <= bindings.length
+    ensures result.slot_index <= bindings.length
+{
+    binary_search_witness_loop(bindings, 0u64, binding_count, target_symbol)
+}
+
+machine shift_bindings_right_loop(
+    bindings: @mutable [WitnessBinding],
+    cursor_index: u64,
+    insert_index: u64
+)
+    requires insert_index <= cursor_index, cursor_index < bindings.length
+    terminates by cursor_index - insert_index
+{
+    transition cursor_index > insert_index {
+        false -> {
+        },
+        true -> {
+            bindings[cursor_index] = bindings[cursor_index - 1u64];
+            shift_bindings_right_loop(bindings, cursor_index - 1u64, insert_index)
+        }
+    }
+}
+
+// Mirrors `WitnessBindings::record`: fast-tail update/append, falling back to
+// binary search and in-place insertion while OR-ing `stale`.
+public machine record_witness_binding(
+    bindings: @mutable [WitnessBinding],
+    binding_count: u64,
+    symbol: SymbolKey,
+    stale: bool
+) -> u64
+    requires binding_count <= bindings.length
+    ensures result <= bindings.length
+{
+    match binding_count == 0u64 {
+        true ->
+            match bindings.length > 0u64 {
+                false -> 0u64,
+                true -> {
+                    bindings[0u64] = WitnessBinding { symbol: symbol, stale: stale };
+                    1u64
+                }
+            },
+        false -> {
+            let last_index: u64 = binding_count - 1u64;
+            let last_row: WitnessBinding = bindings[last_index];
+            match {
+                symbol_equal(last_row.symbol, symbol) -> {
+                    bindings[last_index] = WitnessBinding { symbol: last_row.symbol, stale: last_row.stale || stale };
+                    binding_count
+                },
+                symbol_less(last_row.symbol, symbol) ->
+                    match binding_count < bindings.length {
+                        false -> binding_count,
+                        true -> {
+                            bindings[binding_count] = WitnessBinding { symbol: symbol, stale: stale };
+                            binding_count + 1u64
+                        }
+                    },
+                _ -> {
+                    let probe: WitnessLookupResult = binary_search_witness_loop(bindings, 0u64, binding_count, symbol);
+                    match probe.found && probe.slot_index < binding_count {
+                        true -> {
+                            let existing: WitnessBinding = bindings[probe.slot_index];
+                            bindings[probe.slot_index] = WitnessBinding { symbol: existing.symbol, stale: existing.stale || stale };
+                            binding_count
+                        },
+                        false ->
+                            match binding_count < bindings.length && probe.slot_index <= binding_count {
+                                false -> binding_count,
+                                true -> {
+                                    shift_bindings_right_loop(bindings, binding_count, probe.slot_index);
+                                    bindings[probe.slot_index] = WitnessBinding { symbol: symbol, stale: stale };
+                                    binding_count + 1u64
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine invalidate_bindings_loop(
+    bindings: @mutable [WitnessBinding],
+    binding_index: u64,
+    binding_count: u64
+)
+    requires binding_index <= binding_count, binding_count <= bindings.length
+    terminates by binding_count - binding_index
+{
+    transition binding_index < binding_count {
+        false -> {
+        },
+        true -> {
+            let row: WitnessBinding = bindings[binding_index];
+            bindings[binding_index] = WitnessBinding { symbol: row.symbol, stale: true };
+            invalidate_bindings_loop(bindings, binding_index + 1u64, binding_count)
+        }
+    }
+}
+
+// Mirrors `WitnessBindings::invalidate`.
+public machine invalidate_all_witness_bindings(
+    bindings: @mutable [WitnessBinding],
+    binding_count: u64
+)
+    requires binding_count <= bindings.length
+{
+    invalidate_bindings_loop(bindings, 0u64, binding_count);
+}
+
+machine merge_sorted_bindings_loop(
+    left: @[WitnessBinding],
+    left_index: u64,
+    left_count: u64,
+    right: @[WitnessBinding],
+    right_index: u64,
+    right_count: u64,
+    output: @mutable [WitnessBinding],
+    written_count: u64
+) -> u64
+    requires left_index <= left_count, left_count <= left.length, right_index <= right_count, right_count <= right.length, written_count <= output.length
+    ensures result <= output.length
+    terminates by (output.length - written_count)
+{
+    transition left_index < left_count || right_index < right_count {
+        false -> written_count,
+        true ->
+            match written_count < output.length {
+                false -> written_count,
+                true ->
+                    match {
+                        left_index < left_count && right_index < right_count -> {
+                            let left_row: WitnessBinding = left[left_index];
+                            let right_row: WitnessBinding = right[right_index];
+                            match {
+                                symbol_less(left_row.symbol, right_row.symbol) -> {
+                                    output[written_count] = left_row;
+                                    merge_sorted_bindings_loop(
+                                        left,
+                                        left_index + 1u64,
+                                        left_count,
+                                        right,
+                                        right_index,
+                                        right_count,
+                                        output,
+                                        written_count + 1u64
+                                    )
+                                },
+                                symbol_less(right_row.symbol, left_row.symbol) -> {
+                                    output[written_count] = right_row;
+                                    merge_sorted_bindings_loop(
+                                        left,
+                                        left_index,
+                                        left_count,
+                                        right,
+                                        right_index + 1u64,
+                                        right_count,
+                                        output,
+                                        written_count + 1u64
+                                    )
+                                },
+                                _ -> {
+                                    output[written_count] = WitnessBinding {
+                                        symbol: left_row.symbol,
+                                        stale: left_row.stale || right_row.stale
+                                    };
+                                    merge_sorted_bindings_loop(
+                                        left,
+                                        left_index + 1u64,
+                                        left_count,
+                                        right,
+                                        right_index + 1u64,
+                                        right_count,
+                                        output,
+                                        written_count + 1u64
+                                    )
+                                }
+                            }
+                        },
+                        left_index < left_count -> {
+                            output[written_count] = left[left_index];
+                            merge_sorted_bindings_loop(left, left_index + 1u64, left_count, right, right_index, right_count, output, written_count + 1u64)
+                        },
+                        _ -> {
+                            output[written_count] = right[right_index];
+                            merge_sorted_bindings_loop(left, left_index, left_count, right, right_index + 1u64, right_count, output, written_count + 1u64)
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `WitnessBindings::merge`: sorted two-pointer merge combining `stale` via OR.
+public machine merge_witness_bindings(
+    left: @[WitnessBinding],
+    left_count: u64,
+    right: @[WitnessBinding],
+    right_count: u64,
+    output: @mutable [WitnessBinding]
+) -> u64
+    requires left_count <= left.length, right_count <= right.length
+    ensures result <= output.length
+{
+    merge_sorted_bindings_loop(left, 0u64, left_count, right, 0u64, right_count, output, 0u64)
+}
+
+machine lower_bound_state_loop(
+    rows: @[StateOpeningRow],
+    low_index: u64,
+    remaining_span: u64,
+    state_symbol: SymbolKey
+) -> u64
+    requires low_index <= rows.length, remaining_span <= rows.length - low_index
+    ensures result <= rows.length
+    terminates by remaining_span
+{
+    transition remaining_span > 0u64 {
+        false -> low_index,
+        true -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < rows.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match symbol_less(rows[mid_index].state_symbol, state_symbol) {
+                        true -> lower_bound_state_loop(rows, mid_index + 1u64, remaining_minus_one - half_span, state_symbol),
+                        false -> lower_bound_state_loop(rows, low_index, half_span, state_symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_matching_state_loop(
+    rows: @[StateOpeningRow],
+    scan_index: u64,
+    row_count: u64,
+    state_symbol: SymbolKey,
+    matched_count: u64
+) -> u64
+    requires scan_index <= row_count, row_count <= rows.length, matched_count <= scan_index
+    terminates by row_count - scan_index
+{
+    transition scan_index < row_count {
+        false -> matched_count,
+        true ->
+            match symbol_equal(rows[scan_index].state_symbol, state_symbol) {
+                false -> matched_count,
+                true -> count_matching_state_loop(rows, scan_index + 1u64, row_count, state_symbol, matched_count + 1u64)
+            }
+    }
+}
+
+// Mirrors `check_cohort` state-range envelope + `partition_point` lookup.
+public machine build_state_opening_envelope(
+    sorted_rows: @[StateOpeningRow],
+    row_count: u64
+) -> StateEnvelope
+    requires row_count <= sorted_rows.length
+    ensures result.row_count == row_count
+{
+    match row_count == 0u64 {
+        true -> StateEnvelope {
+                row_count: 0u64,
+                min_arena_index: 4294967295u32,
+                max_arena_index: 0u32
+            },
+        false ->
+            StateEnvelope {
+                row_count: row_count,
+                min_arena_index: sorted_rows[0u64].state_symbol.arena_index,
+                max_arena_index: sorted_rows[row_count - 1u64].state_symbol.arena_index
+            }
+    }
+}
+
+public machine find_state_openings(
+    sorted_rows: @[StateOpeningRow],
+    envelope: StateEnvelope,
+    state_symbol: SymbolKey
+) -> StateOpeningRange
+    requires envelope.row_count <= sorted_rows.length
+{
+    match {
+        !state_symbol.valid || envelope.row_count == 0u64 -> StateOpeningRange { start_index: 0u64, row_count: 0u64 },
+        state_symbol.arena_index < envelope.min_arena_index || state_symbol.arena_index > envelope.max_arena_index ->
+            StateOpeningRange { start_index: 0u64, row_count: 0u64 },
+        _ -> {
+            let start_index: u64 = lower_bound_state_loop(sorted_rows, 0u64, envelope.row_count, state_symbol);
+            match start_index < envelope.row_count && symbol_equal(sorted_rows[start_index].state_symbol, state_symbol) {
+                false -> StateOpeningRange { start_index: 0u64, row_count: 0u64 },
+                true ->
+                    StateOpeningRange {
+                        start_index: start_index,
+                        row_count: count_matching_state_loop(sorted_rows, start_index, envelope.row_count, state_symbol, 0u64)
+                    }
+            }
+        }
+    }
+}

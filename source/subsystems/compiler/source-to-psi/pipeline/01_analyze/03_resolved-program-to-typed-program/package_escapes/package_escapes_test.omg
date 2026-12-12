@@ -1,0 +1,112 @@
+use package_escapes.omg as pe;
+
+public data Trap {}
+
+public trait Stage03PackageEscapesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine make_symbol(
+    arena_index: u32,
+    generation: u32
+) -> |pe|::SymbolKey {
+    |pe|::SymbolKey {
+        valid: true,
+        arena_index: arena_index,
+        generation: generation
+    }
+}
+
+public machine test_witness_bindings_record_invalidate_and_merge()
+    satisfies Stage03PackageEscapesTests::run
+    crashes? Trap
+{
+    let empty_binding: |pe|::WitnessBinding = |pe|::WitnessBinding { symbol: make_symbol(0u32, 0u32), stale: false };
+    mutable left: [|pe|::WitnessBinding; 4] = [empty_binding, empty_binding, empty_binding, empty_binding];
+    let c1: u64 = |pe|::record_witness_binding(@mutable left[0u64..4u64], 0u64, make_symbol(20u32, 1u32), false);
+    let c2: u64 = |pe|::record_witness_binding(@mutable left[0u64..4u64], c1, make_symbol(30u32, 1u32), false);
+    let c3: u64 = |pe|::record_witness_binding(@mutable left[0u64..4u64], c2, make_symbol(10u32, 1u32), true);
+    // Re-recording an existing symbol ORs stale without adding a duplicate.
+    let c4: u64 = |pe|::record_witness_binding(@mutable left[0u64..4u64], c3, make_symbol(30u32, 1u32), true);
+    assert_true(c4 == 3u64);
+    assert_true(left[0u64].symbol.arena_index == 10u32 && left[0u64].stale);
+    assert_true(left[1u64].symbol.arena_index == 20u32 && !left[1u64].stale);
+    assert_true(left[2u64].symbol.arena_index == 30u32 && left[2u64].stale);
+
+    let hit: |pe|::WitnessLookupResult = |pe|::lookup_witness_binding(@left[0u64..4u64], c4, make_symbol(20u32, 1u32));
+    assert_true(hit.found && !hit.stale);
+    let wrong_gen: |pe|::WitnessLookupResult = |pe|::lookup_witness_binding(@left[0u64..4u64], c4, make_symbol(20u32, 2u32));
+    assert_true(!wrong_gen.found);
+
+    // Merge with right branch: symbol 20 becomes stale via OR, symbol 25 inserted in order.
+    let right: [|pe|::WitnessBinding; 2] = [
+        |pe|::WitnessBinding { symbol: make_symbol(20u32, 1u32), stale: true },
+        |pe|::WitnessBinding { symbol: make_symbol(25u32, 1u32), stale: false }
+    ];
+    mutable merged: [|pe|::WitnessBinding; 6] = [
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding
+    ];
+    let merged_count: u64 = |pe|::merge_witness_bindings(@left[0u64..4u64], c4, @right[0u64..2u64], 2u64, @mutable merged[0u64..6u64]);
+    assert_true(merged_count == 4u64);
+    assert_true(merged[0u64].symbol.arena_index == 10u32 && merged[0u64].stale);
+    assert_true(merged[1u64].symbol.arena_index == 20u32 && merged[1u64].stale);
+    assert_true(merged[2u64].symbol.arena_index == 25u32 && !merged[2u64].stale);
+    assert_true(merged[3u64].symbol.arena_index == 30u32 && merged[3u64].stale);
+
+    // Invalidating marks every binding stale.
+    |pe|::invalidate_all_witness_bindings(@mutable merged[0u64..6u64], merged_count);
+    assert_true(merged[2u64].stale);
+}
+
+public machine test_state_opening_envelope_lookup()
+    satisfies Stage03PackageEscapesTests::run
+    crashes? Trap
+{
+    let rows: [|pe|::StateOpeningRow; 3] = [
+        |pe|::StateOpeningRow {
+            state_symbol: make_symbol(10u32, 1u32),
+            opening_symbol: make_symbol(100u32, 1u32)
+        },
+        |pe|::StateOpeningRow {
+            state_symbol: make_symbol(20u32, 1u32),
+            opening_symbol: make_symbol(200u32, 1u32)
+        },
+        |pe|::StateOpeningRow {
+            state_symbol: make_symbol(20u32, 1u32),
+            opening_symbol: make_symbol(201u32, 1u32)
+        }
+    ];
+    let envelope: |pe|::StateEnvelope = |pe|::build_state_opening_envelope(@rows[0u64..3u64], 3u64);
+    assert_true(envelope.min_arena_index == 10u32);
+    assert_true(envelope.max_arena_index == 20u32);
+
+    let hit20: |pe|::StateOpeningRange = |pe|::find_state_openings(@rows[0u64..3u64], envelope, make_symbol(20u32, 1u32));
+    assert_true(hit20.start_index == 1u64);
+    assert_true(hit20.row_count == 2u64);
+
+    // Envelope rejects and missing states return 0 rows.
+    assert_true(|pe|::find_state_openings(@rows[0u64..3u64], envelope, make_symbol(9u32, 1u32)).row_count == 0u64);
+    assert_true(|pe|::find_state_openings(@rows[0u64..3u64], envelope, make_symbol(21u32, 1u32)).row_count == 0u64);
+    assert_true(|pe|::find_state_openings(@rows[0u64..3u64], envelope, make_symbol(15u32, 1u32)).row_count == 0u64);
+    assert_true(|pe|::find_state_openings(@rows[0u64..3u64], envelope, make_symbol(20u32, 2u32)).row_count == 0u64);
+}
