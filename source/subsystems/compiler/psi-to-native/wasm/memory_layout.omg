@@ -1,0 +1,560 @@
+// WebAssembly target-aware structural and scalar storage layout resolution:
+// exact byte sizes, alignments, fat slice descriptors, bounded-owned byte
+// sequences, fixed arrays, sequential & authored records, and conventional
+// tagged-union sums across `wasm32` (4-byte pointers) and `wasm64` (8-byte
+// pointers).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/wasm/src/memory/
+// layout.rs` 1:1 with zero heap allocation and proved totality.
+
+use memory_arena_and_validator.omg as mav;
+
+public const SCALAR_KIND_BOOL: u8 = 0u8;
+public const SCALAR_KIND_INT: u8 = 1u8;
+public const SCALAR_KIND_ADDRESS: u8 = 2u8;
+public const SCALAR_KIND_F32: u8 = 3u8;
+public const SCALAR_KIND_F64: u8 = 4u8;
+public const SCALAR_KIND_CALLABLE: u8 = 5u8;
+
+public const CARRIER_BORROWED_VIEW: u8 = 0u8;
+public const CARRIER_BOUNDED_VIEW: u8 = 1u8;
+public const CARRIER_BOUNDED_OWNED: u8 = 2u8;
+
+public const MAX_LAYOUT_BYTES: u64 = 1073741824u64;
+public const MAX_LAYOUT_ALIGN: u64 = 65536u64;
+
+public data WasmTargetLayoutConfig [copy] {
+    pointer_size: u64;
+    pointer_align: u64;
+    is_memory64: bool;
+}
+
+public data SizeAlign [copy] {
+    byte_size: u64;
+    byte_align: u64;
+}
+
+public data FixedArrayLayout [copy] {
+    total_size: u64;
+    element_stride: u64;
+    element_align: u64;
+    count: u64;
+}
+
+public data FieldSpec [copy] {
+    field_id: u32;
+    byte_size: u64;
+    byte_align: u64;
+    is_erased: bool;
+    authored_offset: u64;
+}
+
+public data WasmFieldLayoutEntry [copy] {
+    field_id: u32;
+    byte_offset: u64;
+    byte_size: u64;
+    byte_align: u64;
+}
+
+public data SeqFieldsResult [copy] {
+    ok: bool;
+    field_count: u64;
+    end_offset: u64;
+    max_align: u64;
+}
+
+public data RecordLayoutResult [copy] {
+    ok: bool;
+    byte_size: u64;
+    byte_align: u64;
+    field_count: u64;
+}
+
+public data SumCaseRange [copy] {
+    case_id: u32;
+    field_start: u64;
+    field_count: u64;
+}
+
+public data SumLayoutResult [copy] {
+    ok: bool;
+    byte_size: u64;
+    byte_align: u64;
+    tag_offset: u64;
+    tag_size: u64;
+    payload_offset: u64;
+}
+
+public machine wasm32_layout_config(
+) -> WasmTargetLayoutConfig
+    ensures result.pointer_size == 4u64 && result.pointer_align == 4u64
+{
+    WasmTargetLayoutConfig { pointer_size: 4u64, pointer_align: 4u64, is_memory64: false }
+}
+
+public machine wasm64_layout_config(
+) -> WasmTargetLayoutConfig
+    ensures result.pointer_size == 8u64 && result.pointer_align == 8u64
+{
+    WasmTargetLayoutConfig { pointer_size: 8u64, pointer_align: 8u64, is_memory64: true }
+}
+
+public machine fat_descriptor_size_align(
+    config: WasmTargetLayoutConfig
+) -> SizeAlign
+    requires config.pointer_size <= 8u64
+{
+    SizeAlign {
+        byte_size: config.pointer_size * 2u64,
+        byte_align: config.pointer_align
+    }
+}
+
+public machine scalar_size_align(
+    config: WasmTargetLayoutConfig,
+    scalar_kind: u8,
+    bit_width: u32
+) -> SizeAlign {
+    match scalar_kind == SCALAR_KIND_BOOL {
+        true -> SizeAlign { byte_size: 1u64, byte_align: 1u64 },
+        _ ->
+            match scalar_kind == SCALAR_KIND_ADDRESS {
+                true -> SizeAlign {
+                        byte_size: config.pointer_size,
+                        byte_align: config.pointer_align
+                    },
+                _ ->
+                    match (scalar_kind == SCALAR_KIND_F32) || (scalar_kind == SCALAR_KIND_CALLABLE) {
+                        true -> SizeAlign { byte_size: 4u64, byte_align: 4u64 },
+                        _ ->
+                            match scalar_kind == SCALAR_KIND_F64 {
+                                true -> SizeAlign { byte_size: 8u64, byte_align: 8u64 },
+                                _ ->
+                                    match bit_width <= 8u32 {
+                                        true -> SizeAlign { byte_size: 1u64, byte_align: 1u64 },
+                                        _ ->
+                                            match bit_width <= 16u32 {
+                                                true -> SizeAlign { byte_size: 2u64, byte_align: 2u64 },
+                                                _ ->
+                                                    match bit_width <= 32u32 {
+                                                        true -> SizeAlign { byte_size: 4u64, byte_align: 4u64 },
+                                                        _ ->
+                                                            match bit_width == 128u32 {
+                                                                true -> SizeAlign { byte_size: 16u64, byte_align: 16u64 },
+                                                                _ -> SizeAlign { byte_size: 8u64, byte_align: 8u64 }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine byte_sequence_size_align(
+    config: WasmTargetLayoutConfig,
+    carrier_kind: u8,
+    capacity: u64
+) -> SizeAlign
+    requires config.pointer_size >= 4u64 && config.pointer_size <= 8u64
+    requires config.pointer_align >= 4u64 && config.pointer_align <= 8u64
+    requires capacity <= 16777216u64
+{
+    match carrier_kind == CARRIER_BOUNDED_OWNED {
+        false -> fat_descriptor_size_align(config),
+        _ -> {
+            let total: u64 = config.pointer_size + capacity;
+            SizeAlign {
+                byte_size: |mav|::align_up_u64(total, config.pointer_align),
+                byte_align: config.pointer_align
+            }
+        }
+    }
+}
+
+public machine fixed_array_layout(
+    element_size: u64,
+    element_align: u64,
+    element_count: u64
+) -> FixedArrayLayout
+    requires element_size <= 16777216u64
+    requires element_align <= MAX_LAYOUT_ALIGN
+    requires element_count <= 65536u64
+{
+    let eff_align: u64 = match element_align == 0u64 {
+        true -> 1u64,
+        _ -> element_align
+    };
+    let stride: u64 = |mav|::align_up_u64(element_size, eff_align);
+    FixedArrayLayout {
+        total_size: stride * element_count,
+        element_stride: stride,
+        element_align: eff_align,
+        count: element_count
+    }
+}
+
+public machine layout_fields_seq(
+    start_offset: u64,
+    fields: @[FieldSpec],
+    out_entries: @mutable [WasmFieldLayoutEntry],
+    out_start: u64
+) -> SeqFieldsResult {
+    match (start_offset > MAX_LAYOUT_BYTES) || (out_start > out_entries.length) || (fields.length >(out_entries.length - out_start)) {
+        true -> SeqFieldsResult {
+                ok: false,
+                field_count: 0u64,
+                end_offset: start_offset,
+                max_align: 1u64
+            },
+        _ -> step(fields, out_entries, out_start, 0u64, start_offset, 1u64)
+    }
+
+    machine step(
+        specs: @[FieldSpec],
+        out: @mutable [WasmFieldLayoutEntry],
+        base_out: u64,
+        field_index: u64,
+        cursor: u64,
+        max_align: u64
+    ) -> SeqFieldsResult
+        requires base_out <= out.length
+        requires specs.length <= (out.length - base_out)
+        requires field_index <= specs.length
+        requires cursor <= MAX_LAYOUT_BYTES
+        requires max_align >= 1u64 && max_align <= MAX_LAYOUT_ALIGN
+        terminates by specs.length - field_index
+    {
+        transition field_index >= specs.length {
+            true -> SeqFieldsResult {
+                    ok: true,
+                    field_count: specs.length,
+                    end_offset: cursor,
+                    max_align: max_align
+                },
+            _ -> {
+                let spec: FieldSpec = specs[field_index];
+                let out_pos: u64 = base_out + field_index;
+                match spec.is_erased {
+                    true -> {
+                        out[out_pos] = WasmFieldLayoutEntry {
+                            field_id: spec.field_id,
+                            byte_offset: cursor,
+                            byte_size: 0u64,
+                            byte_align: 1u64
+                        };
+                        step(specs, out, base_out, field_index + 1u64, cursor, max_align)
+                    },
+                    _ ->
+                        match (spec.byte_align > MAX_LAYOUT_ALIGN) || (spec.byte_size > MAX_LAYOUT_BYTES) {
+                            true -> SeqFieldsResult {
+                                    ok: false,
+                                    field_count: field_index,
+                                    end_offset: cursor,
+                                    max_align: max_align
+                                },
+                            _ -> {
+                                let eff_align: u64 = match spec.byte_align == 0u64 {
+                                    true -> 1u64,
+                                    _ -> spec.byte_align
+                                };
+                                let aligned_cursor: u64 = |mav|::align_up_u64(cursor, eff_align);
+                                match (aligned_cursor > MAX_LAYOUT_BYTES) || (spec.byte_size >(MAX_LAYOUT_BYTES - aligned_cursor)) {
+                                    true -> SeqFieldsResult {
+                                            ok: false,
+                                            field_count: field_index,
+                                            end_offset: cursor,
+                                            max_align: max_align
+                                        },
+                                    _ -> {
+                                        out[out_pos] = WasmFieldLayoutEntry {
+                                            field_id: spec.field_id,
+                                            byte_offset: aligned_cursor,
+                                            byte_size: spec.byte_size,
+                                            byte_align: eff_align
+                                        };
+                                        let next_cursor: u64 = aligned_cursor + spec.byte_size;
+                                        let next_max_align: u64 = match eff_align > max_align {
+                                            true -> eff_align,
+                                            _ -> max_align
+                                        };
+                                        step(specs, out, base_out, field_index + 1u64, next_cursor, next_max_align)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_record_layout(
+    fields: @[FieldSpec],
+    is_authored: bool,
+    authored_size: u64,
+    authored_align: u64,
+    out_entries: @mutable [WasmFieldLayoutEntry]
+) -> RecordLayoutResult {
+    match is_authored {
+        false -> {
+            let seq_res: SeqFieldsResult = layout_fields_seq(0u64, fields, out_entries, 0u64);
+            match (!seq_res.ok) || (seq_res.end_offset > MAX_LAYOUT_BYTES) || (seq_res.max_align == 0u64) || (seq_res.max_align > MAX_LAYOUT_ALIGN) {
+                true -> RecordLayoutResult {
+                        ok: false,
+                        byte_size: 0u64,
+                        byte_align: 1u64,
+                        field_count: 0u64
+                    },
+                _ ->
+                    RecordLayoutResult {
+                        ok: true,
+                        byte_size: |mav|::align_up_u64(seq_res.end_offset, seq_res.max_align),
+                        byte_align: seq_res.max_align,
+                        field_count: seq_res.field_count
+                    }
+            }
+        },
+        _ ->
+            match (fields.length > out_entries.length) || (authored_size > MAX_LAYOUT_BYTES) || (authored_align > MAX_LAYOUT_ALIGN) {
+                true -> RecordLayoutResult {
+                        ok: false,
+                        byte_size: 0u64,
+                        byte_align: 1u64,
+                        field_count: 0u64
+                    },
+                _ -> {
+                    let init_align: u64 = match authored_align == 0u64 {
+                        true -> 1u64,
+                        _ -> authored_align
+                    };
+                    authored_step(fields, out_entries, 0u64, authored_size, init_align)
+                }
+            }
+    }
+
+    machine authored_step(
+        specs: @[FieldSpec],
+        out: @mutable [WasmFieldLayoutEntry],
+        field_index: u64,
+        max_end: u64,
+        max_align: u64
+    ) -> RecordLayoutResult
+        requires specs.length <= out.length
+        requires field_index <= specs.length
+        requires max_end <= MAX_LAYOUT_BYTES
+        requires max_align >= 1u64 && max_align <= MAX_LAYOUT_ALIGN
+        terminates by specs.length - field_index
+    {
+        transition field_index >= specs.length {
+            true -> RecordLayoutResult {
+                    ok: true,
+                    byte_size: |mav|::align_up_u64(max_end, max_align),
+                    byte_align: max_align,
+                    field_count: specs.length
+                },
+            _ -> {
+                let spec: FieldSpec = specs[field_index];
+                match (spec.byte_align > MAX_LAYOUT_ALIGN) || (spec.authored_offset > MAX_LAYOUT_BYTES) || (spec.byte_size >(MAX_LAYOUT_BYTES - spec.authored_offset)) {
+                    true -> RecordLayoutResult {
+                            ok: false,
+                            byte_size: 0u64,
+                            byte_align: 1u64,
+                            field_count: field_index
+                        },
+                    _ -> {
+                        let eff_align: u64 = match spec.byte_align == 0u64 {
+                            true -> 1u64,
+                            _ -> spec.byte_align
+                        };
+                        out[field_index] = WasmFieldLayoutEntry {
+                            field_id: spec.field_id,
+                            byte_offset: spec.authored_offset,
+                            byte_size: spec.byte_size,
+                            byte_align: eff_align
+                        };
+                        let field_end: u64 = spec.authored_offset + spec.byte_size;
+                        let next_end: u64 = match field_end > max_end {
+                            true -> field_end,
+                            _ -> max_end
+                        };
+                        let next_align: u64 = match eff_align > max_align {
+                            true -> eff_align,
+                            _ -> max_align
+                        };
+                        authored_step(specs, out, field_index + 1u64, next_end, next_align)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CasesPassResult [copy] {
+    ok: bool;
+    max_case_size: u64;
+    max_payload_align: u64;
+}
+
+// Conventional tagged-union sum layout: 4-byte i32 tag at offset 0, shared
+// fields laid out from offset 4, and all case payloads aligned to the maximum
+// case alignment and shifted in place (zero intermediate allocation).
+public machine compute_conventional_sum_layout(
+    shared_fields: @[FieldSpec],
+    case_ranges: @[SumCaseRange],
+    case_fields: @[FieldSpec],
+    shared_out: @mutable [WasmFieldLayoutEntry],
+    case_fields_out: @mutable [WasmFieldLayoutEntry]
+) -> SumLayoutResult {
+    let shared_res: SeqFieldsResult = layout_fields_seq(4u64, shared_fields, shared_out, 0u64);
+    match (!shared_res.ok) || (shared_res.end_offset > MAX_LAYOUT_BYTES) || (shared_res.max_align > MAX_LAYOUT_ALIGN) || (case_fields.length > case_fields_out.length) {
+        true -> SumLayoutResult {
+                ok: false,
+                byte_size: 0u64,
+                byte_align: 4u64,
+                tag_offset: 0u64,
+                tag_size: 4u64,
+                payload_offset: 4u64
+            },
+        _ -> {
+            let cases_res: CasesPassResult = layout_cases(case_ranges, case_fields, case_fields_out, 0u64, 0u64, 1u64);
+            match (!cases_res.ok) || (cases_res.max_case_size > MAX_LAYOUT_BYTES) || (cases_res.max_payload_align == 0u64) || (cases_res.max_payload_align > MAX_LAYOUT_ALIGN) {
+                true -> SumLayoutResult {
+                        ok: false,
+                        byte_size: 0u64,
+                        byte_align: 4u64,
+                        tag_offset: 0u64,
+                        tag_size: 4u64,
+                        payload_offset: 4u64
+                    },
+                _ -> {
+                    let payload_start: u64 = |mav|::align_up_u64(shared_res.end_offset, cases_res.max_payload_align);
+                    match (payload_start > MAX_LAYOUT_BYTES) || (cases_res.max_case_size >(MAX_LAYOUT_BYTES - payload_start)) {
+                        true -> SumLayoutResult {
+                                ok: false,
+                                byte_size: 0u64,
+                                byte_align: 4u64,
+                                tag_offset: 0u64,
+                                tag_size: 4u64,
+                                payload_offset: 4u64
+                            },
+                        _ -> {
+                            shift_case_offsets(case_fields_out, case_fields.length, payload_start, 0u64);
+                            let align_with_shared: u64 = match shared_res.max_align > 4u64 {
+                                true -> shared_res.max_align,
+                                _ -> 4u64
+                            };
+                            let total_align: u64 = match cases_res.max_payload_align > align_with_shared {
+                                true -> cases_res.max_payload_align,
+                                _ -> align_with_shared
+                            };
+                            let payload_end: u64 = payload_start + cases_res.max_case_size;
+                            let raw_end: u64 = match payload_end > shared_res.end_offset {
+                                true -> payload_end,
+                                _ -> shared_res.end_offset
+                            };
+                            let min_end: u64 = match raw_end < 4u64 {
+                                true -> 4u64,
+                                _ -> raw_end
+                            };
+                            SumLayoutResult {
+                                ok: true,
+                                byte_size: |mav|::align_up_u64(min_end, total_align),
+                                byte_align: total_align,
+                                tag_offset: 0u64,
+                                tag_size: 4u64,
+                                payload_offset: payload_start
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine layout_cases(
+        ranges: @[SumCaseRange],
+        all_fields: @[FieldSpec],
+        out: @mutable [WasmFieldLayoutEntry],
+        case_index: u64,
+        max_case_end: u64,
+        max_payload_align: u64
+    ) -> CasesPassResult
+        requires all_fields.length <= out.length
+        requires case_index <= ranges.length
+        requires max_payload_align >= 1u64 && max_payload_align <= MAX_LAYOUT_ALIGN
+        terminates by ranges.length - case_index
+    {
+        transition case_index >= ranges.length {
+            true -> CasesPassResult {
+                    ok: true,
+                    max_case_size: max_case_end,
+                    max_payload_align: max_payload_align
+                },
+            _ -> {
+                let range: SumCaseRange = ranges[case_index];
+                match range.field_start <= all_fields.length {
+                    false -> CasesPassResult { ok: false, max_case_size: 0u64, max_payload_align: 1u64 },
+                    _ -> {
+                        let rem: u64 = all_fields.length - range.field_start;
+                        match range.field_count <= rem {
+                            false -> CasesPassResult { ok: false, max_case_size: 0u64, max_payload_align: 1u64 },
+                            _ -> {
+                                let slack: u64 = rem - range.field_count;
+                                let range_end: u64 = all_fields.length - slack;
+                                let case_res: SeqFieldsResult = layout_fields_seq(0u64, @all_fields[range.field_start..range_end], out, range.field_start);
+                                match (!case_res.ok) || (case_res.max_align > MAX_LAYOUT_ALIGN) {
+                                    true -> CasesPassResult { ok: false, max_case_size: 0u64, max_payload_align: 1u64 },
+                                    _ -> {
+                                        let next_max_end: u64 = match case_res.end_offset > max_case_end {
+                                            true -> case_res.end_offset,
+                                            _ -> max_case_end
+                                        };
+                                        let next_max_align: u64 = match case_res.max_align > max_payload_align {
+                                            true -> case_res.max_align,
+                                            _ -> max_payload_align
+                                        };
+                                        layout_cases(ranges, all_fields, out, case_index + 1u64, next_max_end, next_max_align)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_case_offsets(
+        out: @mutable [WasmFieldLayoutEntry],
+        count: u64,
+        delta: u64,
+        field_index: u64
+    )
+        requires count <= out.length
+        requires field_index <= count
+        requires delta <= MAX_LAYOUT_BYTES
+        terminates by count - field_index
+    {
+        transition field_index >= count {
+            true -> {
+            },
+            _ -> {
+                let entry: WasmFieldLayoutEntry = out[field_index];
+                match entry.byte_offset <= MAX_LAYOUT_BYTES {
+                    true -> {
+                        out[field_index] = WasmFieldLayoutEntry {
+                            field_id: entry.field_id,
+                            byte_offset: entry.byte_offset + delta,
+                            byte_size: entry.byte_size,
+                            byte_align: entry.byte_align
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                shift_case_offsets(out, count, delta, field_index + 1u64)
+            }
+        }
+    }
+}

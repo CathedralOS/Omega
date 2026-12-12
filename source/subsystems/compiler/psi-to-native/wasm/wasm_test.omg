@@ -3,6 +3,7 @@ use cabi_realloc.omg as cr;
 use cfg_stackifier.omg as cfg;
 use leb128.omg as leb;
 use memory_arena_and_validator.omg as mav;
+use memory_layout.omg as mlay;
 use wit_and_wasi_p2.omg as wwp;
 
 public data WasmTestBufs {
@@ -14,6 +15,8 @@ public data WasmTestBufs {
     scc_entries: [u64; 8];
     loop_flags: [bool; 8];
     loop_stack: [u64; 8];
+    layout_fields: [|mlay|::WasmFieldLayoutEntry; 8];
+    sum_shared_fields: [|mlay|::WasmFieldLayoutEntry; 4];
 }
 
 public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap;
@@ -548,4 +551,105 @@ public machine test_wasm_cfg_stackifier_copies_irreducibility_and_loops(
     ];
     let max_pos: u64 = |cfg|::compute_natural_loop_max_pos(5u64, @loop_edges[..], 1u64, 3u64, @mutable bufs.loop_flags[..], @mutable bufs.loop_stack[..]);
     require_ok(max_pos == 3u64);
+}
+
+public machine test_wasm_structural_memory_layout_32_and_64(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    let cfg32: |mlay|::WasmTargetLayoutConfig = |mlay|::wasm32_layout_config();
+    let cfg64: |mlay|::WasmTargetLayoutConfig = |mlay|::wasm64_layout_config();
+
+    // Fat descriptors, address scalars, and bounded owned byte sequences differ between wasm32 and wasm64.
+    let fat32: |mlay|::SizeAlign = |mlay|::fat_descriptor_size_align(cfg32);
+    let fat64: |mlay|::SizeAlign = |mlay|::fat_descriptor_size_align(cfg64);
+    require_ok(fat32.byte_size == 8u64 && fat32.byte_align == 4u64);
+    require_ok(fat64.byte_size == 16u64 && fat64.byte_align == 8u64);
+
+    let addr32: |mlay|::SizeAlign = |mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_ADDRESS, 0u32);
+    let addr64: |mlay|::SizeAlign = |mlay|::scalar_size_align(cfg64, |mlay|::SCALAR_KIND_ADDRESS, 0u32);
+    require_ok(addr32.byte_size == 4u64 && addr64.byte_size == 8u64);
+    require_ok(|mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_INT, 128u32).byte_size == 16u64);
+
+    let owned32: |mlay|::SizeAlign = |mlay|::byte_sequence_size_align(cfg32, |mlay|::CARRIER_BOUNDED_OWNED, 5u64);
+    let owned64: |mlay|::SizeAlign = |mlay|::byte_sequence_size_align(cfg64, |mlay|::CARRIER_BOUNDED_OWNED, 5u64);
+    require_ok(owned32.byte_size == 12u64 && owned32.byte_align == 4u64);
+    require_ok(owned64.byte_size == 16u64 && owned64.byte_align == 8u64);
+
+    // Sequential record with erased field (wasm32: 16 bytes, align 8; fixed array x3 = 48 bytes).
+    let rec32_specs: [|mlay|::FieldSpec; 4] = [
+        |mlay|::FieldSpec {
+            field_id: 1u32,
+            byte_size: 1u64,
+            byte_align: 1u64,
+            is_erased: false,
+            authored_offset: 0u64
+        },
+        |mlay|::FieldSpec {
+            field_id: 2u32,
+            byte_size: 8u64,
+            byte_align: 8u64,
+            is_erased: true,
+            authored_offset: 0u64
+        },
+        |mlay|::FieldSpec {
+            field_id: 3u32,
+            byte_size: 4u64,
+            byte_align: 4u64,
+            is_erased: false,
+            authored_offset: 0u64
+        },
+        |mlay|::FieldSpec {
+            field_id: 4u32,
+            byte_size: 8u64,
+            byte_align: 8u64,
+            is_erased: false,
+            authored_offset: 0u64
+        }
+    ];
+    let rec_res: |mlay|::RecordLayoutResult = |mlay|::compute_record_layout(@rec32_specs[..], false, 0u64, 1u64, @mutable bufs.layout_fields[..]);
+    require_ok(rec_res.ok && rec_res.byte_size == 16u64 && rec_res.byte_align == 8u64 && rec_res.field_count == 4u64);
+    require_ok(bufs.layout_fields[0u64].byte_offset == 0u64);
+    require_ok(bufs.layout_fields[1u64].byte_size == 0u64 && bufs.layout_fields[1u64].byte_offset == 1u64);
+    require_ok(bufs.layout_fields[2u64].byte_offset == 4u64);
+    require_ok(bufs.layout_fields[3u64].byte_offset == 8u64);
+
+    let arr_lay: |mlay|::FixedArrayLayout = |mlay|::fixed_array_layout(16u64, 8u64, 3u64);
+    require_ok(arr_lay.total_size == 48u64 && arr_lay.element_stride == 16u64 && arr_lay.element_align == 8u64);
+
+    // Conventional mixed sum: 4-byte tag + shared u8 at offset 4 + case0(u8) / case1(u64) -> payload_offset 8, size 16, align 8.
+    let shared_specs: [|mlay|::FieldSpec; 1] = [|mlay|::FieldSpec { field_id: 10u32, byte_size: 1u64, byte_align: 1u64, is_erased: false, authored_offset: 0u64 }];
+    let case_ranges: [|mlay|::SumCaseRange; 2] = [
+        |mlay|::SumCaseRange { case_id: 1u32, field_start: 0u64, field_count: 1u64 },
+        |mlay|::SumCaseRange { case_id: 2u32, field_start: 1u64, field_count: 1u64 }
+    ];
+    let case_specs: [|mlay|::FieldSpec; 2] = [
+        |mlay|::FieldSpec {
+            field_id: 11u32,
+            byte_size: 1u64,
+            byte_align: 1u64,
+            is_erased: false,
+            authored_offset: 0u64
+        },
+        |mlay|::FieldSpec {
+            field_id: 12u32,
+            byte_size: 8u64,
+            byte_align: 8u64,
+            is_erased: false,
+            authored_offset: 0u64
+        }
+    ];
+    let sum_res: |mlay|::SumLayoutResult = |mlay|::compute_conventional_sum_layout(
+        @shared_specs[..],
+        @case_ranges[..],
+        @case_specs[..],
+        @mutable bufs.sum_shared_fields[..],
+        @mutable bufs.layout_fields[..]
+    );
+    require_ok(sum_res.ok && sum_res.byte_size == 16u64 && sum_res.byte_align == 8u64 && sum_res.payload_offset == 8u64);
+    require_ok(bufs.sum_shared_fields[0u64].byte_offset == 4u64);
+    require_ok(bufs.layout_fields[0u64].byte_offset == 8u64);
+    require_ok(bufs.layout_fields[1u64].byte_offset == 8u64);
 }
