@@ -1,36 +1,51 @@
-// 1:1 port of StructuralTypeIndex, TypeSlot, borrow_flags cache, fixed_element,
-// and view_element_descriptor_prefix from descriptors/descriptor_lifetimes/locations.rs
-// TypeSlotTag: 0 = Empty, 1 = Unique, 2 = Duplicate
+// A zero handle is empty. One-based declaration positions leave the top
+// bit free to mark duplicates without losing the first declaration.
+const POSITION_MASK: u64 = 9223372036854775807u64;
+const DUPLICATE_FLAG: u64 = 9223372036854775808u64;
+
 public data TypeSlot [copy] {
-    tag: u64;
-    first_index: u64;
+    bits: u64;
 }
 
 public machine type_slot_empty(
 ) -> TypeSlot {
-    TypeSlot { tag: 0u64, first_index: 0u64 }
+    TypeSlot { bits: 0u64 }
 }
 
 public machine type_slot_record(
     slot: TypeSlot,
     index: u64
-) -> TypeSlot {
-    transition (slot.tag) {
-        0u64 -> TypeSlot { tag: 1u64, first_index: index },
-        _ -> TypeSlot { tag: 2u64, first_index: slot.first_index }
+) -> TypeSlot
+    requires index < POSITION_MASK
+{
+    transition slot.bits == 0u64 {
+        true -> TypeSlot { bits: index + 1u64 },
+        false -> mark_duplicate(slot)
     }
+}
+
+machine mark_duplicate(
+    slot: TypeSlot
+) -> TypeSlot {
+    TypeSlot { bits: slot.bits | DUPLICATE_FLAG }
+}
+
+public machine type_slot_handle(
+    slot: TypeSlot
+) -> u64 {
+    slot.bits & POSITION_MASK
 }
 
 public machine type_slot_has_first(
     slot: TypeSlot
 ) -> bool {
-    slot.tag != 0u64
+    type_slot_handle(slot) != 0u64
 }
 
 public machine type_slot_is_unique(
     slot: TypeSlot
 ) -> bool {
-    slot.tag == 1u64
+    slot.bits != 0u64 && slot.bits < DUPLICATE_FLAG
 }
 
 // Mirrors StructuralTypeIndex::new dense_limit = len * 4 + 64.
@@ -70,6 +85,108 @@ public machine shifted_dense_type_slot(
             transition slot_offset < dense_slots.length {
                 true -> dense_slots[slot_offset],
                 false -> type_slot_empty()
+            }
+        }
+    }
+}
+
+public data SparseTypeSlot [copy] {
+    type_id: u64;
+    slot: TypeSlot;
+}
+
+public data SparseTypeTable [copy] {
+    case Invalid;
+    case Ready(count: u64);
+}
+
+// Consume one unique slot per declaration, sorted by ID then position.
+// Keep the first slot for each ID in the same storage. Discard the rows
+// on invalid input because compaction may already have overwritten some.
+public machine compact_sorted_type_slots(
+    rows: @mutable [SparseTypeSlot]
+) -> SparseTypeTable {
+    scan(rows, 0u64, 0u64)
+
+    machine scan(
+        rows: @mutable [SparseTypeSlot],
+        position: u64,
+        kept: u64
+    ) -> SparseTypeTable
+        requires kept <= position && position <= rows.length
+        terminates by rows.length - position
+    {
+        transition position == rows.length {
+            true -> SparseTypeTable::Ready { count: kept },
+            false -> {
+                let current: SparseTypeSlot = rows[position];
+                transition {
+                    current.type_id == 0u64 || !type_slot_is_unique(current.slot) || type_slot_handle(current.slot) > rows.length -> SparseTypeTable::Invalid,
+                    kept == 0u64 -> scan(rows, position + 1u64, 1u64),
+                    _ -> {
+                        let previous: SparseTypeSlot = rows[kept - 1u64];
+                        transition {
+                            previous.type_id > current.type_id -> SparseTypeTable::Invalid,
+                            previous.type_id == current.type_id -> {
+                                let last_input: SparseTypeSlot = rows[position - 1u64];
+                                transition type_slot_handle(last_input.slot) < type_slot_handle(current.slot) {
+                                    false -> SparseTypeTable::Invalid,
+                                    true -> {
+                                        rows[kept - 1u64] = SparseTypeSlot {
+                                            type_id: current.type_id,
+                                            slot: mark_duplicate(previous.slot)
+                                        };
+                                        scan(rows, position + 1u64, kept)
+                                    }
+                                }
+                            },
+                            kept < rows.length -> {
+                                rows[kept] = current;
+                                scan(rows, position + 1u64, kept + 1u64)
+                            },
+                            _ -> SparseTypeTable::Invalid
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Search the compacted prefix of a sparse table.
+public machine sparse_type_slot(
+    rows: @[SparseTypeSlot],
+    type_id: u64
+) -> TypeSlot {
+    search(rows, type_id, 0u64, rows.length)
+
+    machine search(
+        rows: @[SparseTypeSlot],
+        type_id: u64,
+        start: u64,
+        count: u64
+    ) -> TypeSlot
+        requires start <= rows.length
+        requires count <= rows.length - start
+        terminates by count
+    {
+        transition count == 0u64 {
+            true -> type_slot_empty(),
+            false -> {
+                let remaining: u64 = count - 1u64;
+                let half: u64 = count / 2u64;
+                transition half <= remaining && half < rows.length - start {
+                    false -> type_slot_empty(),
+                    true -> {
+                        let middle: u64 = start + half;
+                        let entry: SparseTypeSlot = rows[middle];
+                        transition {
+                            entry.type_id == type_id -> entry.slot,
+                            entry.type_id < type_id -> search(rows, type_id, middle + 1u64, remaining - half),
+                            _ -> search(rows, type_id, start, half)
+                        }
+                    }
+                }
             }
         }
     }

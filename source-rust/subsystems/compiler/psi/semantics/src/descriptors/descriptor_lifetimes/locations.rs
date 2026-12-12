@@ -8,36 +8,50 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape,
 };
 
-#[derive(Clone, Copy)]
-enum TypeSlot {
-    Empty,
-    Unique(usize),
-    /// Keeps the first matching index so `find` matches `Iterator::find` while
-    /// `unique` still rejects duplicate IDs.
-    Duplicate(usize),
-}
+/// Zero is empty. The remaining values hold a one-based declaration
+/// position with the high bit reserved for repeated IDs. A slice of
+/// nonzero-sized declarations fits in isize::MAX bytes, so even the last
+/// position fits below the flag.
+#[derive(Clone, Copy, Default)]
+struct TypeSlot(usize);
 
 impl TypeSlot {
-    fn record(&mut self, index: usize) {
-        *self = match *self {
-            Self::Empty => Self::Unique(index),
-            Self::Unique(first) | Self::Duplicate(first) => Self::Duplicate(first),
-        };
+    const DUPLICATE: usize = 1 << (usize::BITS - 1);
+
+    fn at(position: usize) -> Self {
+        debug_assert!(position < isize::MAX as usize);
+        Self(position + 1)
+    }
+
+    /// Declarations arrive in source order, so keep the first for find().
+    fn record(&mut self, declaration: Self) {
+        if self.0 == 0 {
+            *self = declaration;
+        } else {
+            self.0 |= Self::DUPLICATE;
+        }
     }
 
     fn first(self) -> Option<usize> {
-        match self {
-            Self::Empty => None,
-            Self::Unique(index) | Self::Duplicate(index) => Some(index),
-        }
+        (self.0 & !Self::DUPLICATE).checked_sub(1)
+    }
+
+    fn is_duplicate(self) -> bool {
+        self.0 & Self::DUPLICATE != 0
     }
 
     fn unique(self) -> Option<usize> {
-        match self {
-            Self::Unique(index) => Some(index),
-            Self::Empty | Self::Duplicate(_) => None,
+        if self.is_duplicate() {
+            None
+        } else {
+            self.first()
         }
     }
+}
+
+enum TypeSlots {
+    Dense { base: u64, slots: Box<[TypeSlot]> },
+    Sparse(Box<[(StructuralTypeId, TypeSlot)]>),
 }
 
 /// Classification of a deduplicated non-empty slot in a `SlotInventoryTemplate`
@@ -89,13 +103,10 @@ const CONTAINS_REFERENCE_VALUE: u8 = 1 << 3;
 const CONTAINS_CONCRETE_REFERENCE_KNOWN: u8 = 1 << 4;
 const CONTAINS_CONCRETE_REFERENCE_VALUE: u8 = 1 << 5;
 
-/// Pre-indexed view over a module's structural type declarations so descriptor
-/// dataflow resolves types, inline carriers, leaf carriers and representation
-/// Lifetime-free structural type lookup tables detached from a module slice.
+/// Lifetime-free lookup tables detached from a module slice.
 pub(crate) struct ReusableStructuralTypeIndex {
     len: usize,
-    dense: Option<(u64, Vec<TypeSlot>)>,
-    sparse: Vec<(StructuralTypeId, TypeSlot)>,
+    slots: TypeSlots,
     leaf_indices: Vec<usize>,
     slot_inventories: Box<[std::sync::OnceLock<Option<SlotInventoryTemplate>>]>,
     shared_mutations: Box<[std::sync::OnceLock<crate::SharedMutation>]>,
@@ -103,11 +114,11 @@ pub(crate) struct ReusableStructuralTypeIndex {
     borrow_flags: Box<[std::sync::atomic::AtomicU8]>,
 }
 
-/// views in O(1) instead of scanning the full declaration slice on every step.
+/// Descriptor dataflow looks up contiguous type IDs directly and sparse
+/// IDs by binary search. Both paths distinguish first and unique matches.
 pub struct StructuralTypeIndex<'a> {
     types: &'a [StructuralTypeDeclaration],
-    dense: Option<(u64, Vec<TypeSlot>)>,
-    sparse: Vec<(StructuralTypeId, TypeSlot)>,
+    slots: TypeSlots,
     /// Indices of declarations whose shape can match `StructuralFieldType::declares_leaf`.
     leaf_indices: Vec<usize>,
     /// Lazily populated per-type slot inventory templates keyed by
@@ -125,8 +136,7 @@ impl<'a> StructuralTypeIndex<'a> {
     pub(crate) fn into_reusable(self) -> ReusableStructuralTypeIndex {
         ReusableStructuralTypeIndex {
             len: self.types.len(),
-            dense: self.dense,
-            sparse: self.sparse,
+            slots: self.slots,
             leaf_indices: self.leaf_indices,
             slot_inventories: self.slot_inventories,
             shared_mutations: self.shared_mutations,
@@ -144,8 +154,7 @@ impl<'a> StructuralTypeIndex<'a> {
         }
         Self {
             types,
-            dense: carried.dense,
-            sparse: carried.sparse,
+            slots: carried.slots,
             leaf_indices: carried.leaf_indices,
             slot_inventories: carried.slot_inventories,
             shared_mutations: carried.shared_mutations,
@@ -182,64 +191,57 @@ impl<'a> StructuralTypeIndex<'a> {
             .map(|_| std::sync::atomic::AtomicU8::new(0))
             .collect();
         let dense_limit = types.len().saturating_mul(4).saturating_add(64) as u64;
-        if !types.is_empty() && max_id - min_id <= dense_limit {
-            let mut dense = vec![TypeSlot::Empty; (max_id - min_id) as usize + 1];
-            for (index, declaration) in types.iter().enumerate() {
-                dense[(declaration.id.get() - min_id) as usize].record(index);
+        let slots = if !types.is_empty() && max_id - min_id <= dense_limit {
+            let mut slots = vec![TypeSlot::default(); (max_id - min_id) as usize + 1];
+            for (position, declaration) in types.iter().enumerate() {
+                slots[(declaration.id.get() - min_id) as usize].record(TypeSlot::at(position));
             }
-            Self {
-                types,
-                dense: Some((min_id, dense)),
-                sparse: Vec::new(),
-                leaf_indices,
-                slot_inventories,
-                shared_mutations,
-                plain_owned_shapes,
-                borrow_flags,
+            TypeSlots::Dense {
+                base: min_id,
+                slots: slots.into_boxed_slice(),
             }
         } else {
-            let mut entries: Vec<(StructuralTypeId, usize)> = types
+            let mut entries: Vec<_> = types
                 .iter()
                 .enumerate()
-                .map(|(index, declaration)| (declaration.id, index))
+                .map(|(position, declaration)| (declaration.id, TypeSlot::at(position)))
                 .collect();
+            // Break ties by declaration position so an in-place unstable
+            // sort preserves the first match for each ID.
             if !entries.is_sorted_by_key(|(id, _)| *id) {
-                entries.sort_by_key(|(id, _)| *id);
+                entries.sort_unstable_by_key(|(id, slot)| (*id, slot.0));
             }
-            let mut sparse: Vec<(StructuralTypeId, TypeSlot)> = Vec::with_capacity(entries.len());
-            for (id, index) in entries {
-                if let Some((last_id, slot)) = sparse.last_mut()
-                    && *last_id == id
-                {
-                    slot.record(index);
-                } else {
-                    sparse.push((id, TypeSlot::Unique(index)));
+            entries.dedup_by(|(id, slot), (previous_id, previous)| {
+                if id != previous_id {
+                    return false;
                 }
-            }
-            Self {
-                types,
-                dense: None,
-                sparse,
-                leaf_indices,
-                slot_inventories,
-                shared_mutations,
-                plain_owned_shapes,
-                borrow_flags,
-            }
+                previous.record(*slot);
+                true
+            });
+            TypeSlots::Sparse(entries.into_boxed_slice())
+        };
+        Self {
+            types,
+            slots,
+            leaf_indices,
+            slot_inventories,
+            shared_mutations,
+            plain_owned_shapes,
+            borrow_flags,
         }
     }
 
     fn slot(&self, id: StructuralTypeId) -> TypeSlot {
-        if let Some((base_id, dense)) = &self.dense {
-            id.get()
-                .checked_sub(*base_id)
+        match &self.slots {
+            TypeSlots::Dense { base, slots } => id
+                .get()
+                .checked_sub(*base)
                 .and_then(|offset| usize::try_from(offset).ok())
-                .and_then(|offset| dense.get(offset).copied())
-                .unwrap_or(TypeSlot::Empty)
-        } else {
-            self.sparse
+                .and_then(|offset| slots.get(offset).copied())
+                .unwrap_or_default(),
+            TypeSlots::Sparse(entries) => entries
                 .binary_search_by_key(&id, |(entry_id, _)| *entry_id)
-                .map_or(TypeSlot::Empty, |pos| self.sparse[pos].1)
+                .map_or_else(|_| TypeSlot::default(), |position| entries[position].1),
         }
     }
 
@@ -283,19 +285,20 @@ impl<'a> StructuralTypeIndex<'a> {
     }
 
     /// True if any declaration with `id` satisfies `predicate`, matching
-    /// `types.iter().any(|d| d.id == id && predicate(d))` in O(1) when IDs are unique.
+    /// `types.iter().any(|d| d.id == id && predicate(d))` without a full scan for unique IDs.
     pub(crate) fn any_with_id(
         &self,
         id: StructuralTypeId,
         predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
     ) -> bool {
-        match self.slot(id) {
-            TypeSlot::Empty => false,
-            TypeSlot::Unique(index) => predicate(&self.types[index]),
-            TypeSlot::Duplicate(_) => self
-                .types
+        let slot = self.slot(id);
+        if slot.is_duplicate() {
+            self.types
                 .iter()
-                .any(|declaration| declaration.id == id && predicate(declaration)),
+                .any(|declaration| declaration.id == id && predicate(declaration))
+        } else {
+            slot.first()
+                .is_some_and(|position| predicate(&self.types[position]))
         }
     }
 
@@ -1374,6 +1377,62 @@ mod tests {
     }
 
     #[test]
+    fn type_slots_leave_zero_empty_and_preserve_the_first_position() {
+        assert_eq!(size_of::<TypeSlot>(), size_of::<usize>());
+        let empty = TypeSlot::default();
+        assert_eq!(empty.first(), None);
+        assert_eq!(empty.unique(), None);
+        for position in [0, 7, isize::MAX as usize - 1] {
+            let mut slot = empty;
+            slot.record(TypeSlot::at(position));
+            assert_eq!(slot.unique(), Some(position));
+            slot.record(TypeSlot::at(1));
+            slot.record(TypeSlot::at(2));
+            assert_eq!(slot.first(), Some(position));
+            assert_eq!(slot.unique(), None);
+        }
+    }
+
+    #[test]
+    fn compact_type_slots_match_linear_search_across_declaration_orders() {
+        for ids in [[5, 6, 8], [5, 1_000_000, u64::MAX]] {
+            for mut order in 0..3usize.pow(5) {
+                let declarations: [_; 5] = std::array::from_fn(|_| {
+                    let id = ids[order % ids.len()];
+                    order /= ids.len();
+                    scalar_decl(id, ScalarType::Boolean)
+                });
+                let index = StructuralTypeIndex::new(&declarations);
+                let reused =
+                    StructuralTypeIndex::from_reusable(&declarations, index.into_reusable());
+                for raw in ids.into_iter().chain([1, 7]) {
+                    let id = StructuralTypeId::new(raw).unwrap();
+                    let mut matches = declarations
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, declaration)| declaration.id == id)
+                        .map(|(position, _)| position);
+                    let first = matches.next();
+                    assert_eq!(reused.position(id), first);
+                    assert_eq!(
+                        reused.unique_position(id),
+                        first.filter(|_| matches.next().is_none())
+                    );
+                    for candidate in &declarations {
+                        assert_eq!(
+                            reused.any_with_id(id, |declaration| std::ptr::eq(
+                                declaration,
+                                candidate
+                            )),
+                            candidate.id == id
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn type_index_matches_linear_lookup_for_dense_sparse_and_duplicate_ids() {
         let dense = [
             scalar_decl(1, ScalarType::Boolean),
@@ -1387,7 +1446,7 @@ mod tests {
             ),
         ];
         let index = StructuralTypeIndex::new(&dense);
-        assert!(index.dense.is_some());
+        assert!(matches!(index.slots, TypeSlots::Dense { .. }));
         let id1 = StructuralTypeId::new(1).unwrap();
         let id2 = StructuralTypeId::new(2).unwrap();
         let id3 = StructuralTypeId::new(3).unwrap();
@@ -1416,7 +1475,7 @@ mod tests {
             ),
         ];
         let sparse_index = StructuralTypeIndex::new(&sparse);
-        assert!(sparse_index.dense.is_none());
+        assert!(matches!(sparse_index.slots, TypeSlots::Sparse(_)));
         let big = StructuralTypeId::new(1_000_000).unwrap();
         assert_eq!(
             sparse_index.find(id1),
