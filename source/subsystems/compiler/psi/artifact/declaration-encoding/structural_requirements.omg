@@ -5,7 +5,7 @@
 use error.omg as err;
 use wire.omg as w;
 use terms_table_and_fields.omg as table;
-use integer_term_leaves.omg as leaf;
+use comparison_terms.omg as terms;
 use structural_fields.omg as sf;
 
 public data ReadRequirements [copy] {
@@ -52,18 +52,27 @@ machine clauses(
     match remaining == 0 {
         true -> |err|::CODEC_OK,
         false -> {
-            let begin: |table|::TermTableBeginResult = |table|::term_table_begin(reader, bytes, 1);
-            match begin.status != |err|::CODEC_OK {
-                true -> begin.status,
-                false -> {
-                    mutable stack: |table|::TermTableStack = begin.stack;
-                    let status: u8 = rows(reader, bytes, scratch, @mutable stack, begin.stack.row_count);
-                    match status == |err|::CODEC_OK {
-                        false -> status,
-                        true -> clauses(reader, bytes, scratch, remaining - 1)
-                    }
-                }
+            let status: u8 = decode_proposition(reader, bytes, scratch);
+            match status == |err|::CODEC_OK {
+                false -> status,
+                true -> clauses(reader, bytes, scratch, remaining - 1)
             }
+        }
+    }
+}
+
+// A domain predicate carries one proposition directly, without a list count.
+public machine decode_proposition(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|sf|::CanonicalStructuralSegment]
+) -> u8 {
+    let begin: |table|::TermTableBeginResult = |table|::term_table_begin(reader, bytes, 1);
+    match begin.status == |err|::CODEC_OK {
+        false -> begin.status,
+        true -> {
+            mutable stack: |table|::TermTableStack = begin.stack;
+            rows(reader, bytes, scratch, @mutable stack, begin.stack.row_count)
         }
     }
 }
@@ -113,14 +122,7 @@ machine read_row(
     transition {
         tag == 1 || tag == 2 -> |err|::CODEC_OK,
         tag == 3 -> |w|::read_id(reader, bytes).status,
-        tag >= 4 && tag <= 6 -> {
-            mutable operand: |leaf|::IntegerLeaf;
-            let left: u8 = |leaf|::decode_integer_leaf(reader, bytes, scratch, @mutable operand);
-            match left == |err|::CODEC_OK {
-                false -> left,
-                true -> |leaf|::decode_integer_leaf(reader, bytes, scratch, @mutable operand)
-            }
-        },
+        tag >= 4 && tag <= 6 -> |terms|::decode_operands(reader, bytes, scratch, false),
         tag == 7 || tag == 10 -> {
             let members: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4);
             match members.status == |err|::CODEC_OK {
@@ -142,6 +144,7 @@ machine read_row(
                 }
             }
         },
+        tag >= 14 && tag <= 16 -> |terms|::decode_operands(reader, bytes, scratch, true),
         tag == 24 || tag == 26 || tag == 27 -> |table|::term_table_take_n(stack, reader, bytes, 1),
         tag == 25 -> {
             let carrier: |w|::ReadU64Result = |w|::read_id(reader, bytes);

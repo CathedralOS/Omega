@@ -1,0 +1,153 @@
+// Framing for the two operand families in terms/proposition.rs.
+// Each operand owns its handles. Embedded scalars are separately counted
+// tables, so they can never consume an integer math or proposition row.
+
+use error.omg as err;
+use wire.omg as w;
+use places.omg;
+use terms_table_and_fields.omg as table;
+use structural_fields.omg as fields;
+use integer_term_leaves.omg as leaf;
+
+public machine decode_operands(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|fields|::CanonicalStructuralSegment],
+    integer_math: bool
+) -> u8 {
+    let left: u8 = operand(reader, bytes, scratch, integer_math);
+    match left == |err|::CODEC_OK {
+        false -> left,
+        true -> operand(reader, bytes, scratch, integer_math)
+    }
+}
+
+machine operand(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|fields|::CanonicalStructuralSegment],
+    integer_math: bool
+) -> u8 {
+    match integer_math {
+        false -> scalar_leaf(reader, bytes, scratch),
+        true -> {
+            let begin: |table|::TermTableBeginResult = |table|::term_table_begin(reader, bytes, 1);
+            match begin.status == |err|::CODEC_OK {
+                false -> begin.status,
+                true -> {
+                    mutable stack: |table|::TermTableStack = begin.stack;
+                    math_rows(reader, bytes, scratch, @mutable stack, begin.stack.row_count)
+                }
+            }
+        }
+    }
+}
+
+// The scalar subset currently covers only one-row tables (terms/scalar.rs).
+machine scalar_leaf(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|fields|::CanonicalStructuralSegment]
+) -> u8 {
+    let tag: |w|::ReadU8Result = |leaf|::read_leaf_tag(reader, bytes);
+    transition {
+        tag.status != |err|::CODEC_OK -> tag.status,
+        tag.value == 2 -> |w|::read_bool(reader, bytes).status,
+        tag.value == 39 -> {
+            let predicate: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+            transition {
+                predicate.status != |err|::CODEC_OK -> predicate.status,
+                predicate.value != 1 && predicate.value != 2 && predicate.value != 4 && predicate.value != 8 -> |err|::CODEC_ERR_INVALID_TAG,
+                _ -> {
+                    let root: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    match root.status == |err|::CODEC_OK {
+                        false -> root.status,
+                        true -> |fields|::decode_canonical_structural_path(reader, bytes, scratch).status
+                    }
+                }
+            }
+        },
+        _ -> {
+            mutable integer: |leaf|::IntegerLeaf;
+            |leaf|::decode_integer_row(reader, bytes, scratch, tag.value, @mutable integer)
+        }
+    }
+}
+
+// terms/integer.rs has three leaf forms and six binary operators.
+machine math_rows(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|fields|::CanonicalStructuralSegment],
+    stack: @mutable |table|::TermTableStack,
+    remaining: u32
+) -> u8
+    terminates by remaining
+{
+    match remaining == 0 {
+        true -> |table|::term_table_finish_single_root(stack),
+        false -> {
+            let status: u8 = math_row(reader, bytes, scratch, stack);
+            match status == |err|::CODEC_OK {
+                false -> status,
+                true -> {
+                    let pushed: u8 = |table|::term_table_push_row(stack);
+                    match pushed == |err|::CODEC_OK {
+                        false -> pushed,
+                        true -> math_rows(reader, bytes, scratch, stack, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine math_row(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|fields|::CanonicalStructuralSegment],
+    stack: @mutable |table|::TermTableStack
+) -> u8 {
+    let tag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    transition {
+        tag.status != |err|::CODEC_OK -> tag.status,
+        tag.value == 1 -> math_literal(reader, bytes),
+        tag.value == 2 -> {
+            let source: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+            match source.status == |err|::CODEC_OK {
+                false -> source.status,
+                true -> |w|::read_id(reader, bytes).status
+            }
+        },
+        tag.value == 7 -> scalar_leaf(reader, bytes, scratch),
+        (tag.value >= 3 && tag.value <= 6) || tag.value == 8 || tag.value == 9 -> |table|::term_table_take_n(stack, reader, bytes, 2),
+        _ -> |err|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+// A mathematical literal carries sign and unsigned magnitude separately.
+// Negative zero has no canonical encoding.
+machine math_literal(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let sign: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    transition {
+        sign.status != |err|::CODEC_OK -> sign.status,
+        sign.value > 1 -> |err|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            let low: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+            match low.status == |err|::CODEC_OK {
+                false -> low.status,
+                true -> {
+                    let high: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+                    transition {
+                        high.status != |err|::CODEC_OK -> high.status,
+                        sign.value == 1 && low.value == 0 && high.value == 0 -> |err|::CODEC_ERR_MALFORMED_PROPOSITION,
+                        _ -> |err|::CODEC_OK
+                    }
+                }
+            }
+        }
+    }
+}
