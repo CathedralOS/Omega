@@ -1513,7 +1513,7 @@ machine lower_expr_iter(
 ) -> ExprRes {
     mutable st: ParseStack;
     st.sp = 0;
-    parse_expr(la, ta, sa, env, @mutable st, src, pos0, end, |lvl|::DEFAULT_CONVERSION_STEPS)
+    parse_expr(la, ta, sa, env, @mutable st, src, pos0, end, 0)
 
     // State 1: Parse an expression starting at `pos`.
     machine parse_expr(
@@ -1525,23 +1525,24 @@ machine lower_expr_iter(
         src: @[u8],
         pos: u32,
         end: u32,
-        fuel: u32
+        steps: u32
     ) -> ExprRes
-        terminates by fuel
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps
     {
         let p: u32 = skip_ws(src, pos, end);
         let c: u8 = byte_at(src, p, end);
         let allow_num: bool = env.authored && (!env.type_annotation || has_open_angle_frame(st, st.sp));
         transition {
-            fuel == 0 -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_STEP_CEILING },
+            steps >= |lvl|::DEFAULT_CONVERSION_STEPS -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_STEP_CEILING },
             p >= end -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM },
-            c == 92 -> start_lam(la, ta, sa, env, st, src, u32_inc(p, 1), end, fuel - 1), // '\'
-            c == 40 -> start_lparen(la, ta, sa, env, st, src, p, end, fuel - 1), // '('
-            env.authored && !env.type_annotation && c == 33 -> push_prefix(la, ta, sa, env, st, src, u32_inc(p, 1), end, 1, fuel - 1), // '!'
-            env.authored && !env.type_annotation && c == 45 -> push_prefix(la, ta, sa, env, st, src, u32_inc(p, 1), end, 2, fuel - 1), // unary '-'
-            allow_num && c >= 48 && c <= 57 -> parse_num_lit(la, ta, sa, env, st, src, p, end, fuel - 1),
-            env.authored && c == 124 -> qualified_member(la, ta, sa, env, st, src, p, end, fuel - 1),
-            is_ident_start(c) -> parse_ident(la, ta, sa, env, st, src, p, end, fuel - 1),
+            c == 92 -> start_lam(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps + 1), // '\'
+            c == 40 -> start_lparen(la, ta, sa, env, st, src, p, end, steps + 1), // '('
+            env.authored && !env.type_annotation && c == 33 -> push_prefix(la, ta, sa, env, st, src, u32_inc(p, 1), end, 1, steps + 1), // '!'
+            env.authored && !env.type_annotation && c == 45 -> push_prefix(la, ta, sa, env, st, src, u32_inc(p, 1), end, 2, steps + 1), // unary '-'
+            allow_num && c >= 48 && c <= 57 -> parse_num_lit(la, ta, sa, env, st, src, p, end, steps + 1),
+            env.authored && c == 124 -> qualified_member(la, ta, sa, env, st, src, p, end, steps + 1),
+            is_ident_start(c) -> parse_ident(la, ta, sa, env, st, src, p, end, steps + 1),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -1555,10 +1556,12 @@ machine lower_expr_iter(
         p: u32,
         end: u32,
         op: u8,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition ps_push(st, FRAME_PREFIX, op, 0, 0) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -1571,8 +1574,10 @@ machine lower_expr_iter(
         src: @[u8],
         p0: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let d_end: u32 = scan_digits(src, p0, end);
         let s_end: u32 = scan_ident_end(src, d_end, end);
         let s_len: u32 = match s_end >= d_end {
@@ -1595,7 +1600,7 @@ machine lower_expr_iter(
         transition lit_op != 0 && ty_t != 0 {
             true -> {
                 let h: u32 = |tm|::term_app(ta, lit_op, ty_t);
-                after_atom(la, ta, sa, env, st, src, h, s_end, end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, s_end, end, steps)
             },
             false -> ExprRes { handle: 0, next_pos: p0, err: |lvl|::ERR_TYPE_MISMATCH }
         }
@@ -1622,8 +1627,10 @@ machine lower_expr_iter(
         src: @[u8],
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let start: u32 = u32_inc(p, 1);
         let stop: u32 = scan_ident_end(src, start, end);
         let alias: u64 = match stop > start {
@@ -1635,9 +1642,9 @@ machine lower_expr_iter(
                 let binding: MathImport = env.aliases[alias];
                 let member: u32 = u32_inc(stop, 3);
                 match {
-                    binding.target_file == FOUNDATION_FILE -> foundation_member(la, ta, sa, env, st, src, member, end, fuel),
-                    binding.target_file == NAT_CORE_FILE -> nat_core_member(la, ta, sa, env, st, src, member, end, fuel),
-                    _ -> source_member(la, ta, sa, env, st, src, member, end, binding.target_file, binding.public_only, fuel)
+                    binding.target_file == FOUNDATION_FILE -> foundation_member(la, ta, sa, env, st, src, member, end, steps),
+                    binding.target_file == NAT_CORE_FILE -> nat_core_member(la, ta, sa, env, st, src, member, end, steps),
+                    _ -> source_member(la, ta, sa, env, st, src, member, end, binding.target_file, binding.public_only, steps)
                 }
             },
             false -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_UNBOUND_VARIABLE }
@@ -1652,8 +1659,10 @@ machine lower_expr_iter(
         src: @[u8],
         start: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let stop: u32 = scan_ident_end(src, start, end);
         let len: u32 = match stop >= start {
             true -> stop - start,
@@ -1669,7 +1678,7 @@ machine lower_expr_iter(
             _ -> 0
         };
         transition h != 0 {
-            true -> after_atom(la, ta, sa, env, st, src, h, stop, end, fuel),
+            true -> after_atom(la, ta, sa, env, st, src, h, stop, end, steps),
             false -> ExprRes { handle: 0, next_pos: start, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
     }
@@ -1684,8 +1693,10 @@ machine lower_expr_iter(
         end: u32,
         file: u64,
         public_only: bool,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let stop: u32 = scan_ident_end(src, start, end);
         let len: u32 = match stop >= start {
             true -> stop - start,
@@ -1695,7 +1706,7 @@ machine lower_expr_iter(
         transition file > 0 && len > 0 && decl != 65535 {
             true -> {
                 let h: u32 = |tm|::term_const0(ta, decl);
-                after_atom(la, ta, sa, env, st, src, h, stop, end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, stop, end, steps)
             },
             false -> ExprRes { handle: 0, next_pos: start, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
@@ -1709,8 +1720,10 @@ machine lower_expr_iter(
         src: @[u8],
         start: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let stop: u32 = scan_ident_end(src, start, end);
         let len: u32 = match stop >= start {
             true -> stop - start,
@@ -1721,11 +1734,11 @@ machine lower_expr_iter(
         let formation: u8 = foundation_formation(src, start, len);
         transition {
             env.type_annotation && (formation == FOUNDATION_SQUASH || formation == FOUNDATION_BOX) && byte_at(src, open, end) == 60 ->
-                push_call(la, ta, sa, env, st, src, u32_inc(open, 1), end, FRAME_FOUNDATION_ARGUMENT, formation, fuel),
+                push_call(la, ta, sa, env, st, src, u32_inc(open, 1), end, FRAME_FOUNDATION_ARGUMENT, formation, steps),
             formation != 0 && (!env.type_annotation || formation == FOUNDATION_IDENTITY) && byte_at(src, open, end) == 58 && byte_at(src, u32_inc(open, 1), end) == 58 && byte_at(src, u32_inc(open, 2), end) == 60 ->
-                push_call(la, ta, sa, env, st, src, u32_inc(open, 3), end, FRAME_FOUNDATION_ARGUMENT, formation, fuel),
+                push_call(la, ta, sa, env, st, src, u32_inc(open, 3), end, FRAME_FOUNDATION_ARGUMENT, formation, steps),
             (strict || span_eq_lit(src, start, len, "Type")) && byte_at(src, open, end) == 60 ->
-                foundation_sort(la, ta, sa, env, st, src, open, end, strict, fuel),
+                foundation_sort(la, ta, sa, env, st, src, open, end, strict, steps),
             _ -> ExprRes { handle: 0, next_pos: start, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
     }
@@ -1751,13 +1764,15 @@ machine lower_expr_iter(
         open: u32,
         end: u32,
         strict: bool,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let p: u32 = skip_ws(src, u32_inc(open, 1), end);
         let ch: u8 = byte_at(src, p, end);
         transition is_ident_start(ch) {
-            true -> sort_param(la, ta, sa, env, st, src, p, end, strict, fuel),
-            false -> sort_const(la, ta, sa, env, st, src, open, p, end, strict, fuel)
+            true -> sort_param(la, ta, sa, env, st, src, p, end, strict, steps),
+            false -> sort_const(la, ta, sa, env, st, src, open, p, end, strict, steps)
         }
         machine sort_param(
             la: @mutable |lvl|::LevelArena,
@@ -1769,8 +1784,10 @@ machine lower_expr_iter(
             p: u32,
             end: u32,
             strict: bool,
-            fuel: u32
-        ) -> ExprRes {
+            steps: u32
+        ) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        {
             let ne: u32 = scan_ident_end(src, p, end);
             let nl: u32 = match ne >= p {
                 true -> ne - p,
@@ -1782,7 +1799,7 @@ machine lower_expr_iter(
                 true -> {
                     let lv: u16 = |lvl|::level_param(la, lidx);
                     let h: u32 = |tm|::term_sort(la, ta, lv, strict);
-                    after_atom(la, ta, sa, env, st, src, h, u32_inc(close, 1), end, fuel)
+                    after_atom(la, ta, sa, env, st, src, h, u32_inc(close, 1), end, steps)
                 },
                 false -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_UNBOUND_LEVEL_PARAM }
             }
@@ -1798,15 +1815,17 @@ machine lower_expr_iter(
             p: u32,
             end: u32,
             strict: bool,
-            fuel: u32
-        ) -> ExprRes {
+            steps: u32
+        ) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        {
             let level: ExprRes = scan_u32(src, p, end);
             let close: u32 = skip_ws(src, level.next_pos, end);
             transition level.err == |lvl|::ERR_OK && byte_at(src, close, end) == 62 {
                 true -> {
                     let lv: u16 = |lvl|::level_const(la, level.handle);
                     let h: u32 = |tm|::term_sort(la, ta, lv, strict);
-                    after_atom(la, ta, sa, env, st, src, h, u32_inc(close, 1), end, fuel)
+                    after_atom(la, ta, sa, env, st, src, h, u32_inc(close, 1), end, steps)
                 },
                 false -> ExprRes { handle: 0, next_pos: open, err: |lvl|::ERR_DUMMY_TERM }
             }
@@ -1821,8 +1840,10 @@ machine lower_expr_iter(
         src: @[u8],
         p0: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let ns: u32 = skip_ws(src, p0, end);
         let ne: u32 = scan_ident_end(src, ns, end);
         let nl: u32 = match ne >= ns {
@@ -1831,7 +1852,7 @@ machine lower_expr_iter(
         };
         let col_p: u32 = skip_ws(src, ne, end);
         transition nl > 0 && byte_at(src, col_p, end) == 58 { // ':'
-            true -> push_lam_dom(la, ta, sa, env, st, src, ns, nl, u32_inc(col_p, 1), end, fuel),
+            true -> push_lam_dom(la, ta, sa, env, st, src, ns, nl, u32_inc(col_p, 1), end, steps),
             _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -1846,10 +1867,12 @@ machine lower_expr_iter(
         nl: u32,
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition ps_push(st, 1, 0, ns, nl) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -1862,8 +1885,10 @@ machine lower_expr_iter(
         src: @[u8],
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let p1: u32 = u32_inc(p, 1);
         let ns: u32 = skip_ws(src, p1, end);
         let c0: u8 = byte_at(src, ns, end);
@@ -1873,8 +1898,8 @@ machine lower_expr_iter(
         };
         let col_p: u32 = skip_ws(src, ne, end);
         transition ne > ns && byte_at(src, col_p, end) == 58 { // `(x : A) -> B`
-            true -> push_npi_dom(la, ta, sa, env, st, src, ns, ne - ns, u32_inc(col_p, 1), end, fuel),
-            _ -> push_group(la, ta, sa, env, st, src, p1, end, fuel)
+            true -> push_npi_dom(la, ta, sa, env, st, src, ns, ne - ns, u32_inc(col_p, 1), end, steps),
+            _ -> push_group(la, ta, sa, env, st, src, p1, end, steps)
         }
     }
     machine push_npi_dom(
@@ -1888,10 +1913,12 @@ machine lower_expr_iter(
         nl: u32,
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition ps_push(st, 3, 0, ns, nl) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -1904,10 +1931,12 @@ machine lower_expr_iter(
         src: @[u8],
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition ps_push(st, 6, 0, 0, 0) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -1920,8 +1949,10 @@ machine lower_expr_iter(
         src: @[u8],
         ns: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let ne: u32 = scan_ident_end(src, ns, end);
         let nl: u32 = match ne >= ns {
             true -> ne - ns,
@@ -1931,9 +1962,9 @@ machine lower_expr_iter(
         transition b_idx != 65535 {
             true -> {
                 let vh: u32 = |tm|::term_var(ta, b_idx);
-                after_atom(la, ta, sa, env, st, src, vh, ne, end, fuel)
+                after_atom(la, ta, sa, env, st, src, vh, ne, end, steps)
             },
-            _ -> parse_decl_or_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, fuel)
+            _ -> parse_decl_or_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, steps)
         }
     }
     machine parse_decl_or_builtin(
@@ -1947,15 +1978,17 @@ machine lower_expr_iter(
         nl: u32,
         ne: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let d_idx: u32 = env_lookup_decl(src, env, ns, nl, env.file_id, false);
         transition d_idx != 65535 {
             true -> {
                 let ch: u32 = |tm|::term_const0(ta, d_idx);
-                after_atom(la, ta, sa, env, st, src, ch, ne, end, fuel)
+                after_atom(la, ta, sa, env, st, src, ch, ne, end, steps)
             },
-            _ -> parse_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, fuel)
+            _ -> parse_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, steps)
         }
     }
     machine parse_builtin(
@@ -1969,38 +2002,40 @@ machine lower_expr_iter(
         nl: u32,
         ne: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition {
             span_eq_lit(src, ns, nl, "bool") -> {
                 let h: u32 = |tm|::term_two(ta);
-                after_atom(la, ta, sa, env, st, src, h, ne, end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
             },
             span_eq_lit(src, ns, nl, "false") -> {
                 let h: u32 = |tm|::term_two_zero(ta);
-                after_atom(la, ta, sa, env, st, src, h, ne, end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
             },
             span_eq_lit(src, ns, nl, "true") -> {
                 let h: u32 = |tm|::term_two_one(ta);
-                after_atom(la, ta, sa, env, st, src, h, ne, end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
             },
-            env.authored -> parse_authored_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, fuel),
-            span_eq_lit(src, ns, nl, "Type") -> do_sort(la, ta, sa, env, st, src, ne, end, false, fuel),
-            span_eq_lit(src, ns, nl, "Strict") || span_eq_lit(src, ns, nl, "Prop") -> do_sort(la, ta, sa, env, st, src, ne, end, true, fuel),
-            span_eq_lit(src, ns, nl, "Two") -> do_two(la, ta, sa, env, st, src, ne, end, fuel),
+            env.authored -> parse_authored_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, steps),
+            span_eq_lit(src, ns, nl, "Type") -> do_sort(la, ta, sa, env, st, src, ne, end, false, steps),
+            span_eq_lit(src, ns, nl, "Strict") || span_eq_lit(src, ns, nl, "Prop") -> do_sort(la, ta, sa, env, st, src, ne, end, true, steps),
+            span_eq_lit(src, ns, nl, "Two") -> do_two(la, ta, sa, env, st, src, ne, end, steps),
             span_eq_lit(src, ns, nl, "Empty") || span_eq_lit(src, ns, nl, "Never") -> {
                 let h: u32 = |tm|::term_empty(ta);
-                after_atom(la, ta, sa, env, st, src, h, ne, end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
             },
-            span_eq_lit(src, ns, nl, "Id") -> start_call(la, ta, sa, env, st, src, ne, end, 11, 1, fuel),
-            span_eq_lit(src, ns, nl, "refl") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 1, fuel),
-            span_eq_lit(src, ns, nl, "Squash") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 1, fuel),
-            span_eq_lit(src, ns, nl, "squash") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 2, fuel),
-            span_eq_lit(src, ns, nl, "Box") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 2, fuel),
-            span_eq_lit(src, ns, nl, "box") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 3, fuel),
-            span_eq_lit(src, ns, nl, "pair") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 4, fuel),
-            span_eq_lit(src, ns, nl, "fst") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 3, fuel),
-            span_eq_lit(src, ns, nl, "snd") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 4, fuel),
+            span_eq_lit(src, ns, nl, "Id") -> start_call(la, ta, sa, env, st, src, ne, end, 11, 1, steps),
+            span_eq_lit(src, ns, nl, "refl") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 1, steps),
+            span_eq_lit(src, ns, nl, "Squash") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 1, steps),
+            span_eq_lit(src, ns, nl, "squash") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 2, steps),
+            span_eq_lit(src, ns, nl, "Box") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 2, steps),
+            span_eq_lit(src, ns, nl, "box") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 3, steps),
+            span_eq_lit(src, ns, nl, "pair") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 4, steps),
+            span_eq_lit(src, ns, nl, "fst") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 3, steps),
+            span_eq_lit(src, ns, nl, "snd") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 4, steps),
             _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
     }
@@ -2015,17 +2050,19 @@ machine lower_expr_iter(
         nl: u32,
         ne: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let bk: u8 = bi_carrier_from_name(src, ns, nl);
         let is_addr_cc: bool = bk == BI_ADDRESS && !env.type_annotation && byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58;
         transition {
-            !env.type_annotation && span_eq_lit(src, ns, nl, "embed") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 5, fuel),
-            is_addr_cc -> parse_addr_member(la, ta, sa, env, st, src, u32_inc(ne, 2), end, fuel),
+            !env.type_annotation && span_eq_lit(src, ns, nl, "embed") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 5, steps),
+            is_addr_cc -> parse_addr_member(la, ta, sa, env, st, src, u32_inc(ne, 2), end, steps),
             bk != BI_NONE -> {
                 let h: u32 = ensure_bi_ty_term(la, ta, sa, env, bk);
                 match h != 0 {
-                    true -> after_atom(la, ta, sa, env, st, src, h, ne, end, fuel),
+                    true -> after_atom(la, ta, sa, env, st, src, h, ne, end, steps),
                     false -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_ARENA_OVERFLOW }
                 }
             },
@@ -2040,8 +2077,10 @@ machine lower_expr_iter(
             src: @[u8],
             ms: u32,
             end: u32,
-            fuel: u32
-        ) -> ExprRes {
+            steps: u32
+        ) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        {
             let me: u32 = scan_ident_end(src, ms, end);
             let ml: u32 = match me >= ms {
                 true -> me - ms,
@@ -2051,7 +2090,7 @@ machine lower_expr_iter(
                 true -> {
                     let h: u32 = ensure_bi_addr_bound(la, ta, sa, env);
                     match h != 0 {
-                        true -> after_atom(la, ta, sa, env, st, src, h, me, end, fuel),
+                        true -> after_atom(la, ta, sa, env, st, src, h, me, end, steps),
                         false -> ExprRes { handle: 0, next_pos: ms, err: |lvl|::ERR_ARENA_OVERFLOW }
                     }
                 },
@@ -2069,8 +2108,10 @@ machine lower_expr_iter(
         ne: u32,
         end: u32,
         is_strict: bool,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let p: u32 = skip_ws(src, ne, end);
         let c: u8 = byte_at(src, p, end);
         transition c >= 48 && c <= 57 {
@@ -2080,7 +2121,7 @@ machine lower_expr_iter(
                     true -> {
                         let lv: u16 = |lvl|::level_const(la, nr.handle);
                         let sh: u32 = |tm|::term_sort(la, ta, lv, is_strict);
-                        after_atom(la, ta, sa, env, st, src, sh, nr.next_pos, end, fuel)
+                        after_atom(la, ta, sa, env, st, src, sh, nr.next_pos, end, steps)
                     },
                     _ -> nr
                 }
@@ -2088,7 +2129,7 @@ machine lower_expr_iter(
             _ -> {
                 let lv0: u16 = |lvl|::level_const(la, 0);
                 let sh: u32 = |tm|::term_sort(la, ta, lv0, is_strict);
-                after_atom(la, ta, sa, env, st, src, sh, ne, end, fuel)
+                after_atom(la, ta, sa, env, st, src, sh, ne, end, steps)
             }
         }
     }
@@ -2101,13 +2142,15 @@ machine lower_expr_iter(
         src: @[u8],
         ne: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58 { // "::"
-            true -> do_two_ctor(la, ta, sa, env, st, src, ne, end, fuel),
+            true -> do_two_ctor(la, ta, sa, env, st, src, ne, end, steps),
             _ -> {
                 let h: u32 = |tm|::term_two(ta);
-                after_atom(la, ta, sa, env, st, src, h, ne, end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
             }
         }
         machine do_two_ctor(
@@ -2119,8 +2162,10 @@ machine lower_expr_iter(
             src: @[u8],
             ne: u32,
             end: u32,
-            fuel: u32
-        ) -> ExprRes {
+            steps: u32
+        ) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        {
             let cs: u32 = u32_inc(ne, 2);
             let ce: u32 = scan_ident_end(src, cs, end);
             let cl: u32 = match ce >= cs {
@@ -2132,11 +2177,11 @@ machine lower_expr_iter(
             transition {
                 is_zero -> {
                     let h: u32 = |tm|::term_two_zero(ta);
-                    after_atom(la, ta, sa, env, st, src, h, ce, end, fuel)
+                    after_atom(la, ta, sa, env, st, src, h, ce, end, steps)
                 },
                 is_one -> {
                     let h: u32 = |tm|::term_two_one(ta);
-                    after_atom(la, ta, sa, env, st, src, h, ce, end, fuel)
+                    after_atom(la, ta, sa, env, st, src, h, ce, end, steps)
                 },
                 _ -> ExprRes { handle: 0, next_pos: cs, err: |lvl|::ERR_DUMMY_TERM }
             }
@@ -2153,11 +2198,13 @@ machine lower_expr_iter(
         end: u32,
         frame_k: u8,
         op: u8,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let lp: u32 = skip_ws(src, ne, end);
         transition byte_at(src, lp, end) == 40 { // '('
-            true -> push_call(la, ta, sa, env, st, src, u32_inc(lp, 1), end, frame_k, op, fuel),
+            true -> push_call(la, ta, sa, env, st, src, u32_inc(lp, 1), end, frame_k, op, steps),
             _ -> ExprRes { handle: 0, next_pos: lp, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -2172,10 +2219,12 @@ machine lower_expr_iter(
         end: u32,
         frame_k: u8,
         op: u8,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition ps_push(st, frame_k, op, 0, 0) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -2434,9 +2483,10 @@ machine lower_expr_iter(
         val: u32,
         pos: u32,
         end: u32,
-        fuel: u32
+        steps: u32
     ) -> ExprRes
-        terminates by fuel
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps
     {
         let p: u32 = skip_ws(src, pos, end);
         let sp: u32 = st.sp;
@@ -2456,16 +2506,16 @@ machine lower_expr_iter(
         let iprec: u32 = infix_prec(iop);
         let pop_inf: bool = iop != 0 && sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_INFIX && st.h1[sp - 1] >= iprec;
         transition {
-            fuel == 0 -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_STEP_CEILING },
-            env.authored && !env.type_annotation && byte_at(src, p, end) == 46 -> apply_field_proj(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, fuel - 1), // '.'
-            is_ty_angle -> push_angle_arg(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, fuel - 1), // '<'
-            is_turbofish -> push_angle_arg(la, ta, sa, env, st, src, val, u32_inc(p, 3), end, fuel - 1), // '::<'
-            byte_at(src, p, end) == 40 -> push_app(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, fuel - 1), // '('
-            sp > 0 && sp <= 32 && has_pfx -> reduce_prefix(la, ta, sa, env, st, src, val, pos, end, sp - 1, fuel - 1),
-            sp > 0 && sp <= 32 && pop_inf -> reduce_infix(la, ta, sa, env, st, src, val, pos, end, sp - 1, fuel - 1),
-            iop != 0 -> push_infix(la, ta, sa, env, st, src, iop, val, iprec, u32_inc(p, infix_len(iop)), end, fuel - 1),
-            match_arrow(src, p, end) -> push_arrow(la, ta, sa, env, st, src, val, u32_inc(p, 2), end, fuel - 1), // "->"
-            _ -> unwind(la, ta, sa, env, st, src, val, pos, end, fuel - 1)
+            steps >= |lvl|::DEFAULT_CONVERSION_STEPS -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_STEP_CEILING },
+            env.authored && !env.type_annotation && byte_at(src, p, end) == 46 -> apply_field_proj(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1), // '.'
+            is_ty_angle -> push_angle_arg(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1), // '<'
+            is_turbofish -> push_angle_arg(la, ta, sa, env, st, src, val, u32_inc(p, 3), end, steps + 1), // '::<'
+            byte_at(src, p, end) == 40 -> push_app(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1), // '('
+            sp > 0 && sp <= 32 && has_pfx -> reduce_prefix(la, ta, sa, env, st, src, val, pos, end, sp - 1, steps + 1),
+            sp > 0 && sp <= 32 && pop_inf -> reduce_infix(la, ta, sa, env, st, src, val, pos, end, sp - 1, steps + 1),
+            iop != 0 -> push_infix(la, ta, sa, env, st, src, iop, val, iprec, u32_inc(p, infix_len(iop)), end, steps + 1),
+            match_arrow(src, p, end) -> push_arrow(la, ta, sa, env, st, src, val, u32_inc(p, 2), end, steps + 1), // "->"
+            _ -> unwind(la, ta, sa, env, st, src, val, pos, end, steps + 1)
         }
     }
     machine reduce_prefix(
@@ -2479,15 +2529,15 @@ machine lower_expr_iter(
         pos: u32,
         end: u32,
         top: u32,
-        fuel: u32
+        steps: u32
     ) -> ExprRes
-        requires top < 32
+        requires top < 32, steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
         st.sp = top;
         let op: u8 = st.subop[top];
         let h: u32 = build_prefix_term(la, ta, sa, env, op, val);
         transition h != 0 {
-            true -> after_atom(la, ta, sa, env, st, src, h, pos, end, fuel),
+            true -> after_atom(la, ta, sa, env, st, src, h, pos, end, steps),
             false -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_TYPE_MISMATCH }
         }
     }
@@ -2502,16 +2552,16 @@ machine lower_expr_iter(
         pos: u32,
         end: u32,
         top: u32,
-        fuel: u32
+        steps: u32
     ) -> ExprRes
-        requires top < 32
+        requires top < 32, steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
         st.sp = top;
         let op: u8 = st.subop[top];
         let lhs: u32 = st.h0[top];
         let h: u32 = build_infix_term(la, ta, sa, env, op, lhs, val);
         transition h != 0 {
-            true -> after_atom(la, ta, sa, env, st, src, h, pos, end, fuel),
+            true -> after_atom(la, ta, sa, env, st, src, h, pos, end, steps),
             false -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_TYPE_MISMATCH }
         }
     }
@@ -2527,10 +2577,12 @@ machine lower_expr_iter(
         prec: u32,
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition ps_push(st, FRAME_INFIX, op, lhs, prec) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -2544,10 +2596,12 @@ machine lower_expr_iter(
         fn_h: u32,
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition ps_push(st, 7, 0, fn_h, 0) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -2561,10 +2615,12 @@ machine lower_expr_iter(
         fn_h: u32,
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition ps_push(st, FRAME_ANGLE_ARG, 0, fn_h, 0) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -2578,8 +2634,10 @@ machine lower_expr_iter(
         val: u32,
         p0: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let fs: u32 = skip_ws(src, p0, end);
         let fe: u32 = match is_ident_start(byte_at(src, fs, end)) {
             true -> scan_ident_end(src, fs, end),
@@ -2601,7 +2659,7 @@ machine lower_expr_iter(
             true -> {
                 let pc: u32 = |tm|::term_const0(ta, proj);
                 let ap: u32 = |tm|::term_app(ta, pc, val);
-                after_atom(la, ta, sa, env, st, src, ap, fe, end, fuel)
+                after_atom(la, ta, sa, env, st, src, ap, fe, end, steps)
             },
             false -> ExprRes { handle: 0, next_pos: fs, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
@@ -2616,10 +2674,12 @@ machine lower_expr_iter(
         dom: u32,
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition env_push_bind(env, 0, 0) {
-            true -> push_pi_frame(la, ta, sa, env, st, src, dom, p, end, fuel),
+            true -> push_pi_frame(la, ta, sa, env, st, src, dom, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_CONTEXT_OVERFLOW }
         }
     }
@@ -2633,10 +2693,12 @@ machine lower_expr_iter(
         dom: u32,
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition ps_push(st, 5, 0, dom, 0) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -2652,15 +2714,16 @@ machine lower_expr_iter(
         val: u32,
         pos: u32,
         end: u32,
-        fuel: u32
+        steps: u32
     ) -> ExprRes
-        terminates by fuel
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps
     {
         let sp: u32 = st.sp;
         transition sp > 0 && sp <= 32 {
             true -> {
-                transition fuel > 0 {
-                    true -> pop_frame(la, ta, sa, env, st, src, val, pos, end, sp - 1, fuel - 1),
+                transition steps < |lvl|::DEFAULT_CONVERSION_STEPS {
+                    true -> pop_frame(la, ta, sa, env, st, src, val, pos, end, sp - 1, steps + 1),
                     _ -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_STEP_CEILING }
                 }
             },
@@ -2678,9 +2741,9 @@ machine lower_expr_iter(
         pos: u32,
         end: u32,
         top: u32,
-        fuel: u32
+        steps: u32
     ) -> ExprRes
-        requires top < 32
+        requires top < 32, steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
         st.sp = top;
         let k: u8 = st.kind[top];
@@ -2689,23 +2752,23 @@ machine lower_expr_iter(
         let a1: u32 = st.h1[top];
         let p: u32 = skip_ws(src, pos, end);
         transition k {
-            1 -> cont_lam_dom(la, ta, sa, env, st, src, val, p, end, a0, a1, fuel),
-            2 -> cont_lam_body(la, ta, sa, env, st, src, val, pos, end, a0, fuel),
-            3 -> cont_npi_dom(la, ta, sa, env, st, src, val, p, end, a0, a1, fuel),
-            4 -> cont_npi_cod(la, ta, sa, env, st, src, val, pos, end, a0, fuel),
-            5 -> cont_pi_cod(la, ta, sa, env, st, src, val, pos, end, a0, fuel),
-            6 -> cont_group(la, ta, sa, env, st, src, val, p, end, fuel),
-            7 -> cont_app_arg(la, ta, sa, env, st, src, val, p, end, a0, fuel),
-            8 -> cont_call1(la, ta, sa, env, st, src, val, p, end, op, fuel),
-            9 -> cont_c2_a1(la, ta, sa, env, st, src, val, p, end, op, fuel),
-            10 -> cont_c2_a2(la, ta, sa, env, st, src, val, p, end, op, a0, fuel),
-            11 -> cont_c3_a1(la, ta, sa, env, st, src, val, p, end, fuel),
-            12 -> cont_c3_a2(la, ta, sa, env, st, src, val, p, end, a0, fuel),
-            13 -> cont_c3_a3(la, ta, sa, env, st, src, val, p, end, a0, a1, fuel),
-            14 -> finish_foundation_argument(la, ta, sa, env, st, src, val, p, end, op, fuel),
-            15 -> cont_infix(la, ta, sa, env, st, src, val, pos, end, op, a0, fuel),
-            16 -> cont_prefix(la, ta, sa, env, st, src, val, pos, end, op, fuel),
-            17 -> cont_angle_arg(la, ta, sa, env, st, src, val, p, end, a0, fuel),
+            1 -> cont_lam_dom(la, ta, sa, env, st, src, val, p, end, a0, a1, steps),
+            2 -> cont_lam_body(la, ta, sa, env, st, src, val, pos, end, a0, steps),
+            3 -> cont_npi_dom(la, ta, sa, env, st, src, val, p, end, a0, a1, steps),
+            4 -> cont_npi_cod(la, ta, sa, env, st, src, val, pos, end, a0, steps),
+            5 -> cont_pi_cod(la, ta, sa, env, st, src, val, pos, end, a0, steps),
+            6 -> cont_group(la, ta, sa, env, st, src, val, p, end, steps),
+            7 -> cont_app_arg(la, ta, sa, env, st, src, val, p, end, a0, steps),
+            8 -> cont_call1(la, ta, sa, env, st, src, val, p, end, op, steps),
+            9 -> cont_c2_a1(la, ta, sa, env, st, src, val, p, end, op, steps),
+            10 -> cont_c2_a2(la, ta, sa, env, st, src, val, p, end, op, a0, steps),
+            11 -> cont_c3_a1(la, ta, sa, env, st, src, val, p, end, steps),
+            12 -> cont_c3_a2(la, ta, sa, env, st, src, val, p, end, a0, steps),
+            13 -> cont_c3_a3(la, ta, sa, env, st, src, val, p, end, a0, a1, steps),
+            14 -> finish_foundation_argument(la, ta, sa, env, st, src, val, p, end, op, steps),
+            15 -> cont_infix(la, ta, sa, env, st, src, val, pos, end, op, a0, steps),
+            16 -> cont_prefix(la, ta, sa, env, st, src, val, pos, end, op, steps),
+            17 -> cont_angle_arg(la, ta, sa, env, st, src, val, p, end, a0, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -2721,11 +2784,13 @@ machine lower_expr_iter(
         end: u32,
         op: u8,
         lhs: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let h: u32 = build_infix_term(la, ta, sa, env, op, lhs, val);
         transition h != 0 {
-            true -> unwind(la, ta, sa, env, st, src, h, pos, end, fuel),
+            true -> unwind(la, ta, sa, env, st, src, h, pos, end, steps),
             false -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_TYPE_MISMATCH }
         }
     }
@@ -2740,11 +2805,13 @@ machine lower_expr_iter(
         pos: u32,
         end: u32,
         op: u8,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let h: u32 = build_prefix_term(la, ta, sa, env, op, val);
         transition h != 0 {
-            true -> unwind(la, ta, sa, env, st, src, h, pos, end, fuel),
+            true -> unwind(la, ta, sa, env, st, src, h, pos, end, steps),
             false -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_TYPE_MISMATCH }
         }
     }
@@ -2760,10 +2827,12 @@ machine lower_expr_iter(
         end: u32,
         ns: u32,
         nl: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition byte_at(src, p, end) == 46 { // '.'
-            true -> cont_lam_push(la, ta, sa, env, st, src, dom, u32_inc(p, 1), end, ns, nl, fuel),
+            true -> cont_lam_push(la, ta, sa, env, st, src, dom, u32_inc(p, 1), end, ns, nl, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -2779,10 +2848,12 @@ machine lower_expr_iter(
         end: u32,
         ns: u32,
         nl: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition env_push_bind_dom(env, ns, nl, dom) && ps_push(st, 2, 0, dom, 0) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_CONTEXT_OVERFLOW }
         }
     }
@@ -2797,11 +2868,13 @@ machine lower_expr_iter(
         pos: u32,
         end: u32,
         dom: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         env_pop_bind(env);
         let lh: u32 = |tm|::term_lam(ta, dom, body);
-        unwind(la, ta, sa, env, st, src, lh, pos, end, fuel)
+        unwind(la, ta, sa, env, st, src, lh, pos, end, steps)
     }
     machine cont_npi_dom(
         la: @mutable |lvl|::LevelArena,
@@ -2815,11 +2888,13 @@ machine lower_expr_iter(
         end: u32,
         ns: u32,
         nl: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let arr_p: u32 = skip_ws(src, u32_inc(p, 1), end);
         transition byte_at(src, p, end) == 41 && match_arrow(src, arr_p, end) { // ") ->"
-            true -> cont_npi_push(la, ta, sa, env, st, src, dom, u32_inc(arr_p, 2), end, ns, nl, fuel),
+            true -> cont_npi_push(la, ta, sa, env, st, src, dom, u32_inc(arr_p, 2), end, ns, nl, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -2835,10 +2910,12 @@ machine lower_expr_iter(
         end: u32,
         ns: u32,
         nl: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition env_push_bind_dom(env, ns, nl, dom) && ps_push(st, 4, 0, dom, 0) {
-            true -> parse_expr(la, ta, sa, env, st, src, p, end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_CONTEXT_OVERFLOW }
         }
     }
@@ -2853,11 +2930,13 @@ machine lower_expr_iter(
         pos: u32,
         end: u32,
         dom: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         env_pop_bind(env);
         let ph: u32 = |tm|::term_pi(ta, dom, cod);
-        unwind(la, ta, sa, env, st, src, ph, pos, end, fuel)
+        unwind(la, ta, sa, env, st, src, ph, pos, end, steps)
     }
     machine cont_pi_cod(
         la: @mutable |lvl|::LevelArena,
@@ -2870,11 +2949,13 @@ machine lower_expr_iter(
         pos: u32,
         end: u32,
         dom: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         env_pop_bind(env);
         let ph: u32 = |tm|::term_pi(ta, dom, cod);
-        unwind(la, ta, sa, env, st, src, ph, pos, end, fuel)
+        unwind(la, ta, sa, env, st, src, ph, pos, end, steps)
     }
     machine cont_group(
         la: @mutable |lvl|::LevelArena,
@@ -2886,10 +2967,12 @@ machine lower_expr_iter(
         val: u32,
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition byte_at(src, p, end) == 41 { // ')'
-            true -> after_atom(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, fuel),
+            true -> after_atom(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -2904,14 +2987,16 @@ machine lower_expr_iter(
         p: u32,
         end: u32,
         fn_h: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let carg: u32 = maybe_coerce_call_arg(la, ta, sa, env, fn_h, arg);
         let ap: u32 = |tm|::term_app(ta, fn_h, carg);
         let c: u8 = byte_at(src, p, end);
         transition {
-            c == 44 -> push_app(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, fuel), // ','
-            c == 41 -> after_atom(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, fuel), // ')'
+            c == 44 -> push_app(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps), // ','
+            c == 41 -> after_atom(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps), // ')'
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -2926,14 +3011,16 @@ machine lower_expr_iter(
         p: u32,
         end: u32,
         fn_h: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let carg: u32 = maybe_coerce_call_arg(la, ta, sa, env, fn_h, arg);
         let ap: u32 = |tm|::term_app(ta, fn_h, carg);
         let c: u8 = byte_at(src, p, end);
         transition {
-            c == 44 -> push_angle_arg(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, fuel), // ','
-            c == 62 -> after_atom(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, fuel), // '>'
+            c == 44 -> push_angle_arg(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps), // ','
+            c == 62 -> after_atom(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps), // '>'
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -2948,12 +3035,14 @@ machine lower_expr_iter(
         p: u32,
         end: u32,
         op: u8,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition byte_at(src, p, end) == 41 { // ')'
             true -> {
                 match op == 5 {
-                    true -> finish_embed(la, ta, sa, env, st, src, a1, u32_inc(p, 1), end, fuel),
+                    true -> finish_embed(la, ta, sa, env, st, src, a1, u32_inc(p, 1), end, steps),
                     false -> {
                         let h: u32 = match op {
                             1 -> |tm|::term_squash(ta, a1),
@@ -2961,7 +3050,7 @@ machine lower_expr_iter(
                             3 -> |tm|::term_fst(ta, a1),
                             _ -> |tm|::term_snd(ta, a1)
                         };
-                        after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, fuel)
+                        after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, steps)
                     }
                 }
             },
@@ -2977,12 +3066,14 @@ machine lower_expr_iter(
             arg: u32,
             next_p: u32,
             end: u32,
-            fuel: u32
-        ) -> ExprRes {
+            steps: u32
+        ) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        {
             let k: u8 = bi_carrier_of_expr(ta, sa, env, arg);
             let can_embed: bool = k >= BI_INT && k <= BI_I64;
             transition {
-                k == BI_UNTYPED_LIT -> after_atom(la, ta, sa, env, st, src, arg, next_p, end, fuel),
+                k == BI_UNTYPED_LIT -> after_atom(la, ta, sa, env, st, src, arg, next_p, end, steps),
                 can_embed -> {
                     let eop: u32 = ensure_bi_embed_op(la, ta, sa, env);
                     let ty_t: u32 = match eop != 0 {
@@ -2993,7 +3084,7 @@ machine lower_expr_iter(
                         true -> {
                             let t1: u32 = |tm|::term_app(ta, eop, ty_t);
                             let h: u32 = |tm|::term_app(ta, t1, arg);
-                            after_atom(la, ta, sa, env, st, src, h, next_p, end, fuel)
+                            after_atom(la, ta, sa, env, st, src, h, next_p, end, steps)
                         },
                         false -> ExprRes { handle: 0, next_pos: next_p, err: |lvl|::ERR_ARENA_OVERFLOW }
                     }
@@ -3013,10 +3104,12 @@ machine lower_expr_iter(
         p: u32,
         end: u32,
         op: u8,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition byte_at(src, p, end) == 44 && ps_push(st, 10, op, a1, 0) { // ','
-            true -> parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -3032,8 +3125,10 @@ machine lower_expr_iter(
         end: u32,
         op: u8,
         a1: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition byte_at(src, p, end) == 41 { // ')'
             true -> {
                 let h: u32 = match op {
@@ -3042,7 +3137,7 @@ machine lower_expr_iter(
                     3 -> |tm|::term_box_intro(ta, a1, a2),
                     _ -> |tm|::term_pair(ta, a1, a2)
                 };
-                after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, steps)
             },
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
@@ -3058,21 +3153,23 @@ machine lower_expr_iter(
         close: u32,
         end: u32,
         formation: u8,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         let next: u32 = skip_ws(src, u32_inc(close, 1), end);
         transition {
             byte_at(src, close, end) != 62 -> ExprRes { handle: 0, next_pos: close, err: |lvl|::ERR_DUMMY_TERM },
             formation == FOUNDATION_SQUASH -> {
                 let h: u32 = |tm|::term_squash(ta, argument);
-                after_atom(la, ta, sa, env, st, src, h, next, end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, next, end, steps)
             },
             formation == FOUNDATION_BOX -> {
                 let h: u32 = |tm|::term_box(ta, argument);
-                after_atom(la, ta, sa, env, st, src, h, next, end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, next, end, steps)
             },
             formation == FOUNDATION_IDENTITY && byte_at(src, next, end) == 40 && ps_push(st, 12, 0, argument, 0) ->
-                parse_expr(la, ta, sa, env, st, src, u32_inc(next, 1), end, fuel),
+                parse_expr(la, ta, sa, env, st, src, u32_inc(next, 1), end, steps),
             _ -> ExprRes { handle: 0, next_pos: next, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -3086,10 +3183,12 @@ machine lower_expr_iter(
         a1: u32,
         p: u32,
         end: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition byte_at(src, p, end) == 44 && ps_push(st, 12, 0, a1, 0) { // ','
-            true -> parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -3104,10 +3203,12 @@ machine lower_expr_iter(
         p: u32,
         end: u32,
         a1: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition byte_at(src, p, end) == 44 && ps_push(st, 13, 0, a1, a2) { // ','
-            true -> parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, fuel),
+            true -> parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -3123,12 +3224,14 @@ machine lower_expr_iter(
         end: u32,
         a1: u32,
         a2: u32,
-        fuel: u32
-    ) -> ExprRes {
+        steps: u32
+    ) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+    {
         transition byte_at(src, p, end) == 41 { // ')'
             true -> {
                 let h: u32 = |tm|::term_id(ta, a1, a2, a3);
-                after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, fuel)
+                after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, steps)
             },
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }

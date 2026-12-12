@@ -334,7 +334,7 @@ public machine collect_term_decl_refs(
     mutable st: [u32; 256];
     mutable seen: [u8; 256]; // bitset for 16384 terms (256 * 8 = 16384)
     st[0] = root;
-    walk(ta, @mutable st, @mutable seen, 1, 0, 1048576)
+    walk(ta, @mutable st, @mutable seen, 1, 0, |tm|::MAX_TERMS)
 
     machine walk(
         ta: @|tm|::TermArena,
@@ -342,116 +342,49 @@ public machine collect_term_decl_refs(
         seen: @mutable [u8; 256],
         sp: u32,
         mask: u64,
-        fuel: u32
+        rem_unseen: u32
     ) -> u64
-        terminates by fuel
+        requires sp <= 256, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 257 * rem_unseen + sp
     {
-        transition fuel > 0 && sp > 0 && sp <= 256 {
-            true -> pop(ta, st, seen, sp - 1, mask, fuel - 1),
-            _ -> mask
-        }
-    }
-    machine pop(
-        ta: @|tm|::TermArena,
-        st: @mutable [u32; 256],
-        seen: @mutable [u8; 256],
-        nsp: u32,
-        mask: u64,
-        fuel: u32
-    ) -> u64
-        requires nsp < 256
-    {
-        let h: u32 = st[nsp];
-        transition h > 0 && h < |tm|::MAX_TERMS {
-            true -> chk_seen(ta, st, seen, nsp, mask, h, fuel),
-            _ -> walk(ta, st, seen, nsp, mask, fuel)
-        }
-    }
-    machine chk_seen(
-        ta: @|tm|::TermArena,
-        st: @mutable [u32; 256],
-        seen: @mutable [u8; 256],
-        nsp: u32,
-        mask: u64,
-        h: u32,
-        fuel: u32
-    ) -> u64
-        requires nsp < 256, h < 16384
-    {
-        let byte_i: u32 = h >> 3;
-        let bit_m: u8 = ((1 as u32) << (h & 7)) as u8;
-        transition byte_i < 256 {
-            true -> test_b(ta, st, seen, nsp, mask, h, byte_i, bit_m, fuel),
-            _ -> walk(ta, st, seen, nsp, mask, fuel)
-        }
-    }
-    machine test_b(
-        ta: @|tm|::TermArena,
-        st: @mutable [u32; 256],
-        seen: @mutable [u8; 256],
-        nsp: u32,
-        mask: u64,
-        h: u32,
-        byte_i: u32,
-        bit_m: u8,
-        fuel: u32
-    ) -> u64
-        requires nsp < 256, h < 16384, byte_i < 256
-    {
-        transition (seen[byte_i] & bit_m) != 0 {
-            true -> walk(ta, st, seen, nsp, mask, fuel),
-            _ -> mark_and_visit(ta, st, seen, nsp, mask, h, byte_i, bit_m, fuel)
-        }
-    }
-    machine mark_and_visit(
-        ta: @|tm|::TermArena,
-        st: @mutable [u32; 256],
-        seen: @mutable [u8; 256],
-        nsp: u32,
-        mask: u64,
-        h: u32,
-        byte_i: u32,
-        bit_m: u8,
-        fuel: u32
-    ) -> u64
-        requires nsp < 256, h < 16384, byte_i < 256
-    {
-        seen[byte_i] = seen[byte_i] | bit_m;
-        let t: u8 = ta.tag[h];
-        transition t == |tm|::T_CONST {
-            true -> add_decl(ta, st, seen, nsp, mask, ta.c0[h], fuel),
-            _ -> {
-                let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
-                walk(ta, st, seen, nsp2, mask, fuel)
+        transition sp > 0 {
+            false -> mask,
+            true -> {
+                let nsp: u32 = sp - 1;
+                let h: u32 = st[nsp];
+                transition h > 0 && h < |tm|::MAX_TERMS {
+                    false -> walk(ta, st, seen, nsp, mask, rem_unseen),
+                    true -> {
+                        let byte_i: u32 = h >> 3;
+                        let bit_m: u8 = ((1 as u32) << (h & 7)) as u8;
+                        transition byte_i < 256 && (seen[byte_i] & bit_m) == 0 && rem_unseen > 0 {
+                            false -> walk(ta, st, seen, nsp, mask, rem_unseen),
+                            true -> {
+                                seen[byte_i] = seen[byte_i] | bit_m;
+                                let t: u8 = ta.tag[h];
+                                transition t == |tm|::T_CONST {
+                                    true -> {
+                                        let d: u32 = ta.c0[h];
+                                        let next_mask: u64 = match d < 64 {
+                                            true -> mask | ((1 as u64) << (d as u64)),
+                                            false -> mask
+                                        };
+                                        walk(ta, st, seen, nsp, next_mask, rem_unseen - 1)
+                                    },
+                                    false -> {
+                                        let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
+                                        let next_rem: u32 = rem_unseen - 1;
+                                        transition 257 * next_rem + nsp2 < 257 * rem_unseen + sp {
+                                            true -> walk(ta, st, seen, nsp2, mask, next_rem),
+                                            false -> mask
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-        }
-    }
-    machine add_decl(
-        ta: @|tm|::TermArena,
-        st: @mutable [u32; 256],
-        seen: @mutable [u8; 256],
-        nsp: u32,
-        mask: u64,
-        d: u32,
-        fuel: u32
-    ) -> u64 {
-        transition d < 64 {
-            true -> set_bit(ta, st, seen, nsp, mask, d, fuel),
-            _ -> walk(ta, st, seen, nsp, mask, fuel)
-        }
-        machine set_bit(
-            ta: @|tm|::TermArena,
-            st: @mutable [u32; 256],
-            seen: @mutable [u8; 256],
-            nsp: u32,
-            mask: u64,
-            d: u32,
-            fuel: u32
-        ) -> u64
-            requires d < 64
-        {
-            let bit: u64 = (1 as u64) << (d as u64);
-            walk(ta, st, seen, nsp, mask | bit, fuel)
         }
     }
     machine push_ch(
@@ -462,7 +395,8 @@ public machine collect_term_decl_refs(
         i: u32,
         n: u32
     ) -> u32
-        requires i <= 4
+        requires sp <= 256, i <= 4
+        ensures result <= 256
         terminates by 4 - i
     {
         transition i < n && i < 4 && sp < 256 {
@@ -479,6 +413,7 @@ public machine collect_term_decl_refs(
         n: u32
     ) -> u32
         requires sp < 256, i < 4
+        ensures result <= 256
     {
         st[sp] = |tm|::term_get_child(ta, h, i);
         push_ch(ta, st, sp + 1, h, i + 1, n)

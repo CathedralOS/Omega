@@ -65,72 +65,59 @@ public machine contains_any_inductive(
         _ -> 4294967295
     };
     mutable st: [u32; 128];
+    mutable seen: [u8; 256]; // bitset for 16384 terms (256 * 8 = 16384)
     st[0] = root;
-    walk(ta, @mutable st, 1, base, end, 1048576)
+    walk(ta, @mutable st, @mutable seen, 1, base, end, |tm|::MAX_TERMS)
 
     machine walk(
         ta: @|tm|::TermArena,
         st: @mutable [u32; 128],
+        seen: @mutable [u8; 256],
         sp: u32,
         base: u32,
         end: u32,
-        fuel: u32
+        rem_unseen: u32
     ) -> bool
-        terminates by fuel
+        requires sp <= 128, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 129 * rem_unseen + sp
     {
-        transition fuel > 0 && sp > 0 && sp <= 128 {
-            true -> pop(ta, st, sp - 1, base, end, fuel - 1),
-            _ -> false
-        }
-    }
-    machine pop(
-        ta: @|tm|::TermArena,
-        st: @mutable [u32; 128],
-        nsp: u32,
-        base: u32,
-        end: u32,
-        fuel: u32
-    ) -> bool
-        requires nsp < 128
-    {
-        let h: u32 = st[nsp];
-        transition h < |tm|::MAX_TERMS {
-            true -> inspect(ta, st, nsp, base, end, h, fuel),
-            _ -> walk(ta, st, nsp, base, end, fuel)
-        }
-    }
-    machine inspect(
-        ta: @|tm|::TermArena,
-        st: @mutable [u32; 128],
-        nsp: u32,
-        base: u32,
-        end: u32,
-        h: u32,
-        fuel: u32
-    ) -> bool
-        requires nsp < 128, h < |tm|::MAX_TERMS
-    {
-        let t: u8 = ta.tag[h];
-        transition t == |tm|::T_CONST {
-            true -> chk_c(ta, st, nsp, base, end, ta.c0[h], fuel),
-            _ -> {
-                let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
-                walk(ta, st, nsp2, base, end, fuel)
+        transition sp > 0 {
+            false -> false,
+            true -> {
+                let nsp: u32 = sp - 1;
+                let h: u32 = st[nsp];
+                transition h < |tm|::MAX_TERMS {
+                    false -> walk(ta, st, seen, nsp, base, end, rem_unseen),
+                    true -> {
+                        let byte_i: u32 = h >> 3;
+                        let bit_m: u8 = ((1 as u32) << (h & 7)) as u8;
+                        transition byte_i < 256 && (seen[byte_i] & bit_m) == 0 && rem_unseen > 0 {
+                            false -> walk(ta, st, seen, nsp, base, end, rem_unseen),
+                            true -> {
+                                seen[byte_i] = seen[byte_i] | bit_m;
+                                let t: u8 = ta.tag[h];
+                                transition t == |tm|::T_CONST {
+                                    true -> {
+                                        let d: u32 = ta.c0[h];
+                                        transition d >= base && d < end {
+                                            true -> true,
+                                            false -> walk(ta, st, seen, nsp, base, end, rem_unseen - 1)
+                                        }
+                                    },
+                                    false -> {
+                                        let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
+                                        let next_rem: u32 = rem_unseen - 1;
+                                        transition 129 * next_rem + nsp2 < 129 * rem_unseen + sp {
+                                            true -> walk(ta, st, seen, nsp2, base, end, next_rem),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-        }
-    }
-    machine chk_c(
-        ta: @|tm|::TermArena,
-        st: @mutable [u32; 128],
-        nsp: u32,
-        base: u32,
-        end: u32,
-        d: u32,
-        fuel: u32
-    ) -> bool {
-        transition d >= base && d < end {
-            true -> true,
-            _ -> walk(ta, st, nsp, base, end, fuel)
         }
     }
     machine push_ch(
@@ -141,7 +128,8 @@ public machine contains_any_inductive(
         i: u32,
         n: u32
     ) -> u32
-        requires i <= 4
+        requires sp <= 128, i <= 4
+        ensures result <= 128
         terminates by 4 - i
     {
         transition i < n && i < 4 && sp < 128 {
@@ -158,6 +146,7 @@ public machine contains_any_inductive(
         n: u32
     ) -> u32
         requires sp < 128, i < 4
+        ensures result <= 128
     {
         st[sp] = |tm|::term_get_child(ta, h, i);
         push_ch(ta, st, sp + 1, h, i + 1, n)
