@@ -1,10 +1,6 @@
-// 1:1 Omega port of
-// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/block_wire/terminator_wire.rs
-//
-// Encodes and decodes TerminatorRow (tags 2, 4, 13..=21), CaseSuccessor,
-// CompletionKind (tag 1 = ProcessExit), and PrivilegeExitKind (tags 0..=3),
-// enforcing non-zero identities, exact wire tag discrimination, and bounded
-// trailing list counts.
+// Psi identities occupy eight bytes. List counts and static reach bindings use four.
+use {wire}/codec_bytes.omg;
+use {wire}/cursor.omg;
 
 public const OK: u32 = 0u32;
 public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
@@ -54,9 +50,9 @@ public data ReadU32 [copy] {
 }
 
 public data CaseSuccessorRow [copy] {
-    edge_id: u32;
-    target_id: u32;
-    case_id: u32;
+    edge_id: u64;
+    target_id: u64;
+    case_id: u64;
     payload_field_count: u32;
     structural_arg_count: u32;
     cleanup_count: u32;
@@ -70,14 +66,14 @@ public data DecodedCaseSuccessor [copy] {
 
 public data TerminatorHead [copy] {
     tag: u8;
-    primary_id: u32;
-    secondary_id: u32;
-    tertiary_id: u32;
+    primary_id: u64;
+    secondary_id: u64;
+    tertiary_id: u64;
     aux_tag: u8;
     has_optional_u32: bool;
     optional_u32: u32;
     has_optional_id: bool;
-    optional_id: u32;
+    optional_id: u64;
     list_count_a: u32;
     list_count_b: u32;
 }
@@ -91,9 +87,9 @@ public data DecodedTerminatorHead [copy] {
 public machine empty_case_successor(
 ) -> CaseSuccessorRow {
     CaseSuccessorRow {
-        edge_id: 0u32,
-        target_id: 0u32,
-        case_id: 0u32,
+        edge_id: 0u64,
+        target_id: 0u64,
+        case_id: 0u64,
         payload_field_count: 0u32,
         structural_arg_count: 0u32,
         cleanup_count: 0u32
@@ -104,14 +100,14 @@ public machine empty_terminator_head(
 ) -> TerminatorHead {
     TerminatorHead {
         tag: 0u8,
-        primary_id: 0u32,
-        secondary_id: 0u32,
-        tertiary_id: 0u32,
+        primary_id: 0u64,
+        secondary_id: 0u64,
+        tertiary_id: 0u64,
         aux_tag: 0u8,
         has_optional_u32: false,
         optional_u32: 0u32,
         has_optional_id: false,
-        optional_id: 0u32,
+        optional_id: 0u64,
         list_count_a: 0u32,
         list_count_b: 0u32
     }
@@ -135,18 +131,21 @@ public machine is_valid_privilege_exit_kind(
     tag <= PRIV_EXIT_SYSTEM_RETURN_FULL
 }
 
+machine written(
+    result: |codec_bytes|::WriteResult
+) -> WireCursor {
+    transition result.ok {
+        true -> WireCursor { code: OK, offset: result.next_pos },
+        _ -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: result.next_pos }
+    }
+}
+
 machine write_u8(
     buf: @mutable [u8],
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset < buf.length {
-        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-        true -> {
-            buf[offset] = value;
-            WireCursor { code: OK, offset: offset + 1u64 }
-        }
-    }
+    written(|codec_bytes|::write_byte(buf, offset, value))
 }
 
 machine write_u32_le(
@@ -154,30 +153,17 @@ machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match buf.length < 4u64 {
-        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-        false ->
-            match offset > buf.length - 4u64 {
-                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-                false -> {
-                    buf[offset] = (value & 0x000000ffu32) as u8;
-                    buf[offset + 1u64] = ((value >> 8u32) & 0x000000ffu32) as u8;
-                    buf[offset + 2u64] = ((value >> 16u32) & 0x000000ffu32) as u8;
-                    buf[offset + 3u64] = ((value >> 24u32) & 0x000000ffu32) as u8;
-                    WireCursor { code: OK, offset: offset + 4u64 }
-                }
-            }
-    }
+    written(|codec_bytes|::write_u32(buf, offset, value))
 }
 
 machine write_id(
     buf: @mutable [u8],
     offset: u64,
-    id: u32
+    id: u64
 ) -> WireCursor {
-    match id == 0u32 {
+    transition id == 0 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-        false -> write_u32_le(buf, offset, id)
+        _ -> written(|codec_bytes|::write_u64(buf, offset, id))
     }
 }
 
@@ -185,9 +171,11 @@ machine read_u8(
     buf: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset < buf.length {
-        false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
-        true -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+    let result: |cursor|::ReadU8Result = |cursor|::cursor_byte(buf, @mutable position);
+    transition result.ok {
+        true -> ReadU8 { code: OK, offset: position.offset, value: result.value },
+        _ -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
     }
 }
 
@@ -195,35 +183,30 @@ machine read_u32_le(
     buf: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match buf.length < 4u64 {
-        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
-        false ->
-            match offset > buf.length - 4u64 {
-                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
-                false -> {
-                    let b0: u32 = buf[offset] as u32;
-                    let b1: u32 = buf[offset + 1u64] as u32;
-                    let b2: u32 = buf[offset + 2u64] as u32;
-                    let b3: u32 = buf[offset + 3u64] as u32;
-                    let value: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
-                    ReadU32 { code: OK, offset: offset + 4u64, value: value }
-                }
-            }
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+    let result: |cursor|::ReadU32Result = |cursor|::cursor_u32(buf, @mutable position);
+    transition result.ok {
+        true -> ReadU32 { code: OK, offset: position.offset, value: result.value },
+        _ -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
     }
+}
+
+data ReadId [copy] {
+    code: u32;
+    offset: u64;
+    value: u64;
 }
 
 machine read_id(
     buf: @[u8],
     offset: u64
-) -> ReadU32 {
-    let r: ReadU32 = read_u32_le(buf, offset);
-    match r.code != OK {
-        true -> r,
-        false ->
-            match r.value == 0u32 {
-                true -> ReadU32 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u32 },
-                false -> r
-            }
+) -> ReadId {
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+    let result: |cursor|::ReadU64Result = |cursor|::cursor_u64(buf, @mutable position);
+    transition {
+        !result.ok -> ReadId { code: ERR_UNEXPECTED_END, offset: offset, value: 0 },
+        result.value == 0 -> ReadId { code: ERR_ZERO_IDENTITY, offset: offset, value: 0 },
+        _ -> ReadId { code: OK, offset: position.offset, value: result.value }
     }
 }
 
@@ -319,7 +302,7 @@ public machine encode_case_successor_header(
     offset: u64,
     row: CaseSuccessorRow
 ) -> WireCursor {
-    match row.edge_id == 0u32 || row.target_id == 0u32 || row.case_id == 0u32 {
+    match row.edge_id == 0u64 || row.target_id == 0u64 || row.case_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
             let c0: WireCursor = write_id(buf, offset, row.edge_id);
@@ -359,15 +342,15 @@ public machine decode_case_successor_header(
     buf: @[u8],
     offset: u64
 ) -> DecodedCaseSuccessor {
-    let r0: ReadU32 = read_id(buf, offset);
+    let r0: ReadId = read_id(buf, offset);
     match r0.code != OK {
         true -> DecodedCaseSuccessor { code: r0.code, offset: offset, row: empty_case_successor() },
         false -> {
-            let r1: ReadU32 = read_id(buf, r0.offset);
+            let r1: ReadId = read_id(buf, r0.offset);
             match r1.code != OK {
                 true -> DecodedCaseSuccessor { code: r1.code, offset: offset, row: empty_case_successor() },
                 false -> {
-                    let r2: ReadU32 = read_id(buf, r1.offset);
+                    let r2: ReadId = read_id(buf, r1.offset);
                     match r2.code != OK {
                         true -> DecodedCaseSuccessor { code: r2.code, offset: offset, row: empty_case_successor() },
                         false -> {
@@ -444,11 +427,11 @@ public machine encode_terminator_head(
 machine encode_return(
     buf: @mutable [u8],
     offset: u64,
-    edge_id: u32,
-    value_id: u32,
+    edge_id: u64,
+    value_id: u64,
     cleanup_count: u32
 ) -> WireCursor {
-    match edge_id == 0u32 || value_id == 0u32 {
+    match edge_id == 0u64 || value_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
             let c0: WireCursor = write_u8(buf, offset, TAG_RETURN);
@@ -475,10 +458,10 @@ machine encode_return(
 machine encode_return_unit(
     buf: @mutable [u8],
     offset: u64,
-    edge_id: u32,
+    edge_id: u64,
     cleanup_count: u32
 ) -> WireCursor {
-    match edge_id == 0u32 {
+    match edge_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
             let c0: WireCursor = write_u8(buf, offset, TAG_RETURN_UNIT);
@@ -499,11 +482,11 @@ machine encode_return_unit(
 machine encode_eliminate_empty(
     buf: @mutable [u8],
     offset: u64,
-    edge_id: u32,
-    source_id: u32,
+    edge_id: u64,
+    source_id: u64,
     step_count: u32
 ) -> WireCursor {
-    match edge_id == 0u32 || source_id == 0u32 {
+    match edge_id == 0u64 || source_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
             let c0: WireCursor = write_u8(buf, offset, TAG_ELIMINATE_EMPTY);
@@ -530,11 +513,11 @@ machine encode_eliminate_empty(
 machine encode_external_completion_head(
     buf: @mutable [u8],
     offset: u64,
-    edge_id: u32,
-    boundary_id: u32,
+    edge_id: u64,
+    boundary_id: u64,
     kind: u8
 ) -> WireCursor {
-    match edge_id == 0u32 || boundary_id == 0u32 {
+    match edge_id == 0u64 || boundary_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false ->
             match is_valid_completion_kind(kind) {
@@ -565,12 +548,12 @@ machine encode_external_completion_head(
 machine encode_privilege_exit_head(
     buf: @mutable [u8],
     offset: u64,
-    edge_id: u32,
-    machine_control_id: u32,
-    interrupt_control_id: u32,
+    edge_id: u64,
+    machine_control_id: u64,
+    interrupt_control_id: u64,
     kind: u8
 ) -> WireCursor {
-    match edge_id == 0u32 || machine_control_id == 0u32 || interrupt_control_id == 0u32 {
+    match edge_id == 0u64 || machine_control_id == 0u64 || interrupt_control_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false ->
             match is_valid_privilege_exit_kind(kind) {
@@ -609,10 +592,10 @@ machine encode_invoke_no_normal_head(
     offset: u64,
     head: TerminatorHead
 ) -> WireCursor {
-    match head.primary_id == 0u32 || head.secondary_id == 0u32 {
+    match head.primary_id == 0u64 || head.secondary_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false ->
-            match head.has_optional_id && head.optional_id == 0u32 {
+            match head.has_optional_id && head.optional_id == 0u64 {
                 true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
                 false -> {
                     let c0: WireCursor = write_u8(buf, offset, TAG_INVOKE_NO_NORMAL);
@@ -709,11 +692,11 @@ machine decode_return(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let r0: ReadU32 = read_id(buf, offset);
+    let r0: ReadId = read_id(buf, offset);
     match r0.code != OK {
         true -> DecodedTerminatorHead { code: r0.code, offset: start, head: empty_terminator_head() },
         false -> {
-            let r1: ReadU32 = read_id(buf, r0.offset);
+            let r1: ReadId = read_id(buf, r0.offset);
             match r1.code != OK {
                 true -> DecodedTerminatorHead { code: r1.code, offset: start, head: empty_terminator_head() },
                 false -> {
@@ -728,12 +711,12 @@ machine decode_return(
                                     tag: TAG_RETURN,
                                     primary_id: r0.value,
                                     secondary_id: r1.value,
-                                    tertiary_id: 0u32,
+                                    tertiary_id: 0u64,
                                     aux_tag: 0u8,
                                     has_optional_u32: false,
                                     optional_u32: 0u32,
                                     has_optional_id: false,
-                                    optional_id: 0u32,
+                                    optional_id: 0u64,
                                     list_count_a: r2.value,
                                     list_count_b: 0u32
                                 }
@@ -750,7 +733,7 @@ machine decode_return_unit(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let r0: ReadU32 = read_id(buf, offset);
+    let r0: ReadId = read_id(buf, offset);
     match r0.code != OK {
         true -> DecodedTerminatorHead { code: r0.code, offset: start, head: empty_terminator_head() },
         false -> {
@@ -764,13 +747,13 @@ machine decode_return_unit(
                         head: TerminatorHead {
                             tag: TAG_RETURN_UNIT,
                             primary_id: r0.value,
-                            secondary_id: 0u32,
-                            tertiary_id: 0u32,
+                            secondary_id: 0u64,
+                            tertiary_id: 0u64,
                             aux_tag: 0u8,
                             has_optional_u32: false,
                             optional_u32: 0u32,
                             has_optional_id: false,
-                            optional_id: 0u32,
+                            optional_id: 0u64,
                             list_count_a: r1.value,
                             list_count_b: 0u32
                         }
@@ -785,11 +768,11 @@ machine decode_eliminate_empty(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let r0: ReadU32 = read_id(buf, offset);
+    let r0: ReadId = read_id(buf, offset);
     match r0.code != OK {
         true -> DecodedTerminatorHead { code: r0.code, offset: start, head: empty_terminator_head() },
         false -> {
-            let r1: ReadU32 = read_id(buf, r0.offset);
+            let r1: ReadId = read_id(buf, r0.offset);
             match r1.code != OK {
                 true -> DecodedTerminatorHead { code: r1.code, offset: start, head: empty_terminator_head() },
                 false -> {
@@ -804,12 +787,12 @@ machine decode_eliminate_empty(
                                     tag: TAG_ELIMINATE_EMPTY,
                                     primary_id: r0.value,
                                     secondary_id: r1.value,
-                                    tertiary_id: 0u32,
+                                    tertiary_id: 0u64,
                                     aux_tag: 0u8,
                                     has_optional_u32: false,
                                     optional_u32: 0u32,
                                     has_optional_id: false,
-                                    optional_id: 0u32,
+                                    optional_id: 0u64,
                                     list_count_a: r2.value,
                                     list_count_b: 0u32
                                 }
@@ -826,11 +809,11 @@ machine decode_external_completion_head(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let r0: ReadU32 = read_id(buf, offset);
+    let r0: ReadId = read_id(buf, offset);
     match r0.code != OK {
         true -> DecodedTerminatorHead { code: r0.code, offset: start, head: empty_terminator_head() },
         false -> {
-            let r1: ReadU32 = read_id(buf, r0.offset);
+            let r1: ReadId = read_id(buf, r0.offset);
             match r1.code != OK {
                 true -> DecodedTerminatorHead { code: r1.code, offset: start, head: empty_terminator_head() },
                 false -> {
@@ -845,12 +828,12 @@ machine decode_external_completion_head(
                                     tag: TAG_EXTERNAL_COMPLETION,
                                     primary_id: r0.value,
                                     secondary_id: r1.value,
-                                    tertiary_id: 0u32,
+                                    tertiary_id: 0u64,
                                     aux_tag: r2.value,
                                     has_optional_u32: false,
                                     optional_u32: 0u32,
                                     has_optional_id: false,
-                                    optional_id: 0u32,
+                                    optional_id: 0u64,
                                     list_count_a: 0u32,
                                     list_count_b: 0u32
                                 }
@@ -867,15 +850,15 @@ machine decode_privilege_exit_head(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let r0: ReadU32 = read_id(buf, offset);
+    let r0: ReadId = read_id(buf, offset);
     match r0.code != OK {
         true -> DecodedTerminatorHead { code: r0.code, offset: start, head: empty_terminator_head() },
         false -> {
-            let r1: ReadU32 = read_id(buf, r0.offset);
+            let r1: ReadId = read_id(buf, r0.offset);
             match r1.code != OK {
                 true -> DecodedTerminatorHead { code: r1.code, offset: start, head: empty_terminator_head() },
                 false -> {
-                    let r2: ReadU32 = read_id(buf, r1.offset);
+                    let r2: ReadId = read_id(buf, r1.offset);
                     match r2.code != OK {
                         true -> DecodedTerminatorHead { code: r2.code, offset: start, head: empty_terminator_head() },
                         false -> {
@@ -895,7 +878,7 @@ machine decode_privilege_exit_head(
                                             has_optional_u32: false,
                                             optional_u32: 0u32,
                                             has_optional_id: false,
-                                            optional_id: 0u32,
+                                            optional_id: 0u64,
                                             list_count_a: 0u32,
                                             list_count_b: 0u32
                                         }
@@ -914,7 +897,7 @@ machine decode_invoke_no_normal_head(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let r_edge: ReadU32 = read_id(buf, offset);
+    let r_edge: ReadId = read_id(buf, offset);
     match r_edge.code != OK {
         true -> DecodedTerminatorHead {
                 code: r_edge.code,
@@ -965,8 +948,8 @@ machine decode_invoke_no_normal_head(
                                                     },
                                                 false -> {
                                                     let has_contract: bool = r_opt1.value == 1u8;
-                                                    let r_contract: ReadU32 = match has_contract {
-                                                        false -> ReadU32 { code: OK, offset: r_opt1.offset, value: 0u32 },
+                                                    let r_contract: ReadId = match has_contract {
+                                                        false -> ReadId { code: OK, offset: r_opt1.offset, value: 0u64 },
                                                         true -> read_id(buf, r_opt1.offset)
                                                     };
                                                     match r_contract.code != OK {
@@ -976,7 +959,7 @@ machine decode_invoke_no_normal_head(
                                                                 head: empty_terminator_head()
                                                             },
                                                         false -> {
-                                                            let r_callee: ReadU32 = read_id(buf, r_contract.offset);
+                                                            let r_callee: ReadId = read_id(buf, r_contract.offset);
                                                             match r_callee.code != OK {
                                                                 true ->
                                                                     DecodedTerminatorHead {
@@ -992,7 +975,7 @@ machine decode_invoke_no_normal_head(
                                                                             tag: TAG_INVOKE_NO_NORMAL,
                                                                             primary_id: r_edge.value,
                                                                             secondary_id: r_callee.value,
-                                                                            tertiary_id: 0u32,
+                                                                            tertiary_id: 0u64,
                                                                             aux_tag: 0u8,
                                                                             has_optional_u32: has_reach,
                                                                             optional_u32: r_reach.value,

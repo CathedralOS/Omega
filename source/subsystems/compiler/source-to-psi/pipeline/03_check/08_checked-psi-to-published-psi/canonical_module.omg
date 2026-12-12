@@ -141,11 +141,13 @@ machine push_qualified_decl_name(
         },
         first_param: 0u64,
         param_count: 0u64,
-        first_op: 0u64,
-        op_count: 0u64,
-        entry_block: 1u64,
-        return_edge: 1u64,
-        return_value: 0u64,
+        block: |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 0u64,
+            op_count: 0u64,
+            return_edge: 1u64,
+            return_value: 0u64
+        },
         result_type: |scalar|::unknown_type()
     }
 
@@ -235,7 +237,7 @@ public machine canonical_stage03_append_checked(
         let ret_ty: |scalar|::ScalarType = map_scalar_type(ir.ret_type);
         mutable spec: |canon|::PublishedMachineSpec = push_qualified_decl_name(@mutable module.input, src, decl, machine_id);
         spec.first_param = module.input.param_count;
-        spec.first_op = module.input.op_count;
+        spec.block.first_op = module.input.op_count;
         spec.result_type = ret_ty;
         mutable place_to_val: [u64; 128];
         mutable val_map: [u64; 1024];
@@ -264,9 +266,9 @@ public machine canonical_stage03_append_checked(
                             1u64,
                             false
                         );
-                        transition ok_ops && module.input.op_count >= spec.first_op {
+                        transition ok_ops && module.input.op_count >= spec.block.first_op {
                             true -> {
-                                spec.op_count = module.input.op_count - spec.first_op;
+                                spec.block.op_count = module.input.op_count - spec.block.first_op;
                                 module.input.machines[machine_id - 1u64] = spec;
                                 true
                             },
@@ -361,13 +363,13 @@ public machine canonical_stage03_append_checked(
                             ins.op == |psi|::OP_RETURN -> {
                                 transition ins.arg0 == 0u64 {
                                     true -> {
-                                        spec.return_value = 0u64;
+                                        spec.block.return_value = 0u64;
                                         lower_insts(module, ir, place_to_val, val_map, spec, inst_id + 1u64, next_val_id, next_op_id, true)
                                     },
                                     _ -> {
                                         transition ins.arg0 < |psi|::MAX_VALS && val_map[ins.arg0] != 0u64 {
                                             true -> {
-                                                spec.return_value = val_map[ins.arg0];
+                                                spec.block.return_value = val_map[ins.arg0];
                                                 lower_insts(module, ir, place_to_val, val_map, spec, inst_id + 1u64, next_val_id, next_op_id, true)
                                             },
                                             _ -> false
