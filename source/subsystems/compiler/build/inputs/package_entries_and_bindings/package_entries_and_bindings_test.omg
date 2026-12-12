@@ -120,6 +120,17 @@ public machine test_build_entries_from_selected_dedup_conflict_and_contains()
     assert_true(|entries|::package_build_entries_contains(@name_bytes[..], @sorted_out[..], result.entry_count, @path_z[..]));
     assert_true(!|entries|::package_build_entries_contains(@name_bytes[..], @sorted_out[..], result.entry_count, @path_missing[..]));
 
+    // Already strictly-ascending declarations take the zero-sort/zero-dedup fast path.
+    let sorted_declarations: [|entries|::SelectedBuildDeclarationRow; 2] = [declarations[2u64], declarations[1u64]];
+    let fast_result: |entries|::BuildEntriesOutcome = |entries|::build_entries_from_selected(
+        @name_bytes[..],
+        @sorted_declarations[..],
+        @captured_files[..],
+        @mutable sorted_out[..]
+    );
+    assert_true(fast_result.status == |entries|::BUILD_ENTRIES_OK && fast_result.entry_count == 2u64);
+    assert_true(sorted_out[0u64].name_start == 5u32 && sorted_out[1u64].name_start == 0u32);
+
     // Competing span for the same filename must be refused.
     mutable conflicting: [|entries|::SelectedBuildDeclarationRow; 2];
     conflicting[0u64] = declarations[1u64];
@@ -246,6 +257,11 @@ public machine test_independent_component_suppliers_normalize_and_decode()
     assert_true(suppliers[0u64] == 10u64);
     assert_true(suppliers[1u64] == 25u64);
     assert_true(suppliers[2u64] == 40u64);
+
+    // Strictly-ascending input takes the zero-write fast path.
+    mutable asc_suppliers: [u64; 3] = [10u64, 25u64, 40u64];
+    let asc_count: u64 = |bindings|::normalize_independent_suppliers(@mutable asc_suppliers[..], 3u64);
+    assert_true(asc_count == 3u64 && asc_suppliers[0u64] == 10u64 && asc_suppliers[1u64] == 25u64 && asc_suppliers[2u64] == 40u64);
 
     let incoming_unsorted: [u64; 3] = [30u64, 10u64, 20u64];
     mutable decoded: [u64; 4];

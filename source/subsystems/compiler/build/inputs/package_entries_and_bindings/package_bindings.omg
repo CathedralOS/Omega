@@ -84,7 +84,8 @@ public machine resolve_canonical_source_metadata_source(
     }
 }
 
-// Mirrors `IndependentComponentDescription::new` supplier sorting and deduplication.
+// Mirrors `IndependentComponentDescription::new` supplier sorting and deduplication,
+// with a zero-write `O(N)` strictly-ascending fast path.
 public machine normalize_independent_suppliers(
     suppliers: @mutable [u64],
     supplier_count: u64
@@ -93,16 +94,36 @@ public machine normalize_independent_suppliers(
         true -> supplier_count,
         false -> suppliers.length
     };
-    match bounded_count > 1u64 {
-        true -> {
-            sort_suppliers(suppliers, bounded_count, 1u64);
-        },
-        false -> {
-        }
-    };
     transition bounded_count <= 1u64 {
         true -> bounded_count,
-        false -> compact_suppliers(suppliers, bounded_count, 1u64, 1u64)
+        false -> {
+            transition suppliers_strictly_ascending(suppliers, bounded_count, 1u64) {
+                true -> bounded_count,
+                false -> {
+                    sort_suppliers(suppliers, bounded_count, 1u64);
+                    compact_suppliers(suppliers, bounded_count, 1u64, 1u64)
+                }
+            }
+        }
+    }
+
+    machine suppliers_strictly_ascending(
+        buffer: @[u64],
+        limit: u64,
+        index: u64
+    ) -> bool
+        requires limit <= buffer.length && index >= 1u64 && index <= limit
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> true,
+            true -> {
+                transition buffer[index - 1u64] < buffer[index] {
+                    true -> suppliers_strictly_ascending(buffer, limit, index + 1u64),
+                    false -> false
+                }
+            }
+        }
     }
 
     machine shift_supplier_down(
