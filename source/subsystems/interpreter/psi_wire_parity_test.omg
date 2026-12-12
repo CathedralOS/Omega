@@ -327,13 +327,16 @@ machine square_root_executes_at_declared_precision(
         payload: u64,
         expected: u64,
         check_nan: bool
-    ) -> bool {
+    ) -> bool
+        crashes? Trap
+    {
         let observation: u16 = match {
             check_nan -> |psi|::TY_BOOL,
             carrier == |psi|::TY_F32 -> |psi|::TY_U32,
             _ -> |psi|::TY_U64
         };
         reset_clean(prog, ir, cs, module, 1, observation);
+        prog.ok = true;
         let source: u64 = add_v(ir, |psi|::VAL_OP_RESULT, carrier);
         _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_FLOAT, type_id: carrier, dst: source, arg0: 0, arg1: 0, imm: payload, src_tok: 0 }, 0);
         let root: u64 = add_v(ir, |psi|::VAL_OP_RESULT, carrier);
