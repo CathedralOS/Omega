@@ -186,7 +186,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
     } else {
         functions.iter_mut().try_for_each(run)?;
     }
-    promote_avx_byte_loops(functions, &keys);
+    promote_avx_byte_loops(functions, environment, &keys);
     insert_module_late_vzeroupper(functions, contracts, environment, &keys);
     Ok(())
 }
@@ -196,10 +196,20 @@ pub(crate) fn promote_and_simplify_with_contracts(
 /// (which is gated on `allows_opportunistic_vector_registers()` and
 /// `SelectedPackedVectorPromotion`), keeping `UefiX64`, interrupt handlers,
 /// and no-vector builds free of VEX instructions and YMM clobbers.
-fn promote_avx_byte_loops(functions: &mut [SelectedFunction], keys: &SelectedConstraintKeys) {
+fn promote_avx_byte_loops(
+    functions: &mut [SelectedFunction],
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) {
     let (Some(vector_copy_key), Some(vector_zero_key)) =
         (keys.vector_copy_bytes, keys.vector_zero_bytes)
     else {
+        return;
+    };
+    let (Some(vector_copy_row), Some(vector_zero_row)) = (
+        environment.constraint(vector_copy_key),
+        environment.constraint(vector_zero_key),
+    ) else {
         return;
     };
     for func in functions {
@@ -208,9 +218,15 @@ fn promote_avx_byte_loops(functions: &mut [SelectedFunction], keys: &SelectedCon
                 if inst.kind == SelectedInstructionKind::CopyBytes {
                     inst.kind = SelectedInstructionKind::VectorCopyBytes;
                     inst.constraint = vector_copy_key;
+                    inst.implicit_uses = vector_copy_row.implicit_uses.clone();
+                    inst.implicit_defs = vector_copy_row.implicit_defs.clone();
+                    inst.clobbers = vector_copy_row.clobbers.clone();
                 } else if inst.kind == SelectedInstructionKind::ZeroBytes {
                     inst.kind = SelectedInstructionKind::VectorZeroBytes;
                     inst.constraint = vector_zero_key;
+                    inst.implicit_uses = vector_zero_row.implicit_uses.clone();
+                    inst.implicit_defs = vector_zero_row.implicit_defs.clone();
+                    inst.clobbers = vector_zero_row.clobbers.clone();
                 }
             }
         }

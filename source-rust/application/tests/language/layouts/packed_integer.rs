@@ -9125,3 +9125,87 @@ fn assert_resident_accumulators(disassembly: &str, mnemonic: &str, expected: usi
     }
     panic!("missing loop with {expected} {mnemonic} accumulators\n{disassembly}");
 }
+
+#[test]
+fn packed_avx2_narrow_pair_low_high_inlined_and_promoted() {
+    let source = r#"
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {system}/simd/simd.omg;
+use {system}/simd/i16x16.omg;
+use {system}/simd/i32x8.omg;
+use {system}/simd/u8x16.omg;
+use {system}/simd/u8x32.omg;
+
+machine round16_low(h: @|simd|::Lanes<i16, 16>) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    let pk32: |simd|::Lanes<u8, 32> = |i16x16|::narrow_pair_u8x32_saturating(h, h);
+    |u8x32|::low(@pk32)
+}
+
+machine round16_high(h: @|simd|::Lanes<i16, 16>) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    let pk32: |simd|::Lanes<u8, 32> = |i16x16|::narrow_pair_u8x32_saturating(h, h);
+    |u8x32|::high(@pk32)
+}
+
+machine round16_u64_sum(h: @|simd|::Lanes<i16, 16>) -> u64
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    let pk32: |simd|::Lanes<u8, 32> = |i16x16|::narrow_pair_u8x32_saturating(h, h);
+    let out16: |simd|::Lanes<u8, 16> = |u8x32|::low(@pk32);
+    |u8x16|::low_u64(@out16) ^ |u8x16|::high_u64(@out16)
+}
+
+public machine main()
+    crashes? Trap
+{
+    let v: |simd|::Lanes<i16, 16> = |i16x16|::splat(42i16);
+    let lo8: |simd|::Lanes<u8, 16> = round16_low(@v);
+    let hi8: |simd|::Lanes<u8, 16> = round16_high(@v);
+    let sum64: u64 = round16_u64_sum(@v);
+    let lo16: |simd|::Lanes<i16, 8> = |i16x16|::low(@v);
+    let hi16: |simd|::Lanes<i16, 8> = |i16x16|::high(@v);
+    let v32: |simd|::Lanes<i32, 8> = |i32x8|::splat(99i32);
+    let lo32: |simd|::Lanes<i32, 4> = |i32x8|::low(@v32);
+    let hi32: |simd|::Lanes<i32, 4> = |i32x8|::high(@v32);
+    let ok: bool =
+        lo8.values[0] == 42u8 && lo8.values[15] == 42u8
+        && hi8.values[0] == 42u8 && hi8.values[15] == 42u8
+        && sum64 == 0u64
+        && lo16.values[0] == 42i16 && hi16.values[7] == 42i16
+        && lo32.values[0] == 99i32 && hi32.values[3] == 99i32;
+    transition ok {
+        true -> done(),
+        false -> wrong(),
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    let scratch = selected_project_source(
+        source,
+        &[
+            "UnsignedPowerOfTwoRemainderMask",
+            "SelectedAcyclicCallInlining",
+            "SelectedPackedVectorPromotion",
+        ],
+    );
+    let out_dir = scratch.path().join("out-linux_x86_64");
+    let (output, report) = observations::run(
+        &scratch,
+        &[
+            "--every-validator",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            out_dir.to_str().unwrap(),
+        ],
+        &["build.omg"],
+    );
+    assert!(
+        output.status.success(),
+        "linux_x86_64 build failed: {report}"
+    );
+}

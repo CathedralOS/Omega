@@ -1569,6 +1569,17 @@ fn byte_loops_promote_to_avx_only_when_opportunistic_vectors_and_promotion_are_e
     assert!(hosted_kinds.contains(&SelectedInstructionKind::VZeroUpper));
     assert!(!hosted_kinds.contains(&SelectedInstructionKind::ZeroBytes));
     assert!(!hosted_kinds.contains(&SelectedInstructionKind::CopyBytes));
+    for inst in &run.output().functions[0].blocks[0].instructions {
+        if matches!(
+            inst.kind,
+            SelectedInstructionKind::VectorZeroBytes | SelectedInstructionKind::VectorCopyBytes
+        ) {
+            let row = environment.constraint(inst.constraint).unwrap();
+            assert_eq!(inst.implicit_uses, row.implicit_uses);
+            assert_eq!(inst.implicit_defs, row.implicit_defs);
+            assert_eq!(inst.clobbers, row.clobbers);
+        }
+    }
     assert_eq!(validate_structural_rewrites(&run), Ok(()));
 
     // Negative twin 1: UefiX64 / no-vector interrupt contract keeps both loops
