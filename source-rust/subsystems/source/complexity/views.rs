@@ -5,20 +5,34 @@ use super::{Failure, Fuel};
 use semantic_vocabulary::PlaceId;
 use terminal_psi::{
     Operation, OperationKind, StructuralAccess, StructuralArgument, StructuralParameterDeclaration,
+    StructuralTypeShape, TerminalModule,
 };
+
+/// Only whole shared views keep the identity of a selected entry input.
+/// An unknown projection must never inherit the length of its parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Length {
+    Exact(u64),
+    Input(usize),
+}
+
+pub(super) enum Bindings<'a> {
+    Entry(&'a TerminalModule),
+    Transfer(&'a [Option<Length>]),
+}
 
 #[derive(Clone, Default)]
 // Place IDs span mutually exclusive arms. Only a few literals may be
 // available on any one path, and each successor forks this table.
-pub(super) struct Lengths(Vec<(PlaceId, u64)>);
+pub(super) struct Lengths(Vec<(PlaceId, Length)>);
 
 impl Lengths {
-    fn get(&self, place: PlaceId) -> Option<u64> {
+    fn get(&self, place: PlaceId) -> Option<Length> {
         let slot = self.0.binary_search_by_key(&place, |fact| fact.0).ok()?;
         Some(self.0[slot].1)
     }
 
-    pub fn argument(&self, source: &StructuralArgument) -> Option<u64> {
+    pub fn argument(&self, source: &StructuralArgument) -> Option<Length> {
         if source.path.is_empty() && source.access == StructuralAccess::SharedBorrow {
             self.get(source.place)
         } else {
@@ -30,7 +44,7 @@ impl Lengths {
         self.0.len()
     }
 
-    fn set(&mut self, id: PlaceId, length: Option<u64>, fuel: &mut Fuel) -> Result<(), Failure> {
+    fn set(&mut self, id: PlaceId, length: Option<Length>, fuel: &mut Fuel) -> Result<(), Failure> {
         match (self.0.binary_search_by_key(&id, |fact| fact.0), length) {
             (Ok(slot), Some(value)) => self.0[slot].1 = value,
             (Ok(slot), None) => {
@@ -50,7 +64,7 @@ impl Lengths {
         match &operation.kind {
             OperationKind::EstablishByteSequenceLiteral {
                 destination, bytes, ..
-            } => self.set(*destination, Some(bytes.len() as u64), fuel),
+            } => self.set(*destination, Some(Length::Exact(bytes.len() as u64)), fuel),
             OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
                 if let Some(result) = operation.result.as_structural() {
                     self.set(result.place, self.get(*source), fuel)?;
@@ -64,13 +78,25 @@ impl Lengths {
     pub fn bind(
         &mut self,
         parameters: &[StructuralParameterDeclaration],
-        lengths: &[Option<u64>],
+        bindings: Bindings<'_>,
         fuel: &mut Fuel,
     ) -> Result<(), Failure> {
         fuel.pay(parameters.len())?;
         for (index, parameter) in parameters.iter().enumerate() {
             let length = if parameter.access == StructuralAccess::SharedBorrow {
-                lengths.get(index).copied().flatten()
+                match bindings {
+                    Bindings::Entry(module) => module
+                        .structural_type(parameter.structural_type)
+                        .filter(|declaration| {
+                            matches!(
+                                declaration.shape,
+                                StructuralTypeShape::ByteSequence(_)
+                                    | StructuralTypeShape::ElementView { .. }
+                            )
+                        })
+                        .map(|_| Length::Input(index + 1)),
+                    Bindings::Transfer(arguments) => arguments.get(index).copied().flatten(),
+                }
             } else {
                 None
             };
@@ -79,14 +105,14 @@ impl Lengths {
         Ok(())
     }
 
-    pub fn header(&self, parameters: &[StructuralParameterDeclaration]) -> Vec<(PlaceId, u64)> {
+    pub fn header(&self, parameters: &[StructuralParameterDeclaration]) -> Vec<(PlaceId, Length)> {
         parameters
             .iter()
             .filter_map(|parameter| Some((parameter.place, self.get(parameter.place)?)))
             .collect()
     }
 
-    pub fn check(&self, header: &[(PlaceId, u64)]) -> Result<(), Failure> {
+    pub fn check(&self, header: &[(PlaceId, Length)]) -> Result<(), Failure> {
         if header
             .iter()
             .any(|&(id, length)| self.get(id) != Some(length))
@@ -109,11 +135,17 @@ mod tests {
         let later = PlaceId::new(500_000).unwrap();
         let mut fuel = Fuel(4);
         let mut facts = super::super::Facts::default();
-        facts.lengths.set(later, Some(2), &mut fuel).unwrap();
+        facts
+            .lengths
+            .set(later, Some(Length::Exact(2)), &mut fuel)
+            .unwrap();
         let mut sibling = facts.fork(&mut fuel).unwrap();
-        sibling.lengths.set(earlier, Some(0), &mut fuel).unwrap();
-        assert_eq!(sibling.lengths.get(earlier), Some(0));
-        assert_eq!(sibling.lengths.get(later), Some(2));
+        sibling
+            .lengths
+            .set(earlier, Some(Length::Exact(0)), &mut fuel)
+            .unwrap();
+        assert_eq!(sibling.lengths.get(earlier), Some(Length::Exact(0)));
+        assert_eq!(sibling.lengths.get(later), Some(Length::Exact(2)));
         assert_eq!(facts.lengths.get(earlier), None);
         assert!(matches!(
             sibling.lengths.set(earlier, None, &mut fuel),
@@ -123,6 +155,6 @@ mod tests {
         sibling.lengths.set(later, None, &mut fuel).unwrap();
         assert_eq!(sibling.lengths.get(earlier), None);
         assert_eq!(sibling.lengths.get(later), None);
-        assert_eq!(facts.lengths.get(later), Some(2));
+        assert_eq!(facts.lengths.get(later), Some(Length::Exact(2)));
     }
 }
