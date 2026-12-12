@@ -899,6 +899,22 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
             (self.rank_step_floor(source, caller, before, raw, row.right, 1, guard, truth) == 1) {
             true -> return OmegaRankChange::Strict
+            _ -> chained_difference(row.left, self.immutable_value_source(row.left), current)
+        }
+    }
+    // Subtracting any non-negative unsigned value from an operand that is
+    // already strictly below `current` preserves strict descent.
+    machine chained_difference(left_raw: i32, left_src: i32, current: i32) {
+        transition self.value_kinds[left_src] {
+            OmegaCheckedValueKind::ExactSubtraction -> chained_sub(self.parser.binary_expressions[self.value_payloads[left_src]], current, left_raw)
+            OmegaCheckedValueKind::WordOperation -> word_shrink(self.parser.binary_expressions[self.parser.expressions[left_src].payload0], current)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine chained_sub(row: OmegaBinaryExpressionSyntax, current: i32, left_raw: i32) {
+        transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
+            (self.rank_step_floor(source, caller, before, left_raw, row.right, 1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }

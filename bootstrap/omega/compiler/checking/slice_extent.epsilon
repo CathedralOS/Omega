@@ -74,6 +74,14 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
     machine endpoint(strict: i32) {
         transition self.value_kinds[slice] {
             OmegaCheckedValueKind::ForwardedReference -> forward(strict, self.value_payloads[slice], 8)
+            OmegaCheckedValueKind::SliceSubrange -> subrange_endpoint(strict, self.slice_subranges[slice])
+            _ -> length(strict, self.known_slice_length(source, slice))
+        }
+    }
+    machine subrange_endpoint(strict: i32, sub: OmegaSliceSubrange) {
+        transition (width == 64) && (self.interval_literal(sub.start) == 0) &&
+            (self.slice_term_zero_addend_scalar(source, state, before, term, sub.end, strict, first, count, target, guard, truth) == 1) {
+            true -> return 1
             _ -> length(strict, self.known_slice_length(source, slice))
         }
     }
@@ -104,7 +112,9 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
             (self.guard_implies(OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict), guard, truth) == 1) ||
             (self.statement_arm_stable_goal(state, before,
                 OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict)) == 1) ||
-            ((slot_offset == 8) && (self.slice_term_cancelled(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1));
+            ((slot_offset == 8) && (self.slice_term_cancelled(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1)) ||
+            ((slot_offset == 8) && (width == 64) && (self.slice_term_zero_addend(source, state, before, slot, slice, term, strict, first, count, target, guard, truth) == 1)) ||
+            ((slot_offset == 8) && (width == 64) && (strict == 0) && (self.slice_term_split_conservation(source, state, before, slot, term, first, count, target) == 1));
     }
 }
 
@@ -502,23 +512,33 @@ machine OmegaScalarCompiler::sum_order_offset(@mutable self, state: i32, express
     }
 }
 
-// An exact u64 sum proved strictly below a slice length is strictly below
-// u64::MAX, so adding one cannot overflow u64.
+// An exact u64 sum proved strictly below a slice length or carrier-bounded
+// difference is strictly below u64::MAX, so adding one cannot overflow u64.
 machine OmegaScalarCompiler::strict_sum_below_max(@mutable self, source: @[u8], state: i32, before: i32, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
-        OmegaCheckedValueKind::WidthBoundArithmetic -> binary(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
-        OmegaCheckedValueKind::ExactWordArithmetic -> binary(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
-        OmegaCheckedValueKind::ExactAddition -> binary(self.parser.binary_expressions[self.value_payloads[origin]])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> binary(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactWordArithmetic -> binary(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactAddition -> binary(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         _ -> return 0
     }
-    machine binary(row: OmegaBinaryExpressionSyntax) {
+    machine binary(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> return self.slice_sum_order(source, state, before, -1,
-                self.sum_order_slot(state, row.left), self.sum_order_offset(state, row.left),
-                self.sum_order_slot(state, row.right), self.sum_order_offset(state, row.right), 64, 1)
+            OmegaBinaryOperatorKind::Add -> add_check(origin, row)
             _ -> return 0
         }
+    }
+    machine add_check(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        return (self.slice_sum_order(source, state, before, -1,
+                self.sum_order_slot(state, row.left), self.sum_order_offset(state, row.left),
+                self.sum_order_slot(state, row.right), self.sum_order_offset(state, row.right), 64, 1) == 1) ||
+            (((origin == expression) ||
+              ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
+             (((self.value_guard.condition >= 0) &&
+               (self.guard_implies(OmegaGuardGoal::SumStrictWithinCarrier(row.left, row.right, 64),
+                   self.value_guard.condition, self.value_guard.truth) == 1)) ||
+              (self.statement_arm_stable_goal(state, before,
+                  OmegaGuardGoal::SumStrictWithinCarrier(row.left, row.right, 64)) == 1)));
     }
 }
 
@@ -608,3 +628,242 @@ machine OmegaScalarCompiler::sum_order_pair(@mutable self, source: @[u8], state:
              (self.parameter_order(source, state, before, y, y_off, b, b_off, guard, truth, 1) == 1));
     }
 }
+
+// A + 0 <=/< limit reduces to A <=/< limit for scalar subrange endpoints.
+machine OmegaScalarCompiler::slice_term_zero_addend_scalar(
+    @mutable self, source: @[u8], state: i32, before: i32, term: i32, limit_expr: i32,
+    strict: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Addition{a, b} -> try_zero(a, b, 1)
+        _ -> check_other(term)
+    }
+    machine try_zero(zero_side: i32, other_side: i32, retry: i32) {
+        transition self.evaluate_equation_term(zero_side, first, count, target) == 0 {
+            true -> check_other(other_side)
+            _ -> fallback(zero_side, other_side, retry)
+        }
+    }
+    machine fallback(a: i32, b: i32, retry: i32) {
+        transition retry {
+            1 -> try_zero(b, a, 0)
+            _ -> return 0
+        }
+    }
+    machine check_other(other_side: i32) {
+        transition self.equation_terms[other_side] {
+            OmegaEquationTerm::Parameter{param} -> check_param(self.equation_argument(param, first, count, target))
+            _ -> return 0
+        }
+    }
+    machine check_param(arg: i32) {
+        return (arg >= 0) &&
+            (((strict == 0) && (self.same_unsigned_value(arg, limit_expr) == 1)) ||
+             (self.prove_actual_scalar_order(source, state, before, arg, limit_expr, guard, truth, strict) == 1));
+    }
+}
+
+// A + 0 <=/< slice.length reduces directly to A <=/< slice.length.
+machine OmegaScalarCompiler::slice_term_zero_addend(
+    @mutable self, source: @[u8], state: i32, before: i32, slot: i32, slice_expr: i32, term: i32,
+    strict: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Addition{a, b} -> try_zero(a, b, 1)
+        _ -> return 0
+    }
+    machine try_zero(zero_side: i32, other_side: i32, retry: i32) {
+        transition self.evaluate_equation_term(zero_side, first, count, target) == 0 {
+            true -> check_other(other_side)
+            _ -> fallback(zero_side, other_side, retry)
+        }
+    }
+    machine fallback(a: i32, b: i32, retry: i32) {
+        transition retry {
+            1 -> try_zero(b, a, 0)
+            _ -> return 0
+        }
+    }
+    machine check_other(other_side: i32) {
+        transition self.equation_terms[other_side] {
+            OmegaEquationTerm::SliceLength{param} -> check_slice(self.equation_argument(param, first, count, target))
+            OmegaEquationTerm::Parameter{param} -> check_param(self.equation_argument(param, first, count, target))
+            _ -> return 0
+        }
+    }
+    machine check_slice(arg: i32) {
+        return (arg >= 0) && (self.prove_actual_slice_length_order(source, state, before, arg, slice_expr, guard, truth, strict) == 1);
+    }
+    machine check_param(arg: i32) {
+        return (arg >= 0) && (self.prove_index_at_length(source, state, before, arg, slot, guard, truth, strict) == 1);
+    }
+}
+
+// Exact unsigned split conservation for SliceExtent:
+// (a + d) + (b - d) == a + b <= slot.length and
+// ((a + d1) + d2) + ((b - s1) - s2) == a + b <= slot.length when {d1, d2} == {s1, s2}.
+machine OmegaScalarCompiler::slice_term_split_conservation(
+    @mutable self, source: @[u8], state: i32, before: i32, slot: i32, term: i32,
+    first: i32, count: i32, target: i32
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Addition{a, b} -> params(self.term_slot(a), self.term_slot(b))
+        _ -> return 0
+    }
+    machine params(pa: i32, pb: i32) {
+        transition (pa >= 0) && (pb >= 0) {
+            true -> actuals(self.equation_argument(pa, first, count, target),
+                self.equation_argument(pb, first, count, target))
+            _ -> return 0
+        }
+    }
+    machine actuals(left_arg: i32, right_arg: i32) {
+        transition (left_arg >= 0) && (right_arg >= 0) {
+            true -> try_pair(left_arg, right_arg, left_arg, right_arg, 1)
+            _ -> return 0
+        }
+    }
+    machine try_pair(orig_l: i32, orig_r: i32, add_expr: i32, sub_expr: i32, retry: i32) {
+        let a: i32 = self.immutable_value_source(add_expr);
+        let b: i32 = self.immutable_value_source(sub_expr);
+        transition (omega_unsigned_width(self.cell_types[49152 + a]) > 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + b]) > 0) {
+            true -> check_sub(orig_l, orig_r, add_expr, sub_expr, a, b, retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine check_sub(orig_l: i32, orig_r: i32, add_expr: i32, sub_expr: i32, a: i32, b: i32, retry: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub_stable(orig_l, orig_r, add_expr, sub_expr, a, b,
+                self.parser.binary_expressions[self.value_payloads[b]], retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine check_sub_stable(orig_l: i32, orig_r: i32, add_expr: i32, sub_expr: i32, a: i32, b: i32,
+        b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (b == sub_expr) ||
+            ((self.stable_predicate(state, b_row.left) == 1) && (self.stable_predicate(state, b_row.right) == 1)) {
+            true -> check_add(orig_l, orig_r, add_expr, a, b_row, retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine check_add(orig_l: i32, orig_r: i32, add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition self.value_kinds[a] {
+            OmegaCheckedValueKind::ExactAddition -> check_add_stable(orig_l, orig_r, add_expr, a,
+                self.parser.binary_expressions[self.value_payloads[a]], b_row, retry)
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_add_word(orig_l, orig_r, add_expr, a,
+                self.parser.binary_expressions[self.parser.expressions[a].payload0], b_row, retry)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_add_word(orig_l, orig_r, add_expr, a,
+                self.parser.binary_expressions[self.parser.expressions[a].payload0], b_row, retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine check_add_word(orig_l: i32, orig_r: i32, add_expr: i32, a: i32, a_row: OmegaBinaryExpressionSyntax,
+        b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition a_row.operator {
+            OmegaBinaryOperatorKind::Add -> check_add_stable(orig_l, orig_r, add_expr, a, a_row, b_row, retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine check_add_stable(orig_l: i32, orig_r: i32, add_expr: i32, a: i32, a_row: OmegaBinaryExpressionSyntax,
+        b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (a == add_expr) ||
+            ((self.stable_predicate(state, a_row.left) == 1) && (self.stable_predicate(state, a_row.right) == 1)) {
+            true -> cancel_one_right(orig_l, orig_r, a_row, b_row, retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine cancel_one_right(orig_l: i32, orig_r: i32, a_row: OmegaBinaryExpressionSyntax,
+        b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (self.same_split_delta(state, a_row.right, b_row.right) == 1) &&
+            (self.slice_sum_order(source, state, before, slot,
+                self.sum_order_slot(state, a_row.left), self.sum_order_offset(state, a_row.left),
+                self.sum_order_slot(state, b_row.left), self.sum_order_offset(state, b_row.left), 64, 0) == 1) {
+            true -> return 1
+            _ -> cancel_one_left(orig_l, orig_r, a_row, b_row, retry)
+        }
+    }
+    machine cancel_one_left(orig_l: i32, orig_r: i32, a_row: OmegaBinaryExpressionSyntax,
+        b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (self.same_split_delta(state, a_row.left, b_row.right) == 1) &&
+            (self.slice_sum_order(source, state, before, slot,
+                self.sum_order_slot(state, a_row.right), self.sum_order_offset(state, a_row.right),
+                self.sum_order_slot(state, b_row.left), self.sum_order_offset(state, b_row.left), 64, 0) == 1) {
+            true -> return 1
+            _ -> peel_two_sub(orig_l, orig_r, a_row, b_row, self.immutable_value_source(b_row.left), retry)
+        }
+    }
+    machine peel_two_sub(orig_l: i32, orig_r: i32, a_row: OmegaBinaryExpressionSyntax,
+        b_row: OmegaBinaryExpressionSyntax, b2: i32, retry: i32) {
+        transition self.value_kinds[b2] {
+            OmegaCheckedValueKind::ExactSubtraction -> peel_two_sub_stable(orig_l, orig_r, a_row, b_row, b2,
+                self.parser.binary_expressions[self.value_payloads[b2]], retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine peel_two_sub_stable(orig_l: i32, orig_r: i32, a_row: OmegaBinaryExpressionSyntax,
+        b_row: OmegaBinaryExpressionSyntax, b2: i32, b2_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (b2 == b_row.left) ||
+            ((self.stable_predicate(state, b2_row.left) == 1) && (self.stable_predicate(state, b2_row.right) == 1)) {
+            true -> peel_two_add(orig_l, orig_r, a_row.left, a_row.right, b2_row.left, b2_row.right, b_row.right,
+                self.immutable_value_source(a_row.left), retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine peel_two_add(orig_l: i32, orig_r: i32, a_sub: i32, d2: i32, b_base: i32, s1: i32, s2: i32,
+        a2: i32, retry: i32) {
+        transition self.value_kinds[a2] {
+            OmegaCheckedValueKind::ExactAddition -> peel_two_add_stable(orig_l, orig_r, a_sub, d2, b_base, s1, s2, a2,
+                self.parser.binary_expressions[self.value_payloads[a2]], retry)
+            OmegaCheckedValueKind::ExactWordArithmetic -> peel_two_add_word(orig_l, orig_r, a_sub, d2, b_base, s1, s2, a2,
+                self.parser.binary_expressions[self.parser.expressions[a2].payload0], retry)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> peel_two_add_word(orig_l, orig_r, a_sub, d2, b_base, s1, s2, a2,
+                self.parser.binary_expressions[self.parser.expressions[a2].payload0], retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine peel_two_add_word(orig_l: i32, orig_r: i32, a_sub: i32, d2: i32, b_base: i32, s1: i32, s2: i32,
+        a2: i32, a2_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition a2_row.operator {
+            OmegaBinaryOperatorKind::Add -> peel_two_add_stable(orig_l, orig_r, a_sub, d2, b_base, s1, s2, a2, a2_row, retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine peel_two_add_stable(orig_l: i32, orig_r: i32, a_sub: i32, d2: i32, b_base: i32, s1: i32, s2: i32,
+        a2: i32, a2_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (a2 == a_sub) ||
+            ((self.stable_predicate(state, a2_row.left) == 1) && (self.stable_predicate(state, a2_row.right) == 1)) {
+            true -> match_two_right(orig_l, orig_r, a2_row, d2, b_base, s1, s2, retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine match_two_right(orig_l: i32, orig_r: i32, a2_row: OmegaBinaryExpressionSyntax, d2: i32,
+        b_base: i32, s1: i32, s2: i32, retry: i32) {
+        transition (((self.same_split_delta(state, a2_row.right, s1) == 1) && (self.same_split_delta(state, d2, s2) == 1)) ||
+            ((self.same_split_delta(state, a2_row.right, s2) == 1) && (self.same_split_delta(state, d2, s1) == 1))) &&
+            (self.slice_sum_order(source, state, before, slot,
+                self.sum_order_slot(state, a2_row.left), self.sum_order_offset(state, a2_row.left),
+                self.sum_order_slot(state, b_base), self.sum_order_offset(state, b_base), 64, 0) == 1) {
+            true -> return 1
+            _ -> match_two_left(orig_l, orig_r, a2_row, d2, b_base, s1, s2, retry)
+        }
+    }
+    machine match_two_left(orig_l: i32, orig_r: i32, a2_row: OmegaBinaryExpressionSyntax, d2: i32,
+        b_base: i32, s1: i32, s2: i32, retry: i32) {
+        transition (((self.same_split_delta(state, a2_row.left, s1) == 1) && (self.same_split_delta(state, d2, s2) == 1)) ||
+            ((self.same_split_delta(state, a2_row.left, s2) == 1) && (self.same_split_delta(state, d2, s1) == 1))) &&
+            (self.slice_sum_order(source, state, before, slot,
+                self.sum_order_slot(state, a2_row.right), self.sum_order_offset(state, a2_row.right),
+                self.sum_order_slot(state, b_base), self.sum_order_offset(state, b_base), 64, 0) == 1) {
+            true -> return 1
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine fallback(orig_l: i32, orig_r: i32, retry: i32) {
+        transition retry {
+            1 -> try_pair(orig_l, orig_r, orig_r, orig_l, 0)
+            _ -> return 0
+        }
+    }
+}
+

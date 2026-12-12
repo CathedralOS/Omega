@@ -966,6 +966,8 @@ machine OmegaScalarCompiler::match_result_meets_bound(
     machine call_arm() {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Call -> call_bound(self.value_payloads[value])
+            OmegaCheckedValueKind::MatchExpr -> return self.match_meets_bound(source, state, before,
+                self.parser.expressions[value], bound)
             _ -> return 0
         }
     }

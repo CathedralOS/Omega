@@ -10667,6 +10667,241 @@ machine main() -> u8 {
     )
 
 
+def nested_readonly_match_chained_rank_ne_slice_subrange_and_split_extent_cases():
+    pos_src = rb"""
+data Found [copy] {
+    pos: u64;
+}
+
+machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length && i <= a.length
+    terminates by a.length - i
+{
+    transition i < a.length {
+        true -> {
+            transition a[i] == b[i] {
+                true -> bytes_eq_loop(a, b, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool {
+    transition a.length == b.length {
+        true -> bytes_eq_loop(a, b, 0u64),
+        _ -> false
+    }
+}
+
+machine nested_readonly_base(op: @[u8]) -> u64 {
+    let base: u64 = match bytes_eq(op, "a") {
+        true -> 40u64,
+        _ ->
+            match bytes_eq(op, "b") {
+                true -> 48u64,
+                _ -> 999u64
+            }
+    };
+    base + 1u64
+}
+
+machine bsearch_const(arr: @[u8; 16], low: u64, span: u64, target: u8) -> u64
+    requires low <= 16u64 && span <= 16u64 - low
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> low,
+        false -> {
+            let rem: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= rem && half <= 16u64 - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    transition mid >= 16u64 {
+                        true -> low,
+                        false -> {
+                            transition arr[mid] < target {
+                                true -> bsearch_const(arr, mid + 1u64, rem - half, target),
+                                _ -> bsearch_const(arr, low, half, target)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_slice(s: @[u8], low: u64, span: u64, target: u8) -> Found
+    requires low <= s.length && span <= s.length - low
+    ensures result.pos <= s.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> Found { pos: low },
+        false -> {
+            let rem: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= rem && half < s.length - low {
+                true -> {
+                    let mid: u64 = low + half;
+                    transition s[mid] < target {
+                        true -> bsearch_slice(s, mid + 1u64, rem - half, target),
+                        _ -> bsearch_slice(s, low, half, target)
+                    }
+                },
+                false -> Found { pos: low }
+            }
+        }
+    }
+}
+
+machine check_width_start(text: @[u8], pos: u64) -> u8 {
+    match pos < text.length {
+        false -> 0u8,
+        true -> {
+            let width_start: u64 = pos + 1u64;
+            match width_start == text.length {
+                true -> 1u8,
+                false -> text[width_start]
+            }
+        }
+    }
+}
+
+machine copy_zero_base(src: @[u8], dst: @mutable [u8], base: u64, idx: u64)
+    requires base <= dst.length && src.length <= dst.length - base && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx >= src.length {
+        true -> {},
+        _ -> {
+            dst[base + idx] = src[idx];
+            copy_zero_base(src, dst, base, idx + 1u64)
+        }
+    }
+}
+
+machine write_joined(root: @[u8], field: @[u8], out: @mutable [u8]) -> u64 {
+    transition root.length >= out.length {
+        true -> 0u64,
+        _ -> {
+            let prefix: u64 = root.length + 1u64;
+            let avail: u64 = out.length - prefix;
+            transition field.length > avail {
+                true -> 0u64,
+                _ -> {
+                    copy_zero_base(root, out, 0u64, 0u64);
+                    out[root.length] = 46u8;
+                    copy_zero_base(field, out, prefix, 0u64);
+                    prefix + field.length
+                }
+            }
+        }
+    }
+}
+
+machine check_subrange_end(pos: u64, count: u64) -> u64
+    requires pos <= count
+{
+    count - pos
+}
+
+machine main() -> u8 {
+    let b1: u64 = nested_readonly_base("b");
+    let arr: [u8; 16] = [1u8, 3u8, 5u8, 7u8, 9u8, 11u8, 13u8, 15u8, 17u8, 19u8, 21u8, 23u8, 25u8, 27u8, 29u8, 31u8];
+    let idx1: u64 = bsearch_const(@arr, 0u64, 16u64, 13u8);
+    let count: u64 = 10u64;
+    let fnd: Found = bsearch_slice(@arr[0u64..count], 0u64, count, 11u8);
+    let rem: u64 = check_subrange_end(fnd.pos, count);
+    let w: u8 = check_width_start("u64", 0u64);
+    mutable out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let n: u64 = write_joined("ab", "cd", @mutable out[..]);
+    transition (b1 == 49u64) && (idx1 == 6u64) && (fnd.pos == 5u64) && (rem == 5u64)
+        && (w == 54u8) && (n == 5u64) && (out[2u64] == 46u8) && (out[4u64] == 100u8) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "nested-match-arm-unbounded-u64-add-refused",
+            b"machine bad(flag: bool, x: u64) -> u64 {\n    let base: u64 = match flag { true -> 1u64, _ -> match flag { true -> 2u64, _ -> x } };\n    base + 1u64\n}\nmachine main() -> u8 { let _r: u64 = bad(false, 1u64); 42 }\n",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "chained-rank-zero-first-sub-refused",
+            b"machine bad(span: u64, d: u64) -> u64 terminates by span {\n    let rem: u64 = span - 0u64;\n    transition d <= rem {\n        true -> bad(rem - d, d),\n        _ -> span\n    }\n}\nmachine main() -> u8 { let _r: u64 = bad(1u64, 0u64); 42 }\n",
+            2,
+            b"bad(rem - d, d)",
+        ),
+        neg_case(
+            "strict-slice-index-without-ne-refused",
+            b"machine bad(text: @[u8], pos: u64) -> u8 {\n    match pos < text.length {\n        false -> 0u8,\n        true -> { let w: u64 = pos + 1u64; text[w] }\n    }\n}\nmachine main() -> u8 { let b: [u8; 2] = [1u8, 2u8]; bad(@b[..], 0u64) }\n",
+            2,
+            b"text[w]",
+        ),
+        neg_case(
+            "strict-slice-index-ne-without-le-refused",
+            b"machine bad(text: @[u8], w: u64) -> u8 {\n    match w == text.length {\n        true -> 0u8,\n        false -> text[w]\n    }\n}\nmachine main() -> u8 { let b: [u8; 2] = [1u8, 2u8]; bad(@b[..], 0u64) }\n",
+            2,
+            b"text[w]",
+        ),
+        neg_case(
+            "slice-extent-zero-addend-unproved-order-refused",
+            b"machine copy_b(src: @[u8], dst: @[u8], base: u64) -> u64 requires base <= dst.length && src.length <= dst.length - base { src.length }\nmachine bad(root: @[u8], out: @[u8]) -> u64 { copy_b(root, out, 0u64) }\nmachine main() -> u8 { let a: [u8; 1] = [0u8]; let _r: u64 = bad(@a[..], @a[..]); 42 }\n",
+            2,
+            b"copy_b(root, out, 0u64)",
+        ),
+        neg_case(
+            "slice-extent-nonzero-addend-not-zero-refused",
+            b"machine copy_b(src: @[u8], dst: @[u8], base: u64) -> u64 requires base <= dst.length && src.length <= dst.length - base { src.length }\nmachine bad(root: @[u8], out: @[u8]) -> u64 {\n    transition root.length <= out.length && 1u64 <= out.length { true -> copy_b(root, out, 1u64), _ -> 0u64 }\n}\nmachine main() -> u8 { let a: [u8; 1] = [0u8]; let _r: u64 = bad(@a[..], @a[..]); 42 }\n",
+            2,
+            b"copy_b(root, out, 1u64)",
+        ),
+        neg_case(
+            "slice-subrange-extent-past-end-refused",
+            b"machine scan(s: @[u8], low: u64, span: u64) -> u64 requires low <= s.length && span <= s.length - low { span }\nmachine bad(arr: @[u8; 8], count: u64) -> u64 requires count < 8u64 { scan(@arr[0u64..count], 0u64, count + 1u64) }\nmachine main() -> u8 { let a: [u8; 8] = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]; let _r: u64 = bad(@a, 2u64); 42 }\n",
+            2,
+            b"scan(@arr[0u64..count], 0u64, count + 1u64)",
+        ),
+        neg_case(
+            "slice-subrange-nonzero-start-extent-refused",
+            b"machine scan(s: @[u8], low: u64, span: u64) -> u64 requires low <= s.length && span <= s.length - low { span }\nmachine bad(arr: @[u8; 8], count: u64) -> u64 requires count >= 1u64 && count <= 8u64 { scan(@arr[1u64..count], 0u64, count) }\nmachine main() -> u8 { let a: [u8; 8] = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]; let _r: u64 = bad(@a, 2u64); 42 }\n",
+            2,
+            b"scan(@arr[1u64..count], 0u64, count)",
+        ),
+        neg_case(
+            "sum-strict-within-carrier-inclusive-refused",
+            b"machine bad(s: @[u8], low: u64, half: u64) -> u64 requires low <= s.length {\n    match half <= s.length - low {\n        true -> { let mid: u64 = low + half; mid + 1u64 },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { let a: [u8; 2] = [0u8, 0u8]; let _r: u64 = bad(@a[..], 0u64, 1u64); 42 }\n",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "slice-split-conservation-extra-addend-refused",
+            b"machine scan(s: @[u8], low: u64, span: u64) -> u64 requires low <= s.length && span <= s.length - low { low }\nmachine bad(s: @[u8], low: u64, span: u64) -> u64 requires low <= s.length && span <= s.length - low {\n    match span == 0u64 {\n        true -> low,\n        false -> {\n            let rem: u64 = span - 1u64;\n            let half: u64 = span / 2u64;\n            match half <= rem && half < s.length - low {\n                true -> {\n                    let mid: u64 = low + half;\n                    match mid + 1u64 < s.length {\n                        true -> scan(s, mid + 2u64, rem - half),\n                        _ -> low\n                    }\n                },\n                _ -> low\n            }\n        }\n    }\n}\nmachine main() -> u8 { let a: [u8; 4] = [0u8,0u8,0u8,0u8]; let _r: u64 = bad(@a[..], 0u64, 4u64); 42 }\n",
+            2,
+            b"scan(s, mid + 2u64, rem - half)",
+        ),
+    ]
+
+    return (
+        [("nested-readonly-match-chained-rank-ne-slice-subrange-and-split-extent", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -10880,6 +11115,9 @@ if __name__ == "__main__":
     wm_pr70_pos, wm_pr70_neg = wildcard_match_guarded_chain_max_sub_slice_offset_split_sum_and_monotone_extent_cases()
     programs.extend(wm_pr70_pos)
     refusals.extend(wm_pr70_neg)
+    nr_pr71_pos, nr_pr71_neg = nested_readonly_match_chained_rank_ne_slice_subrange_and_split_extent_cases()
+    programs.extend(nr_pr71_pos)
+    refusals.extend(nr_pr71_neg)
     run_cases(__doc__, programs, refusals)
 
 

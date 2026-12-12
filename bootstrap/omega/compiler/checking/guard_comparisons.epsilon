@@ -26,6 +26,7 @@ data OmegaGuardGoal {
     case DiffFloor(state: i32, minuend: i32, subtrahend: i32, minimum: i32);
     case DiffRankStrict(state: i32, next_limit: i32, next_current: i32, caller_limit_kind: i32, caller_limit: i32, current: i32);
     case ValueOrder(state: i32, left: i32, right: i32, strictness: i32);
+    case SumStrictWithinCarrier(left: i32, right: i32, width: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -342,6 +343,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             return self.prove_sum_from_difference(left, right, width, subject, other)
+        OmegaGuardGoal::SumStrictWithinCarrier{left, right, width} ->
+            return (strict == 1) && (self.prove_sum_from_difference(left, right, width, subject, other) == 1)
         OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
             return ((strict >= strength) &&
                 (self.slice_length_operand(other, slice) == 1) &&
