@@ -19,6 +19,7 @@ use byte_loops_and_ieee_float.omg as blf;
 use calls_jumps_and_memory_forms.omg as cjm;
 use packed_neon.omg as pn;
 use packed_neon_register_ops.omg as pnro;
+use operations_memory.omg as opm;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];
@@ -1347,4 +1348,109 @@ machine test_packed_neon_register_ops(
         @mutable bufs.buf_a[..]
     );
     assert_true(st4_fast.ok && st4_fast.next_len == 4u64);
+}
+
+machine test_operations_memory_validation_and_effects(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+{
+    // Frame slot policy: reject ActivationBase on loads/stores & Incoming on stores; allow ActivationBase at offset 0 on FrameAddress.
+    assert_true(!|opm|::frame_slot_policy_valid(|cjm|::FRAME_LOAD64, |opm|::FrameSlotClass::ActivationBaseSlot, 0u32, 1u16, 0u32));
+    assert_true(!|opm|::frame_slot_policy_valid(|cjm|::FRAME_STORE32, |opm|::FrameSlotClass::IncomingSlot, 0u32, 1u16, 0u32));
+    assert_true(|opm|::frame_slot_policy_valid(|cjm|::FRAME_LOAD64, |opm|::FrameSlotClass::IncomingSlot, 16u32, 1u16, 0u32));
+    assert_true(|opm|::frame_slot_policy_valid(|cjm|::FRAME_ADDRESS, |opm|::FrameSlotClass::ActivationBaseSlot, 0u32, 1u16, 0u32));
+    assert_true(!|opm|::frame_slot_policy_valid(|cjm|::FRAME_ADDRESS, |opm|::FrameSlotClass::ActivationBaseSlot, 8u32, 1u16, 0u32));
+
+    // Encode + validate frame load64 & frame address footprints (SP implicit use, exact read/write masks, bit-flip rejection).
+    let ld_fp: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_frame_form_with_footprint(
+        |cjm|::FRAME_LOAD64,
+        |opm|::FrameSlotClass::LocalSlot,
+        2u8,
+        9u8,
+        24u32,
+        1u16,
+        0u32,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ld_fp.ok && ld_fp.encoded_length == 4u64 && ld_fp.uses_stack_pointer && ld_fp.may_fault && ld_fp.write_mask == 1u8 && ld_fp.access_bytes == 8u16);
+    let val_ok: |opm|::SelectedMemoryFootprint = |opm|::validate_selected_frame_form(
+        |cjm|::FRAME_LOAD64,
+        |opm|::FrameSlotClass::LocalSlot,
+        2u8,
+        9u8,
+        24u32,
+        1u16,
+        0u32,
+        @bufs.buf_a[0u64..4u64],
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(val_ok.ok && val_ok.encoded_length == 4u64);
+    bufs.buf_a[0u64] = bufs.buf_a[0u64] ^ 1u8;
+    let val_bad: |opm|::SelectedMemoryFootprint = |opm|::validate_selected_frame_form(
+        |cjm|::FRAME_LOAD64,
+        |opm|::FrameSlotClass::LocalSlot,
+        2u8,
+        9u8,
+        24u32,
+        1u16,
+        0u32,
+        @bufs.buf_a[0u64..4u64],
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(!val_bad.ok);
+
+    // Frame pair: Incoming load succeeds (32B, write_mask=7), Incoming store rejected.
+    let pair_ld: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_frame_pair_with_footprint(
+        true,
+        |opm|::FrameSlotClass::IncomingSlot,
+        0u8,
+        1u8,
+        9u8,
+        32u32,
+        1u16,
+        0u32,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(pair_ld.ok && pair_ld.encoded_length == 4u64 && pair_ld.write_mask == 7u8 && pair_ld.access_bytes == 32u16);
+    assert_true(!|opm|::encode_selected_frame_pair_with_footprint(
+        false,
+        |opm|::FrameSlotClass::IncomingSlot,
+        0u8,
+        1u8,
+        9u8,
+        32u32,
+        1u16,
+        0u32,
+        @mutable bufs.buf_a[..]
+    ).ok);
+
+    // Indexed & pointer memory forms: displacement mismatch rejection + exact read/write footprints.
+    let idx_ok: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_indexed_memory_with_footprint(
+        false,
+        true,
+        8u8,
+        8u8,
+        0u32,
+        0i64,
+        0u8,
+        1u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(idx_ok.ok && idx_ok.encoded_length == 4u64 && idx_ok.read_mask == 3u8 && idx_ok.write_mask == 4u8 && idx_ok.access_bytes == 8u16);
+    assert_true(!|opm|::encode_selected_indexed_memory_with_footprint(false, true, 8u8, 8u8, 0u32, 8i64, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
+
+    let ptr_ok: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_pointer_memory_with_footprint(
+        true,
+        8u8,
+        24u32,
+        24i64,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ptr_ok.ok && ptr_ok.encoded_length == 4u64 && ptr_ok.read_mask == 3u8 && ptr_ok.write_mask == 0u8);
+    assert_true(!|opm|::encode_selected_pointer_memory_with_footprint(true, 8u8, 24u32, 16i64, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
 }

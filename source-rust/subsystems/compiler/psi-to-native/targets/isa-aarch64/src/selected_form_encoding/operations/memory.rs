@@ -7,7 +7,7 @@ use crate::immediate_offset::{
     ADD_IMMEDIATE, address_word_count, aligned_frame_address_bytes, append_address_bytes,
     append_page_step_bytes,
 };
-use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use register_model::{RegisterUnitId, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
     FrameStorageSlotId, MachineAlternativeFamily as Fam, MachineAlternativeKey,
     MachineEncodedControlEffect, MachineEncodedEffects, MachineEncodedMemoryEffect as MemEff,
@@ -15,19 +15,27 @@ use selected_instructions::{
     SelectedInstructionKind as Kind,
 };
 
+fn canonical_sp_view(
+    physical: &ValidatedPhysicalRegisterModel,
+) -> &'static (RegisterViewId, Vec<RegisterUnitId>) {
+    static CANONICAL_SP_VIEW: std::sync::OnceLock<(RegisterViewId, Vec<RegisterUnitId>)> =
+        std::sync::OnceLock::new();
+    CANONICAL_SP_VIEW.get_or_init(|| {
+        let sp = physical.model().view_named("sp").expect("canonical sp");
+        (sp.id, sp.units.clone())
+    })
+}
+
 fn resolve_exact_gprs<const N: usize>(
     physical: &ValidatedPhysicalRegisterModel,
     operands: &[RegisterViewId],
 ) -> Result<[u8; N], Error> {
-    let mut out = [0u8; N];
-    for (index, &id) in operands.iter().enumerate() {
-        let reg = resolve_gpr64(physical, id)?;
-        if index < N {
-            out[index] = reg;
-        }
-    }
     if operands.len() != N {
         return Err(Error::EncodedFormMismatch);
+    }
+    let mut out = [0u8; N];
+    for (slot, &id) in out.iter_mut().zip(operands.iter()) {
+        *slot = resolve_gpr64(physical, id)?;
     }
     Ok(out)
 }
@@ -176,16 +184,16 @@ pub fn encode_aarch64_selected_frame_form(
                 alignment_bytes,
                 byte_offset,
             )?;
-            let sp = physical.model().view_named("sp").expect("canonical sp");
+            let (sp_id, sp_units) = canonical_sp_view(physical);
             return Ok(Encoded {
                 bytes,
                 footprint: mem_footprint(
                     operands,
                     vec![],
                     vec![0],
-                    sp.units.clone(),
+                    sp_units.clone(),
                     MemEff::ReadFrameStorageV1 {
-                        stack_pointer: sp.id,
+                        stack_pointer: *sp_id,
                         byte_count: scale as u16,
                     },
                     Trap::MayArchitecturalFaultV1,
@@ -226,16 +234,16 @@ pub fn encode_aarch64_selected_frame_form(
                 alignment_bytes,
                 byte_offset,
             )?;
-            let sp = physical.model().view_named("sp").expect("canonical sp");
+            let (sp_id, sp_units) = canonical_sp_view(physical);
             return Ok(Encoded {
                 bytes,
                 footprint: mem_footprint(
                     operands,
                     vec![0],
                     vec![1],
-                    sp.units.clone(),
+                    sp_units.clone(),
                     MemEff::WriteFrameStorageV1 {
-                        stack_pointer: sp.id,
+                        stack_pointer: *sp_id,
                         byte_count: scale as u16,
                     },
                     Trap::MayArchitecturalFaultV1,
@@ -273,13 +281,13 @@ pub fn encode_aarch64_selected_frame_form(
                 alignment_bytes,
                 byte_offset,
             )?;
-            let sp = physical.model().view_named("sp").expect("canonical sp");
+            let (sp_id, sp_units) = canonical_sp_view(physical);
             let (reads, writes, mem) = if is_load {
                 (
                     vec![],
                     vec![0, 1],
                     MemEff::ReadFrameStorageV1 {
-                        stack_pointer: sp.id,
+                        stack_pointer: *sp_id,
                         byte_count: 8,
                     },
                 )
@@ -288,7 +296,7 @@ pub fn encode_aarch64_selected_frame_form(
                     vec![0],
                     vec![1],
                     MemEff::WriteFrameStorageV1 {
-                        stack_pointer: sp.id,
+                        stack_pointer: *sp_id,
                         byte_count: 8,
                     },
                 )
@@ -299,7 +307,7 @@ pub fn encode_aarch64_selected_frame_form(
                     operands,
                     reads,
                     writes,
-                    sp.units.clone(),
+                    sp_units.clone(),
                     mem,
                     Trap::MayArchitecturalFaultV1,
                 ),
@@ -336,13 +344,13 @@ pub fn encode_aarch64_selected_frame_form(
                 alignment_bytes,
                 byte_offset,
             )?;
-            let sp = physical.model().view_named("sp").expect("canonical sp");
+            let (sp_id, sp_units) = canonical_sp_view(physical);
             let (reads, writes, mem) = if is_load {
                 (
                     vec![],
                     vec![0, 1],
                     MemEff::ReadFrameStorageV1 {
-                        stack_pointer: sp.id,
+                        stack_pointer: *sp_id,
                         byte_count: 16,
                     },
                 )
@@ -351,7 +359,7 @@ pub fn encode_aarch64_selected_frame_form(
                     vec![0],
                     vec![1],
                     MemEff::WriteFrameStorageV1 {
-                        stack_pointer: sp.id,
+                        stack_pointer: *sp_id,
                         byte_count: 16,
                     },
                 )
@@ -362,7 +370,7 @@ pub fn encode_aarch64_selected_frame_form(
                     operands,
                     reads,
                     writes,
-                    sp.units.clone(),
+                    sp_units.clone(),
                     mem,
                     Trap::MayArchitecturalFaultV1,
                 ),
@@ -421,13 +429,13 @@ pub fn encode_aarch64_selected_frame_form(
                 out.extend_from_slice(&pair_word(scratch, 0).to_le_bytes());
                 out
             };
-            let sp = physical.model().view_named("sp").expect("canonical sp");
+            let (sp_id, sp_units) = canonical_sp_view(physical);
             let (reads, writes, mem) = if is_load {
                 (
                     vec![],
                     vec![0, 1, 2],
                     MemEff::ReadFrameStorageV1 {
-                        stack_pointer: sp.id,
+                        stack_pointer: *sp_id,
                         byte_count: 32,
                     },
                 )
@@ -436,7 +444,7 @@ pub fn encode_aarch64_selected_frame_form(
                     vec![0, 1],
                     vec![2],
                     MemEff::WriteFrameStorageV1 {
-                        stack_pointer: sp.id,
+                        stack_pointer: *sp_id,
                         byte_count: 32,
                     },
                 )
@@ -447,7 +455,7 @@ pub fn encode_aarch64_selected_frame_form(
                     operands,
                     reads,
                     writes,
-                    sp.units.clone(),
+                    sp_units.clone(),
                     mem,
                     Trap::MayArchitecturalFaultV1,
                 ),
@@ -473,8 +481,7 @@ pub fn encode_aarch64_selected_frame_form(
             slot: FrameStorageSlotId::ActivationBase,
             byte_offset
         } if byte_offset != 0 || displacement != 0 || alignment_bytes != 1
-    ) || physical.identity() != crate::canonical_aarch64_physical_register_model_identity()
-        || !matches!(kind, Kind::Store64 { .. } | Kind::FrameAddress { .. })
+    ) || !matches!(kind, Kind::Store64 { .. } | Kind::FrameAddress { .. })
         || alternative != (MachineAlternativeKey { family, variant: 0 })
         || (store && !displacement.is_multiple_of(8))
     {
@@ -527,13 +534,13 @@ pub fn encode_aarch64_selected_frame_form(
         append_address_bytes(&mut out, reg, 31, u64::from(displacement));
         out
     };
-    let sp = physical.model().view_named("sp").expect("canonical sp");
+    let (sp_id, sp_units) = canonical_sp_view(physical);
     let (reads, writes, mem, trap) = if store {
         (
             vec![0],
             vec![1],
             MemEff::WriteFrameStorageV1 {
-                stack_pointer: sp.id,
+                stack_pointer: *sp_id,
                 byte_count: 8,
             },
             Trap::MayArchitecturalFaultV1,
@@ -543,7 +550,7 @@ pub fn encode_aarch64_selected_frame_form(
     };
     Ok(Encoded {
         bytes,
-        footprint: mem_footprint(operands, reads, writes, sp.units.clone(), mem, trap),
+        footprint: mem_footprint(operands, reads, writes, sp_units.clone(), mem, trap),
     })
 }
 
@@ -940,7 +947,7 @@ pub fn validate_aarch64_selected_memory_form(
         );
     }
     let expected =
-        encode_aarch64_selected_memory_form(physical, kind, alternative, operands, displacement)?;
+        encode_aarch64_selected_memory_form(physical, norm_kind, norm_alt, operands, displacement)?;
     enc::check_bytes(bytes, &expected.bytes)?;
     Ok(expected)
 }
