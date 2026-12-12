@@ -1,0 +1,366 @@
+// EVEX 256-bit YMM and 512-bit ZMM instruction encoder and canonical decoder.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/x86_64-encoding/src/packed_integer/evex.rs` 1:1.
+
+use {wire}/codec_bytes.omg;
+use packed_types.omg;
+
+data EvexSpec [copy] {
+    valid: bool;
+    is_ymm: bool;
+    is_memory: bool;
+    register_index: u8;
+    first_source_index: u8;
+    operand_index: u8;
+    opcode_map: u8;
+    legacy_prefix: u8;
+    opcode_byte: u8;
+    displacement: i32;
+}
+
+public machine is_evex_opcode(
+    opcode_id: u16
+) -> bool {
+    opcode_id >= |packed_types|::OP_VFMADD231PS_ZMM && opcode_id <= |packed_types|::OP_EVEX_VPDPBUSD_YMM
+}
+
+machine invalid_evex_spec(
+) -> EvexSpec {
+    EvexSpec {
+        valid: false,
+        is_ymm: false,
+        is_memory: false,
+        register_index: 0u8,
+        first_source_index: 0u8,
+        operand_index: 0u8,
+        opcode_map: 0u8,
+        legacy_prefix: 0u8,
+        opcode_byte: 0u8,
+        displacement: 0i32
+    }
+}
+
+machine evex_spec_of(
+    instruction: |packed_types|::PackedInstruction
+) -> EvexSpec {
+    match instruction.op {
+        278u16 ->
+            EvexSpec {
+                valid: true,
+                is_ymm: false,
+                is_memory: false,
+                register_index: instruction.r0,
+                first_source_index: instruction.r1,
+                operand_index: instruction.r2,
+                opcode_map: 2u8,
+                legacy_prefix: 1u8,
+                opcode_byte: 184u8,
+                displacement: 0i32
+            },
+        285u16 ->
+            EvexSpec {
+                valid: true,
+                is_ymm: true,
+                is_memory: false,
+                register_index: instruction.r0,
+                first_source_index: instruction.r1,
+                operand_index: instruction.r2,
+                opcode_map: 2u8,
+                legacy_prefix: 1u8,
+                opcode_byte: 80u8,
+                displacement: 0i32
+            },
+        279u16 ->
+            EvexSpec {
+                valid: true,
+                is_ymm: false,
+                is_memory: false,
+                register_index: instruction.r0,
+                first_source_index: instruction.r1,
+                operand_index: instruction.r2,
+                opcode_map: 2u8,
+                legacy_prefix: 1u8,
+                opcode_byte: 80u8,
+                displacement: 0i32
+            },
+        280u16 ->
+            EvexSpec {
+                valid: true,
+                is_ymm: false,
+                is_memory: false,
+                register_index: instruction.r0,
+                first_source_index: instruction.r1,
+                operand_index: instruction.r2,
+                opcode_map: 1u8,
+                legacy_prefix: 0u8,
+                opcode_byte: 88u8,
+                displacement: 0i32
+            },
+        281u16 ->
+            EvexSpec {
+                valid: true,
+                is_ymm: false,
+                is_memory: false,
+                register_index: instruction.r0,
+                first_source_index: instruction.r1,
+                operand_index: instruction.r2,
+                opcode_map: 1u8,
+                legacy_prefix: 0u8,
+                opcode_byte: 89u8,
+                displacement: 0i32
+            },
+        282u16 ->
+            EvexSpec {
+                valid: true,
+                is_ymm: false,
+                is_memory: false,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                legacy_prefix: 0u8,
+                opcode_byte: 16u8,
+                displacement: 0i32
+            },
+        283u16 ->
+            EvexSpec {
+                valid: true,
+                is_ymm: false,
+                is_memory: true,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                legacy_prefix: 0u8,
+                opcode_byte: 16u8,
+                displacement: instruction.disp
+            },
+        284u16 ->
+            EvexSpec {
+                valid: true,
+                is_ymm: false,
+                is_memory: true,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                legacy_prefix: 0u8,
+                opcode_byte: 17u8,
+                displacement: instruction.disp
+            },
+        _ -> invalid_evex_spec()
+    }
+}
+
+public machine encode_evex_instruction(
+    instruction: |packed_types|::PackedInstruction
+) -> |packed_types|::EncodedInsn {
+    let spec: EvexSpec = evex_spec_of(instruction);
+    transition spec.valid {
+        true -> {
+            let vector_limit: u8 = match spec.is_ymm {
+                true -> 16u8,
+                _ -> 32u8
+            };
+            let operand_limit: u8 = match spec.is_memory {
+                true -> 16u8,
+                _ -> vector_limit
+            };
+            transition spec.register_index < vector_limit && spec.first_source_index < vector_limit && spec.operand_index < operand_limit {
+                true -> encode_validated_evex(spec),
+                _ -> |packed_types|::encoded_fail()
+            }
+        },
+        _ -> |packed_types|::encoded_fail()
+    }
+
+    machine encode_validated_evex(
+        validated_spec: EvexSpec
+    ) -> |packed_types|::EncodedInsn {
+        mutable encoded_bytes: [u8; 15];
+        encoded_bytes[0u64] = 98u8;
+        encoded_bytes[1u64] = (240u8 | validated_spec.opcode_map) ^ ((validated_spec.register_index & 8u8) << 4u8) ^ ((validated_spec.operand_index & 8u8) << 2u8) ^ (validated_spec.register_index & 16u8) ^ ((validated_spec.operand_index & 16u8) << 2u8);
+        encoded_bytes[2u64] = (124u8 | validated_spec.legacy_prefix) ^ ((validated_spec.first_source_index & 15u8) << 3u8);
+        encoded_bytes[3u64] = match validated_spec.is_ymm {
+            true -> 40u8,
+            _ -> 72u8 ^ ((validated_spec.first_source_index & 16u8) >> 1u8)
+        };
+        encoded_bytes[4u64] = validated_spec.opcode_byte;
+        let base_modrm: u8 = ((validated_spec.register_index & 7u8) << 3u8) | (validated_spec.operand_index & 7u8);
+        transition !validated_spec.is_memory {
+            true -> {
+                encoded_bytes[5u64] = base_modrm | 192u8;
+                |packed_types|::EncodedInsn { ok: true, len: 6u8, bytes: encoded_bytes }
+            },
+            _ -> {
+                let base_low: u8 = validated_spec.operand_index & 7u8;
+                transition base_low == 4u8 {
+                    true -> {
+                        encoded_bytes[6u64] = 36u8;
+                        transition validated_spec.displacement != 0i32 {
+                            true -> {
+                                encoded_bytes[5u64] = base_modrm | 128u8;
+                                let displacement_bytes: [u8; 4] = |codec_bytes|::i32_to_le_bytes(validated_spec.displacement);
+                                encoded_bytes[7u64] = displacement_bytes[0u64];
+                                encoded_bytes[8u64] = displacement_bytes[1u64];
+                                encoded_bytes[9u64] = displacement_bytes[2u64];
+                                encoded_bytes[10u64] = displacement_bytes[3u64];
+                                |packed_types|::EncodedInsn { ok: true, len: 11u8, bytes: encoded_bytes }
+                            },
+                            _ -> {
+                                encoded_bytes[5u64] = base_modrm;
+                                |packed_types|::EncodedInsn { ok: true, len: 7u8, bytes: encoded_bytes }
+                            }
+                        }
+                    },
+                    _ -> {
+                        transition validated_spec.displacement != 0i32 {
+                            true -> {
+                                encoded_bytes[5u64] = base_modrm | 128u8;
+                                let displacement_bytes: [u8; 4] = |codec_bytes|::i32_to_le_bytes(validated_spec.displacement);
+                                encoded_bytes[6u64] = displacement_bytes[0u64];
+                                encoded_bytes[7u64] = displacement_bytes[1u64];
+                                encoded_bytes[8u64] = displacement_bytes[2u64];
+                                encoded_bytes[9u64] = displacement_bytes[3u64];
+                                |packed_types|::EncodedInsn { ok: true, len: 10u8, bytes: encoded_bytes }
+                            },
+                            _ -> {
+                                transition base_low == 5u8 {
+                                    true -> {
+                                        encoded_bytes[5u64] = base_modrm | 64u8;
+                                        |packed_types|::EncodedInsn { ok: true, len: 7u8, bytes: encoded_bytes }
+                                    },
+                                    _ -> {
+                                        encoded_bytes[5u64] = base_modrm;
+                                        |packed_types|::EncodedInsn { ok: true, len: 6u8, bytes: encoded_bytes }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine evex_prefix_matches(
+    input_bytes: @[u8],
+    canonical_bytes: @[u8; 15],
+    canonical_length: u64,
+    byte_index: u64
+) -> bool
+    requires canonical_length <= 15u64, canonical_length <= input_bytes.length, byte_index <= canonical_length
+    terminates by canonical_length - byte_index
+{
+    transition byte_index < canonical_length {
+        true -> {
+            transition input_bytes[byte_index] == canonical_bytes[byte_index] {
+                true -> evex_prefix_matches(input_bytes, canonical_bytes, canonical_length, byte_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine decode_evex_instruction(
+    bytes: @[u8]
+) -> |packed_types|::DecodedInsn {
+    transition bytes.length >= 6u64 && bytes[0u64] == 98u8 {
+        true -> {
+            let extensions_byte: u8 = bytes[1u64];
+            let source_byte: u8 = bytes[2u64];
+            let vector_control_byte: u8 = bytes[3u64];
+            let opcode_byte: u8 = bytes[4u64];
+            let operands_byte: u8 = bytes[5u64];
+            transition vector_control_byte == 40u8 || vector_control_byte == 64u8 || vector_control_byte == 72u8 {
+                true -> {
+                    let inverted_extensions: u8 = ~extensions_byte;
+                    let inverted_source: u8 = ~source_byte;
+                    let inverted_vector_control: u8 = ~vector_control_byte;
+                    let register_index: u8 = (inverted_extensions & 16u8) | ((inverted_extensions >> 4u8) & 8u8) | ((operands_byte >> 3u8) & 7u8);
+                    let first_source_index: u8 = ((inverted_source >> 3u8) & 15u8) | ((inverted_vector_control & 8u8) << 1u8);
+                    let operand_index: u8 = ((inverted_extensions >> 2u8) & 16u8) | ((inverted_extensions >> 2u8) & 8u8) | (operands_byte & 7u8);
+                    let addressing_mode: u8 = operands_byte >> 6u8;
+                    transition addressing_mode == 2u8 {
+                        true -> {
+                            let displacement_offset: u64 = match (operand_index & 7u8) == 4u8 {
+                                true -> 7u64,
+                                _ -> 6u64
+                            };
+                            transition bytes.length >= displacement_offset + 4u64 {
+                                true -> {
+                                    let displacement: i32 = |codec_bytes|::i32_from_le_bytes(
+                                        bytes[displacement_offset],
+                                        bytes[displacement_offset + 1u64],
+                                        bytes[displacement_offset + 2u64],
+                                        bytes[displacement_offset + 3u64]
+                                    );
+                                    verify_candidate(
+                                        bytes,
+                                        opcode_byte,
+                                        vector_control_byte,
+                                        addressing_mode,
+                                        register_index,
+                                        first_source_index,
+                                        operand_index,
+                                        displacement
+                                    )
+                                },
+                                _ -> |packed_types|::decoded_fail()
+                            }
+                        },
+                        _ -> verify_candidate(bytes, opcode_byte, vector_control_byte, addressing_mode, register_index, first_source_index, operand_index, 0i32)
+                    }
+                },
+                _ -> |packed_types|::decoded_fail()
+            }
+        },
+        _ -> |packed_types|::decoded_fail()
+    }
+
+    machine verify_candidate(
+        input_bytes: @[u8],
+        opcode_byte: u8,
+        vector_control_byte: u8,
+        addressing_mode: u8,
+        register_index: u8,
+        first_source_index: u8,
+        operand_index: u8,
+        displacement: i32
+    ) -> |packed_types|::DecodedInsn {
+        let candidate: |packed_types|::PackedInstruction = match opcode_byte {
+            184u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VFMADD231PS_ZMM, register_index, first_source_index, operand_index),
+            80u8 ->
+                match vector_control_byte == 40u8 {
+                    true -> |packed_types|::insn_rrr(|packed_types|::OP_EVEX_VPDPBUSD_YMM, register_index, first_source_index, operand_index),
+                    _ -> |packed_types|::insn_rrr(|packed_types|::OP_VPDPBUSD_ZMM, register_index, first_source_index, operand_index)
+                },
+            88u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VADDPS_ZMM, register_index, first_source_index, operand_index),
+            89u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VMULPS_ZMM, register_index, first_source_index, operand_index),
+            16u8 ->
+                match addressing_mode == 3u8 {
+                    true -> |packed_types|::insn_rr(|packed_types|::OP_VMOVUPS_ZMM, register_index, operand_index),
+                    _ -> |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_LOAD_ZMM, register_index, operand_index, displacement)
+                },
+            17u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_STORE_ZMM, register_index, operand_index, displacement),
+            _ -> |packed_types|::insn_none(0u16)
+        };
+        transition candidate.op != 0u16 {
+            true -> {
+                let canonical: |packed_types|::EncodedInsn = encode_evex_instruction(candidate);
+                let canonical_length: u64 = canonical.len as u64;
+                transition canonical.ok && canonical_length > 0u64 && canonical_length <= 15u64 && canonical_length <= input_bytes.length {
+                    true -> {
+                        transition evex_prefix_matches(input_bytes, @canonical.bytes, canonical_length, 0u64) {
+                            true -> |packed_types|::DecodedInsn { ok: true, insn: candidate, consumed: canonical_length },
+                            _ -> |packed_types|::decoded_fail()
+                        }
+                    },
+                    _ -> |packed_types|::decoded_fail()
+                }
+            },
+            _ -> |packed_types|::decoded_fail()
+        }
+    }
+}

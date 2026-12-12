@@ -78,6 +78,7 @@ public const BUNDLE_LINUX_ARM64: u8 = 1u8;
 public const BUNDLE_LINUX_X64: u8 = 2u8;
 public const BUNDLE_MACOS_ARM64: u8 = 3u8;
 public const BUNDLE_MACOS_X64: u8 = 4u8;
+public const BUNDLE_ALL: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
 
 // ProgramEntryCallingConvention tags (0 = none).
 public const CC_NONE: u8 = 0u8;
@@ -92,6 +93,40 @@ public const ENTRY_SCHEMA_HOSTED_APP: u8 = 0u8;
 public const ENTRY_SCHEMA_PROGRAM_STORAGE_APP: u8 = 1u8;
 public const ENTRY_SCHEMA_LINUX_CLI_APP: u8 = 2u8;
 public const ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE: u8 = 3u8;
+
+// Entry slot kinds (0 = none, 1 = primary ProgramEntry, 2 = alternate).
+public const ENTRY_SLOT_KIND_NONE: u8 = 0u8;
+public const ENTRY_SLOT_KIND_PRIMARY: u8 = 1u8;
+public const ENTRY_SLOT_KIND_ALTERNATE: u8 = 2u8;
+
+// ProgramStorageEntryRootRole tags (aligned with entry_signature::ROLE_*).
+public const ROOT_ROLE_NONE: u8 = 0u8;
+public const ROOT_ROLE_IMAGE: u8 = 1u8;
+public const ROOT_ROLE_INITIAL_STORAGE: u8 = 2u8;
+public const ROOT_ROLE_EFI_BOOT_SESSION: u8 = 3u8;
+public const ROOT_ROLE_EFI_SYSTEM_TABLE: u8 = 4u8;
+public const ROOT_ROLE_PROCESS_ARGUMENTS: u8 = 5u8;
+
+// ProgramEntryPhysicalContractPackage tags (aligned with entry_contract::ENTRY_PKG_* without circular import).
+public const ENTRY_CONTRACT_PKG_NONE: u8 = 0u8;
+public const ENTRY_CONTRACT_PKG_UEFI_X64: u8 = 1u8;
+public const ENTRY_CONTRACT_PKG_MACOS_ARM64: u8 = 2u8;
+public const ENTRY_CONTRACT_PKG_MACOS_X64: u8 = 3u8;
+public const ENTRY_CONTRACT_PKG_LINUX_X64: u8 = 4u8;
+public const ENTRY_CONTRACT_PKG_LINUX_ARM64: u8 = 5u8;
+public const ENTRY_CONTRACT_PKG_WINDOWS_X64: u8 = 6u8;
+public const ENTRY_CONTRACT_PKG_WINDOWS_ARM64: u8 = 7u8;
+public const ENTRY_CONTRACT_PKG_WASM32_WASI: u8 = 8u8;
+public const ENTRY_CONTRACT_PKG_WASM32_FREESTANDING: u8 = 9u8;
+public const ENTRY_CONTRACT_PKG_WASM32_WASI_P2: u8 = 10u8;
+public const ENTRY_CONTRACT_PKG_WASM64_WASI: u8 = 11u8;
+public const ENTRY_CONTRACT_PKG_WASM64_FREESTANDING: u8 = 12u8;
+
+// ProgramEntrySlots::resolve error codes.
+public const SLOT_RESOLVE_OK: u8 = 0u8;
+public const SLOT_RESOLVE_ERR_NOT_QUALIFIED: u8 = 1u8;
+public const SLOT_RESOLVE_ERR_UNKNOWN_PROFILE: u8 = 2u8;
+public const SLOT_RESOLVE_ERR_UNDECLARED_SLOT: u8 = 3u8;
 
 // TargetWireIdentityError codes.
 public const WIRE_ERR_NONE: u8 = 0u8;
@@ -118,6 +153,16 @@ public data NativeTarget [copy] {
     pointer_alignment: u64;
 }
 
+public data TargetLayoutFacts [copy] {
+    valid: bool;
+    profile: u8;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+}
+
 public data OptU64 [copy] {
     some: bool;
     value: u64;
@@ -142,10 +187,18 @@ public data StandaloneAppMeta [copy] {
 public data EntrySlotInfo [copy] {
     exists: bool;
     owner: u8;
+    slot_kind: u8;
     schema: u8;
+    physical_contract_package: u8;
     physical_cc: u8;
     semantic_cc: u8;
     visible_param_count: u8;
+    visible_param_roles: [u8; 2];
+}
+
+public data ResolvedEntrySlot [copy] {
+    error: u8;
+    slot: EntrySlotInfo;
 }
 
 public machine bytes_eq(
@@ -243,6 +296,25 @@ public machine profile_address_bits(
                 _ -> OptU32 { some: false, value: 0u32 }
             }
     }
+}
+
+public machine profile_admit_address_representation(
+    profile: u8
+) -> bool {
+    let bits: OptU32 = profile_address_bits(profile);
+    profile_is_valid(profile) && (!bits.some || bits.value == 32u32 || bits.value == 64u32)
+}
+
+public machine profile_root_slot_owner_name(
+    profile: u8
+) -> @[u8] {
+    profile_target_name(profile)
+}
+
+public machine profile_from_root_slot_owner(
+    owner_name: @[u8]
+) -> u8 {
+    profile_from_target_name(owner_name)
 }
 
 public machine profile_identity(
@@ -572,6 +644,66 @@ public machine profile_native_target(
     }
 }
 
+public machine native_hosted_targets(
+) -> [NativeTarget; 6] {
+    [
+        target_linux_x64(),
+        target_linux_arm64(),
+        target_macos_arm64(),
+        target_macos_x64(),
+        target_windows_x64(),
+        target_windows_arm64()
+    ]
+}
+
+public machine profile_layout_target_facts(
+    profile: u8
+) -> TargetLayoutFacts {
+    let bits: OptU32 = profile_address_bits(profile);
+    transition bits.some && profile_has_native_realization(profile) {
+        true -> {
+            let realized: NativeTarget = profile_native_target(profile, target_linux_x64());
+            TargetLayoutFacts {
+                valid: true,
+                profile: profile,
+                pointer_size: realized.pointer_size,
+                pointer_alignment: realized.pointer_alignment,
+                case_tag_size: CASE_TAG_BYTE_SIZE,
+                case_tag_alignment: CASE_TAG_BYTE_ALIGNMENT,
+                little_endian: true
+            }
+        },
+        _ ->
+            TargetLayoutFacts {
+                valid: false,
+                profile: PROFILE_NONE,
+                pointer_size: 0u64,
+                pointer_alignment: 0u64,
+                case_tag_size: 0u64,
+                case_tag_alignment: 0u64,
+                little_endian: false
+            }
+    }
+}
+
+public machine hosted_intrinsic_bundle_target_profile(
+    bundle: u8
+) -> u8 {
+    match bundle {
+        1u8 -> PROFILE_LINUX_ARM64,
+        2u8 -> PROFILE_LINUX_X64,
+        3u8 -> PROFILE_MACOS_ARM64,
+        4u8 -> PROFILE_MACOS_X64,
+        _ -> PROFILE_NONE
+    }
+}
+
+public machine hosted_intrinsic_bundle_target_name(
+    bundle: u8
+) -> @[u8] {
+    profile_target_name(hosted_intrinsic_bundle_target_profile(bundle))
+}
+
 public machine hosted_intrinsic_bundle_from_target_name(
     name: @[u8]
 ) -> u8 {
@@ -791,6 +923,21 @@ public machine native_target_from_wire_identity_bytes(
     }
 }
 
+public machine entry_slot_none(
+) -> EntrySlotInfo {
+    EntrySlotInfo {
+        exists: false,
+        owner: PROFILE_NONE,
+        slot_kind: ENTRY_SLOT_KIND_NONE,
+        schema: 0u8,
+        physical_contract_package: ENTRY_CONTRACT_PKG_NONE,
+        physical_cc: CC_NONE,
+        semantic_cc: CC_NONE,
+        visible_param_count: 0u8,
+        visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
+    }
+}
+
 public machine profile_program_entry_slot(
     profile: u8
 ) -> EntrySlotInfo {
@@ -799,119 +946,183 @@ public machine profile_program_entry_slot(
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_PROGRAM_STORAGE_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_UEFI_X64,
                 physical_cc: CC_MICROSOFT_X64,
                 semantic_cc: CC_MICROSOFT_X64,
-                visible_param_count: 2u8
+                visible_param_count: 2u8,
+                visible_param_roles: [ROOT_ROLE_IMAGE, ROOT_ROLE_INITIAL_STORAGE]
             },
         3u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_MACOS_ARM64,
                 physical_cc: CC_AAPCS64,
                 semantic_cc: CC_AAPCS64,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         2u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_LINUX_X64,
                 physical_cc: CC_SYSTEMV_AMD64,
                 semantic_cc: CC_SYSTEMV_AMD64,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         1u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_LINUX_ARM64,
                 physical_cc: CC_AAPCS64,
                 semantic_cc: CC_AAPCS64,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         9u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_MACOS_X64,
                 physical_cc: CC_SYSTEMV_AMD64,
                 semantic_cc: CC_SYSTEMV_AMD64,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         4u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_WINDOWS_X64,
                 physical_cc: CC_MICROSOFT_X64,
                 semantic_cc: CC_MICROSOFT_X64,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         10u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_WINDOWS_ARM64,
                 physical_cc: CC_AAPCS64,
                 semantic_cc: CC_AAPCS64,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         11u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_WASM32_WASI,
                 physical_cc: CC_WASM_CORE,
                 semantic_cc: CC_WASM_CORE,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         12u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_WASM32_FREESTANDING,
                 physical_cc: CC_WASM_CORE,
                 semantic_cc: CC_WASM_CORE,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         13u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_WASM32_WASI_P2,
                 physical_cc: CC_WASM_CANONICAL_ABI,
                 semantic_cc: CC_WASM_CANONICAL_ABI,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         14u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_WASM64_WASI,
                 physical_cc: CC_WASM_CORE,
                 semantic_cc: CC_WASM_CORE,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
         15u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_WASM64_FREESTANDING,
                 physical_cc: CC_WASM_CORE,
                 semantic_cc: CC_WASM_CORE,
-                visible_param_count: 0u8
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
-        _ ->
+        6u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_NONE,
                 physical_cc: CC_NONE,
                 semantic_cc: CC_NONE,
-                visible_param_count: 0u8
-            }
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
+            },
+        7u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_NONE,
+                physical_cc: CC_NONE,
+                semantic_cc: CC_NONE,
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
+            },
+        8u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_NONE,
+                physical_cc: CC_NONE,
+                semantic_cc: CC_NONE,
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
+            },
+        _ -> entry_slot_none()
     }
 }
 
@@ -923,37 +1134,284 @@ public machine profile_alternate_entry_slot(
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_ALTERNATE,
                 schema: ENTRY_SCHEMA_LINUX_CLI_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_LINUX_X64,
                 physical_cc: CC_SYSTEMV_AMD64,
                 semantic_cc: CC_SYSTEMV_AMD64,
-                visible_param_count: 1u8
+                visible_param_count: 1u8,
+                visible_param_roles: [ROOT_ROLE_PROCESS_ARGUMENTS, ROOT_ROLE_NONE]
             },
         1u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_ALTERNATE,
                 schema: ENTRY_SCHEMA_LINUX_CLI_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_LINUX_ARM64,
                 physical_cc: CC_AAPCS64,
                 semantic_cc: CC_AAPCS64,
-                visible_param_count: 1u8
+                visible_param_count: 1u8,
+                visible_param_roles: [ROOT_ROLE_PROCESS_ARGUMENTS, ROOT_ROLE_NONE]
             },
         5u8 ->
             EntrySlotInfo {
                 exists: true,
                 owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_ALTERNATE,
                 schema: ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE,
+                physical_contract_package: ENTRY_CONTRACT_PKG_UEFI_X64,
                 physical_cc: CC_MICROSOFT_X64,
                 semantic_cc: CC_MICROSOFT_X64,
-                visible_param_count: 2u8
+                visible_param_count: 2u8,
+                visible_param_roles: [ROOT_ROLE_EFI_BOOT_SESSION, ROOT_ROLE_EFI_SYSTEM_TABLE]
             },
-        _ -> EntrySlotInfo {
-                exists: false,
-                owner: PROFILE_NONE,
-                schema: 0u8,
-                physical_cc: CC_NONE,
-                semantic_cc: CC_NONE,
-                visible_param_count: 0u8
+        _ -> entry_slot_none()
+    }
+}
+
+public machine entry_slot_name(
+    slot: EntrySlotInfo
+) -> @[u8] {
+    transition slot.exists && profile_is_valid(slot.owner) {
+        true ->
+            match slot.slot_kind {
+                1u8 -> "ProgramEntry",
+                2u8 ->
+                    match slot.owner {
+                        1u8 -> "CliEntry",
+                        2u8 -> "CliEntry",
+                        5u8 -> "PhysicalEntry",
+                        _ -> ""
+                    },
+                _ -> ""
+            },
+        _ -> ""
+    }
+}
+
+public machine entry_slot_semantic_arrival_requirement(
+    slot: EntrySlotInfo
+) -> @[u8] {
+    transition slot.exists && profile_is_valid(slot.owner) {
+        true ->
+            match slot.slot_kind {
+                1u8 -> "ProgramStorageEntry::enter",
+                2u8 ->
+                    match slot.owner {
+                        2u8 -> "targets::linux_x86_64::LinuxX86_64CliEntry::enter",
+                        1u8 -> "targets::linux_arm64::LinuxArm64CliEntry::enter",
+                        5u8 -> "targets::uefi_x86_64::UefiDirectPhysicalEntry::enter",
+                        _ -> ""
+                    },
+                _ -> ""
+            },
+        _ -> ""
+    }
+}
+
+public machine entry_slot_physical_arrival_requirement(
+    slot: EntrySlotInfo
+) -> @[u8] {
+    transition slot.exists && profile_is_valid(slot.owner) {
+        true ->
+            match slot.slot_kind {
+                1u8 ->
+                    match slot.owner {
+                        5u8 -> "targets::uefi_x86_64::UefiPhysicalEntry::enter",
+                        3u8 -> "targets::macos_arm64::MacosArm64PhysicalEntry::enter",
+                        2u8 -> "targets::linux_x86_64::LinuxX86_64PhysicalEntry::enter",
+                        1u8 -> "targets::linux_arm64::LinuxArm64PhysicalEntry::enter",
+                        9u8 -> "targets::macos_x86_64::MacosX64PhysicalEntry::enter",
+                        4u8 -> "targets::windows_x86_64::WindowsProcessEntry::enter",
+                        10u8 -> "targets::windows_arm64::WindowsArm64ProcessEntry::enter",
+                        11u8 -> "targets::wasm32_wasi::Wasm32WasiPhysicalEntry::enter",
+                        12u8 -> "targets::wasm32_freestanding::Wasm32FreestandingPhysicalEntry::enter",
+                        13u8 -> "targets::wasm32_wasi_p2::Wasm32WasiP2PhysicalEntry::enter",
+                        14u8 -> "targets::wasm64_wasi::Wasm64WasiPhysicalEntry::enter",
+                        15u8 -> "targets::wasm64_freestanding::Wasm64FreestandingPhysicalEntry::enter",
+                        _ -> ""
+                    },
+                2u8 ->
+                    match slot.owner {
+                        5u8 -> "targets::uefi_x86_64::UefiDirectPhysicalEntry::enter",
+                        2u8 -> "targets::linux_x86_64::LinuxX86_64PhysicalEntry::enter",
+                        1u8 -> "targets::linux_arm64::LinuxArm64PhysicalEntry::enter",
+                        _ -> ""
+                    },
+                _ -> ""
+            },
+        _ -> ""
+    }
+}
+
+public machine entry_slot_boundary_schema(
+    slot: EntrySlotInfo
+) -> @[u8] {
+    transition slot.exists && profile_is_valid(slot.owner) {
+        true ->
+            match slot.slot_kind {
+                1u8 ->
+                    match slot.owner {
+                        5u8 -> "targets::uefi_x86_64::UefiApplication",
+                        3u8 -> "targets::macos_arm64::MacosApplication",
+                        2u8 -> "targets::linux_x86_64::LinuxX86_64Application",
+                        1u8 -> "targets::linux_arm64::LinuxArm64Application",
+                        9u8 -> "targets::macos_x86_64::MacosX64Application",
+                        4u8 -> "targets::windows_x86_64::WindowsX86_64Application",
+                        10u8 -> "targets::windows_arm64::WindowsArm64Application",
+                        11u8 -> "targets::wasm32_wasi::Wasm32WasiApplication",
+                        12u8 -> "targets::wasm32_freestanding::Wasm32FreestandingApplication",
+                        13u8 -> "targets::wasm32_wasi_p2::Wasm32WasiP2Application",
+                        14u8 -> "targets::wasm64_wasi::Wasm64WasiApplication",
+                        15u8 -> "targets::wasm64_freestanding::Wasm64FreestandingApplication",
+                        _ -> ""
+                    },
+                2u8 ->
+                    match slot.owner {
+                        2u8 -> "targets::linux_x86_64::LinuxX86_64CliApplication",
+                        1u8 -> "targets::linux_arm64::LinuxArm64CliApplication",
+                        5u8 -> "targets::uefi_x86_64::UefiPhysicalImage",
+                        _ -> ""
+                    },
+                _ -> ""
+            },
+        _ -> ""
+    }
+}
+
+public machine entry_slot_eq(
+    left: EntrySlotInfo,
+    right: EntrySlotInfo
+) -> bool {
+    left.exists == right.exists && left.owner == right.owner && left.slot_kind == right.slot_kind && left.schema == right.schema && left.physical_contract_package == right.physical_contract_package
+        && left.physical_cc == right.physical_cc && left.semantic_cc == right.semantic_cc && left.visible_param_count == right.visible_param_count
+        && left.visible_param_roles[0u64] == right.visible_param_roles[0u64] && left.visible_param_roles[1u64] == right.visible_param_roles[1u64]
+}
+
+public machine profile_entry_slot_count(
+    profile: u8
+) -> u64 {
+    transition profile_is_valid(profile) {
+        true ->
+            match profile_alternate_entry_slot(profile).exists {
+                true -> 2u64,
+                _ -> 1u64
+            },
+        _ -> 0u64
+    }
+}
+
+public machine profile_recognizes_entry_slot(
+    profile: u8,
+    slot: EntrySlotInfo
+) -> bool {
+    transition slot.exists && profile_is_valid(profile) {
+        true -> {
+            let primary: EntrySlotInfo = profile_program_entry_slot(profile);
+            let alternate: EntrySlotInfo = profile_alternate_entry_slot(profile);
+            entry_slot_eq(slot, primary) || (alternate.exists && entry_slot_eq(slot, alternate))
+        },
+        _ -> false
+    }
+}
+
+public machine profile_entry_slot_for_boundary_schema(
+    profile: u8,
+    boundary_schema: @[u8]
+) -> EntrySlotInfo {
+    transition boundary_schema.length > 0u64 && profile_is_valid(profile) {
+        true -> {
+            let primary: EntrySlotInfo = profile_program_entry_slot(profile);
+            let primary_schema: @[u8] = entry_slot_boundary_schema(primary);
+            transition primary_schema.length > 0u64 && bytes_eq(primary_schema, boundary_schema) {
+                true -> primary,
+                _ -> {
+                    let alternate: EntrySlotInfo = profile_alternate_entry_slot(profile);
+                    let alternate_schema: @[u8] = entry_slot_boundary_schema(alternate);
+                    transition alternate.exists && alternate_schema.length > 0u64 && bytes_eq(alternate_schema, boundary_schema) {
+                        true -> alternate,
+                        _ -> entry_slot_none()
+                    }
+                }
             }
+        },
+        _ -> entry_slot_none()
+    }
+}
+
+public machine profile_required_root_slot(
+    profile: u8,
+    slot_name: @[u8]
+) -> EntrySlotInfo {
+    transition slot_name.length > 0u64 && profile_is_valid(profile) {
+        true -> {
+            let primary: EntrySlotInfo = profile_program_entry_slot(profile);
+            transition bytes_eq(entry_slot_name(primary), slot_name) {
+                true -> primary,
+                _ -> {
+                    let alternate: EntrySlotInfo = profile_alternate_entry_slot(profile);
+                    transition alternate.exists && bytes_eq(entry_slot_name(alternate), slot_name) {
+                        true -> alternate,
+                        _ -> entry_slot_none()
+                    }
+                }
+            }
+        },
+        _ -> entry_slot_none()
+    }
+}
+
+public machine resolve_program_entry_slot(
+    qualified_slot: @[u8]
+) -> ResolvedEntrySlot {
+    transition qualified_slot.length >= 2u64 {
+        true -> find_last_separator(qualified_slot, qualified_slot.length - 2u64),
+        _ -> ResolvedEntrySlot {
+                error: SLOT_RESOLVE_ERR_NOT_QUALIFIED,
+                slot: entry_slot_none()
+            }
+    }
+
+    machine find_last_separator(
+        input: @[u8],
+        separator_index: u64
+    ) -> ResolvedEntrySlot
+        requires input.length >= 2u64, separator_index <= input.length - 2u64
+        terminates by separator_index
+    {
+        transition input[separator_index] == 58u8 && input[separator_index + 1u64] == 58u8 {
+            true -> {
+                let owner_name: @[u8] = @input[0u64..separator_index];
+                let slot_name: @[u8] = @input[separator_index + 2u64..input.length];
+                let profile: u8 = profile_from_root_slot_owner(owner_name);
+                transition profile != PROFILE_NONE {
+                    true -> {
+                        let required_slot: EntrySlotInfo = profile_required_root_slot(profile, slot_name);
+                        transition required_slot.exists {
+                            true -> ResolvedEntrySlot { error: SLOT_RESOLVE_OK, slot: required_slot },
+                            _ -> ResolvedEntrySlot {
+                                    error: SLOT_RESOLVE_ERR_UNDECLARED_SLOT,
+                                    slot: entry_slot_none()
+                                }
+                        }
+                    },
+                    _ -> ResolvedEntrySlot {
+                            error: SLOT_RESOLVE_ERR_UNKNOWN_PROFILE,
+                            slot: entry_slot_none()
+                        }
+                }
+            },
+            _ -> {
+                transition separator_index > 0u64 {
+                    true -> find_last_separator(input, separator_index - 1u64),
+                    _ -> ResolvedEntrySlot {
+                            error: SLOT_RESOLVE_ERR_NOT_QUALIFIED,
+                            slot: entry_slot_none()
+                        }
+                }
+            }
+        }
     }
 }
 
@@ -971,50 +1429,48 @@ public machine validate_application_identifier(
 ) -> u8 {
     transition bytes.length == 0u64 {
         true -> APP_ID_EMPTY,
-        _ -> check_bytes(bytes, 0u64, true)
+        _ -> check_bytes(bytes, 0u64, true, false, false)
     }
 
     machine is_allowed(
-        b: u8
+        byte_value: u8
     ) -> bool {
-        (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 46u8 || b == 45u8
+        (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || (byte_value >= 48u8 && byte_value <= 57u8)
+            || byte_value == 46u8 || byte_value == 45u8
     }
 
     machine check_bytes(
-        bytes: @[u8],
+        input: @[u8],
         byte_index: u64,
-        at_segment_start: bool
+        at_segment_start: bool,
+        has_invalid_byte: bool,
+        has_empty_segment: bool
     ) -> u8
-        requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
+        requires byte_index <= input.length
+        terminates by input.length - byte_index
     {
-        transition byte_index < bytes.length {
+        transition byte_index < input.length {
             true -> {
-                let b: u8 = bytes[byte_index];
-                transition b >= 128u8 {
+                let current_byte: u8 = input[byte_index];
+                transition current_byte >= 128u8 {
                     true -> APP_ID_NON_ASCII,
                     _ -> {
-                        transition !is_allowed(b) {
-                            true -> APP_ID_INVALID_BYTE,
-                            _ -> {
-                                transition b == 46u8 {
-                                    true -> {
-                                        transition at_segment_start {
-                                            true -> APP_ID_EMPTY_SEGMENT,
-                                            _ -> check_bytes(bytes, byte_index + 1u64, true)
-                                        }
-                                    },
-                                    _ -> check_bytes(bytes, byte_index + 1u64, false)
-                                }
-                            }
+                        let next_invalid_byte: bool = has_invalid_byte || !is_allowed(current_byte);
+                        transition current_byte == 46u8 {
+                            true -> check_bytes(input, byte_index + 1u64, true, next_invalid_byte, has_empty_segment || at_segment_start),
+                            _ -> check_bytes(input, byte_index + 1u64, false, next_invalid_byte, has_empty_segment)
                         }
                     }
                 }
             },
             _ ->
-                match at_segment_start {
-                    true -> APP_ID_EMPTY_SEGMENT,
-                    _ -> APP_ID_OK
+                match has_invalid_byte {
+                    true -> APP_ID_INVALID_BYTE,
+                    _ ->
+                        match has_empty_segment || at_segment_start {
+                            true -> APP_ID_EMPTY_SEGMENT,
+                            _ -> APP_ID_OK
+                        }
                 }
         }
     }

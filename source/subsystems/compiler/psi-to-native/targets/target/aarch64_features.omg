@@ -11,6 +11,7 @@ public const AARCH64_FEAT_DOT_PROD: u8 = 2u8;
 public const AARCH64_FEAT_PMULL: u8 = 3u8;
 public const AARCH64_FEAT_SHA3: u8 = 4u8;
 public const AARCH64_FEAT_SVE: u8 = 5u8;
+public const AARCH64_FEATURE_COUNT: u64 = 5u64;
 
 public const AARCH64_ALL_FEATURES: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
 
@@ -106,6 +107,44 @@ public machine aarch64_feature_name(
     }
 }
 
+public machine aarch64_feature_source_case(
+    tag: u8
+) -> @[u8] {
+    match tag {
+        1u8 -> "Neon",
+        2u8 -> "DotProd",
+        3u8 -> "Pmull",
+        4u8 -> "Sha3",
+        5u8 -> "Sve",
+        _ -> ""
+    }
+}
+
+public machine aarch64_feature_from_source_case(
+    case_name: @[u8]
+) -> u8 {
+    scan_features(case_name, 0u64)
+
+    machine scan_features(
+        target_name: @[u8],
+        feature_index: u64
+    ) -> u8
+        requires feature_index <= AARCH64_FEATURE_COUNT
+        terminates by AARCH64_FEATURE_COUNT - feature_index
+    {
+        transition feature_index < AARCH64_FEATURE_COUNT {
+            true -> {
+                let feature_tag: u8 = AARCH64_ALL_FEATURES[feature_index];
+                transition |tp|::bytes_eq(target_name, aarch64_feature_source_case(feature_tag)) {
+                    true -> feature_tag,
+                    _ -> scan_features(target_name, feature_index + 1u64)
+                }
+            },
+            _ -> 0u8
+        }
+    }
+}
+
 public machine aarch64_feature_bit(
     tag: u8
 ) -> u32 {
@@ -163,7 +202,7 @@ public machine aarch64_set_from_slice(
 public machine aarch64_set_is_empty(
     set: Aarch64FeatureSet
 ) -> bool {
-    set.bits == 0u32
+    (set.bits & 31u32) == 0u32
 }
 
 public machine aarch64_set_with(
@@ -171,6 +210,13 @@ public machine aarch64_set_with(
     feature: u8
 ) -> Aarch64FeatureSet {
     Aarch64FeatureSet { bits: set.bits | aarch64_feature_bit(feature) }
+}
+
+public machine aarch64_set_without(
+    set: Aarch64FeatureSet,
+    feature: u8
+) -> Aarch64FeatureSet {
+    Aarch64FeatureSet { bits: set.bits & (~aarch64_feature_bit(feature)) }
 }
 
 public machine aarch64_set_union(
@@ -191,9 +237,10 @@ public machine aarch64_set_contains(
 public machine aarch64_set_with_implied(
     set: Aarch64FeatureSet
 ) -> Aarch64FeatureSet {
-    match set.bits != 0u32 {
-        true -> Aarch64FeatureSet { bits: set.bits | 1u32 },
-        _ -> set
+    let valid_bits: u32 = set.bits & 31u32;
+    match valid_bits != 0u32 {
+        true -> Aarch64FeatureSet { bits: valid_bits | 1u32 },
+        _ -> Aarch64FeatureSet { bits: 0u32 }
     }
 }
 

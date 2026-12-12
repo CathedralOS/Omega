@@ -1,0 +1,566 @@
+// Target CPU feature identities, feature sets, and Build CPU feature policy normalization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/cpu_feature_policies.rs`
+// and `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/cpu_features/cpu_features.rs` 1:1.
+
+use x86_features.omg as xf;
+use aarch64_features.omg as af;
+use simd_features.omg as sf;
+
+// CpuFeatureArchitecture tags (aligned 1:1 with `simd_features::BASELINE_KIND_*`).
+public const CPU_ARCH_NONE: u8 = 0u8;
+public const CPU_ARCH_X86_64: u8 = 1u8;
+public const CPU_ARCH_AARCH64: u8 = 2u8;
+
+// Wire architecture tags matching `language_core::cpu_features::CpuFeature::tags`.
+public const CPU_WIRE_ARCH_X86_64: u8 = 0u8;
+public const CPU_WIRE_ARCH_AARCH64: u8 = 1u8;
+
+// CpuFeaturePolicy tags (0 = None / architecture mismatch).
+public const CPU_POLICY_NONE: u8 = 0u8;
+public const CPU_POLICY_RUNTIME: u8 = 1u8;
+public const CPU_POLICY_GUARANTEED: u8 = 2u8;
+public const CPU_POLICY_DISABLED: u8 = 3u8;
+
+// Normalization error codes for `target_cpu_feature_policies`.
+public const CPU_POLICY_ERR_NONE: u8 = 0u8;
+public const CPU_POLICY_ERR_DUPLICATE_OVERRIDE: u8 = 1u8;
+public const CPU_POLICY_ERR_FOREIGN_ARCHITECTURE: u8 = 2u8;
+public const CPU_POLICY_ERR_CONFLICT: u8 = 3u8;
+
+public data CpuFeature [copy] {
+    architecture: u8;
+    tag: u8;
+}
+
+public data CpuFeatureWireTags [copy] {
+    valid: bool;
+    architecture_tag: u8;
+    feature_tag: u8;
+}
+
+public data CpuFeatureSet [copy] {
+    architecture: u8;
+    x86_64: |xf|::X86FeatureSet;
+    aarch64: |af|::Aarch64FeatureSet;
+}
+
+public data CpuFeatureOverride [copy] {
+    feature: CpuFeature;
+    policy: u8;
+}
+
+public data TargetCpuFeaturePolicies [copy] {
+    architecture: u8;
+    x86_guaranteed: |xf|::X86FeatureSet;
+    x86_disabled: |xf|::X86FeatureSet;
+    aarch64_guaranteed: |af|::Aarch64FeatureSet;
+    aarch64_disabled: |af|::Aarch64FeatureSet;
+}
+
+public data TargetCpuFeaturePoliciesResult [copy] {
+    error: u8;
+    conflict_feature: CpuFeature;
+    policies: TargetCpuFeaturePolicies;
+}
+
+public data OptBool [copy] {
+    some: bool;
+    value: bool;
+}
+
+public machine cpu_feature_none(
+) -> CpuFeature {
+    CpuFeature { architecture: CPU_ARCH_NONE, tag: 0u8 }
+}
+
+public machine cpu_feature_x86(
+    feature_tag: u8
+) -> CpuFeature {
+    CpuFeature { architecture: CPU_ARCH_X86_64, tag: feature_tag }
+}
+
+public machine cpu_feature_aarch64(
+    feature_tag: u8
+) -> CpuFeature {
+    CpuFeature { architecture: CPU_ARCH_AARCH64, tag: feature_tag }
+}
+
+public machine cpu_feature_eq(
+    left: CpuFeature,
+    right: CpuFeature
+) -> bool {
+    left.architecture == right.architecture && left.tag == right.tag
+}
+
+public machine cpu_feature_is_valid(
+    feature: CpuFeature
+) -> bool {
+    match feature.architecture {
+        1u8 -> |xf|::x86_feature_bit(feature.tag) != 0u32,
+        2u8 -> |af|::aarch64_feature_bit(feature.tag) != 0u32,
+        _ -> false
+    }
+}
+
+public machine cpu_feature_name(
+    feature: CpuFeature
+) -> @[u8] {
+    match feature.architecture {
+        1u8 -> |xf|::x86_feature_name(feature.tag),
+        2u8 -> |af|::aarch64_feature_name(feature.tag),
+        _ -> ""
+    }
+}
+
+public machine cpu_feature_source_case(
+    feature: CpuFeature
+) -> @[u8] {
+    match feature.architecture {
+        1u8 -> |xf|::x86_feature_source_case(feature.tag),
+        2u8 -> |af|::aarch64_feature_source_case(feature.tag),
+        _ -> ""
+    }
+}
+
+public machine cpu_feature_from_source_case(
+    architecture: u8,
+    case_name: @[u8]
+) -> CpuFeature {
+    match architecture {
+        1u8 -> {
+            let feature_tag: u8 = |xf|::x86_feature_from_source_case(case_name);
+            match feature_tag != 0u8 {
+                true -> cpu_feature_x86(feature_tag),
+                _ -> cpu_feature_none()
+            }
+        },
+        2u8 -> {
+            let feature_tag: u8 = |af|::aarch64_feature_from_source_case(case_name);
+            match feature_tag != 0u8 {
+                true -> cpu_feature_aarch64(feature_tag),
+                _ -> cpu_feature_none()
+            }
+        },
+        _ -> cpu_feature_none()
+    }
+}
+
+public machine cpu_feature_wire_tags(
+    feature: CpuFeature
+) -> CpuFeatureWireTags {
+    transition cpu_feature_is_valid(feature) {
+        true ->
+            match feature.architecture {
+                1u8 -> CpuFeatureWireTags {
+                        valid: true,
+                        architecture_tag: CPU_WIRE_ARCH_X86_64,
+                        feature_tag: feature.tag
+                    },
+                2u8 -> CpuFeatureWireTags {
+                        valid: true,
+                        architecture_tag: CPU_WIRE_ARCH_AARCH64,
+                        feature_tag: feature.tag
+                    },
+                _ -> CpuFeatureWireTags { valid: false, architecture_tag: 0u8, feature_tag: 0u8 }
+            },
+        _ -> CpuFeatureWireTags { valid: false, architecture_tag: 0u8, feature_tag: 0u8 }
+    }
+}
+
+public machine cpu_feature_from_wire_tags(
+    architecture_tag: u8,
+    feature_tag: u8
+) -> CpuFeature {
+    match architecture_tag {
+        0u8 ->
+            match |xf|::x86_feature_bit(feature_tag) != 0u32 {
+                true -> cpu_feature_x86(feature_tag),
+                _ -> cpu_feature_none()
+            },
+        1u8 ->
+            match |af|::aarch64_feature_bit(feature_tag) != 0u32 {
+                true -> cpu_feature_aarch64(feature_tag),
+                _ -> cpu_feature_none()
+            },
+        _ -> cpu_feature_none()
+    }
+}
+
+public machine cpu_feature_override(
+    feature: CpuFeature,
+    policy: u8
+) -> CpuFeatureOverride {
+    CpuFeatureOverride { feature: feature, policy: policy }
+}
+
+public machine cpu_feature_set_none(
+) -> CpuFeatureSet {
+    CpuFeatureSet {
+        architecture: CPU_ARCH_NONE,
+        x86_64: |xf|::x86_set_empty(),
+        aarch64: |af|::aarch64_set_empty()
+    }
+}
+
+public machine cpu_feature_set_x86(
+    features: |xf|::X86FeatureSet
+) -> CpuFeatureSet {
+    CpuFeatureSet {
+        architecture: CPU_ARCH_X86_64,
+        x86_64: features,
+        aarch64: |af|::aarch64_set_empty()
+    }
+}
+
+public machine cpu_feature_set_aarch64(
+    features: |af|::Aarch64FeatureSet
+) -> CpuFeatureSet {
+    CpuFeatureSet {
+        architecture: CPU_ARCH_AARCH64,
+        x86_64: |xf|::x86_set_empty(),
+        aarch64: features
+    }
+}
+
+public machine cpu_feature_set_from_baseline(
+    baseline: |sf|::TargetBaselineFeatures
+) -> CpuFeatureSet {
+    CpuFeatureSet {
+        architecture: baseline.kind,
+        x86_64: baseline.x86_64,
+        aarch64: baseline.aarch64
+    }
+}
+
+public machine cpu_feature_implied(
+    feature: CpuFeature
+) -> CpuFeatureSet {
+    transition cpu_feature_is_valid(feature) {
+        true ->
+            match feature.architecture {
+                1u8 -> cpu_feature_set_x86(|xf|::x86_set_with_implied(|xf|::x86_set_from_feature(feature.tag))),
+                2u8 -> cpu_feature_set_aarch64(|af|::aarch64_set_with_implied(|af|::aarch64_set_from_feature(feature.tag))),
+                _ -> cpu_feature_set_none()
+            },
+        _ -> cpu_feature_set_none()
+    }
+}
+
+public machine cpu_feature_set_supports(
+    features: CpuFeatureSet,
+    feature: CpuFeature
+) -> OptBool {
+    transition features.architecture == feature.architecture && cpu_feature_is_valid(feature) {
+        true ->
+            match features.architecture {
+                1u8 -> OptBool {
+                        some: true,
+                        value: |xf|::x86_set_contains(|xf|::x86_set_with_implied(features.x86_64), feature.tag)
+                    },
+                2u8 -> OptBool {
+                        some: true,
+                        value: |af|::aarch64_set_contains(|af|::aarch64_set_with_implied(features.aarch64), feature.tag)
+                    },
+                _ -> OptBool { some: false, value: false }
+            },
+        _ -> OptBool { some: false, value: false }
+    }
+}
+
+public machine empty_target_cpu_feature_policies(
+) -> TargetCpuFeaturePolicies {
+    TargetCpuFeaturePolicies {
+        architecture: CPU_ARCH_NONE,
+        x86_guaranteed: |xf|::x86_set_empty(),
+        x86_disabled: |xf|::x86_set_empty(),
+        aarch64_guaranteed: |af|::aarch64_set_empty(),
+        aarch64_disabled: |af|::aarch64_set_empty()
+    }
+}
+
+public machine target_cpu_feature_policy(
+    policies: TargetCpuFeaturePolicies,
+    feature: CpuFeature
+) -> u8 {
+    transition policies.architecture == feature.architecture && cpu_feature_is_valid(feature) {
+        true ->
+            match policies.architecture {
+                1u8 -> {
+                    let is_guaranteed: bool = |xf|::x86_set_contains(policies.x86_guaranteed, feature.tag);
+                    let required_bits: u32 = |xf|::x86_set_with_implied(|xf|::x86_set_from_feature(feature.tag)).bits;
+                    let is_disabled: bool = (required_bits & policies.x86_disabled.bits) != 0u32;
+                    match is_guaranteed {
+                        true -> CPU_POLICY_GUARANTEED,
+                        _ ->
+                            match is_disabled {
+                                true -> CPU_POLICY_DISABLED,
+                                _ -> CPU_POLICY_RUNTIME
+                            }
+                    }
+                },
+                2u8 -> {
+                    let is_guaranteed: bool = |af|::aarch64_set_contains(policies.aarch64_guaranteed, feature.tag);
+                    let required_bits: u32 = |af|::aarch64_set_with_implied(|af|::aarch64_set_from_feature(feature.tag)).bits;
+                    let is_disabled: bool = (required_bits & policies.aarch64_disabled.bits) != 0u32;
+                    match is_guaranteed {
+                        true -> CPU_POLICY_GUARANTEED,
+                        _ ->
+                            match is_disabled {
+                                true -> CPU_POLICY_DISABLED,
+                                _ -> CPU_POLICY_RUNTIME
+                            }
+                    }
+                },
+                _ -> CPU_POLICY_NONE
+            },
+        _ -> CPU_POLICY_NONE
+    }
+}
+
+public machine target_cpu_feature_supports(
+    policies: TargetCpuFeaturePolicies,
+    feature: CpuFeature,
+    runtime_features: CpuFeatureSet
+) -> OptBool {
+    match target_cpu_feature_policy(policies, feature) {
+        2u8 -> OptBool { some: true, value: true },
+        3u8 -> OptBool { some: true, value: false },
+        1u8 -> cpu_feature_set_supports(runtime_features, feature),
+        _ -> OptBool { some: false, value: false }
+    }
+}
+
+machine first_conflicting_x86_feature(
+    overlap_bits: u32,
+    feature_index: u64
+) -> u8
+    requires feature_index <= |xf|::X86_FEATURE_COUNT
+    terminates by |xf|::X86_FEATURE_COUNT - feature_index
+{
+    transition feature_index < |xf|::X86_FEATURE_COUNT {
+        true -> {
+            let feature_tag: u8 = |xf|::X86_ALL_FEATURES[feature_index];
+            transition (overlap_bits & |xf|::x86_feature_bit(feature_tag)) != 0u32 {
+                true -> feature_tag,
+                _ -> first_conflicting_x86_feature(overlap_bits, feature_index + 1u64)
+            }
+        },
+        _ -> 0u8
+    }
+}
+
+machine first_conflicting_aarch64_feature(
+    overlap_bits: u32,
+    feature_index: u64
+) -> u8
+    requires feature_index <= |af|::AARCH64_FEATURE_COUNT
+    terminates by |af|::AARCH64_FEATURE_COUNT - feature_index
+{
+    transition feature_index < |af|::AARCH64_FEATURE_COUNT {
+        true -> {
+            let feature_tag: u8 = |af|::AARCH64_ALL_FEATURES[feature_index];
+            transition (overlap_bits & |af|::aarch64_feature_bit(feature_tag)) != 0u32 {
+                true -> feature_tag,
+                _ -> first_conflicting_aarch64_feature(overlap_bits, feature_index + 1u64)
+            }
+        },
+        _ -> 0u8
+    }
+}
+
+public machine target_cpu_feature_policies(
+    profile: u8,
+    x86_preset: |xf|::X86FeatureSet,
+    overrides: @[CpuFeatureOverride]
+) -> TargetCpuFeaturePoliciesResult {
+    let baseline: |sf|::TargetBaselineFeatures = |sf|::target_profile_baseline_features(profile);
+    let initial_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
+        architecture: baseline.kind,
+        x86_guaranteed: baseline.x86_64,
+        x86_disabled: |xf|::x86_set_empty(),
+        aarch64_guaranteed: baseline.aarch64,
+        aarch64_disabled: |af|::aarch64_set_empty()
+    };
+    apply_overrides(overrides, 0u64, 0u32, 0u32, initial_policies, x86_preset)
+
+    machine policy_error(
+        error_code: u8,
+        offending_feature: CpuFeature
+    ) -> TargetCpuFeaturePoliciesResult {
+        TargetCpuFeaturePoliciesResult {
+            error: error_code,
+            conflict_feature: offending_feature,
+            policies: empty_target_cpu_feature_policies()
+        }
+    }
+
+    machine finalize_policies(
+        policies: TargetCpuFeaturePolicies,
+        preset: |xf|::X86FeatureSet
+    ) -> TargetCpuFeaturePoliciesResult {
+        match policies.architecture {
+            1u8 -> {
+                let closed_x86: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(|xf|::x86_set_union(policies.x86_guaranteed, preset));
+                let overlap_bits: u32 = policies.x86_disabled.bits & closed_x86.bits;
+                transition overlap_bits != 0u32 {
+                    true -> policy_error(CPU_POLICY_ERR_CONFLICT, cpu_feature_x86(first_conflicting_x86_feature(overlap_bits, 0u64))),
+                    _ ->
+                        TargetCpuFeaturePoliciesResult {
+                            error: CPU_POLICY_ERR_NONE,
+                            conflict_feature: cpu_feature_none(),
+                            policies: TargetCpuFeaturePolicies {
+                                architecture: CPU_ARCH_X86_64,
+                                x86_guaranteed: closed_x86,
+                                x86_disabled: policies.x86_disabled,
+                                aarch64_guaranteed: policies.aarch64_guaranteed,
+                                aarch64_disabled: policies.aarch64_disabled
+                            }
+                        }
+                }
+            },
+            2u8 -> {
+                let closed_aarch64: |af|::Aarch64FeatureSet = |af|::aarch64_set_with_implied(policies.aarch64_guaranteed);
+                let overlap_bits: u32 = policies.aarch64_disabled.bits & closed_aarch64.bits;
+                transition overlap_bits != 0u32 {
+                    true -> policy_error(CPU_POLICY_ERR_CONFLICT, cpu_feature_aarch64(first_conflicting_aarch64_feature(overlap_bits, 0u64))),
+                    _ ->
+                        TargetCpuFeaturePoliciesResult {
+                            error: CPU_POLICY_ERR_NONE,
+                            conflict_feature: cpu_feature_none(),
+                            policies: TargetCpuFeaturePolicies {
+                                architecture: CPU_ARCH_AARCH64,
+                                x86_guaranteed: policies.x86_guaranteed,
+                                x86_disabled: policies.x86_disabled,
+                                aarch64_guaranteed: closed_aarch64,
+                                aarch64_disabled: policies.aarch64_disabled
+                            }
+                        }
+                }
+            },
+            _ ->
+                TargetCpuFeaturePoliciesResult {
+                    error: CPU_POLICY_ERR_NONE,
+                    conflict_feature: cpu_feature_none(),
+                    policies: empty_target_cpu_feature_policies()
+                }
+        }
+    }
+
+    machine apply_overrides(
+        entries: @[CpuFeatureOverride],
+        override_index: u64,
+        seen_x86_bits: u32,
+        seen_aarch64_bits: u32,
+        policies: TargetCpuFeaturePolicies,
+        preset: |xf|::X86FeatureSet
+    ) -> TargetCpuFeaturePoliciesResult
+        requires override_index <= entries.length
+        terminates by entries.length - override_index
+    {
+        transition override_index < entries.length {
+            true -> {
+                let entry: CpuFeatureOverride = entries[override_index];
+                let feature: CpuFeature = entry.feature;
+                transition cpu_feature_is_valid(feature) {
+                    true -> {
+                        let duplicate_found: bool = match feature.architecture {
+                            1u8 -> (seen_x86_bits & |xf|::x86_feature_bit(feature.tag)) != 0u32,
+                            2u8 -> (seen_aarch64_bits & |af|::aarch64_feature_bit(feature.tag)) != 0u32,
+                            _ -> false
+                        };
+                        transition duplicate_found {
+                            true -> policy_error(CPU_POLICY_ERR_DUPLICATE_OVERRIDE, feature),
+                            _ -> {
+                                let next_seen_x86: u32 = match feature.architecture == CPU_ARCH_X86_64 {
+                                    true -> seen_x86_bits | |xf|::x86_feature_bit(feature.tag),
+                                    _ -> seen_x86_bits
+                                };
+                                let next_seen_aarch64: u32 = match feature.architecture == CPU_ARCH_AARCH64 {
+                                    true -> seen_aarch64_bits | |af|::aarch64_feature_bit(feature.tag),
+                                    _ -> seen_aarch64_bits
+                                };
+                                transition policies.architecture == feature.architecture {
+                                    true ->
+                                        match policies.architecture {
+                                            1u8 ->
+                                                match entry.policy {
+                                                    2u8 -> {
+                                                        let next_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
+                                                            architecture: CPU_ARCH_X86_64,
+                                                            x86_guaranteed: |xf|::x86_set_with(policies.x86_guaranteed, feature.tag),
+                                                            x86_disabled: policies.x86_disabled,
+                                                            aarch64_guaranteed: policies.aarch64_guaranteed,
+                                                            aarch64_disabled: policies.aarch64_disabled
+                                                        };
+                                                        apply_overrides(entries, override_index + 1u64, next_seen_x86, next_seen_aarch64, next_policies, preset)
+                                                    },
+                                                    3u8 -> {
+                                                        let next_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
+                                                            architecture: CPU_ARCH_X86_64,
+                                                            x86_guaranteed: |xf|::x86_set_without(policies.x86_guaranteed, feature.tag),
+                                                            x86_disabled: |xf|::x86_set_with(policies.x86_disabled, feature.tag),
+                                                            aarch64_guaranteed: policies.aarch64_guaranteed,
+                                                            aarch64_disabled: policies.aarch64_disabled
+                                                        };
+                                                        apply_overrides(entries, override_index + 1u64, next_seen_x86, next_seen_aarch64, next_policies, preset)
+                                                    },
+                                                    1u8 -> {
+                                                        let next_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
+                                                            architecture: CPU_ARCH_X86_64,
+                                                            x86_guaranteed: |xf|::x86_set_without(policies.x86_guaranteed, feature.tag),
+                                                            x86_disabled: policies.x86_disabled,
+                                                            aarch64_guaranteed: policies.aarch64_guaranteed,
+                                                            aarch64_disabled: policies.aarch64_disabled
+                                                        };
+                                                        apply_overrides(entries, override_index + 1u64, next_seen_x86, next_seen_aarch64, next_policies, preset)
+                                                    },
+                                                    _ -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
+                                                },
+                                            2u8 ->
+                                                match entry.policy {
+                                                    2u8 -> {
+                                                        let next_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
+                                                            architecture: CPU_ARCH_AARCH64,
+                                                            x86_guaranteed: policies.x86_guaranteed,
+                                                            x86_disabled: policies.x86_disabled,
+                                                            aarch64_guaranteed: |af|::aarch64_set_with(policies.aarch64_guaranteed, feature.tag),
+                                                            aarch64_disabled: policies.aarch64_disabled
+                                                        };
+                                                        apply_overrides(entries, override_index + 1u64, next_seen_x86, next_seen_aarch64, next_policies, preset)
+                                                    },
+                                                    3u8 -> {
+                                                        let next_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
+                                                            architecture: CPU_ARCH_AARCH64,
+                                                            x86_guaranteed: policies.x86_guaranteed,
+                                                            x86_disabled: policies.x86_disabled,
+                                                            aarch64_guaranteed: |af|::aarch64_set_without(policies.aarch64_guaranteed, feature.tag),
+                                                            aarch64_disabled: |af|::aarch64_set_with(policies.aarch64_disabled, feature.tag)
+                                                        };
+                                                        apply_overrides(entries, override_index + 1u64, next_seen_x86, next_seen_aarch64, next_policies, preset)
+                                                    },
+                                                    1u8 -> {
+                                                        let next_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
+                                                            architecture: CPU_ARCH_AARCH64,
+                                                            x86_guaranteed: policies.x86_guaranteed,
+                                                            x86_disabled: policies.x86_disabled,
+                                                            aarch64_guaranteed: |af|::aarch64_set_without(policies.aarch64_guaranteed, feature.tag),
+                                                            aarch64_disabled: policies.aarch64_disabled
+                                                        };
+                                                        apply_overrides(entries, override_index + 1u64, next_seen_x86, next_seen_aarch64, next_policies, preset)
+                                                    },
+                                                    _ -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
+                                                },
+                                            _ -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
+                                        },
+                                    _ -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
+                                }
+                            }
+                        }
+                    },
+                    _ -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
+                }
+            },
+            _ -> finalize_policies(policies, preset)
+        }
+    }
+}
