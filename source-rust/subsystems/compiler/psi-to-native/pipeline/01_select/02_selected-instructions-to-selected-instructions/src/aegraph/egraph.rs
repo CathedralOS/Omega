@@ -974,6 +974,117 @@ impl FlatHashCons {
     }
 }
 
+const INLINE_CLASS_NODE_CAPACITY: usize = 4;
+
+/// Inline-first storage for an e-class's member e-nodes.
+/// Fits up to 4 `ENodeId`s inline in the same 24-byte footprint as `Vec<ENodeId>`,
+/// avoiding per-e-class heap allocations for the common small-class case.
+#[derive(Debug)]
+enum ClassNodes {
+    Inline {
+        len: u8,
+        items: [ENodeId; INLINE_CLASS_NODE_CAPACITY],
+    },
+    /// Boxed to keep `ClassNodes` at 24 bytes (same as `Vec<ENodeId>`).
+    #[allow(clippy::box_collection)]
+    Spill(Box<Vec<ENodeId>>),
+}
+
+impl Default for ClassNodes {
+    #[inline]
+    fn default() -> Self {
+        Self::Inline {
+            len: 0,
+            items: [ENodeId(0); INLINE_CLASS_NODE_CAPACITY],
+        }
+    }
+}
+
+impl ClassNodes {
+    #[inline]
+    fn single(node_id: ENodeId) -> Self {
+        Self::Inline {
+            len: 1,
+            items: [node_id, ENodeId(0), ENodeId(0), ENodeId(0)],
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Inline { len, .. } => *len as usize,
+            Self::Spill(nodes) => nodes.len(),
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[ENodeId] {
+        match self {
+            Self::Inline { len, items } => &items[..*len as usize],
+            Self::Spill(nodes) => nodes.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, node_id: ENodeId) {
+        match self {
+            Self::Inline { len, items } => {
+                let current_len = *len as usize;
+                if current_len < INLINE_CLASS_NODE_CAPACITY {
+                    items[current_len] = node_id;
+                    *len += 1;
+                } else {
+                    let mut spilled = Vec::with_capacity(INLINE_CLASS_NODE_CAPACITY * 2);
+                    spilled.extend_from_slice(&items[..current_len]);
+                    spilled.push(node_id);
+                    *self = Self::Spill(Box::new(spilled));
+                }
+            }
+            Self::Spill(nodes) => nodes.push(node_id),
+        }
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, extra: &[ENodeId]) {
+        if extra.is_empty() {
+            return;
+        }
+        match self {
+            Self::Inline { len, items } => {
+                let current_len = *len as usize;
+                let total_len = current_len + extra.len();
+                if total_len <= INLINE_CLASS_NODE_CAPACITY {
+                    items[current_len..total_len].copy_from_slice(extra);
+                    *len = total_len as u8;
+                } else {
+                    let mut spilled =
+                        Vec::with_capacity(total_len.max(INLINE_CLASS_NODE_CAPACITY * 2));
+                    spilled.extend_from_slice(&items[..current_len]);
+                    spilled.extend_from_slice(extra);
+                    *self = Self::Spill(Box::new(spilled));
+                }
+            }
+            Self::Spill(nodes) => nodes.extend_from_slice(extra),
+        }
+    }
+
+    #[inline]
+    fn set(&mut self, slot_index: usize, node_id: ENodeId) {
+        match self {
+            Self::Inline { items, .. } => items[slot_index] = node_id,
+            Self::Spill(nodes) => nodes[slot_index] = node_id,
+        }
+    }
+
+    #[inline]
+    fn truncate(&mut self, new_len: usize) {
+        match self {
+            Self::Inline { len, .. } => *len = new_len as u8,
+            Self::Spill(nodes) => nodes.truncate(new_len),
+        }
+    }
+}
+
 /// Arena-backed acyclic e-graph over pure basic-block scalar expressions.
 #[derive(Debug)]
 pub(crate) struct AeGraph {
@@ -984,7 +1095,7 @@ pub(crate) struct AeGraph {
     /// Union-find parent pointer (`parent[c] == c` for canonical representatives).
     parent: Vec<u32>,
     /// Member e-nodes for each canonical e-class.
-    class_nodes: Vec<Vec<ENodeId>>,
+    class_nodes: Vec<ClassNodes>,
     /// Known constant value for each canonical e-class, if any.
     const_val: Vec<Option<u64>>,
     /// Whether this canonical e-class is known to equal the 128-bit all-zero vector.
@@ -999,6 +1110,10 @@ pub(crate) struct AeGraph {
     reach_epoch: u32,
     /// Reusable DFS stack for acyclicity checks.
     reach_stack: Vec<EClassId>,
+    /// Reusable topological-sort scratch buffers for `rebuild()`.
+    topo_state: Vec<u8>,
+    topo_stack: Vec<(EClassId, usize)>,
+    topo_order: Vec<EClassId>,
 }
 
 impl AeGraph {
@@ -1015,6 +1130,9 @@ impl AeGraph {
             reach_marks: Vec::with_capacity(estimated_nodes),
             reach_epoch: 0,
             reach_stack: Vec::with_capacity(16),
+            topo_state: Vec::new(),
+            topo_stack: Vec::new(),
+            topo_order: Vec::new(),
         }
     }
 
@@ -1064,7 +1182,7 @@ impl AeGraph {
     #[inline]
     pub(crate) fn class_nodes(&self, id: EClassId) -> &[ENodeId] {
         let root = self.find_const(id);
-        &self.class_nodes[root.0 as usize]
+        self.class_nodes[root.0 as usize].as_slice()
     }
 
     #[inline]
@@ -1114,7 +1232,7 @@ impl AeGraph {
         self.nodes.push(canon);
         self.node_class.push(class_id);
         self.parent.push(class_id.0);
-        self.class_nodes.push(vec![node_id]);
+        self.class_nodes.push(ClassNodes::single(node_id));
         self.const_val.push(const_val);
         self.is_vec_zero.push(is_vec_zero);
         self.value_range.push(derived_range);
@@ -1192,24 +1310,22 @@ impl AeGraph {
 
         let dropped_nodes = std::mem::take(&mut self.class_nodes[drop.0 as usize]);
         if !filter_cyclic {
-            for &nid in &dropped_nodes {
-                self.node_class[nid.0 as usize] = keep;
+            for &node_id in dropped_nodes.as_slice() {
+                self.node_class[node_id.0 as usize] = keep;
             }
-            self.class_nodes[keep.0 as usize].extend(dropped_nodes);
+            self.class_nodes[keep.0 as usize].extend_from_slice(dropped_nodes.as_slice());
         } else {
-            let mut kept_from_drop = Vec::with_capacity(dropped_nodes.len());
-            for nid in dropped_nodes {
-                let (children, arity) = self.nodes[nid.0 as usize].children();
+            for &node_id in dropped_nodes.as_slice() {
+                let (children, arity) = self.nodes[node_id.0 as usize].children();
                 let would_cycle = children[..arity]
                     .iter()
-                    .any(|&ch| self.reaches_either(ch, keep, Some(drop)));
+                    .any(|&child_class| self.reaches_either(child_class, keep, Some(drop)));
                 if would_cycle {
                     continue;
                 }
-                self.node_class[nid.0 as usize] = keep;
-                kept_from_drop.push(nid);
+                self.node_class[node_id.0 as usize] = keep;
+                self.class_nodes[keep.0 as usize].push(node_id);
             }
-            self.class_nodes[keep.0 as usize].extend(kept_from_drop);
         }
 
         self.parent[drop.0 as usize] = keep.0;
@@ -1231,34 +1347,39 @@ impl AeGraph {
     pub(crate) fn rebuild(&mut self) {
         self.hashcons.clear();
         let n_classes = self.parent.len();
-        for c in 0..n_classes {
-            if self.parent[c] != c as u32 {
+        for class_index in 0..n_classes {
+            if self.parent[class_index] != class_index as u32 {
                 continue;
             }
-            let c_id = EClassId(c as u32);
-            let mut kept = Vec::with_capacity(self.class_nodes[c].len());
-            let old_nodes = std::mem::take(&mut self.class_nodes[c]);
-            for nid in old_nodes {
-                let canon = self.nodes[nid.0 as usize].canonicalize(|id| self.find_const(id));
+            let class_id = EClassId(class_index as u32);
+            let node_count = self.class_nodes[class_index].len();
+            let mut write_index = 0usize;
+            for read_index in 0..node_count {
+                let node_id = self.class_nodes[class_index].as_slice()[read_index];
+                let canon = self.nodes[node_id.0 as usize].canonicalize(|id| self.find_const(id));
                 let (children, arity) = canon.children();
-                if children[..arity].contains(&c_id) {
+                if children[..arity].contains(&class_id) {
                     continue;
                 }
-                self.nodes[nid.0 as usize] = canon;
-                self.node_class[nid.0 as usize] = c_id;
-                if self.hashcons.insert_if_absent(nid, &self.nodes) {
-                    kept.push(nid);
+                self.nodes[node_id.0 as usize] = canon;
+                self.node_class[node_id.0 as usize] = class_id;
+                if self.hashcons.insert_if_absent(node_id, &self.nodes) {
+                    self.class_nodes[class_index].set(write_index, node_id);
+                    write_index += 1;
                 }
             }
-            self.class_nodes[c] = kept;
+            self.class_nodes[class_index].truncate(write_index);
         }
-        // Re-derive sound intervals after union-find merges so newly refined
-        // child ranges propagate to parent e-classes without cloning node lists.
-        let order = self.topological_order();
-        for c in order {
-            let mut merged = self.value_range[c.0 as usize];
-            for &nid in &self.class_nodes[c.0 as usize] {
-                let node = self.nodes[nid.0 as usize];
+        // Re-derive sound intervals after union-find merges using hoisted scratch
+        // buffers so newly refined child ranges propagate without fresh allocations.
+        let mut topo_state = std::mem::take(&mut self.topo_state);
+        let mut topo_stack = std::mem::take(&mut self.topo_stack);
+        let mut topo_order = std::mem::take(&mut self.topo_order);
+        self.topological_order_into(&mut topo_state, &mut topo_stack, &mut topo_order);
+        for &class_id in &topo_order {
+            let mut merged = self.value_range[class_id.0 as usize];
+            for &node_id in self.class_nodes[class_id.0 as usize].as_slice() {
+                let node = self.nodes[node_id.0 as usize];
                 if let Some(r) = self.derive_node_range(&node) {
                     merged = match merged {
                         Some(existing) => existing.intersect(r).or(Some(existing)),
@@ -1266,8 +1387,11 @@ impl AeGraph {
                     };
                 }
             }
-            self.value_range[c.0 as usize] = merged;
+            self.value_range[class_id.0 as usize] = merged;
         }
+        self.topo_state = topo_state;
+        self.topo_stack = topo_stack;
+        self.topo_order = topo_order;
     }
 
     /// Advances the generation stamp on `reach_marks`, resizing and clearing
@@ -1289,7 +1413,7 @@ impl AeGraph {
     /// Runs the generation-stamped DFS already seeded in `self.reach_stack`.
     fn run_reach_dfs(&mut self, epoch: u32, target1: EClassId, target2: Option<EClassId>) -> bool {
         while let Some(cur) = self.reach_stack.pop() {
-            for &nid in &self.class_nodes[cur.0 as usize] {
+            for &nid in self.class_nodes[cur.0 as usize].as_slice() {
                 let (children, arity) = self.nodes[nid.0 as usize].children();
                 for &child in &children[..arity] {
                     let c = self.find_const(child);
@@ -1383,7 +1507,7 @@ impl AeGraph {
             stack.push((EClassId(c as u32), 0));
             while let Some((cur, idx)) = stack.last_mut() {
                 let cur_id = *cur;
-                let nodes = &self.class_nodes[cur_id.0 as usize];
+                let nodes = self.class_nodes[cur_id.0 as usize].as_slice();
                 if *idx >= nodes.len() {
                     state[cur_id.0 as usize] = 2;
                     order.push(cur_id);
@@ -1749,5 +1873,27 @@ mod tests {
         let double = graph.add(ENode::ShlImm(input, 1));
         assert!(graph.add_equivalent(root, ENode::Add(input, double)));
         assert_eq!(graph.topological_order(), [input, double, root]);
+    }
+
+    #[test]
+    fn inline_class_nodes_fit_vec_size_and_spill_and_compact_cleanly() {
+        assert_eq!(
+            std::mem::size_of::<ClassNodes>(),
+            std::mem::size_of::<Vec<ENodeId>>()
+        );
+        let mut nodes = ClassNodes::single(ENodeId(10));
+        assert_eq!(nodes.as_slice(), &[ENodeId(10)]);
+        nodes.extend_from_slice(&[ENodeId(20), ENodeId(30)]);
+        nodes.push(ENodeId(40));
+        assert!(matches!(nodes, ClassNodes::Inline { len: 4, .. }));
+        assert_eq!(
+            nodes.as_slice(),
+            &[ENodeId(10), ENodeId(20), ENodeId(30), ENodeId(40)]
+        );
+        nodes.push(ENodeId(50));
+        assert!(matches!(nodes, ClassNodes::Spill(_)));
+        nodes.set(1, ENodeId(99));
+        nodes.truncate(3);
+        assert_eq!(nodes.as_slice(), &[ENodeId(10), ENodeId(99), ENodeId(30)]);
     }
 }

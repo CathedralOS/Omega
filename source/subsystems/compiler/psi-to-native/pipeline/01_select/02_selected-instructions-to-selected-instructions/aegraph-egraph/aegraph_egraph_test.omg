@@ -521,3 +521,27 @@ public machine test_disjoint_add_and_redundant_mask(
     bufs.parent[0u64] = redundant.operand;
     require_true(redundant.union_operand && redundant.operand == 3u64);
 }
+
+public machine test_inline_class_nodes_push_spill_and_compact(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    let n1: |eg|::InlineClassNodes = |eg|::inline_class_single(10u64);
+    let n2: |eg|::InlineClassNodes = |eg|::inline_class_push(n1, 20u64);
+    let n3: |eg|::InlineClassNodes = |eg|::inline_class_push(n2, 30u64);
+    let n4: |eg|::InlineClassNodes = |eg|::inline_class_push(n3, 40u64);
+    require_true(!n4.spilled && n4.node_count == 4u64);
+    require_true(|eg|::inline_class_get(n4, 0u64) == 10u64 && |eg|::inline_class_get(n4, 3u64) == 40u64);
+
+    let compacted: |eg|::InlineClassNodes = |eg|::compact_inline_class_removing(n4, 20u64);
+    require_true(!compacted.spilled && compacted.node_count == 3u64);
+    require_true(|eg|::inline_class_get(compacted, 0u64) == 10u64);
+    require_true(|eg|::inline_class_get(compacted, 1u64) == 30u64);
+    require_true(|eg|::inline_class_get(compacted, 2u64) == 40u64);
+
+    let spilled: |eg|::InlineClassNodes = |eg|::inline_class_push(n4, 50u64);
+    bufs.parent[0u64] = spilled.node_count;
+    require_true(spilled.spilled && spilled.node_count == 5u64);
+}

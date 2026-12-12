@@ -1746,3 +1746,156 @@ machine fold_class_ranges(
         }
     }
 }
+
+// 1:1 Omega mirror of Rust `ClassNodes` (4-inline small class buffer + in-place compaction).
+public data InlineClassNodes [copy] {
+    node_count: u64;
+    spilled: bool;
+    item0: u64;
+    item1: u64;
+    item2: u64;
+    item3: u64;
+}
+
+public machine inline_class_single(
+    node_id: u64
+) -> InlineClassNodes {
+    InlineClassNodes {
+        node_count: 1u64,
+        spilled: false,
+        item0: node_id,
+        item1: 0u64,
+        item2: 0u64,
+        item3: 0u64
+    }
+}
+
+public machine inline_class_get(
+    class_nodes: InlineClassNodes,
+    slot_index: u64
+) -> u64 {
+    match slot_index {
+        0u64 -> class_nodes.item0,
+        1u64 -> class_nodes.item1,
+        2u64 -> class_nodes.item2,
+        _ -> class_nodes.item3
+    }
+}
+
+public machine inline_class_set(
+    class_nodes: InlineClassNodes,
+    slot_index: u64,
+    node_id: u64
+) -> InlineClassNodes {
+    match slot_index {
+        0u64 ->
+            InlineClassNodes {
+                node_count: class_nodes.node_count,
+                spilled: class_nodes.spilled,
+                item0: node_id,
+                item1: class_nodes.item1,
+                item2: class_nodes.item2,
+                item3: class_nodes.item3
+            },
+        1u64 ->
+            InlineClassNodes {
+                node_count: class_nodes.node_count,
+                spilled: class_nodes.spilled,
+                item0: class_nodes.item0,
+                item1: node_id,
+                item2: class_nodes.item2,
+                item3: class_nodes.item3
+            },
+        2u64 ->
+            InlineClassNodes {
+                node_count: class_nodes.node_count,
+                spilled: class_nodes.spilled,
+                item0: class_nodes.item0,
+                item1: class_nodes.item1,
+                item2: node_id,
+                item3: class_nodes.item3
+            },
+        _ ->
+            InlineClassNodes {
+                node_count: class_nodes.node_count,
+                spilled: class_nodes.spilled,
+                item0: class_nodes.item0,
+                item1: class_nodes.item1,
+                item2: class_nodes.item2,
+                item3: node_id
+            }
+    }
+}
+
+public machine inline_class_push(
+    class_nodes: InlineClassNodes,
+    node_id: u64
+) -> InlineClassNodes {
+    match class_nodes.spilled || class_nodes.node_count >= 4u64 {
+        true ->
+            InlineClassNodes {
+                node_count: class_nodes.node_count +% 1u64,
+                spilled: true,
+                item0: class_nodes.item0,
+                item1: class_nodes.item1,
+                item2: class_nodes.item2,
+                item3: class_nodes.item3
+            },
+        false -> {
+            let updated: InlineClassNodes = inline_class_set(class_nodes, class_nodes.node_count, node_id);
+            InlineClassNodes {
+                node_count: class_nodes.node_count + 1u64,
+                spilled: false,
+                item0: updated.item0,
+                item1: updated.item1,
+                item2: updated.item2,
+                item3: updated.item3
+            }
+        }
+    }
+}
+
+machine compact_inline_class_loop(
+    class_nodes: InlineClassNodes,
+    drop_node_id: u64,
+    read_index: u64,
+    write_index: u64,
+    total_count: u64
+) -> InlineClassNodes
+    requires read_index <= total_count
+    requires write_index <= read_index
+    terminates by total_count - read_index
+{
+    transition read_index >= total_count {
+        true ->
+            InlineClassNodes {
+                node_count: write_index,
+                spilled: class_nodes.spilled,
+                item0: class_nodes.item0,
+                item1: class_nodes.item1,
+                item2: class_nodes.item2,
+                item3: class_nodes.item3
+            },
+        false -> {
+            let current_node_id: u64 = inline_class_get(class_nodes, read_index);
+            transition current_node_id == drop_node_id {
+                true -> compact_inline_class_loop(class_nodes, drop_node_id, read_index + 1u64, write_index, total_count),
+                false -> {
+                    let written: InlineClassNodes = inline_class_set(class_nodes, write_index, current_node_id);
+                    compact_inline_class_loop(written, drop_node_id, read_index + 1u64, write_index + 1u64, total_count)
+                }
+            }
+        }
+    }
+}
+
+public machine compact_inline_class_removing(
+    class_nodes: InlineClassNodes,
+    drop_node_id: u64
+) -> InlineClassNodes {
+    let clamped_count: u64 = match class_nodes.node_count <= 4u64 {
+        true -> class_nodes.node_count,
+        false -> 4u64
+    };
+    compact_inline_class_loop(class_nodes, drop_node_id, 0u64, 0u64, clamped_count)
+}
