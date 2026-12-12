@@ -1,0 +1,7 @@
+machine main() -> u8 {
+    choose()
+}
+
+machine choose(n: u8) -> u8 {
+    n
+}

@@ -1,0 +1,13 @@
+machine first() -> u8 {
+    get(42)
+    machine get(n: u8) -> u8 {
+        n
+    }
+}
+
+machine main() -> u8 {
+    get()
+    machine get() -> u8 {
+        first()
+    }
+}
