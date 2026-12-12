@@ -39,7 +39,6 @@
 
 use target::Architecture;
 
-#[cfg(any(test, feature = "bounded-extraction"))]
 mod bounded;
 
 use super::egraph::{AeGraph, EClassId, ENode, ENodeId, RegFileClass};
@@ -339,6 +338,9 @@ pub(crate) struct DpExtraction {
     costs: Vec<Option<ClassCost>>,
 }
 
+// No choice (None), priced extraction (Some), or a recorded fallback.
+pub(super) type ExtractionRoute = Result<Option<u8>, &'static str>;
+
 impl DpExtraction {
     /// Runs bottom-up Sethi-Ullman register-pressure-aware DP over `eg`.
     #[cfg(any(test, feature = "dag-profile"))]
@@ -352,9 +354,8 @@ impl DpExtraction {
             .expect("test graph has a cover")
     }
 
-    /// Compare complete DAGs. The second DP proposes alternatives
-    /// assuming that values available to distinct consumers have already been
-    /// materialized. Only the score of the actual reachable schedule can win.
+    /// Rank only existing legal alternatives. Neither instrumentation nor
+    /// host resources can select a different algorithm or budget.
     pub(crate) fn solve_legal_roots(
         eg: &AeGraph,
         model: &TargetCostModel,
@@ -362,43 +363,37 @@ impl DpExtraction {
         can_emit: impl Fn(ENode) -> bool,
         price: impl Fn(ENode) -> Option<u32>,
     ) -> Option<Self> {
-        #[cfg(feature = "bounded-extraction")]
+        let mut route = Err("no_legal_plan");
+        let result = Self::solve_recorded(eg, model, roots, can_emit, price, Some(&mut route));
         {
-            static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-            let mode =
-                *MODE.get_or_init(
-                    || match std::env::var("OMEGA_BOUNDED_EXTRACTION").as_deref() {
-                        Ok("audit") => 2,
-                        Ok("1") => 1,
-                        _ => 0,
-                    },
-                );
-            if mode != 0 {
-                let mut route = Err("no_legal_plan");
-                let result =
-                    Self::solve_recorded(eg, model, roots, can_emit, price, Some(&mut route));
-                match route {
-                    Err(reason) => eprintln!(
+            static AUDIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *AUDIT.get_or_init(|| {
+                std::env::var_os("OMEGA_DAG_EXTRACTION_AUDIT").is_some_and(|setting| setting == "1")
+            }) {
+                match (result.is_some(), route) {
+                    (false, _) => eprintln!("DAG rejected {:?} no_legal_plan", model.arch),
+                    (true, Err(reason)) => eprintln!(
                         "DAG fallback {:?} {reason} classes={} roots={roots:?}",
                         model.arch,
                         eg.class_count()
                     ),
-                    Ok(width) if mode == 2 => eprintln!("DAG certified {:?} {width}", model.arch),
-                    _ => {}
+                    (true, Ok(None)) => eprintln!("DAG fixed {:?} no_choice", model.arch),
+                    (true, Ok(Some(width))) => eprintln!("DAG certified {:?} {width}", model.arch),
                 }
-                return result;
             }
         }
-        Self::solve_recorded(eg, model, roots, can_emit, price, None)
+        result
     }
 
+    // Tests also run the previous sharing heuristic alone (None) for
+    // differential measurements. Production always requests a result.
     pub(crate) fn solve_recorded(
         eg: &AeGraph,
         model: &TargetCostModel,
         roots: &[EClassId],
         can_emit: impl Fn(ENode) -> bool,
         price: impl Fn(ENode) -> Option<u32>,
-        mut route: Option<&mut Result<u8, &'static str>>,
+        mut route: Option<&mut ExtractionRoute>,
     ) -> Option<Self> {
         let order = eg.topological_order();
         let competing = order.iter().any(|&class| eg.class_nodes(class).len() > 1);
@@ -433,7 +428,7 @@ impl DpExtraction {
         // for a DAG. A single output, on the other hand, can hide a diamond.
         if roots.is_empty() || !competing {
             if let Some(report) = route {
-                *report = Ok(0);
+                *report = Ok(None);
             }
             return Some(tree);
         }
@@ -482,51 +477,13 @@ impl DpExtraction {
                 })
         }) {
             if let Some(report) = route {
-                *report = Ok(1);
+                *report = Ok(Some(1));
             }
             return Some(tree);
         }
-        #[cfg(any(test, feature = "bounded-extraction"))]
-        if let Some(report) = route {
-            match bounded::extract(eg, roots, &order, &tree, &reachable, &can_emit, &prices) {
-                Ok(plan) => {
-                    // A tied tree already has the preferred latency and pressure
-                    // choices. Avoid recomputing the schedule in that case.
-                    let mut needed = 0u64;
-                    for &root in roots {
-                        needed |= 1 << eg.find_const(root).0;
-                    }
-                    let mut bytes = 0;
-                    for &class in order.iter().rev() {
-                        if needed & (1 << class.0) == 0 {
-                            continue;
-                        }
-                        let chosen = tree.costs[class.0 as usize]?.best_node;
-                        bytes += u64::from(prices[chosen.0 as usize]);
-                        let (children, count) = eg.node(chosen).children();
-                        for &child in &children[..count] {
-                            needed |= 1 << eg.find_const(child).0;
-                        }
-                    }
-                    *report = Ok(plan.width);
-                    if plan.bytes == bytes {
-                        return Some(tree);
-                    }
-                    let result = Self::solve_ordered(
-                        eg,
-                        model,
-                        &order,
-                        &[],
-                        &can_emit,
-                        &prices,
-                        &plan.selected,
-                    );
-                    debug_assert_eq!(result.forest_score(eg, model, roots, &prices).0, plan.bytes);
-                    return Some(result);
-                }
-                Err(reason) => *report = Err(reason),
-            }
-        }
+        let exact = route
+            .as_ref()
+            .map(|_| bounded::extract(eg, roots, &order, &tree, &reachable, &can_emit, &prices));
         let proposal = Self::solve_ordered(eg, model, &order, &shared, &can_emit, &prices, &[]);
         let tree_score = tree.forest_score(eg, model, roots, &prices);
         let proposal_score = proposal.forest_score(eg, model, roots, &prices);
@@ -590,8 +547,49 @@ impl DpExtraction {
                 }) {
                     let outputs =
                         Self::solve_ordered(eg, model, &order, &reachable, &can_emit, &prices, &[]);
-                    if outputs.forest_score(eg, model, roots, &prices) < score {
-                        return Some(outputs);
+                    let output_score = outputs.forest_score(eg, model, roots, &prices);
+                    if output_score < score {
+                        winner = outputs;
+                        score = output_score;
+                    }
+                }
+            }
+        }
+        // Compare the actual reachable schedules, including the existing
+        // latency and pressure tie breakers. The certificate covers only
+        // additive bytes. Keep the prior plan on a complete tie or refusal.
+        if let (Some(report), Some(exact)) = (route, exact) {
+            match exact {
+                Err(reason) => *report = Err(reason),
+                Ok(plan) if plan.bytes > score.0 => *report = Err("reconstruction"),
+                Ok(plan) => {
+                    *report = Ok(Some(plan.width));
+                    if !plan
+                        .selected
+                        .iter()
+                        .zip(&winner.costs)
+                        .all(|(&node, &cost)| {
+                            node.is_none()
+                                || cost.is_some_and(|entry| Some(entry.best_node) == node)
+                        })
+                    {
+                        let candidate = Self::solve_ordered(
+                            eg,
+                            model,
+                            &order,
+                            &[],
+                            &can_emit,
+                            &prices,
+                            &plan.selected,
+                        );
+                        let actual = candidate.forest_score(eg, model, roots, &prices);
+                        if actual.0 != plan.bytes {
+                            *report = Err("reconstruction");
+                        } else if actual < score {
+                            winner = candidate;
+                        }
+                    } else if plan.bytes != score.0 {
+                        *report = Err("reconstruction");
                     }
                 }
             }
@@ -1063,5 +1061,109 @@ mod tests {
             register_form
         );
         assert!(solve(&[root, dependent]).is_none());
+    }
+
+    // Equal values written either directly or as a shared producer minus
+    // the difference. These artificial prices make two direct tiles (14)
+    // lose to two subtractions and one producer (10), even though either
+    // direct tile beats a private producer and subtraction (9).
+    #[test]
+    fn sizes_tables_from_surviving_choices_and_keeps_fallback_separate() {
+        let model = TargetCostModel::for_architecture(Architecture::Aarch64);
+        for (inputs, padding, expected) in [
+            (15, 111, Ok(Some(2))), // 128 classes, 15 tables of 16 by 16 rows
+            (16, 0, Err("row_limit")),
+            (15, 112, Err("class_limit")),
+        ] {
+            let mut graph = AeGraph::with_capacity(140);
+            for value in 0..padding {
+                graph.add(ENode::Const(value));
+            }
+            let producers = (0..inputs)
+                .map(|offset| graph.add(ENode::Const(1000 + offset)))
+                .collect::<Vec<_>>();
+            let roots = [200, 300].map(|value| {
+                let root = graph.add(ENode::Const(value));
+                for (offset, &source) in producers.iter().enumerate() {
+                    let difference = 1000 + offset as u32 - value as u32;
+                    assert!(graph.add_equivalent(root, ENode::SubImm(source, difference)));
+                }
+                root
+            });
+            let price = |node| {
+                Some(if matches!(node, ENode::Const(200 | 300)) {
+                    7
+                } else if matches!(node, ENode::Const(_)) {
+                    8
+                } else {
+                    1
+                })
+            };
+            let mut route = Err("unreported");
+            let solve = |report| {
+                DpExtraction::solve_recorded(&graph, &model, &roots, |_| true, price, report)
+                    .unwrap()
+            };
+            let baseline = solve(None);
+            let candidate = solve(Some(&mut route));
+            assert_eq!(route, expected);
+            let production =
+                DpExtraction::solve_legal_roots(&graph, &model, &roots, |_| true, price).unwrap();
+            assert_eq!(candidate.costs, production.costs);
+            if expected.is_err() {
+                assert_eq!(candidate.costs, baseline.costs);
+            } else {
+                let schedule = production.schedule_roots(&graph, &roots);
+                let cost: u32 = schedule
+                    .iter()
+                    .map(|&class| {
+                        let tile = production.class_cost(&graph, class).unwrap().best_node;
+                        price(graph.node(tile)).unwrap()
+                    })
+                    .sum();
+                assert_eq!(cost, 10);
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_work_rejects_large_domains_before_dominance_can_hide_them() {
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let mut graph = AeGraph::with_capacity(128);
+        let zero = graph.add(ENode::Const(0));
+        for bits in 1..=100 {
+            let source = graph.add(ENode::Const(bits));
+            assert!(graph.add_equivalent(zero, ENode::Sub(source, source)));
+            assert!(graph.add_equivalent(zero, ENode::Xor(source, source)));
+            assert!(graph.add_equivalent(zero, ENode::MulImm(source, 0)));
+        }
+        let roots = [zero, graph.add(ENode::Const(1))];
+        let solve = |report| {
+            DpExtraction::solve_recorded(&graph, &model, &roots, |_| true, |_| Some(4), report)
+                .unwrap()
+        };
+        let mut route = Err("unreported");
+        let baseline = solve(None);
+        let fallback = solve(Some(&mut route));
+        assert_eq!(route, Err("work_limit"));
+        assert_eq!(fallback.costs, baseline.costs);
+    }
+
+    #[test]
+    fn no_choice_never_claims_a_priced_certificate() {
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let mut graph = AeGraph::with_capacity(1);
+        let root = graph.add(ENode::Const(7));
+        let mut route = Err("unreported");
+        DpExtraction::solve_recorded(
+            &graph,
+            &model,
+            &[root],
+            |_| true,
+            |_| panic!("unexpected price"),
+            Some(&mut route),
+        )
+        .unwrap();
+        assert_eq!(route, Ok(None));
     }
 }

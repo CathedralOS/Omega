@@ -525,6 +525,7 @@ fn dense_cover_preserves_the_heuristic_beyond_the_retry_bound() {
     let candidate = super::recorded_plan(&graph, &roots, &rows, Some(&mut route));
     assert_eq!(route, Err("width"));
     assert_eq!(candidate, production_plan(&graph, &roots, &rows));
+    assert_eq!(candidate, super::recorded_plan(&graph, &roots, &rows, None));
 }
 
 #[test]
@@ -559,7 +560,7 @@ fn expanded_corpus() {
                     literals,
                 };
                 let (graph, roots, problem) = case.build(&rows);
-                let plan = production_plan(&graph, &roots, &rows);
+                let plan = super::recorded_plan(&graph, &roots, &rows, None);
                 let demand = &problem.graph;
                 let omega = verify(demand, &plan).unwrap();
                 let forward = verify(demand, &problem.noltis(false).0).unwrap();
@@ -568,9 +569,15 @@ fn expanded_corpus() {
                 enumerated += combinations;
                 let mut route = Err("unreported");
                 let candidate = super::recorded_plan(&graph, &roots, &rows, Some(&mut route));
+                assert_eq!(
+                    candidate,
+                    production_plan(&graph, &roots, &rows),
+                    "{case:?}"
+                );
                 let candidate_bytes = verify(demand, &candidate).unwrap();
                 match route {
-                    Ok(width) => {
+                    Ok(None) => panic!("missing choice in {case:?}"),
+                    Ok(Some(width)) => {
                         certified[width as usize] += 1;
                         assert_eq!(candidate_bytes, minimum, "{case:?}");
                     }
@@ -616,12 +623,12 @@ fn expanded_corpus() {
             }
         }
         println!(
-            "COVER summary {:?} {literals:?} stages={stages:?} paired={counts:?} totals={totals:?} all_miss={shared_misses} worst={worst}",
+            "HEURISTIC summary {:?} {literals:?} stages={stages:?} paired={counts:?} totals={totals:?} all_miss={shared_misses} worst={worst}",
             rows.arch
         );
         assert_eq!(counts.iter().sum::<usize>(), 16_960);
         println!(
-            "BOUNDED {:?} {literals:?} certified={certified:?} fallback={fallbacks} excess={fallback_excess}",
+            "PRODUCTION {:?} {literals:?} assignments={enumerated} certified={certified:?} fallback={fallbacks} excess={fallback_excess}",
             rows.arch
         );
         assert_eq!(certified.iter().sum::<usize>(), 16_960);
