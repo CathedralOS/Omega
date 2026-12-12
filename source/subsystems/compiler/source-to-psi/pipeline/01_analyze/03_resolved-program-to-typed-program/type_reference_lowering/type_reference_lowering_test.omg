@@ -1,5 +1,6 @@
 use arithmetic_and_constraint_subjects.omg;
 use alias_and_operand_unification.omg;
+use const_argument_normalization.omg;
 use const_arguments.omg;
 
 public trait Stage03TypeReferenceLoweringTests {
@@ -484,4 +485,82 @@ public machine test_const_argument_admission_and_alias_requests()
         ),
         |const_arguments|::ALIAS_REQUEST_INVALID_CONST_ARGUMENT
     );
+}
+
+// 8. Domain-index normalization selects empty, borrow, concrete-carrier direct, or implicit-carrier paths.
+public machine test_domain_index_normalization_and_arity_mismatch_precheck()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    let empty_idx: [|const_argument_normalization|::IndexSlot; 0] = [];
+    let p_empty: |const_argument_normalization|::DomainNormalizationPlan = |const_argument_normalization|::plan_domain_index_normalization(
+        @empty_idx[..],
+        false
+    );
+    assert_equal_u32(p_empty.strategy as u32, |const_argument_normalization|::DOMAIN_NORM_EMPTY_FAST_PATH as u32);
+    assert_equal_bool(p_empty.needs_domain_clone, false);
+
+    let no_admit: [|const_argument_normalization|::IndexSlot; 2] = [
+        |const_argument_normalization|::IndexSlot { arena_index: 3u32, needs_admission: false },
+        |const_argument_normalization|::IndexSlot { arena_index: 5u32, needs_admission: false }
+    ];
+    let p_borrow: |const_argument_normalization|::DomainNormalizationPlan = |const_argument_normalization|::plan_domain_index_normalization(@no_admit[..], true);
+    assert_equal_u32(p_borrow.strategy as u32, |const_argument_normalization|::DOMAIN_NORM_BORROW_NO_ADMISSION as u32);
+    assert_equal_bool(p_borrow.needs_domain_clone, false);
+
+    let with_admit: [|const_argument_normalization|::IndexSlot; 2] = [
+        |const_argument_normalization|::IndexSlot { arena_index: 3u32, needs_admission: false },
+        |const_argument_normalization|::IndexSlot { arena_index: 9u32, needs_admission: true }
+    ];
+    let p_direct: |const_argument_normalization|::DomainNormalizationPlan = |const_argument_normalization|::plan_domain_index_normalization(
+        @with_admit[..],
+        false
+    );
+    assert_equal_u32(p_direct.strategy as u32, |const_argument_normalization|::DOMAIN_NORM_DIRECT_BORROW_INDICES as u32);
+    assert_equal_bool(p_direct.needs_domain_clone, false);
+    assert_equal_bool(p_direct.needs_complete_vec, false);
+
+    let p_carrier: |const_argument_normalization|::DomainNormalizationPlan = |const_argument_normalization|::plan_domain_index_normalization(
+        @with_admit[..],
+        true
+    );
+    assert_equal_u32(p_carrier.strategy as u32, |const_argument_normalization|::DOMAIN_NORM_EXTRACT_IMPLICIT_CARRIER as u32);
+    assert_equal_bool(p_carrier.needs_domain_clone, true);
+    assert_equal_bool(p_carrier.needs_complete_vec, true);
+
+    // Arity mismatch precheck: frontier 10 skips; frontier 5 defers 1 demanded argument.
+    let skip_mm: |const_argument_normalization|::ArityMismatchDemandPlan = |const_argument_normalization|::plan_arity_mismatch_demand(@with_admit[..], 10u32);
+    assert_equal_u32(skip_mm.action as u32, |const_argument_normalization|::MISMATCH_ACTION_SKIP as u32);
+
+    let defer_mm: |const_argument_normalization|::ArityMismatchDemandPlan = |const_argument_normalization|::plan_arity_mismatch_demand(@with_admit[..], 5u32);
+    assert_equal_u32(defer_mm.action as u32, |const_argument_normalization|::MISMATCH_ACTION_DEFER as u32);
+    assert_equal_bool(defer_mm.demanded_count == 1u64, true);
+}
+
+// 9. Deferred holder deduplication filters invalid symbols, detects sorted inputs, and refuses empty sets.
+public machine test_deferred_holder_deduplication()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    let empty_raw: [u32; 2] = [0u32, 0u32];
+    mutable out0: [u32; 2] = [0u32, 0u32];
+    let s0: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(@empty_raw[..], @mutable out0[..]);
+    assert_equal_u32(s0.action as u32, |const_argument_normalization|::HOLDER_ACTION_REFUSE_UNHELD as u32);
+    assert_equal_bool(s0.unique_count == 0u64, true);
+
+    let unsorted_raw: [u32; 5] = [30u32, 0u32, 10u32, 30u32, 20u32];
+    mutable out1: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    let s1: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(@unsorted_raw[..], @mutable out1[..]);
+    assert_equal_u32(s1.action as u32, |const_argument_normalization|::HOLDER_ACTION_RECORD_REFUSALS as u32);
+    assert_equal_bool(s1.unique_count == 3u64, true);
+    assert_equal_bool(s1.was_already_sorted, false);
+    assert_equal_u32(out1[0u64], 10u32);
+    assert_equal_u32(out1[1u64], 20u32);
+    assert_equal_u32(out1[2u64], 30u32);
+
+    let sorted_raw: [u32; 3] = [5u32, 5u32, 9u32];
+    mutable out2: [u32; 3] = [0u32, 0u32, 0u32];
+    let s2: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(@sorted_raw[..], @mutable out2[..]);
+    assert_equal_bool(s2.unique_count == 2u64, true);
+    assert_equal_bool(s2.was_already_sorted, true);
 }
