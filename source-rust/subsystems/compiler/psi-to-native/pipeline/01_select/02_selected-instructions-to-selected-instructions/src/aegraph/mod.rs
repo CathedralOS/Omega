@@ -822,6 +822,9 @@ fn propagate_function_vreg_ranges(
                         }
                         _ => None,
                     },
+                    SelectedInstructionKind::ExtractBitsU64 { shift, width } => {
+                        egraph::extracted_range(get(0), shift, width)
+                    }
                     SelectedInstructionKind::ShiftRightU64Immediate { shift }
                         if (1..=63).contains(&shift) =>
                     {
@@ -1233,6 +1236,9 @@ fn is_pure_aegraph_inst(
         | SelectedInstructionKind::ShiftRightI64Immediate { shift } => {
             n_ops == 2 && (1..=63).contains(&shift)
         }
+        SelectedInstructionKind::ExtractBitsU64 { shift, width } => {
+            n_ops == 2 && emit_rows.supports_unsigned_field(shift, width)
+        }
         SelectedInstructionKind::BitwiseAndI64Mask { width } => {
             n_ops == 2 && (1..=63).contains(&width)
         }
@@ -1591,6 +1597,13 @@ fn optimize_pure_region(
                 let n = ENode::ShrUImm(a, shift);
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
+            }
+            SelectedInstructionKind::ExtractBitsU64 { shift, width } => {
+                let input =
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let field = ENode::ExtractBits(input, shift, width);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(field));
+                eg.add(field)
             }
             SelectedInstructionKind::ShiftRightI64Immediate { shift } => {
                 let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
@@ -2799,6 +2812,10 @@ impl<'env> EmitRows<'env> {
         }
     }
 
+    fn supports_unsigned_field(&self, shift: u8, width: u8) -> bool {
+        self.arch == Architecture::Aarch64 && egraph::valid_extract(shift, width)
+    }
+
     fn can_emit_node(&self, node: ENode, live_units: &[RegisterUnitId]) -> bool {
         let row = match node {
             ENode::External(_) | ENode::ExternalVec(_) => return true,
@@ -2854,6 +2871,12 @@ impl<'env> EmitRows<'env> {
             },
             ENode::ShlImm(_, s) | ENode::ShrUImm(_, s) | ENode::ShrSImm(_, s) => {
                 if !(1..=63).contains(&s) {
+                    return false;
+                }
+                self.ext_row
+            }
+            ENode::ExtractBits(_, shift, width) => {
+                if !self.supports_unsigned_field(shift, width) {
                     return false;
                 }
                 self.ext_row
@@ -3221,6 +3244,17 @@ impl<'env> EmitRows<'env> {
                 self.copy_row,
                 &[resolve(a)?, dst],
             ),
+            ENode::ExtractBits(input, shift, width) => {
+                if !self.supports_unsigned_field(shift, width) {
+                    return None;
+                }
+                make(
+                    SelectedInstructionKind::ExtractBitsU64 { shift, width },
+                    self.ext_key,
+                    self.ext_row,
+                    &[resolve(input)?, dst],
+                )
+            }
             ENode::AndMask(a, width) => make(
                 SelectedInstructionKind::BitwiseAndI64Mask { width },
                 self.ext_key,
