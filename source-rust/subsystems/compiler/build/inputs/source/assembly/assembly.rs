@@ -90,15 +90,41 @@ pub(super) fn collect_sorted_source_ids(
     sorted
 }
 
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
 impl AssembledSyntax {
     /// Sources selected for a Build handoff before seeding unimported
     /// validation-subject modules. Matches `open_pending_for_handoff`.
     pub fn handoff_source_files(&self) -> impl Iterator<Item = &source_admission::SourceFile> {
         self.parsed.files.selected_files().filter(|file| {
             self.handoff_sources.as_ref().is_none_or(|sources| {
-                sources
-                    .binary_search_by_key(&file.source_id.0, |id| id.0)
-                    .is_ok()
+                lookup_sorted_by(sources, |id| id.0.cmp(&file.source_id.0)).is_some()
             })
         })
     }
@@ -541,10 +567,7 @@ impl ImmutableSourceParseCheckpoint {
         if let (Some(handoff), Some(before)) = (&mut handoff_sources, before_prelude) {
             let mut appended = false;
             for file in source_storage.sources.selected_files() {
-                if before
-                    .binary_search_by_key(&file.source_id.0, |id| id.0)
-                    .is_err()
-                {
+                if lookup_sorted_by(&before, |id| id.0.cmp(&file.source_id.0)).is_none() {
                     handoff.push(file.source_id);
                     appended = true;
                 }

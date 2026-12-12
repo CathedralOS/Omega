@@ -256,16 +256,34 @@ impl<'source> GeneratedSourceOrder<'source> {
         &'source build_consent::build_output::PackageGeneratedSource,
     )> {
         let position = match &self.positions {
-            Some(positions) => {
-                positions.partition_point(|position| self.sources[*position].0.0 < source_id.0)
-            }
-            None => self
-                .sources
-                .partition_point(|(candidate, _)| candidate.0 < source_id.0),
+            Some(positions) => first_sorted_index_by(positions, |position| {
+                self.sources[*position].0.0 < source_id.0
+            }),
+            None => first_sorted_index_by(self.sources, |(candidate, _)| candidate.0 < source_id.0),
         };
         (position < self.sources.len() && self.at(position).0 == source_id)
             .then(|| (position, &self.at(position).1))
     }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
 }
 
 fn validate_generated_source_join(
