@@ -1,0 +1,115 @@
+// Stage 02 closed scalar constant folding: shared-vs-split custody layout
+// planning, leaf-initializer zero-alloc fast path, and index-borrowed forest
+// dependency resolution (`const_evaluation/initializers.rs`).
+
+public const CUSTODY_SHARED: u8 = 0u8;
+public const CUSTODY_SPLIT: u8 = 1u8;
+
+public const ROOT_NODE_INTEGER: u8 = 0u8;
+public const ROOT_NODE_NAME: u8 = 1u8;
+public const ROOT_NODE_EXACT_BUILTIN_BINARY: u8 = 2u8;
+public const ROOT_NODE_OTHER: u8 = 3u8;
+
+public const LEAF_MODE_DIRECT_INTEGER: u8 = 0u8;
+public const LEAF_MODE_DIRECT_NAME: u8 = 1u8;
+public const LEAF_MODE_WALK_BINARY_TREE: u8 = 2u8;
+public const LEAF_MODE_REJECTED: u8 = 3u8;
+
+public const FOLD_STATE_UNVISITED: u8 = 0u8;
+public const FOLD_STATE_ACTIVE: u8 = 1u8;
+public const FOLD_STATE_CARRIED: u8 = 2u8;
+public const FOLD_STATE_CLOSED: u8 = 3u8;
+
+public const DEP_DECISION_BORROW_FOREST_SLOT: u8 = 0u8;
+public const DEP_DECISION_DEMAND_UNVISITED: u8 = 1u8;
+public const DEP_DECISION_REJECT_CYCLE: u8 = 2u8;
+public const DEP_DECISION_CARRY_OPAQUE: u8 = 3u8;
+public const DEP_DECISION_LOAD_RETAINED: u8 = 4u8;
+
+public data CustodyLayoutPlan [copy] {
+    layout_tag: u8;
+    inventories_to_build: u32;
+}
+
+machine any_split_custody_loop(
+    dep_layouts: @[u8],
+    index: u64
+) -> bool
+    requires index <= dep_layouts.length
+    terminates by dep_layouts.length - index
+{
+    match index < dep_layouts.length {
+        false -> false,
+        true ->
+            match dep_layouts[index] == CUSTODY_SPLIT {
+                true -> true,
+                false -> any_split_custody_loop(dep_layouts, index + 1u64)
+            }
+    }
+}
+
+// When every folded dependency has identical authored/declaration/value
+// custodies (`CUSTODY_SHARED`), materialize builds a single merged inventory
+// instead of repeating `custody(...)` three times.
+public machine plan_folded_custody_layout(
+    dep_layouts: @[u8]
+) -> CustodyLayoutPlan {
+    match any_split_custody_loop(dep_layouts, 0u64) {
+        true -> CustodyLayoutPlan { layout_tag: CUSTODY_SPLIT, inventories_to_build: 3u32 },
+        false -> CustodyLayoutPlan { layout_tag: CUSTODY_SHARED, inventories_to_build: 1u32 }
+    }
+}
+
+// Direct root classification mirroring `closed_shape` and `evaluate`: leaf
+// integer literals and constant alias names avoid allocating traversal stacks.
+public machine classify_closed_scalar_root(
+    is_integer_carrier: bool,
+    root_node_kind: u8
+) -> u8 {
+    match root_node_kind == ROOT_NODE_NAME {
+        true -> LEAF_MODE_DIRECT_NAME,
+        false ->
+            match is_integer_carrier {
+                false -> LEAF_MODE_REJECTED,
+                true ->
+                    match root_node_kind == ROOT_NODE_INTEGER {
+                        true -> LEAF_MODE_DIRECT_INTEGER,
+                        false ->
+                            match root_node_kind == ROOT_NODE_EXACT_BUILTIN_BINARY {
+                                true -> LEAF_MODE_WALK_BINARY_TREE,
+                                false -> LEAF_MODE_REJECTED
+                            }
+                    }
+            }
+    }
+}
+
+// Dependency resolution decision for `advance`: closed forest constants are
+// referenced by slot ordinal (zero `Closed::clone()`) unless they carry call
+// custodies.
+public machine classify_forest_dependency_source(
+    in_forest: bool,
+    fold_state: u8,
+    has_call_custody: bool
+) -> u8 {
+    match in_forest {
+        false -> DEP_DECISION_LOAD_RETAINED,
+        true ->
+            match fold_state == FOLD_STATE_UNVISITED {
+                true -> DEP_DECISION_DEMAND_UNVISITED,
+                false ->
+                    match fold_state == FOLD_STATE_ACTIVE {
+                        true -> DEP_DECISION_REJECT_CYCLE,
+                        false ->
+                            match fold_state == FOLD_STATE_CLOSED {
+                                false -> DEP_DECISION_CARRY_OPAQUE,
+                                true ->
+                                    match has_call_custody {
+                                        true -> DEP_DECISION_CARRY_OPAQUE,
+                                        false -> DEP_DECISION_BORROW_FOREST_SLOT
+                                    }
+                            }
+                    }
+            }
+    }
+}

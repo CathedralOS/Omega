@@ -81,20 +81,64 @@ enum Scalar {
     authored expression names, what preparing the declaration needs, and what
     the materialized value was computed from. A closed scalar has no declared
     type dependency and no call, so the three coincide for a constant folded
-    here; a constant from a retained base supplies its own.
+    here (`Shared`); a constant from a retained base or pre-normalized receipt
+    supplies its own (`Split`).
 */
-#[derive(Clone, Default)]
-struct Custodies {
-    authored: ConstInitializerCustody,
-    declaration: ConstInitializerCustody,
-    value: ConstInitializerCustody,
+#[derive(Clone)]
+enum Custodies {
+    Shared(ConstInitializerCustody),
+    Split {
+        authored: ConstInitializerCustody,
+        declaration: ConstInitializerCustody,
+        value: ConstInitializerCustody,
+    },
+}
+
+impl Default for Custodies {
+    fn default() -> Self {
+        Self::Shared(ConstInitializerCustody::default())
+    }
 }
 
 impl Custodies {
+    fn is_shared(&self) -> bool {
+        matches!(self, Self::Shared(_))
+    }
+
+    fn authored(&self) -> &ConstInitializerCustody {
+        match self {
+            Self::Shared(custody) => custody,
+            Self::Split { authored, .. } => authored,
+        }
+    }
+
+    fn declaration(&self) -> &ConstInitializerCustody {
+        match self {
+            Self::Shared(custody) => custody,
+            Self::Split { declaration, .. } => declaration,
+        }
+    }
+
+    fn value(&self) -> &ConstInitializerCustody {
+        match self {
+            Self::Shared(custody) => custody,
+            Self::Split { value, .. } => value,
+        }
+    }
+
     fn has_calls(&self) -> bool {
-        !self.authored.call_selections.is_empty()
-            || !self.declaration.call_selections.is_empty()
-            || !self.value.call_selections.is_empty()
+        match self {
+            Self::Shared(custody) => !custody.call_selections.is_empty(),
+            Self::Split {
+                authored,
+                declaration,
+                value,
+            } => {
+                !authored.call_selections.is_empty()
+                    || !declaration.call_selections.is_empty()
+                    || !value.call_selections.is_empty()
+            }
+        }
     }
 }
 
@@ -119,10 +163,26 @@ enum Fold {
     Closed(Closed),
 }
 
+enum DependencySource {
+    Forest(usize),
+    Retained(Closed),
+}
+
 struct Dependency {
-    reference: SourceSpan,
-    name: String,
-    closed: Closed,
+    reference_index: usize,
+    source: DependencySource,
+}
+
+impl Dependency {
+    fn closed<'a>(&'a self, folds: &'a [Fold]) -> &'a Closed {
+        match &self.source {
+            DependencySource::Forest(ordinal) => match &folds[*ordinal] {
+                Fold::Closed(closed) => closed,
+                _ => unreachable!("a resolved forest dependency is closed"),
+            },
+            DependencySource::Retained(closed) => closed,
+        }
+    }
 }
 
 /* A closed initializer's operand names and builtin operator occurrences. */
@@ -193,7 +253,7 @@ pub(crate) fn fold_closed_scalar_initializers(
     if constants.len() > 1 && !constants.is_sorted_by_key(|(key, _)| *key) {
         constants.sort_unstable_by_key(|(key, _)| *key);
     }
-    let mut folds = Vec::new();
+    let mut folds = Vec::with_capacity(constants.len());
     folds.resize_with(constants.len(), || Fold::Unvisited);
     let mut stack = Vec::new();
     for root in 0..constants.len() {
@@ -222,6 +282,7 @@ pub(crate) fn fold_closed_scalar_initializers(
                         value,
                         &shape,
                         &dependencies,
+                        &folds,
                     )?);
                     stack.pop();
                 }
@@ -259,7 +320,7 @@ fn advance(
             declaration: definition.name.source_span(),
             initializer,
             evaluated: receipt.result_value.clone(),
-            custodies: Custodies {
+            custodies: Custodies::Split {
                 authored: receipt.authored_custody.clone(),
                 declaration: receipt.declaration_custody.clone(),
                 value: ConstInitializerCustody {
@@ -295,58 +356,68 @@ fn advance(
         return Ok(Advance::Settled(Fold::Carried));
     };
     let mut dependencies = Vec::new();
-    for (reference, name) in &shape.references {
+    for (reference_index, (reference, name)) in shape.references.iter().enumerate() {
         let header = selection
             .const_header(syntax, &Identifier::new(name.as_str(), *reference))
             .map_err(|diagnostic| vec![diagnostic])?;
         let Some(header) = header else {
             return Ok(Advance::Settled(Fold::Carried));
         };
-        let (closed, is_public) = if let Some(ordinal) = forest_constant(constants, header) {
-            let Item::Const(selected) = syntax.root_item(constants[ordinal].1) else {
-                return Ok(Advance::Settled(Fold::Carried));
-            };
-            match &folds[ordinal] {
-                Fold::Unvisited => return Ok(Advance::Demand(ordinal)),
-                Fold::Active => {
-                    return Err(invalid(
-                        syntax,
-                        definition,
-                        &format!("its initializer depends on itself through `{name}`"),
-                    ));
+        let (source, declaration, is_public, has_calls) =
+            if let Some(ordinal) = forest_constant(constants, header) {
+                let Item::Const(selected) = syntax.root_item(constants[ordinal].1) else {
+                    return Ok(Advance::Settled(Fold::Carried));
+                };
+                match &folds[ordinal] {
+                    Fold::Unvisited => return Ok(Advance::Demand(ordinal)),
+                    Fold::Active => {
+                        return Err(invalid(
+                            syntax,
+                            definition,
+                            &format!("its initializer depends on itself through `{name}`"),
+                        ));
+                    }
+                    Fold::Carried => return Ok(Advance::Settled(Fold::Carried)),
+                    Fold::Closed(closed) => (
+                        DependencySource::Forest(ordinal),
+                        closed.declaration,
+                        selected.is_public,
+                        closed.custodies.has_calls(),
+                    ),
                 }
-                Fold::Carried => return Ok(Advance::Settled(Fold::Carried)),
-                Fold::Closed(closed) => (closed.clone(), selected.is_public),
-            }
-        } else {
-            let Some(base) = selection.retained_base() else {
-                return Ok(Advance::Settled(Fold::Carried));
+            } else {
+                let Some(base) = selection.retained_base() else {
+                    return Ok(Advance::Settled(Fold::Carried));
+                };
+                let Some(retained) = base.const_declaration_at_source_span(header) else {
+                    return Ok(Advance::Settled(Fold::Carried));
+                };
+                let Some(evaluated) = retained.evaluated_value.clone() else {
+                    return Ok(Advance::Settled(Fold::Carried));
+                };
+                let custody = |purpose| {
+                    retained_constant_custody(base, retained, purpose)
+                        .map_err(|diagnostic| vec![diagnostic])
+                };
+                let custodies = Custodies::Split {
+                    authored: custody(InitializerCustodyPurpose::Authored)?,
+                    declaration: custody(InitializerCustodyPurpose::Declaration)?,
+                    value: custody(InitializerCustodyPurpose::Value)?,
+                };
+                let has_calls = custodies.has_calls();
+                (
+                    DependencySource::Retained(Closed {
+                        declaration: header,
+                        initializer: retained.initializer_source_span,
+                        evaluated,
+                        custodies,
+                    }),
+                    header,
+                    retained.is_public,
+                    has_calls,
+                )
             };
-            let Some(retained) = base.const_declaration_at_source_span(header) else {
-                return Ok(Advance::Settled(Fold::Carried));
-            };
-            let Some(evaluated) = retained.evaluated_value.clone() else {
-                return Ok(Advance::Settled(Fold::Carried));
-            };
-            let custody = |purpose| {
-                retained_constant_custody(base, retained, purpose)
-                    .map_err(|diagnostic| vec![diagnostic])
-            };
-            (
-                Closed {
-                    declaration: header,
-                    initializer: retained.initializer_source_span,
-                    evaluated,
-                    custodies: Custodies {
-                        authored: custody(InitializerCustodyPurpose::Authored)?,
-                        declaration: custody(InitializerCustodyPurpose::Declaration)?,
-                        value: custody(InitializerCustodyPurpose::Value)?,
-                    },
-                },
-                retained.is_public,
-            )
-        };
-        if !is_public && !selection.same_checked_package(*reference, closed.declaration) {
+        if !is_public && !selection.same_checked_package(*reference, declaration) {
             return Err(vec![
                 Diagnostic::error(format!(
                     "constant `{name}` selects a private declaration in another package"
@@ -360,21 +431,27 @@ fn advance(
             Reading it is still not this stage's fold: the reader stays as
             written beside the constant it names.
         */
-        if closed.custodies.has_calls() {
+        if has_calls {
             return Ok(Advance::Settled(Fold::Carried));
         }
         if dependencies.is_empty() {
             dependencies.reserve(shape.references.len());
         }
         dependencies.push(Dependency {
-            reference: *reference,
-            name: name.clone(),
-            closed,
+            reference_index,
+            source,
         });
     }
     let mut warnings = Vec::new();
-    let value = evaluate(syntax, definition, &shape, &dependencies, &mut warnings)
-        .map_err(|reason| invalid(syntax, definition, &reason))?;
+    let value = evaluate(
+        syntax,
+        definition,
+        &shape,
+        &dependencies,
+        folds,
+        &mut warnings,
+    )
+    .map_err(|reason| invalid(syntax, definition, &reason))?;
     if !warnings.is_empty() {
         return Err(warnings);
     }
@@ -397,9 +474,7 @@ fn name_reference_span(syntax: &SyntaxTrees, expression: ExpressionHandle) -> Op
     if !application.is_none() {
         return None;
     }
-    let members = syntax
-        .expressions
-        .identifier_path_members(members.to_owned());
+    let members = syntax.expressions.identifier_path_members(*members);
     let (first, last) = (members.first()?, members.last()?);
     Some(SourceSpan::new(
         first.source_span().source_id,
@@ -422,9 +497,7 @@ fn name_reference(
     if !application.is_none() {
         return None;
     }
-    let members = syntax
-        .expressions
-        .identifier_path_members(members.to_owned());
+    let members = syntax.expressions.identifier_path_members(*members);
     let (first, last) = (members.first()?, members.last()?);
     Some((
         SourceSpan::new(
@@ -466,12 +539,35 @@ fn closed_shape(
         BuiltinTypeAtom::Bool => Carrier::Boolean,
         _ => return None,
     };
+    let root = definition.value();
+    match syntax.expressions.expression(root) {
+        ExpressionNode::Integer(_) if matches!(carrier, Carrier::Integer(_)) => {
+            return Some(Shape {
+                carrier,
+                references: Vec::new(),
+                operators: Vec::new(),
+            });
+        }
+        ExpressionNode::Name { .. } => {
+            return Some(Shape {
+                carrier,
+                references: vec![name_reference(syntax, root)?],
+                operators: Vec::new(),
+            });
+        }
+        ExpressionNode::Binary(binary)
+            if matches!(carrier, Carrier::Integer(_))
+                && binary.policy == ArithmeticDomain::Exact
+                && admit_integer_operator(binary.operator, None).is_ok()
+                && has_builtin_const_operator(syntax, binary) => {}
+        _ => return None,
+    }
     let mut shape = Shape {
         carrier,
         references: Vec::new(),
         operators: Vec::new(),
     };
-    let mut pending = vec![definition.value()];
+    let mut pending = vec![root];
     while let Some(expression) = pending.pop() {
         match syntax.expressions.expression(expression) {
             ExpressionNode::Integer(_) if matches!(carrier, Carrier::Integer(_)) => {}
@@ -516,16 +612,19 @@ fn scalar(evaluated: &EvaluatedConstant) -> Option<(Carrier, Scalar)> {
 
 /* One selected constant read at the destination's carrier. */
 fn operand(
+    shape: &Shape,
     dependencies: &[Dependency],
+    folds: &[Fold],
     reference: SourceSpan,
     carrier: Carrier,
 ) -> Result<Scalar, String> {
     let dependency = dependencies
         .iter()
-        .find(|dependency| dependency.reference == reference)
+        .find(|dependency| shape.references[dependency.reference_index].0 == reference)
         .ok_or("an operand lost its selected constant")?;
-    let name = &dependency.name;
-    let (actual, value) = scalar(&dependency.closed.evaluated).ok_or_else(|| {
+    let name = &shape.references[dependency.reference_index].1;
+    let closed = dependency.closed(folds);
+    let (actual, value) = scalar(&closed.evaluated).ok_or_else(|| {
         format!(
             "`{name}` is not a `{}` value; a constant keeps the type it was declared with",
             carrier.name()
@@ -552,16 +651,50 @@ fn evaluate(
     definition: &ConstDefinition,
     shape: &Shape,
     dependencies: &[Dependency],
+    folds: &[Fold],
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Scalar, String> {
+    let root = definition.value();
     let integer = match shape.carrier {
         Carrier::Integer(integer) => integer,
         Carrier::Boolean => {
-            let reference = name_reference_span(syntax, definition.value())
+            let reference = name_reference_span(syntax, root)
                 .ok_or("a Boolean constant folds only another Boolean constant")?;
-            return operand(dependencies, reference, shape.carrier);
+            return operand(shape, dependencies, folds, reference, shape.carrier);
         }
     };
+    match syntax.expressions.expression(root) {
+        ExpressionNode::Name { .. } => {
+            let reference =
+                name_reference_span(syntax, root).ok_or("an operand lost its authored name")?;
+            let Scalar::Integer(value) =
+                operand(shape, dependencies, folds, reference, shape.carrier)?
+            else {
+                return Err("an integer operand selected a Boolean value".to_owned());
+            };
+            return Ok(Scalar::Integer(value));
+        }
+        ExpressionNode::Integer(literal) => {
+            let value = match literal.landing() {
+                None => evaluate_anonymous_integer_argument(syntax, root, warnings)?
+                    .ok_or("an anonymous operand lost its exact value")?,
+                Some(landing) => {
+                    if landing.landed_type != integer || landing.domain != ArithmeticDomain::Exact {
+                        return Err(format!(
+                            "an integer literal lands as `{}` and this constant declares `{}`",
+                            landing.landed_type.name(),
+                            integer.name()
+                        ));
+                    }
+                    integer_literal_value(literal)
+                        .ok_or("an integer literal has no exact const value")?
+                }
+            };
+            validate_declared_integer(integer, &value)?;
+            return Ok(Scalar::Integer(value));
+        }
+        _ => {}
+    }
     enum Step {
         Enter(ExpressionHandle),
         Apply(ExpressionHandle),
@@ -582,7 +715,7 @@ fn evaluate(
         validate_declared_integer(integer, &value)?;
         Ok(value)
     };
-    let mut pending = vec![Step::Enter(definition.value())];
+    let mut pending = vec![Step::Enter(root)];
     let mut operands = Vec::new();
     while let Some(step) = pending.pop() {
         match step {
@@ -609,7 +742,8 @@ fn evaluate(
                 ExpressionNode::Name { .. } => {
                     let reference = name_reference_span(syntax, expression)
                         .ok_or("an operand lost its authored name")?;
-                    let Scalar::Integer(value) = operand(dependencies, reference, shape.carrier)?
+                    let Scalar::Integer(value) =
+                        operand(shape, dependencies, folds, reference, shape.carrier)?
                     else {
                         return Err("an integer operand selected a Boolean value".to_owned());
                     };
@@ -657,6 +791,7 @@ fn evaluate(
 fn custody(
     shape: &Shape,
     dependencies: &[Dependency],
+    folds: &[Fold],
     inventory: impl Fn(&Custodies) -> &ConstInitializerCustody,
 ) -> ConstInitializerCustody {
     let mut custody = ConstInitializerCustody {
@@ -664,16 +799,17 @@ fn custody(
         ..Default::default()
     };
     for dependency in dependencies {
+        let closed = dependency.closed(folds);
         push_unique(
             &mut custody.selections,
             ConstArgumentOrigin {
-                reference: dependency.reference,
-                declaration: dependency.closed.declaration,
-                initializer: dependency.closed.initializer,
-                evaluated_value: dependency.closed.evaluated.clone(),
+                reference: shape.references[dependency.reference_index].0,
+                declaration: closed.declaration,
+                initializer: closed.initializer,
+                evaluated_value: closed.evaluated.clone(),
             },
         );
-        let inherited = inventory(&dependency.closed.custodies);
+        let inherited = inventory(&closed.custodies);
         for origin in &inherited.selections {
             push_unique(&mut custody.selections, origin.clone());
         }
@@ -696,6 +832,7 @@ fn materialize(
     value: Scalar,
     shape: &Shape,
     dependencies: &[Dependency],
+    folds: &[Fold],
 ) -> Result<Closed, Vec<Diagnostic>> {
     let Item::Const(definition) = syntax.root_item(item) else {
         return Err(vec![
@@ -722,20 +859,44 @@ fn materialize(
         .set_source_span(folded.value(), initializer);
     let evaluated = crate::constants::evaluated_declaration_value(syntax, &folded, Some(selection))
         .map_err(|reason| invalid(syntax, &folded, &reason))?;
-    let custodies = Custodies {
-        authored: custody(shape, dependencies, |custodies| &custodies.authored),
-        declaration: custody(shape, dependencies, |custodies| &custodies.declaration),
-        value: custody(shape, dependencies, |custodies| &custodies.value),
+    let all_shared = dependencies
+        .iter()
+        .all(|dependency| dependency.closed(folds).custodies.is_shared());
+    let (custodies, normalization) = if all_shared {
+        let shared = custody(shape, dependencies, folds, Custodies::authored);
+        let normalization = ConstInitializerNormalization {
+            authored_custody: shared.clone(),
+            declaration_custody: shared.clone(),
+            authored_expression: authored,
+            result_value: evaluated.clone(),
+            selections: shared.selections.clone(),
+            builtin_operators: shared.builtin_operators.clone(),
+            call_selections: Vec::new(),
+        };
+        (Custodies::Shared(shared), normalization)
+    } else {
+        let authored_custody = custody(shape, dependencies, folds, Custodies::authored);
+        let declaration_custody = custody(shape, dependencies, folds, Custodies::declaration);
+        let value_custody = custody(shape, dependencies, folds, Custodies::value);
+        let normalization = ConstInitializerNormalization {
+            authored_custody: authored_custody.clone(),
+            declaration_custody: declaration_custody.clone(),
+            authored_expression: authored,
+            result_value: evaluated.clone(),
+            selections: value_custody.selections.clone(),
+            builtin_operators: value_custody.builtin_operators.clone(),
+            call_selections: Vec::new(),
+        };
+        (
+            Custodies::Split {
+                authored: authored_custody,
+                declaration: declaration_custody,
+                value: value_custody,
+            },
+            normalization,
+        )
     };
-    folded.preparation_mut().normalization = Some(ConstInitializerNormalization {
-        authored_custody: custodies.authored.clone(),
-        declaration_custody: custodies.declaration.clone(),
-        authored_expression: authored,
-        result_value: evaluated.clone(),
-        selections: custodies.value.selections.clone(),
-        builtin_operators: custodies.value.builtin_operators.clone(),
-        call_selections: Vec::new(),
-    });
+    folded.preparation_mut().normalization = Some(normalization);
     let declaration = folded.name.source_span();
     syntax.items.replace_item(item, Item::Const(folded));
     Ok(Closed {
