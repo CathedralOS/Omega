@@ -23,9 +23,10 @@ impl<'a> FrameWriter<'a> {
             .ok()
             .and_then(|size| size.checked_add(prologue.len()))
             .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+        let initial_capacity = capacity.checked_add(epilogue.len()).unwrap_or(capacity);
         let mut bytes = Vec::new();
         bytes
-            .try_reserve_exact(capacity)
+            .try_reserve_exact(initial_capacity)
             .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
         bytes.extend_from_slice(prologue);
         Ok(Self {
@@ -67,7 +68,9 @@ impl<'a> FrameWriter<'a> {
                     function_offset: self.bytes.len() as u64,
                     byte_count: self.epilogue.len() as u64,
                 });
-                self.append(self.epilogue)?;
+                if !self.epilogue.is_empty() {
+                    self.append(self.epilogue)?;
+                }
             }
             Control::HostedExitProcess { .. }
             | Control::OperationTrap { .. }
@@ -102,6 +105,9 @@ pub(super) fn shift_row_fixups(
     row: &mut FunctionFragmentInstructionSpan,
     shift: u64,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
+    if shift == 0 {
+        return Ok(());
+    }
     if let Some(fixup) = &mut row.internal_machine_fixup {
         shift_fixup(fixup, shift)?;
     }
@@ -128,6 +134,9 @@ pub(super) fn shift_fixup(
     fixup: &mut FunctionFragmentInternalMachineFixup,
     shift: u64,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
+    if shift == 0 {
+        return Ok(());
+    }
     shift_offset(&mut fixup.opcode_function_offset, shift)?;
     shift_offset(&mut fixup.patch_function_offset, shift)?;
     shift_offset(&mut fixup.reference_function_offset, shift)?;
@@ -138,6 +147,9 @@ pub(super) fn shift_foreign_fixup(
     fixup: &mut machine_code::FunctionFragmentNormalizedForeignCallFixup,
     shift: u64,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
+    if shift == 0 {
+        return Ok(());
+    }
     shift_offset(&mut fixup.opcode_function_offset, shift)?;
     shift_offset(&mut fixup.patch_function_offset, shift)?;
     shift_offset(&mut fixup.reference_function_offset, shift)?;

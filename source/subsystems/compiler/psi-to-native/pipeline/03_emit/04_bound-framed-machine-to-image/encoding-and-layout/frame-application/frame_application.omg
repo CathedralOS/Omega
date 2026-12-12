@@ -123,7 +123,7 @@ machine sort_block_offsets_outer(
     count: u64,
     idx: u64
 )
-    requires idx <= count
+    requires idx >= 1u64 && idx <= count
     terminates by count - idx
 {
     transition (idx < count && idx < entries.length) {
@@ -131,7 +131,13 @@ machine sort_block_offsets_outer(
         },
         true -> {
             let key: BlockOffsetEntry = entries[idx];
-            sort_block_offsets_insert(entries, idx, key);
+            match entries[idx - 1u64].block_id > key.block_id {
+                true -> {
+                    sort_block_offsets_insert(entries, idx, key);
+                },
+                false -> {
+                }
+            };
             sort_block_offsets_outer(entries, count, idx + 1u64)
         }
     }
@@ -204,29 +210,29 @@ public machine lookup_block_offset(
 ) -> u64 {
     match count == 0u64 || count > entries.length {
         true -> 18446744073709551615u64,
-        false -> lookup_block_offset_bs(entries, 0u64, count, block_id, count)
+        false -> lookup_block_offset_bs(entries, 0u64, count, block_id)
     }
 }
 
 machine lookup_block_offset_bs(
     entries: @[BlockOffsetEntry],
     lo: u64,
-    hi: u64,
-    block_id: u32,
-    fuel: u64
+    span: u64,
+    block_id: u32
 ) -> u64
-    requires lo <= hi && hi <= entries.length
-    terminates by fuel
+    requires lo <= entries.length && span <= entries.length - lo
+    terminates by span
 {
-    transition (lo < hi && fuel > 0u64) {
+    transition span > 0u64 {
         false -> 18446744073709551615u64,
         true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            match half < hi - lo && lo <= 1000000000u64 && half <= 1000000000u64 {
+            let half: u64 = span >> 1u64;
+            match half < span && half < entries.length - lo {
                 false -> 18446744073709551615u64,
                 true -> {
                     let mid: u64 = lo + half;
-                    match mid >= lo && mid < hi {
+                    let rem: u64 = span - half;
+                    match mid < entries.length && rem >= 1u64 {
                         false -> 18446744073709551615u64,
                         true -> {
                             let cur: u32 = entries[mid].block_id;
@@ -234,8 +240,15 @@ machine lookup_block_offset_bs(
                                 true -> entries[mid].offset,
                                 false ->
                                     match cur < block_id {
-                                        true -> lookup_block_offset_bs(entries, mid + 1u64, hi, block_id, fuel - 1u64),
-                                        false -> lookup_block_offset_bs(entries, lo, mid, block_id, fuel - 1u64)
+                                        true -> {
+                                            let right_lo: u64 = mid + 1u64;
+                                            let right_span: u64 = rem - 1u64;
+                                            match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
+                                                true -> lookup_block_offset_bs(entries, right_lo, right_span, block_id),
+                                                false -> 18446744073709551615u64
+                                            }
+                                        },
+                                        false -> lookup_block_offset_bs(entries, lo, half, block_id)
                                     }
                             }
                         }

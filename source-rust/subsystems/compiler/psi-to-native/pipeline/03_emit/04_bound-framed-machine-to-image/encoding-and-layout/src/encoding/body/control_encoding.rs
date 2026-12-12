@@ -13,9 +13,12 @@ use selected_instructions::{
 use target::{Architecture, NativeTarget};
 
 macro_rules! alternative {
-    ($encoded:expr, $key:expr, $field:expr, $offset:expr, $reference:expr) => {{
+    ($encoded:expr, $expected:expr, $key:expr, $field:expr, $offset:expr, $reference:expr) => {{
         let encoded = $encoded;
         let footprint = encoded.footprint();
+        if footprint.encoded != *$expected {
+            return Err(Error::ArtifactMismatch);
+        }
         EncodedBranchAlternative {
             alternative: $key,
             bytes: encoded.bytes().to_vec(),
@@ -40,6 +43,7 @@ pub(crate) fn encode(
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<EncodedControlAlternatives, Error> {
     let key = machine.alternative.key;
+    let expected = &machine.alternative.encoded;
     let family = match kind {
         Kind::Jump => Family::Jump,
         Kind::ConditionalBranchNonZero => Family::ConditionalBranchNonZero,
@@ -114,14 +118,8 @@ pub(crate) fn encode(
                 .map_err(Error::X86_64)
             };
             let jump = kind == Kind::Jump;
-            let baseline = alternative!(
-                encode(key, false)?,
-                key,
-                Field::Relative32,
-                if jump { 1 } else { 2 },
-                if jump { 5 } else { 6 }
-            );
-            let shortened = if jump {
+            let baseline_encoded = encode(key, false)?;
+            let shortened_encoded = if jump {
                 None
             } else {
                 let short_key = MachineAlternativeKey {
@@ -135,13 +133,26 @@ pub(crate) fn encode(
                     },
                     ..key
                 };
-                Some(alternative!(
-                    encode(short_key, true)?,
+                Some((short_key, encode(short_key, true)?))
+            };
+            let baseline = alternative!(
+                baseline_encoded,
+                expected,
+                key,
+                Field::Relative32,
+                if jump { 1 } else { 2 },
+                if jump { 5 } else { 6 }
+            );
+            let shortened = match shortened_encoded {
+                Some((short_key, encoded)) => Some(alternative!(
+                    encoded,
+                    expected,
                     short_key,
                     Field::Relative8,
                     1,
                     2
-                ))
+                )),
+                None => None,
             };
             EncodedControlAlternatives {
                 baseline,
@@ -151,10 +162,13 @@ pub(crate) fn encode(
         }
         Architecture::Aarch64 => {
             if kind == Kind::Jump {
+                let baseline_encoded =
+                    isa_aarch64::encode_aarch64_selected_jump_form(physical, key, 0)
+                        .map_err(Error::Aarch64)?;
                 EncodedControlAlternatives {
                     baseline: alternative!(
-                        isa_aarch64::encode_aarch64_selected_jump_form(physical, key, 0)
-                            .map_err(Error::Aarch64)?,
+                        baseline_encoded,
+                        expected,
                         key,
                         Field::Aarch64Branch26,
                         0,
@@ -186,8 +200,22 @@ pub(crate) fn encode(
                 )
                 .map_err(Error::Aarch64)?;
                 EncodedControlAlternatives {
-                    baseline: alternative!(baseline, key, Field::Aarch64Conditional19, 0, 0),
-                    widened: Some(alternative!(widened, key, Field::Aarch64Branch26, 4, 4)),
+                    baseline: alternative!(
+                        baseline,
+                        expected,
+                        key,
+                        Field::Aarch64Conditional19,
+                        0,
+                        0
+                    ),
+                    widened: Some(alternative!(
+                        widened,
+                        expected,
+                        key,
+                        Field::Aarch64Branch26,
+                        4,
+                        4
+                    )),
                     shortened: None,
                 }
             } else {
@@ -210,8 +238,22 @@ pub(crate) fn encode(
                 )
                 .map_err(Error::Aarch64)?;
                 EncodedControlAlternatives {
-                    baseline: alternative!(baseline, key, Field::Aarch64Conditional19, 0, 0),
-                    widened: Some(alternative!(widened, key, Field::Aarch64Branch26, 4, 4)),
+                    baseline: alternative!(
+                        baseline,
+                        expected,
+                        key,
+                        Field::Aarch64Conditional19,
+                        0,
+                        0
+                    ),
+                    widened: Some(alternative!(
+                        widened,
+                        expected,
+                        key,
+                        Field::Aarch64Branch26,
+                        4,
+                        4
+                    )),
                     shortened: None,
                 }
             }
@@ -220,12 +262,5 @@ pub(crate) fn encode(
             return Err(Error::ArtifactMismatch);
         }
     };
-    if std::iter::once(&result.baseline)
-        .chain(result.widened.iter())
-        .chain(result.shortened.iter())
-        .any(|row| row.footprint.encoded != machine.alternative.encoded)
-    {
-        return Err(Error::ArtifactMismatch);
-    }
     Ok(result)
 }
