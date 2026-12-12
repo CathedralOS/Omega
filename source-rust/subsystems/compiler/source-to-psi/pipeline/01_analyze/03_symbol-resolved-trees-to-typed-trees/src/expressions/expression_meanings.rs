@@ -365,12 +365,16 @@ fn prepare_member(
     .ok()
     .map(|field| MemberSelection::Field(field.symbol));
     let selected = selected.or_else(|| {
+        if CollectionMeasure::from_authored_spelling(member.member.as_str())
+            != Some(CollectionMeasure::Length)
+        {
+            return None;
+        }
         let receiver = program.type_reference_table.peeled_type_reference(receiver);
-        (matches!(
+        matches!(
             program.type_reference_table.type_reference(receiver),
             TypeReferenceNode::Slice { .. } | TypeReferenceNode::FixedArray { .. }
-        ) && CollectionMeasure::from_authored_spelling(member.member.as_str())
-            == Some(CollectionMeasure::Length))
+        )
         .then_some(MemberSelection::CollectionMeasure(
             CollectionMeasure::Length,
         ))

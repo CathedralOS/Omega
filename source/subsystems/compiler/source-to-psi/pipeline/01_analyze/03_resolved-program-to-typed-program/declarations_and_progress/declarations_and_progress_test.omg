@@ -418,3 +418,72 @@ public machine test_progress_subject_root_parameter_resolution()
     // Unmatched symbol and name returns 0.
     require_true(|pr|::resolve_subject_root_parameter(@param_syms[..], @param_names[..], 0u32, 999u32) == 0u32);
 }
+
+public machine test_constant_initializer_symbol_kind_and_lazy_type_join()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+{
+    require_true(|cdcl|::classify_const_call_target_probe(false, |cdcl|::SYM_KIND_STATE) == |cdcl|::CONST_CALL_PROBE_NONE);
+    require_true(|cdcl|::classify_const_call_target_probe(true, |cdcl|::SYM_KIND_STATE) == |cdcl|::CONST_CALL_PROBE_STATE);
+    require_true(|cdcl|::classify_const_call_target_probe(true, |cdcl|::SYM_KIND_MACHINE) == |cdcl|::CONST_CALL_PROBE_MACHINE);
+    require_true(|cdcl|::classify_const_call_target_probe(true, |cdcl|::SYM_KIND_DATA) == |cdcl|::CONST_CALL_PROBE_NONE);
+
+    // Same handles across array elements require zero normalized-identity queries.
+    let same_handles: [|cdcl|::TypeJoinEntry; 4] = [
+        |cdcl|::TypeJoinEntry { present: false, type_handle: 0u32, normalized_identity: 0u64 },
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 5u32,
+            normalized_identity: 100u64
+        },
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 5u32,
+            normalized_identity: 100u64
+        },
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 5u32,
+            normalized_identity: 100u64
+        }
+    ];
+    let fast_join: |cdcl|::TypeJoinOutcome = |cdcl|::join_constant_expression_types(@same_handles[..], false);
+    require_true(fast_join.agreed && fast_join.chosen_type_handle == 5u32 && fast_join.identity_queries == 0u64);
+
+    // Distinct handles with equal normalized identity compute chosen identity once lazily (1 + 2 = 3 queries total, not 4).
+    let alias_handles: [|cdcl|::TypeJoinEntry; 3] = [
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 5u32,
+            normalized_identity: 100u64
+        },
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 6u32,
+            normalized_identity: 100u64
+        },
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 7u32,
+            normalized_identity: 100u64
+        }
+    ];
+    let lazy_join: |cdcl|::TypeJoinOutcome = |cdcl|::join_constant_expression_types(@alias_handles[..], true);
+    require_true(lazy_join.agreed && lazy_join.chosen_type_handle == 5u32 && lazy_join.identity_queries == 3u64);
+
+    // Mismatched match arms reject immediately; missing arm under require_all_present rejects.
+    let mismatch_arms: [|cdcl|::TypeJoinEntry; 2] = [
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 5u32,
+            normalized_identity: 100u64
+        },
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 6u32,
+            normalized_identity: 200u64
+        }
+    ];
+    require_true(!|cdcl|::join_constant_expression_types(@mismatch_arms[..], true).agreed);
+    require_true(!|cdcl|::join_constant_expression_types(@same_handles[..], true).agreed);
+}

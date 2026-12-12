@@ -734,6 +734,9 @@ fn core_unary_application(
     use crate::source_state::expression::UnaryOperator;
     use language_core::operator_spelling::OperatorSpelling;
     use numerics::arithmetic::ArithmeticDomain;
+    if unary.operator == UnaryOperator::Dereference {
+        return None;
+    }
     let reference = types.get(program, owner, unary.operand)?;
     match unary.operator {
         UnaryOperator::LogicalNot => (program.primitive_type_reference(reference)
@@ -756,7 +759,7 @@ fn core_unary_application(
                 ))
             .then_some(SelectedMeaning::Builtin)
         }
-        UnaryOperator::Dereference => None,
+        UnaryOperator::Dereference => unreachable!("dereference returned early"),
     }
 }
 
@@ -996,9 +999,22 @@ pub(crate) fn prepare_site(
         retain_application(program, &selected, caller, &selected.label, span)?;
     let receiver = if let Some(binder) = selected.receiver {
         let name = crate::source_state::name::Identifier::generated(program.symbols.name(binder));
-        let receiver = program.expression_table.insert_name_path(
-            &crate::source_state::expression::NamePath::resolved(vec![name], binder, binder),
-        );
+        let mut members = arena::HandleSpan::empty();
+        program
+            .expression_table
+            .push_name_path_member(&mut members, name);
+        let mut member_symbols = arena::HandleSpan::empty();
+        program
+            .expression_table
+            .push_name_path_member_symbol(&mut member_symbols, binder);
+        let receiver = program.expression_table.insert(ExpressionNode::Name(
+            crate::source_state::expression::TableNamePath::new(
+                members,
+                member_symbols,
+                binder,
+                binder,
+            ),
+        ));
         program.expression_table.set_source_span(receiver, span);
         receiver
     } else {

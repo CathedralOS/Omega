@@ -597,3 +597,28 @@ public machine test_late_selected_receiver_equations_and_product_query_fast_path
     require_true(!|crb|::product_query_prelude_fast_check(true, false, true));
     require_true(|crb|::product_query_prelude_fast_check(true, true, true));
 }
+
+public machine test_equality_operand_same_handle_fast_path()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    // Same handle, non-data -> skip on same-handle fast path.
+    let same_prim: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(7u32, 7u32, false, false, false, true);
+    require_true(same_prim.action == |eqp|::EQ_OPERAND_PAIR_SKIP && same_prim.used_same_handle_fast_path);
+
+    // Same handle, implicit enum -> skip on same-handle fast path.
+    let same_enum: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(9u32, 9u32, true, true, true, true);
+    require_true(same_enum.action == |eqp|::EQ_OPERAND_PAIR_SKIP && same_enum.used_same_handle_fast_path);
+
+    // Same handle, explicit record -> expand on same-handle fast path.
+    let same_rec: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 11u32, true, true, false, true);
+    require_true(same_rec.action == |eqp|::EQ_OPERAND_PAIR_EXPAND && same_rec.used_same_handle_fast_path);
+
+    // Distinct handles with mismatching identity -> refuse mismatch.
+    let diff_bad: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 12u32, true, true, false, false);
+    require_true(diff_bad.action == |eqp|::EQ_OPERAND_PAIR_MISMATCH && !diff_bad.used_same_handle_fast_path);
+
+    // Distinct handles with matching identity and implicit enum -> skip.
+    let diff_enum: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 12u32, true, true, true, true);
+    require_true(diff_enum.action == |eqp|::EQ_OPERAND_PAIR_SKIP && !diff_enum.used_same_handle_fast_path);
+}

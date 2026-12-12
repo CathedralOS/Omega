@@ -392,11 +392,15 @@ fn infer_expression_type(
             let path_symbol = path.symbol;
             let path_head_symbol = path.head_symbol;
             let resolved_symbol = path.resolved_symbol();
-            let by_symbol = path_symbol
-                .is_valid()
+            let is_const_symbol = |symbol: symbols::SymbolHandle| {
+                symbol.is_valid()
+                    && program.symbols.symbols().nodes().is_valid(symbol)
+                    && program.symbols.get(symbol).kind == SymbolKind::Const
+            };
+            let by_symbol = is_const_symbol(path_symbol)
                 .then(|| program.const_declaration_by_symbol(path_symbol))
                 .flatten();
-            let by_head = (path_head_symbol.is_valid() && path_head_symbol != path_symbol)
+            let by_head = (path_head_symbol != path_symbol && is_const_symbol(path_head_symbol))
                 .then(|| program.const_declaration_by_symbol(path_head_symbol))
                 .flatten();
             match (by_symbol, by_head) {
@@ -456,10 +460,12 @@ fn infer_expression_type(
                 return Ok(Some(result));
             }
             if target_symbol.is_valid()
-                && let Some(result) = program
-                    .state_by_symbol(target_symbol)
-                    .map(|state| state.return_type)
-                    .or_else(|| {
+                && program.symbols.symbols().nodes().is_valid(target_symbol)
+                && let Some(result) = match program.symbols.get(target_symbol).kind {
+                    SymbolKind::State => program
+                        .state_by_symbol(target_symbol)
+                        .map(|state| state.return_type),
+                    SymbolKind::Machine => {
                         program
                             .machine_by_symbol(target_symbol)
                             .and_then(|machine| {
@@ -468,12 +474,14 @@ fn infer_expression_type(
                                     .first()
                                     .map(|state| state.return_type)
                             })
-                    })
-                    .filter(|reference| {
-                        program
-                            .type_reference_table
-                            .contains_type_reference(*reference)
-                    })
+                    }
+                    _ => None,
+                }
+                .filter(|reference| {
+                    program
+                        .type_reference_table
+                        .contains_type_reference(*reference)
+                })
             {
                 return Ok(Some(result));
             }
@@ -624,6 +632,8 @@ fn infer_expression_type(
                 return Ok(Some(application_type));
             }
             if type_symbol.is_valid()
+                && program.symbols.symbols().nodes().is_valid(type_symbol)
+                && program.symbols.get(type_symbol).kind == SymbolKind::Data
                 && let Some(data) = program.unique_data_definition_by_symbol(type_symbol)
                 && program.data_type_parameters(data).is_empty()
                 && data.generic_instance.is_none()
@@ -639,6 +649,7 @@ fn infer_expression_type(
                 return Ok(None);
             }
             let mut element_type = None;
+            let mut element_identity = None;
             for element_index in 0..element_count {
                 let element = program.expression_table.expression_handles(elements)[element_index];
                 let candidate =
@@ -651,12 +662,15 @@ fn infer_expression_type(
                     };
                 if let Some(candidate) = candidate {
                     if let Some(previous) = element_type
-                        && program.normalized_type_identity(previous)
-                            != program.normalized_type_identity(candidate)
+                        && previous != candidate
                     {
-                        return Ok(None);
+                        let expected = *element_identity
+                            .get_or_insert_with(|| program.normalized_type_identity(previous));
+                        if expected != program.normalized_type_identity(candidate) {
+                            return Ok(None);
+                        }
                     }
-                    element_type = Some(candidate);
+                    element_type.get_or_insert(candidate);
                 }
             }
             let Some(element_type) = element_type else {
@@ -702,17 +716,21 @@ fn infer_expression_type(
             let arms = dispatch.arms;
             let arm_count = program.expression_table.match_arms(arms).len();
             let mut joined = None;
+            let mut joined_identity = None;
             for arm_index in 0..arm_count {
                 let value = program.expression_table.match_arms(arms)[arm_index].value;
                 let Some(candidate) = infer_expression_type(program, owner, value, visiting)?
                 else {
                     return Ok(None);
                 };
-                if joined.is_some_and(|previous| {
-                    program.normalized_type_identity(previous)
-                        != program.normalized_type_identity(candidate)
-                }) {
-                    return Ok(None);
+                if let Some(previous) = joined
+                    && previous != candidate
+                {
+                    let expected = *joined_identity
+                        .get_or_insert_with(|| program.normalized_type_identity(previous));
+                    if expected != program.normalized_type_identity(candidate) {
+                        return Ok(None);
+                    }
                 }
                 joined.get_or_insert(candidate);
             }
