@@ -49,6 +49,11 @@ public machine test_exclusive_acquisition_and_lock_initialization()
     // Zero-initialized local lock waiting while == 0 without prior init -> FAIL_DEADLOCK.
     let wait_eq_zero: |loc|::SpinCond = |loc|::SpinCond { positive: true, target: 0u64 };
     let empty_stores: [|loc|::InitialStoreRow; 0] = [];
+    let reacquire: [|loc|::ProtocolEventRow; 2] = [acq_only[0], acq_only[0]];
+    require_true(|loc|::check_worker_protocols(1u64, @reacquire[..], @empty_stores[..]) == |loc|::FAIL_DEADLOCK);
+    require_true(|loc|::check_worker_protocols(0u64, @reacquire[..], @empty_stores[..]) == |loc|::FAIL_UNPROVED);
+    require_true(|loc|::check_worker_protocols(9u64, @reacquire[..], @empty_stores[..]) == |loc|::FAIL_UNPROVED);
+    require_true(|loc|::check_worker_protocols(8u64, @acq_only[..], @empty_stores[..]) == |loc|::PROTO_OK);
     let uninit_local: [|loc|::ProtocolEventRow; 1] = [|loc|::ProtocolEventRow { worker: 0u64, kind: |loc|::EV_ACQUIRE_LOCK, resource: 2u64, is_local: true, cond: wait_eq_zero, value: 0u64, guaranteed: true }];
     require_true(|loc|::check_worker_protocols(1u64, @uninit_local[..], @empty_stores[..]) == |loc|::FAIL_DEADLOCK);
 

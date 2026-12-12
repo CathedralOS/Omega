@@ -71,7 +71,7 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
             });
         }
     }
-    if edges.len() < 2 {
+    if edges.is_empty() {
         return None;
     }
 
@@ -147,37 +147,66 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
         }
     }
 
-    let mut color = vec![0u8; nodes.len()];
+    // Reuse the conflict builder's cursor storage. Zero means unseen, one
+    // means active, and finished vertices receive increasing ranks from two.
+    let mut rank = conflict_cursors;
+    rank.fill(0);
+    let mut next_rank = 2usize;
     let mut stack = Vec::new();
     for start in 0..nodes.len() {
-        if color[start] != 0 {
+        if rank[start] != 0 {
             continue;
         }
-        color[start] = 1;
+        rank[start] = 1;
         stack.push((start, offsets[start]));
         while let Some((u, next_idx)) = stack.last_mut() {
             let u = *u;
             if *next_idx < offsets[u + 1] {
                 let (v, machine, operation) = targets[*next_idx];
                 *next_idx += 1;
-                if color[v] == 1 {
+                if rank[v] == 1 {
                     return Some(PrivateWaitFailure {
                         machine,
                         operation,
                         cause: ProgressFailure::LockOrderCycle,
                     });
                 }
-                if color[v] == 0 {
-                    color[v] = 1;
+                if rank[v] == 0 {
+                    rank[v] = 1;
                     stack.push((v, offsets[v]));
                 }
             } else {
-                color[u] = 2;
+                rank[u] = next_rank;
+                next_rank += 1;
                 stack.pop();
             }
         }
     }
+    // Replay against the original obligations, independently of the DFS
+    // target table. In a closed blocked group even the least-ranked held
+    // resource would need a strictly lower-ranked holder in the group.
+    for (edge, &(before, after)) in edges.iter().zip(&edge_uv) {
+        let aliases = &conflict_slots[conflict_offsets[after]..conflict_offsets[after + 1]];
+        if !certifies_lock_edge(&rank, before, after, aliases) {
+            return Some(PrivateWaitFailure {
+                machine: edge.machine,
+                operation: edge.operation,
+                cause: ProgressFailure::Unproved,
+            });
+        }
+    }
     None
+}
+
+fn certifies_lock_edge(rank: &[usize], before: usize, after: usize, aliases: &[usize]) -> bool {
+    let Some(&held) = rank.get(before) else {
+        return false;
+    };
+    let lower = |target: usize| {
+        rank.get(target)
+            .is_some_and(|&value| value >= 2 && value < held)
+    };
+    lower(after) && aliases.iter().copied().all(lower)
 }
 
 /// One wait obligation in the universal fixed-point wait discharge check.
@@ -315,13 +344,89 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
 
     let mut pool_caps: Vec<(PoolId, usize)> = pools.iter().map(|p| (p.id, p.capacity)).collect();
     if pool_caps.len() > 1 && pool_caps.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
-        pool_caps.sort_unstable_by_key(|(id, _)| *id);
+        // Keep the least capacity if declarations disagree.
+        pool_caps.sort_unstable();
         pool_caps.dedup_by_key(|(id, _)| *id);
     }
-    let mut available: Vec<(PoolId, usize)> = pool_caps.clone();
-
     let mut pc = vec![0usize; participants.len()];
+    // Publications reachable without consuming capacity are guaranteed even
+    // if every contested pool is exhausted. Keep this set apart from signals
+    // observed only on the successful schedule.
+    let guaranteed = if pool_caps.is_empty() {
+        Vec::new()
+    } else {
+        let mut guaranteed = enabled.clone();
+        advance_protocols(participants, &mut pc, &mut guaranteed, &mut []);
+        pc.fill(0);
+        guaranteed
+    };
+    advance_protocols(participants, &mut pc, &mut enabled, &mut pool_caps.clone());
 
+    // Classify any stuck participant in deterministic order: capacity
+    // exhaustion takes precedence over signal waits blocked on that
+    // exhausted participant, and both precede opaque unknown steps.
+    let mut first_capacity = None;
+    let mut first_circular = None;
+    let mut first_unknown = None;
+    for (idx, participant) in participants.iter().enumerate() {
+        let Some(stuck) = participant.steps.get(pc[idx]) else {
+            continue;
+        };
+        match stuck {
+            ProtocolStep::AcquireCapacity {
+                machine, operation, ..
+            }
+            | ProtocolStep::WaitAlternative {
+                timeout_pool: Some(_),
+                machine,
+                operation,
+                ..
+            } => {
+                first_capacity.get_or_insert(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::CapacityExhausted,
+                });
+            }
+            ProtocolStep::WaitSignal {
+                machine, operation, ..
+            }
+            | ProtocolStep::WaitAlternative {
+                timeout_pool: None,
+                machine,
+                operation,
+                ..
+            } => {
+                first_circular.get_or_insert(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::CircularCompletion,
+                });
+            }
+            ProtocolStep::OpaqueUnknown { machine, operation } => {
+                first_unknown.get_or_insert(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::UnprovedContinuation,
+                });
+            }
+            ProtocolStep::EnableSignal(_) | ProtocolStep::ReleaseCapacity { .. } => {}
+        }
+    }
+
+    if let Some(failure) = first_capacity.or(first_circular).or(first_unknown) {
+        return Some(failure);
+    }
+    check_pool_order(&pool_caps, participants)
+        .or_else(|| check_capacity_interleaving_sorted(&guaranteed, &pool_caps, participants))
+}
+
+fn advance_protocols(
+    participants: &[ParticipantProtocol],
+    pc: &mut [usize],
+    enabled: &mut Vec<SignalId>,
+    available: &mut [(PoolId, usize)],
+) {
     loop {
         let mut progressed = false;
         for (idx, participant) in participants.iter().enumerate() {
@@ -390,103 +495,23 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
             break;
         }
     }
-
-    // Classify any stuck participant in deterministic order: capacity
-    // exhaustion takes precedence over signal waits blocked on that
-    // exhausted participant, and both precede opaque unknown steps.
-    let mut first_capacity = None;
-    let mut first_circular = None;
-    let mut first_unknown = None;
-    for (idx, participant) in participants.iter().enumerate() {
-        let Some(stuck) = participant.steps.get(pc[idx]) else {
-            continue;
-        };
-        match stuck {
-            ProtocolStep::AcquireCapacity {
-                machine, operation, ..
-            }
-            | ProtocolStep::WaitAlternative {
-                timeout_pool: Some(_),
-                machine,
-                operation,
-                ..
-            } => {
-                first_capacity.get_or_insert(PrivateWaitFailure {
-                    machine: *machine,
-                    operation: *operation,
-                    cause: ProgressFailure::CapacityExhausted,
-                });
-            }
-            ProtocolStep::WaitSignal {
-                machine, operation, ..
-            }
-            | ProtocolStep::WaitAlternative {
-                timeout_pool: None,
-                machine,
-                operation,
-                ..
-            } => {
-                first_circular.get_or_insert(PrivateWaitFailure {
-                    machine: *machine,
-                    operation: *operation,
-                    cause: ProgressFailure::CircularCompletion,
-                });
-            }
-            ProtocolStep::OpaqueUnknown { machine, operation } => {
-                first_unknown.get_or_insert(PrivateWaitFailure {
-                    machine: *machine,
-                    operation: *operation,
-                    cause: ProgressFailure::UnprovedContinuation,
-                });
-            }
-            ProtocolStep::EnableSignal(_) | ProtocolStep::ReleaseCapacity { .. } => {}
-        }
-    }
-
-    if let Some(failure) = first_capacity.or(first_circular).or(first_unknown) {
-        return Some(failure);
-    }
-    check_capacity_interleaving_sorted(&pool_caps, participants)
 }
 
-#[cfg(test)]
-fn check_capacity_interleaving(
-    pools: &[CapacityPool],
-    participants: &[ParticipantProtocol],
-) -> Option<PrivateWaitFailure> {
-    let mut pool_caps: Vec<(PoolId, usize)> = pools.iter().map(|p| (p.id, p.capacity)).collect();
-    if pool_caps.len() > 1 && pool_caps.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
-        pool_caps.sort_unstable_by_key(|(id, _)| *id);
-        pool_caps.dedup_by_key(|(id, _)| *id);
-    }
-    check_capacity_interleaving_sorted(&pool_caps, participants)
-}
-
-/// Detect non-monotonic interleaving deadlocks over finite capacity pools:
-/// 1. Cross-pool acquisition cycles (`A < B` in one participant, `B < A` in another),
-///    checked via `check_lock_order_acyclic`.
-/// 2. Same-pool multi-permit contention where simultaneous holds leave fewer
-///    permits than the smallest pending re-acquisition.
-fn check_capacity_interleaving_sorted(
+/// Retain the strict cross-pool acquisition order check and its cycle diagnostic.
+fn check_pool_order(
     pool_caps: &[(PoolId, usize)],
     participants: &[ParticipantProtocol],
 ) -> Option<PrivateWaitFailure> {
-    if pool_caps.is_empty() || participants.is_empty() {
+    if pool_caps.len() < 2 || participants.is_empty() {
         return None;
     }
     let pool_index = |id: PoolId| pool_caps.binary_search_by_key(&id, |&(pid, _)| pid).ok();
 
     let mut cross_pool_edges: Vec<LockOrderEdge<PoolId>> = Vec::new();
-    // Per pool: `(total_held, min_req, first_site)`.
-    let mut pool_nested: Vec<(usize, usize, Option<(MachineId, OperationId)>)> =
-        vec![(0usize, usize::MAX, None); pool_caps.len()];
     let mut held = vec![0usize; pool_caps.len()];
-    let mut max_nested: Vec<Option<(usize, usize, MachineId, OperationId)>> =
-        vec![None; pool_caps.len()];
 
     for participant in participants {
         held.fill(0);
-        max_nested.fill(None);
         let mut held_pools = 0usize;
         for step in &participant.steps {
             match step {
@@ -511,19 +536,7 @@ fn check_capacity_interleaving_sorted(
                             }
                         }
                     }
-                    if held[dst] > 0 {
-                        let candidate = (held[dst], *permits, *machine, *operation);
-                        match max_nested[dst] {
-                            None => max_nested[dst] = Some(candidate),
-                            Some((prev_held, prev_req, _, _))
-                                if held[dst] > prev_held
-                                    || (held[dst] == prev_held && *permits > prev_req) =>
-                            {
-                                max_nested[dst] = Some(candidate);
-                            }
-                            Some(_) => {}
-                        }
-                    } else {
+                    if held[dst] == 0 {
                         held_pools += 1;
                     }
                     held[dst] = held[dst].saturating_add(*permits);
@@ -540,33 +553,152 @@ fn check_capacity_interleaving_sorted(
                 _ => {}
             }
         }
-        for (p_idx, entry) in max_nested.iter().enumerate() {
-            if let Some((h, req, machine, operation)) = *entry {
-                let agg = &mut pool_nested[p_idx];
-                agg.0 = agg.0.saturating_add(h);
-                if req < agg.1 {
-                    agg.1 = req;
-                }
-                agg.2.get_or_insert((machine, operation));
+    }
+    check_lock_order_acyclic(&cross_pool_edges)
+}
+
+/// A successful sweep only witnesses one schedule. In any terminal schedule,
+/// every peer is either finished or parked at a blocking instruction. Bound
+/// its retained permits at those positions, counting each peer at most once.
+/// A pool whose requests fit even with those holds cannot block, so remove
+/// its wait sites and repeat. This also handles nested requests and timeouts.
+fn check_capacity_interleaving_sorted(
+    initial: &[SignalId],
+    pools: &[(PoolId, usize)],
+    participants: &[ParticipantProtocol],
+) -> Option<PrivateWaitFailure> {
+    let mut proved = vec![false; pools.len()];
+    loop {
+        let mut changed = false;
+        let mut failure = None;
+        for (idx, &(pool, capacity)) in pools.iter().enumerate() {
+            if proved[idx] {
+                continue;
+            }
+            let settled = |id: PoolId| {
+                pools
+                    .binary_search_by_key(&id, |p| p.0)
+                    .is_ok_and(|i| proved[i])
+            };
+            if let Some(blocked) = check_pool(initial, participants, pool, capacity, settled) {
+                failure.get_or_insert(blocked);
+            } else {
+                proved[idx] = true;
+                changed = true;
             }
         }
+        if !changed || failure.is_none() {
+            return failure;
+        }
     }
+}
 
-    if let Some(failure) = check_lock_order_acyclic(&cross_pool_edges) {
-        return Some(failure);
-    }
-
-    for (p_idx, &(total_held, min_req, first_site)) in pool_nested.iter().enumerate() {
-        let Some((machine, operation)) = first_site else {
-            continue;
-        };
-        let capacity = pool_caps[p_idx].1;
-        if total_held.saturating_add(min_req) > capacity {
-            return Some(PrivateWaitFailure {
+fn check_pool(
+    initial: &[SignalId],
+    participants: &[ParticipantProtocol],
+    pool: PoolId,
+    capacity: usize,
+    settled: impl Fn(PoolId) -> bool,
+) -> Option<PrivateWaitFailure> {
+    use ProtocolStep::{
+        AcquireCapacity, EnableSignal, OpaqueUnknown, ReleaseCapacity, WaitAlternative, WaitSignal,
+    };
+    for (owner, participant) in participants.iter().enumerate() {
+        let mut held = 0usize;
+        for (pc, step) in participant.steps.iter().enumerate() {
+            let (need, machine, operation) = match step {
+                AcquireCapacity {
+                    pool: id,
+                    permits,
+                    machine,
+                    operation,
+                } if *id == pool => (*permits, *machine, *operation),
+                WaitAlternative {
+                    signals,
+                    timeout_pool: Some(id),
+                    machine,
+                    operation,
+                } if *id == pool && !signals.iter().any(|s| initial.binary_search(s).is_ok()) => {
+                    (1, *machine, *operation)
+                }
+                ReleaseCapacity { pool: id, permits } if *id == pool => {
+                    held = held.saturating_sub(*permits);
+                    continue;
+                }
+                _ => continue,
+            };
+            if need == 0 {
+                continue;
+            }
+            let blocked = PrivateWaitFailure {
                 machine,
                 operation,
                 cause: ProgressFailure::CapacityExhausted,
-            });
+            };
+            let Some(mut spare) = capacity
+                .checked_sub(held)
+                .and_then(|free| free.checked_sub(need))
+            else {
+                return Some(blocked);
+            };
+            // A peer cannot have passed a mandatory wait whose only publisher
+            // is still behind the request under consideration.
+            let possible = |signal| {
+                participants.iter().enumerate().any(|(i, p)| {
+                    let prefix = if i == owner { &p.steps[..pc] } else { &p.steps };
+                    prefix.contains(&EnableSignal(signal))
+                })
+            };
+            for (i, peer) in participants.iter().enumerate() {
+                if i == owner {
+                    continue;
+                }
+                let mut retained = 0usize;
+                let mut peak = 0usize;
+                for event in &peer.steps {
+                    let can_park = match event {
+                        AcquireCapacity {
+                            pool: id, permits, ..
+                        } => *permits != 0 && !settled(*id),
+                        WaitSignal { signal, .. } => initial.binary_search(signal).is_err(),
+                        WaitAlternative {
+                            signals,
+                            timeout_pool,
+                            ..
+                        } => {
+                            !signals.iter().any(|s| initial.binary_search(s).is_ok())
+                                && !timeout_pool.is_some_and(&settled)
+                        }
+                        OpaqueUnknown { .. } => true,
+                        _ => false,
+                    };
+                    if can_park {
+                        peak = peak.max(retained);
+                    }
+                    match event {
+                        WaitSignal { signal, .. } if can_park && !possible(*signal) => break,
+                        AcquireCapacity {
+                            pool: id, permits, ..
+                        } if *id == pool => {
+                            let Some(next) = retained.checked_add(*permits) else {
+                                return Some(blocked);
+                            };
+                            retained = next;
+                        }
+                        ReleaseCapacity { pool: id, permits } if *id == pool => {
+                            retained = retained.saturating_sub(*permits)
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(left) = spare.checked_sub(peak.max(retained)) else {
+                    return Some(blocked);
+                };
+                spare = left;
+            }
+            if matches!(step, AcquireCapacity { .. }) {
+                held += need;
+            }
         }
     }
     None
@@ -716,6 +848,19 @@ mod tests {
             .is_some()
         );
         assert!(check_wait_discharge(&[(p_a, WriteEffect::FetchOrConst(1))], &[p0, p1]).is_none());
+    }
+
+    #[test]
+    fn lock_certificate_requires_strict_descent_for_every_possible_holder() {
+        let ranks = [4, 3, 2, 1, 0];
+        assert!(certifies_lock_edge(&ranks, 0, 1, &[1, 2]));
+        assert!(!certifies_lock_edge(&ranks, 1, 2, &[0, 2]));
+        assert!(!certifies_lock_edge(&ranks, 1, 0, &[2]));
+        assert!(!certifies_lock_edge(&ranks, 1, 1, &[]));
+        for invalid in [3, 4, 5] {
+            assert!(!certifies_lock_edge(&ranks, 0, 1, &[invalid]));
+            assert!(!certifies_lock_edge(&ranks, invalid, 1, &[]));
+        }
     }
 
     #[test]
@@ -920,6 +1065,10 @@ mod tests {
 
     #[test]
     fn capacity_interleaving_rejects_cross_pool_cycle_and_oversubscription() {
+        let check_capacity_interleaving =
+            |pools: &[CapacityPool], participants: &[ParticipantProtocol]| {
+                check_protocol_composition(&[], pools, participants)
+            };
         let pool_a = PoolId(1);
         let pool_b = PoolId(2);
         let pools = [
@@ -1007,7 +1156,7 @@ mod tests {
         ];
         assert!(check_capacity_interleaving(&pools, &oversubscribed).is_some());
 
-        // Positive twin: capacity 3 allows both nested acquires without deadlock.
+        // Without releases the workers need four permits even when serialized.
         let sufficient = [
             CapacityPool {
                 id: pool_a,
@@ -1018,6 +1167,15 @@ mod tests {
                 capacity: 2,
             },
         ];
-        assert!(check_capacity_interleaving(&sufficient, &oversubscribed).is_none());
+        assert!(check_capacity_interleaving(&sufficient, &oversubscribed).is_some());
+        let released = oversubscribed.map(|mut worker| {
+            worker.steps.push(ProtocolStep::ReleaseCapacity {
+                pool: pool_a,
+                permits: 2,
+            });
+            worker
+        });
+        assert!(check_capacity_interleaving(&pools, &released).is_some());
+        assert!(check_capacity_interleaving(&sufficient, &released).is_none());
     }
 }

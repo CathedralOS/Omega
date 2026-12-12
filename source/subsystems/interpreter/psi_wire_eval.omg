@@ -3,9 +3,11 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
+use psi_wire_progress.omg as progress;
 
 public machine r_scalar_type(
     buf: @mutable |pw_cod|::PsiBuffer
@@ -112,8 +114,8 @@ public machine append_checked_ir_to_psi(
 ) -> bool {
     transition {
         m.build_invocation -> false,
-        ir.ok && cs.ok -> check_cap(prog, ir, cs, m),
-        _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
+        ir.ok && |evidence|::publishable(prog, ir, cs) && (m.machine_count == 0 || m.progress_root == cs.replay_root) -> check_cap(prog, ir, cs, m),
+        _ -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED)
     }
     machine check_cap(
         prog: @|pops|::ProgramArena,
@@ -138,9 +140,10 @@ public machine append_checked_ir_to_psi(
             true -> m.machine_ids[m.machine_count],
             _ -> 0
         };
-        transition ir.decl_id > prev_id {
-            true -> add_machine(prog, ir, cs, m),
-            _ -> fail_m(m, |pw_cod|::PSI_ERR_ORDER)
+        transition {
+            ir.decl_id <= prev_id -> fail_m(m, |pw_cod|::PSI_ERR_ORDER),
+            |evidence|::extend_assembly(prog, ir, cs, m.machine_count == 0, @mutable m.progress) -> add_machine(prog, ir, cs, m),
+            _ -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED)
         }
     }
     machine add_machine(
@@ -154,6 +157,7 @@ public machine append_checked_ir_to_psi(
         let mslot: u64 = m.machine_count + 1;
         let first_blk: u64 = m.blk_count + 1;
         let pcnt: u64 = |pw_cod|::count_ir_params(ir);
+        m.progress_root = cs.replay_root;
         m.machine_ids[mslot] = ir.decl_id;
         m.machine_ret_ty[mslot] = ir.ret_type;
         m.machine_first_blk[mslot] = first_blk;
@@ -1097,9 +1101,11 @@ public machine append_checked_ir_to_psi(
                         true -> ((|psi|::int_bit_width(a0_ty) & 127) << 1) | 1,
                         _ -> 0
                     },
-                71 -> a0_is_bor_ptr | (1u64 << 8) | inst.imm,
-                72 -> a0_is_bor_ptr | (2u64 << 8) | inst.imm,
-                73 -> a0_is_bor_ptr | (4u64 << 8) | inst.imm,
+                // The checker reads the order from the low byte. No other bits
+                // of that operand may change the event or addressing mode.
+                71 -> a0_is_bor_ptr | (1u64 << 8) | (inst.imm & 255),
+                72 -> a0_is_bor_ptr | (2u64 << 8) | (inst.imm & 255),
+                73 -> a0_is_bor_ptr | (4u64 << 8) | (inst.imm & 255),
                 74 -> {
                     let ev: u64 = 5;
                     let fail_o: u64 = (inst.imm >> 4) & 15;
@@ -3410,7 +3416,7 @@ public machine psi_exec_init_host(
     st.pending_native_provider_step = 0;
     st.retained_provider_home_count = 0;
     // Entry RAM cannot supply the checked structural receiver of a Build.
-    transition m.ok && m.entry_machine_id > 0 && !(m.build_invocation && has_ram) {
+    transition m.ok && m.entry_machine_id > 0 && !(m.build_invocation && has_ram) && |progress|::observations_bounded(m) {
         true -> start_entry(m, has_ram, ram_slot, ram_pos, ram_val, st),
         _ -> false
     }

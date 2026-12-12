@@ -5,7 +5,7 @@ and closed scalar parameter/return types) into the additive zero-copy
 `operation-evidence/value_ranges.omg` `MachineValueRanges` side-table.
 
 Soundness invariants (mirroring `source-rust/` Wave 1 `#10731`):
-- Fail-closed on unchecked IR (`!hdr.ok || !ir.ok || !cs.ok`): emits an empty
+- Fail-closed on unchecked IR (`!hdr.ok || !ir.ok || !|chk|::closed_verdict(cs)`): emits an empty
   table and returns `false`.
 - Records ONLY immutable SSA entry parameters (`PLACE_PARAM` with
   `mutable_flag == 0`) and closed scalar return types — never mutable places or
@@ -168,7 +168,7 @@ public machine admit_value_ranges(
     out: @mutable |vr|::MachineValueRanges
 ) -> bool {
     |vr|::machine_ranges_init(out);
-    transition !hdr.ok || !ir.ok || !cs.ok || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS {
+    transition !hdr.ok || !ir.ok || !|chk|::closed_verdict(cs) || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS {
         true -> false,
         _ -> extract_all(ir, out)
     }

@@ -394,6 +394,16 @@ public machine test_lock_order_wait_discharge_and_protocol()
             operation_id: 22u64
         }
     ];
+    let short_stack: |sm|::SyncFailure = |sm|::check_lock_order_acyclic(
+        3u64,
+        @conflicts3[..],
+        @cyc_edges[..],
+        @mutable color[..],
+        @mutable snode[0..1],
+        @mutable sedge[0..1],
+        @mutable salias[0..1]
+    );
+    require_true(short_stack.cause == |sm|::CAUSE_UNPROVED);
     let r_cyc: |sm|::SyncFailure = |sm|::check_lock_order_acyclic(
         3u64,
         @conflicts3[..],
@@ -404,6 +414,19 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable salias[..]
     );
     require_true(r_cyc.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE);
+
+    // Alias evidence is symmetric even if only one direction was recorded.
+    let reverse_alias: [bool; 9] = [true, false, false, false, true, false, false, true, true];
+    let reverse_cycle: |sm|::SyncFailure = |sm|::check_lock_order_acyclic(
+        3u64,
+        @reverse_alias[..],
+        @cyc_edges[..],
+        @mutable color[..],
+        @mutable snode[..],
+        @mutable sedge[..],
+        @mutable salias[..]
+    );
+    require_true(reverse_cycle.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE);
 
     // Wait discharge: P0 has no waits, writes res 10 |= 1; P1 waits (res 10 & 1 == 1), writes res 20 = 7; P2 waits (res 20 == 7).
     let no_init: [|sm|::MustWriteRow; 0] = [];
@@ -465,6 +488,8 @@ public machine test_lock_order_wait_discharge_and_protocol()
         }
     ];
     mutable unblocked: [bool; 4] = [false, false, false, false];
+    let short_waits: |sm|::SyncFailure = |sm|::check_wait_discharge(@no_init[..], @parts_ok[..], @waits_ok[0..1], @writes_ok[..], @mutable unblocked[..]);
+    require_true(short_waits.cause == |sm|::CAUSE_UNPROVED);
     let wd_ok: |sm|::SyncFailure = |sm|::check_wait_discharge(@no_init[..], @parts_ok[..], @waits_ok[..], @writes_ok[..], @mutable unblocked[..]);
     require_true(wd_ok.cause == |sm|::CAUSE_OK);
 
@@ -564,6 +589,57 @@ public machine test_lock_order_wait_discharge_and_protocol()
     );
     require_true(pr_ok.cause == |sm|::CAUSE_OK);
 
+    // Producer first succeeds in isolation. If the waiter wins the only slot,
+    // the producer cannot acquire it to publish the signal.
+    let race: [|sm|::ProtocolStepRow; 6] = [
+        proto_steps[0],
+        proto_steps[1],
+        proto_steps[2],
+        proto_steps[4],
+        proto_steps[3],
+        proto_steps[2]
+    ];
+    let both: [|sm|::ParticipantProtocolRow; 2] = [
+        proto_parts[0],
+        |sm|::ParticipantProtocolRow { step_start: 3u64, step_len: 3u64 }
+    ];
+    let blocked: |sm|::SyncFailure = |sm|::check_protocol_composition(
+        @no_sigs[..],
+        @caps1[..],
+        @both[..],
+        @race[..],
+        @no_alt[..],
+        @mutable pc[..],
+        @mutable enabled[..],
+        @mutable avail[..]
+    );
+    require_true(blocked.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED);
+    let caps2: [u64; 1] = [2u64];
+    let safe: |sm|::SyncFailure = |sm|::check_protocol_composition(
+        @no_sigs[..],
+        @caps2[..],
+        @both[..],
+        @race[..],
+        @no_alt[..],
+        @mutable pc[..],
+        @mutable enabled[..],
+        @mutable avail[..]
+    );
+    require_true(safe.cause == |sm|::CAUSE_OK);
+
+    // A truncated cursor table must never silently omit the waiter.
+    let short: |sm|::SyncFailure = |sm|::check_protocol_composition(
+        @no_sigs[..],
+        @caps2[..],
+        @both[..],
+        @race[..],
+        @no_alt[..],
+        @mutable pc[0..1],
+        @mutable enabled[..],
+        @mutable avail[..]
+    );
+    require_true(short.cause == |sm|::CAUSE_UNPROVED);
+
     // Zero capacity causes CapacityExhausted (takes precedence over P1's CircularCompletion).
     let caps0: [u64; 1] = [0u64];
     let pr_cap: |sm|::SyncFailure = |sm|::check_protocol_composition(
@@ -611,6 +687,15 @@ public machine test_check_lock_order_acyclic_csr()
         |sm|::CsrLockTargetRow { target_node: 2u64, machine_id: 8u64, operation_id: 88u64 },
         |sm|::CsrLockTargetRow { target_node: 0u64, machine_id: 9u64, operation_id: 99u64 }
     ];
+    let truncated: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+        3u64,
+        @cyc_offsets[0..3],
+        @cyc_targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..]
+    );
+    require_true(truncated.cause == |sm|::CAUSE_UNPROVED);
     let cyc_res: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
         3u64,
         @cyc_offsets[..],

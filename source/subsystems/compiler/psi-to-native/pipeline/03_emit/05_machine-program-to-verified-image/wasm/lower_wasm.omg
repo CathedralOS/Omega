@@ -109,6 +109,7 @@ public machine init_wasm_program(
     wprog.has_atomics = false;
     wprog.has_coro = false;
     wprog.need_cabi_realloc = target_id == |tp|::TARGET_WASM32_WASI_P2;
+    wprog.progress_root = 0;
     wprog.main_decl_id = 0;
     wprog.main_func_idx = 4294967295;
     wprog.init_func_idx = 4294967295;

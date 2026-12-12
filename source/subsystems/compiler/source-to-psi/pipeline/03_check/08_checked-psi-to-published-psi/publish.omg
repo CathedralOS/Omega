@@ -9,6 +9,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 
 public const PUB_OK: u8 = 0;
@@ -181,7 +182,7 @@ public machine publish_checked_body(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
 ) -> PublishedBodyMeta {
-    transition !cs.ok {
+    transition !|evidence|::publishable(prog, ir, cs) {
         true -> fail_meta(PUB_ERR_UNCHECKED, ir.decl_id),
         _ -> check_shape(prog, ir, cs)
     }
@@ -243,7 +244,11 @@ public machine publish_checked_body_with_providers(
     let base: PublishedBodyMeta = publish_checked_body(prog, ir, cs);
     transition !base.ok {
         true -> base,
-        _ -> check_prov(prog, prov, ir, base)
+        _ ->
+            match |evidence|::matches_providers(@cs.progress_providers, prov) {
+                true -> check_prov(prog, prov, ir, base),
+                _ -> fail_meta(PUB_ERR_UNCHECKED, ir.decl_id)
+            }
     }
     machine check_prov(
         prog: @|pops|::ProgramArena,

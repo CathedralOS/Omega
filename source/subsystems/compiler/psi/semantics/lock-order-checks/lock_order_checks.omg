@@ -122,8 +122,8 @@ public machine check_worker_protocols(
     events: @[ProtocolEventRow],
     initial_stores: @[InitialStoreRow]
 ) -> u8 {
-    match worker_count == 0u64 || worker_count > MAX_WORKERS {
-        true -> PROTO_OK,
+    match worker_count > MAX_WORKERS || !valid_events(worker_count, events, 0u64) {
+        true -> FAIL_UNPROVED,
         _ -> {
             let empty_cond: SpinCond = SpinCond { positive: true, target: 0u64 };
             let z_sig: SignalEntry = SignalEntry { resource: 0u64, is_local: false, cond: empty_cond };
@@ -175,7 +175,7 @@ public machine check_worker_protocols(
                             match lock_err != PROTO_OK {
                                 true -> lock_err,
                                 _ ->
-                                    match collected.sig_count == 0u64 {
+                                    match collected.sig_count == 0u64 && collected.lock_count == 0u64 {
                                         true -> PROTO_OK,
                                         _ -> {
                                             let reset_mask: u64 = compute_resettable_mask(events, @signals[..], collected.sig_count, 0u64, 0u64);
@@ -226,6 +226,25 @@ public machine check_worker_protocols(
                         }
                     }
             }
+        }
+    }
+
+    // A worker outside the declared set is never visited by the scheduler.
+    machine valid_events(
+        count: u64,
+        events: @[ProtocolEventRow],
+        i: u64
+    ) -> bool
+        requires i <= events.length
+        terminates by events.length - i
+    {
+        match i < events.length {
+            false -> true,
+            true ->
+                match events[i].worker < count && events[i].kind <= EV_MAY_RESET_SIGNAL {
+                    false -> false,
+                    true -> valid_events(count, events, i + 1u64)
+                }
         }
     }
 

@@ -14,8 +14,8 @@ universal kernel structures in `sync_model.omg`:
     `FetchAndConst`, fail-closed `Unknown`) along the unconditional non-crashing
     entry prefix.
   - Builds `MaskedCfg` from `TerminalMachine.blocks[1..=block_count]`, marking edges
-    `must_unmask` when a block executes `ASM_OP_STI` / `OP_IRQ_MASK` restore
-    without a trailing `ASM_OP_CLI`, and marking strictly consumed wake-claim
+    `must_unmask` for a live explicit enable without a trailing disable
+    or restore, and marking strictly consumed wake-claim
     edges when the machine never re-arms the wake cell with a non-zero write.
   - Exposes `verify_interrupt_work_pair(work_ir, handler_ir)` which combines
     `masked_subgraph_is_acyclic` (`R11_02`) and `wait_system_is_discharged`
@@ -25,7 +25,52 @@ universal kernel structures in `sync_model.omg`:
 use {compiler_psi}/psi.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/sync_model.omg as sm;
 
+// Both a retained guard and an interrupt handler need evidence that
+// execution can reach the next release or return. Local buffer accesses
+// do not cross the I/O provider boundary.
+public machine needs_progress_contract(
+    inst: |psi|::Inst
+) -> bool
+    reaches none
+{
+    let op: u8 = inst.op;
+    let io: u64 = inst.imm & 255;
+    let external_io: bool = op == |psi|::OP_IO_CALL && io != |psi|::IO_IN_GET && io != |psi|::IO_OUT_SET && io != |psi|::IO_OUT_GET;
+    let wait: bool = op == |psi|::OP_ASM_INST && (inst.arg0 == |psi|::ASM_OP_HLT || inst.arg0 == |psi|::ASM_OP_WFI);
+    op == |psi|::OP_CRASH || op == |psi|::OP_PROCESS_EXIT || op == |psi|::OP_CALL || op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_CALLBACK_THUNK
+        || op == |psi|::OP_FOREIGN_CALL || external_io || op == |psi|::OP_ASM_HALT || wait || op == |psi|::OP_ASM_TRANSITION || (op == |psi|::OP_ASM_END
+        && (inst.imm & 1) == 0) || (op >= |psi|::OP_PARK && op <= |psi|::OP_ACT_CLAIM)
+}
+
+public machine may_unmask(
+    inst: |psi|::Inst
+) -> bool
+    reaches none
+{
+    (inst.op == |psi|::OP_ASM_INST && inst.arg0 == |psi|::ASM_OP_STI) || (inst.op == |psi|::OP_IRQ_MASK && inst.arg0 == 1)
+}
+
+// Restoring a prior mask may enable interrupts, but cannot establish
+// that interrupts are enabled. The saved state may itself be masked.
+machine next_enable(
+    saw: bool,
+    erased: bool,
+    op: u8,
+    arg: u64
+) -> bool
+    reaches none
+{
+    match {
+        erased -> saw,
+        op == |psi|::OP_ASM_INST && arg == |psi|::ASM_OP_STI -> true,
+        op == |psi|::OP_IRQ_MASK || (op == |psi|::OP_ASM_INST && arg == |psi|::ASM_OP_CLI) -> false,
+        _ -> saw
+    }
+}
+
 public data FlatSyncSummary {
+    incomplete: bool; // An overflow or malformed edge invalidates the entire summary.
+    handler_returns: bool; // The unconditional prefix reaches a normal return.
     wait_count: u64;
     waits: [|sm|::WaitObligation; 64];
     must_write_count: u64;
@@ -77,13 +122,31 @@ machine record_non_zero_cell(
     reaches none
 {
     let k: u64 = out.non_zero_write_count;
-    transition k < 64 && !cell_in_non_zero(out, cell, 0) {
-        true -> {
+    transition {
+        cell_in_non_zero(out, cell, 0) -> {
+        },
+        k < 64 -> {
             out.non_zero_written_cells[k] = cell;
             out.non_zero_write_count = k + 1;
         },
         _ -> {
+            out.incomplete = true;
         }
+    }
+}
+
+machine write_slot(
+    out: @FlatSyncSummary,
+    cell: u64,
+    index: u64
+) -> u64
+    requires index <= 64
+    reaches none
+    terminates by 64u64 - index
+{
+    transition index < 64 && index < out.must_write_count && out.must_writes[index].cell != cell {
+        true -> write_slot(out, cell, index + 1),
+        false -> index
     }
 }
 
@@ -95,13 +158,22 @@ machine record_must_write(
 )
     reaches none
 {
-    let k: u64 = out.must_write_count;
+    // A later store can undo a wake before the handler returns. Only
+    // keep the final unconditional effect for each exact cell.
+    let k: u64 = write_slot(out, cell, 0);
     transition k < 64 {
         true -> {
             out.must_writes[k] = |sm|::MustWrite { participant: participant, cell: cell, effect: eff };
-            out.must_write_count = k + 1;
+            match k == out.must_write_count {
+                true -> {
+                    out.must_write_count = k + 1;
+                },
+                _ -> {
+                }
+            };
         },
         false -> {
+            out.incomplete = true;
         }
     }
 }
@@ -121,6 +193,7 @@ machine record_wait(
             out.wait_count = k + 1;
         },
         false -> {
+            out.incomplete = true;
         }
     }
 }
@@ -148,6 +221,8 @@ public machine extract_terminal_machine_sync(
         reaches none
     {
         mutable sc: ExtractScratch;
+        out.incomplete = false;
+        out.handler_returns = false;
         out.wait_count = 0;
         out.must_write_count = 0;
         out.non_zero_write_count = 0;
@@ -157,7 +232,7 @@ public machine extract_terminal_machine_sync(
         scan_insts(ir, @mutable sc, out, 1);
         scan_blocks(ir, @mutable sc, participant, out, 1);
         extract_entry_must_writes(ir, @sc, participant, out, 1, 0);
-        transition out.masked_cfg.node_count <= 256 && out.masked_cfg.edge_count <= 512 {
+        transition !out.incomplete && out.masked_cfg.node_count <= 256 && out.masked_cfg.edge_count <= 512 {
             true -> finish_extract(out, @sc),
             false -> false
         }
@@ -394,23 +469,8 @@ public machine extract_terminal_machine_sync(
             true -> saw,
             false -> {
                 let inst: |psi|::Inst = ir.insts[idx];
-                let next_saw: bool = match inst.op {
-                    141 ->
-                        match inst.arg0 == |psi|::ASM_OP_STI {
-                            true -> true,
-                            false ->
-                                match inst.arg0 == |psi|::ASM_OP_CLI {
-                                    true -> false,
-                                    false -> saw
-                                }
-                        },
-                    147 ->
-                        match inst.arg0 != 0 {
-                            true -> true,
-                            false -> false
-                        },
-                    _ -> saw
-                };
+                let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+                let next_saw: bool = next_enable(saw, erased, inst.op, inst.arg0);
                 block_saw_sti(ir, idx + 1, end_idx, next_saw)
             }
         }
@@ -428,7 +488,7 @@ public machine extract_terminal_machine_sync(
         reaches none
     {
         let k: u64 = out.masked_cfg.edge_count;
-        transition k < 512 {
+        transition k < 512 && to > 0 && to < out.masked_cfg.node_count {
             true -> {
                 out.masked_cfg.edges[k] = |sm|::MaskedCfgEdge {
                     from: from,
@@ -443,6 +503,7 @@ public machine extract_terminal_machine_sync(
                 out.masked_cfg.edge_count = k + 1;
             },
             false -> {
+                out.incomplete = true;
             }
         }
     }
@@ -489,7 +550,7 @@ public machine extract_terminal_machine_sync(
             false -> 1024
         };
         let unmask: bool = block_saw_sti(ir, start_i, end_i, false);
-        match blk.term_inst > 0 && blk.term_inst <= ir.inst_count {
+        match start_i > 0 && start_i < end_i && blk.term_inst == end_i - 1 && blk.term_inst <= ir.inst_count && (ir.inst_flags[blk.term_inst] & |psi|::INST_ERASED) == 0 {
             true -> {
                 let term: |psi|::Inst = ir.insts[blk.term_inst];
                 match term.op {
@@ -527,11 +588,17 @@ public machine extract_terminal_machine_sync(
                             }
                         };
                     },
+                    6 -> {
+                    },
+                    57 -> {
+                    },
                     _ -> {
+                        out.incomplete = true;
                     }
                 };
             },
             _ -> {
+                out.incomplete = true;
             }
         };
     }
@@ -563,10 +630,20 @@ public machine extract_terminal_machine_sync(
                     true -> blk.first_inst + blk.inst_count,
                     false -> 1024
                 };
-                let crashed: bool = scan_must_insts(ir, sc, participant, out, start_i, end_i);
-                match !crashed && blk.term_inst > 0 && blk.term_inst <= ir.inst_count && ir.insts[blk.term_inst].op == |psi|::OP_JUMP {
-                    true -> extract_entry_must_writes(ir, sc, participant, out, ir.insts[blk.term_inst].arg0, steps + 1),
-                    false -> {
+                let interrupted: bool = scan_must_insts(ir, sc, participant, out, start_i, end_i);
+                match !interrupted && blk.term_inst > 0 && blk.term_inst <= ir.inst_count {
+                    true -> {
+                        let term: |psi|::Inst = ir.insts[blk.term_inst];
+                        match term.op {
+                            12 -> extract_entry_must_writes(ir, sc, participant, out, term.arg0, steps + 1),
+                            6 -> {
+                                out.handler_returns = true;
+                            },
+                            _ -> {
+                            }
+                        }
+                    },
+                    _ -> {
                     }
                 }
             }
@@ -589,9 +666,13 @@ public machine extract_terminal_machine_sync(
             true -> false,
             false -> {
                 let inst: |psi|::Inst = ir.insts[idx];
-                match inst.op == |psi|::OP_CRASH {
-                    true -> true,
-                    false -> {
+                // A blocking operation, an unmodeled call or a conditional
+                // write needs an independent handler progress contract.
+                match {
+                    (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 -> scan_must_insts(ir, sc, participant, out, idx + 1, end_idx),
+                    needs_progress_contract(inst) || inst.op == |psi|::OP_ATOMIC_CAS || (inst.op >= |psi|::OP_LOCK_ACQUIRE && inst.op <= |psi|::OP_LOCK_TRY) ->
+                        true,
+                    _ -> {
                         scan_must_record_one(sc, participant, out, inst);
                         scan_must_insts(ir, sc, participant, out, idx + 1, end_idx)
                     }
@@ -703,7 +784,8 @@ public machine verify_interrupt_work_pair(
     mutable handler_sum: FlatSyncSummary;
     let ok_w: bool = extract_terminal_machine_sync(work_ir, 0, @mutable work_sum);
     let ok_h: bool = extract_terminal_machine_sync(handler_ir, 1, @mutable handler_sum);
-    transition !ok_w || !ok_h || work_sum.has_masked_cycle || handler_sum.may_crash || work_sum.wait_count == 0 || work_sum.wait_count > 64 || handler_sum.must_write_count > 64 {
+    transition !ok_w || !ok_h || work_sum.has_masked_cycle || handler_sum.may_crash || !handler_sum.handler_returns || work_sum.wait_count == 0
+            || work_sum.wait_count > 64 || handler_sum.must_write_count > 64 {
         true -> false,
         false -> discharge_pair(@work_sum, @handler_sum)
     }

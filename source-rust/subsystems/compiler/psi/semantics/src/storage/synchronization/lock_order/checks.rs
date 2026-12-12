@@ -1,3 +1,4 @@
+use super::super::sync_model::lock_resource_must_equal;
 use super::*;
 
 /// Extract a read-only observation wait (completion/signal wait) from a single-cell `SpinWait`.
@@ -100,7 +101,9 @@ pub(super) fn check_worker_protocols(
                                 subject,
                                 value,
                                 guaranteed: true,
-                            } if subject == lock_res && cond.matches(*value) == Some(false) => {
+                            } if lock_resource_must_equal(subject, lock_res)
+                                && cond.matches(*value) == Some(false) =>
+                            {
                                 initialized = true;
                             }
                             ProtocolEvent::AcquireLock { subject, .. } if subject == lock_res => {
@@ -126,7 +129,7 @@ pub(super) fn check_worker_protocols(
                 match event {
                     ProtocolEvent::WriteSignal { subject, value, .. }
                         if subject.conflicts_with(lock_res)
-                            && cond.matches(*value) == Some(true) =>
+                            && cond.matches(*value) != Some(false) =>
                     {
                         return Some(PrivateWaitFailure {
                             machine,
@@ -148,12 +151,12 @@ pub(super) fn check_worker_protocols(
             }
         }
     }
-    if signals.is_empty() {
+    if signals.is_empty() && locks.is_empty() {
         return None;
     }
 
     // A signal is non-monotonic (resettable) if ANY worker can write a value that
-    // re-enables its wait condition (`cond.matches(value) == Some(true)`), even
+    // might re-enable its wait condition, even
     // conditionally, OR executes a non-literal atomic store / RMW (`MayResetSignal`).
     // An adversarial scheduler can run that reset before a waiter observes the
     // signal, so resettable signals cannot be relied upon as latched in
@@ -164,7 +167,7 @@ pub(super) fn check_worker_protocols(
             match event {
                 ProtocolEvent::WriteSignal { subject, value, .. } => {
                     for (idx, (res, cond)) in signals.iter().enumerate() {
-                        if res.conflicts_with(subject) && cond.matches(*value) == Some(true) {
+                        if res.conflicts_with(subject) && cond.matches(*value) != Some(false) {
                             signal_resettable[idx] = true;
                         }
                     }
@@ -188,15 +191,16 @@ pub(super) fn check_worker_protocols(
         if signal_resettable[idx] {
             continue;
         }
-        let enabled_initially =
-            if let Some((_, initial_val)) = initial_stores.iter().find(|(r, _)| r == resource) {
-                cond.matches(*initial_val) == Some(false)
-            } else if matches!(resource, LockResource::Local { .. }) {
-                // Zero-initialized local atomic storage starts at 0.
-                cond.matches_zero() == Some(false)
-            } else {
-                false
-            };
+        let enabled_initially = if let Some((cell, initial_val)) =
+            initial_stores.iter().find(|(r, _)| r == resource)
+        {
+            lock_resource_must_equal(cell, resource) && cond.matches(*initial_val) == Some(false)
+        } else if matches!(resource, LockResource::Local { .. }) {
+            // Zero-initialized local atomic storage starts at 0.
+            cond.matches_zero() == Some(false)
+        } else {
+            false
+        };
         if enabled_initially {
             signal_initially_enabled[idx] = true;
             initial_signals.push(SignalId(idx as u32));
@@ -285,14 +289,14 @@ pub(super) fn check_worker_protocols(
                     if *guaranteed {
                         for (idx, (res, cond)) in signals.iter().enumerate() {
                             if !signal_resettable[idx]
-                                && res == subject
+                                && lock_resource_must_equal(res, subject)
                                 && cond.matches(*value) == Some(false)
                             {
                                 steps.push(ProtocolStep::EnableSignal(SignalId(idx as u32)));
                             }
                         }
                         for (pool_idx, (res, cond)) in locks.iter().enumerate() {
-                            if res == subject
+                            if lock_resource_must_equal(res, subject)
                                 && cond.matches(*value) == Some(false)
                                 && held_pools.contains(&pool_idx)
                             {

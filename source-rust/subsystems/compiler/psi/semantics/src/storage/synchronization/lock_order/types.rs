@@ -254,7 +254,9 @@ pub(super) struct BranchTargets {
     arms: Vec<(IncomingEdge, Vec<LockResource>)>,
 }
 
-fn merge_sorted_lock_resources(target: &mut Vec<LockResource>, incoming: &[LockResource]) -> bool {
+/// Union of two strictly sorted sets. Each caller supplies the entire key:
+/// a resource for aliases, or a (resource, condition) pair for possible holds.
+pub(super) fn merge_sorted_set<T: Clone + Ord>(target: &mut Vec<T>, incoming: &[T]) -> bool {
     if incoming.is_empty() {
         return false;
     }
@@ -352,8 +354,8 @@ impl BranchTargets {
                 },
             },
         };
-        let changed = merge_sorted_lock_resources(arm, locks);
-        merge_sorted_lock_resources(&mut self.targets, locks);
+        let changed = merge_sorted_set(arm, locks);
+        merge_sorted_set(&mut self.targets, locks);
         changed
     }
 }
@@ -396,6 +398,14 @@ impl LockTargets {
             Self::Several(locks) => locks,
             Self::ByEdge(branches) => &branches.targets,
         }
+    }
+
+    // A possible write through a wildcard invalidates a previous fact
+    // about any overlapping element, even if it cannot prove a new fact.
+    pub(super) fn may_write(&self, resource: &LockResource) -> bool {
+        self.resources()
+            .iter()
+            .any(|target| target.conflicts_with(resource))
     }
 
     pub(super) fn exact(&self) -> Option<&LockResource> {
@@ -480,13 +490,13 @@ impl LockTargets {
                     return changed;
                 }
                 let mut targets = vec![old.clone()];
-                changed |= merge_sorted_lock_resources(&mut targets, incoming_resources);
+                changed |= merge_sorted_set(&mut targets, incoming_resources);
                 if targets.len() > 1 {
                     *self = Self::Several(targets);
                 }
             }
             Self::Several(targets) => {
-                changed |= merge_sorted_lock_resources(targets, incoming_resources);
+                changed |= merge_sorted_set(targets, incoming_resources);
             }
             Self::ByEdge(_) => unreachable!(),
         }
@@ -669,6 +679,9 @@ pub struct LockOrderSummary {
     pub(in crate::storage::synchronization) definitely_enables_interrupts: bool,
     /// Whether this machine definitely leaves maskable interrupts disabled on normal return.
     pub masks_on_return: bool,
+    /// All normal exits have interrupts enabled. An earlier enable followed by
+    /// a disable or a mixed join does not establish this postcondition.
+    pub(in crate::storage::synchronization) unmasked_on_return: bool,
     /// Actual parameter origins of each returned reference. An empty source
     /// list means that this field has no complete fixed-path correspondence.
     pub(in crate::storage::synchronization) returned_references: Vec<ReturnedLockReference>,
@@ -802,6 +815,8 @@ impl LockOrderSummary {
     pub fn has_nontrivial_summary(&self) -> bool {
         self.has_progress_obligation()
             || self.enables_interrupts
+            || self.masks_on_return
+            || self.unmasked_on_return
             || self.may_crash
             || self.opaque_boundary_call.is_some()
     }

@@ -4,6 +4,7 @@
 // 2. Monotone fixed-point wait discharge (`check_wait_discharge`)
 // 3. Compositional signal + finite-capacity pool progress (`check_protocol_composition`).
 
+use {sync_model}/sync_model.omg as sm;
 use predicates.omg as pr;
 use masked_cycles.omg as mc;
 
@@ -59,8 +60,8 @@ public data ParticipantSlice [copy] {
     len: u64;
 }
 
-/// 1:1 port of `kernel::check_lock_order_acyclic` over a `conflict_masks` table
-/// where bit `w` in `conflict_masks[v]` means resource `v` may overlap resource `w`.
+/// Give each held lock a rank only after all possible holders of its
+/// requested locks have a smaller rank. Each round proves one more layer.
 public machine check_lock_order_acyclic(
     node_count: u64,
     conflict_masks: @[u64],
@@ -69,212 +70,126 @@ public machine check_lock_order_acyclic(
 ) -> u32
     requires node_count <= |mc|::MAX_BLOCKS && node_count <= conflict_masks.length && edge_count <= edges.length
 {
-    match has_self_conflict(node_count, conflict_masks, edges, edge_count, 0u64) {
-        true -> RES_DEADLOCK,
-        _ ->
-            match edge_count < 2u64 {
-                true -> RES_OK,
-                _ -> {
-                    mutable adj: [u64; 64] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    fill_adj(node_count, conflict_masks, edges, edge_count, @mutable adj[..], 0u64);
-                    match any_cycle(node_count, @adj[..], 0u64) {
-                        true -> RES_LOCK_ORDER_CYCLE,
-                        _ -> RES_OK
-                    }
-                }
-            }
+    mutable targets: [u64; 64];
+    let valid: u64 = node_mask(node_count, 0);
+    let result: u32 = expand_edges(node_count, conflict_masks, edges, edge_count, @mutable targets[..], valid);
+    transition result == RES_OK {
+        true -> rank_layers(@targets[..], node_count, valid, node_count),
+        _ -> result
     }
 
-    machine has_self_conflict(
-        node_count: u64,
-        conflict_masks: @[u64],
-        edges: @[LockEdge],
-        edge_count: u64,
-        i: u64
-    ) -> bool
-        requires node_count <= |mc|::MAX_BLOCKS && node_count <= conflict_masks.length && edge_count <= edges.length && i <= edge_count
-        terminates by edge_count - i
-    {
-        transition i < edge_count {
-            true -> {
-                let e: LockEdge = edges[i];
-                let bad: bool = e.before < node_count && e.after < node_count && (e.before == e.after || (conflict_masks[e.before] & |mc|::bit_u64(e.after)) != 0u64);
-                match bad {
-                    true -> true,
-                    _ -> has_self_conflict(node_count, conflict_masks, edges, edge_count, i + 1u64)
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine fill_adj(
-        node_count: u64,
-        conflict_masks: @[u64],
-        edges: @[LockEdge],
-        edge_count: u64,
-        adj: @mutable [u64],
-        i: u64
-    )
-        requires node_count <= |mc|::MAX_BLOCKS
-            && node_count <= conflict_masks.length
-            && edge_count <= edges.length
-            && adj.length == |mc|::MAX_BLOCKS
-            && i <= edge_count
-        terminates by edge_count - i
-    {
-        transition i < edge_count {
-            true -> {
-                let e: LockEdge = edges[i];
-                match e.before < node_count && e.after < node_count {
-                    true -> {
-                        adj[e.before] = adj[e.before] | |mc|::bit_u64(e.after) | conflict_masks[e.after];
-                    },
-                    _ -> {
-                    }
-                };
-                fill_adj(node_count, conflict_masks, edges, edge_count, adj, i + 1u64)
-            },
-            _ -> {
-            }
-        }
-    }
-
-    machine reach_from(
-        node_count: u64,
-        adj: @[u64],
-        start_mask: u64
+    machine node_mask(
+        count: u64,
+        mask: u64
     ) -> u64
-        requires node_count <= |mc|::MAX_BLOCKS && adj.length == |mc|::MAX_BLOCKS
+        terminates by count
     {
-        rounds(node_count, adj, start_mask, 0u64)
-
-        machine expand(
-            node_count: u64,
-            adj: @[u64],
-            visited: u64,
-            i: u64,
-            acc: u64
-        ) -> u64
-            requires node_count <= |mc|::MAX_BLOCKS && adj.length == |mc|::MAX_BLOCKS && i <= node_count
-            terminates by node_count - i
-        {
-            transition i < node_count {
-                true -> {
-                    let next_acc: u64 = match (visited & |mc|::bit_u64(i)) != 0u64 {
-                        true -> acc | adj[i],
-                        _ -> acc
-                    };
-                    expand(node_count, adj, visited, i + 1u64, next_acc)
-                },
-                _ -> acc
-            }
+        transition count > 0 {
+            true -> node_mask(count - 1, mask | |mc|::bit_u64(count - 1)),
+            _ -> mask
         }
+    }
 
-        machine rounds(
-            node_count: u64,
-            adj: @[u64],
-            visited: u64,
-            iter: u64
-        ) -> u64
-            requires node_count <= |mc|::MAX_BLOCKS && adj.length == |mc|::MAX_BLOCKS && iter <= node_count
-            terminates by node_count - iter
-        {
-            transition iter < node_count {
-                true -> {
-                    let next: u64 = visited | expand(node_count, adj, visited, 0u64, 0u64);
-                    match next == visited {
-                        true -> visited,
-                        _ -> rounds(node_count, adj, next, iter + 1u64)
-                    }
-                },
-                _ -> visited
+    // May-overlap is symmetric. An input row can supply either direction.
+    machine possible_holders(
+        conflicts: @[u64],
+        remaining: u64,
+        requested: u64,
+        mask: u64
+    ) -> u64
+        requires remaining <= conflicts.length
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            true -> {
+                let candidate: u64 = remaining - 1;
+                let next: u64 = match (conflicts[candidate] & requested) != 0 {
+                    true -> mask | |mc|::bit_u64(candidate),
+                    _ -> mask
+                };
+                possible_holders(conflicts, candidate, requested, next)
+            },
+            _ -> mask
+        }
+    }
+
+    machine expand_edges(
+        count: u64,
+        conflicts: @[u64],
+        edges: @[LockEdge],
+        remaining: u64,
+        targets: @mutable [u64],
+        valid: u64
+    ) -> u32
+        requires count <= conflicts.length && count <= targets.length && remaining <= edges.length
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            true -> {
+                let edge: LockEdge = edges[remaining - 1];
+                let before: u64 = edge.before;
+                let after: u64 = edge.after;
+                transition before < count && after < count && before < targets.length && after < conflicts.length {
+                    true -> {
+                        let requested: u64 = |mc|::bit_u64(after);
+                        let holders: u64 = possible_holders(conflicts, count, requested, conflicts[after] | requested);
+                        transition {
+                            (holders & (~valid)) != 0 -> RES_UNPROVED,
+                            (holders & |mc|::bit_u64(before)) != 0 -> RES_DEADLOCK,
+                            _ -> {
+                                targets[before] = targets[before] | holders;
+                                expand_edges(count, conflicts, edges, remaining - 1, targets, valid)
+                            }
+                        }
+                    },
+                    _ -> RES_UNPROVED
+                }
+            },
+            _ -> RES_OK
+        }
+    }
+
+    machine rank_layers(
+        targets: @[u64],
+        count: u64,
+        pending: u64,
+        fuel: u64
+    ) -> u32
+        requires count <= targets.length
+        terminates by fuel
+    {
+        transition {
+            pending == 0 -> RES_OK,
+            fuel == 0 -> RES_UNPROVED,
+            _ -> {
+                let next: u64 = unresolved(targets, count, pending, 0);
+                transition next == pending {
+                    true -> RES_LOCK_ORDER_CYCLE,
+                    _ -> rank_layers(targets, count, next, fuel - 1)
+                }
             }
         }
     }
 
-    machine any_cycle(
-        node_count: u64,
-        adj: @[u64],
-        u: u64
-    ) -> bool
-        requires node_count <= |mc|::MAX_BLOCKS && adj.length == |mc|::MAX_BLOCKS && u <= node_count
-        terminates by node_count - u
+    machine unresolved(
+        targets: @[u64],
+        remaining: u64,
+        pending: u64,
+        accumulated: u64
+    ) -> u64
+        requires remaining <= targets.length
+        terminates by remaining
     {
-        transition u < node_count {
+        transition remaining > 0 {
             true -> {
-                let fwd: u64 = reach_from(node_count, adj, adj[u]);
-                match (fwd & |mc|::bit_u64(u)) != 0u64 {
-                    true -> true,
-                    _ -> any_cycle(node_count, adj, u + 1u64)
-                }
+                let node: u64 = remaining - 1;
+                let blocked: u64 = match (targets[node] & pending) != 0 {
+                    true -> pending & |mc|::bit_u64(node),
+                    _ -> 0
+                };
+                unresolved(targets, node, pending, accumulated | blocked)
             },
-            _ -> false
+            _ -> accumulated
         }
     }
 }
@@ -544,226 +459,118 @@ public machine check_protocol_progress(
 ) -> u32
     requires pool_count <= 16u64 && pool_count <= pool_caps.length && part_count <= 16u64 && part_count <= participants.length && steps.length <= 64u64
 {
-    mutable pc: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    _ = run_rounds(initial_signals, pool_caps, pool_count, steps, participants, part_count, @mutable pc[..], 0u64);
-    classify_stuck(steps, participants, part_count, @pc[..], 0u64, RES_OK, RES_OK, RES_OK)
+    // Keep the compact mask ABI but share scheduling and capacity proofs.
+    mutable rows: [|sm|::ProtocolStepRow; 64];
+    mutable slices: [|sm|::ParticipantProtocolRow; 16];
+    mutable pc: [u64; 16];
+    mutable enabled: [bool; 64];
+    mutable caps: [u64; 16];
+    let empty: [u64; 0] = [];
+    copy_caps(pool_caps, @mutable caps[..], pool_count);
+    copy_parts(participants, @mutable slices[..], part_count);
+    copy_steps(steps, @mutable rows[..], initial_signals, 0u64);
+    let result: |sm|::SyncFailure = |sm|::check_protocol_composition(
+        @empty[..],
+        @caps[0..pool_count],
+        @slices[0..part_count],
+        @rows[0..steps.length],
+        @empty[..],
+        @mutable pc[..],
+        @mutable enabled[..],
+        @mutable pool_caps[0..pool_count]
+    );
+    match result.cause <= 6u64 {
+        true -> result.cause as u32,
+        false -> RES_UNPROVED
+    }
 
-    machine advance_one(
-        enabled: u64,
-        pool_caps: @mutable [u64],
-        pool_count: u64,
-        steps: @[ProtocolStep],
-        slice: ParticipantSlice,
-        cur_pc: u64,
-        pc_out: @mutable [u64],
-        p_idx: u64
-    ) -> u64
-        requires pool_count <= 16u64 && pool_count <= pool_caps.length && steps.length <= 64u64 && pc_out.length == 16u64 && p_idx < 16u64 && cur_pc <= 64u64
-        terminates by 64u64 - cur_pc
+    machine copy_caps(
+        src: @[u64],
+        dst: @mutable [u64],
+        n: u64
+    )
+        requires n <= src.length && n <= dst.length
+        terminates by n
     {
-        let can_step: bool = cur_pc < slice.len && slice.start <= steps.length && cur_pc < steps.length - slice.start;
-        transition can_step {
+        match n > 0u64 {
+            false -> {
+            },
             true -> {
-                let st: ProtocolStep = steps[slice.start + cur_pc];
-                match st.kind == STEP_ENABLE_SIGNAL {
-                    true -> {
-                        pc_out[p_idx] = cur_pc + 1u64;
-                        advance_one(enabled | st.signal_mask, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
-                    },
-                    _ ->
-                        match st.kind == STEP_RELEASE_CAP {
-                            true -> {
-                                match st.pool < pool_count && st.pool < pool_caps.length {
-                                    true -> {
-                                        let cur_cap: u64 = pool_caps[st.pool];
-                                        match cur_cap <= 1000000u64 && st.permits <= 1000000u64 {
-                                            true -> {
-                                                pool_caps[st.pool] = cur_cap + st.permits;
-                                            },
-                                            _ -> {
-                                            }
-                                        };
-                                    },
-                                    _ -> {
-                                    }
-                                };
-                                pc_out[p_idx] = cur_pc + 1u64;
-                                advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
-                            },
-                            _ ->
-                                match st.kind == STEP_ACQUIRE_CAP {
-                                    true ->
-                                        match st.pool < pool_count && st.pool < pool_caps.length {
-                                            true -> {
-                                                let cur_cap: u64 = pool_caps[st.pool];
-                                                match cur_cap >= st.permits {
-                                                    true -> {
-                                                        pool_caps[st.pool] = cur_cap - st.permits;
-                                                        pc_out[p_idx] = cur_pc + 1u64;
-                                                        advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
-                                                    },
-                                                    _ -> enabled
-                                                }
-                                            },
-                                            _ -> enabled
-                                        },
-                                    _ ->
-                                        match st.kind == STEP_WAIT_SIGNAL {
-                                            true ->
-                                                match (enabled & st.signal_mask) != 0u64 {
-                                                    true -> {
-                                                        pc_out[p_idx] = cur_pc + 1u64;
-                                                        advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
-                                                    },
-                                                    _ -> enabled
-                                                },
-                                            _ ->
-                                                match st.kind == STEP_WAIT_ALT {
-                                                    true -> {
-                                                        let sig_ok: bool = (enabled & st.signal_mask) != 0u64;
-                                                        let to_ok: bool = st.pool < pool_count && st.pool < pool_caps.length && pool_caps[st.pool] > 0u64;
-                                                        match sig_ok || to_ok {
-                                                            true -> {
-                                                                pc_out[p_idx] = cur_pc + 1u64;
-                                                                advance_one(enabled, pool_caps, pool_count, steps, slice, cur_pc + 1u64, pc_out, p_idx)
-                                                            },
-                                                            _ -> enabled
-                                                        }
-                                                    },
-                                                    _ -> enabled
-                                                }
-                                        }
+                dst[n - 1u64] = src[n - 1u64];
+                copy_caps(src, dst, n - 1u64)
+            }
+        }
+    }
+
+    machine copy_parts(
+        src: @[ParticipantSlice],
+        dst: @mutable [|sm|::ParticipantProtocolRow],
+        n: u64
+    )
+        requires n <= src.length && n <= dst.length
+        terminates by n
+    {
+        match n > 0u64 {
+            false -> {
+            },
+            true -> {
+                let p: ParticipantSlice = src[n - 1u64];
+                dst[n - 1u64] = |sm|::ParticipantProtocolRow { step_start: p.start, step_len: p.len };
+                copy_parts(src, dst, n - 1u64)
+            }
+        }
+    }
+
+    machine copy_steps(
+        src: @[ProtocolStep],
+        dst: @mutable [|sm|::ProtocolStepRow],
+        initial: u64,
+        i: u64
+    )
+        requires i <= src.length && src.length <= dst.length
+        terminates by src.length - i
+    {
+        match i < src.length {
+            false -> {
+            },
+            true -> {
+                let st: ProtocolStep = src[i];
+                let wait: bool = st.kind == STEP_WAIT_SIGNAL || st.kind == STEP_WAIT_ALT;
+                let ready: bool = wait && (st.signal_mask & initial) != 0u64;
+                let kind: u64 = match ready || st.kind == STEP_ENABLE_SIGNAL {
+                    true -> |sm|::STEP_ENABLE_MASK,
+                    false ->
+                        match wait {
+                            true -> |sm|::STEP_WAIT_MASK,
+                            false ->
+                                match st.kind {
+                                    3u32 -> |sm|::STEP_ACQUIRE_CAPACITY,
+                                    4u32 -> |sm|::STEP_RELEASE_CAPACITY,
+                                    _ -> |sm|::STEP_OPAQUE_UNKNOWN
                                 }
                         }
-                }
-            },
-            _ -> enabled
-        }
-    }
-
-    machine sweep_parts(
-        enabled: u64,
-        pool_caps: @mutable [u64],
-        pool_count: u64,
-        steps: @[ProtocolStep],
-        participants: @[ParticipantSlice],
-        part_count: u64,
-        pc: @mutable [u64],
-        p: u64
-    ) -> u64
-        requires pool_count <= 16u64
-            && pool_count <= pool_caps.length
-            && part_count <= 16u64
-            && part_count <= participants.length
-            && steps.length <= 64u64
-            && pc.length == 16u64
-            && p <= part_count
-        terminates by part_count - p
-    {
-        transition p < part_count {
-            true -> {
-                let cur_p_pc: u64 = pc[p];
-                let next_en: u64 = match cur_p_pc <= 64u64 {
-                    true -> advance_one(enabled, pool_caps, pool_count, steps, participants[p], cur_p_pc, pc, p),
-                    _ -> enabled
                 };
-                sweep_parts(next_en, pool_caps, pool_count, steps, participants, part_count, pc, p + 1u64)
-            },
-            _ -> enabled
-        }
-    }
-
-    machine run_rounds(
-        enabled: u64,
-        pool_caps: @mutable [u64],
-        pool_count: u64,
-        steps: @[ProtocolStep],
-        participants: @[ParticipantSlice],
-        part_count: u64,
-        pc: @mutable [u64],
-        iter: u64
-    ) -> u64
-        requires pool_count <= 16u64
-            && pool_count <= pool_caps.length
-            && part_count <= 16u64
-            && part_count <= participants.length
-            && steps.length <= 64u64
-            && pc.length == 16u64
-            && iter <= 64u64
-        terminates by 64u64 - iter
-    {
-        transition iter < 64u64 {
-            true -> {
-                let next_en: u64 = sweep_parts(enabled, pool_caps, pool_count, steps, participants, part_count, pc, 0u64);
-                run_rounds(next_en, pool_caps, pool_count, steps, participants, part_count, pc, iter + 1u64)
-            },
-            _ -> enabled
-        }
-    }
-
-    machine classify_stuck(
-        steps: @[ProtocolStep],
-        participants: @[ParticipantSlice],
-        part_count: u64,
-        pc: @[u64],
-        p: u64,
-        first_cap: u32,
-        first_circ: u32,
-        first_unk: u32
-    ) -> u32
-        requires part_count <= 16u64 && part_count <= participants.length && steps.length <= 64u64 && pc.length == 16u64 && p <= part_count
-        terminates by part_count - p
-    {
-        transition p < part_count {
-            true -> {
-                let sl: ParticipantSlice = participants[p];
-                let cur: u64 = pc[p];
-                match cur < sl.len && sl.start <= 64u64 && cur <= 64u64 && sl.start + cur < steps.length {
-                    false -> classify_stuck(steps, participants, part_count, pc, p + 1u64, first_cap, first_circ, first_unk),
-                    _ -> {
-                        let st: ProtocolStep = steps[sl.start + cur];
-                        let next_cap: u32 = match first_cap == RES_OK && (st.kind == STEP_ACQUIRE_CAP || (st.kind == STEP_WAIT_ALT && st.pool != NO_POOL)) {
-                            true -> RES_CAPACITY_EXHAUSTED,
-                            _ -> first_cap
-                        };
-                        let next_circ: u32 = match first_circ == RES_OK && (st.kind == STEP_WAIT_SIGNAL || (st.kind == STEP_WAIT_ALT && st.pool == NO_POOL)) {
-                            true -> RES_CIRCULAR_COMPLETION,
-                            _ -> first_circ
-                        };
-                        let next_unk: u32 = match first_unk == RES_OK && st.kind == STEP_OPAQUE_UNKNOWN {
-                            true -> RES_UNPROVED_CONTINUATION,
-                            _ -> first_unk
-                        };
-                        classify_stuck(steps, participants, part_count, pc, p + 1u64, next_cap, next_circ, next_unk)
-                    }
-                }
-            },
-            _ ->
-                match first_cap != RES_OK {
-                    true -> first_cap,
-                    _ ->
-                        match first_circ != RES_OK {
-                            true -> first_circ,
-                            _ -> first_unk
+                let target: u64 = match ready {
+                    true -> 0u64,
+                    false ->
+                        match wait || st.kind == STEP_ENABLE_SIGNAL {
+                            true -> st.signal_mask,
+                            false -> st.pool
                         }
-                }
+                };
+                dst[i] = |sm|::ProtocolStepRow {
+                    kind: kind,
+                    target_id: target,
+                    permits: st.permits,
+                    alt_signal_start: 0u64,
+                    alt_signal_len: 0u64,
+                    has_timeout_pool: st.kind == STEP_WAIT_ALT && st.pool != NO_POOL,
+                    timeout_pool_id: st.pool,
+                    machine_id: 0u64,
+                    operation_id: i
+                };
+                copy_steps(src, dst, initial, i + 1u64)
+            }
         }
     }
 }

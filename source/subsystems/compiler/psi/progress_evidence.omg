@@ -1,0 +1,695 @@
+// Bind the replay to the lowered operations from which it was constructed.
+// Include callers and producers. Changing one constant in a caller can
+// invalidate a retry proof without changing the reader's declaration.
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/check_state.omg as chk;
+use {compiler_foundation}/program_tables.omg as ptab;
+use psi.omg;
+
+// Snapshot the provider choices and scheduling parameters supplied to
+// the checker. A reset or a failed capture leaves no reusable selection.
+public machine bind_providers(
+    prov: @|ptab|::ProviderTable,
+    saved: @mutable |pops|::ProgressProviders
+) -> bool {
+    saved.bound = false;
+    transition prov.ok && prov.count < 64 {
+        true -> {
+            saved.entry = prov.entry_decl;
+            saved.target = prov.active_target;
+            saved.open_slots = prov.allow_unbound;
+            saved.plan = prov.task_runtime_plan_mask;
+            saved.domain = prov.task_runtime_authority_domain;
+            saved.task_limit = prov.task_runtime_wcsu_limit;
+            saved.stack_limit = prov.wcsu_limit_bytes;
+            saved.count = prov.count;
+            save_bindings(prov, saved, prov.count);
+            saved.bound = true;
+            true
+        },
+        _ -> false
+    }
+    machine save_bindings(
+        prov: @|ptab|::ProviderTable,
+        saved: @mutable |pops|::ProgressProviders,
+        i: u64
+    )
+        requires i < 64
+        terminates by i
+    {
+        transition i > 0 {
+            true -> {
+                saved.bindings[i] = |pops|::ProgressBinding {
+                    slot: prov.slot_decl[i],
+                    arguments: prov.slot_arg_hash[i],
+                    target: prov.target_id[i],
+                    kind: prov.prov_kind[i],
+                    implementation: prov.prov_decl[i]
+                };
+                save_bindings(prov, saved, i - 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine same_binding(
+    a: |pops|::ProgressBinding,
+    b: |pops|::ProgressBinding
+) -> bool {
+    a.slot == b.slot && a.arguments == b.arguments && a.target == b.target && a.kind == b.kind && a.implementation == b.implementation
+}
+
+public machine same_providers(
+    a: @|pops|::ProgressProviders,
+    b: @|pops|::ProgressProviders
+) -> bool {
+    transition a.bound && b.bound && a.count < 64 && a.count == b.count && a.entry == b.entry && a.target == b.target && a.open_slots == b.open_slots
+            && a.plan == b.plan && a.domain == b.domain && a.task_limit == b.task_limit && a.stack_limit == b.stack_limit {
+        true -> rows(a, b, a.count),
+        _ -> false
+    }
+    machine rows(
+        a: @|pops|::ProgressProviders,
+        b: @|pops|::ProgressProviders,
+        i: u64
+    ) -> bool
+        requires i < 64
+        terminates by i
+    {
+        transition {
+            i == 0 -> true,
+            !same_binding(a.bindings[i], b.bindings[i]) -> false,
+            _ -> rows(a, b, i - 1)
+        }
+    }
+}
+
+public machine matches_providers(
+    saved: @|pops|::ProgressProviders,
+    prov: @|ptab|::ProviderTable
+) -> bool {
+    mutable current: |pops|::ProgressProviders;
+    bind_providers(prov, @mutable current) && same_providers(saved, @current)
+}
+
+machine fits(
+    ir: @|psi|::TerminalMachine,
+    base: u64,
+    args: u64
+) -> bool {
+    ir.decl_id > 0 && ir.decl_id < 4096 && ir.inst_count > 0 && ir.inst_count < |psi|::MAX_INSTS && ir.block_count > 0 && ir.block_count <= ir.inst_count
+        && ir.block_count < |psi|::MAX_BLOCKS && ir.call_arg_count < |psi|::MAX_CALL_ARGS && ir.place_count < |psi|::MAX_PLACES && ir.val_count < |psi|::MAX_VALS
+        && base < 2048 && ir.inst_count < 2048 - base && args < 1024 && ir.call_arg_count < 1024 - args
+}
+
+machine step(
+    ir: @|psi|::TerminalMachine,
+    i: u64
+) -> |pops|::ProgressInst
+    requires i < |psi|::MAX_INSTS, ir.decl_id < 4096
+{
+    let op: |psi|::Inst = ir.insts[i];
+    let src: u64 = op.arg0;
+    let dst: u64 = op.dst;
+    |pops|::ProgressInst {
+        owner: ir.decl_id as u16,
+        op: op.op,
+        flags: ir.inst_flags[i],
+        ty: op.type_id,
+        invoke: ir.inst_invoke_bit[i],
+        dst: dst,
+        a: src,
+        b: op.arg1,
+        imm: op.imm,
+        contract: ir.inst_contract[i],
+        source_ty: match src > 0 && src <= ir.place_count && src < |psi|::MAX_PLACES {
+            true -> ir.places[src].type_id,
+            _ -> 0
+        },
+        source_elem: match src > 0 && src <= ir.place_count && src < |psi|::MAX_PLACES {
+            true -> ir.places[src].elem_type,
+            _ -> 0
+        },
+        dest_ty: match dst > 0 && dst <= ir.place_count && dst < |psi|::MAX_PLACES {
+            true -> ir.places[dst].type_id,
+            _ -> 0
+        },
+        dest_elem: match dst > 0 && dst <= ir.place_count && dst < |psi|::MAX_PLACES {
+            true -> ir.places[dst].elem_type,
+            _ -> 0
+        }
+    }
+}
+
+machine same_step(
+    x: |pops|::ProgressInst,
+    y: |pops|::ProgressInst
+) -> bool {
+    x.owner == y.owner && x.op == y.op && x.flags == y.flags && x.ty == y.ty && x.invoke == y.invoke && x.dst == y.dst && x.a == y.a && x.b == y.b
+        && x.imm == y.imm && x.contract == y.contract && x.source_ty == y.source_ty && x.source_elem == y.source_elem && x.dest_ty == y.dest_ty
+        && x.dest_elem == y.dest_elem
+}
+
+// Reuse the replay arena's one-based slices. A new tape starts at zero.
+// Every live instruction carries its owner, so an old index into a reused
+// slice cannot supply a different declaration's evidence.
+public machine capture(
+    image: @mutable |pops|::ProgressImage,
+    ir: @|psi|::TerminalMachine,
+    params: u64,
+    base: u64,
+    args: u64
+) -> bool {
+    let did: u64 = ir.decl_id;
+    // The narrowing casts require local bounds even after the slice check.
+    transition did > 0 && did < 4096 && params < 128 && fits(ir, base, args) && base < 2048 && args < 1024 && ir.inst_count < 1024 && ir.block_count < 512
+            && ir.call_arg_count < 512 && ir.place_count < 128 && ir.val_count < 1024 && (base == 0 && args == 0 || base == image.count && args == image.arg_count) {
+        true -> {
+            image.root = 0;
+            image.providers.bound = false;
+            image.headers[did] = header(ir, params, base, args);
+            image.count = base + ir.inst_count;
+            image.arg_count = args + ir.call_arg_count;
+            save(@mutable image.insts[..], @mutable image.blocks[..], @mutable image.args[..], ir, base, args, 1)
+        },
+        _ -> false
+    }
+}
+
+machine header(
+    ir: @|psi|::TerminalMachine,
+    params: u64,
+    base: u64,
+    args: u64
+) -> |pops|::ProgressHeader
+    requires params < 128, base < 2048, args < 1024, ir.inst_count < 1024, ir.block_count < 512, ir.call_arg_count < 512, ir.place_count < 128, ir.val_count < 1024
+{
+    |pops|::ProgressHeader {
+        first: (base + 1) as u16,
+        count: ir.inst_count as u16,
+        blocks: ir.block_count as u16,
+        args: args as u16,
+        argc: ir.call_arg_count as u16,
+        params: params as u16,
+        places: ir.place_count as u16,
+        vals: ir.val_count as u16,
+        result: ir.ret_type,
+        result_elem: ir.ret_elem_type
+    }
+}
+
+machine save(
+    insts: @mutable [|pops|::ProgressInst],
+    blocks: @mutable [|pops|::ProgressBlock],
+    arguments: @mutable [|pops|::ProgressArg],
+    ir: @|psi|::TerminalMachine,
+    base: u64,
+    args: u64,
+    i: u64
+) -> bool
+    requires ir.decl_id < 4096, i <= 1024
+    terminates by 1024u64 - i
+{
+    transition {
+        i > ir.inst_count && i > ir.call_arg_count -> true,
+        i >= 1024 || base >= 2048 || args >= 1024 -> false,
+        i <= ir.inst_count && base + i >= insts.length -> false,
+        i <= ir.call_arg_count && args + i >= arguments.length -> false,
+        _ -> {
+            let ok: bool = save_row(insts, blocks, arguments, ir, base, args, i);
+            transition ok {
+                true -> save(insts, blocks, arguments, ir, base, args, i + 1),
+                _ -> false
+            }
+        }
+    }
+}
+machine save_row(
+    insts: @mutable [|pops|::ProgressInst],
+    blocks: @mutable [|pops|::ProgressBlock],
+    arguments: @mutable [|pops|::ProgressArg],
+    ir: @|psi|::TerminalMachine,
+    base: u64,
+    args: u64,
+    i: u64
+) -> bool
+    requires ir.decl_id < 4096, i < 1024
+{
+    match i <= ir.inst_count && base < 2048 && i < 2048 - base && base + i < insts.length {
+        true -> {
+            insts[base + i] = step(ir, i);
+        },
+        _ -> {
+        }
+    };
+    match i <= ir.call_arg_count && i < 512 && args < 1024 && i < 1024 - args && args + i < arguments.length {
+        true -> {
+            arguments[args + i] = |pops|::ProgressArg {
+                value: ir.call_args[i],
+                offset: ir.call_arg_offs[i],
+                ty: ir.call_arg_expected_ty[i],
+                elem: ir.call_arg_expected_elem[i]
+            };
+        },
+        _ -> {
+        }
+    };
+    match {
+        i > ir.block_count -> true,
+        i < 512 && base < 2048 && i < 2048 - base && base + i < blocks.length -> {
+            let b: |psi|::Block = ir.blocks[i];
+            match b.first_inst < 1024 && b.inst_count < 1024 && b.term_inst < 1024 {
+                true -> {
+                    blocks[base + i] = |pops|::ProgressBlock {
+                        start: b.first_inst as u16,
+                        len: b.inst_count as u16,
+                        term: b.term_inst as u16,
+                        flags: ir.block_flags[i]
+                    };
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine compare(
+    insts: @[|pops|::ProgressInst],
+    blocks: @[|pops|::ProgressBlock],
+    arguments: @[|pops|::ProgressArg],
+    ir: @|psi|::TerminalMachine,
+    base: u64,
+    args: u64,
+    i: u64
+) -> bool
+    requires ir.decl_id < 4096, i <= 1024
+    terminates by 1024u64 - i
+{
+    transition {
+        i > ir.inst_count && i > ir.call_arg_count -> true,
+        i >= 1024 -> false,
+        _ -> {
+            let ins_ok: bool = i > ir.inst_count || (base < 2048 && i < 2048 - base && base + i < insts.length && same_step(insts[base + i], step(ir, i)));
+            let block_ok: bool = match {
+                i > ir.block_count -> true,
+                i < 512 && base < 2048 && i < 2048 - base && base + i < blocks.length -> {
+                    let b: |psi|::Block = ir.blocks[i];
+                    let row: |pops|::ProgressBlock = blocks[base + i];
+                    row.start as u64 == b.first_inst && row.len as u64 == b.inst_count && row.term as u64 == b.term_inst && row.flags == ir.block_flags[i]
+                },
+                _ -> false
+            };
+            let arg_ok: bool = match {
+                i > ir.call_arg_count -> true,
+                i < 512 && args < 1024 && i < 1024 - args && args + i < arguments.length -> {
+                    let arg: |pops|::ProgressArg = arguments[args + i];
+                    arg.value == ir.call_args[i] && arg.offset == ir.call_arg_offs[i] && arg.ty == ir.call_arg_expected_ty[i] && arg.elem == ir.call_arg_expected_elem[i]
+                },
+                _ -> false
+            };
+            transition ins_ok && block_ok && arg_ok {
+                true -> compare(insts, blocks, arguments, ir, base, args, i + 1),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine same_header(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    h: |pops|::ProgressHeader,
+    did: u64
+) -> bool
+    requires did < 4096
+{
+    h.count as u64 == ir.inst_count && h.blocks as u64 == ir.block_count && h.argc as u64 == ir.call_arg_count && h.params as u64 == prog.decls[did].param_count
+        && h.places as u64 == ir.place_count && h.vals as u64 == ir.val_count && h.result == ir.ret_type && h.result_elem == ir.ret_elem_type
+}
+
+public machine matches_body(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine
+) -> bool {
+    matches_image(prog, ir, @prog.private_image)
+}
+
+machine matches_image(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    image: @|pops|::ProgressImage
+) -> bool {
+    let did: u64 = ir.decl_id;
+    transition did > 0 && did < 4096 && image.root > 0 {
+        true -> {
+            let h: |pops|::ProgressHeader = image.headers[did];
+            let start: u64 = h.first as u64;
+            let args: u64 = h.args as u64;
+            transition start > 0 && fits(ir, start - 1, args) && same_header(prog, ir, h, did) && start - 1 + (h.count as u64) <= image.count
+                    && args + (h.argc as u64) <= image.arg_count {
+                true -> compare(@image.insts[..], @image.blocks[..], @image.args[..], ir, start - 1, args, 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// The checker can close an obligation without a product replay. Bind that
+// verdict to the same rows as a replay. Rescan the live body on the plain
+// route so inserting a wait cannot reuse an earlier plain verdict.
+machine protocol_op(
+    op: u8
+) -> bool {
+    (op >= |psi|::OP_LOCK_ACQUIRE && op <= |psi|::OP_LOCK_TRY) || (op >= |psi|::OP_ATOMIC_LOAD && op <= |psi|::OP_ATOMIC_FENCE) || op == |psi|::OP_IRQ_MASK
+        || op == |psi|::OP_IRQ_ACK || op == |psi|::OP_CALL || op == |psi|::OP_SELECT_MACHINE || op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_FOREIGN_CALL
+        || op == |psi|::OP_CALLBACK_THUNK || (op >= |psi|::OP_PARK && op <= |psi|::OP_ACT_RELEASE)
+}
+
+machine plain(
+    ir: @|psi|::TerminalMachine,
+    i: u64
+) -> bool
+    terminates by i
+{
+    transition {
+        i == 0 -> true,
+        i >= |psi|::MAX_INSTS || protocol_op(ir.insts[i].op) -> false,
+        _ -> plain(ir, i - 1)
+    }
+}
+
+public machine bind_local(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    local: @mutable |chk|::LocalProgress
+) -> bool {
+    local.owner = 0;
+    let did: u64 = ir.decl_id;
+    transition {
+        plain(ir, ir.inst_count) -> true,
+        did > 0 && did < 4096 && fits(ir, 0, 0) && ir.inst_count < 1024 && ir.block_count < 512 && ir.call_arg_count < 512 && ir.place_count < 128 && ir.val_count < 1024 && prog.decls[did].param_count < 128 -> {
+            local.header = header(ir, prog.decls[did].param_count, 0, 0);
+            transition save(@mutable local.insts[..], @mutable local.blocks[..], @mutable local.args[..], ir, 0, 0, 1) {
+                true -> {
+                    local.owner = did;
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine matches_local(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    local: @|chk|::LocalProgress
+) -> bool {
+    let did: u64 = ir.decl_id;
+    transition {
+        local.owner == 0 -> plain(ir, ir.inst_count),
+        did > 0 && did < 4096 && local.owner == did && fits(ir, 0, 0) && same_header(prog, ir, local.header, did) ->
+            compare(@local.insts[..], @local.blocks[..], @local.args[..], ir, 0, 0, 1),
+        _ -> false
+    }
+}
+
+// A one-bit claim on a lock instruction cannot bind the implementation
+// of a mask provider, its CPU placement or the interrupt sources excluded.
+// Closed products must be safe even if every such claim is unavailable.
+public machine possible_exposure(
+    graph: @|ptab|::DeadlockGraph
+) -> u16 {
+    graph.thread_unmasked_mask | graph.thread_mask_claims
+}
+
+// A handler may run before an interrupted thread can release any of
+// its exposed locks. Its requests participate in the same strict order.
+public machine effective_row(
+    graph: @|ptab|::DeadlockGraph,
+    exposed: u16,
+    src: u64
+) -> u16
+    requires src < 16
+{
+    let bit: u16 = 1u16 << (src as u8);
+    let direct: u16 = graph.edge_adj[src];
+    match (exposed & bit) != 0 {
+        true -> direct | graph.irq_lock_mask,
+        _ -> direct
+    }
+}
+
+// A reachability row is an unsigned rank candidate. In an acyclic graph,
+// every successor's row is a strict subset of its predecessor's row.
+// Verify strict descent directly on each original edge. No assumptions
+// about the closure algorithm or serialization of worker IDs are needed.
+public machine closed_order(
+    graph: @|ptab|::DeadlockGraph
+) -> bool {
+    graph.edge_adj[0] == 0 && rows(graph, 15)
+    machine rows(
+        graph: @|ptab|::DeadlockGraph,
+        src: u64
+    ) -> bool
+        requires src < 16
+        terminates by src
+    {
+        transition src > 0 {
+            true -> {
+                let row: u16 = effective_row(graph, possible_exposure(graph), src);
+                let valid: bool = row == 0 || ((row & 1) == 0 && targets(graph, row, graph.order_rank[src], 15));
+                transition valid {
+                    true -> rows(graph, src - 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+    machine targets(
+        graph: @|ptab|::DeadlockGraph,
+        row: u16,
+        rank: u16,
+        dst: u64
+    ) -> bool
+        requires dst < 16
+        terminates by dst
+    {
+        transition dst > 0 {
+            true -> {
+                let bit: u16 = 1u16 << (dst as u8);
+                let valid: bool = (row & bit) == 0 || graph.order_rank[dst] < rank;
+                transition valid {
+                    true -> targets(graph, row, rank, dst - 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine irq_disjoint(
+    graph: @|ptab|::DeadlockGraph
+) -> bool {
+    (graph.irq_lock_mask & possible_exposure(graph)) == 0
+}
+
+public machine bind_order(
+    graph: @|ptab|::DeadlockGraph,
+    witness: @mutable |chk|::OrderEvidence
+) {
+    witness.handlers = graph.irq_lock_mask;
+    witness.exposed = possible_exposure(graph);
+    remember(graph, witness, 15);
+    witness.bound = true;
+    machine remember(
+        graph: @|ptab|::DeadlockGraph,
+        witness: @mutable |chk|::OrderEvidence,
+        src: u64
+    )
+        requires src < 16
+        terminates by src
+    {
+        transition src > 0 {
+            true -> {
+                witness.edges[src] = graph.edge_adj[src];
+                remember(graph, witness, src - 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine covers(
+    available: u16,
+    required: u16
+) -> bool {
+    (available & required) == required
+}
+
+machine retains_order(
+    graph: @|ptab|::DeadlockGraph,
+    witness: @|chk|::OrderEvidence
+) -> bool {
+    !witness.bound || (covers(graph.irq_lock_mask, witness.handlers) && covers(possible_exposure(graph), witness.exposed) && retained_rows(graph, witness, 15))
+    machine retained_rows(
+        graph: @|ptab|::DeadlockGraph,
+        witness: @|chk|::OrderEvidence,
+        src: u64
+    ) -> bool
+        requires src < 16
+        terminates by src
+    {
+        transition {
+            src == 0 -> true,
+            !covers(graph.edge_adj[src], witness.edges[src]) -> false,
+            _ -> retained_rows(graph, witness, src - 1)
+        }
+    }
+}
+
+// Recheck at publication as well as at the end of the checker. A late
+// optimizer or cleanup fixup can change the body after the last check.
+public machine publishable(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState
+) -> bool {
+    |chk|::closed_verdict(cs) && retains_order(@prog.deadlock, @cs.order_evidence) && closed_order(@prog.deadlock) && irq_disjoint(@prog.deadlock)
+        && match prog.private_progress_checked {
+        true ->
+            cs.replay_root == prog.private_image.root && cs.replay_decl == ir.decl_id && same_providers(@prog.private_image.providers, @cs.progress_providers)
+                && matches_body(prog, ir),
+        _ -> cs.replay_root == 0 && cs.replay_decl == 0 && matches_local(prog, ir, @cs.local_progress)
+    }
+}
+
+// A declaration number only identifies a body within its own product.
+// Pin the first replay and check each emitted body against that snapshot.
+// Comparing a body once avoids rescanning the whole tape at every append.
+machine same_scope(
+    saved: @|pops|::ProgressScope,
+    current: @|pops|::ProgressScope,
+    remaining: u64
+) -> bool
+    requires remaining <= 64
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        saved.readers[remaining - 1] != current.readers[remaining - 1] -> false,
+        _ -> same_scope(saved, current, remaining - 1)
+    }
+}
+
+machine compatible(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    saved: @|chk|::AssemblyProgress
+) -> bool {
+    let providers: bool = (!saved.image.providers.bound && !cs.progress_providers.bound) || same_providers(@saved.image.providers, @cs.progress_providers);
+    providers && retains_order(@prog.deadlock, @saved.order) && (cs.replay_root == 0 || (same_scope(@saved.scope, @prog.private_scope, 64) && matches_image(
+        prog,
+        ir,
+        @saved.image
+    )))
+}
+
+// An accepted body has at least one instruction with its declaration as
+// owner. Copy only those headers and live rows. The owner and count
+// checks in matches_image keep stale headers inaccessible after reset.
+machine save_image(
+    image: @|pops|::ProgressImage,
+    saved: @mutable |pops|::ProgressImage
+) -> bool {
+    transition image.count > 0 && image.count < 2048 && image.arg_count < 1024 {
+        true -> {
+            saved.providers = image.providers;
+            saved.root = image.root;
+            saved.count = image.count;
+            saved.arg_count = image.arg_count;
+            rows(image, saved, image.count) && arguments(image, saved, image.arg_count)
+        },
+        _ -> false
+    }
+    machine rows(
+        image: @|pops|::ProgressImage,
+        saved: @mutable |pops|::ProgressImage,
+        i: u64
+    ) -> bool
+        requires i < 2048
+        terminates by i
+    {
+        transition i > 0 {
+            true -> {
+                let owner: u64 = image.insts[i].owner as u64;
+                transition owner > 0 && owner < 4096 {
+                    true -> {
+                        saved.headers[owner] = image.headers[owner];
+                        saved.insts[i] = image.insts[i];
+                        saved.blocks[i] = image.blocks[i];
+                        rows(image, saved, i - 1)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+    machine arguments(
+        image: @|pops|::ProgressImage,
+        saved: @mutable |pops|::ProgressImage,
+        i: u64
+    ) -> bool
+        requires i < 1024
+        terminates by i
+    {
+        transition i > 0 {
+            true -> {
+                saved.args[i] = image.args[i];
+                arguments(image, saved, i - 1)
+            },
+            _ -> true
+        }
+    }
+}
+
+// Call after checking publication and root agreement. A reset starts a
+// new sequence. Local checks use only the provider and order fields.
+public machine extend_assembly(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    first: bool,
+    saved: @mutable |chk|::AssemblyProgress
+) -> bool {
+    let accepted: bool = match {
+        !first -> compatible(prog, ir, cs, saved),
+        cs.replay_root != 0 -> {
+            saved.scope = prog.private_scope;
+            save_image(@prog.private_image, @mutable saved.image)
+        },
+        _ -> {
+            saved.image.providers = cs.progress_providers;
+            true
+        }
+    };
+    match accepted {
+        true -> {
+            bind_order(@prog.deadlock, @mutable saved.order);
+        },
+        _ -> {
+        }
+    };
+    accepted
+}

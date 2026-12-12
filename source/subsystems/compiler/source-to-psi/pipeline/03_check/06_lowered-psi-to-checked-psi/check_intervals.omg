@@ -243,6 +243,12 @@ public machine tb_undo_replay(
 public machine reset_check_state(
     cs: @mutable |cst|::CheckState
 ) {
+    cs.open_sync_inst = 0;
+    cs.progress_providers.bound = false;
+    cs.replay_root = 0;
+    cs.replay_decl = 0;
+    cs.local_progress.owner = 0;
+    cs.order_evidence.bound = false;
     cs.next_case_key = 0;
     let dp: u64 = cs.dirty_places;
     let dv: u64 = cs.dirty_vals;

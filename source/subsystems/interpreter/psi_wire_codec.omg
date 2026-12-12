@@ -1,4 +1,5 @@
 // Psi wire format constants, structs, and low-level LEB128/buffer encoding helpers.
+use {compiler_foundation}/check_state.omg as chk;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -32,6 +33,8 @@ public const PSI_ERR_SUMMARY_ABI: u8 = 8; // M20 Section 6 ABI hash mismatch
 public const PSI_ERR_SUMMARY_HASH: u8 = 9; // M20 Section 6 content SHA-256 mismatch
 public const PSI_ERR_INVOCATION_ONLY: u8 = 11; // An in-process Build cannot become a portable artifact.
 public const PSI_ERR_LINK_UNRESOLVED: u8 = 10; // M20 Cross-package linker unresolved symbol
+
+public const PSI_ERR_UNCHECKED: u8 = 12; // No closed executable verdict.
 
 // --- `encoding.md` operation tags ---
 
@@ -347,6 +350,8 @@ public data NativeCodeLayout [copy] {
 public data PsiModule {
     build_invocation: bool;
     entry_machine_id: u64;
+    progress_root: u64; // Live assembly evidence only. Decoded wire runs its own progress check.
+    progress: |chk|::AssemblyProgress;
     machine_count: u64; // <= 2047 (1-based live slots 1..=machine_count)
     machine_ids: [u64; 2048];
     machine_ret_ty: [u16; 2048];
@@ -510,6 +515,7 @@ public machine reset_psi_module(
     m.native_code_layout_count = 0;
     m.build_invocation = false;
     m.entry_machine_id = 0;
+    m.progress_root = 0;
     m.machine_count = 0;
     m.blk_count = 0;
     m.op_count = 0;
@@ -1519,6 +1525,13 @@ public machine resolve_field_size_at(
             _ -> loop_fs(prog, stk, top + 1, fuel - 1)
         }
     }
+}
+
+// Entry selection can follow the last append. Check it before encoding or starting.
+public machine progress_entry_matches(
+    m: @PsiModule
+) -> bool {
+    m.progress_root == 0 || (m.progress_root == m.entry_machine_id && find_machine_slot(m, m.entry_machine_id) > 0)
 }
 
 public machine find_machine_slot(

@@ -368,6 +368,48 @@ fn mixed_lock_and_signal_wait_while_holding_lock_rejects_in_either_worker_order(
     assert_eq!(held.len(), 2);
     assert_eq!(known_stores, vec![(lock(2), one)]);
 
+    let wildcard = LockResource::local(5, vec![StructuralPathSegment::AllElements]);
+    let element = LockResource::local(5, vec![StructuralPathSegment::FixedIndex(0)]);
+    let mut known_stores = vec![(element.clone(), one), (lock(6), one)];
+    let mut held = vec![(element.clone(), eq_one)];
+    apply_store_to_targets(
+        &LockTargets::One(wildcard.clone()),
+        zero,
+        &mut held,
+        &mut known_stores,
+    );
+    assert_eq!(known_stores, vec![(lock(6), one)]);
+    assert_eq!(held, vec![(element.clone(), eq_one)]);
+    // The same abstract array path can denote different concrete cells.
+    let (machine, operation) = id(1);
+    let publication = |subject: LockResource| {
+        vec![ProtocolEvent::WriteSignal {
+            subject,
+            value: one,
+            guaranteed: true,
+        }]
+    };
+    let observe = |subject: LockResource| {
+        vec![ProtocolEvent::WaitSignal {
+            subject,
+            while_value: eq_zero,
+            held_locks: vec![],
+            machine,
+            operation,
+        }]
+    };
+    assert!(
+        check_worker_protocols(
+            &[observe(wildcard.clone()), publication(wildcard.clone())],
+            &[]
+        )
+        .is_some()
+    );
+    assert!(check_worker_protocols(&[observe(wildcard.clone())], &[(wildcard, one)]).is_some());
+    assert!(
+        check_worker_protocols(&[observe(element.clone()), publication(element)], &[]).is_none()
+    );
+
     let lock_a = LockResource::local(1, Vec::new());
     let lock_b = LockResource::local(2, Vec::new());
     let signal_done = LockResource::local(3, Vec::new());
@@ -397,6 +439,12 @@ fn mixed_lock_and_signal_wait_while_holding_lock_rejects_in_either_worker_order(
             guaranteed: true,
         },
     ];
+    // A second acquisition blocks even if the protocol has no signal waits.
+    let twice = vec![waiter[0].clone(), waiter[0].clone()];
+    assert!(check_worker_protocols(&[twice], &[]).is_some());
+    let released = vec![waiter[0].clone(), waiter[2].clone(), waiter[0].clone()];
+    assert_eq!(check_worker_protocols(&[released], &[]), None);
+
     // Notifier: acquire(lock_a); publish(done = 1); release(lock_a);
     let notifier = vec![
         ProtocolEvent::AcquireLock {
@@ -1111,5 +1159,94 @@ fn opaque_boundary_call_keeps_nontrivial_summary_without_import_progress_obligat
         assert!(
             SelectedCall::ImportedLockOrder(std::sync::Arc::new(summary)).owes_import_progress()
         );
+    }
+}
+
+#[test]
+fn held_join_preserves_each_release_condition_in_both_predecessor_orders() {
+    use super::super::spin::{Comparison, Operand};
+
+    let waits_for = |value| SpinCondition {
+        comparison: Comparison {
+            mask: None,
+            order: std::cmp::Ordering::Equal,
+            pivot: Operand::Literal(Scalar::Boolean(value)),
+        },
+        positive: true,
+    };
+    for first in [false, true] {
+        let mut held = vec![(lock(1), waits_for(first))];
+        let incoming = [(lock(1), waits_for(!first))];
+        assert!(
+            union_held(&mut held, &incoming),
+            "a new condition must revisit the block"
+        );
+        assert!(!union_held(&mut held, &incoming), "a stable join must stop");
+        assert_eq!(
+            held,
+            [(lock(1), waits_for(false)), (lock(1), waits_for(true))]
+        );
+        for written in [false, true] {
+            let mut remaining = held.clone();
+            apply_store_to_targets(
+                &LockTargets::One(lock(1)),
+                Scalar::Boolean(written),
+                &mut remaining,
+                &mut Vec::new(),
+            );
+            assert_eq!(remaining, [(lock(1), waits_for(written))]);
+            // The surviving predecessor still contributes 1 -> 2. Reversing
+            // the order in a peer therefore still witnesses a cycle.
+            let mut edges = vec![edge(2, 1, 1)];
+            edges.extend(remaining.into_iter().map(|(before, _)| LockOrderEdge {
+                before,
+                ..edge(1, 2, 2)
+            }));
+            assert_eq!(
+                find_cycle(&edges).unwrap().cause,
+                ProgressFailure::LockOrderCycle
+            );
+        }
+    }
+}
+
+#[test]
+fn held_join_is_the_set_union_for_sorted_and_unordered_predecessors() {
+    use super::super::spin::{Comparison, Operand};
+    let facts = (0..6)
+        .map(|index| {
+            (
+                lock(index / 2),
+                SpinCondition {
+                    comparison: Comparison {
+                        mask: None,
+                        order: std::cmp::Ordering::Equal,
+                        pivot: Operand::Literal(Scalar::Boolean(index % 2 == 1)),
+                    },
+                    positive: true,
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let subset = |bits: u32| {
+        facts
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| bits & (1 << i) != 0)
+            .map(|(_, fact)| fact.clone())
+            .collect::<Vec<_>>()
+    };
+    for left in 0..64 {
+        for right in 0..64 {
+            let expected = subset(left | right);
+            let mut incoming = subset(right);
+            for _ in 0..2 {
+                let mut joined = subset(left);
+                assert_eq!(union_held(&mut joined, &incoming), left | right != left);
+                assert_eq!(joined, expected);
+                assert!(!union_held(&mut joined, &incoming));
+                incoming.reverse();
+            }
+        }
     }
 }

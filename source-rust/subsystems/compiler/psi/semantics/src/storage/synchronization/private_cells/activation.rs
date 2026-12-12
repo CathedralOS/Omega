@@ -210,6 +210,21 @@ pub(super) struct Frame<'m> {
     pub(super) return_to: Destination,
 }
 
+// A place ID names a definition. Re-entering the block evaluates that
+// definition again, possibly with fresh storage or a different argument.
+pub(super) fn rebound_places(block: &Block) -> impl Iterator<Item = PlaceId> + '_ {
+    block
+        .structural_parameters
+        .iter()
+        .map(|arg| arg.place)
+        .chain(
+            block
+                .operations
+                .iter()
+                .filter_map(|op| op.result.as_structural().map(|res| res.place)),
+        )
+}
+
 impl<'m> Frame<'m> {
     pub(super) fn enter(
         machine: &'m TerminalMachine,
@@ -614,6 +629,11 @@ impl<'m> Frame<'m> {
         }
         self.visited.insert(block.id, visits + 1);
         if visits > 0 {
+            if !self.async_shared_places.is_empty() {
+                for place in rebound_places(block) {
+                    self.async_shared_places.retain(|old| *old != place);
+                }
+            }
             for op in &block.operations {
                 match &op.result {
                     terminal_psi::OperationResult::Scalar(res) => {

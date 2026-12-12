@@ -8,6 +8,7 @@ Refuses unchecked bodies, empty bodies, or unknown target IDs fail-closed.
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
 use representations/operation-evidence/value_ranges.omg as vr;
@@ -45,7 +46,7 @@ public machine admit_target_program(
     ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState
 ) -> |tp|::TargetProgramHeader {
-    transition !ir.ok || !cs.ok {
+    transition !ir.ok || !|evidence|::publishable(prog, ir, cs) {
         true -> fail_hdr(|tp|::NATIVE_ERR_UNCHECKED, target),
         _ -> check_body(target, prog, ir)
     }
@@ -334,7 +335,7 @@ public machine admit_fuse_counted_loops(
     ir: @mutable |psi|::TerminalMachine,
     cs: @|chk|::CheckState
 ) -> |lf|::LoopFusionStats {
-    transition !hdr.ok || !ir.ok || !cs.ok {
+    transition !hdr.ok || !ir.ok || !|chk|::closed_verdict(cs) || cs.replay_root != 0 || cs.local_progress.owner != 0 {
         true -> |lf|::empty_stats(),
         _ -> |lf|::fuse_adjacent_counted_loops(ir)
     }
@@ -346,7 +347,7 @@ public machine admit_fuse_counted_loops_with_scratch(
     cs: @|chk|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
 ) -> |lf|::LoopFusionStats {
-    transition !hdr.ok || !ir.ok || !cs.ok {
+    transition !hdr.ok || !ir.ok || !|chk|::closed_verdict(cs) || cs.replay_root != 0 || cs.local_progress.owner != 0 {
         true -> |lf|::empty_stats(),
         _ -> |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc)
     }

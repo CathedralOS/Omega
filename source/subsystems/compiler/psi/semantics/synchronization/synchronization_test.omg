@@ -588,6 +588,19 @@ public machine test_sync_kernel_lock_order_waits_and_composition()
     ];
     require_true(|kr|::check_lock_order_acyclic(3u64, @conflicts[..], @ok_edges[..], 2u64) == |kr|::RES_OK);
 
+    let invalid: [|kr|::LockEdge; 1] = [|kr|::LockEdge { before: 0, after: 3 }];
+    require_true(|kr|::check_lock_order_acyclic(3, @conflicts[..], @invalid[..], 1) == |kr|::RES_UNPROVED);
+    // 0 waits on 1, whose alias 2 waits on 0.
+    let overlap: [u64; 3] = [1, 6, 6];
+    let reverse_overlap: [u64; 3] = [1, 2, 6];
+    let indirect: [|kr|::LockEdge; 2] = [
+        |kr|::LockEdge { before: 0, after: 1 },
+        |kr|::LockEdge { before: 2, after: 0 }
+    ];
+    require_true(|kr|::check_lock_order_acyclic(3, @overlap[..], @indirect[..], 2) == |kr|::RES_LOCK_ORDER_CYCLE);
+    require_true(|kr|::check_lock_order_acyclic(3, @reverse_overlap[..], @indirect[..], 2) == |kr|::RES_LOCK_ORDER_CYCLE);
+    require_true(|kr|::check_lock_order_acyclic(3, @conflicts[..], @indirect[..], 2) == |kr|::RES_OK);
+
     // 2. Monotone wait discharge.
     let clean_f: |kr|::ParticipantFlags = |kr|::ParticipantFlags {
         may_diverge: false,
@@ -732,4 +745,81 @@ public machine test_sync_kernel_lock_order_waits_and_composition()
     ];
     mutable caps1: [u64; 1] = [1u64];
     require_true(|kr|::check_protocol_progress(0u64, @mutable caps1[..], 1u64, @cap_steps[..], @parts_cap[..], 2u64) == |kr|::RES_CAPACITY_EXHAUSTED);
+    let reversed: [|kr|::ParticipantSlice; 2] = [parts_cap[1], parts_cap[0]];
+    caps1[0] = 1u64;
+    require_true(|kr|::check_protocol_progress(0u64, @mutable caps1[..], 1u64, @cap_steps[..], @reversed[..], 2u64) == |kr|::RES_CAPACITY_EXHAUSTED);
+    caps1[0] = 2u64;
+    require_true(|kr|::check_protocol_progress(0u64, @mutable caps1[..], 1u64, @cap_steps[..], @reversed[..], 2u64) == |kr|::RES_OK);
+}
+
+public machine test_capacity_order_and_timeout()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    let a: |kr|::ProtocolStep = |kr|::ProtocolStep {
+        kind: |kr|::STEP_ACQUIRE_CAP,
+        signal_mask: 0,
+        pool: 0,
+        permits: 1
+    };
+    let b: |kr|::ProtocolStep = |kr|::ProtocolStep {
+        kind: |kr|::STEP_ACQUIRE_CAP,
+        signal_mask: 0,
+        pool: 1,
+        permits: 1
+    };
+    let ra: |kr|::ProtocolStep = |kr|::ProtocolStep {
+        kind: |kr|::STEP_RELEASE_CAP,
+        signal_mask: 0,
+        pool: 0,
+        permits: 1
+    };
+    let rb: |kr|::ProtocolStep = |kr|::ProtocolStep {
+        kind: |kr|::STEP_RELEASE_CAP,
+        signal_mask: 0,
+        pool: 1,
+        permits: 1
+    };
+    let parts: [|kr|::ParticipantSlice; 2] = [
+        |kr|::ParticipantSlice { start: 0, len: 4 },
+        |kr|::ParticipantSlice { start: 4, len: 4 }
+    ];
+    // Both orders finish when serialized. Only the first can deadlock.
+    let cycle: [|kr|::ProtocolStep; 8] = [a, b, rb, ra, b, a, ra, rb];
+    let ordered: [|kr|::ProtocolStep; 8] = [a, b, rb, ra, a, b, rb, ra];
+    mutable caps: [u64; 2] = [1, 1];
+    require_true(|kr|::check_protocol_progress(0, @mutable caps[..], 2, @cycle[..], @parts[..], 2) == |kr|::RES_CAPACITY_EXHAUSTED);
+    caps = [1, 1];
+    require_true(|kr|::check_protocol_progress(0, @mutable caps[..], 2, @ordered[..], @parts[..], 2) == |kr|::RES_OK);
+
+    // Each participant can hold one permit while requesting a second.
+    let nested: [|kr|::ProtocolStep; 8] = [a, a, ra, ra, a, a, ra, ra];
+    caps[0] = 2;
+    require_true(|kr|::check_protocol_progress(0, @mutable caps[..], 1, @nested[..], @parts[..], 2) == |kr|::RES_CAPACITY_EXHAUSTED);
+    caps[0] = 3;
+    require_true(|kr|::check_protocol_progress(0, @mutable caps[..], 1, @nested[..], @parts[..], 2) == |kr|::RES_OK);
+
+    // A timeout on the occupied pool cannot run. An independent publication
+    // of either signal can still discharge the wait.
+    let wait: |kr|::ProtocolStep = |kr|::ProtocolStep {
+        kind: |kr|::STEP_WAIT_ALT,
+        signal_mask: 5,
+        pool: 0,
+        permits: 0
+    };
+    let notify: |kr|::ProtocolStep = |kr|::ProtocolStep {
+        kind: |kr|::STEP_ENABLE_SIGNAL,
+        signal_mask: 4,
+        pool: |kr|::NO_POOL,
+        permits: 0
+    };
+    let timeout: [|kr|::ProtocolStep; 4] = [a, wait, ra, notify];
+    let split: [|kr|::ParticipantSlice; 2] = [
+        |kr|::ParticipantSlice { start: 0, len: 3 },
+        |kr|::ParticipantSlice { start: 3, len: 1 }
+    ];
+    caps[0] = 1;
+    require_true(|kr|::check_protocol_progress(0, @mutable caps[..], 1, @timeout[..], @split[..], 1) == |kr|::RES_CAPACITY_EXHAUSTED);
+    caps[0] = 1;
+    require_true(|kr|::check_protocol_progress(0, @mutable caps[..], 1, @timeout[..], @split[..], 2) == |kr|::RES_OK);
 }

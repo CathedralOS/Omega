@@ -2390,7 +2390,7 @@ public machine os_handle_build_loaded(
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        transition entry < 4096 && out.decl_emitted[entry] == 1 {
+        transition entry < 4096 && out.decl_emitted[entry] == 1 && |obuf|::progress_entry_matches(out, entry) {
             true -> blocks? write_dynamic_elf64(target, validators, path, out_path, out.decl_offsets[entry], out, imports),
             _ -> 1
         }

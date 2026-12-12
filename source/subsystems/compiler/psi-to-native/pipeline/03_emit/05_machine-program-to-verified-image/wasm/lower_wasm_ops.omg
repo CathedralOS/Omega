@@ -2094,6 +2094,22 @@ public machine emit_simd_lane(
     } && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
+// A missing main may otherwise select the first helper. Check the actual
+// function selected after accounting for imports, before registering exports.
+machine progress_entry_matches(
+    wprog: @|tp|::WasmProgramTable,
+    index: u32
+) -> bool {
+    transition {
+        wprog.progress_root == 0 -> true,
+        index < wprog.import_count -> false,
+        _ -> {
+            let slot: u32 = index - wprog.import_count;
+            slot < 64 && slot < wprog.func_count && wprog.funcs[slot].is_main && wprog.progress_root == (wprog.funcs[slot].decl_id as u64) && wprog.progress_root == (wprog.main_decl_id as u64)
+        }
+    }
+}
+
 public machine finalize_wasm_wrappers(
     wprog: @mutable |tp|::WasmProgramTable,
     body_bytes: @mutable [u8],
@@ -2101,7 +2117,8 @@ public machine finalize_wasm_wrappers(
 ) -> bool {
     let mem_s: [u8; 6] = "memory";
     let hc_s: [u8; 13] = "__heap_cursor";
-    let ok0: bool = register_wasm_export(wprog, |tp|::WASM_EXP_MEMORY, 0, @mem_s[..], 6, 0, 0) && register_wasm_export(
+    let main_idx: u32 = find_main_func_idx(wprog, 0);
+    let ok0: bool = progress_entry_matches(wprog, main_idx) && register_wasm_export(wprog, |tp|::WASM_EXP_MEMORY, 0, @mem_s[..], 6, 0, 0) && register_wasm_export(
         wprog,
         |tp|::WASM_EXP_GLOBAL,
         |codec|::GLOBAL_HEAP_CURSOR,
@@ -2110,7 +2127,6 @@ public machine finalize_wasm_wrappers(
         0,
         0
     );
-    let main_idx: u32 = find_main_func_idx(wprog, 0);
     wprog.main_func_idx = main_idx;
     let ok1: bool = ok0 && match wprog.need_cabi_realloc {
         true -> emit_cabi_realloc_fn(wprog, body_bytes),

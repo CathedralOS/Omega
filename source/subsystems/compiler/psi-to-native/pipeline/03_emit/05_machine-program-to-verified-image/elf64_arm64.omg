@@ -226,7 +226,7 @@ public machine emit_elf64_arm64(
     ) -> bool
         requires out.len <= |emit|::OUT_BUF_CAP, did < |arena|::MAX_DECLS
     {
-        transition out.decl_emitted[did] == 1 {
+        transition out.decl_emitted[did] == 1 && |obuf|::progress_entry_matches(out, did) {
             true -> check_off(out, out.decl_offsets[did], img),
             _ -> false
         }
@@ -340,7 +340,7 @@ public machine emit_elf64_arm64_debug(
     ) -> bool
         requires out.len <= 57344, did < |arena|::MAX_DECLS
     {
-        transition out.decl_emitted[did] == 1 {
+        transition out.decl_emitted[did] == 1 && |obuf|::progress_entry_matches(out, did) {
             true -> check_off(out, out.decl_offsets[did], ut, lm, src_name, img),
             _ -> false
         }

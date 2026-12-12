@@ -230,6 +230,60 @@ public machine test_interrupt_preemption_and_concurrent_lock_order()
         empty_edge
     ];
     mutable reached_buf: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let short_work: |loo|::PreemptionResult = |loo|::collect_interrupt_preemption(
+        no_fail,
+        no_fail,
+        @work_edges_p1[..],
+        @empty_edges[..],
+        @work_held[..],
+        @handler_acq_b[..],
+        @empty_events[..],
+        @empty_events[..],
+        false,
+        0u64,
+        0u64,
+        @mutable combined_buf[0..0],
+        @mutable reached_buf[..],
+        @mutable shared_buf[0..8],
+        0u64
+    );
+    assert_true(short_work.failure.kind == |loo|::FAILURE_UNPROVED);
+    let short_cross: |loo|::PreemptionResult = |loo|::collect_interrupt_preemption(
+        no_fail,
+        no_fail,
+        @work_edges_p1[..],
+        @empty_edges[..],
+        @work_held[..],
+        @handler_acq_b[..],
+        @empty_events[..],
+        @empty_events[..],
+        false,
+        0u64,
+        0u64,
+        @mutable combined_buf[0..1],
+        @mutable reached_buf[..],
+        @mutable shared_buf[0..8],
+        0u64
+    );
+    assert_true(short_cross.failure.kind == |loo|::FAILURE_UNPROVED);
+    let short_export: |loo|::PreemptionResult = |loo|::collect_interrupt_preemption(
+        no_fail,
+        no_fail,
+        @work_edges_p1[..],
+        @empty_edges[..],
+        @work_held[..],
+        @handler_acq_b[..],
+        @empty_events[..],
+        @empty_events[..],
+        false,
+        0u64,
+        0u64,
+        @mutable combined_buf[0..8],
+        @mutable reached_buf[..],
+        @mutable shared_buf[0..0],
+        0u64
+    );
+    assert_true(short_export.failure.kind == |loo|::FAILURE_UNPROVED);
     let ok_res: |loo|::PreemptionResult = |loo|::collect_interrupt_preemption(
         no_fail,
         no_fail,
@@ -314,6 +368,10 @@ public machine test_interrupt_preemption_and_concurrent_lock_order()
     let formal_0_before_1: [|loo|::OrderEdge; 1] = [|loo|::OrderEdge { before: |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 0u64 }, after: |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 1u64, field_id: 0u64 }, machine_id: 30u64, operation_id: 11u64 }];
     let b1: |loo|::PreemptionResult = |loo|::bind_participant_constraints(@mutable combined_buf[..], 0u64, @formal_0_before_1[..], @p1_actuals[..]);
     assert_true(b1.failure.kind == |loo|::FAILURE_NONE);
+    let duplicate: |loo|::PreemptionResult = |loo|::bind_participant_constraints(@mutable combined_buf[0..1], 1, @formal_0_before_1[..], @p1_actuals[..]);
+    assert_true(duplicate.failure.kind == |loo|::FAILURE_NONE && duplicate.shared_edge_count == 1);
+    let truncated: |loo|::PreemptionResult = |loo|::bind_participant_constraints(@mutable combined_buf[0..1], 1, @formal_0_before_1[..], @p2_actuals[..]);
+    assert_true(truncated.failure.kind == |loo|::FAILURE_UNPROVED && truncated.failure.operation_id == 11);
     let b1_len: u64 = match b1.shared_edge_count <= 8u64 {
         true -> b1.shared_edge_count,
         false -> 8u64

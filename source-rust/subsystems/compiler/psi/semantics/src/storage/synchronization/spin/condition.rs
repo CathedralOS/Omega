@@ -7,7 +7,7 @@ use semantic_vocabulary::ScalarType;
 use std::cmp::Ordering;
 
 /// Scalar side of a retry comparison, in the selected machine's signature.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in super::super) enum Operand {
     Literal(Scalar),
     Parameter {
@@ -63,7 +63,7 @@ impl Operand {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in super::super) struct Comparison {
     pub(in super::super) pivot: Operand,
     pub(in super::super) order: Ordering,
@@ -123,7 +123,7 @@ impl Comparison {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in super::super) struct SpinCondition {
     pub(in super::super) comparison: Comparison,
     pub(in super::super) positive: bool,

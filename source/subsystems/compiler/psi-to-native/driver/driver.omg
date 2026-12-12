@@ -37,6 +37,7 @@ following `wiki/drafts/designs/compiler_pipeline_architecture.md`.
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/target_program.omg as tp;
@@ -233,7 +234,7 @@ public machine finish_program(
     main_id: u64,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64 {
-    let linked: bool = main_id > 0 && match target == 1 {
+    let linked: bool = main_id > 0 && |obuf|::progress_entry_matches(out, main_id) && match target == 1 {
         true -> |x64|::patch_linux_entry_calls(out, main_id),
         _ -> patch_calls(target, out)
     };
@@ -300,19 +301,8 @@ public machine wasm_admit_and_lower_body(
     ws: @mutable |wasm_lower|::WasmLowerWorkspace,
     body_bytes: @mutable [u8]
 ) -> bool {
-    let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
     let dummy: [u8; 1] = [0];
-    transition hdr.ok && |tp|::target_is_wasm(target) {
-        true -> |wasm_lower|::lower_wasm_function(@dummy[..], prog, ir, is_main, wprog, ws, body_bytes),
-        _ -> {
-            wprog.ok = false;
-            wprog.err_code = match hdr.err_code != 0 {
-                true -> hdr.err_code,
-                _ -> |tp|::NATIVE_ERR_WASM_UNSUPPORTED
-            };
-            false
-        }
-    }
+    wasm_admit_and_lower_body_src(@dummy[..], target, prog, ir, cs, is_main, wprog, ws, body_bytes)
 }
 
 public machine wasm_admit_and_lower_body_src(
@@ -327,8 +317,12 @@ public machine wasm_admit_and_lower_body_src(
     body_bytes: @mutable [u8]
 ) -> bool {
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
-    transition hdr.ok && |tp|::target_is_wasm(target) {
-        true -> |wasm_lower|::lower_wasm_function(src, prog, ir, is_main, wprog, ws, body_bytes),
+    transition hdr.ok && |tp|::target_is_wasm(target) && (wprog.func_count == 0 || wprog.progress_root == cs.replay_root) && (cs.replay_root == 0
+            || is_main == (cs.replay_root == ir.decl_id)) && |evidence|::extend_assembly(prog, ir, cs, wprog.func_count == 0, @mutable wprog.progress) {
+        true -> {
+            wprog.progress_root = cs.replay_root;
+            |wasm_lower|::lower_wasm_function(src, prog, ir, is_main, wprog, ws, body_bytes)
+        },
         _ -> {
             wprog.ok = false;
             wprog.err_code = match hdr.err_code != 0 {

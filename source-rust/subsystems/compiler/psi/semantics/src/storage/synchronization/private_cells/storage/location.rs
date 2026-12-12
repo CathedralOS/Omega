@@ -119,20 +119,26 @@ impl Location {
         }
     }
 
-    pub(in super::super) fn collect_local_ids(&self, out: &mut Vec<usize>) {
-        let mut record = |home: Allocation| {
-            if let Some(id) = home.local_id()
-                && !out.contains(&id)
-            {
-                out.push(id);
-            }
-        };
+    // The sharing set is indexed by entire allocations. Handing off a
+    // field or one of several possible homes proves no such fact. Equal
+    // alternatives have already been collapsed by replace_candidates.
+    pub(super) fn whole_local_id(&self) -> Option<usize> {
+        match self.root {
+            Root::Allocation(home) if self.path.is_empty() => home.local_id(),
+            _ => None,
+        }
+    }
+
+    // Unlike includes_shared (used to invalidate values), progress requires
+    // a shared input on every alternative before it can defer a wait.
+    pub(in super::super) fn only_shared_inputs(&self) -> bool {
         match &self.root {
-            Root::Allocation(home) => record(*home),
+            Root::Allocation(home) => matches!(home, Allocation::SharedInput(_)),
             Root::Choice(homes) => {
-                for w in homes.iter() {
-                    record(w.value.allocation);
-                }
+                !homes.is_empty()
+                    && homes
+                        .iter()
+                        .all(|w| matches!(w.value.allocation, Allocation::SharedInput(_)))
             }
         }
     }
@@ -347,4 +353,49 @@ impl Location {
             None
         }
     }
+}
+
+#[test]
+fn sharing_a_choice_does_not_share_every_possible_allocation() {
+    let first = Location::allocation(Allocation::Private(11));
+    let second = Location::allocation(Allocation::Private(12));
+    let mut choice = first.clone();
+    choice.join_on(&second, BranchConditions::ANY, BranchConditions::ANY);
+    let mut memory = super::Storage::default();
+    memory.mark_async_shared(&choice);
+    assert!(!first.is_async_shared(&memory.async_shared_allocations));
+    assert!(!second.is_async_shared(&memory.async_shared_allocations));
+
+    memory.mark_async_shared(&first);
+    assert!(first.is_async_shared(&memory.async_shared_allocations));
+    assert!(!choice.is_async_shared(&memory.async_shared_allocations));
+    memory.mark_async_shared(&second);
+    assert!(choice.is_async_shared(&memory.async_shared_allocations));
+}
+
+#[test]
+fn sharing_a_projection_does_not_share_sibling_storage() {
+    let root = Location::allocation(Allocation::ExclusiveInput(17));
+    let mut field = root.clone();
+    field
+        .path
+        .push(Segment::Field(terminal_psi::TerminalIdentityIndex(1)));
+    let mut memory = super::Storage::default();
+    memory.mark_async_shared(&field);
+    assert!(!root.is_async_shared(&memory.async_shared_allocations));
+    memory.mark_async_shared(&root);
+    assert!(field.is_async_shared(&memory.async_shared_allocations));
+}
+
+#[test]
+fn progress_cannot_defer_a_mixed_private_and_shared_choice() {
+    let input = Location::input(PlaceId::new(1).unwrap());
+    let other = Location::input(PlaceId::new(2).unwrap());
+    let mut mixed = input.clone();
+    mixed.join_on(&other, BranchConditions::ANY, BranchConditions::ANY);
+    assert!(mixed.only_shared_inputs());
+    let private = Location::allocation(Allocation::Private(1));
+    mixed.join_on(&private, BranchConditions::ANY, BranchConditions::ANY);
+    assert!(mixed.includes_shared());
+    assert!(!mixed.only_shared_inputs());
 }

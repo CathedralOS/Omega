@@ -266,7 +266,7 @@ pub(super) fn apply_callee_summary(
             if !all_acquires.contains(after) {
                 all_acquires.push(after.clone());
             }
-            if *mask == MaskState::MayUnmasked {
+            if *mask != MaskState::Masked {
                 insert_unmasked(all_unmasked, after.clone(), caller_machine, call_op);
             }
             for (before, _) in held.iter() {
@@ -297,11 +297,11 @@ pub(super) fn apply_callee_summary(
     for event in &events[first_event..] {
         match event {
             ProtocolEvent::WriteSignal { subject, value, .. } => {
-                def_stores.retain(|(lock, prior)| lock != subject || prior == value);
+                def_stores.retain(|(lock, prior)| !lock.conflicts_with(subject) || prior == value);
             }
             ProtocolEvent::AcquireLock { subject, .. }
             | ProtocolEvent::MayResetSignal { subject } => {
-                def_stores.retain(|(lock, _)| lock != subject);
+                def_stores.retain(|(lock, _)| !lock.conflicts_with(subject));
             }
             ProtocolEvent::WaitSignal { .. } => {}
         }
@@ -313,22 +313,19 @@ pub(super) fn apply_callee_summary(
         apply_store_to_targets(&target, *scalar, held, def_stores);
     }
 
-    // Update caller's interrupt mask state from the callee's effect.
-    if callee.masks_on_return && !callee.enables_interrupts {
-        *mask = MaskState::Masked;
-    } else if callee.enables_interrupts {
-        *mask = MaskState::MayUnmasked;
-    }
+    // A callee can expose the caller's locks transiently and still mask
+    // interrupts before returning. Only the exit guarantee flows onward.
+    *mask = MaskState::on_return(callee.masks_on_return, callee.unmasked_on_return);
 
     // Add locks that remain held when the callee returns normally.
     for (subject, condition) in &callee.holds_on_return {
         let targets = resolve(subject).ok_or(unresolved)?;
         for target in targets.resources() {
-            if *mask == MaskState::MayUnmasked {
+            if *mask != MaskState::Masked {
                 insert_unmasked(all_unmasked, target.clone(), caller_machine, call_op);
             }
             insert_held(held, target.clone(), *condition);
-            def_stores.retain(|(r, _)| r != target);
+            def_stores.retain(|(resource, _)| !resource.conflicts_with(target));
         }
     }
 
@@ -471,8 +468,7 @@ pub(super) fn apply_store_to_targets(
     if let Some(target) = targets.exact() {
         apply_atomic_store(target, scalar, held, def_stores);
     } else {
-        def_stores
-            .retain(|(target, prior)| *prior == scalar || !targets.resources().contains(target));
+        def_stores.retain(|(target, prior)| *prior == scalar || !targets.may_write(target));
     }
 }
 
@@ -535,41 +531,23 @@ fn apply_atomic_store(
     }
 }
 
+// Two paths can hold the same cell under different blocking predicates.
+// A later store can discharge one without releasing the other. Keep each
+// pair until apply_atomic_store has tested its own condition.
 pub(super) fn insert_held(
     held: &mut Vec<(LockResource, SpinCondition)>,
     resource: LockResource,
     condition: SpinCondition,
 ) -> bool {
-    if let Some((last_resource, _)) = held.last() {
-        match (*last_resource).cmp(&resource) {
-            std::cmp::Ordering::Less => {
-                held.push((resource, condition));
-                return true;
-            }
-            std::cmp::Ordering::Equal => return false,
-            std::cmp::Ordering::Greater => {}
-        }
-    } else {
-        held.push((resource, condition));
+    let incoming = (resource, condition);
+    if held.last().is_none_or(|last| last < &incoming) {
+        held.push(incoming);
         return true;
     }
-    match resource.cmp(&held[0].0) {
-        std::cmp::Ordering::Less => {
-            held.insert(0, (resource, condition));
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = held.len() - 1;
-    if last_index <= 1 {
-        held.insert(1, (resource, condition));
-        return true;
-    }
-    match held[1..last_index].binary_search_by(|(r, _)| r.cmp(&resource)) {
+    match held.binary_search(&incoming) {
         Ok(_) => false,
-        Err(insert_index) => {
-            held.insert(1 + insert_index, (resource, condition));
+        Err(index) => {
+            held.insert(index, incoming);
             true
         }
     }
@@ -579,75 +557,12 @@ pub(super) fn union_held(
     dst: &mut Vec<(LockResource, SpinCondition)>,
     src: &[(LockResource, SpinCondition)],
 ) -> bool {
-    if src.is_empty() {
-        return false;
-    }
-    if dst.is_empty() && src.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        dst.extend_from_slice(src);
-        return true;
-    }
-    if src.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        // Two-pointer scan to check whether any entry in `src` is missing from `dst`.
-        let mut dst_cursor = 0usize;
-        let mut src_cursor = 0usize;
-        let mut missing_count = 0usize;
-        while src_cursor < src.len() {
-            while dst_cursor < dst.len() && dst[dst_cursor].0 < src[src_cursor].0 {
-                dst_cursor += 1;
-            }
-            if dst_cursor < dst.len() && dst[dst_cursor].0 == src[src_cursor].0 {
-                dst_cursor += 1;
-            } else {
-                missing_count += 1;
-            }
-            src_cursor += 1;
-        }
-        if missing_count == 0 {
-            return false;
-        }
-        // Fast path: all incoming entries are strictly greater than `dst`'s tail.
-        if dst.last().is_none_or(|(last, _)| *last < src[0].0) {
-            dst.extend_from_slice(src);
-            return true;
-        }
-        // Single O(N + M) two-pointer merge keeping `dst`'s existing condition on equal keys.
-        let mut merged = Vec::with_capacity(dst.len() + missing_count);
-        let existing = std::mem::take(dst);
-        let mut existing_iter = existing.into_iter().peekable();
-        let mut src_index = 0usize;
-        while src_index < src.len() {
-            match existing_iter.peek() {
-                Some((existing_resource, _)) => match existing_resource.cmp(&src[src_index].0) {
-                    std::cmp::Ordering::Less => {
-                        merged.push(existing_iter.next().expect("peeked existing entry"));
-                    }
-                    std::cmp::Ordering::Equal => {
-                        merged.push(existing_iter.next().expect("peeked existing entry"));
-                        src_index += 1;
-                    }
-                    std::cmp::Ordering::Greater => {
-                        let (resource, condition) = &src[src_index];
-                        merged.push((resource.clone(), *condition));
-                        src_index += 1;
-                    }
-                },
-                None => {
-                    for (resource, condition) in &src[src_index..] {
-                        merged.push((resource.clone(), *condition));
-                    }
-                    break;
-                }
-            }
-        }
-        merged.extend(existing_iter);
-        *dst = merged;
-        return true;
+    if src.is_sorted_by(|a, b| a < b) {
+        return types::merge_sorted_set(dst, src);
     }
     let mut changed = false;
     for (resource, condition) in src {
-        if insert_held(dst, resource.clone(), *condition) {
-            changed = true;
-        }
+        changed |= insert_held(dst, resource.clone(), *condition);
     }
     changed
 }

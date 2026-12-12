@@ -90,7 +90,13 @@ pub fn private_wait_failure<'a>(
     if let Some((callers, parked, boundary)) = paused {
         match readiness::continuation(module, entry, callers, parked, boundary) {
             Ok(path) => {
-                let _ = paths.queue(path);
+                if paths.queue(path).is_err() {
+                    return Some(PrivateWaitFailure {
+                        machine: parked.machine,
+                        operation: parked.operation,
+                        cause: ProgressFailure::UnprovedContinuation,
+                    });
+                }
             }
             Err(failure) => return Some(failure),
         }
@@ -199,7 +205,7 @@ pub fn private_wait_failure<'a>(
                                             |loc| {
                                                 loc.is_async_shared(async_shared)
                                                     || (scope == ProgressScope::OpenInterface
-                                                        && loc.includes_shared())
+                                                        && loc.only_shared_inputs())
                                             },
                                         )
                                 })
@@ -220,7 +226,7 @@ pub fn private_wait_failure<'a>(
         }
     };
     while let Some(mut path) = paths.next() {
-        match advance(
+        let outcome = advance(
             module,
             &boundary,
             &mut summaries,
@@ -230,29 +236,42 @@ pub fn private_wait_failure<'a>(
             requirements,
             scope,
             paused.is_some(),
-        ) {
-            Some(Advance::Continue) => {
-                if let Err(dropped) = paths.queue(path) {
-                    serial = false;
-                    bailed_out = true;
-                    record_unmodeled_spin(
-                        &dropped.stack,
-                        &dropped.memory.async_shared_allocations,
-                        &mut bailed_spin_site,
-                    );
-                }
+        );
+        // Repeating a control coordinate does not prove the same storage
+        // facts. A cutoff still owes every wait in the caller's suffix.
+        let mut inspect_suffix = |path: &Execution<'_>| {
+            if path.stack.is_empty() {
+                return;
             }
-            Some(Advance::Fork(arms)) => path.fork(&arms, |arm| {
-                if let Err(dropped) = paths.queue(arm) {
-                    serial = false;
-                    bailed_out = true;
-                    record_unmodeled_spin(
-                        &dropped.stack,
-                        &dropped.memory.async_shared_allocations,
-                        &mut bailed_spin_site,
-                    );
-                }
-            }),
+            serial = false;
+            bailed_out = true;
+            record_unmodeled_spin(
+                &path.stack,
+                &path.memory.async_shared_allocations,
+                &mut bailed_spin_site,
+            );
+            if let Some(failure) = continuation::unproved(
+                module,
+                &path.stack,
+                &boundary,
+                &computed,
+                &mut summaries,
+                imported_obligations,
+                paused.is_some(),
+                &path.memory.async_shared_allocations,
+                scope,
+            ) {
+                unproved.get_or_insert(failure);
+            }
+        };
+        let mut enqueue = |next| {
+            if let Err(dropped) = paths.queue(next) {
+                inspect_suffix(&dropped);
+            }
+        };
+        match outcome {
+            Some(Advance::Continue) => enqueue(path),
+            Some(Advance::Fork(arms)) => path.fork(&arms, enqueue),
             Some(Advance::Blocked(failure)) if failure.cause == ProgressFailure::Deadlock => {
                 return Some(failure);
             }
@@ -260,33 +279,7 @@ pub fn private_wait_failure<'a>(
                 unproved.get_or_insert(failure);
             }
             Some(Advance::Terminated) => {}
-            Some(Advance::OpaqueReturn) | None => {
-                if !path.stack.is_empty() {
-                    serial = false;
-                    bailed_out = true;
-                    record_unmodeled_spin(
-                        &path.stack,
-                        &path.memory.async_shared_allocations,
-                        &mut bailed_spin_site,
-                    );
-                }
-                if path.stack.is_empty() {
-                    continue;
-                }
-                if let Some(failure) = continuation::unproved(
-                    module,
-                    &path.stack,
-                    &boundary,
-                    &computed,
-                    &mut summaries,
-                    imported_obligations,
-                    paused.is_some(),
-                    &path.memory.async_shared_allocations,
-                    scope,
-                ) {
-                    unproved.get_or_insert(failure);
-                }
-            }
+            Some(Advance::OpaqueReturn) | None => inspect_suffix(&path),
         }
     }
     if unproved.is_none() {

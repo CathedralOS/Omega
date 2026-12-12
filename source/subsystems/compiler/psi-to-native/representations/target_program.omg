@@ -4,6 +4,7 @@ Shared backend stage representations for `psi-to-native/pipeline/`
 Stages exchange these copy-value headers and summaries without importing
 one another directly; `driver/driver.omg` orchestrates the pipeline.
 */
+use {compiler_foundation}/check_state.omg as chk;
 // Hosted target IDs matching `source/application/cli.omg` BuildConfig:
 public const TARGET_LINUX_X86_64: u8 = 1;
 public const TARGET_LINUX_ARM64: u8 = 2;
@@ -283,6 +284,8 @@ public data WasmProgramTable {
     has_atomics: bool;
     has_coro: bool;
     need_cabi_realloc: bool;
+    progress_root: u64; // Entry required by every body in this assembly, or zero for local checks.
+    progress: |chk|::AssemblyProgress;
     main_decl_id: u32;
     main_func_idx: u32; // Absolute wasm func index (imports + defined)
     init_func_idx: u32; // Start function index if shared memory passive init needed (0xFFFFFFFF if none)
