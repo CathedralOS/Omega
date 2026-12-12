@@ -1978,9 +1978,9 @@ impl<'a> Permissions<'_, 'a> {
                         )
                     })
                     .and_then(|index| {
-                        let inline =
-                            query.inline_steps_indexed(self.analysis.type_index(), root_type)?;
-                        if !inline.get(index + 1..)?.iter().all(|is_inline| *is_inline) {
+                        let layout =
+                            query.inline_layout_indexed(self.analysis.type_index(), root_type)?;
+                        if layout.tail_start > index + 1 {
                             return None;
                         }
                         let prefix = DescriptorContentsQuery {
@@ -2370,9 +2370,9 @@ impl<'a> Permissions<'_, 'a> {
                             .ok()?
                             .place_types
                             .get(&query.root)?;
-                        let inline =
-                            query.inline_steps_indexed(self.analysis.type_index(), root_type)?;
-                        if !inline.get(index + 1..)?.iter().all(|is_inline| *is_inline) {
+                        let layout =
+                            query.inline_layout_indexed(self.analysis.type_index(), root_type)?;
+                        if layout.tail_start > index + 1 {
                             return None;
                         }
                         let prefix = DescriptorContentsQuery {

@@ -299,18 +299,13 @@ impl<'a> DescriptorDataflow<'a> {
         }) {
             return Ok(None);
         }
-        let Some(actual_inline) = self.inline_steps(machine, query) else {
-            return Ok(None);
-        };
-        if actual_inline[prefix.path.len()..].contains(&false) {
-            return Ok(None);
-        }
-        let Some(callee_inline) =
-            self.inline_steps(callee, &DescriptorContentsQuery::from_location(written))
-        else {
-            return Ok(None);
-        };
-        if callee_inline.contains(&false) {
+        if self
+            .inline_layout(machine, query)
+            .is_none_or(|layout| layout.tail_start > prefix.path.len())
+            || !self
+                .inline_layout(callee, &DescriptorContentsQuery::from_location(written))
+                .is_some_and(|layout| layout.is_inline())
+        {
             return Ok(None);
         }
         Ok(Some(prefix))
@@ -476,10 +471,10 @@ impl<'a> DescriptorDataflow<'a> {
                 // Coarsening a fixed-array element write may discard
                 // inline fields and indices, but never a dereference into
                 // an element's reference or view backing.
-                let Some(inline) = self.inline_steps(machine, query) else {
-                    return Ok(None);
-                };
-                if inline[prefix.path.len()..].contains(&false) {
+                if self
+                    .inline_layout(machine, query)
+                    .is_none_or(|layout| layout.tail_start > prefix.path.len())
+                {
                     return Ok(None);
                 }
             }
@@ -970,8 +965,8 @@ impl<'a> DescriptorDataflow<'a> {
                     | DescriptorDefinition::Arrival {
                         access: StructuralAccess::Owned,
                     } if self
-                        .inline_steps(machine, &DescriptorContentsQuery::from_location(location))
-                        .is_some_and(|steps| steps.into_iter().all(|inline| inline)) =>
+                        .inline_layout(machine, &DescriptorContentsQuery::from_location(location))
+                        .is_some_and(|layout| layout.is_inline()) =>
                     {
                         // A value passed by ownership to a machine or a block
                         // has private inline storage. Its reference and view
@@ -1013,8 +1008,8 @@ impl<'a> DescriptorDataflow<'a> {
             | DescriptorDefinition::Arrival {
                 access: StructuralAccess::Owned,
             } if self
-                .inline_steps(machine, &DescriptorContentsQuery::from_location(location))
-                .is_some_and(|steps| steps.into_iter().all(|inline| inline)) =>
+                .inline_layout(machine, &DescriptorContentsQuery::from_location(location))
+                .is_some_and(|layout| layout.is_inline()) =>
             {
                 Ok(Some(None))
             }
@@ -1040,8 +1035,8 @@ impl<'a> DescriptorDataflow<'a> {
                 ..
             } => {
                 let inline = self
-                    .inline_steps(machine, &DescriptorContentsQuery::from_location(&location))
-                    .is_some_and(|steps| steps.into_iter().all(|inline| inline));
+                    .inline_layout(machine, &DescriptorContentsQuery::from_location(&location))
+                    .is_some_and(|layout| layout.is_inline());
                 let has_indirect = self
                     .type_index
                     .descriptor_location_type(structural_type, &location.path)

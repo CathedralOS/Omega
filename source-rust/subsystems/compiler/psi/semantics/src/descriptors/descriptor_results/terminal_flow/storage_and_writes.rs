@@ -398,9 +398,9 @@ impl FlowAdapter<'_> {
                             types.descriptor_location(root, carrier, &run.path, None)
                                 .and_then(|location| {
                                     DescriptorContentsQuery::from_location(&location)
-                                        .inline_steps_indexed(types, carrier)
+                                        .inline_layout_indexed(types, carrier)
                                 })
-                                .is_some_and(|steps| !steps.contains(&false))
+                                .is_some_and(|layout| layout.is_inline())
                         }))
                 }
                 _ => false,
@@ -497,8 +497,8 @@ impl FlowAdapter<'_> {
                 // outside this array. Preserve that full query
                 // rather than turning it into an array write.
                 if query
-                    .inline_steps_indexed(types, root_type)
-                    .is_none_or(|inline| inline[index..].contains(&false))
+                    .inline_layout_indexed(types, root_type)
+                    .is_none_or(|layout| layout.tail_start > index)
                 {
                     return Some(query);
                 }

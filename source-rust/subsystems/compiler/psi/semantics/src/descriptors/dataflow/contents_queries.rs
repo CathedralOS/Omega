@@ -450,8 +450,7 @@ impl DescriptorDataflow<'_> {
                     | DescriptorContentsStep::Address(DescriptorPathSegment::Referent)
             )
         })?;
-        let inline = self.inline_steps(machine, query)?;
-        if !inline.get(index + 1..)?.iter().all(|is_inline| *is_inline) {
+        if self.inline_layout(machine, query)?.tail_start > index + 1 {
             return None;
         }
         let prefix = DescriptorContentsQuery {
@@ -948,12 +947,7 @@ impl DescriptorDataflow<'_> {
                 }
                 _ => false,
             };
-        if supplied_by_caller
-            && self
-                .inline_steps(machine, query)?
-                .iter()
-                .all(|inline| *inline)
-        {
+        if supplied_by_caller && self.inline_layout(machine, query)?.is_inline() {
             return Some(vec![DescriptorPayloadTarget::Incoming(query.clone())]);
         }
         let broad = query.retains_selector().then(|| query.without_selectors());
@@ -989,34 +983,30 @@ impl DescriptorDataflow<'_> {
         if state.leaf_known(query) {
             return false;
         }
-        let mut inline_steps: Option<Option<Vec<bool>>> = None;
+        let mut layout = None;
         state.any_unknown_prefix(
             query,
             query.steps.len().saturating_sub(1),
-            |prefix_len, ends_with_referent| {
-                let Some(inline) = inline_steps
-                    .get_or_insert_with(|| self.inline_steps(machine, query))
-                    .as_ref()
-                else {
+            |prefix_length, ends_with_referent| {
+                // An unknown referent already hides its target. Otherwise
+                // only a crossing at or below this prefix hides the leaf.
+                if ends_with_referent {
                     return true;
-                };
-                // An entry ending in `Referent` stands for the reference
-                // crossed there, so its target is what is unknown.
-                ends_with_referent || inline[prefix_len..].contains(&false)
+                }
+                if layout.is_none() {
+                    layout = self.inline_layout(machine, query);
+                }
+                layout.is_none_or(|layout| prefix_length < layout.tail_start)
             },
         )
     }
 
-    /// For each step of `query`, whether it selects storage laid out
-    /// inside the value it is applied to. Access views and accessors are
-    /// records that stand for storage elsewhere, like references, so their
-    /// fields do not count.
-    pub(crate) fn inline_steps(
+    pub(crate) fn inline_layout(
         &self,
         machine: &DescriptorMachine,
         query: &DescriptorContentsQuery,
-    ) -> Option<Vec<bool>> {
-        query.inline_steps_indexed(&self.type_index, *machine.place_types.get(&query.root)?)
+    ) -> Option<contents::InlineLayout> {
+        query.inline_layout_indexed(&self.type_index, *machine.place_types.get(&query.root)?)
     }
 
     fn contents_targets_at(

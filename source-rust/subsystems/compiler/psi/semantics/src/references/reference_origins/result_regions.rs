@@ -160,8 +160,8 @@ impl ReferenceInventory {
                 path,
                 None,
             )
-            .and_then(|query| query.inline_steps(types.types(), input.structural_type))
-            .is_some_and(|steps| steps.into_iter().all(|inline| inline))
+            .and_then(|query| query.inline_layout(types.types(), input.structural_type))
+            .is_some_and(|layout| layout.is_inline())
         });
         collect_reference_inventory_with(
             |id| types.find(id),
