@@ -1,0 +1,418 @@
+// 1:1 port of instruction-selection `selection/inputs/storage/storage_origin_input.rs`:
+//   - `OriginInventory::validate` (reverse-dependency reachability fixpoint with
+//     fast paths for <= 1 node and empty dependency lists)
+//   - `scalar_storage_origins` (DFS from root node 0 collecting scalar widths and
+//     storage origins, skipping `scalar_width_edges`, and rejecting unknown storage)
+//   - `replay_memory_origins` (replayable role classification & zero-alloc skip check)
+//   - `contains_borrowed_storage` shape classification
+
+public const ROLE_OTHER: u8 = 0u8;
+public const ROLE_READ_BYTE_SEQUENCE: u8 = 1u8;
+public const ROLE_READ_BYTE_SPAN: u8 = 2u8;
+public const ROLE_READ_ELEMENT_VIEW: u8 = 3u8;
+public const ROLE_READ_INDEXED_PRIMITIVE: u8 = 4u8;
+
+public const SHAPE_PRIMITIVE: u8 = 0u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 1u8;
+public const SHAPE_REFERENCE: u8 = 2u8;
+public const SHAPE_BYTE_SEQ_BOUNDED_OWNED: u8 = 3u8;
+public const SHAPE_BYTE_SEQ_BORROWED: u8 = 4u8;
+public const SHAPE_AGGREGATE_WITH_BORROWED_CHILD: u8 = 5u8;
+public const SHAPE_AGGREGATE_OWNED_ONLY: u8 = 6u8;
+
+public data OriginDependency [copy] {
+    parent_node: u64;
+    child_node: u64;
+    is_scalar_width_edge: bool;
+}
+
+public data OriginNodeFacts [copy] {
+    is_origin: bool;
+    is_storage_origin: bool;
+    has_unknown_storage: bool;
+    has_scalar_width: bool;
+    scalar_width_bytes: u64;
+}
+
+public machine is_replayable_memory_role(
+    role: u8
+) -> bool {
+    role == ROLE_READ_BYTE_SEQUENCE || role == ROLE_READ_BYTE_SPAN || role == ROLE_READ_ELEMENT_VIEW || role == ROLE_READ_INDEXED_PRIMITIVE
+}
+
+public machine any_memory_access_needs_replay(
+    roles: @[u8]
+) -> bool {
+    scan_roles(roles, 0u64)
+
+    machine scan_roles(
+        items: @[u8],
+        role_index: u64
+    ) -> bool
+        requires role_index <= items.length
+        terminates by items.length - role_index
+    {
+        transition (role_index < items.length) {
+            false -> false,
+            true -> {
+                transition (is_replayable_memory_role(items[role_index])) {
+                    true -> true,
+                    false -> scan_roles(items, role_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine shape_contains_borrowed_storage(
+    shape_kind: u8
+) -> bool {
+    shape_kind == SHAPE_ELEMENT_VIEW || shape_kind == SHAPE_REFERENCE || shape_kind == SHAPE_BYTE_SEQ_BORROWED || shape_kind == SHAPE_AGGREGATE_WITH_BORROWED_CHILD
+}
+
+// 1:1 port of `OriginInventory::validate`: every node must reach at least one origin
+// along `parent -> child` dependency edges.
+public machine validate_origin_inventory(
+    nodes: @[OriginNodeFacts],
+    dependencies: @[OriginDependency],
+    reached: @mutable [bool]
+) -> bool
+    requires nodes.length <= 256u64
+    requires nodes.length == reached.length
+{
+    let node_count: u64 = nodes.length;
+    transition (node_count == 0u64) {
+        true -> true,
+        false -> {
+            transition (node_count == 1u64) {
+                true -> nodes[0u64].is_origin,
+                false -> {
+                    seed_origins(nodes, reached, 0u64);
+                    transition (dependencies.length == 0u64) {
+                        true -> all_reached(@reached[..], 0u64),
+                        false -> {
+                            let max_rounds: u64 = node_count + 1u64;
+                            propagate_reached(dependencies, reached, 0u64, max_rounds);
+                            all_reached(@reached[..], 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine seed_origins(
+        node_list: @[OriginNodeFacts],
+        flags: @mutable [bool],
+        node_index: u64
+    )
+        requires node_list.length == flags.length
+        requires node_index <= node_list.length
+        terminates by node_list.length - node_index
+    {
+        transition (node_index < node_list.length) {
+            false -> {
+            },
+            true -> {
+                flags[node_index] = node_list[node_index].is_origin;
+                seed_origins(node_list, flags, node_index + 1u64)
+            }
+        }
+    }
+
+    machine propagate_pass(
+        deps: @[OriginDependency],
+        flags: @mutable [bool],
+        edge_index: u64,
+        changed: bool
+    ) -> bool
+        requires edge_index <= deps.length
+        terminates by deps.length - edge_index
+    {
+        transition (edge_index < deps.length) {
+            false -> changed,
+            true -> {
+                let dep: OriginDependency = deps[edge_index];
+                let valid_nodes: bool = dep.parent_node < flags.length && dep.child_node < flags.length;
+                let next_changed: bool = mark_parent_if_child_reached(flags, dep.parent_node, dep.child_node, valid_nodes, changed);
+                propagate_pass(deps, flags, edge_index + 1u64, next_changed)
+            }
+        }
+    }
+
+    machine mark_parent_if_child_reached(
+        flags: @mutable [bool],
+        parent: u64,
+        child: u64,
+        valid_nodes: bool,
+        changed: bool
+    ) -> bool {
+        transition (valid_nodes && parent < flags.length && child < flags.length) {
+            false -> changed,
+            true -> {
+                transition (flags[child] && !flags[parent]) {
+                    true -> {
+                        flags[parent] = true;
+                        true
+                    },
+                    false -> changed
+                }
+            }
+        }
+    }
+
+    machine propagate_reached(
+        deps: @[OriginDependency],
+        flags: @mutable [bool],
+        round: u64,
+        max_rounds: u64
+    )
+        requires round <= max_rounds
+        terminates by max_rounds - round
+    {
+        transition (round < max_rounds) {
+            false -> {
+            },
+            true -> {
+                let changed: bool = propagate_pass(deps, flags, 0u64, false);
+                transition changed {
+                    false -> {
+                    },
+                    true -> propagate_reached(deps, flags, round + 1u64, max_rounds)
+                }
+            }
+        }
+    }
+
+    machine all_reached(
+        flags: @[bool],
+        node_index: u64
+    ) -> bool
+        requires node_index <= flags.length
+        terminates by flags.length - node_index
+    {
+        transition (node_index < flags.length) {
+            false -> true,
+            true -> {
+                transition flags[node_index] {
+                    false -> false,
+                    true -> all_reached(flags, node_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public data ScalarOriginResolution [copy] {
+    resolved: bool;
+    unknown_storage_hit: bool;
+    width_count: u64;
+    source_count: u64;
+    total_width_bytes: u64;
+}
+
+// 1:1 port of `scalar_storage_origins` graph walk starting at root node 0:
+// visits reachable nodes along non-`scalar_width_edge` dependencies, fails on
+// any reachable `has_unknown_storage`, and counts discovered widths & sources.
+public machine resolve_scalar_storage_origins(
+    nodes: @[OriginNodeFacts],
+    dependencies: @[OriginDependency],
+    seen: @mutable [bool],
+    frontier: @mutable [bool]
+) -> ScalarOriginResolution
+    requires nodes.length <= 256u64
+    requires nodes.length == seen.length
+    requires nodes.length == frontier.length
+{
+    let node_count: u64 = nodes.length;
+    transition (node_count == 0u64) {
+        true -> ScalarOriginResolution {
+                resolved: false,
+                unknown_storage_hit: false,
+                width_count: 0u64,
+                source_count: 0u64,
+                total_width_bytes: 0u64
+            },
+        false -> {
+            clear_bools(seen, 0u64);
+            clear_bools(frontier, 0u64);
+            frontier[0u64] = true;
+            let max_rounds: u64 = node_count + 1u64;
+            expand_frontier(dependencies, seen, frontier, 0u64, max_rounds);
+            summarize_seen(nodes, @seen[..], 0u64, 0u64, 0u64, 0u64)
+        }
+    }
+
+    machine clear_bools(
+        buf: @mutable [bool],
+        slot_index: u64
+    )
+        requires slot_index <= buf.length
+        terminates by buf.length - slot_index
+    {
+        transition (slot_index < buf.length) {
+            false -> {
+            },
+            true -> {
+                buf[slot_index] = false;
+                clear_bools(buf, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine mark_children_for_node(
+        deps: @[OriginDependency],
+        parent_node: u64,
+        seen_flags: @[bool],
+        frontier_flags: @mutable [bool],
+        edge_index: u64,
+        added: bool
+    ) -> bool
+        requires edge_index <= deps.length
+        requires seen_flags.length == frontier_flags.length
+        terminates by deps.length - edge_index
+    {
+        transition (edge_index < deps.length) {
+            false -> added,
+            true -> {
+                let dep: OriginDependency = deps[edge_index];
+                let follow: bool = dep.parent_node == parent_node && !dep.is_scalar_width_edge && dep.child_node < frontier_flags.length;
+                let next_added: bool = maybe_enqueue(seen_flags, frontier_flags, dep.child_node, follow, added);
+                mark_children_for_node(deps, parent_node, seen_flags, frontier_flags, edge_index + 1u64, next_added)
+            }
+        }
+    }
+
+    machine maybe_enqueue(
+        seen_flags: @[bool],
+        frontier_flags: @mutable [bool],
+        child_node: u64,
+        follow: bool,
+        added: bool
+    ) -> bool
+        requires seen_flags.length == frontier_flags.length
+    {
+        transition (follow && child_node < seen_flags.length) {
+            false -> added,
+            true -> {
+                transition (!seen_flags[child_node] && !frontier_flags[child_node]) {
+                    true -> {
+                        frontier_flags[child_node] = true;
+                        true
+                    },
+                    false -> added
+                }
+            }
+        }
+    }
+
+    machine step_frontier(
+        deps: @[OriginDependency],
+        seen_flags: @mutable [bool],
+        frontier_flags: @mutable [bool],
+        node_index: u64,
+        progressed: bool
+    ) -> bool
+        requires seen_flags.length == frontier_flags.length
+        requires node_index <= seen_flags.length
+        terminates by seen_flags.length - node_index
+    {
+        transition (node_index < seen_flags.length) {
+            false -> progressed,
+            true -> {
+                transition (frontier_flags[node_index] && !seen_flags[node_index]) {
+                    true -> {
+                        frontier_flags[node_index] = false;
+                        seen_flags[node_index] = true;
+                        let _: bool = mark_children_for_node(deps, node_index, @seen_flags[..], frontier_flags, 0u64, false);
+                        step_frontier(deps, seen_flags, frontier_flags, node_index + 1u64, true)
+                    },
+                    false -> step_frontier(deps, seen_flags, frontier_flags, node_index + 1u64, progressed)
+                }
+            }
+        }
+    }
+
+    machine expand_frontier(
+        deps: @[OriginDependency],
+        seen_flags: @mutable [bool],
+        frontier_flags: @mutable [bool],
+        round: u64,
+        max_rounds: u64
+    )
+        requires seen_flags.length == frontier_flags.length
+        requires round <= max_rounds
+        terminates by max_rounds - round
+    {
+        transition (round < max_rounds) {
+            false -> {
+            },
+            true -> {
+                let progressed: bool = step_frontier(deps, seen_flags, frontier_flags, 0u64, false);
+                transition progressed {
+                    false -> {
+                    },
+                    true -> expand_frontier(deps, seen_flags, frontier_flags, round + 1u64, max_rounds)
+                }
+            }
+        }
+    }
+
+    machine summarize_seen(
+        node_list: @[OriginNodeFacts],
+        seen_flags: @[bool],
+        node_index: u64,
+        widths: u64,
+        sources: u64,
+        total_bytes: u64
+    ) -> ScalarOriginResolution
+        requires node_list.length == seen_flags.length
+        requires node_index <= node_list.length
+        requires widths <= node_list.length && sources <= node_list.length
+        terminates by node_list.length - node_index
+    {
+        transition (node_index < node_list.length) {
+            false ->
+                ScalarOriginResolution {
+                    resolved: widths > 0u64 || sources > 0u64,
+                    unknown_storage_hit: false,
+                    width_count: widths,
+                    source_count: sources,
+                    total_width_bytes: total_bytes
+                },
+            true -> {
+                transition (!seen_flags[node_index]) {
+                    true -> summarize_seen(node_list, seen_flags, node_index + 1u64, widths, sources, total_bytes),
+                    false -> {
+                        let node: OriginNodeFacts = node_list[node_index];
+                        transition node.has_unknown_storage {
+                            true ->
+                                ScalarOriginResolution {
+                                    resolved: false,
+                                    unknown_storage_hit: true,
+                                    width_count: 0u64,
+                                    source_count: 0u64,
+                                    total_width_bytes: 0u64
+                                },
+                            false -> {
+                                let next_widths: u64 = match node.has_scalar_width && widths < node_list.length {
+                                    true -> widths + 1u64,
+                                    false -> widths
+                                };
+                                let next_sources: u64 = match node.is_storage_origin && sources < node_list.length {
+                                    true -> sources + 1u64,
+                                    false -> sources
+                                };
+                                let next_bytes: u64 = match node.has_scalar_width && node.scalar_width_bytes <= 64u64 && total_bytes <= 1000000u64 {
+                                    true -> total_bytes + node.scalar_width_bytes,
+                                    false -> total_bytes
+                                };
+                                summarize_seen(node_list, seen_flags, node_index + 1u64, next_widths, next_sources, next_bytes)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
