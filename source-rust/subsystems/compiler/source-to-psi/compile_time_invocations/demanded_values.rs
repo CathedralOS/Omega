@@ -209,8 +209,8 @@ impl RoundProgram {
         batch: &'round [RoundDemand],
         kinds: &[&mut dyn DemandedValues],
     ) -> Vec<Option<JudgedCall<'round>>> {
-        if batch.len() == 1 {
-            return vec![None];
+        if batch.len() <= 1 || batch.iter().all(|demand| demand.call.is_none()) {
+            return (0..batch.len()).map(|_| None).collect();
         }
         let jobs: Vec<_> = batch
             .iter()
@@ -255,6 +255,8 @@ fn computation_reach(
     program: &TypedTrees,
     dependencies: &ComputationDependencyRows,
     start: &[SymbolHandle],
+    visited_stamp: &mut Vec<u32>,
+    stamp: u32,
 ) -> (Vec<SymbolHandle>, Vec<SymbolHandle>) {
     let mut pending = start.to_vec();
     let mut described = Vec::new();
@@ -271,19 +273,25 @@ fn computation_reach(
             continue;
         }
         let symbol = program.refusal_declaration(symbol);
-        let Err(position) = source.binary_search_by_key(&key(symbol), |symbol| key(*symbol)) else {
+        let idx = symbol.arena_index() as usize;
+        if idx >= visited_stamp.len() {
+            visited_stamp.resize(idx + 1, 0);
+        }
+        if visited_stamp[idx] == stamp {
             continue;
-        };
-        source.insert(position, symbol);
+        }
+        visited_stamp[idx] = stamp;
+        source.push(symbol);
         if executes {
             executed.push(symbol);
         }
         if let Some((edges, only_described)) = dependencies.dependencies_of(program, symbol) {
             for &edge in edges {
                 if executes
-                    && only_described
-                        .binary_search_by_key(&key(edge), |symbol| key(*symbol))
-                        .is_err()
+                    && (only_described.is_empty()
+                        || only_described
+                            .binary_search_by_key(&key(edge), |symbol| key(*symbol))
+                            .is_err())
                 {
                     pending.push(edge);
                 } else {
@@ -292,7 +300,12 @@ fn computation_reach(
             }
         }
     }
-    executed.sort_unstable_by_key(|symbol| key(*symbol));
+    if !source.is_sorted_by_key(|symbol| key(*symbol)) {
+        source.sort_unstable_by_key(|symbol| key(*symbol));
+    }
+    if !executed.is_sorted_by_key(|symbol| key(*symbol)) {
+        executed.sort_unstable_by_key(|symbol| key(*symbol));
+    }
     (source, executed)
 }
 
@@ -315,18 +328,32 @@ pub(super) fn settle_in_demand_order(
     timings: &mut crate::CompileTimings,
 ) -> Result<(), Vec<Diagnostic>> {
     // A value's position in the order, as its kind and its number there.
-    let places = kinds
-        .iter()
-        .enumerate()
-        .flat_map(|(kind, values)| (0..values.len()).map(move |value| (kind, value)))
-        .collect::<Vec<_>>();
-    if places.is_empty() {
+    let total_places: usize = kinds.iter().map(|values| values.len()).sum();
+    if total_places == 0 {
         return Ok(());
     }
+    let mut places = Vec::with_capacity(total_places);
+    for (kind, values) in kinds.iter().enumerate() {
+        for value in 0..values.len() {
+            places.push((kind, value));
+        }
+    }
+    let mut visited_stamp = vec![0u32; program.symbols.symbols().nodes().len()];
+    let mut stamp = 0u32;
     let mut reads = Vec::with_capacity(places.len());
     for &(kind, value) in &places {
-        let (source, executed) =
-            computation_reach(program, &dependencies, kinds[kind].roots(value));
+        stamp = stamp.wrapping_add(1);
+        if stamp == 0 {
+            visited_stamp.fill(0);
+            stamp = 1;
+        }
+        let (source, executed) = computation_reach(
+            program,
+            &dependencies,
+            kinds[kind].roots(value),
+            &mut visited_stamp,
+            stamp,
+        );
         kinds[kind].reaches(program, value, &source);
         reads.push(executed);
     }
@@ -389,12 +416,19 @@ pub(super) fn settle_in_demand_order(
             kinds[family[0].kind].plan_round(family, &judged, program);
         }
         let share_start = timings.is_enabled().then(std::time::Instant::now);
-        judged.share_calls(
-            demands
-                .iter()
-                .filter_map(|demand| demand.call.clone())
-                .collect(),
-        );
+        let planned_calls = demands
+            .iter()
+            .filter(|demand| demand.call.is_some())
+            .count();
+        if planned_calls > 1 {
+            let mut plans = Vec::with_capacity(planned_calls);
+            for demand in &demands {
+                if let Some(call) = &demand.call {
+                    plans.push(call.clone());
+                }
+            }
+            judged.share_calls(plans);
+        }
         if let Some(start) = share_start {
             timings.add_completed(
                 artifacts::compile_timings::StageMeta::new(
@@ -489,7 +523,8 @@ fn no_first_step(
     if let Some(span) = span(first) {
         error = error.with_source_span(span);
     }
-    let mut diagnostics = vec![error];
+    let mut diagnostics = Vec::with_capacity(1 + rest.len());
+    diagnostics.push(error);
     for &position in rest {
         let mut note = Diagnostic::note(format!("{} is part of that circle", describe(position)));
         if let Some(span) = span(position) {

@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use demanded_values_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_compile_time_demanded_values" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../demand_order" }));
+    _ = builder.tests.group::<|test|::CompileTimeDemandedValuesTests::run>();
+}
