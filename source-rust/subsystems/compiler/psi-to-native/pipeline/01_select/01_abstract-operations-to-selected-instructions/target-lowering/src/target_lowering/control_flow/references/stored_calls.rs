@@ -46,9 +46,6 @@ impl StoredEffects {
         &self,
         provider: &terminal_semantics::descriptor_results::DescriptorProviderOrigin<Dependency>,
     ) -> Option<target_operations::TargetReferenceOrigin> {
-        let (referent, access) = *self
-            .provider_outputs
-            .get(&(provider.boundary, provider.output.stored_output()?))?;
         if provider.invocations.is_empty()
             || !provider.projection.exact
             || provider.projection.indirect
@@ -57,10 +54,12 @@ impl StoredEffects {
         {
             return None;
         }
+        let output = provider.output.stored_output()?;
+        let (referent, access) = *self.provider_outputs.get(&(provider.boundary, output))?;
         Some(target_operations::TargetReferenceOrigin {
             base: target_operations::TargetReferenceOriginBase::Provider {
                 boundary: provider.boundary,
-                output: provider.output.stored_output()?,
+                output,
                 invocations: provider
                     .invocations
                     .iter()
@@ -170,9 +169,6 @@ fn writable_slots(function: &AbstractFunction, types: &StructuralTypeLookup<'_>)
 }
 
 fn trace_origin(machine: MachineId, origin: &DescriptorStoredOrigin) {
-    if std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_none() {
-        return;
-    }
     match origin {
         DescriptorStoredOrigin::IncomingSlot { position, path } => eprintln!(
             "CHECKSITE stored-reference-origin machine={machine:?} kind=incoming-slot parameter={position} path={path:?}"
@@ -250,6 +246,7 @@ pub(crate) fn catalog(
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
     settlements: &DenseIdMap<BoundaryMachineId, target_operations::BoundarySettlementBinding>,
 ) -> StoredEffectCatalog {
+    let trace_check_sites = std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some();
     let candidates = functions
         .values()
         .copied()
@@ -301,14 +298,21 @@ pub(crate) fn catalog(
             }
         }
     }
-    let mut preserved_boundaries = crate::target_lowering::dense_id_map::DenseIdSet::new();
+    let mut boundary_occurrences: DenseIdMap<BoundaryMachineId, u8> = DenseIdMap::new();
     for boundary in boundaries {
-        if boundaries
-            .iter()
-            .filter(|declaration| declaration.id == boundary.id)
-            .count()
-            != 1
-        {
+        let count = boundary_occurrences
+            .get(&boundary.id)
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(1);
+        boundary_occurrences.insert(boundary.id, count);
+    }
+    let mut preserved_boundaries: DenseIdMap<
+        BoundaryMachineId,
+        &terminal_psi::BoundaryMachineDeclaration,
+    > = DenseIdMap::new();
+    for boundary in boundaries {
+        if boundary_occurrences.get(&boundary.id).copied() != Some(1) {
             continue;
         }
         let Some(settlement) = settlements.get(&boundary.id) else {
@@ -328,7 +332,7 @@ pub(crate) fn catalog(
         )
         .is_ok_and(|guard| guard.is_some())
         {
-            preserved_boundaries.insert(boundary.id);
+            preserved_boundaries.insert(boundary.id, boundary);
         }
     }
     let Some(graph) =
@@ -353,10 +357,10 @@ pub(crate) fn catalog(
             } = &node.operation else { return false; };
             if selected_calls.contains_key(&(function.machine, (*psi_operation).into(), *boundary))
                 || !completion_claim_sources.is_empty() || !completion_receipts.is_empty()
-                || !preserved_boundaries.contains(boundary) {
+            {
                 return false;
             }
-            let Some(declaration) = boundaries.iter().find(|declaration| declaration.id == *boundary) else {
+            let Some(&declaration) = preserved_boundaries.get(boundary) else {
                 return false;
             };
             arguments.len() == declaration.scalar_parameters.len()
@@ -366,7 +370,7 @@ pub(crate) fn catalog(
         },
     )
 else {
-    if std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some() {
+    if trace_check_sites {
         eprintln!("CHECKSITE stored-reference-catalog phase=graph result=unresolved");
     }
     return std::sync::Arc::new(effects);
@@ -406,8 +410,10 @@ else {
                                 .collect::<Option<Vec<_>>>()
                         });
                     if let Some(mut origins) = origins.filter(|origins| !origins.is_empty()) {
-                        origins.sort_unstable();
-                        origins.dedup();
+                        if origins.len() > 1 {
+                            origins.sort_unstable();
+                            origins.dedup();
+                        }
                         effects
                             .native_roots
                             .insert((machine.id, *psi_operation), origins);
@@ -445,12 +451,12 @@ else {
         .stored_effects(function.machine)
         .ok_or("callee stored-reference body replay is unresolved or invalidates contents")
         .and_then(|rows| {
-        if std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some() {
+        if trace_check_sites {
             eprintln!("CHECKSITE stored-reference-catalog machine={:?} phase=replay rows={}", function.machine, rows.len());
         }
         rows.into_iter()
             .map(|row| {
-                if std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some() {
+                if trace_check_sites {
                     eprintln!("CHECKSITE stored-reference-effect machine={:?} parameter={} steps={:?} origins={}", function.machine, row.parameter, row.steps, row.origins.len());
                 }
                 let parameter = function.structural_parameters.get(row.parameter)
@@ -467,9 +473,11 @@ else {
                         })
                     }).collect::<Result<Vec<_>, &'static str>>()?;
                 let representative = destinations.first().ok_or("stored-reference write has no destination")?;
-                let mut sources = Vec::new();
+                let mut sources = Vec::with_capacity(row.origins.len());
                 for origin in row.origins {
-                    trace_origin(function.machine, &origin);
+                    if trace_check_sites {
+                        trace_origin(function.machine, &origin);
+                    }
                     if let Some((position, path)) = origin.captured_entry_slot() {
                         let parameter = function.structural_parameters.get(position)
                             .ok_or("stored-reference incoming parameter is unavailable")?;
@@ -538,8 +546,10 @@ else {
                         DescriptorStoredOrigin::Carried { .. } => return Err("stored-reference carried sequence roster has no physical metadata conversion"),
                     }
                 }
-                sources.sort();
-                sources.dedup();
+                if sources.len() > 1 {
+                    sources.sort();
+                    sources.dedup();
+                }
                 Ok(Effect {
                     destinations,
                     sources,
@@ -548,7 +558,7 @@ else {
             .collect()
     });
         if let Err(reason) = &summary
-            && std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some()
+            && trace_check_sites
         {
             eprintln!(
                 "CHECKSITE stored-reference-catalog machine={:?} result=unresolved reason={reason}",
@@ -601,6 +611,9 @@ pub(crate) fn stage(
         return Ok(staged);
     };
     let effects = effects.as_ref().map_err(|reason| invalid(*reason))?;
+    if effects.is_empty() {
+        return Ok(staged);
+    }
     let actual = |formal: &StructuralArgument| {
         let argument = call_source(&callee.structural_parameters, arguments, formal)
             .ok_or_else(|| invalid("effect formal has no corresponding actual argument"))?;
@@ -739,17 +752,8 @@ pub(crate) fn stage(
                         .ok_or_else(|| {
                             invalid("provider output has unresolved referent projection")
                         })?;
-                    let StructuralTypeShape::Reference {
-                        access: required, ..
-                    } = types
-                        .get(carrier_type)
-                        .ok_or_else(|| invalid("reference carrier is undeclared"))?
-                        .shape
-                    else {
-                        return Err(invalid("provider output destination is not a reference"));
-                    };
                     if leaf_type(types, *promised, &projected) != Some(referent)
-                        || !access_covers(*access, required)
+                        || !access_covers(*access, requested)
                     {
                         return Err(invalid(
                             "provider promise does not cover the destination reference",

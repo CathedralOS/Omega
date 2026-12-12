@@ -1,0 +1,216 @@
+// 1:1 port of target-lowering `target_lowering/control_flow/references/stored_calls.rs`:
+//   - `structural_access_covers`: capability subsumption truth table
+//   - `validate_provider_origin`: StoredEffects::provider_origin admission
+//   - `classify_native_root_extent`: Projected vs WithinRegion & Element vs Exact step
+//   - `validate_preserved_boundary_call`: unique preserved boundary call admission
+//   - `classify_stored_origin_effect`: stored-reference origin classification
+//   - `validate_staged_write_candidate`: staged stored-reference destination/source checks
+
+use observations_and_references.omg as oar;
+
+public const EXTENT_PROJECTED: u8 = 0u8;
+public const EXTENT_WITHIN_REGION: u8 = 1u8;
+
+public const PROJECTION_STEP_EXACT: u8 = 0u8;
+public const PROJECTION_STEP_ELEMENT: u8 = 1u8;
+
+public const ORIGIN_KIND_CAPTURED_ENTRY_SLOT: u8 = 0u8;
+public const ORIGIN_KIND_PARAMETER: u8 = 1u8;
+public const ORIGIN_KIND_EMPTY: u8 = 2u8;
+public const ORIGIN_KIND_PROVIDER: u8 = 3u8;
+public const ORIGIN_KIND_NATIVE_ADDRESS: u8 = 4u8;
+public const ORIGIN_KIND_UNSUPPORTED: u8 = 5u8;
+
+public const EFFECT_ACTION_REJECT: u8 = 0u8;
+public const EFFECT_ACTION_IGNORE_EMPTY: u8 = 1u8;
+public const EFFECT_ACTION_INCOMING: u8 = 2u8;
+public const EFFECT_ACTION_BACKING: u8 = 3u8;
+public const EFFECT_ACTION_PROVIDER: u8 = 4u8;
+public const EFFECT_ACTION_NATIVE: u8 = 5u8;
+
+public data ProviderOriginRequest [copy] {
+    has_stored_output: bool;
+    output_declared_in_catalog: bool;
+    invocation_count: u64;
+    projection_exact: bool;
+    projection_indirect: bool;
+    projection_has_window: bool;
+    projection_has_captured_at: bool;
+}
+
+public data StoredOriginEffectRequest [copy] {
+    origin_kind: u8;
+    projection_exact: bool;
+    projection_indirect: bool;
+    projection_has_window: bool;
+    projection_has_captured_at: bool;
+    projection_path_empty: bool;
+    source_access: u8;
+    destination_reference_access: u8;
+    provider_resolved: bool;
+    parameter_available: bool;
+    destination_carrier_is_reference: bool;
+}
+
+public data StagedWriteValidationRequest [copy] {
+    destination_overlaps_previous: bool;
+    destination_is_reference: bool;
+    source_referent_matches: bool;
+    source_access: u8;
+    requested_access: u8;
+    destination_count: u64;
+    candidate_count: u64;
+    has_previous_reference: bool;
+    previous_carrier_matches: bool;
+    previous_referent_matches: bool;
+}
+
+public machine structural_access_covers(
+    available_access: u8,
+    requested_access: u8
+) -> bool {
+    match available_access == |oar|::ACCESS_OWNED {
+        true -> true,
+        false ->
+            match available_access == |oar|::ACCESS_SHARED_BORROW {
+                true -> requested_access == |oar|::ACCESS_SHARED_BORROW,
+                false ->
+                    match available_access == |oar|::ACCESS_MUTABLE_BORROW {
+                        true -> requested_access != |oar|::ACCESS_OWNED,
+                        false ->
+                            match available_access == |oar|::ACCESS_WRITE_ONLY_BORROW {
+                                true -> requested_access == |oar|::ACCESS_WRITE_ONLY_BORROW,
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_provider_origin(
+    request: ProviderOriginRequest
+) -> bool {
+    request.invocation_count > 0u64 && request.projection_exact && !request.projection_indirect && !request.projection_has_window && !request.projection_has_captured_at
+        && request.has_stored_output && request.output_declared_in_catalog
+}
+
+public machine classify_native_root_extent(
+    has_captured_storage_path: bool,
+    is_native_enclosing_storage: bool
+) -> u8 {
+    match has_captured_storage_path && !is_native_enclosing_storage {
+        true -> EXTENT_PROJECTED,
+        false -> EXTENT_WITHIN_REGION
+    }
+}
+
+public machine classify_projection_step(
+    has_runtime_index: bool
+) -> u8 {
+    match has_runtime_index {
+        true -> PROJECTION_STEP_ELEMENT,
+        false -> PROJECTION_STEP_EXACT
+    }
+}
+
+machine accesses_match_loop(
+    actual_accesses: @[u8],
+    formal_accesses: @[u8],
+    argument_index: u64
+) -> bool
+    requires actual_accesses.length == formal_accesses.length
+    requires argument_index <= actual_accesses.length
+    terminates by actual_accesses.length - argument_index
+{
+    transition argument_index < actual_accesses.length {
+        false -> true,
+        true ->
+            match actual_accesses[argument_index] == formal_accesses[argument_index] {
+                false -> false,
+                true -> accesses_match_loop(actual_accesses, formal_accesses, argument_index + 1u64)
+            }
+    }
+}
+
+public machine validate_preserved_boundary_call(
+    is_selected_call: bool,
+    has_completion_claim_sources: bool,
+    has_completion_receipts: bool,
+    boundary_uniquely_preserved: bool,
+    actual_scalar_count: u64,
+    formal_scalar_count: u64,
+    actual_structural_accesses: @[u8],
+    formal_structural_accesses: @[u8]
+) -> bool {
+    match is_selected_call || has_completion_claim_sources || has_completion_receipts || !boundary_uniquely_preserved {
+        true -> false,
+        false ->
+            match actual_scalar_count == formal_scalar_count && actual_structural_accesses.length == formal_structural_accesses.length {
+                false -> false,
+                true -> accesses_match_loop(actual_structural_accesses, formal_structural_accesses, 0u64)
+            }
+    }
+}
+
+public machine classify_stored_origin_effect(
+    request: StoredOriginEffectRequest
+) -> u8 {
+    match request.origin_kind == ORIGIN_KIND_CAPTURED_ENTRY_SLOT {
+        true ->
+            match request.parameter_available {
+                true -> EFFECT_ACTION_INCOMING,
+                false -> EFFECT_ACTION_REJECT
+            },
+        false ->
+            match request.origin_kind == ORIGIN_KIND_PARAMETER {
+                true ->
+                    match request.projection_exact && !request.projection_indirect && !request.projection_has_window && !request.projection_has_captured_at
+                            && request.parameter_available && request.destination_carrier_is_reference && structural_access_covers(
+                            request.source_access,
+                            request.destination_reference_access
+                        ) {
+                        true -> EFFECT_ACTION_BACKING,
+                        false -> EFFECT_ACTION_REJECT
+                    },
+                false ->
+                    match request.origin_kind == ORIGIN_KIND_EMPTY {
+                        true -> EFFECT_ACTION_IGNORE_EMPTY,
+                        false ->
+                            match request.origin_kind == ORIGIN_KIND_PROVIDER {
+                                true ->
+                                    match request.provider_resolved {
+                                        true -> EFFECT_ACTION_PROVIDER,
+                                        false -> EFFECT_ACTION_REJECT
+                                    },
+                                false ->
+                                    match request.origin_kind == ORIGIN_KIND_NATIVE_ADDRESS {
+                                        true ->
+                                            match request.projection_path_empty && !request.projection_has_window && !request.projection_indirect {
+                                                true -> EFFECT_ACTION_NATIVE,
+                                                false -> EFFECT_ACTION_REJECT
+                                            },
+                                        false -> EFFECT_ACTION_REJECT
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_staged_write_candidate(
+    request: StagedWriteValidationRequest
+) -> bool {
+    let base_ok: bool = !request.destination_overlaps_previous && request.destination_is_reference && request.source_referent_matches && structural_access_covers(
+        request.source_access,
+        request.requested_access
+    );
+    match base_ok {
+        false -> false,
+        true ->
+            match request.destination_count > 1u64 {
+                false -> true,
+                true ->
+                    request.candidate_count > 0u64 && request.has_previous_reference && request.previous_carrier_matches && request.previous_referent_matches
+            }
+    }
+}
