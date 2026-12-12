@@ -1,4 +1,5 @@
 use inlining_policy.omg as ip;
+use baseline_simd_and_provenance.omg as bsp;
 
 public trait CallInliningTests {
     machine run()
@@ -74,4 +75,163 @@ public machine test_callee_cycles_and_parallel_copy_hazards()
     ];
     let haz: |ip|::CopyHazardSummary = |ip|::analyze_parallel_copy_hazards(@pairs[..], 4u64);
     require_true(haz.temp_count == 2u64 && haz.total_copies == 6u64);
+}
+
+public machine test_machine_index_and_bottom_up_tarjan_order()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // Call graph (unsorted machine IDs):
+    //   fn 0 (machine 30) -> calls machine 10 (fn 2) and machine 20 (fn 1)
+    //   fn 1 (machine 20) -> calls machine 10 (fn 2) and machine 40 (fn 3)
+    //   fn 2 (machine 10) -> leaf
+    //   fn 3 (machine 40) -> calls machine 50 (fn 4) [2-node cycle with fn 4]
+    //   fn 4 (machine 50) -> tail-calls machine 40 (fn 3)
+    //   fn 5 (machine 60) -> self-recursive (calls machine 60)
+    mutable funcs: [|bsp|::FunctionCallGraphRow; 16];
+    funcs[0].machine_id = 30;
+    funcs[0].body_call_count = 2;
+    funcs[0].body_call_targets[0] = 10;
+    funcs[0].body_call_targets[1] = 20;
+
+    funcs[1].machine_id = 20;
+    funcs[1].body_call_count = 2;
+    funcs[1].body_call_targets[0] = 10;
+    funcs[1].body_call_targets[1] = 40;
+
+    funcs[2].machine_id = 10;
+
+    funcs[3].machine_id = 40;
+    funcs[3].body_call_count = 1;
+    funcs[3].body_call_targets[0] = 50;
+
+    funcs[4].machine_id = 50;
+    funcs[4].has_tail_call_target = true;
+    funcs[4].tail_call_target = 40;
+
+    funcs[5].machine_id = 60;
+    funcs[5].body_call_count = 1;
+    funcs[5].body_call_targets[0] = 60;
+
+    let idx: |bsp|::MachineIndex = |bsp|::build_machine_index(@funcs, 6);
+    require_true(|bsp|::lookup_machine_function(@idx, 10) == 2);
+    require_true(|bsp|::lookup_machine_function(@idx, 20) == 1);
+    require_true(|bsp|::lookup_machine_function(@idx, 30) == 0);
+    require_true(|bsp|::lookup_machine_function(@idx, 99) == 6);
+
+    let res: |bsp|::BottomUpOrderResult = |bsp|::compute_bottom_up_order(@funcs, 6);
+    require_true(res.function_count == 6);
+    // Direct call counts: fn 2 (machine 10) called twice, fn 1 once, fn 3 twice, fn 4 once, fn 5 once.
+    require_true(res.call_counts[0] == 0 && res.call_counts[1] == 1 && res.call_counts[2] == 2);
+    require_true(res.call_counts[3] == 2 && res.call_counts[4] == 1 && res.call_counts[5] == 1);
+    // Cycle flags: fn 0, 1, 2 acyclic; fn 3, 4 mutually cyclic; fn 5 self-loop cyclic.
+    require_true(!res.in_cycle[0] && !res.in_cycle[1] && !res.in_cycle[2]);
+    require_true(res.in_cycle[3] && res.in_cycle[4] && res.in_cycle[5]);
+    // Bottom-up order: leaf fn 2 emitted first; caller fn 0 emitted after fn 1 and fn 2.
+    require_true(res.order[0] == 2);
+    require_true(res.order[4] == 0);
+    require_true(res.order[5] == 5);
+}
+
+public machine test_baseline_simd_candidate_and_gate()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    mutable caller: |bsp|::BaselineSimdFunctionProfile;
+    caller.has_packed_op = true;
+
+    mutable packed_leaf: |bsp|::BaselineSimdFunctionProfile;
+    packed_leaf.total_instructions = 64;
+    packed_leaf.block_count = 4;
+    packed_leaf.has_packed_op = true;
+    require_true(|bsp|::is_baseline_simd_candidate(@caller, @packed_leaf));
+
+    // Non-leaf callee rejected even with packed ops.
+    mutable non_leaf: |bsp|::BaselineSimdFunctionProfile = packed_leaf;
+    non_leaf.call_count = 1;
+    require_true(!|bsp|::is_baseline_simd_candidate(@caller, @non_leaf));
+
+    // Vector carrier (16-byte local slot) leaf admitted.
+    mutable carrier_leaf: |bsp|::BaselineSimdFunctionProfile;
+    carrier_leaf.total_instructions = 80;
+    carrier_leaf.block_count = 3;
+    carrier_leaf.local_slot_count = 1;
+    carrier_leaf.local_slot_byte_sizes[0] = 16;
+    require_true(|bsp|::is_baseline_simd_candidate(@caller, @carrier_leaf));
+
+    // Tiny helper (<= 24 insts, <= 2 blocks) admitted when caller has packed ops,
+    // rejected when > 24 insts or when caller has no packed/vector carriers.
+    mutable tiny_helper: |bsp|::BaselineSimdFunctionProfile;
+    tiny_helper.total_instructions = 24;
+    tiny_helper.block_count = 2;
+    require_true(|bsp|::is_baseline_simd_candidate(@caller, @tiny_helper));
+
+    mutable plain_caller: |bsp|::BaselineSimdFunctionProfile;
+    require_true(!|bsp|::is_baseline_simd_candidate(@plain_caller, @tiny_helper));
+
+    tiny_helper.total_instructions = 25;
+    require_true(!|bsp|::is_baseline_simd_candidate(@caller, @tiny_helper));
+
+    // Baseline normalization gate skips when both passes are already selected.
+    require_true(|bsp|::should_run_baseline_simd_normalization(true, true, true, false, false));
+    require_true(|bsp|::should_run_baseline_simd_normalization(true, true, true, true, false));
+    require_true(!|bsp|::should_run_baseline_simd_normalization(true, true, true, true, true));
+    require_true(!|bsp|::should_run_baseline_simd_normalization(false, true, true, false, false));
+}
+
+public machine test_split_call_site_provenance()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // TailCall with return edge 99 + entry edge 42, work on both return edge and op 7.
+    mutable tail_in: |bsp|::CallSiteProvenanceInput;
+    tail_in.call_operation_id = 7;
+    tail_in.has_tail_return_edge = true;
+    tail_in.tail_return_edge_id = 99;
+    tail_in.edge_count = 2;
+    tail_in.edges[0] = 42;
+    tail_in.edges[1] = 99;
+    tail_in.obligation_count = 1;
+    tail_in.work_count = 2;
+    tail_in.work[0] = |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 99, work_units: 5 };
+    tail_in.work[1] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_OPERATION,
+        site_id: 7,
+        work_units: 3
+    };
+
+    let tail_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@tail_in);
+    require_true(tail_res.valid && tail_res.has_entry && tail_res.entry_operation_id == 7);
+    require_true(tail_res.entry_edge_count == 1 && tail_res.entry_edges[0] == 42);
+    require_true(tail_res.entry_work_count == 1 && tail_res.entry_work[0].work_units == 3);
+    require_true(tail_res.tail_exit_work_count == 1 && tail_res.tail_exit_work[0].work_units == 5);
+
+    // Unclaimed work site on TailCall is rejected.
+    mutable bad_tail: |bsp|::CallSiteProvenanceInput = tail_in;
+    bad_tail.work[1] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_EDGE,
+        site_id: 777,
+        work_units: 1
+    };
+    require_true(!|bsp|::split_call_site_provenance(@bad_tail).valid);
+
+    // Non-tail call with operation work and zero edges succeeds.
+    mutable call_in: |bsp|::CallSiteProvenanceInput;
+    call_in.call_operation_id = 12;
+    call_in.has_tail_return_edge = false;
+    call_in.work_count = 1;
+    call_in.work[0] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_OPERATION,
+        site_id: 12,
+        work_units: 4
+    };
+    let call_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@call_in);
+    require_true(call_res.valid && call_res.has_entry && call_res.entry_work_count == 1);
+    require_true(call_res.tail_exit_work_count == 0);
+
+    // Non-tail call carrying edge provenance with work is rejected.
+    mutable bad_call: |bsp|::CallSiteProvenanceInput = call_in;
+    bad_call.edge_count = 1;
+    bad_call.edges[0] = 55;
+    require_true(!|bsp|::split_call_site_provenance(@bad_call).valid);
 }

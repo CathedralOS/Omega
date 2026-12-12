@@ -34,7 +34,9 @@ impl MachineIndex {
             .enumerate()
             .map(|(idx, function)| (function.machine, idx))
             .collect();
-        positions.sort_unstable();
+        if positions.len() > 1 && !positions.is_sorted() {
+            positions.sort_unstable();
+        }
         Self(positions)
     }
 
@@ -68,12 +70,16 @@ pub(super) fn compute_bottom_up_order(
     functions: &[SelectedFunction],
     machines: &MachineIndex,
 ) -> (Vec<usize>, Vec<bool>, Vec<usize>) {
+    const UNVISITED: usize = usize::MAX;
     let lookup_machine = |machine: MachineId| machines.function(machine);
     let n = functions.len();
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut edge_offsets = Vec::with_capacity(n + 1);
+    edge_offsets.push(0);
+    let mut edge_targets = Vec::new();
     let mut has_self_loop = vec![false; n];
     let mut call_counts = vec![0usize; n];
     for (idx, function) in functions.iter().enumerate() {
+        let row_start = edge_targets.len();
         for inst in function.instructions() {
             if let Some(SelectedCallTarget::Machine(target)) = inst.kind.call_target()
                 && let Some(target_idx) = lookup_machine(target)
@@ -81,8 +87,8 @@ pub(super) fn compute_bottom_up_order(
                 call_counts[target_idx] = call_counts[target_idx].saturating_add(1);
                 if target_idx == idx {
                     has_self_loop[idx] = true;
-                } else if !adj[idx].contains(&target_idx) {
-                    adj[idx].push(target_idx);
+                } else if !edge_targets[row_start..].contains(&target_idx) {
+                    edge_targets.push(target_idx);
                 }
             }
         }
@@ -94,79 +100,84 @@ pub(super) fn compute_bottom_up_order(
                 call_counts[target_idx] = call_counts[target_idx].saturating_add(1);
                 if target_idx == idx {
                     has_self_loop[idx] = true;
-                } else if !adj[idx].contains(&target_idx) {
-                    adj[idx].push(target_idx);
+                } else if !edge_targets[row_start..].contains(&target_idx) {
+                    edge_targets.push(target_idx);
                 }
             }
         }
+        edge_offsets.push(edge_targets.len());
     }
 
     struct TarjanState<'a> {
-        adj: &'a [Vec<usize>],
-        index: usize,
-        indices: Vec<Option<usize>>,
+        edge_offsets: &'a [usize],
+        edge_targets: &'a [usize],
+        has_self_loop: &'a [bool],
+        next_discovery: usize,
+        discovery_index: Vec<usize>,
         lowlink: Vec<usize>,
         on_stack: Vec<bool>,
         stack: Vec<usize>,
-        sccs: Vec<Vec<usize>>,
+        order: Vec<usize>,
+        in_cycle: Vec<bool>,
     }
 
     fn strongconnect(v: usize, state: &mut TarjanState<'_>) {
-        let v_idx = state.index;
-        state.indices[v] = Some(v_idx);
+        let v_idx = state.next_discovery;
+        state.discovery_index[v] = v_idx;
         state.lowlink[v] = v_idx;
-        state.index += 1;
+        state.next_discovery += 1;
         state.stack.push(v);
         state.on_stack[v] = true;
 
-        for &w in &state.adj[v] {
-            if state.indices[w].is_none() {
+        let edge_range = state.edge_offsets[v]..state.edge_offsets[v + 1];
+        for edge_pos in edge_range {
+            let w = state.edge_targets[edge_pos];
+            let w_discovery = state.discovery_index[w];
+            if w_discovery == UNVISITED {
                 strongconnect(w, state);
                 state.lowlink[v] = state.lowlink[v].min(state.lowlink[w]);
             } else if state.on_stack[w] {
-                state.lowlink[v] = state.lowlink[v].min(state.indices[w].unwrap());
+                state.lowlink[v] = state.lowlink[v].min(w_discovery);
             }
         }
 
         if state.lowlink[v] == v_idx {
-            let mut scc = Vec::new();
+            let scc_start = state.order.len();
             while let Some(w) = state.stack.pop() {
                 state.on_stack[w] = false;
-                scc.push(w);
+                state.order.push(w);
                 if w == v {
                     break;
                 }
             }
-            state.sccs.push(scc);
+            let scc_slice = &state.order[scc_start..];
+            if scc_slice.len() > 1 || (scc_slice.len() == 1 && state.has_self_loop[scc_slice[0]]) {
+                for &member in scc_slice {
+                    state.in_cycle[member] = true;
+                }
+            }
         }
     }
 
+    // Tarjan emits SCCs directly into `order` in reverse topological order: callees come first.
     let mut state = TarjanState {
-        adj: &adj,
-        index: 0,
-        indices: vec![None; n],
+        edge_offsets: &edge_offsets,
+        edge_targets: &edge_targets,
+        has_self_loop: &has_self_loop,
+        next_discovery: 0,
+        discovery_index: vec![UNVISITED; n],
         lowlink: vec![0; n],
         on_stack: vec![false; n],
-        stack: Vec::new(),
-        sccs: Vec::new(),
+        stack: Vec::with_capacity(n.min(64)),
+        order: Vec::with_capacity(n),
+        in_cycle: vec![false; n],
     };
     for v in 0..n {
-        if state.indices[v].is_none() {
+        if state.discovery_index[v] == UNVISITED {
             strongconnect(v, &mut state);
         }
     }
-
-    // Tarjan emits SCCs in reverse topological order: callees come first.
-    let mut order = Vec::with_capacity(n);
-    let mut in_cycle = vec![false; n];
-    for scc in state.sccs {
-        let cyclic = scc.len() > 1 || (scc.len() == 1 && has_self_loop[scc[0]]);
-        for v in scc {
-            in_cycle[v] = cyclic;
-            order.push(v);
-        }
-    }
-    (order, in_cycle, call_counts)
+    (state.order, state.in_cycle, call_counts)
 }
 
 pub(super) fn total_instructions(function: &SelectedFunction) -> usize {
@@ -254,6 +265,13 @@ pub(super) fn inline_with_policy(
         return Ok(());
     }
     let env = build_inline_env(environment)?;
+    let edge_copy_rows = EdgeCopyRows {
+        copy_i64_row: env.copy_row,
+        copy_i64_class: env.copy_class,
+        copy_128: env.copy_128,
+        copy_256: env.copy_256,
+        copy_512: env.copy_512,
+    };
     // Inlining never changes any function's `machine`, so one index serves all lookups.
     let machines = MachineIndex::new(functions);
     let (order, in_cycle, call_counts) = compute_bottom_up_order(functions, &machines);
@@ -356,13 +374,6 @@ pub(super) fn inline_with_policy(
             }
         }
         if simplify_unmodified || caller_inlined_any {
-            let edge_copy_rows = EdgeCopyRows {
-                copy_i64_row: env.copy_row,
-                copy_i64_class: env.copy_class,
-                copy_128: env.copy_128,
-                copy_256: env.copy_256,
-                copy_512: env.copy_512,
-            };
             fold_edge_transfer_chains(&mut functions[caller_idx], &edge_copy_rows)?;
             merge_single_predecessor_blocks(&mut functions[caller_idx]);
             if simplify_unmodified
@@ -426,9 +437,9 @@ fn is_baseline_simd_candidate(caller: &SelectedFunction, callee: &SelectedFuncti
     if function_has_packed_or_asm(callee) || function_has_vector_carrier(callee) {
         return true;
     }
-    (function_has_packed_or_asm(caller) || function_has_vector_carrier(caller))
-        && callee_insts <= TINY_SIMD_HELPER_INSTRUCTIONS
+    callee_insts <= TINY_SIMD_HELPER_INSTRUCTIONS
         && callee.blocks.len() <= TINY_SIMD_HELPER_BLOCKS
+        && (function_has_packed_or_asm(caller) || function_has_vector_carrier(caller))
 }
 
 /// Normalizes packed SIMD wrappers and 128-bit vector carriers at baseline so
@@ -439,10 +450,13 @@ pub(crate) fn normalize_baseline_simd(
     environment: &ValidatedTargetRegisterEnvironment,
     selections: &OptimizationSelections,
 ) -> Result<(), StructuralRewriteError> {
-    if !program
-        .plan
-        .contracts
-        .allows_opportunistic_vector_registers()
+    let run_inline = !selections.contains(Optimization::SelectedAcyclicCallInlining);
+    let run_promote = !selections.contains(Optimization::SelectedPackedVectorPromotion);
+    if (!run_inline && !run_promote)
+        || !program
+            .plan
+            .contracts
+            .allows_opportunistic_vector_registers()
         || !supports_target(environment)
         || !program.plan.functions.iter().any(function_has_packed_op)
     {
@@ -450,7 +464,7 @@ pub(crate) fn normalize_baseline_simd(
     }
     let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
     let contracts = Arc::clone(&program.plan.contracts);
-    if !selections.contains(Optimization::SelectedAcyclicCallInlining) {
+    if run_inline {
         inline_with_policy(
             &mut functions,
             environment,
@@ -463,10 +477,12 @@ pub(crate) fn normalize_baseline_simd(
             is_baseline_simd_candidate,
         )?;
     }
-    if !selections.contains(Optimization::SelectedPackedVectorPromotion) {
+    if run_promote {
         promote_packed_functions(&mut functions, environment)?;
     }
-    functions.sort_by_key(|function| function.machine);
+    if functions.len() > 1 && !functions.is_sorted_by_key(|function| function.machine) {
+        functions.sort_by_key(|function| function.machine);
+    }
     let plan = Arc::make_mut(&mut program.plan);
     *plan = SelectedInstructionPlan {
         contracts: Arc::clone(&plan.contracts),
