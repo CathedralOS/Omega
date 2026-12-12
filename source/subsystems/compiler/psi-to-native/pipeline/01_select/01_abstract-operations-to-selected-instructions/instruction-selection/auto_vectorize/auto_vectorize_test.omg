@@ -1,0 +1,169 @@
+use auto_vectorize.omg as av;
+
+public trait AutoVectorizeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_domains_ops_and_header_matching()
+    satisfies AutoVectorizeTests::run
+    crashes? Trap
+{
+    let d_u8: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_INT, 1u8);
+    require_true(d_u8.valid && d_u8.vector_lanes == 16u64 && d_u8.index_shift == 0u8);
+    let d_i16: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_INT, 2u8);
+    require_true(d_i16.valid && d_i16.vector_lanes == 8u64 && d_i16.index_shift == 1u8);
+    let d_f32: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_FLOAT32, 4u8);
+    require_true(d_f32.valid && d_f32.vector_lanes == 4u64 && d_f32.index_shift == 2u8);
+    let d_bad: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_FLOAT32, 2u8);
+    require_true(!d_bad.valid);
+
+    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_ADD, 1u8) == |av|::VEC_OP_ADD_U8X16);
+    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_MUL, 1u8) == |av|::VEC_OP_NONE);
+    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_MUL, 2u8) == |av|::VEC_OP_MUL_I16X8);
+    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_F32_MUL, 4u8) == |av|::VEC_OP_MUL_F32X4);
+
+    // U64LessThan: lhs=iv, rhs=limit, body=taken, exit=fallthrough.
+    let m_lt: |av|::HeaderBranchMatch = |av|::match_header_branch(true, 10u32, 20u32, |av|::TERM_BRANCH_U64_LT, 2u64, 3u64);
+    require_true(m_lt.matched && m_lt.iv_register == 10u32 && m_lt.limit_register == 20u32 && m_lt.body_block == 2u64 && m_lt.exit_block == 3u64);
+    // U64GreaterOrEqual: taken=exit, fallthrough=body.
+    let m_ge: |av|::HeaderBranchMatch = |av|::match_header_branch(true, 10u32, 20u32, |av|::TERM_BRANCH_U64_GE, 3u64, 2u64);
+    require_true(m_ge.matched && m_ge.body_block == 2u64 && m_ge.exit_block == 3u64);
+    // U64GreaterThan: limit > iv => iv=rhs, limit=lhs.
+    let m_gt: |av|::HeaderBranchMatch = |av|::match_header_branch(true, 20u32, 10u32, |av|::TERM_BRANCH_U64_GT, 2u64, 3u64);
+    require_true(m_gt.matched && m_gt.iv_register == 10u32 && m_gt.limit_register == 20u32 && m_gt.body_block == 2u64);
+}
+
+public machine test_stage03_disjointness_chain_and_policy_admission()
+    satisfies AutoVectorizeTests::run
+    crashes? Trap
+{
+    // CFG: B0 (entry -> B1), B1 (header: lt -> B2, exit -> B4), B2 (body1 -> B3), B3 (body2 -> B1), B4 (exit).
+    let cfg: [|av|::CfgBlockSummary; 5] = [
+        |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: 1u64, succ1: 0u64 },
+        |av|::CfgBlockSummary {
+            term_kind: |av|::TERM_BRANCH_U64_LT,
+            succ0: 2u64,
+            succ1: 4u64
+        },
+        |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: 3u64, succ1: 0u64 },
+        |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: 1u64, succ1: 0u64 },
+        |av|::CfgBlockSummary { term_kind: |av|::TERM_OTHER, succ0: 0u64, succ1: 0u64 }
+    ];
+    mutable preds: [|av|::BlockPredEntry; 5];
+    |av|::build_unique_predecessors(@cfg[..], @mutable preds[..]);
+    require_true(preds[1u64].state == |av|::PRED_MULTIPLE);
+    require_true(preds[2u64].state == |av|::PRED_SINGLE && preds[2u64].pred_block == 1u64);
+    require_true(preds[3u64].state == |av|::PRED_SINGLE && preds[3u64].pred_block == 2u64);
+
+    mutable chain: [u64; 8];
+    let chain_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain(@cfg[..], @preds[..], 1u64, 2u64, @mutable chain[..]);
+    require_true(chain_res.ok && chain_res.block_count == 2u64 && chain[0u64] == 2u64 && chain[1u64] == 3u64);
+
+    // Stage-03 disjointness & policy admission.
+    let params: [|av|::StructuralParamDesc; 3] = [
+        |av|::StructuralParamDesc {
+            place_id: 1u32,
+            access: |av|::ACCESS_MUTABLE_BORROW,
+            view_access_kind: |av|::VIEW_NONE
+        },
+        |av|::StructuralParamDesc {
+            place_id: 2u32,
+            access: |av|::ACCESS_SHARED_BORROW,
+            view_access_kind: |av|::VIEW_NONE
+        },
+        |av|::StructuralParamDesc {
+            place_id: 3u32,
+            access: |av|::ACCESS_SHARED_BORROW,
+            view_access_kind: |av|::VIEW_MUTABLE_OR_WRITE_ONLY
+        }
+    ];
+    let locals: [u32; 1] = [10u32];
+    let load_regs: [u32; 2] = [100u32, 101u32];
+    let load_places: [u32; 2] = [2u32, 10u32];
+    let good_policy: |av|::AutoVecPolicyInput = |av|::AutoVecPolicyInput {
+        elem_size: 4u8,
+        saw_int_op: false,
+        saw_float_op: true,
+        has_binary_op: true,
+        iv_updated_in_place: true,
+        has_single_store: true,
+        dst_base_register: 102u32,
+        dst_place_id: 1u32
+    };
+    let ok_res: |av|::AutoVecPolicyResult = |av|::admit_vectorizable_loop_policy(good_policy, true, @params[..], @locals[..], @load_regs[..], @load_places[..]);
+    require_true(ok_res.admitted && ok_res.domain.domain_kind == |av|::DOMAIN_FLOAT32 && ok_res.domain.vector_lanes == 4u64);
+
+    // Shared-borrow mutable-view parameter (place 3) is also exclusively writable!
+    let view_policy: |av|::AutoVecPolicyInput = |av|::AutoVecPolicyInput {
+        elem_size: 4u8,
+        saw_int_op: true,
+        saw_float_op: false,
+        has_binary_op: true,
+        iv_updated_in_place: true,
+        has_single_store: true,
+        dst_base_register: 102u32,
+        dst_place_id: 3u32
+    };
+    let view_res: |av|::AutoVecPolicyResult = |av|::admit_vectorizable_loop_policy(
+        view_policy,
+        true,
+        @params[..],
+        @locals[..],
+        @load_regs[..],
+        @load_places[..]
+    );
+    require_true(view_res.admitted && view_res.domain.domain_kind == |av|::DOMAIN_INT);
+
+    // Aliasing base register (100u32 == load_regs[0]) MUST be rejected.
+    let alias_policy: |av|::AutoVecPolicyInput = |av|::AutoVecPolicyInput {
+        elem_size: 4u8,
+        saw_int_op: true,
+        saw_float_op: false,
+        has_binary_op: true,
+        iv_updated_in_place: true,
+        has_single_store: true,
+        dst_base_register: 100u32,
+        dst_place_id: 1u32
+    };
+    let alias_res: |av|::AutoVecPolicyResult = |av|::admit_vectorizable_loop_policy(
+        alias_policy,
+        true,
+        @params[..],
+        @locals[..],
+        @load_regs[..],
+        @load_places[..]
+    );
+    require_true(!alias_res.admitted);
+
+    // Missing structural contract MUST be rejected.
+    let no_contract: |av|::AutoVecPolicyResult = |av|::admit_vectorizable_loop_policy(
+        good_policy,
+        false,
+        @params[..],
+        @locals[..],
+        @load_regs[..],
+        @load_places[..]
+    );
+    require_true(!no_contract.admitted);
+}
