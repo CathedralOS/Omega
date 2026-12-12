@@ -183,10 +183,15 @@ impl PreparedScalarArgument {
         let mut cells = Vec::with_capacity(self.cells.len());
         for prepared in self.cells {
             let access = prepared.loan_access(self.access);
-            let borrowed =
-                match views.binary_search_by(|(candidate, _, _)| candidate.cmp(&prepared.source)) {
-                    Ok(position) => {
-                        let (_, prior, previous) = &views[position];
+            let borrowed = if let Some((last_key, prior, previous)) = views.last() {
+                match prepared.source.cmp(last_key) {
+                    std::cmp::Ordering::Greater => {
+                        let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
+                        let borrowed = lifetime.lend(original, access)?;
+                        views.push((prepared.source.clone(), access, borrowed.clone()));
+                        borrowed
+                    }
+                    std::cmp::Ordering::Equal => {
                         if !access.may_alias(*prior) {
                             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                                 "component inputs overlap an exclusive scalar home",
@@ -194,16 +199,35 @@ impl PreparedScalarArgument {
                         }
                         previous.clone()
                     }
-                    Err(position) => {
-                        let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
-                        let borrowed = lifetime.lend(original, access)?;
-                        views.insert(
-                            position,
-                            (prepared.source.clone(), access, borrowed.clone()),
-                        );
-                        borrowed
-                    }
-                };
+                    std::cmp::Ordering::Less => match views
+                        .binary_search_by(|(candidate, _, _)| candidate.cmp(&prepared.source))
+                    {
+                        Ok(position) => {
+                            let (_, prior, previous) = &views[position];
+                            if !access.may_alias(*prior) {
+                                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                                    "component inputs overlap an exclusive scalar home",
+                                ));
+                            }
+                            previous.clone()
+                        }
+                        Err(position) => {
+                            let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
+                            let borrowed = lifetime.lend(original, access)?;
+                            views.insert(
+                                position,
+                                (prepared.source.clone(), access, borrowed.clone()),
+                            );
+                            borrowed
+                        }
+                    },
+                }
+            } else {
+                let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
+                let borrowed = lifetime.lend(original, access)?;
+                views.push((prepared.source.clone(), access, borrowed.clone()));
+                borrowed
+            };
             cells.push((prepared, borrowed));
         }
         Ok(LentScalarArgument {
