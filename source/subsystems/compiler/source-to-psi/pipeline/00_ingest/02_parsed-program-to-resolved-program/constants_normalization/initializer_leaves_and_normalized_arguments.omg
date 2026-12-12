@@ -52,26 +52,34 @@ public machine scalar_leaf_requires_evaluation(
 machine find_declared_field_index(
     sorted_declared_hashes: @[u64],
     target_hash: u64,
-    low: u64,
-    high: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    terminates?
+    requires low_index <= sorted_declared_hashes.length && remaining_span <= sorted_declared_hashes.length - low_index
+    terminates by remaining_span
 {
-    transition low >= high {
+    transition remaining_span == 0u64 {
         true -> sorted_declared_hashes.length,
         false -> {
-            let middle: u64 = low +% ((high - low) >> 1u64);
-            transition middle >= sorted_declared_hashes.length {
-                true -> sorted_declared_hashes.length,
-                false -> {
-                    let current: u64 = sorted_declared_hashes[middle];
-                    match current == target_hash {
-                        true -> middle,
-                        false ->
-                            match current < target_hash {
-                                true -> find_declared_field_index(sorted_declared_hashes, target_hash, middle +% 1u64, high),
-                                false -> find_declared_field_index(sorted_declared_hashes, target_hash, low, middle)
+            let remaining_after_mid: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span <= remaining_after_mid && half_span <= sorted_declared_hashes.length - low_index {
+                false -> sorted_declared_hashes.length,
+                true -> {
+                    let middle: u64 = low_index + half_span;
+                    transition middle >= sorted_declared_hashes.length {
+                        true -> sorted_declared_hashes.length,
+                        false -> {
+                            let current: u64 = sorted_declared_hashes[middle];
+                            match current == target_hash {
+                                true -> middle,
+                                false ->
+                                    match current < target_hash {
+                                        true -> find_declared_field_index(sorted_declared_hashes, target_hash, middle + 1u64, remaining_after_mid - half_span),
+                                        false -> find_declared_field_index(sorted_declared_hashes, target_hash, low_index, half_span)
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -83,14 +91,15 @@ machine clear_counts(
     counts: @mutable [u32],
     slot_index: u64
 )
-    terminates?
+    requires slot_index <= counts.length
+    terminates by counts.length - slot_index
 {
     transition slot_index >= counts.length {
         true -> {
         },
         false -> {
             counts[slot_index] = 0u32;
-            clear_counts(counts, slot_index +% 1u64)
+            clear_counts(counts, slot_index + 1u64)
         }
     }
 }
@@ -101,7 +110,8 @@ machine count_hash_occurrences(
     scan_index: u64,
     matched_count: u32
 ) -> u32
-    terminates?
+    requires scan_index <= hashes.length
+    terminates by hashes.length - scan_index
 {
     transition scan_index >= hashes.length {
         true -> matched_count,
@@ -110,7 +120,7 @@ machine count_hash_occurrences(
                 true -> matched_count +% 1u32,
                 false -> matched_count
             };
-            count_hash_occurrences(hashes, target_hash, scan_index +% 1u64, next_count)
+            count_hash_occurrences(hashes, target_hash, scan_index + 1u64, next_count)
         }
     }
 }
@@ -121,9 +131,7 @@ public machine validate_struct_literal_field_roster(
     sorted_declared_hashes: @[u64],
     authored_field_hashes: @[u64],
     declared_hit_counts: @mutable [u32]
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition authored_field_hashes.length != sorted_declared_hashes.length || declared_hit_counts.length < sorted_declared_hashes.length {
         true -> ROSTER_STATUS_LENGTH_MISMATCH,
         false -> {
@@ -139,7 +147,8 @@ public machine validate_struct_literal_field_roster(
         declared_hit_counts: @mutable [u32],
         authored_index: u64
     )
-        terminates?
+        requires authored_index <= authored_field_hashes.length
+        terminates by authored_field_hashes.length - authored_index
     {
         transition authored_index >= authored_field_hashes.length {
             true -> {
@@ -154,7 +163,7 @@ public machine validate_struct_literal_field_roster(
                     false -> {
                     }
                 };
-                tally_declared_hits(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, authored_index +% 1u64)
+                tally_declared_hits(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, authored_index + 1u64)
             }
         }
     }
@@ -165,7 +174,8 @@ public machine validate_struct_literal_field_roster(
         declared_hit_counts: @mutable [u32],
         authored_index: u64
     ) -> u32
-        terminates?
+        requires authored_index <= authored_field_hashes.length
+        terminates by authored_field_hashes.length - authored_index
     {
         transition authored_index >= authored_field_hashes.length {
             true -> ROSTER_STATUS_OK,
@@ -176,7 +186,7 @@ public machine validate_struct_literal_field_roster(
                     true ->
                         match declared_hit_counts[declared_index] != 1u32 {
                             true -> ROSTER_STATUS_DUPLICATE_FIELD,
-                            false -> verify_authored_fields(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, authored_index +% 1u64)
+                            false -> verify_authored_fields(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, authored_index + 1u64)
                         },
                     false ->
                         match count_hash_occurrences(authored_field_hashes, target_hash, 0u64, 0u32) != 1u32 {

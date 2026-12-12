@@ -6,8 +6,7 @@ use proposition_and_math_scope.omg;
 
 public trait Stage02ClauseResolutionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -44,7 +43,6 @@ machine assert_equal_bool(
 public machine test_zero_fold_and_data_zero_gate_evaluation()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: field symbol 10 (folds to 0)
     // Node 1: collection measure on node 0 (folds to 0)
@@ -138,7 +136,6 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
 public machine test_guarded_case_selection_and_lexical_subject_ambiguity()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     mutable selections: [|domain_zero_gates|::GuardedCaseSelectionRow; 2];
     selections[0u64] = |domain_zero_gates|::GuardedCaseSelectionRow { subject_storage_hash: 500u64, variant_symbol: 20u32 };
@@ -182,7 +179,6 @@ public machine test_guarded_case_selection_and_lexical_subject_ambiguity()
 public machine test_local_arrow_binder_collection_order()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: Arrow (has_binder=true, domain=1, codomain=2)
     // Node 1: Arrow (has_binder=true, domain=3, codomain=3)
@@ -241,7 +237,6 @@ public machine test_local_arrow_binder_collection_order()
 public machine test_sort_level_binder_shadowing_and_fast_skip_predicates()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     // Innermost binder `u` (symbol 61) shadows outer `u` (symbol 60).
     mutable binders: [|mathematical_binders_and_clauses|::LevelBinderRow; 2];
@@ -310,7 +305,6 @@ public machine test_sort_level_binder_shadowing_and_fast_skip_predicates()
 public machine test_guarded_case_selection_and_subject_identity()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     // 0: Name(head=10, sym=10, path=1) — `x`
     // 1: Member(member=20, receiver=0) — `x.field`
@@ -469,7 +463,6 @@ public machine test_guarded_case_selection_and_subject_identity()
 public machine test_lexical_subject_and_contract_result_rules()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     let locals: [|contract_and_case_guards|::LocalSymbolRow; 3] = [
         |contract_and_case_guards|::LocalSymbolRow { name_hash: 100u64, symbol: 7u32 },
@@ -529,7 +522,6 @@ public machine test_lexical_subject_and_contract_result_rules()
 public machine test_proposition_match_roles_and_shadowing()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |proposition_and_math_scope|::PROP_ABSENT;
     let empty_node: |proposition_and_math_scope|::PropExprNode = |proposition_and_math_scope|::PropExprNode {
@@ -691,7 +683,6 @@ public machine test_proposition_match_roles_and_shadowing()
 public machine test_proposition_call_trait_state_and_foundation_app()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |proposition_and_math_scope|::PROP_ABSENT;
     let empty_node: |proposition_and_math_scope|::PropExprNode = |proposition_and_math_scope|::PropExprNode {
@@ -797,7 +788,6 @@ public machine test_proposition_call_trait_state_and_foundation_app()
 public machine test_mathematical_type_enter_leave_arrow_scoping()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     let absent: u32 = |proposition_and_math_scope|::PROP_ABSENT;
     // Outer scope has x -> 10.
@@ -930,7 +920,6 @@ public machine test_mathematical_type_enter_leave_arrow_scoping()
 public machine test_type_reference_needs_value_resolution_and_callable_gates()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_UNIT, false), false);
     assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_CALLABLE, true), false);
@@ -952,7 +941,6 @@ public machine test_type_reference_needs_value_resolution_and_callable_gates()
 public machine test_contract_expr_action_and_unresolved_call_classification()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(
         |contract_value_symbols|::classify_contract_expr_action(|contract_value_symbols|::EXPR_LITERAL_OR_BLOCK) as u32,
@@ -990,7 +978,6 @@ public machine test_contract_expr_action_and_unresolved_call_classification()
 public machine test_contract_reserved_result_marking()
     satisfies Stage02ClauseResolutionTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(1u64, true, true), true);
     assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(2u64, true, true), false);

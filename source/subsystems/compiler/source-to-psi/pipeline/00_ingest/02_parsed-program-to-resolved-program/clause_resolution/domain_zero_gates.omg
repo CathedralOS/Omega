@@ -84,14 +84,15 @@ machine field_symbol_belongs_to_data(
     target_symbol: u32,
     field_index: u64
 ) -> bool
-    terminates?
+    requires field_index <= field_symbols.length
+    terminates by field_symbols.length - field_index
 {
     transition field_index >= field_symbols.length {
         true -> false,
         false ->
             match field_symbols[field_index] == target_symbol {
                 true -> true,
-                false -> field_symbol_belongs_to_data(field_symbols, target_symbol, field_index +% 1u64)
+                false -> field_symbol_belongs_to_data(field_symbols, target_symbol, field_index + 1u64)
             }
     }
 }
@@ -204,9 +205,7 @@ public machine zero_fold_expression(
     data_field_symbols: @[u32],
     expression_index: u32,
     remaining_steps: u32
-) -> ZeroFoldValue
-    terminates?
-{
+) -> ZeroFoldValue {
     mutable work_stack: [FoldWorkFrame; 32];
     mutable value_stack: [ZeroFoldValue; 32];
     work_stack[0u64] = FoldWorkFrame { expression_index: expression_index, stage: 0u32 };
@@ -221,7 +220,7 @@ public machine zero_fold_expression(
         value_depth: u64,
         remaining_steps: u32
     ) -> ZeroFoldValue
-        terminates?
+        terminates by remaining_steps
     {
         transition work_depth == 0u64 {
             true ->
@@ -430,7 +429,7 @@ machine any_expression_gates_zero(
     fact_offset: u64,
     remaining_count: u64
 ) -> bool
-    terminates?
+    terminates by remaining_count
 {
     transition remaining_count == 0u64 || fact_offset >= fact_expression_indices.length {
         true -> false,
@@ -450,7 +449,7 @@ machine any_variant_fact_is_constant_false(
     fact_offset: u64,
     remaining_count: u64
 ) -> bool
-    terminates?
+    terminates by remaining_count
 {
     transition remaining_count == 0u64 || fact_offset >= fact_expression_indices.length {
         true -> false,
@@ -469,9 +468,7 @@ public machine evaluate_data_zero_gate(
     nodes: @[ZeroFoldExpressionNode],
     data_field_symbols: @[u32],
     fact_expression_indices: @[u32]
-) -> bool
-    terminates?
-{
+) -> bool {
     let membership_gates: bool = summary.has_membership_fact && (summary.all_memberships_admit_zero == false);
     transition membership_gates {
         true -> true,
@@ -504,9 +501,7 @@ public machine resolve_guarded_case_member(
     variant_fields: @[VariantPayloadFieldRow],
     receiver_storage_hash: u64,
     member_name_hash: u64
-) -> GuardedCaseMemberResult
-    terminates?
-{
+) -> GuardedCaseMemberResult {
     let agreed_variant: u32 = find_agreed_variant(selections, receiver_storage_hash, 0u64, CLAUSE_ABSENT);
     transition agreed_variant == CLAUSE_ABSENT {
         true -> GuardedCaseMemberResult {
@@ -537,17 +532,18 @@ public machine resolve_guarded_case_member(
         selection_index: u64,
         chosen_variant: u32
     ) -> u32
-        terminates?
+        requires selection_index <= selections.length
+        terminates by selections.length - selection_index
     {
         transition selection_index >= selections.length {
             true -> chosen_variant,
             false -> {
                 let row: GuardedCaseSelectionRow = selections[selection_index];
                 match row.subject_storage_hash == receiver_storage_hash {
-                    false -> find_agreed_variant(selections, receiver_storage_hash, selection_index +% 1u64, chosen_variant),
+                    false -> find_agreed_variant(selections, receiver_storage_hash, selection_index + 1u64, chosen_variant),
                     true ->
                         match chosen_variant == CLAUSE_ABSENT || chosen_variant == row.variant_symbol {
-                            true -> find_agreed_variant(selections, receiver_storage_hash, selection_index +% 1u64, row.variant_symbol),
+                            true -> find_agreed_variant(selections, receiver_storage_hash, selection_index + 1u64, row.variant_symbol),
                             false -> CLAUSE_ABSENT
                         }
                 }
@@ -562,7 +558,8 @@ public machine resolve_guarded_case_member(
         field_index: u64,
         matched_field: u32
     ) -> u32
-        terminates?
+        requires field_index <= variant_fields.length
+        terminates by variant_fields.length - field_index
     {
         transition field_index >= variant_fields.length {
             true -> matched_field,
@@ -570,10 +567,10 @@ public machine resolve_guarded_case_member(
                 let row: VariantPayloadFieldRow = variant_fields[field_index];
                 let matches: bool = row.variant_symbol == variant_symbol && row.field_name_hash == member_name_hash;
                 match matches {
-                    false -> find_unique_variant_field(variant_fields, variant_symbol, member_name_hash, field_index +% 1u64, matched_field),
+                    false -> find_unique_variant_field(variant_fields, variant_symbol, member_name_hash, field_index + 1u64, matched_field),
                     true ->
                         match matched_field == CLAUSE_ABSENT {
-                            true -> find_unique_variant_field(variant_fields, variant_symbol, member_name_hash, field_index +% 1u64, row.field_symbol),
+                            true -> find_unique_variant_field(variant_fields, variant_symbol, member_name_hash, field_index + 1u64, row.field_symbol),
                             false -> CLAUSE_ABSENT
                         }
                 }
@@ -587,9 +584,7 @@ public machine resolve_guarded_case_member(
 public machine resolve_lexical_subject_binding(
     local_symbols: @[LexicalSymbolRow],
     target_name_hash: u64
-) -> LexicalSubjectResult
-    terminates?
-{
+) -> LexicalSubjectResult {
     scan_locals(local_symbols, target_name_hash, 0u64, CLAUSE_ABSENT)
 
     machine scan_locals(
@@ -598,7 +593,8 @@ public machine resolve_lexical_subject_binding(
         local_index: u64,
         first_match: u32
     ) -> LexicalSubjectResult
-        terminates?
+        requires local_index <= local_symbols.length
+        terminates by local_symbols.length - local_index
     {
         transition local_index >= local_symbols.length {
             true ->
@@ -609,10 +605,10 @@ public machine resolve_lexical_subject_binding(
             false -> {
                 let row: LexicalSymbolRow = local_symbols[local_index];
                 match row.name_hash == target_name_hash {
-                    false -> scan_locals(local_symbols, target_name_hash, local_index +% 1u64, first_match),
+                    false -> scan_locals(local_symbols, target_name_hash, local_index + 1u64, first_match),
                     true ->
                         match first_match == CLAUSE_ABSENT {
-                            true -> scan_locals(local_symbols, target_name_hash, local_index +% 1u64, row.symbol),
+                            true -> scan_locals(local_symbols, target_name_hash, local_index + 1u64, row.symbol),
                             false -> LexicalSubjectResult { status: LEXICAL_BINDING_AMBIGUOUS, symbol: CLAUSE_ABSENT }
                         }
                 }

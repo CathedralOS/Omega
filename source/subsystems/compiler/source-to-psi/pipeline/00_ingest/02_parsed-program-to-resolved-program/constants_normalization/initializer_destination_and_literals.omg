@@ -76,6 +76,27 @@ machine clamp_u64_to_u32(
     }
 }
 
+machine compute_step_budget(
+    initial_depth: u64,
+    node_count: u64,
+    stack_capacity: u64
+) -> u64 {
+    let capped_nodes: u64 = match node_count <= 4294967295u64 {
+        true -> node_count,
+        false -> 4294967295u64
+    };
+    let capped_stack: u64 = match stack_capacity <= 4294967294u64 {
+        true -> stack_capacity,
+        false -> 4294967294u64
+    };
+    let worst_pushes: u64 = capped_nodes * (capped_stack + 1u64);
+    let max_u64: u64 = 18446744073709551615u64;
+    match initial_depth <= max_u64 - worst_pushes {
+        true -> initial_depth + worst_pushes,
+        false -> max_u64
+    }
+}
+
 // Iterative work-stack verification that every node in an initializer tree is a
 // scalar literal, payloadless case, array literal, or struct literal.
 public machine validate_literal_initializer_tree(
@@ -83,14 +104,14 @@ public machine validate_literal_initializer_tree(
     child_indices: @[u32],
     root_node: u32,
     work_stack: @mutable [u32]
-) -> bool
-    terminates?
-{
-    transition (root_node as u64) >= nodes.length || work_stack.length == 0u64 {
+) -> bool {
+    let stack_capacity: u64 = work_stack.length;
+    transition (root_node as u64) >= nodes.length || stack_capacity == 0u64 {
         true -> false,
         false -> {
             work_stack[0u64] = root_node;
-            drain_literal_nodes(nodes, child_indices, work_stack, 1u64)
+            let step_budget: u64 = compute_step_budget(1u64, nodes.length, stack_capacity);
+            drain_literal_nodes(nodes, child_indices, work_stack, 1u64, step_budget)
         }
     }
 
@@ -101,7 +122,7 @@ public machine validate_literal_initializer_tree(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by child_remaining
     {
         transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
             true -> stack_depth,
@@ -116,46 +137,53 @@ public machine validate_literal_initializer_tree(
         nodes: @[LiteralInitializerNode],
         child_indices: @[u32],
         work_stack: @mutable [u32],
-        stack_depth: u64
+        stack_depth: u64,
+        remaining_steps: u64
     ) -> bool
-        terminates?
+        terminates by remaining_steps
     {
         transition stack_depth == 0u64 {
             true -> true,
             false -> {
-                let popped_depth: u64 = stack_depth - 1u64;
-                transition popped_depth >= work_stack.length {
+                transition remaining_steps == 0u64 {
                     true -> false,
                     false -> {
-                        let node_index: u32 = work_stack[popped_depth];
-                        transition (node_index as u64) >= nodes.length {
+                        let popped_depth: u64 = stack_depth - 1u64;
+                        let next_steps: u64 = remaining_steps - 1u64;
+                        transition popped_depth >= work_stack.length {
                             true -> false,
                             false -> {
-                                let node: LiteralInitializerNode = nodes[node_index as u64];
-                                match node.node_kind {
-                                    0u32 -> drain_literal_nodes(nodes, child_indices, work_stack, popped_depth),
-                                    1u32 -> drain_literal_nodes(nodes, child_indices, work_stack, popped_depth),
-                                    2u32 -> {
-                                        let next_depth: u64 = push_child_nodes(
-                                            child_indices,
-                                            node.child_start as u64,
-                                            node.child_count as u64,
-                                            work_stack,
-                                            popped_depth
-                                        );
-                                        drain_literal_nodes(nodes, child_indices, work_stack, next_depth)
-                                    },
-                                    3u32 -> {
-                                        let next_depth: u64 = push_child_nodes(
-                                            child_indices,
-                                            node.child_start as u64,
-                                            node.child_count as u64,
-                                            work_stack,
-                                            popped_depth
-                                        );
-                                        drain_literal_nodes(nodes, child_indices, work_stack, next_depth)
-                                    },
-                                    _ -> false
+                                let node_index: u32 = work_stack[popped_depth];
+                                transition (node_index as u64) >= nodes.length {
+                                    true -> false,
+                                    false -> {
+                                        let node: LiteralInitializerNode = nodes[node_index as u64];
+                                        match node.node_kind {
+                                            0u32 -> drain_literal_nodes(nodes, child_indices, work_stack, popped_depth, next_steps),
+                                            1u32 -> drain_literal_nodes(nodes, child_indices, work_stack, popped_depth, next_steps),
+                                            2u32 -> {
+                                                let next_depth: u64 = push_child_nodes(
+                                                    child_indices,
+                                                    node.child_start as u64,
+                                                    node.child_count as u64,
+                                                    work_stack,
+                                                    popped_depth
+                                                );
+                                                drain_literal_nodes(nodes, child_indices, work_stack, next_depth, next_steps)
+                                            },
+                                            3u32 -> {
+                                                let next_depth: u64 = push_child_nodes(
+                                                    child_indices,
+                                                    node.child_start as u64,
+                                                    node.child_count as u64,
+                                                    work_stack,
+                                                    popped_depth
+                                                );
+                                                drain_literal_nodes(nodes, child_indices, work_stack, next_depth, next_steps)
+                                            },
+                                            _ -> false
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -172,7 +200,7 @@ machine find_declared_field_type(
     remaining_fields: u64,
     target_field_symbol: u32
 ) -> u32
-    terminates?
+    terminates by remaining_fields
 {
     transition remaining_fields == 0u64 || field_offset >= declared_fields.length {
         true -> DESTINATION_ABSENT,
@@ -197,17 +225,25 @@ public machine propagate_initializer_destinations(
     root_type_node: u32,
     root_expression_node: u32,
     work_stack: @mutable [DestinationWorkItem]
-) -> DestinationWalkResult
-    terminates?
-{
-    transition work_stack.length == 0u64 {
+) -> DestinationWalkResult {
+    let stack_capacity: u64 = work_stack.length;
+    transition stack_capacity == 0u64 {
         true -> DestinationWalkResult { carrier_matched: true, collected_numeric_leaf_count: 0u32 },
         false -> {
             work_stack[0u64] = DestinationWorkItem {
                 type_node: root_type_node,
                 expression_node: root_expression_node
             };
-            drain_destination_stack(type_nodes, declared_fields, expressions, array_element_indices, authored_fields, work_stack, 1u64, 0u64)
+            let capped_types: u64 = match type_nodes.length <= 2147483647u64 {
+                true -> type_nodes.length,
+                false -> 2147483647u64
+            };
+            let capped_expressions: u64 = match expressions.length <= 2147483647u64 {
+                true -> expressions.length,
+                false -> 2147483647u64
+            };
+            let step_budget: u64 = compute_step_budget(1u64, capped_types + capped_expressions, stack_capacity);
+            drain_destination_stack(type_nodes, declared_fields, expressions, array_element_indices, authored_fields, work_stack, 1u64, 0u64, step_budget)
         }
     }
 
@@ -219,7 +255,7 @@ public machine propagate_initializer_destinations(
         work_stack: @mutable [DestinationWorkItem],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by element_remaining
     {
         transition element_remaining == 0u64 || element_offset >= array_element_indices.length || stack_depth >= work_stack.length {
             true -> stack_depth,
@@ -243,7 +279,7 @@ public machine propagate_initializer_destinations(
         work_stack: @mutable [DestinationWorkItem],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by authored_remaining
     {
         transition authored_remaining == 0u64 || authored_offset >= authored_fields.length || stack_depth >= work_stack.length {
             true -> stack_depth,
@@ -282,9 +318,10 @@ public machine propagate_initializer_destinations(
         authored_fields: @[AuthoredFieldValueRow],
         work_stack: @mutable [DestinationWorkItem],
         stack_depth: u64,
-        leaf_count: u64
+        leaf_count: u64,
+        remaining_steps: u64
     ) -> DestinationWalkResult
-        terminates?
+        terminates by remaining_steps
     {
         transition stack_depth == 0u64 {
             true -> DestinationWalkResult {
@@ -292,37 +329,25 @@ public machine propagate_initializer_destinations(
                     collected_numeric_leaf_count: clamp_u64_to_u32(leaf_count)
                 },
             false -> {
-                let popped_depth: u64 = stack_depth - 1u64;
-                transition popped_depth >= work_stack.length {
+                transition remaining_steps == 0u64 {
                     true -> DestinationWalkResult {
                             carrier_matched: false,
                             collected_numeric_leaf_count: clamp_u64_to_u32(leaf_count)
                         },
                     false -> {
-                        let work: DestinationWorkItem = work_stack[popped_depth];
-                        let type_index: u64 = work.type_node as u64;
-                        let expression_index: u64 = work.expression_node as u64;
-                        transition type_index >= type_nodes.length || expression_index >= expressions.length {
-                            true ->
-                                drain_destination_stack(
-                                    type_nodes,
-                                    declared_fields,
-                                    expressions,
-                                    array_element_indices,
-                                    authored_fields,
-                                    work_stack,
-                                    popped_depth,
-                                    leaf_count
-                                ),
+                        let popped_depth: u64 = stack_depth - 1u64;
+                        let next_steps: u64 = remaining_steps - 1u64;
+                        transition popped_depth >= work_stack.length {
+                            true -> DestinationWalkResult {
+                                    carrier_matched: false,
+                                    collected_numeric_leaf_count: clamp_u64_to_u32(leaf_count)
+                                },
                             false -> {
-                                let destination: DestinationTypeNode = type_nodes[type_index];
-                                let expression_node: DestinationExpressionNode = expressions[expression_index];
-                                match expression_node.node_kind == DESTINATION_EXPRESSION_NUMERIC {
-                                    true -> {
-                                        let next_leaves: u64 = match destination.node_kind == DESTINATION_TYPE_BUILTIN_NUMERIC {
-                                            true -> leaf_count +% 1u64,
-                                            false -> leaf_count
-                                        };
+                                let work: DestinationWorkItem = work_stack[popped_depth];
+                                let type_index: u64 = work.type_node as u64;
+                                let expression_index: u64 = work.expression_node as u64;
+                                transition type_index >= type_nodes.length || expression_index >= expressions.length {
+                                    true ->
                                         drain_destination_stack(
                                             type_nodes,
                                             declared_fields,
@@ -331,15 +356,17 @@ public machine propagate_initializer_destinations(
                                             authored_fields,
                                             work_stack,
                                             popped_depth,
-                                            next_leaves
-                                        )
-                                    },
-                                    false ->
-                                        match destination.node_kind {
-                                            1u32 -> {
-                                                work_stack[popped_depth] = DestinationWorkItem {
-                                                    type_node: destination.inner_type_node,
-                                                    expression_node: work.expression_node
+                                            leaf_count,
+                                            next_steps
+                                        ),
+                                    false -> {
+                                        let destination: DestinationTypeNode = type_nodes[type_index];
+                                        let expression_node: DestinationExpressionNode = expressions[expression_index];
+                                        match expression_node.node_kind == DESTINATION_EXPRESSION_NUMERIC {
+                                            true -> {
+                                                let next_leaves: u64 = match destination.node_kind == DESTINATION_TYPE_BUILTIN_NUMERIC {
+                                                    true -> leaf_count +% 1u64,
+                                                    false -> leaf_count
                                                 };
                                                 drain_destination_stack(
                                                     type_nodes,
@@ -348,21 +375,18 @@ public machine propagate_initializer_destinations(
                                                     array_element_indices,
                                                     authored_fields,
                                                     work_stack,
-                                                    popped_depth +% 1u64,
-                                                    leaf_count
+                                                    popped_depth,
+                                                    next_leaves,
+                                                    next_steps
                                                 )
                                             },
-                                            2u32 ->
-                                                match expression_node.node_kind == DESTINATION_EXPRESSION_ARRAY {
-                                                    true -> {
-                                                        let next_depth: u64 = push_array_elements(
-                                                            destination.inner_type_node,
-                                                            array_element_indices,
-                                                            expression_node.child_start as u64,
-                                                            expression_node.child_count as u64,
-                                                            work_stack,
-                                                            popped_depth
-                                                        );
+                                            false ->
+                                                match destination.node_kind {
+                                                    1u32 -> {
+                                                        work_stack[popped_depth] = DestinationWorkItem {
+                                                            type_node: destination.inner_type_node,
+                                                            expression_node: work.expression_node
+                                                        };
                                                         drain_destination_stack(
                                                             type_nodes,
                                                             declared_fields,
@@ -370,95 +394,126 @@ public machine propagate_initializer_destinations(
                                                             array_element_indices,
                                                             authored_fields,
                                                             work_stack,
-                                                            next_depth,
-                                                            leaf_count
+                                                            popped_depth +% 1u64,
+                                                            leaf_count,
+                                                            next_steps
                                                         )
                                                     },
-                                                    false ->
-                                                        drain_destination_stack(
-                                                            type_nodes,
-                                                            declared_fields,
-                                                            expressions,
-                                                            array_element_indices,
-                                                            authored_fields,
-                                                            work_stack,
-                                                            popped_depth,
-                                                            leaf_count
-                                                        )
-                                                },
-                                            3u32 ->
-                                                match expression_node.node_kind == DESTINATION_EXPRESSION_STRUCT || expression_node.node_kind == DESTINATION_EXPRESSION_VARIANT_NAME {
-                                                    false ->
-                                                        drain_destination_stack(
-                                                            type_nodes,
-                                                            declared_fields,
-                                                            expressions,
-                                                            array_element_indices,
-                                                            authored_fields,
-                                                            work_stack,
-                                                            popped_depth,
-                                                            leaf_count
-                                                        ),
-                                                    true -> {
-                                                        let nominal_matches: bool = destination.type_symbol != DESTINATION_ABSENT && expression_node.actual_type_symbol != DESTINATION_ABSENT
-                                                            && destination.type_symbol == expression_node.actual_type_symbol;
-                                                        match nominal_matches {
+                                                    2u32 ->
+                                                        match expression_node.node_kind == DESTINATION_EXPRESSION_ARRAY {
+                                                            true -> {
+                                                                let next_depth: u64 = push_array_elements(
+                                                                    destination.inner_type_node,
+                                                                    array_element_indices,
+                                                                    expression_node.child_start as u64,
+                                                                    expression_node.child_count as u64,
+                                                                    work_stack,
+                                                                    popped_depth
+                                                                );
+                                                                drain_destination_stack(
+                                                                    type_nodes,
+                                                                    declared_fields,
+                                                                    expressions,
+                                                                    array_element_indices,
+                                                                    authored_fields,
+                                                                    work_stack,
+                                                                    next_depth,
+                                                                    leaf_count,
+                                                                    next_steps
+                                                                )
+                                                            },
                                                             false ->
-                                                                DestinationWalkResult {
-                                                                    carrier_matched: false,
-                                                                    collected_numeric_leaf_count: clamp_u64_to_u32(leaf_count)
-                                                                },
-                                                            true ->
-                                                                match expression_node.node_kind == DESTINATION_EXPRESSION_STRUCT {
+                                                                drain_destination_stack(
+                                                                    type_nodes,
+                                                                    declared_fields,
+                                                                    expressions,
+                                                                    array_element_indices,
+                                                                    authored_fields,
+                                                                    work_stack,
+                                                                    popped_depth,
+                                                                    leaf_count,
+                                                                    next_steps
+                                                                )
+                                                        },
+                                                    3u32 ->
+                                                        match expression_node.node_kind == DESTINATION_EXPRESSION_STRUCT || expression_node.node_kind == DESTINATION_EXPRESSION_VARIANT_NAME {
+                                                            false ->
+                                                                drain_destination_stack(
+                                                                    type_nodes,
+                                                                    declared_fields,
+                                                                    expressions,
+                                                                    array_element_indices,
+                                                                    authored_fields,
+                                                                    work_stack,
+                                                                    popped_depth,
+                                                                    leaf_count,
+                                                                    next_steps
+                                                                ),
+                                                            true -> {
+                                                                let nominal_matches: bool = destination.type_symbol != DESTINATION_ABSENT && expression_node.actual_type_symbol != DESTINATION_ABSENT
+                                                                    && destination.type_symbol == expression_node.actual_type_symbol;
+                                                                match nominal_matches {
                                                                     false ->
-                                                                        drain_destination_stack(
-                                                                            type_nodes,
-                                                                            declared_fields,
-                                                                            expressions,
-                                                                            array_element_indices,
-                                                                            authored_fields,
-                                                                            work_stack,
-                                                                            popped_depth,
-                                                                            leaf_count
-                                                                        ),
-                                                                    true -> {
-                                                                        let next_depth: u64 = push_struct_fields(
-                                                                            declared_fields,
-                                                                            destination.field_start as u64,
-                                                                            destination.field_count as u64,
-                                                                            authored_fields,
-                                                                            expression_node.child_start as u64,
-                                                                            expression_node.child_count as u64,
-                                                                            work_stack,
-                                                                            popped_depth
-                                                                        );
-                                                                        drain_destination_stack(
-                                                                            type_nodes,
-                                                                            declared_fields,
-                                                                            expressions,
-                                                                            array_element_indices,
-                                                                            authored_fields,
-                                                                            work_stack,
-                                                                            next_depth,
-                                                                            leaf_count
-                                                                        )
-                                                                    }
+                                                                        DestinationWalkResult {
+                                                                            carrier_matched: false,
+                                                                            collected_numeric_leaf_count: clamp_u64_to_u32(leaf_count)
+                                                                        },
+                                                                    true ->
+                                                                        match expression_node.node_kind == DESTINATION_EXPRESSION_STRUCT {
+                                                                            false ->
+                                                                                drain_destination_stack(
+                                                                                    type_nodes,
+                                                                                    declared_fields,
+                                                                                    expressions,
+                                                                                    array_element_indices,
+                                                                                    authored_fields,
+                                                                                    work_stack,
+                                                                                    popped_depth,
+                                                                                    leaf_count,
+                                                                                    next_steps
+                                                                                ),
+                                                                            true -> {
+                                                                                let next_depth: u64 = push_struct_fields(
+                                                                                    declared_fields,
+                                                                                    destination.field_start as u64,
+                                                                                    destination.field_count as u64,
+                                                                                    authored_fields,
+                                                                                    expression_node.child_start as u64,
+                                                                                    expression_node.child_count as u64,
+                                                                                    work_stack,
+                                                                                    popped_depth
+                                                                                );
+                                                                                drain_destination_stack(
+                                                                                    type_nodes,
+                                                                                    declared_fields,
+                                                                                    expressions,
+                                                                                    array_element_indices,
+                                                                                    authored_fields,
+                                                                                    work_stack,
+                                                                                    next_depth,
+                                                                                    leaf_count,
+                                                                                    next_steps
+                                                                                )
+                                                                            }
+                                                                        }
                                                                 }
-                                                        }
-                                                    }
-                                                },
-                                            _ ->
-                                                drain_destination_stack(
-                                                    type_nodes,
-                                                    declared_fields,
-                                                    expressions,
-                                                    array_element_indices,
-                                                    authored_fields,
-                                                    work_stack,
-                                                    popped_depth,
-                                                    leaf_count
-                                                )
+                                                            }
+                                                        },
+                                                    _ ->
+                                                        drain_destination_stack(
+                                                            type_nodes,
+                                                            declared_fields,
+                                                            expressions,
+                                                            array_element_indices,
+                                                            authored_fields,
+                                                            work_stack,
+                                                            popped_depth,
+                                                            leaf_count,
+                                                            next_steps
+                                                        )
+                                                }
                                         }
+                                    }
                                 }
                             }
                         }

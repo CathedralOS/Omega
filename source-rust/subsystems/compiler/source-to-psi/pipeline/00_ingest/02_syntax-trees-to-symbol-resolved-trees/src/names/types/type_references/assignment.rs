@@ -115,7 +115,9 @@ impl TraitParameterSlotTable {
                 traits.push((trait_definition.symbol, start, end));
             }
         }
-        traits.sort_by_key(|(symbol, _, _)| symbol.arena_index());
+        if traits.len() > 1 && !traits.is_sorted_by_key(|(symbol, _, _)| symbol.arena_index()) {
+            traits.sort_by_key(|(symbol, _, _)| symbol.arena_index());
+        }
         Self { traits, flags }
     }
 
