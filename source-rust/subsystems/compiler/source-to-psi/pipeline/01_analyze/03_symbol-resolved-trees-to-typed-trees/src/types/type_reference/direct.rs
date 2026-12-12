@@ -130,6 +130,9 @@ pub(super) fn lower_application_arguments(
     arguments: &[resolved::types::TypeReference],
     exposure: Option<AuthoredDeclarationSelectionExposure>,
 ) -> Result<Vec<typed::types::TypeReferenceHandle>, Diagnostic> {
+    if arguments.is_empty() {
+        return Ok(Vec::new());
+    }
     let parameters = super::trait_parameters(source, declaration);
     arguments
         .iter()
@@ -257,25 +260,29 @@ pub(super) fn lower_operand_with_retention(
                 )
             } else {
                 let source_arguments = source_trees.child_type_references(generic.arguments);
-                integer_family_width(source_trees, generic, source_arguments)?;
-                let lowered_arguments = lower_application_arguments(
-                    source_trees,
-                    origins,
-                    typed_trees,
-                    generic.base_symbol,
-                    source_arguments,
-                    exposure,
-                )?;
-                super::validate_owned_provider_argument(
-                    source_trees,
-                    typed_trees,
-                    generic.base_symbol,
-                    generic.base_name.source_span(),
-                    &lowered_arguments,
-                )?;
-                let arguments = typed_trees
-                    .type_reference_table
-                    .insert_type_reference_handles(lowered_arguments);
+                let arguments = if source_arguments.is_empty() {
+                    arena::HandleSpan::empty()
+                } else {
+                    integer_family_width(source_trees, generic, source_arguments)?;
+                    let lowered_arguments = lower_application_arguments(
+                        source_trees,
+                        origins,
+                        typed_trees,
+                        generic.base_symbol,
+                        source_arguments,
+                        exposure,
+                    )?;
+                    super::validate_owned_provider_argument(
+                        source_trees,
+                        typed_trees,
+                        generic.base_symbol,
+                        generic.base_name.source_span(),
+                        &lowered_arguments,
+                    )?;
+                    typed_trees
+                        .type_reference_table
+                        .insert_type_reference_handles(lowered_arguments)
+                };
 
                 super::retain_type_reference_selection_with_origins(
                     source_trees,
@@ -411,21 +418,29 @@ pub(crate) fn check_fixed_array_extent_carriers(
                     continue;
                 }
                 let site = symbols.symbol_source_span(*symbol).unwrap_or_default();
-                let carrier = if let Some(parameter) =
-                    program.data_type_parameter_by_symbol(*symbol)
-                {
-                    let TypeParameterKind::Const { type_reference } = parameter.kind else {
-                        return Err(Diagnostic::error(
-                            "a fixed-array extent requires a const value",
-                        )
-                        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidFixedArrayExtent)
-                        .with_source_span(site));
-                    };
-                    type_reference
-                } else if let Some(constant) = program.const_declaration_by_symbol(*symbol) {
-                    constant.declared_type
-                } else {
-                    continue;
+                let carrier = match symbols.get(*symbol).kind {
+                    symbols::SymbolKind::TypeParameter => {
+                        let Some(parameter) = program.data_type_parameter_by_symbol(*symbol) else {
+                            continue;
+                        };
+                        let TypeParameterKind::Const { type_reference } = parameter.kind else {
+                            return Err(Diagnostic::error(
+                                "a fixed-array extent requires a const value",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::TypingRefusalKind::InvalidFixedArrayExtent,
+                            )
+                            .with_source_span(site));
+                        };
+                        type_reference
+                    }
+                    symbols::SymbolKind::Const => {
+                        let Some(constant) = program.const_declaration_by_symbol(*symbol) else {
+                            continue;
+                        };
+                        constant.declared_type
+                    }
+                    _ => continue,
                 };
                 (carrier, site)
             }
@@ -445,6 +460,11 @@ pub(crate) fn check_fixed_array_extent_carriers(
                 source_span,
                 ..
             } => {
+                if !symbols.symbols().nodes().is_valid(*machine)
+                    || symbols.get(*machine).kind != symbols::SymbolKind::Machine
+                {
+                    continue;
+                }
                 let Some(state) = program
                     .machine_by_symbol(*machine)
                     .and_then(|machine| program.machine_states(machine).first())
@@ -467,7 +487,14 @@ pub(crate) fn check_fixed_array_extent_carriers(
                     atom,
                     BuiltinTypeAtom::Integer(_) | BuiltinTypeAtom::Int | BuiltinTypeAtom::UInt
                 ),
-                None => program.data_definition_by_symbol(head).is_some(),
+                None => {
+                    symbols.symbols().nodes().is_valid(head)
+                        && matches!(
+                            symbols.get(head).kind,
+                            symbols::SymbolKind::Data | symbols::SymbolKind::Trait
+                        )
+                        && program.data_definition_by_symbol(head).is_some()
+                }
             }
         } else {
             !matches!(
@@ -635,12 +662,14 @@ pub(crate) fn lower_fixed_array_type(
                     .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
             })?;
     }
-    typed_trees
-        .type_reference_table
-        .attach_constant_origins(reference, origin)
-        .map_err(|reason| {
-            Diagnostic::error(reason)
-                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
-        })?;
+    if let Some(origin) = origin {
+        typed_trees
+            .type_reference_table
+            .attach_constant_origins(reference, [origin])
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+            })?;
+    }
     Ok(reference)
 }

@@ -10,45 +10,56 @@ pub(crate) fn retain_arithmetic_result_type(
     reference: TypeReferenceHandle,
     cast_domain: Option<ArithmeticDomain>,
 ) {
+    if !types.contains_type_reference(reference) {
+        return;
+    }
     let mut current = reference;
     let mut domain = None;
-    let mut visited_inline = [reference; 8];
-    let mut visited_inline_len = 0usize;
-    let mut visited_overflow = Vec::new();
-    let carrier = loop {
-        if !types.contains_type_reference(current)
-            || visited_inline[..visited_inline_len].contains(&current)
-            || visited_overflow.contains(&current)
-        {
-            return;
-        }
-        if visited_inline_len < visited_inline.len() {
-            visited_inline[visited_inline_len] = current;
-            visited_inline_len += 1;
-        } else {
-            visited_overflow.push(current);
-        }
-        match types.type_reference(current) {
-            TypeReferenceNode::Constrained {
-                base_type,
-                constraints,
-            } => {
-                let Some(constraints) = types.constraint_span(*constraints) else {
+    let carrier = match types.type_reference(reference) {
+        TypeReferenceNode::Named { symbol, .. } => *symbol,
+        TypeReferenceNode::Constrained { .. } => {
+            let mut visited_inline = [reference; 8];
+            let mut visited_inline_len = 0usize;
+            let mut visited_overflow = Vec::new();
+            loop {
+                if !types.contains_type_reference(current)
+                    || visited_inline[..visited_inline_len].contains(&current)
+                    || visited_overflow.contains(&current)
+                {
                     return;
-                };
-                for constraint in constraints {
-                    match constraint {
-                        TypeConstraintNode::ArithmeticDomain(policy) if domain.is_none() => {
-                            domain = Some(*policy);
-                        }
-                        _ => return,
-                    }
                 }
-                current = *base_type;
+                if visited_inline_len < visited_inline.len() {
+                    visited_inline[visited_inline_len] = current;
+                    visited_inline_len += 1;
+                } else {
+                    visited_overflow.push(current);
+                }
+                match types.type_reference(current) {
+                    TypeReferenceNode::Constrained {
+                        base_type,
+                        constraints,
+                    } => {
+                        let Some(constraints) = types.constraint_span(*constraints) else {
+                            return;
+                        };
+                        for constraint in constraints {
+                            match constraint {
+                                TypeConstraintNode::ArithmeticDomain(policy)
+                                    if domain.is_none() =>
+                                {
+                                    domain = Some(*policy);
+                                }
+                                _ => return,
+                            }
+                        }
+                        current = *base_type;
+                    }
+                    TypeReferenceNode::Named { symbol, .. } => break *symbol,
+                    _ => return,
+                }
             }
-            TypeReferenceNode::Named { symbol, .. } => break *symbol,
-            _ => return,
         }
+        _ => return,
     };
     if !matches!(
         source_symbols.builtin_type_atom(carrier),

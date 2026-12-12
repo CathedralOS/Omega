@@ -311,16 +311,14 @@ fn application_scanned<'source>(
         let definition = match selected_definition {
             Some(definition) => definition,
             None => {
-                let mut definitions = source
-                    .data_definitions
-                    .iter()
-                    .inspect(|_| {})
-                    .filter(|data| data.symbol == symbol);
-                let definition = definitions.next().ok_or_else(|| mismatch(name))?;
-                if definitions.next().is_some() {
+                let Some((position, duplicate)) = source.data_definitions.symbol_position(symbol)
+                else {
+                    return Err(mismatch(name));
+                };
+                if duplicate {
                     return Err(mismatch(name));
                 }
-                definition
+                &source.data_definitions[position as usize]
             }
         };
         selected = Some(validate_origin(
@@ -334,12 +332,20 @@ fn application_scanned<'source>(
         selected_definition = Some(definition);
     }
     if selected.is_none()
-        && source
-            .data_definitions
-            .iter()
-            .any(|definition| definition.symbol == symbol && definition.generic_instance.is_some())
+        && let Some((position, duplicate)) = source.data_definitions.symbol_position(symbol)
     {
-        return Err(mismatch(name));
+        let has_generic_instance = if duplicate {
+            source.data_definitions.iter().any(|definition| {
+                definition.symbol == symbol && definition.generic_instance.is_some()
+            })
+        } else {
+            source.data_definitions[position as usize]
+                .generic_instance
+                .is_some()
+        };
+        if has_generic_instance {
+            return Err(mismatch(name));
+        }
     }
     Ok(selected)
 }
