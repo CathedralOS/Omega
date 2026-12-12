@@ -90,8 +90,7 @@ public machine scan_one_paren_field(
             true -> {
                 prog.member_flags[mc_now] = mfl;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> next_i,
@@ -1297,7 +1296,7 @@ public machine scan_const(
         let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, v_s, v_l);
         let suf_ok: bool = |icor|::const_suffix_ok(src, t_s, t_l, parsed.suf_kind);
         let floating: bool = |icor|::span_eq_lit(src, t_s, t_l, "f32") || |icor|::span_eq_lit(src, t_s, t_l, "f64");
-        transition !floating && |icor|::tok_kind(ts, val_i) == |lex|::TOK_INT && |icor|::tok_kind(ts, val_i + 1) == |lex|::TOK_SEMI {
+        transition !floating && !|icor|::span_eq_lit(src, t_s, t_l, "bool") && |icor|::tok_kind(ts, val_i) == |lex|::TOK_INT && |icor|::tok_kind(ts, val_i + 1) == |lex|::TOK_SEMI {
             true ->
                 match parsed.ok && suf_ok {
                     true -> push_c(val_i + 2, flags, n_s, n_l, t_s, t_l, 0, 0, parsed.val, prog),
@@ -1359,13 +1358,14 @@ public machine scan_const(
     {
         let f32_type: bool = |icor|::span_eq_lit(src, t_s, t_l, "f32");
         let f64_type: bool = |icor|::span_eq_lit(src, t_s, t_l, "f64");
-        transition f32_type || f64_type {
-            true -> float_tokens(src, ts, start_i, semi_i, semi_i, flags, n_s, n_l, t_s, t_l, f64_type, prog),
+        let boolean: bool = |icor|::span_eq_lit(src, t_s, t_l, "bool");
+        transition f32_type || f64_type || boolean {
+            true -> scalar_tokens(src, ts, start_i, semi_i, semi_i, flags, n_s, n_l, t_s, t_l, f64_type, boolean, prog),
             _ -> finish_expression(src, ts, start_i, semi_i, flags, n_s, n_l, t_s, t_l, prog)
         }
     }
 
-    machine float_tokens(
+    machine scalar_tokens(
         src: @[u8],
         ts: @|lex|::TokenStream,
         first: u64,
@@ -1377,13 +1377,15 @@ public machine scan_const(
         t_s: u64,
         t_l: u64,
         f64_type: bool,
+        boolean: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         requires first < end, end <= semi_i, semi_i < |lex|::TOK_LAST
         terminates by end - first
     {
-        let diagnostic: u8 = match f64_type {
-            true -> |ptab|::CHK_CONST_F64_INITIALIZER,
+        let diagnostic: u8 = match {
+            boolean -> |ptab|::CHK_CONST_NOT_MATERIALIZABLE,
+            f64_type -> |ptab|::CHK_CONST_F64_INITIALIZER,
             _ -> |ptab|::CHK_CONST_F32_INITIALIZER
         };
         let last: u64 = end - 1;
@@ -1392,8 +1394,10 @@ public machine scan_const(
         let signed: bool = last > first && last - first == 1 && |icor|::tok_kind(ts, first) == |lex|::TOK_MINUS;
         transition {
             next < last && last <= semi_i && |icor|::tok_kind(ts, first) == |lex|::TOK_LPAREN && k == |lex|::TOK_RPAREN && (last - next) < (end - first) ->
-                float_tokens(src, ts, next, last, semi_i, flags, n_s, n_l, t_s, t_l, f64_type, prog),
-            (last == first || signed) && (k == |lex|::TOK_FLOAT || k == |lex|::TOK_INT) -> {
+                scalar_tokens(src, ts, next, last, semi_i, flags, n_s, n_l, t_s, t_l, f64_type, boolean, prog),
+            boolean && first == last && k == |lex|::TOK_TRUE -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, 1, prog),
+            boolean && first == last && k == |lex|::TOK_FALSE -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, 0, prog),
+            !boolean && (last == first || signed) && (k == |lex|::TOK_FLOAT || k == |lex|::TOK_INT) -> {
                 let number: |lex|::Token = ts.tokens[last];
                 let parsed: |lex|::ParsedFloat = parse_number(src, number, k, f64_type);
                 // An anonymous integer zero has no sign before landing. A decimal float does.
@@ -1413,12 +1417,23 @@ public machine scan_const(
                 match id > 0 && id < |arena|::MAX_DECLS {
                     true -> {
                         let prior: |ptab|::Decl = prog.decls[id];
-                        match prior.alias_type_len == 0 && |icor|::spans_eq(src, prior.ret_type_start, prior.ret_type_len, t_s, t_l) {
-                            true -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, prior.const_val, prog),
+                        let same_type: bool = |icor|::spans_eq(src, prior.ret_type_start, prior.ret_type_len, t_s, t_l);
+                        match {
+                            same_type && prior.alias_type_len == 0 -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, prior.const_val, prog),
+                            same_type && boolean && prior.const_val == |ptab|::PENDING_BOOLEAN ->
+                                push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, prior.alias_type_start, prior.alias_type_len, prior.const_val, prog),
                             _ -> |icor|::fail_zero_kind(prog, diagnostic, name.start)
                         }
                     },
                     _ -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, name.start)
+                }
+            },
+            boolean -> {
+                let start: u64 = |icor|::tok_start(ts, first);
+                let finish: u64 = |icor|::tok_end(ts, last);
+                transition finish > start {
+                    true -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, start, finish - start, |ptab|::PENDING_BOOLEAN, prog),
+                    _ -> |icor|::fail_zero_kind(prog, diagnostic, start)
                 }
             },
             _ -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, |icor|::tok_start(ts, first))
@@ -1718,7 +1733,7 @@ public machine scan_const(
                             let ns: u64 = |icor|::tok_start(ts, i);
                             let nl: u64 = ts.tokens[i].len;
                             let cid: u64 = find_prior_const(src, prog, ns, nl, prog.decl_count);
-                            transition cid > 0 && cid < |arena|::MAX_DECLS {
+                            transition cid > 0 && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) {
                                 true -> {
                                     vs[vn] = prog.decls[cid].const_val;
                                     walk(src, ts, prog, i + 1, end_i, false, vs, vn + 1, os, on)
@@ -1898,8 +1913,7 @@ public machine scan_one_param(
             true -> {
                 prog.param_flags[pc_now] = pfl;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> end_i,
@@ -3809,8 +3823,7 @@ public machine resolve_one_data_cleanup(
                 true -> {
                     prog.decls[i].const_val = cl_did;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             cl_did > 0
         },
@@ -4149,8 +4162,7 @@ machine tarjan_record_popped(
             true -> {
                 prog.term.scc_size[sid_u] = (ssz + 1) as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine push_topo(
@@ -4165,8 +4177,7 @@ machine tarjan_record_popped(
                 prog.term.topo_order[tc] = w as u16;
                 prog.term.topo_count = (tc + 1) as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -4197,17 +4208,14 @@ public machine tarjan_pop_scc(
                 let sid_u: u64 = sid as u64;
                 match w > 0 && w < |arena|::MAX_DECLS && sid_u > 0 && sid_u < |arena|::MAX_DECLS {
                     true -> tarjan_record_popped(prog, sc, w, sid, sid_u),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition w == root_u {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> walk_pop(prog, sc, root_u, sid, steps + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -5164,8 +5172,7 @@ public machine resolve_stream_const_expr(
     let did: u64 = prog.decl_count;
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> check_d(src, ts, prog, sidx, did),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine check_d(
@@ -5182,8 +5189,7 @@ public machine resolve_stream_const_expr(
         let el: u64 = d.alias_type_len;
         transition d.kind == |arena|::DECL_CONST && d.const_val == 0 && el > 0 && es <= src.length && el <= src.length - es {
             true -> eval_it(src, ts, prog, sidx, did, es, es + el),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -5210,8 +5216,7 @@ public machine resolve_stream_const_expr(
                     true -> {
                         prog.decls[did].const_val = res.val;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |lex|::reset_tokens(ts);
             },
@@ -5415,11 +5420,11 @@ public machine resolve_stream_const_expr(
                             _ -> 0
                         };
                         transition {
-                            cid > 0 && cid < |arena|::MAX_DECLS -> {
+                            cid > 0 && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) -> {
                                 vs[vn] = prog.decls[cid].const_val;
                                 walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on)
                             },
-                            eid > 0 && eid < |arena|::MAX_STREAM_DECLS -> {
+                            eid > 0 && eid < |arena|::MAX_STREAM_DECLS && !(sidx.entries[eid].ret_ty == 2 && sidx.entries[eid].const_val == |ptab|::PENDING_BOOLEAN) -> {
                                 vs[vn] = sidx.entries[eid].const_val;
                                 walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on)
                             },

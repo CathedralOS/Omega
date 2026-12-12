@@ -5466,6 +5466,43 @@ machine check_m6_data_aliases_and_property_bounds(
     require_true(test_check_m6_data_aliases_and_property_bounds(ts, prog, mono, ir, cs));
 }
 
+machine check_named_boolean_constants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let named_true: [u8; 132] = "const YES: bool = (true); const ACCEPTED: bool = YES; machine gate(valid: bool) requires valid {} machine main() { gate(ACCEPTED); }";
+    require_true(compile_and_check_mono(@named_true[..], ts, prog, mono, ir, cs));
+    let named_false: [u8; 109] = "const ACCEPTED: bool = false; machine gate(valid: bool) requires !valid {} machine main() { gate(ACCEPTED); }";
+    require_true(compile_and_check_mono(@named_false[..], ts, prog, mono, ir, cs));
+    let inverse: [u8; 108] = "const ACCEPTED: bool = true; machine gate(valid: bool) requires !valid {} machine main() { gate(ACCEPTED); }";
+    require_true(!compile_and_check_mono(@inverse[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let helper: [u8; 149] = "const ACCEPTED: bool = selected(); machine selected() -> bool { true } machine gate(valid: bool) requires valid {} machine main() { gate(ACCEPTED); }";
+    require_true(compile_and_check_mono(@helper[..], ts, prog, mono, ir, cs));
+    let wrong_helper: [u8; 150] = "const ACCEPTED: bool = selected(); machine selected() -> bool { false } machine gate(valid: bool) requires valid {} machine main() { gate(ACCEPTED); }";
+    require_true(!compile_and_check_mono(@wrong_helper[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let constrained: [u8; 121] = "const ACCEPTED: bool = selected(); machine selected() -> bool requires false { true } machine main() -> bool { ACCEPTED }";
+    require_true(!compile_and_check_mono(@constrained[..], ts, prog, mono, ir, cs) && ir.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
+    let unsupported: [u8; 149] = "const ACCEPTED: bool = selected(); machine selected() -> bool { let selected_value: bool = true; selected_value } machine main() -> bool { ACCEPTED }";
+    require_true(!compile_and_check_mono(@unsupported[..], ts, prog, mono, ir, cs) && ir.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
+    let alias_helper: [u8; 172] = "const YES: bool = selected(); const ACCEPTED: bool = YES; machine selected() -> bool { true } machine gate(valid: bool) requires valid {} machine main() { gate(ACCEPTED); }";
+    require_true(compile_and_check_mono(@alias_helper[..], ts, prog, mono, ir, cs));
+    let integer_helper: [u8; 68] = "machine selected() -> u64 { 1 } machine main() -> u64 { selected() }";
+    require_true(compile_and_check_mono(@integer_helper[..], ts, prog, mono, ir, cs));
+    let wrong_carrier: [u8; 102] = "const ACCEPTED: bool = selected(); machine selected() -> u64 { 1 } machine main() -> bool { ACCEPTED }";
+    require_true(!compile_and_check_mono(@wrong_carrier[..], ts, prog, mono, ir, cs) && prog.ok && !ir.ok);
+    let integer_marker: [u8; 99] = "const TWO: u64 = 2; machine gate(amount: u64) requires amount == 2 {} machine main() { gate(TWO); }";
+    require_true(compile_and_check_mono(@integer_marker[..], ts, prog, mono, ir, cs));
+    let not_boolean: [u8; 61] = "const ACCEPTED: bool = 1; machine main() -> bool { ACCEPTED }";
+    require_true(!compile_and_check_mono(@not_boolean[..], ts, prog, mono, ir, cs) && ir.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
+}
+
 machine check_type_equality_clause_boundaries(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

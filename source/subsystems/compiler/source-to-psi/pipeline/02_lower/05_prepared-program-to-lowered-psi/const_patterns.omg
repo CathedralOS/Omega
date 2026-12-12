@@ -361,7 +361,7 @@ public machine lower_int_or_const_pat(
             true -> (d.byte_size as u16),
             _ -> resolve_const_scalar_type(src, d.ret_type_start, d.ret_type_len)
         };
-        let ty_ok: bool = cty != |psi|::TY_NONE && (ty == |psi|::TY_NONE || cty == ty);
+        let ty_ok: bool = cty != |psi|::TY_NONE && (ty == |psi|::TY_NONE || cty == ty) && (cty != |psi|::TY_BOOL || d.const_val <= 1);
         transition ty_ok {
             true -> emit_const_val(cty, 0, d.const_val, p_pos, next_i, ir),
             _ -> fail_pat(ir, p_pos)

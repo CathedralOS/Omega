@@ -133,8 +133,7 @@ public machine ingest_source_with_stats(
             stats.files_count = res.file_count;
             stats.decls_count = res.decl_count;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     res
 }
@@ -494,8 +493,7 @@ machine check_program_collecting(
                     };
                     |cst|::record_refusal(log, 0, code, cs.err_inst, cs.err_pos);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             term_ok
         },
@@ -542,8 +540,7 @@ machine check_program_collecting(
                 };
                 |cst|::record_refusal(log, did, code, cs.err_inst, cs.err_pos);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         walk(src, project, ts, prog, mt, did + 1, ir, cs, log)
     }
@@ -563,8 +560,7 @@ machine check_program_collecting(
                 };
                 |cst|::record_refusal(log, 0, code, cs.err_inst, cs.err_pos);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition log.count > 0 {
             true -> {
@@ -676,8 +672,7 @@ public machine optimize_and_publish_checked_ir(
                             program.effects.dirty = 1;
                             program.effects.derived_reaches[declaration] = program.effects.derived_reaches[declaration] | original_reaches;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     result
                 }
@@ -798,8 +793,7 @@ public machine check_body_with_stats_prov(
     stats.specs_count = bounded_stats_count(|pir|::sat_add_u64(stats.specs_count as u64, new_specs));
     match result.lowered {
         true -> |pir|::pipeline_stats_record_ir(stats, ir.block_count, ir.inst_count, result.ok, result.optimized),
-        _ -> {
-        }
+        _ -> {}
     };
     result.ok
 }
@@ -894,12 +888,10 @@ public machine lower_with_return_origins(
                                 ir.places[root].field_count
                             ) {
                             true -> prepare_projected_writes(src, prog, mt, prov, ts, ir.places[root].elem_type, callee),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let descriptor: bool = instruction.type_id == |psi|::TY_BORROW || instruction.type_id == |psi|::TY_SLICE;
                 let needs_origin: bool = descriptor && instruction.op == |psi|::OP_CALL && callee > ir.decl_id && callee < |arena|::MAX_DECLS
@@ -1274,8 +1266,7 @@ machine decl_reachable_from_user(
     {
         transition i < 64 {
             true -> step_z(vis, i),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_z(
             vis: @mutable [u64; 64],
@@ -1305,8 +1296,7 @@ machine decl_reachable_from_user(
             true -> {
                 vis[w0] = 1u64 << (target_did & 63);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         q[0] = target_did as u16;
         bfs_pop(prog, @mutable vis, @mutable q, 0, 1)
@@ -1594,7 +1584,8 @@ public machine extract_build_providers(
                 l > 0 && |index|::span_eq_lit(src, s, l, @k_t[..]) -> |mcor|::ConstEvalRes { ok: true, val: 1 },
                 l > 0 && |index|::span_eq_lit(src, s, l, @k_f[..]) -> |mcor|::ConstEvalRes { ok: true, val: 0 },
                 ev.ok -> ev,
-                cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS -> |mcor|::ConstEvalRes { ok: true, val: prog.decls[cid].const_val },
+                cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) ->
+                    |mcor|::ConstEvalRes { ok: true, val: prog.decls[cid].const_val },
                 _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
             }
         }
@@ -2402,8 +2393,7 @@ public machine extract_build_providers(
         {
             transition cur_t <= ts.count && cur_t < 4090 && cur_a < end_a && out_env.count < 8 {
                 true -> step_gp(src, prog, ts, cur_t, cur_a, end_a, caller_env, out_env),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_gp(
@@ -2429,8 +2419,7 @@ public machine extract_build_providers(
             };
             let is_const: bool = tk == |lex|::TOK_CONST && btok_kind(ts, cur_t + 1) == |lex|::TOK_IDENT;
             transition {
-                tk == |lex|::TOK_GT || tk == |lex|::TOK_SHR || tk == |lex|::TOK_LPAREN -> {
-                },
+                tk == |lex|::TOK_GT || tk == |lex|::TOK_SHR || tk == |lex|::TOK_LPAREN -> {},
                 is_const -> record_gp_const(src, prog, ts, cur_t, s0, ae, next_a, end_a, caller_env, out_env),
                 _ -> bind_helper_gparams(src, prog, ts, cur_t + 1, cur_a, end_a, caller_env, out_env)
             }
@@ -2462,8 +2451,7 @@ public machine extract_build_providers(
                     out_env.val[idx] = cv.val;
                     out_env.count = idx + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let after_t: u64 = skip_to_gp_sep(ts, cur_t + 2);
             bind_helper_gparams(src, prog, ts, after_t, next_a, end_a, caller_env, out_env)
@@ -2781,8 +2769,7 @@ public machine extract_build_providers(
                 true -> {
                     _ = |arena|::bind_provider(out_prov, slot_did, canon_h, tgt_id, |arena|::PROV_CHECKED, impl_did);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             st.cur_i[idx] = after_call;
             run_frames(src, prog, ts, st, out_prov, steps + 1)
@@ -2820,8 +2807,7 @@ public machine extract_build_providers(
                 true -> {
                     _ = |arena|::bind_entry(out_prov, entry_did);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let next_i: u64 = match after_call > lp_i {
                 true -> after_call,
@@ -2903,8 +2889,7 @@ public machine extract_build_providers(
                     };
                     match h_i > 0 && h_i < 4090 && btok_kind(ts, h_i + 2) == |lex|::TOK_LT {
                         true -> bind_helper_gparams(src, prog, ts, h_i + 3, args_s, args_e, @caller_env, @mutable new_env),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     st.envs[slot] = new_env;
                     st.cur_i[slot] = open_b + 1;

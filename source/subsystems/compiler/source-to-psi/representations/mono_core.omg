@@ -116,13 +116,11 @@ public machine reset_mono(
                     true -> {
                         mono.buckets[b] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 clear_dirty(mono, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -137,8 +135,7 @@ public machine fail_mono(
             mono.err_code = code;
             mono.err_pos = pos;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     mono.ok = false;
     false
@@ -181,8 +178,7 @@ public machine load_subst(
                 out.arg_consts[k] = mono.arg_consts[base + k];
                 copy_k(mono, base, out, k + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1475,8 +1471,12 @@ public machine eval_scalar_const(
         requires cid < |arena|::MAX_DECLS
     {
         let d: |ptab|::Decl = prog.decls[cid];
+        let declared: u16 = match d.ret_type_len == 0 && d.byte_size == (|psi|::TY_BOOL as u64) {
+            true -> |psi|::TY_BOOL,
+            _ -> |arena|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
+        };
         ConstEvalRes {
-            ok: carrier == 0 || |arena|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len) == carrier,
+            ok: (carrier == 0 || declared == carrier) && (declared != |psi|::TY_BOOL || d.const_val <= 1),
             val: d.const_val
         }
     }
@@ -2128,8 +2128,7 @@ machine insert_mono_bucket(
                 mono.dirty_buckets[dc] = slot as u16;
                 mono.dirty_bucket_count = dc + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -2226,8 +2225,7 @@ machine write_mono_slots(
             mono.arg_consts[base + k] = subst.arg_consts[k];
             write_mono_slots(mono, base, subst, k + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 machine record_mono(
@@ -2601,20 +2599,17 @@ public machine alloc_mono_decl(
                         prog.decl_proof_flags[new_did] = prog.decl_proof_flags[template_id];
                         prog.ret_lifetime_mask[new_did] = prog.ret_lifetime_mask[template_id];
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match td.kind == |arena|::DECL_MACHINE && template_id < |arena|::MAX_DECLS && new_did < |arena|::MAX_DECLS {
                     true -> {
                         specialize_mono_effects(prog, template_id, new_did, subst);
                         resolve_mono_agg_ret_lifetime(src, prog, template_id, new_did);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition pushed && new_did < |arena|::MAX_DECLS && new_mid < MAX_MONOS {
             true -> record_mono(src, prog, mono, template_id, new_did, new_mid, subst, depth),
@@ -2632,8 +2627,7 @@ public machine alloc_mono_decl(
         let cb: EffAgg = agg_callable_args(prog, tpl_did, subst, 0, 0, 0, 0, 0, 0, 0, false, false);
         transition cb.has_cb {
             true -> apply_spec(prog, tpl_did, new_did, cb),
-            _ -> {
-            }
+            _ -> {}
         }
         machine agg_callable_args(
             prog: @|pops|::ProgramArena,
@@ -2800,16 +2794,14 @@ public machine alloc_mono_decl(
                 true -> {
                     prog.effects.decl_reaches[new_did] = (td_reach & (~cb.alias_reach)) | comb_reach;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let clear_topt: bool = (prog.term.has_terminates[tpl_did] & |arena|::TERM_OPT_OUT) != 0 && !cb.term_opt && !fx.term_opt && !fx.has_cb;
             match clear_topt {
                 true -> {
                     prog.term.has_terminates[new_did] = (prog.term.has_terminates[tpl_did] & (~|arena|::TERM_OPT_OUT)) | |arena|::TERM_PROMISED;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -2918,8 +2910,7 @@ public machine tws_fail(
         true -> {
             _ = fail_mono(mono, code, pos);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     stk.mode = 3;
     stk.val = ResolvedType {
@@ -4059,8 +4050,7 @@ machine resolve_mono_agg_ret_lifetime(
     transition td.ret_lifetime_origin == 0 && td.lifetime_count > 0 && td.ret_type_len > 0 && td.ret_type_start < src.length && td.ret_type_len <= src.length - td.ret_type_start
             && src[td.ret_type_start] != 64 {
         true -> scan_lt(src, prog, td, new_did, td.ret_type_start, td.ret_type_start + td.ret_type_len),
-        _ -> {
-        }
+        _ -> {}
     }
     machine scan_lt(
         src: @[u8],
@@ -4087,8 +4077,7 @@ machine resolve_mono_agg_ret_lifetime(
         };
         match lt_id > 0 && td.first_param <= |arena|::MAX_PARAMS && td.param_count <= 255 && td.first_param + td.param_count <= |arena|::MAX_PARAMS {
             true -> match_params(prog, new_did, td.first_param, td.param_count, lt_id, 0, 0, 0),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine find_tick(
@@ -4181,8 +4170,7 @@ machine resolve_mono_agg_ret_lifetime(
                         prog.decls[new_did].ret_lifetime_origin = orig;
                         prog.ret_lifetime_mask[new_did] = mask;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }
@@ -4311,8 +4299,7 @@ public machine fill_sat_impl_subst(
     out.template_decl = sat_did;
     transition has_args && sat_did > 0 && sat_did < |arena|::MAX_DECLS && args_s <= args_e && args_e <= src.length {
         true -> fill(src, prog, sat_did, args_s, args_e, cur_subst, 0, out),
-        _ -> {
-        }
+        _ -> {}
     }
     machine fill(
         src: @[u8],
@@ -4364,17 +4351,14 @@ public machine fill_sat_impl_subst(
                                 out.arg_types[nl_k] = tid;
                                 out.arg_count = (nl_k + 1) as u8;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         fill(src, prog, sat_did, next_c, end, cur_subst, nl_k + 1, out)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -5986,21 +5970,17 @@ public machine resolve_const_dom_for_owner(
                                     true -> {
                                         sub.arg_consts[seen] = prog.decls[cid].const_val;
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 fill_consts(src, prog, owner_did, fg, gc, k + 1, next_seen, sub)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine eval_arg(

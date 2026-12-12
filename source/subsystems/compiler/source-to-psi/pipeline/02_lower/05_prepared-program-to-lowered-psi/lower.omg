@@ -574,15 +574,13 @@ machine seed_params(
                         ir.place_inner_arr_len[pid] = in_rt.array_len;
                         ir.place_inner_elem_ty[pid] = in_rt.elem_type;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match acc_tid > 0 || |psi|::is_accessor_type(eff_ety0) {
                     true -> {
                         ir.place_is_accessor[pid] = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(src, prog, mono, first_p, p_count, idx + 1, ir)
             },
@@ -902,6 +900,23 @@ machine materialize_contract_observations(
             let instruction: |psi|::Inst = body.insts[instruction_index];
             let flags: u8 = body.inst_flags[instruction_index];
             let resolved: bool = match {
+                instruction.op == |lcor|::PENDING_BOOLEAN_INITIALIZER && instruction.dst > 0 && instruction.dst < |psi|::MAX_VALS -> {
+                    let folded: |mcor|::ConstEvalRes = |ldin|::evaluate_closed_boolean_initializer(
+                        source,
+                        program,
+                        providers,
+                        instruction.imm,
+                        instruction.arg0,
+                        instruction.arg1
+                    );
+                    match folded.ok && folded.val <= 1 {
+                        true -> {
+                            write_literal(body, instruction_index, instruction.dst, folded.val);
+                            true
+                        },
+                        false -> |psi|::fail_machine_kind(body, |arena|::CHK_CONST_NOT_MATERIALIZABLE, instruction.src_tok)
+                    }
+                },
                 instruction.op == |lidx|::PENDING_LAYOUT_CONSTANT ->
                     materialize_constant(source, program, mono, providers, instruction, instruction_index, body),
                 instruction.op == |psi|::OP_CALL && instruction.imm == 0 && (flags & (|psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION)) == (|psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION) -> {
@@ -972,12 +987,10 @@ machine materialize_contract_observations(
                 let evaluated: |mcor|::ConstEvalRes = |ldin|::evaluate_closed_integer_observation(source, program, providers, instruction.arg0, result_type);
                 match evaluated.ok {
                     true -> write_literal(body, instruction_index, value_id, evaluated.val),
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 
@@ -1098,8 +1111,7 @@ machine lower_machine_core(
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let result_declaration: u64 = |psi|::data_decl_id(rty);
         transition {
@@ -1921,8 +1933,7 @@ machine lower_machine_core(
             true -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ret_arg: u64 = match ty == |psi|::TY_UNIT {
             true -> 0,
@@ -2171,8 +2182,7 @@ machine lp_seed_open_const_subst(
                 out_s.arg_consts[k] = 0;
                 fill(out_s, k + 1, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2208,8 +2218,7 @@ machine resolve_lp_entry(
             mono.err_pos = saved_mep;
             lp_seed_open_const_subst(prog, sat_did, sub);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let eff_ok: bool = ok_g || use_open;
     transition {
@@ -2958,12 +2967,10 @@ public machine lower_machine_mono_prov(
                 true -> {
                     _ = queue_open_sum_template(src, prog, mono, orig, false);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition ensure_pending_plans(src, prog, mono, prov, ts, ir) {
         true -> run_pass(src, prog, mono, prov, decl_id, subst, depth, ts, ir, 0),
@@ -3020,8 +3027,7 @@ public machine lower_machine_mono_prov(
                 mono.used_unbound_bnd = false;
                 mono.unbound_pos = 0;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition p_ok {
             true -> run_pass(src, prog, mono, prov, decl_id, subst, depth, ts, ir, pass + 1),
@@ -3460,8 +3466,7 @@ machine queue_open_template(
                     sub.arg_types[seen] = |psi|::TY_DATA_BASE + (ph_did as u16);
                     sub.arg_count = (seen + 1) as u8;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition ok {
                 true -> fill_ph(prog, fg, gc, k + 1, seen + 1, sub),
@@ -3644,8 +3649,7 @@ public machine eval_const_decl(
     {
         transition st.ok && st.mode != 2 {
             true -> step_one(src, prog, st),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -3740,8 +3744,7 @@ public machine eval_const_decl(
             true -> {
                 st.sp = st.sp - 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         st.mode = match st.sp == 0 {
             true -> 2,
@@ -4334,7 +4337,7 @@ public machine eval_const_decl(
         terminates?
     {
         let cdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_CONST, false, s, l);
-        transition cdid > 0 && cdid < |arena|::MAX_DECLS {
+        transition cdid > 0 && cdid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cdid]) {
             true -> deliver_val(st, prog.decls[cdid].const_val),
             _ -> fail_st(st, |arena|::CHK_CONST_NON_HERMETIC)
         }
