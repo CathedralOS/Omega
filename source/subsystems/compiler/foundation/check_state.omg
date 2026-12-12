@@ -275,6 +275,9 @@ public data CfgStates {
     // Later lock checks use the same branch facts as the ordinary checker.
     // Bit 0 rules out the true edge and bit 1 rules out the false edge.
     dead_branch_edges: [u8; 512];
+    // Pending incoming witnesses until the block is checked, then the
+    // executable subset of dead_branch_edges for that terminator only.
+    foldable_branch_edges: [u8; 512];
     block_slot: [u8; 512]; // blk_id -> 0 (unreached) or active pool slot 1..=15
     slot_used: [u8; 16]; // 1 iff pool slot s (1..=15) is assigned to a pending future block
     place_flags: [u8; 2048]; // slot * 128 + p (bit0=live, bit1=lo_neg, bit2=hi_neg, bit3=unest, bits4..5=place_state, bit6=recast_uninit, bit7=inv_open)

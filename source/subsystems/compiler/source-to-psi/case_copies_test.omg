@@ -365,11 +365,31 @@ machine checked_branch_outcomes(
     require_true(state.cfg.dead_branch_edges[1] == 0 && state.cfg.dead_branch_edges[2] == 2 && state.cfg.dead_branch_edges[3] == 1);
     let disabled: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, state, |optimizer|::OPT_CFG_CLEANUP, |optimizer|::OPT_ALL_MASK);
     require_true(disabled.ok && disabled.rolled_back && ir.insts[4].op == |psi|::OP_BRANCH && ir.insts[6].op == |psi|::OP_BRANCH);
+    // Diagnostic reachability alone must never authorize an executable
+    // rewrite. Simulate a separate diagnostic reader marking one edge.
+    state.cfg.dead_branch_edges[1] = 2;
     let enabled: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, state, |optimizer|::OPT_CFG_CLEANUP, 0);
     require_true(enabled.ok && enabled.cfg_cleaned == 2 && ir.insts[2].op == |psi|::OP_BRANCH);
     require_true(ir.insts[4].op == |psi|::OP_JUMP && ir.insts[4].arg0 == 4 && ir.insts[6].op == |psi|::OP_JUMP && ir.insts[6].arg0 == 5);
     require_true(|checker|::check_machine(prog, ir, state));
     require_true(state.cfg.dead_branch_edges[2] == 0 && state.cfg.dead_branch_edges[3] == 0);
+    require_true(state.cfg.foldable_branch_edges[2] == 0 && state.cfg.foldable_branch_edges[3] == 0);
+
+    // The direct false edge now joins an unconditional jump from the true
+    // arm. That jump prevents publication of a one-sided decision.
+    ir.insts[4].arg0 = 3;
+    ir.insts[6] = |psi|::Inst {
+        op: |psi|::OP_BRANCH,
+        type_id: |psi|::TY_UNIT,
+        arg0: flag,
+        arg1: 4,
+        imm: 5,
+        ..
+    };
+    require_true(|checker|::check_machine(prog, ir, state));
+    require_true(state.cfg.foldable_branch_edges[3] == 0);
+    let joined: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, state, |optimizer|::OPT_CFG_CLEANUP, 0);
+    require_true(joined.ok && ir.insts[6].op == |psi|::OP_BRANCH);
 }
 
 machine run_backedge_ir(
