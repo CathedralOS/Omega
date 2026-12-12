@@ -1,4 +1,5 @@
 use domain_zero_gates.omg;
+use domain_fact_expressions.omg;
 use mathematical_binders_and_clauses.omg;
 use contract_and_case_guards.omg;
 use contract_value_symbols.omg;
@@ -983,4 +984,119 @@ public machine test_contract_reserved_result_marking()
     assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(2u64, true, true), false);
     assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(1u64, false, true), false);
     assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(1u64, true, false), false);
+}
+
+// Logical self.field rewrite requires logical data subject, bare `self` receiver, and unique Field local.
+public machine test_logical_self_member_rewrite_gating()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+{
+    let locals: [|domain_fact_expressions|::ProofLocalEntry; 4] = [
+        |domain_fact_expressions|::ProofLocalEntry {
+            name_hash: 10u64,
+            kind: |domain_fact_expressions|::LOCAL_KIND_FIELD,
+            symbol: 101u32
+        },
+        |domain_fact_expressions|::ProofLocalEntry {
+            name_hash: 20u64,
+            kind: |domain_fact_expressions|::LOCAL_KIND_OTHER,
+            symbol: 201u32
+        },
+        |domain_fact_expressions|::ProofLocalEntry {
+            name_hash: 30u64,
+            kind: |domain_fact_expressions|::LOCAL_KIND_FIELD,
+            symbol: 301u32
+        },
+        |domain_fact_expressions|::ProofLocalEntry {
+            name_hash: 30u64,
+            kind: |domain_fact_expressions|::LOCAL_KIND_FIELD,
+            symbol: 302u32
+        }
+    ];
+
+    let ok_rw: |domain_fact_expressions|::LogicalMemberRewrite = |domain_fact_expressions|::classify_logical_self_member_rewrite(true, true, @locals[..], 10u64);
+    assert_equal_bool(ok_rw.should_rewrite, true);
+    assert_equal_u32(ok_rw.field_symbol, 101u32);
+
+    let non_field: |domain_fact_expressions|::LogicalMemberRewrite = |domain_fact_expressions|::classify_logical_self_member_rewrite(
+        true,
+        true,
+        @locals[..],
+        20u64
+    );
+    assert_equal_bool(non_field.should_rewrite, false);
+
+    let dup_field: |domain_fact_expressions|::LogicalMemberRewrite = |domain_fact_expressions|::classify_logical_self_member_rewrite(
+        true,
+        true,
+        @locals[..],
+        30u64
+    );
+    assert_equal_bool(dup_field.should_rewrite, false);
+
+    let non_logical: |domain_fact_expressions|::LogicalMemberRewrite = |domain_fact_expressions|::classify_logical_self_member_rewrite(
+        false,
+        true,
+        @locals[..],
+        10u64
+    );
+    assert_equal_bool(non_logical.should_rewrite, false);
+}
+
+// Proof free-call resolution distinguishes local shadowing (unserved/ambiguous) from global call targets.
+public machine test_proof_free_call_target_classification()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+{
+    let locals: [|domain_fact_expressions|::ProofLocalEntry; 3] = [
+        |domain_fact_expressions|::ProofLocalEntry {
+            name_hash: 10u64,
+            kind: |domain_fact_expressions|::LOCAL_KIND_OTHER,
+            symbol: 11u32
+        },
+        |domain_fact_expressions|::ProofLocalEntry {
+            name_hash: 20u64,
+            kind: |domain_fact_expressions|::LOCAL_KIND_OTHER,
+            symbol: 21u32
+        },
+        |domain_fact_expressions|::ProofLocalEntry {
+            name_hash: 20u64,
+            kind: |domain_fact_expressions|::LOCAL_KIND_OTHER,
+            symbol: 22u32
+        }
+    ];
+
+    assert_equal_u32(
+        |domain_fact_expressions|::classify_proof_free_call_target(@locals[..], 10u64, true) as u32,
+        |domain_fact_expressions|::FREE_CALL_LOCAL_UNSERVED as u32
+    );
+    assert_equal_u32(
+        |domain_fact_expressions|::classify_proof_free_call_target(@locals[..], 20u64, true) as u32,
+        |domain_fact_expressions|::FREE_CALL_LOCAL_AMBIGUOUS as u32
+    );
+    assert_equal_u32(
+        |domain_fact_expressions|::classify_proof_free_call_target(@locals[..], 99u64, true) as u32,
+        |domain_fact_expressions|::FREE_CALL_GLOBAL_RESOLVED as u32
+    );
+    assert_equal_u32(
+        |domain_fact_expressions|::classify_proof_free_call_target(@locals[..], 99u64, false) as u32,
+        |domain_fact_expressions|::FREE_CALL_GLOBAL_UNRESOLVED as u32
+    );
+}
+
+// Proof membership clears competing case symbols only when a domain symbol resolves, and data scope fast-skips empty facts.
+public machine test_proof_membership_and_data_fact_scope_gates()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+{
+    let resolved: |domain_fact_expressions|::ProofMembershipOutcome = |domain_fact_expressions|::classify_proof_membership_outcome(42u32);
+    assert_equal_u32(resolved.domain_symbol, 42u32);
+    assert_equal_bool(resolved.clear_case_symbols, true);
+
+    let unresolved: |domain_fact_expressions|::ProofMembershipOutcome = |domain_fact_expressions|::classify_proof_membership_outcome(|domain_fact_expressions|::FIELD_SYMBOL_INVALID);
+    assert_equal_bool(unresolved.clear_case_symbols, false);
+
+    assert_equal_bool(|domain_fact_expressions|::should_collect_data_fact_scopes(0u64, false), false);
+    assert_equal_bool(|domain_fact_expressions|::should_collect_data_fact_scopes(1u64, false), true);
+    assert_equal_bool(|domain_fact_expressions|::should_collect_data_fact_scopes(0u64, true), true);
 }
