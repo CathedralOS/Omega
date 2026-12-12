@@ -95,7 +95,6 @@ pub(crate) fn compute_block_order(
     let mut preceding: Vec<Option<usize>> = vec![None; count];
     let mut conditionals: Vec<(usize, usize, usize)> = Vec::new(); // (src, taken, fall)
     let mut jumps: Vec<(usize, usize)> = Vec::new(); // (src, dst)
-    let mut incoming: Vec<Vec<(usize, u64)>> = vec![Vec::new(); count];
 
     for (src, block) in fragment.blocks.iter().enumerate() {
         let Some(branch) = block
@@ -111,7 +110,6 @@ pub(crate) fn compute_block_order(
                     return identity();
                 };
                 jumps.push((src, dst));
-                incoming[dst].push((src, weights.edge_weight(src, dst)));
             }
             FunctionFragmentBranchEvidence::Conditional(cond) => {
                 let Some(taken) = index_of(cond.when_taken_block) else {
@@ -126,8 +124,6 @@ pub(crate) fn compute_block_order(
                 following[src] = Some(fall);
                 preceding[fall] = Some(src);
                 conditionals.push((src, taken, fall));
-                incoming[taken].push((src, weights.edge_weight(src, taken)));
-                incoming[fall].push((src, weights.edge_weight(src, fall)));
             }
         }
     }
@@ -151,81 +147,89 @@ pub(crate) fn compute_block_order(
 
     // Phase 1: Greedily flip conditional branches when the taken arm is hotter than
     // the fallthrough arm (or when the fallthrough arm is cold and the taken arm is not).
-    let mut flip_candidates: Vec<(usize, usize, usize, bool, u64, u64)> = conditionals
-        .iter()
-        .filter_map(|&(src, taken, fall)| {
-            if !can_flip(src) {
-                return None;
-            }
-            let w_taken = weights.edge_weight(src, taken);
-            let w_fall = weights.edge_weight(src, fall);
-            let cold_fall_hot_taken = weights.is_cold[fall] && !weights.is_cold[taken];
-            if w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall) {
-                Some((
-                    src,
-                    taken,
-                    fall,
-                    cold_fall_hot_taken,
-                    w_taken.saturating_sub(w_fall),
-                    w_taken,
-                ))
-            } else {
-                None
-            }
-        })
-        .collect();
-    flip_candidates.sort_unstable_by(|a, b| {
-        b.3.cmp(&a.3)
-            .then_with(|| b.4.cmp(&a.4))
-            .then_with(|| b.5.cmp(&a.5))
-            .then_with(|| a.0.cmp(&b.0))
-    });
-
     let mut flipped_conditionals = vec![false; count];
-    for (src, taken, fall, _, _, _) in flip_candidates {
-        // Check legality: `taken` must not be entry (0), self, already preceded by
-        // another chain edge, or the head of `src`'s own chain (which would form a cycle).
-        if taken == 0
-            || taken == src
-            || preceding[taken].is_some()
-            || chain_head(&preceding, src) == taken
-        {
-            continue;
+    if !conditionals.is_empty() {
+        let mut flip_candidates: Vec<(usize, usize, usize, bool, u64, u64)> = conditionals
+            .iter()
+            .filter_map(|&(src, taken, fall)| {
+                if !can_flip(src) {
+                    return None;
+                }
+                let w_taken = weights.edge_weight(src, taken);
+                let w_fall = weights.edge_weight(src, fall);
+                let cold_fall_hot_taken = weights.is_cold[fall] && !weights.is_cold[taken];
+                if w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall) {
+                    Some((
+                        src,
+                        taken,
+                        fall,
+                        cold_fall_hot_taken,
+                        w_taken.saturating_sub(w_fall),
+                        w_taken,
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if flip_candidates.len() > 1 {
+            flip_candidates.sort_unstable_by(|a, b| {
+                b.3.cmp(&a.3)
+                    .then_with(|| b.4.cmp(&a.4))
+                    .then_with(|| b.5.cmp(&a.5))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
         }
-        // Commit the swap: detach `src -> fall`, attach `src -> taken`.
-        following[src] = Some(taken);
-        preceding[fall] = None;
-        preceding[taken] = Some(src);
-        flipped_conditionals[src] = true;
+
+        for (src, taken, fall, _, _, _) in flip_candidates {
+            // Check legality: `taken` must not be entry (0), self, already preceded by
+            // another chain edge, or the head of `src`'s own chain (which would form a cycle).
+            if taken == 0
+                || taken == src
+                || preceding[taken].is_some()
+                || chain_head(&preceding, src) == taken
+            {
+                continue;
+            }
+            // Commit the swap: detach `src -> fall`, attach `src -> taken`.
+            following[src] = Some(taken);
+            preceding[fall] = None;
+            preceding[taken] = Some(src);
+            flipped_conditionals[src] = true;
+        }
     }
 
     // Phase 2: Greedily merge unconditional jump chains in descending edge-weight order,
     // without pulling cold blocks onto the end of hot/warm chains.
-    let mut jump_candidates: Vec<(usize, usize, u64)> = jumps
-        .iter()
-        .map(|&(src, dst)| (src, dst, weights.edge_weight(src, dst)))
-        .collect();
-    jump_candidates.sort_unstable_by(|a, b| {
-        b.2.cmp(&a.2)
-            .then_with(|| (!weights.is_cold[b.1]).cmp(&(!weights.is_cold[a.1])))
-            .then_with(|| a.0.cmp(&b.0))
-    });
+    if !jumps.is_empty() {
+        let mut jump_candidates: Vec<(usize, usize, u64)> = jumps
+            .iter()
+            .map(|&(src, dst)| (src, dst, weights.edge_weight(src, dst)))
+            .collect();
+        if jump_candidates.len() > 1 {
+            jump_candidates.sort_unstable_by(|a, b| {
+                b.2.cmp(&a.2)
+                    .then_with(|| (!weights.is_cold[b.1]).cmp(&(!weights.is_cold[a.1])))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+        }
 
-    for (src, dst, _weight) in jump_candidates {
-        if following[src].is_some()
-            || dst == 0
-            || dst == src
-            || preceding[dst].is_some()
-            || chain_head(&preceding, src) == dst
-        {
-            continue;
+        for (src, dst, _weight) in jump_candidates {
+            if following[src].is_some()
+                || dst == 0
+                || dst == src
+                || preceding[dst].is_some()
+                || chain_head(&preceding, src) == dst
+            {
+                continue;
+            }
+            // Keep cold blocks detached from hot/warm chains so cold code sinks to the tail.
+            if !weights.is_cold[src] && weights.is_cold[dst] {
+                continue;
+            }
+            following[src] = Some(dst);
+            preceding[dst] = Some(src);
         }
-        // Keep cold blocks detached from hot/warm chains so cold code sinks to the tail.
-        if !weights.is_cold[src] && weights.is_cold[dst] {
-            continue;
-        }
-        following[src] = Some(dst);
-        preceding[dst] = Some(src);
     }
 
     // Phase 3: Order chains — entry chain strictly first, then hot/warm traces greedily
@@ -257,33 +261,71 @@ pub(crate) fn compute_block_order(
     emit_chain(0, &mut order, &mut placed);
 
     // Greedily pick the next hot/warm chain with highest incoming affinity from placed blocks.
-    while !warm_heads.is_empty() {
-        let last_placed = *order.last().unwrap_or(&0);
-        let mut best_pos = 0usize;
-        let mut best_key = (0u64, 0u64, usize::MAX);
-        for (pos, &head) in warm_heads.iter().enumerate() {
-            let mut placed_affinity = 0u64;
-            let mut from_last = 0u64;
-            for &(pred, w) in &incoming[head] {
-                if placed[pred] {
-                    placed_affinity = placed_affinity.saturating_add(w);
-                    if pred == last_placed {
-                        from_last = from_last.saturating_add(w);
+    if warm_heads.len() == 1 {
+        emit_chain(warm_heads[0], &mut order, &mut placed);
+    } else if warm_heads.len() > 1 {
+        // Build flat CSR incoming-edge table lazily only when multiple warm chains compete.
+        let mut incoming_offsets = vec![0usize; count + 1];
+        for &(_src, dst) in &jumps {
+            incoming_offsets[dst + 1] += 1;
+        }
+        for &(_src, taken, fall) in &conditionals {
+            incoming_offsets[taken + 1] += 1;
+            incoming_offsets[fall + 1] += 1;
+        }
+        for block_pos in 0..count {
+            incoming_offsets[block_pos + 1] += incoming_offsets[block_pos];
+        }
+        let total_incoming = incoming_offsets[count];
+        let mut incoming_edges = vec![(0usize, 0u64); total_incoming];
+        let mut incoming_write = incoming_offsets[..count].to_vec();
+        for &(src, dst) in &jumps {
+            let slot = incoming_write[dst];
+            incoming_edges[slot] = (src, weights.edge_weight(src, dst));
+            incoming_write[dst] = slot + 1;
+        }
+        for &(src, taken, fall) in &conditionals {
+            let taken_slot = incoming_write[taken];
+            incoming_edges[taken_slot] = (src, weights.edge_weight(src, taken));
+            incoming_write[taken] = taken_slot + 1;
+            let fall_slot = incoming_write[fall];
+            incoming_edges[fall_slot] = (src, weights.edge_weight(src, fall));
+            incoming_write[fall] = fall_slot + 1;
+        }
+
+        while warm_heads.len() > 1 {
+            let last_placed = *order.last().unwrap_or(&0);
+            let mut best_pos = 0usize;
+            let mut best_key = (0u64, 0u64, usize::MAX);
+            for (pos, &head) in warm_heads.iter().enumerate() {
+                let mut placed_affinity = 0u64;
+                let mut from_last = 0u64;
+                for &(pred, w) in
+                    &incoming_edges[incoming_offsets[head]..incoming_offsets[head + 1]]
+                {
+                    if placed[pred] {
+                        placed_affinity = placed_affinity.saturating_add(w);
+                        if pred == last_placed {
+                            from_last = from_last.saturating_add(w);
+                        }
                     }
                 }
+                let loop_bonus = if weights.in_loop[head] { WEIGHT_HOT } else { 0 };
+                let score = placed_affinity
+                    .saturating_add(from_last)
+                    .saturating_add(loop_bonus);
+                let key = (score, from_last, usize::MAX - head);
+                if pos == 0 || key > best_key {
+                    best_key = key;
+                    best_pos = pos;
+                }
             }
-            let loop_bonus = if weights.in_loop[head] { WEIGHT_HOT } else { 0 };
-            let score = placed_affinity
-                .saturating_add(from_last)
-                .saturating_add(loop_bonus);
-            let key = (score, from_last, usize::MAX - head);
-            if pos == 0 || key > best_key {
-                best_key = key;
-                best_pos = pos;
-            }
+            let chosen = warm_heads.remove(best_pos);
+            emit_chain(chosen, &mut order, &mut placed);
         }
-        let chosen = warm_heads.remove(best_pos);
-        emit_chain(chosen, &mut order, &mut placed);
+        if let Some(last_head) = warm_heads.pop() {
+            emit_chain(last_head, &mut order, &mut placed);
+        }
     }
 
     // Sink all cold chains strictly to the tail of the function in deterministic order.

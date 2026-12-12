@@ -79,19 +79,23 @@ machine seed_cold_loop(
     block_count: u64,
     idx: u64,
     is_cold: @mutable [bool],
+    in_loop: @mutable [bool],
+    dfs_state: @mutable [u8],
     any_cold: bool
 ) -> bool
     requires block_count <=
-    blocks.length && block_count <= is_cold.length && idx <= block_count
+    blocks.length && block_count <= is_cold.length && block_count <= in_loop.length && block_count <= dfs_state.length && idx <= block_count
     terminates by block_count - idx
 {
     transition (idx < block_count) {
         false -> any_cold,
-        true ->
+        true -> {
+            in_loop[idx] = false;
+            dfs_state[idx] = 0u8;
             match idx == 0u64 {
                 true -> {
                     is_cold[0] = false;
-                    seed_cold_loop(blocks, block_count, idx + 1u64, is_cold, any_cold)
+                    seed_cold_loop(blocks, block_count, idx + 1u64, is_cold, in_loop, dfs_state, any_cold)
                 },
                 false -> {
                     // Restrict static coldness to direct trap/crash/abort/cleanup blocks.
@@ -99,9 +103,10 @@ machine seed_cold_loop(
                     // profile reports zero or low execution counts for them.
                     let c: bool = blocks[idx].directly_cold;
                     is_cold[idx] = c;
-                    seed_cold_loop(blocks, block_count, idx + 1u64, is_cold, any_cold || c)
+                    seed_cold_loop(blocks, block_count, idx + 1u64, is_cold, in_loop, dfs_state, any_cold || c)
                 }
             }
+        }
     }
 }
 
@@ -405,11 +410,17 @@ machine mark_all_loops_loop(
             match header < block_count && header < in_loop.length && tail < block_count && tail < in_loop.length {
                 true -> {
                     in_loop[header] = true;
-                    match !in_loop[tail] && queue.length > 0u64 {
+                    match !in_loop[tail] {
                         true -> {
                             in_loop[tail] = true;
-                            queue[0] = tail;
-                            flood_loop_body_loop(blocks, block_count, header, in_loop, queue, 0u64, 1u64);
+                            match queue.length > 0u64 {
+                                true -> {
+                                    queue[0] = tail;
+                                    flood_loop_body_loop(blocks, block_count, header, in_loop, queue, 0u64, 1u64);
+                                },
+                                false -> {
+                                }
+                            };
                         },
                         false -> {
                         }
@@ -423,28 +434,6 @@ machine mark_all_loops_loop(
     }
 }
 
-machine is_back_edge_loop(
-    back_tails: @[u64],
-    back_headers: @[u64],
-    back_count: u64,
-    src: u64,
-    dst: u64,
-    idx: u64
-) -> bool
-    requires back_count <= back_tails.length && back_count <= back_headers.length && idx <= back_count
-    terminates by back_count - idx
-{
-    transition (idx < back_count) {
-        false -> false,
-        true -> {
-            match back_tails[idx] == src && back_headers[idx] == dst {
-                true -> true,
-                false -> is_back_edge_loop(back_tails, back_headers, back_count, src, dst, idx + 1u64)
-            }
-        }
-    }
-}
-
 machine resolve_edge_weight(
     blocks: @[BlockSummary],
     block_count: u64,
@@ -452,19 +441,11 @@ machine resolve_edge_weight(
     profile_count: u64,
     is_cold: @[bool],
     in_loop: @[bool],
-    back_tails: @[u64],
-    back_headers: @[u64],
-    back_count: u64,
     src: u64,
     dst: u64
 ) -> u64
     requires block_count <=
-    blocks.length
-        && block_count <= is_cold.length
-        && block_count <= in_loop.length
-        && profile_count <= profile.length
-        && back_count <= back_tails.length
-        && back_count <= back_headers.length
+    blocks.length && block_count <= is_cold.length && block_count <= in_loop.length && profile_count <= profile.length
 {
     match src < block_count && dst < block_count {
         false -> WEIGHT_WARM,
@@ -479,14 +460,9 @@ machine resolve_edge_weight(
                     match is_cold[dst] {
                         true -> WEIGHT_COLD,
                         false ->
-                            match (in_loop[src] && in_loop[dst]) || (back_count > 0u64 && is_back_edge_loop(
-                                    back_tails,
-                                    back_headers,
-                                    back_count,
-                                    src,
-                                    dst,
-                                    0u64
-                                )) {
+                            // Every back-edge `(tail, header)` unconditionally marks both
+                            // `in_loop[tail]` and `in_loop[header]`, subsuming linear back-edge scans.
+                            match in_loop[src] && in_loop[dst] {
                                 true -> WEIGHT_HOT,
                                 false -> WEIGHT_WARM
                             }
@@ -794,9 +770,6 @@ machine collect_flip_cands_loop(
     profile_count: u64,
     is_cold: @[bool],
     in_loop: @[bool],
-    back_tails: @[u64],
-    back_headers: @[u64],
-    back_count: u64,
     idx: u64,
     out: @mutable [FlipCandidate],
     out_len: u64
@@ -806,8 +779,6 @@ machine collect_flip_cands_loop(
         && block_count <= is_cold.length
         && block_count <= in_loop.length
         && profile_count <= profile.length
-        && back_count <= back_tails.length
-        && back_count <= back_headers.length
         && idx <= block_count
         && out_len <= out.length
     ensures result <= out.length
@@ -818,48 +789,10 @@ machine collect_flip_cands_loop(
         true -> {
             let b: BlockSummary = blocks[idx];
             match b.term_kind == TERM_COND && b.can_flip && b.taken_or_jump < block_count && b.fallthrough < block_count {
-                false ->
-                    collect_flip_cands_loop(
-                        blocks,
-                        block_count,
-                        profile,
-                        profile_count,
-                        is_cold,
-                        in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
-                        idx + 1u64,
-                        out,
-                        out_len
-                    ),
+                false -> collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, idx + 1u64, out, out_len),
                 true -> {
-                    let w_taken: u64 = resolve_edge_weight(
-                        blocks,
-                        block_count,
-                        profile,
-                        profile_count,
-                        is_cold,
-                        in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
-                        idx,
-                        b.taken_or_jump
-                    );
-                    let w_fall: u64 = resolve_edge_weight(
-                        blocks,
-                        block_count,
-                        profile,
-                        profile_count,
-                        is_cold,
-                        in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
-                        idx,
-                        b.fallthrough
-                    );
+                    let w_taken: u64 = resolve_edge_weight(blocks, block_count, profile, profile_count, is_cold, in_loop, idx, b.taken_or_jump);
+                    let w_fall: u64 = resolve_edge_weight(blocks, block_count, profile, profile_count, is_cold, in_loop, idx, b.fallthrough);
                     let cold_fall_hot_taken: bool = is_cold[b.fallthrough] && !is_cold[b.taken_or_jump];
                     let wants_flip: bool = w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall);
                     match wants_flip && out_len < out.length {
@@ -873,36 +806,9 @@ machine collect_flip_cands_loop(
                                 delta: delta,
                                 w_taken: w_taken
                             };
-                            collect_flip_cands_loop(
-                                blocks,
-                                block_count,
-                                profile,
-                                profile_count,
-                                is_cold,
-                                in_loop,
-                                back_tails,
-                                back_headers,
-                                back_count,
-                                idx + 1u64,
-                                out,
-                                out_len + 1u64
-                            )
+                            collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, idx + 1u64, out, out_len + 1u64)
                         },
-                        false ->
-                            collect_flip_cands_loop(
-                                blocks,
-                                block_count,
-                                profile,
-                                profile_count,
-                                is_cold,
-                                in_loop,
-                                back_tails,
-                                back_headers,
-                                back_count,
-                                idx + 1u64,
-                                out,
-                                out_len
-                            )
+                        false -> collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, idx + 1u64, out, out_len)
                     }
                 }
             }
@@ -953,9 +859,6 @@ machine collect_jump_cands_loop(
     profile_count: u64,
     is_cold: @[bool],
     in_loop: @[bool],
-    back_tails: @[u64],
-    back_headers: @[u64],
-    back_count: u64,
     idx: u64,
     out: @mutable [JumpCandidate],
     out_len: u64
@@ -965,8 +868,6 @@ machine collect_jump_cands_loop(
         && block_count <= is_cold.length
         && block_count <= in_loop.length
         && profile_count <= profile.length
-        && back_count <= back_tails.length
-        && back_count <= back_headers.length
         && idx <= block_count
         && out_len <= out.length
     ensures result <= out.length
@@ -978,55 +879,16 @@ machine collect_jump_cands_loop(
             let b: BlockSummary = blocks[idx];
             match b.term_kind == TERM_JUMP && b.taken_or_jump < block_count && out_len < out.length {
                 true -> {
-                    let w: u64 = resolve_edge_weight(
-                        blocks,
-                        block_count,
-                        profile,
-                        profile_count,
-                        is_cold,
-                        in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
-                        idx,
-                        b.taken_or_jump
-                    );
+                    let w: u64 = resolve_edge_weight(blocks, block_count, profile, profile_count, is_cold, in_loop, idx, b.taken_or_jump);
                     out[out_len] = JumpCandidate {
                         src: idx,
                         dst: b.taken_or_jump,
                         weight: w,
                         dst_warm: !is_cold[b.taken_or_jump]
                     };
-                    collect_jump_cands_loop(
-                        blocks,
-                        block_count,
-                        profile,
-                        profile_count,
-                        is_cold,
-                        in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
-                        idx + 1u64,
-                        out,
-                        out_len + 1u64
-                    )
+                    collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, idx + 1u64, out, out_len + 1u64)
                 },
-                false ->
-                    collect_jump_cands_loop(
-                        blocks,
-                        block_count,
-                        profile,
-                        profile_count,
-                        is_cold,
-                        in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
-                        idx + 1u64,
-                        out,
-                        out_len
-                    )
+                false -> collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, idx + 1u64, out, out_len)
             }
         }
     }
@@ -1091,9 +953,6 @@ machine score_warm_head_preds_loop(
     profile_count: u64,
     is_cold: @[bool],
     in_loop: @[bool],
-    back_tails: @[u64],
-    back_headers: @[u64],
-    back_count: u64,
     placed: @[bool],
     last_placed: u64,
     head: u64,
@@ -1107,8 +966,6 @@ machine score_warm_head_preds_loop(
         && block_count <= in_loop.length
         && block_count <= placed.length
         && profile_count <= profile.length
-        && back_count <= back_tails.length
-        && back_count <= back_headers.length
         && p <= block_count
     terminates by block_count - p
 {
@@ -1142,9 +999,6 @@ machine score_warm_head_preds_loop(
                         profile_count,
                         is_cold,
                         in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
                         placed,
                         last_placed,
                         head,
@@ -1153,19 +1007,7 @@ machine score_warm_head_preds_loop(
                         last_acc
                     ),
                 false -> {
-                    let w: u64 = resolve_edge_weight(
-                        blocks,
-                        block_count,
-                        profile,
-                        profile_count,
-                        is_cold,
-                        in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
-                        p,
-                        head
-                    );
+                    let w: u64 = resolve_edge_weight(blocks, block_count, profile, profile_count, is_cold, in_loop, p, head);
                     let next_aff: u64 = match aff_acc <= 1000000000000u64 && w <= 1000000000000u64 {
                         true -> aff_acc + w,
                         false -> 1000000000000u64
@@ -1181,9 +1023,6 @@ machine score_warm_head_preds_loop(
                         profile_count,
                         is_cold,
                         in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
                         placed,
                         last_placed,
                         head,
@@ -1204,9 +1043,6 @@ machine pick_best_warm_head_loop(
     profile_count: u64,
     is_cold: @[bool],
     in_loop: @[bool],
-    back_tails: @[u64],
-    back_headers: @[u64],
-    back_count: u64,
     preceding: @[u64],
     placed: @[bool],
     last_placed: u64,
@@ -1221,8 +1057,6 @@ machine pick_best_warm_head_loop(
         && block_count <= preceding.length
         && block_count <= placed.length
         && profile_count <= profile.length
-        && back_count <= back_tails.length
-        && back_count <= back_headers.length
         && idx <= block_count
     terminates by block_count - idx
 {
@@ -1239,9 +1073,6 @@ machine pick_best_warm_head_loop(
                         profile_count,
                         is_cold,
                         in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
                         preceding,
                         placed,
                         last_placed,
@@ -1257,9 +1088,6 @@ machine pick_best_warm_head_loop(
                         profile_count,
                         is_cold,
                         in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
                         placed,
                         last_placed,
                         idx,
@@ -1277,9 +1105,6 @@ machine pick_best_warm_head_loop(
                                 profile_count,
                                 is_cold,
                                 in_loop,
-                                back_tails,
-                                back_headers,
-                                back_count,
                                 preceding,
                                 placed,
                                 last_placed,
@@ -1295,9 +1120,6 @@ machine pick_best_warm_head_loop(
                                 profile_count,
                                 is_cold,
                                 in_loop,
-                                back_tails,
-                                back_headers,
-                                back_count,
                                 preceding,
                                 placed,
                                 last_placed,
@@ -1319,9 +1141,6 @@ machine emit_warm_chains_loop(
     profile_count: u64,
     is_cold: @[bool],
     in_loop: @[bool],
-    back_tails: @[u64],
-    back_headers: @[u64],
-    back_count: u64,
     following: @[u64],
     preceding: @[u64],
     order: @mutable [u64],
@@ -1337,8 +1156,6 @@ machine emit_warm_chains_loop(
         && block_count <= preceding.length
         && block_count <= placed.length
         && profile_count <= profile.length
-        && back_count <= back_tails.length
-        && back_count <= back_headers.length
         && order_len <= order.length
     ensures result <= order.length
     terminates by remaining
@@ -1357,9 +1174,6 @@ machine emit_warm_chains_loop(
                 profile_count,
                 is_cold,
                 in_loop,
-                back_tails,
-                back_headers,
-                back_count,
                 preceding,
                 placed,
                 last_placed,
@@ -1385,9 +1199,6 @@ machine emit_warm_chains_loop(
                                         profile_count,
                                         is_cold,
                                         in_loop,
-                                        back_tails,
-                                        back_headers,
-                                        back_count,
                                         following,
                                         preceding,
                                         order,
@@ -1497,134 +1308,132 @@ public machine compute_pgo_block_layout(
         && block_count <= placed_scratch.length
         && block_count <= order_out.length
 {
-    let any_cold: bool = seed_cold_loop(blocks, block_count, 0u64, is_cold, false);
-    match any_cold {
+    match block_count == 1u64 {
         true -> {
-            cold_fixpoint_loop(blocks, block_count, is_cold, block_count);
-        },
-        false -> {
-        }
-    };
-    dfs_state[0] = 1u8;
-    dfs_node[0] = 0u64;
-    dfs_edge[0] = 0u8;
-    let dfs_budget: u64 = match block_count <= 4611686018427387903u64 {
-        true -> block_count * 4u64,
-        false -> 18446744073709551615u64
-    };
-    let back_count: u64 = dfs_back_edges_loop(blocks, block_count, dfs_state, dfs_node, dfs_edge, 1u64, back_tails, back_headers, 0u64, dfs_budget);
-    match back_count > 0u64 {
-        true -> {
-            mark_all_loops_loop(blocks, block_count, back_tails, back_headers, back_count, 0u64, in_loop, loop_queue);
-        },
-        false -> {
-        }
-    };
-    match profile_count > 0u64 {
-        true -> {
-            apply_empirical_cold_loop(blocks, block_count, profile, profile_count, 1u64, is_cold);
-        },
-        false -> {
-        }
-    };
-
-    init_chains_loop(blocks, block_count, 0u64, following, preceding, flipped_out, placed_scratch);
-    let seeded_ok: bool = seed_cond_fallthrough_loop(blocks, block_count, 0u64, following, preceding);
-    match !seeded_ok {
-        true ->
+            let entry_block: BlockSummary = blocks[0];
+            let entry_self_loop: bool = (entry_block.term_kind == TERM_JUMP && entry_block.taken_or_jump == 0u64) || (entry_block.term_kind == TERM_COND
+                && (entry_block.taken_or_jump == 0u64 || entry_block.fallthrough == 0u64));
+            is_cold[0] = false;
+            in_loop[0] = entry_self_loop;
+            dfs_state[0] = 2u8;
+            following[0] = NONE_IDX;
+            preceding[0] = NONE_IDX;
+            flipped_out[0] = false;
+            placed_scratch[0] = true;
+            order_out[0] = 0u64;
+            let loop_count: u64 = match entry_self_loop {
+                true -> 1u64,
+                false -> 0u64
+            };
             LayoutResult {
-                order_len: 0u64,
+                order_len: 1u64,
                 flipped_count: 0u64,
-                cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
-                loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
-            },
+                cold_count: 0u64,
+                loop_block_count: loop_count
+            }
+        },
         false -> {
-            let f_len: u64 = collect_flip_cands_loop(
-                blocks,
-                block_count,
-                profile,
-                profile_count,
-                is_cold,
-                in_loop,
-                back_tails,
-                back_headers,
-                back_count,
-                0u64,
-                flip_cands,
-                0u64
-            );
-            match f_len > 1u64 {
+            let any_cold: bool = seed_cold_loop(blocks, block_count, 0u64, is_cold, in_loop, dfs_state, false);
+            match any_cold {
                 true -> {
-                    sort_flip_cands_loop(flip_cands, f_len, 1u64);
+                    cold_fixpoint_loop(blocks, block_count, is_cold, block_count);
                 },
                 false -> {
                 }
             };
-            let flips: u64 = match f_len == 0u64 {
-                true -> 0u64,
-                false -> apply_flips_loop(flip_cands, f_len, 0u64, block_count, following, preceding, flipped_out, 0u64)
+            dfs_state[0] = 1u8;
+            dfs_node[0] = 0u64;
+            dfs_edge[0] = 0u8;
+            let dfs_budget: u64 = match block_count <= 4611686018427387903u64 {
+                true -> block_count * 4u64,
+                false -> 18446744073709551615u64
             };
-
-            let j_len: u64 = collect_jump_cands_loop(
-                blocks,
-                block_count,
-                profile,
-                profile_count,
-                is_cold,
-                in_loop,
-                back_tails,
-                back_headers,
-                back_count,
-                0u64,
-                jump_cands,
-                0u64
-            );
-            match j_len > 1u64 {
+            let back_count: u64 = dfs_back_edges_loop(blocks, block_count, dfs_state, dfs_node, dfs_edge, 1u64, back_tails, back_headers, 0u64, dfs_budget);
+            match back_count > 0u64 {
                 true -> {
-                    sort_jump_cands_loop(jump_cands, j_len, 1u64);
+                    mark_all_loops_loop(blocks, block_count, back_tails, back_headers, back_count, 0u64, in_loop, loop_queue);
                 },
                 false -> {
                 }
             };
-            match j_len > 0u64 {
+            match profile_count > 0u64 {
                 true -> {
-                    apply_jumps_loop(jump_cands, j_len, 0u64, block_count, is_cold, following, preceding);
+                    apply_empirical_cold_loop(blocks, block_count, profile, profile_count, 1u64, is_cold);
                 },
                 false -> {
                 }
             };
 
-            let after_entry: u64 = emit_chain_loop(following, 0u64, order_out, 0u64, placed_scratch);
-            let after_warm: u64 = match after_entry >= block_count {
-                true -> after_entry,
-                false ->
-                    emit_warm_chains_loop(
-                        blocks,
-                        block_count,
-                        profile,
-                        profile_count,
-                        is_cold,
-                        in_loop,
-                        back_tails,
-                        back_headers,
-                        back_count,
-                        following,
-                        preceding,
-                        order_out,
-                        after_entry,
-                        block_count - after_entry,
-                        placed_scratch
-                    )
-            };
-            let final_len: u64 = match after_warm >= block_count {
-                true -> after_warm,
-                false -> emit_cold_chains_loop(block_count, is_cold, following, preceding, 1u64, order_out, after_warm, placed_scratch)
-            };
-            LayoutResult {
-                order_len: final_len,
-                flipped_count: flips,
-                cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
-                loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
+            init_chains_loop(blocks, block_count, 0u64, following, preceding, flipped_out, placed_scratch);
+            let seeded_ok: bool = seed_cond_fallthrough_loop(blocks, block_count, 0u64, following, preceding);
+            match !seeded_ok {
+                true ->
+                    LayoutResult {
+                        order_len: 0u64,
+                        flipped_count: 0u64,
+                        cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
+                        loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
+                    },
+                false -> {
+                    let f_len: u64 = collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, 0u64, flip_cands, 0u64);
+                    match f_len > 1u64 {
+                        true -> {
+                            sort_flip_cands_loop(flip_cands, f_len, 1u64);
+                        },
+                        false -> {
+                        }
+                    };
+                    let flips: u64 = match f_len == 0u64 {
+                        true -> 0u64,
+                        false -> apply_flips_loop(flip_cands, f_len, 0u64, block_count, following, preceding, flipped_out, 0u64)
+                    };
+
+                    let j_len: u64 = collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, 0u64, jump_cands, 0u64);
+                    match j_len > 1u64 {
+                        true -> {
+                            sort_jump_cands_loop(jump_cands, j_len, 1u64);
+                        },
+                        false -> {
+                        }
+                    };
+                    match j_len > 0u64 {
+                        true -> {
+                            apply_jumps_loop(jump_cands, j_len, 0u64, block_count, is_cold, following, preceding);
+                        },
+                        false -> {
+                        }
+                    };
+
+                    let after_entry: u64 = emit_chain_loop(following, 0u64, order_out, 0u64, placed_scratch);
+                    let after_warm: u64 = match after_entry >= block_count {
+                        true -> after_entry,
+                        false ->
+                            emit_warm_chains_loop(
+                                blocks,
+                                block_count,
+                                profile,
+                                profile_count,
+                                is_cold,
+                                in_loop,
+                                following,
+                                preceding,
+                                order_out,
+                                after_entry,
+                                block_count - after_entry,
+                                placed_scratch
+                            )
+                    };
+                    let final_len: u64 = match after_warm >= block_count {
+                        true -> after_warm,
+                        false -> emit_cold_chains_loop(block_count, is_cold, following, preceding, 1u64, order_out, after_warm, placed_scratch)
+                    };
+                    LayoutResult {
+                        order_len: final_len,
+                        flipped_count: flips,
+                        cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
+                        loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
+                    }
+                }
             }
         }
     }
