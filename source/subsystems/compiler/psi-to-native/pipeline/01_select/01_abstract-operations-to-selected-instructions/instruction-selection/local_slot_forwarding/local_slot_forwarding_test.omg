@@ -348,3 +348,40 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
     );
     require_true(cleaned == 2u64 && deleted[4u64] && deleted[5u64] && !deleted[6u64] && live_uses[0u64] == 0u32);
 }
+
+public machine test_non_escaping_slot_read_csr_and_overlap_query()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    // 3 slots: slot 0 non-escaping (reads [0..4), [16..24)), slot 1 escaped (ignored), slot 2 non-escaping (no reads).
+    let escaped: [bool; 3] = [false, true, false];
+    let raw_reads: [|lsf|::SlotReadRecord; 3] = [
+        |lsf|::SlotReadRecord { slot_index: 0u64, start_offset: 0u32, end_offset: 4u32 },
+        |lsf|::SlotReadRecord { slot_index: 1u64, start_offset: 0u32, end_offset: 8u32 },
+        |lsf|::SlotReadRecord { slot_index: 0u64, start_offset: 16u32, end_offset: 24u32 }
+    ];
+    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable write_cursor: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable ranges: [|lsf|::ClippedInterval; 3] = [
+        |lsf|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 },
+        |lsf|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 },
+        |lsf|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 }
+    ];
+    let kept: u64 = |lsf|::build_non_escaping_slot_read_csr(
+        3u64,
+        @escaped[..],
+        @raw_reads[..],
+        3u64,
+        @mutable offsets[..],
+        @mutable write_cursor[..],
+        @mutable ranges[..]
+    );
+    require_true(kept == 2u64);
+    // Slot 0 overlaps [2..8) and [20..28), but does NOT overlap [8..16).
+    require_true(|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 2u32, 8u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 20u32, 28u32));
+    require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 8u32, 16u32));
+    // Slot 1 (escaped -> filtered) and Slot 2 (unread) have zero CSR read ranges.
+    require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 1u64, 0u32, 8u32));
+    require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 2u64, 0u32, 8u32));
+}
