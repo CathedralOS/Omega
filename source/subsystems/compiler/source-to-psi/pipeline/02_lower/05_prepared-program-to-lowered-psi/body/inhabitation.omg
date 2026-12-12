@@ -680,6 +680,7 @@ data PropagationState [copy] {
 
 machine wire_dependency(
     child: u64,
+    type_count: u64,
     start: u64,
     is_case: bool,
     dependent: u64,
@@ -695,6 +696,7 @@ machine wire_dependency(
     link_next: @mutable [u32],
     queue: @mutable [u32]
 ) -> PropagationState
+    requires type_count <= type_empty.length
     requires type_empty.length == type_has_cases.length
     requires type_empty.length == type_cases_left.length
     requires type_empty.length == type_first_link.length
@@ -708,7 +710,7 @@ machine wire_dependency(
     ensures result.queue_length <= queue.length
 {
     transition {
-        child >= type_empty.length -> progress,
+        child >= type_count -> progress,
         type_empty[child] -> {
             let length: u64 = notify_dependent(
                 is_case,
@@ -787,6 +789,7 @@ machine wire_fields(
             let child: u64 = find_type_index(ids, total_len, dense, field.child_type_id);
             let next: PropagationState = wire_dependency(
                 child,
+                total_len,
                 start,
                 field.is_case,
                 dependent,
@@ -874,6 +877,7 @@ machine wire_row(
             let child: u64 = find_type_index(ids, total_len, dense, row.element_type_id);
             wire_dependency(
                 child,
+                total_len,
                 start,
                 false,
                 index,
