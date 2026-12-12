@@ -1,5 +1,6 @@
 // Unit & parity tests for `obligations.omg`, `values.omg`, and `refusals.omg`.
 
+use contracts_and_math/contracts_and_math.omg as contracts;
 use obligations.omg as obl;
 use refusals.omg as rf;
 use values.omg as val;
@@ -8,8 +9,8 @@ public data ObligationsValuesBufs {
     obligations: |obl|::ObligationTable;
     out_row: |obl|::ObligationRow;
     knowledge: |val|::KnowledgeRow;
-    shapes: [|val|::FormalScalars; 32];
-    columns: |val|::FormalColumnTable;
+    shapes: [|contracts|::FormalShape; 33];
+    columns: [u64; 33];
     summaries: |rf|::CrashSummaryTable;
 }
 
@@ -196,29 +197,16 @@ public machine test_formal_value_columns(
     satisfies ObligationsValuesTests::run
     crashes? Trap
 {
-    bufs.shapes[0u64] = |val|::formal_scalars_new(true, false, false, 0u64);
-    bufs.shapes[1u64] = |val|::formal_scalars_new(false, true, true, 2u64);
-    bufs.shapes[2u64] = |val|::formal_scalars_new(true, false, true, 1u64);
-    bufs.shapes[3u64] = |val|::formal_scalars_new(true, false, false, 0u64);
-    bufs.shapes[4u64] = |val|::formal_scalars_new(true, true, false, 0u64);
-    bufs.shapes[5u64] = |val|::formal_scalars_new(false, true, true, 0u64);
-    require_true(|val|::assign_formal_value_columns(@bufs.shapes, 6u64, true, @mutable bufs.columns));
-    require_true(bufs.columns.len == 6u64);
-    require_true(bufs.columns.value_ids[0u64] == 1u64);
-    require_true(bufs.columns.value_ids[1u64] == 4u64);
-    require_true(bufs.columns.value_ids[2u64] == 0u64);
-    require_true(bufs.columns.value_ids[3u64] == 2u64);
-    require_true(bufs.columns.value_ids[4u64] == 6u64);
-    require_true(bufs.columns.value_ids[5u64] == 0u64);
-    require_true(|val|::assign_formal_value_columns(@bufs.shapes, 6u64, false, @mutable bufs.columns));
-    require_true(bufs.columns.value_ids[0u64] == 1u64);
-    require_true(bufs.columns.value_ids[1u64] == 3u64);
-    require_true(bufs.columns.value_ids[2u64] == 0u64);
-    require_true(bufs.columns.value_ids[3u64] == 2u64);
-    require_true(bufs.columns.value_ids[4u64] == 5u64);
-    require_true(bufs.columns.value_ids[5u64] == 0u64);
-    // Negative twin: count exceeding capacity fails closed.
-    require_true(!|val|::assign_formal_value_columns(@bufs.shapes, |val|::FORMAL_MAX_COLUMNS + 1u64, false, @mutable bufs.columns));
+    // The zero-initialized middle slots have no scalar value.
+    bufs.shapes[0u64] = |contracts|::classify_formal_scalar(false, true, true, 4294967295u64);
+    bufs.shapes[1u64] = |contracts|::classify_formal_scalar(true, false, false, 0u64);
+    bufs.shapes[32u64] = |contracts|::classify_formal_scalar(true, true, false, 0u64);
+    bufs.columns[31u64] = 123u64;
+    require_true(|contracts|::assign_formal_value_columns(@bufs.shapes[..], true, @mutable bufs.columns[..]));
+    require_true(bufs.columns[0u64] == 3u64 && bufs.columns[1u64] == 1u64);
+    require_true(bufs.columns[31u64] == 0u64 && bufs.columns[32u64] == 4294967298u64);
+    require_true(!|contracts|::assign_formal_value_columns(@bufs.shapes[..], false, @mutable bufs.columns[0u64..32u64]));
+    require_true(bufs.columns[0u64] == 3u64);
 }
 
 public machine test_refusals_and_crash_summaries(

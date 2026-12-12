@@ -7,6 +7,7 @@
 // - `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/mathematics.rs`
 
 public const NO_VALUE_ID: u64 = 0u64;
+const MAX_VALUE_ID: u64 = 18446744073709551615u64;
 
 public const FORMAL_NONE: u8 = 0u8;
 public const FORMAL_RUNTIME: u8 = 1u8;
@@ -110,9 +111,9 @@ public machine classify_formal_scalar(
     }
 }
 
-// 1:1 port of `formal_value_columns`: assigns runtime formal value IDs from 1,
-// reserves 1 ID for a value result when `value_result` is true, and assigns
-// erased observation IDs in source-formal order after the result.
+// Runtime IDs precede the optional result and all erased observations.
+// Only the suffix from the first erased formal needs a second pass.
+// On failure the caller must discard the output.
 public machine assign_formal_value_columns(
     shapes: @[FormalShape],
     value_result: bool,
@@ -122,80 +123,78 @@ public machine assign_formal_value_columns(
 {
     match shapes.length == out.length {
         false -> false,
-        true -> {
-            let total_runtime: u64 = count_runtime(shapes, 0u64, 0u64);
-            let result_slot: u64 = match value_result {
-                true -> 1u64,
-                false -> 0u64
-            };
-            match total_runtime <= 1000000000u64 {
-                false -> false,
-                true -> {
-                    let erased_base: u64 = total_runtime + result_slot;
-                    fill_columns(shapes, out, 0u64, 0u64, erased_base)
+        true -> number_runtime(shapes, out, value_result, 0u64, 0u64, shapes.length)
+    }
+
+    machine number_runtime(
+        formals: @[FormalShape],
+        columns: @mutable [u64],
+        has_result: bool,
+        index: u64,
+        assigned: u64,
+        first_erased: u64
+    ) -> bool
+        requires formals.length == columns.length
+        requires index <= formals.length
+        requires first_erased <= formals.length
+        reaches none
+        terminates by formals.length - index
+    {
+        transition index == formals.length {
+            true -> {
+                transition {
+                    !has_result -> number_erased(formals, columns, first_erased, assigned),
+                    assigned == MAX_VALUE_ID -> false,
+                    _ -> number_erased(formals, columns, first_erased, assigned + 1u64)
+                }
+            },
+            false -> {
+                let shape: FormalShape = formals[index];
+                transition {
+                    shape.kind == FORMAL_RUNTIME && assigned < MAX_VALUE_ID -> {
+                        columns[index] = assigned + 1u64;
+                        number_runtime(formals, columns, has_result, index + 1u64, assigned + 1u64, first_erased)
+                    },
+                    shape.kind == FORMAL_NONE -> {
+                        columns[index] = NO_VALUE_ID;
+                        number_runtime(formals, columns, has_result, index + 1u64, assigned, first_erased)
+                    },
+                    shape.kind == FORMAL_ERASED -> {
+                        let first: u64 = match first_erased == formals.length {
+                            true -> index,
+                            false -> first_erased
+                        };
+                        number_runtime(formals, columns, has_result, index + 1u64, assigned, first)
+                    },
+                    _ -> false
                 }
             }
         }
     }
 
-    machine count_runtime(
-        ss: @[FormalShape],
-        idx: u64,
-        acc: u64
-    ) -> u64
-        requires idx <= ss.length
-        requires acc <= idx
-        reaches none
-        terminates by ss.length - idx
-    {
-        match idx < ss.length {
-            false -> acc,
-            true ->
-                match ss[idx].kind == FORMAL_RUNTIME {
-                    true -> count_runtime(ss, idx + 1u64, acc + 1u64),
-                    false -> count_runtime(ss, idx + 1u64, acc)
-                }
-        }
-    }
-
-    machine fill_columns(
-        ss: @[FormalShape],
-        dst: @mutable [u64],
-        idx: u64,
-        next_runtime: u64,
-        next_erased: u64
+    machine number_erased(
+        formals: @[FormalShape],
+        columns: @mutable [u64],
+        index: u64,
+        assigned: u64
     ) -> bool
-        requires ss.length == dst.length
-        requires idx <= ss.length
-        requires next_runtime <= idx
+        requires formals.length == columns.length
+        requires index <= formals.length
         reaches none
-        terminates by ss.length - idx
+        terminates by formals.length - index
     {
-        match idx < ss.length {
-            false -> true,
-            true -> {
-                let shape: FormalShape = ss[idx];
-                match shape.kind == FORMAL_RUNTIME {
-                    true -> {
-                        let id: u64 = next_runtime + 1u64;
-                        dst[idx] = id;
-                        fill_columns(ss, dst, idx + 1u64, id, next_erased)
-                    },
-                    false ->
-                        match shape.kind == FORMAL_ERASED {
-                            true ->
-                                match shape.erased_width <= 1000000000u64 && next_erased <= 1000000000u64 {
-                                    false -> false,
-                                    true -> {
-                                        dst[idx] = next_erased + 1u64;
-                                        fill_columns(ss, dst, idx + 1u64, next_runtime, next_erased + shape.erased_width)
-                                    }
-                                },
-                            false -> {
-                                dst[idx] = NO_VALUE_ID;
-                                fill_columns(ss, dst, idx + 1u64, next_runtime, next_erased)
-                            }
-                        }
+        transition index == formals.length {
+            true -> true,
+            false -> {
+                let shape: FormalShape = formals[index];
+                transition {
+                    shape.kind != FORMAL_ERASED -> number_erased(formals, columns, index + 1u64, assigned),
+                    shape.erased_width == 0u64 || assigned == MAX_VALUE_ID -> false,
+                    shape.erased_width > MAX_VALUE_ID - assigned -> false,
+                    _ -> {
+                        columns[index] = assigned + 1u64;
+                        number_erased(formals, columns, index + 1u64, assigned + shape.erased_width)
+                    }
                 }
             }
         }
