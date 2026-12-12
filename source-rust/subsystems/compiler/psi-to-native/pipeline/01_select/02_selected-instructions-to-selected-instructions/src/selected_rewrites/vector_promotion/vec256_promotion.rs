@@ -1142,7 +1142,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             ptr_origin = saved.ptr_origin;
         } else {
             for (vreg, &(def_b, slot, offset)) in analysis.ptr_to_slot_global.iter() {
-                if def_b != block_idx && cfg.dom[block_idx][def_b] {
+                if def_b != block_idx && cfg.dom.dominates(def_b, block_idx) {
                     // `VregMap::iter()` yields keys in strictly ascending `VirtualRegisterId` order.
                     ptr_origin.push((vreg, (slot, offset)));
                 }
