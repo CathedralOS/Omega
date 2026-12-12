@@ -154,8 +154,10 @@ pub(super) struct ComparisonFacts<'a> {
     pub machine: MachineId,
     pub contracts: Option<&'a ProvedValueRanges>,
     pub guards: &'a GuardComparisons,
-    pub incoming: &'a [Vec<(usize, usize)>],
-    pub outgoing: &'a [Vec<OutgoingEdge>],
+    pub incoming_offsets: &'a [usize],
+    pub incoming_edges: &'a [(usize, usize)],
+    pub outgoing_edges: &'a [OutgoingEdge],
+    pub edge_bindings: &'a [(ValueId, ValueId)],
     pub loop_headers: &'a [bool],
     pub entry: usize,
 }
@@ -219,13 +221,19 @@ impl ComparisonFacts<'_> {
         if block == self.entry || self.loop_headers[block] {
             return entry_order;
         }
-        let predecessors = &self.incoming[block];
+        if block + 1 >= self.incoming_offsets.len() {
+            return entry_order;
+        }
+        let predecessors =
+            &self.incoming_edges[self.incoming_offsets[block]..self.incoming_offsets[block + 1]];
         if predecessors.is_empty() {
             return entry_order;
         }
         let mut arrivals: Option<ValueOrder> = None;
-        for &(predecessor, edge) in predecessors {
-            let (_, bindings, guard) = &self.outgoing[predecessor][edge];
+        for &(predecessor, flat_edge) in predecessors {
+            let edge = &self.outgoing_edges[flat_edge];
+            let bindings = &self.edge_bindings[edge.binding_start..edge.binding_end];
+            let guard = &edge.guard;
             let Some(budget) = remaining.checked_sub(1 + bindings.len()) else {
                 return entry_order;
             };
@@ -291,21 +299,31 @@ mod tests {
                 right,
             },
         )];
-        let incoming = [vec![], vec![(0, 0), (0, 1)]];
+        let incoming_offsets = [0usize, 0, 2];
+        let incoming_edges = [(0usize, 0usize), (0, 1)];
         let mut guards = GuardComparisons::default();
-        let outgoing = [
-            vec![
-                (1, vec![], guards.record(condition, true, &conditions)),
-                (1, vec![], guards.record(condition, false, &conditions)),
-            ],
-            vec![],
+        let outgoing_edges = [
+            OutgoingEdge {
+                target: 1,
+                binding_start: 0,
+                binding_end: 0,
+                guard: guards.record(condition, true, &conditions),
+            },
+            OutgoingEdge {
+                target: 1,
+                binding_start: 0,
+                binding_end: 0,
+                guard: guards.record(condition, false, &conditions),
+            },
         ];
         let mut facts = ComparisonFacts {
             machine: MachineId::new(1).unwrap(),
             contracts: None,
             guards: &guards,
-            incoming: &incoming,
-            outgoing: &outgoing,
+            incoming_offsets: &incoming_offsets,
+            incoming_edges: &incoming_edges,
+            outgoing_edges: &outgoing_edges,
+            edge_bindings: &[],
             loop_headers: &[false, false],
             entry: 0,
         };
@@ -316,8 +334,10 @@ mod tests {
         );
 
         // A header's initial entry condition need not hold after a back edge.
-        let initial = [vec![], vec![(0, 0)]];
-        facts.incoming = &initial;
+        let initial_offsets = [0usize, 0, 1];
+        let initial_edges = [(0usize, 0usize)];
+        facts.incoming_offsets = &initial_offsets;
+        facts.incoming_edges = &initial_edges;
         let mut remaining = 32;
         assert_eq!(
             facts.possible_order(1, left, right, &mut remaining),

@@ -975,3 +975,89 @@ public machine should_build_operation_block_map(
 ) -> bool {
     refined_block_count > 0u64
 }
+
+// Mirrors the guard-free and binding-free allocation skip gates in `scoped_ranges.rs`:
+// when no reachable edge carries a branch guard, per-edge and per-block refinement tables
+// stay empty; when no edge carries block-parameter bindings, `edge_param_ranges` is skipped.
+public machine can_skip_edge_refinements(
+    any_edge_guard: bool
+) -> bool {
+    !any_edge_guard
+}
+
+public machine can_skip_edge_param_ranges(
+    total_edge_binding_count: u64
+) -> bool {
+    total_edge_binding_count == 0u64
+}
+
+// Mirrors flat CSR per-block refinement lookup (`ScopedValueRanges::range_at_block`)
+// over `block_refinement_offsets` + sorted `block_refinement_entries`.
+public machine lookup_csr_block_refinement(
+    block_refinement_offsets: @[u64],
+    refinement_entries: @[RefinementEntry],
+    block_index: u64,
+    value_id: u32
+) -> OptionalInterval {
+    let empty: OptionalInterval = OptionalInterval {
+        present: false,
+        interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+    };
+    match block_index < block_refinement_offsets.length && block_index + 1u64 < block_refinement_offsets.length {
+        false -> empty,
+        true -> {
+            let range_start: u64 = block_refinement_offsets[block_index];
+            let range_end: u64 = block_refinement_offsets[block_index + 1u64];
+            match range_start <= range_end && range_end <= refinement_entries.length {
+                false -> empty,
+                true -> binary_search_refinement(refinement_entries, value_id, range_start, range_end - range_start)
+            }
+        }
+    }
+
+    machine binary_search_refinement(
+        entries: @[RefinementEntry],
+        target_value_id: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> OptionalInterval
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> OptionalInterval {
+                    present: false,
+                    interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                },
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                let max_half: u64 = span_length - 1u64;
+                transition half_span <= max_half && low_index <= entries.length && half_span <= entries.length - low_index {
+                    false -> OptionalInterval {
+                            present: false,
+                            interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                        },
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        transition mid_index < entries.length {
+                            false -> OptionalInterval {
+                                    present: false,
+                                    interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                                },
+                            true -> {
+                                let entry: RefinementEntry = entries[mid_index];
+                                match entry.value_id == target_value_id {
+                                    true -> OptionalInterval { present: true, interval: entry.interval },
+                                    false ->
+                                        match entry.value_id < target_value_id {
+                                            true -> binary_search_refinement(entries, target_value_id, mid_index + 1u64, max_half - half_span),
+                                            false -> binary_search_refinement(entries, target_value_id, low_index, half_span)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
