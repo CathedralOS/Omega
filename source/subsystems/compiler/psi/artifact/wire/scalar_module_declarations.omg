@@ -163,26 +163,55 @@ machine empty_lists(
     }
 }
 
-machine callable_header(
+// The declaration record can carry entry obligations even though the scalar
+// graph reader cannot discharge them. Keep that distinction at the wire edge.
+public data CallableHeader {
+    case OtherShape;
+    case Checked(entry_requires: bool);
+}
+
+public machine callable_header(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     index: u32,
     callable: u32,
     name_start: u64
-) -> bool {
+) -> CallableHeader {
     transition {
         // The proof declaration and its checked callable must agree.
-        !count_is(bytes, pos, index) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, callable) -> false,
-        !byte_is(bytes, pos, 1) -> false,
+        index == 0 || callable == 0 || !count_is(bytes, pos, index) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, callable) -> CallableHeader::OtherShape,
         _ -> {
-            let package: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, 32);
+            let present: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+            let size: u64 = match present.value == 1 {
+                true -> 32,
+                _ -> 0
+            };
+            let package: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, size);
             transition {
-                !package.ok || package.start > package.end || !nonzero(bytes, package.start, package.end) -> false,
+                !present.ok || present.value > 1 || !package.ok || package.start > package.end -> CallableHeader::OtherShape,
+                present.value == 1 && !nonzero(bytes, package.start, package.end) -> CallableHeader::OtherShape,
                 // Product eligible, carries checked body, no type parameters.
-                !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
-                !byte_is(bytes, pos, 1) -> false,
+                !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
+                !byte_is(bytes, pos, 1) -> CallableHeader::OtherShape,
                 _ -> evaluation(bytes, pos, name_start, package)
             }
+        }
+    }
+}
+
+machine matching_custody(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    package: |cursor|::TakeRangeResult
+) -> bool {
+    transition {
+        // ToolchainContract (tag 5) carries no package. An absent package
+        // alone does not establish toolchain custody.
+        package.start == package.end -> byte_is(bytes, pos, 5),
+        !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) -> false,
+        _ -> {
+            let owner: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, 32);
+            owner.ok && same(bytes, package.start, owner.start, 32)
         }
     }
 }
@@ -192,22 +221,27 @@ machine evaluation(
     pos: @mutable |cursor|::Cursor,
     name_start: u64,
     package: |cursor|::TakeRangeResult
-) -> bool {
+) -> CallableHeader {
     mutable rr: |record|::WireReader = |record|::WireReader { offset: pos.offset };
     let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable rr, bytes);
     pos.offset = rr.offset;
     mutable identity: |record|::WireReader = |record|::WireReader { offset: name_start };
     let expected: |record|::ReadSpanResult = |record|::read_string_span(@mutable identity, bytes);
     transition {
-        name.status != |error|::CODEC_OK || expected.status != |error|::CODEC_OK || expected.len != name.len || !same(bytes, expected.start, name.start, name.len) ->
-            false,
-        // Compiler-evaluation declaration custody is Package(Some(key)).
-        !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) -> false,
+        name.status != |error|::CODEC_OK || expected.status != |error|::CODEC_OK || name.len == 0 || expected.len != name.len || !same(bytes, expected.start, name.start, name.len) ->
+            CallableHeader::OtherShape,
+        !matching_custody(bytes, pos, package) -> CallableHeader::OtherShape,
+        // No services, suspension or blocking. Local termination is required.
+        !count_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) -> CallableHeader::OtherShape,
         _ -> {
-            let owner: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, 32);
-            owner.ok && same(bytes, package.start, owner.start, 32) && count_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0)
-                && byte_is(bytes, pos, 1) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 1)
-                && count_is(bytes, pos, 0) && byte_is(bytes, pos, 1) && count_is(bytes, pos, 0)
+            let entry: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+            transition {
+                !entry.ok || entry.value > 1 -> CallableHeader::OtherShape,
+                // No linear carrier or refusal, and both request lists are empty.
+                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
+                !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
+                _ -> CallableHeader::Checked { entry_requires: entry.value == 1 }
+            }
         }
     }
 }
@@ -570,9 +604,17 @@ machine headers(
         row_index >= graph.rows.length -> false,
         _ -> {
             let c: u32 = graph.rows[row_index].callable;
-            transition (c as u64) < offsets.length && callable_header(bytes, p, (row_index + 1) as u32, c, offsets[c as u64]) {
-                true -> headers(bytes, p, graph, offsets, row_index + 1),
-                _ -> false
+            transition {
+                (c as u64) >= offsets.length -> false,
+                _ ->
+                    match callable_header(bytes, p, (row_index + 1) as u32, c, offsets[c as u64]) {
+                        CallableHeader::Checked { entry_requires } ->
+                            match entry_requires {
+                                true -> false,
+                                false -> headers(bytes, p, graph, offsets, row_index + 1)
+                            },
+                        _ -> false
+                    }
             }
         }
     }
