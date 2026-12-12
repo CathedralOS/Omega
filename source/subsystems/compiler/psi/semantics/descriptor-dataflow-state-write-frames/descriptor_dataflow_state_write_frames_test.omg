@@ -67,10 +67,10 @@ public machine test_initial_alias_lookup_handles_out_of_order_places()
     assert_true(|al|::root_storage(@rows[..count], 0u64) == dependent);
 }
 
-machine replacement(
+machine alias_update(
     path: |rd|::DestPath
-) -> |al|::AliasReplacement {
-    |al|::AliasReplacement {
+) -> |al|::AliasUpdate {
+    |al|::AliasUpdate {
         path: path,
         contains_referent: false,
         ends_with_unknown_contents: false
@@ -87,6 +87,38 @@ machine written_aliases(
     }
 }
 
+public machine test_alias_insertion_keeps_existing_descendants()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    let parent: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
+    let child: |rd|::DestPath = |rd|::dest_path_make(2u64, 1u64, 1u64, 0u64, 0u64);
+    let sibling: |rd|::DestPath = |rd|::dest_path_make(2u64, 1u64, 2u64, 0u64, 0u64);
+    let outside: |rd|::DestPath = |rd|::dest_path_make(1u64, 2u64, 0u64, 0u64, 0u64);
+    let existing: [|rd|::DestPath; 2] = [child, outside];
+    let updates: [|al|::AliasUpdate; 3] = [
+        alias_update(parent),
+        alias_update(sibling),
+        alias_update(outside)
+    ];
+    mutable output: [|rd|::DestPath; 4];
+    let storage: |al|::RootStorage = |al|::RootStorage::DirectRoot;
+    let short: |al|::AliasBatch = |al|::insert_aliases(storage, @existing[..], @updates[..], @mutable output[..3u64]);
+    assert_true(
+        match short {
+            |al|::AliasBatch::NeedsOutput -> true,
+            _ -> false
+        }
+    );
+    assert_true(written_aliases(|al|::insert_aliases(storage, @existing[..], @updates[..], @mutable output[..]), 4u64));
+    assert_true(|rd|::dest_path_cmp(output[0u64], parent) == 0i8);
+    assert_true(|rd|::dest_path_cmp(output[1u64], child) == 0i8);
+    assert_true(|rd|::dest_path_cmp(output[2u64], sibling) == 0i8);
+    assert_true(|rd|::dest_path_cmp(output[3u64], outside) == 0i8);
+    assert_true(written_aliases(|al|::replace_alias_subtrees(storage, @existing[..], @updates[..], @mutable output[..3u64]), 3u64));
+    assert_true(|rd|::dest_path_cmp(output[1u64], sibling) == 0i8);
+}
+
 public machine test_nested_alias_replacements_cover_later_siblings()
     satisfies DescriptorDataflowStateWriteFramesTests::run
     crashes? Trap
@@ -99,11 +131,11 @@ public machine test_nested_alias_replacements_cover_later_siblings()
     let added: |rd|::DestPath = |rd|::dest_path_make(2u64, 1u64, 3u64, 0u64, 0u64);
     let outside: |rd|::DestPath = |rd|::dest_path_make(1u64, 2u64, 0u64, 0u64, 0u64);
     let existing: [|rd|::DestPath; 6] = [parent, child, leaf, neighbor, sibling, outside];
-    let updates: [|al|::AliasReplacement; 4] = [
-        replacement(parent),
-        replacement(child),
-        replacement(leaf),
-        replacement(added)
+    let updates: [|al|::AliasUpdate; 4] = [
+        alias_update(parent),
+        alias_update(child),
+        alias_update(leaf),
+        alias_update(added)
     ];
     let storage: |al|::RootStorage = |al|::RootStorage::DirectRoot;
     mutable output: [|rd|::DestPath; 5];
@@ -137,14 +169,28 @@ public machine test_direct_alias_parent_and_invalid_path()
     let child: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
     let sibling: |rd|::DestPath = |rd|::dest_path_make(1u64, 2u64, 0u64, 0u64, 0u64);
     let existing: [|rd|::DestPath; 2] = [child, sibling];
-    mutable updates: [|al|::AliasReplacement; 2] = [replacement(whole), replacement(child)];
+    mutable updates: [|al|::AliasUpdate; 2] = [alias_update(whole), alias_update(child)];
     let storage: |al|::RootStorage = |al|::RootStorage::DirectFields;
     mutable output: [|rd|::DestPath; 2];
+    let unchanged: |al|::AliasBatch = |al|::insert_aliases(storage, @existing[..], @updates[..], @mutable output[..0u64]);
+    assert_true(
+        match unchanged {
+            |al|::AliasBatch::Unchanged -> true,
+            _ -> false
+        }
+    );
     assert_true(written_aliases(|al|::replace_alias_subtrees(storage, @existing[..], @updates[..], @mutable output[..0u64]), 0u64));
     updates[1u64].contains_referent = true;
     assert_true(written_aliases(|al|::replace_alias_subtrees(storage, @existing[..], @updates[..], @mutable output[..]), 1u64));
     assert_true(|rd|::dest_path_cmp(output[0u64], child) == 0i8);
     updates[1u64].path.len = 5u64;
+    let invalid_insert: |al|::AliasBatch = |al|::insert_aliases(storage, @existing[..], @updates[..], @mutable output[..]);
+    assert_true(
+        match invalid_insert {
+            |al|::AliasBatch::InvalidPath -> true,
+            _ -> false
+        }
+    );
     let invalid: |al|::AliasBatch = |al|::replace_alias_subtrees(storage, @existing[..], @updates[..], @mutable output[..]);
     assert_true(
         match invalid {
@@ -161,7 +207,7 @@ public machine test_invalid_existing_alias_cannot_match_a_four_segment_replaceme
     let path: |rd|::DestPath = |rd|::dest_path_make(4u64, 1u64, 2u64, 3u64, 4u64);
     mutable existing: [|rd|::DestPath; 1] = [path];
     existing[0u64].len = 5u64;
-    let updates: [|al|::AliasReplacement; 1] = [replacement(path)];
+    let updates: [|al|::AliasUpdate; 1] = [alias_update(path)];
     mutable output: [|rd|::DestPath; 1];
     let result: |al|::AliasBatch = |al|::replace_alias_subtrees(|al|::RootStorage::Dependent, @existing[..], @updates[..], @mutable output[..]);
     assert_true(

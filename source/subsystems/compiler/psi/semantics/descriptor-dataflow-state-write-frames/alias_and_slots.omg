@@ -117,8 +117,8 @@ public machine may_redirect_for_root(
 }
 
 // Process one root at a time. The caller supplies strictly sorted, unique
-// paths and the redirect facts already collected for each replacement.
-public data AliasReplacement [copy] {
+// paths and the redirect facts already collected for each update.
+public data AliasUpdate [copy] {
     path: |paths|::DestPath;
     contains_referent: bool;
     ends_with_unknown_contents: bool;
@@ -131,9 +131,14 @@ public data AliasBatch [copy] {
     case Written(count: u64);
 }
 
+data SlotWrite [copy] {
+    case Insert;
+    case ReplaceSubtrees;
+}
+
 data AliasInput [copy] {
     case Existing;
-    case Replacement;
+    case Update;
     case Both;
 }
 
@@ -147,38 +152,40 @@ data AliasStep [copy] {
 // The outermost replacement covers every later descendant until the walk
 // leaves its subtree. Its one-based handle is zero before the first write.
 machine alias_step(
+    operation: SlotWrite,
     storage: RootStorage,
     existing: @[|paths|::DestPath],
-    replacements: @[AliasReplacement],
+    updates: @[AliasUpdate],
     prior: u64,
     update: u64,
     outermost: u64
 ) -> AliasStep
-    requires prior < existing.length || update < replacements.length
+    requires prior < existing.length || update < updates.length
 {
     let order: i8 = match {
         prior >= existing.length -> 1i8,
-        update >= replacements.length -> -1i8,
-        _ -> |paths|::dest_path_cmp(existing[prior], replacements[update].path)
+        update >= updates.length -> -1i8,
+        _ -> |paths|::dest_path_cmp(existing[prior], updates[update].path)
     };
-    transition update < replacements.length && order >= 0i8 {
+    transition update < updates.length && order >= 0i8 {
         true -> {
-            let replacement: AliasReplacement = replacements[update];
-            let key: |paths|::DestPath = replacement.path;
-            let nested: bool = covered(replacements, outermost, key);
-            let prefix: u64 = match nested {
-                true -> outermost,
-                false -> update + 1u64
+            let incoming: AliasUpdate = updates[update];
+            let key: |paths|::DestPath = incoming.path;
+            let nested: bool = covered(updates, outermost, key);
+            let prefix: u64 = match {
+                operation == SlotWrite::Insert -> 0u64,
+                nested -> outermost,
+                _ -> (update + 1u64)
             };
             let input: AliasInput = match order == 0i8 {
                 true -> AliasInput::Both,
-                false -> AliasInput::Replacement
+                false -> AliasInput::Update
             };
             let keep: bool = (order == 0i8 && !nested) || may_redirect_for_root(
                 storage,
                 key.len,
-                replacement.contains_referent,
-                replacement.ends_with_unknown_contents
+                incoming.contains_referent,
+                incoming.ends_with_unknown_contents
             );
             AliasStep { input: input, key: key, outermost: prefix, keep: keep }
         },
@@ -188,38 +195,58 @@ machine alias_step(
                 input: AliasInput::Existing,
                 key: key,
                 outermost: outermost,
-                keep: !covered(replacements, outermost, key)
+                keep: !covered(updates, outermost, key)
             }
         }
     }
 
     machine covered(
-        replacements: @[AliasReplacement],
+        updates: @[AliasUpdate],
         outermost: u64,
         path: |paths|::DestPath
     ) -> bool {
-        outermost != 0u64 && outermost <= replacements.length && |paths|::dest_path_starts_with(path, replacements[outermost - 1u64].path)
+        outermost != 0u64 && outermost <= updates.length && |paths|::dest_path_starts_with(path, updates[outermost - 1u64].path)
     }
+}
+
+public machine insert_aliases(
+    storage: RootStorage,
+    existing: @[|paths|::DestPath],
+    updates: @[AliasUpdate],
+    output: @mutable [|paths|::DestPath]
+) -> AliasBatch {
+    apply_alias_updates(SlotWrite::Insert, storage, existing, updates, output)
+}
+
+public machine replace_alias_subtrees(
+    storage: RootStorage,
+    existing: @[|paths|::DestPath],
+    updates: @[AliasUpdate],
+    output: @mutable [|paths|::DestPath]
+) -> AliasBatch {
+    apply_alias_updates(SlotWrite::ReplaceSubtrees, storage, existing, updates, output)
 }
 
 // Inspect first so an unchanged snapshot needs no output storage.
 // Only Written publishes the output prefix. NeedsOutput leaves scratch.
-public machine replace_alias_subtrees(
+machine apply_alias_updates(
+    operation: SlotWrite,
     storage: RootStorage,
     existing: @[|paths|::DestPath],
-    replacements: @[AliasReplacement],
+    updates: @[AliasUpdate],
     output: @mutable [|paths|::DestPath]
 ) -> AliasBatch {
-    let result: AliasBatch = merge(storage, existing, replacements, @mutable output[..0u64], 0u64, 0u64, 0u64, 0u64, true);
+    let result: AliasBatch = merge(operation, storage, existing, updates, @mutable output[..0u64], 0u64, 0u64, 0u64, 0u64, true);
     match result {
-        AliasBatch::NeedsOutput -> merge(storage, existing, replacements, output, 0u64, 0u64, 0u64, 0u64, false),
+        AliasBatch::NeedsOutput -> merge(operation, storage, existing, updates, output, 0u64, 0u64, 0u64, 0u64, false),
         _ -> result
     }
 
     machine merge(
+        operation: SlotWrite,
         storage: RootStorage,
         existing: @[|paths|::DestPath],
-        replacements: @[AliasReplacement],
+        updates: @[AliasUpdate],
         output: @mutable [|paths|::DestPath],
         prior: u64,
         update: u64,
@@ -227,33 +254,33 @@ public machine replace_alias_subtrees(
         written: u64,
         inspect: bool
     ) -> AliasBatch
-        requires prior <= existing.length && update <= replacements.length
+        requires prior <= existing.length && update <= updates.length
         requires written <= output.length
-        terminates by 0u128 + ((existing.length - prior) as u128) + ((replacements.length - update) as u128)
+        terminates by 0u128 + ((existing.length - prior) as u128) + ((updates.length - update) as u128)
     {
-        transition prior < existing.length || update < replacements.length {
+        transition prior < existing.length || update < updates.length {
             false ->
                 match inspect {
                     true -> AliasBatch::Unchanged,
                     false -> AliasBatch::Written { count: written }
                 },
             true -> {
-                let step: AliasStep = alias_step(storage, existing, replacements, prior, update, outermost);
-                let present: bool = step.input != AliasInput::Replacement;
+                let step: AliasStep = alias_step(operation, storage, existing, updates, prior, update, outermost);
+                let present: bool = step.input != AliasInput::Update;
                 transition {
                     prior < existing.length && existing[prior].len > |paths|::RD_MAX_SEGMENTS -> AliasBatch::InvalidPath,
-                    update < replacements.length && replacements[update].path.len > |paths|::RD_MAX_SEGMENTS -> AliasBatch::InvalidPath,
+                    update < updates.length && updates[update].path.len > |paths|::RD_MAX_SEGMENTS -> AliasBatch::InvalidPath,
                     inspect && present != step.keep -> AliasBatch::NeedsOutput,
                     !inspect && step.keep && written == output.length -> AliasBatch::NeedsOutput,
                     _ -> {
                         let next: u64 = emit(output, written, step, inspect);
                         transition {
                             step.input == AliasInput::Existing && prior < existing.length ->
-                                merge(storage, existing, replacements, output, prior + 1u64, update, step.outermost, next, inspect),
-                            step.input == AliasInput::Replacement && update < replacements.length ->
-                                merge(storage, existing, replacements, output, prior, update + 1u64, step.outermost, next, inspect),
-                            prior < existing.length && update < replacements.length ->
-                                merge(storage, existing, replacements, output, prior + 1u64, update + 1u64, step.outermost, next, inspect),
+                                merge(operation, storage, existing, updates, output, prior + 1u64, update, step.outermost, next, inspect),
+                            step.input == AliasInput::Update && update < updates.length ->
+                                merge(operation, storage, existing, updates, output, prior, update + 1u64, step.outermost, next, inspect),
+                            prior < existing.length && update < updates.length ->
+                                merge(operation, storage, existing, updates, output, prior + 1u64, update + 1u64, step.outermost, next, inspect),
                             _ -> AliasBatch::InvalidPath
                         }
                     }
