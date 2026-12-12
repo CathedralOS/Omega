@@ -183,6 +183,8 @@ fn failing_call_keeps_later_helper_without_claiming_a_total() {
         "{report}"
     );
     assert!(!report.contains("Work ceiling") && !report.contains("covered by ceiling"));
+    let helper = omega(root, &["source", "complexity", "--helper", "pairs"]);
+    assert_eq!(ceiling(&helper), ceiling(&inspect("pairs")));
     let limited = omega(root, &["source", "complexity", "--analysis-limit", "1"]);
     assert!(!limited.contains("::pairs["), "{limited}");
 }
@@ -214,6 +216,10 @@ fn measure(root: &Path, body: &str, exact: bool) -> u64 {
             .unwrap()
             .contains("one\treturn")
     );
+    assert!(usage.contains("program_fingerprint\t"));
+    if body == "outer(4);" {
+        assert!(usage.contains("branch\t"), "{usage}");
+    }
     assert!(usage.contains("WorkScheduleIdentity(1)") && report.contains("schedule 1"));
     let measured: u64 = usage
         .lines()
@@ -503,5 +509,41 @@ fn deep_shared_calls_keep_a_single_budget_and_a_hard_nesting_limit() {
     assert!(
         deep.contains("analysis nesting limit exhausted") && !deep.contains("Work ceiling"),
         "{deep}"
+    );
+}
+
+#[test]
+fn native_readback_is_opt_in_and_target_scoped() {
+    let scratch = TemporaryDirectory::create("memory-stats", false).unwrap();
+    let build = |target: &str, flags: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(FIXTURE)
+            .args(["build", "--target", target, "--build-dir"])
+            .arg(scratch.path().join(target))
+            .args(flags)
+            .arg("build.omg")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{text}");
+        text
+    };
+    assert!(!build("macos_arm64", &[]).contains("native-memory"));
+    let text = build("macos_arm64", &["--stats"]);
+    for marker in [
+        "native-memory artifact=",
+        "entry-stack known_bytes=",
+        "peak_path=m",
+        "largest_slot_bytes=",
+        "store_count=",
+        "distinct_bytes=",
+    ] {
+        assert!(text.contains(marker), "{marker} absent in {text}");
+    }
+    let other = build("linux_x86_64", &["--stats"]);
+    assert!(
+        other.contains("transfer widths unavailable") && !other.contains("store_count="),
+        "{other}"
     );
 }

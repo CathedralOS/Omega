@@ -30,6 +30,34 @@ enum Failure {
     MissingSummary(String),
 }
 
+impl Failure {
+    fn message(self) -> String {
+        match self {
+            Failure::Depth => "Unknown: analysis nesting limit exhausted".into(),
+            Failure::Limit => "Unknown: analysis limit exhausted".into(),
+            Failure::Overflow => "Unknown: logical work overflow".into(),
+            Failure::Unsupported(reason) => format!("Unknown: {reason}"),
+            Failure::MissingSummary(site) => {
+                format!("Unknown: missing foreign summary for {site}")
+            }
+            Failure::External(site) => format!(
+                "No finite response guarantee: possible wait at {site}. Logical work unknown without a completion summary"
+            ),
+        }
+    }
+}
+
+fn display_path(module: &TerminalModule, id: MachineId) -> String {
+    module
+        .machine(id)
+        .and_then(|machine| machine.declaration.as_ref())
+        .and_then(|declaration| module.identities.text(declaration.callable))
+        .filter(|text| text.len() < 4096)
+        .map(application_identity::type_identity::callable_display_path)
+        .unwrap_or_default()
+        .into_owned()
+}
+
 struct Fuel(u64);
 impl Fuel {
     fn pay(&mut self, amount: usize) -> Result<(), Failure> {
@@ -64,14 +92,7 @@ struct Frame<'module> {
 
 impl Analysis<'_> {
     fn name(&self, id: MachineId) -> String {
-        let name = self
-            .module
-            .machine(id)
-            .and_then(|machine| machine.declaration.as_ref())
-            .and_then(|declaration| self.module.identities.text(declaration.callable))
-            .filter(|text| text.len() < 4096)
-            .map(application_identity::type_identity::callable_display_path)
-            .unwrap_or_default();
+        let name = display_path(self.module, id);
         format!("{name}[m{}]", id.get())
     }
 
@@ -313,12 +334,53 @@ pub fn analyze(
     budget: Option<u64>,
     analysis_limit: Option<u64>,
 ) -> Report {
+    analyze_entry(module, module.entry, budget, analysis_limit)
+}
+
+/// Select only from the published program. This cannot admit a new root or
+/// bypass the product's checked interface.
+pub fn analyze_helper(
+    module: &TerminalModule,
+    name: &str,
+    budget: Option<u64>,
+    analysis_limit: Option<u64>,
+) -> Result<Report, String> {
+    let mut matches = module.machines.iter().filter(|m| {
+        let path = display_path(module, m.id);
+        !path.is_empty()
+            && (path == name
+                || path
+                    .rsplit_once("::")
+                    .is_some_and(|(_, short)| short == name))
+    });
+    let helper = matches
+        .next()
+        .ok_or_else(|| format!("no published helper named {name}"))?;
+    if matches.next().is_some() {
+        return Err(format!(
+            "ambiguous published helper {name}, specify its qualified path"
+        ));
+    }
+    Ok(analyze_entry(
+        module,
+        Some(TargetMachineCallable::Machine(helper.id)),
+        budget,
+        analysis_limit,
+    ))
+}
+
+fn analyze_entry(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+    budget: Option<u64>,
+    analysis_limit: Option<u64>,
+) -> Report {
     let limit = analysis_limit.unwrap_or(DEFAULT_LIMIT).min(2_000_000);
     let mut output = format!(
         "Advisory Psi logical work · schedule {} · units per invocation under checked entry requirements\n",
         SCHEDULE.identity().marker()
     );
-    let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
+    let Some(TargetMachineCallable::Machine(entry)) = root else {
         output.push_str("Unknown: no executable entry. Select --machine.\n");
         return Report {
             text: output,
@@ -396,18 +458,7 @@ pub fn analyze(
             if let Some(estimate) = analysis.estimate {
                 let _ = writeln!(output, "{estimate}");
             }
-            let message = match reason {
-                Failure::Depth => "Unknown: analysis nesting limit exhausted".into(),
-                Failure::Limit => "Unknown: analysis limit exhausted".into(),
-                Failure::Overflow => "Unknown: logical work overflow".into(),
-                Failure::Unsupported(reason) => format!("Unknown: {reason}"),
-                Failure::MissingSummary(site) => {
-                    format!("Unknown: missing foreign summary for {site}")
-                }
-                Failure::External(site) => format!(
-                    "No finite response guarantee: possible wait at {site}. Logical work unknown without a completion summary"
-                ),
-            };
+            let message = reason.message();
             let _ = writeln!(output, "{message} at {}", analysis.chain);
             output.push_str(&analysis.notes);
             // A failed walk can leave an active loop or caller on its stack.
@@ -431,15 +482,29 @@ pub fn analyze(
                     .invoke(machine.id, &[], &[], 0)
                     .and_then(Paths::total);
                 analysis.fuel.0 -= share - helper.fuel.0;
-                if let Ok(bound) = bound
-                    && !helper.unresolved_input
-                    && let Some(maximum) = bound.maximum
-                {
-                    let _ = writeln!(partial, "  {} ≤ {maximum} units", helper.chain);
+                match bound {
+                    Ok(bound) if !helper.unresolved_input => match bound.maximum {
+                        Some(maximum) => {
+                            let _ = writeln!(partial, "  {} ≤ {maximum} units", helper.chain);
+                        }
+                        None => {
+                            let _ = writeln!(
+                                partial,
+                                "  {} symbolic ≤ {bound} units (missing input bound)",
+                                helper.chain
+                            );
+                        }
+                    },
+                    Ok(_) => {
+                        let _ = writeln!(partial, "  {} unknown traversal input", helper.chain);
+                    }
+                    Err(reason) => {
+                        let _ = writeln!(partial, "  {} · {}", helper.chain, reason.message());
+                    }
                 }
             }
             if !partial.is_empty() {
-                output.push_str("Partial evidence · published helpers with numeric bounds per independent invocation · reachability and call counts unknown\n");
+                output.push_str("Partial evidence · published helpers per independent invocation · reachability and call counts unknown\n");
                 output.push_str(&partial);
             }
         }

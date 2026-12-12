@@ -141,6 +141,22 @@ fn psi_cases(
 ) -> Result<(Vec<CaseOutcome>, String), RunError> {
     let mut cases = Vec::with_capacity(inputs.len());
     let mut table = String::from("case\ttermination\tdetail\n");
+    let mut branches = Vec::new();
+    let fingerprint = report.artifact().map(|program| {
+        for machine in &program.artifact.semantic_module().machines {
+            for block in &machine.blocks {
+                if block.terminator.edges().take(2).count() > 1 {
+                    branches.extend(
+                        block
+                            .terminator
+                            .edges()
+                            .map(|edge| (machine.id, block.id, edge)),
+                    );
+                }
+            }
+        }
+        program.artifact.view().identity().program_fingerprint
+    });
     for input in inputs {
         let outcome = TerminalOutcome::from(psi::execute(
             report,
@@ -154,11 +170,26 @@ fn psi_cases(
         if let TerminalOutcome::Completed(observation) = &outcome {
             input.write_observation(directory, "stdout", &observation.stdout)?;
             input.write_observation(directory, "stderr", &observation.stderr)?;
-            input.write_observation(
-                directory,
-                "psi.work.tsv",
-                format_work_tsv(observation, budget).as_bytes(),
-            )?;
+            let mut usage = format_work_tsv(observation, budget);
+            if let Some(id) = fingerprint {
+                let _ = writeln!(usage, "program_fingerprint\t{id}");
+            }
+            for &(machine, block, edge) in &branches {
+                if let Some(charge) = observation
+                    .work_usage
+                    .at(terminal_work::WorkChargeSite::Edge(edge))
+                {
+                    let _ = writeln!(
+                        usage,
+                        "branch\tm{}\tb{}\te{}\t{}",
+                        machine.get(),
+                        block.get(),
+                        edge.get(),
+                        charge.executions()
+                    );
+                }
+            }
+            input.write_observation(directory, "psi.work.tsv", usage.as_bytes())?;
             for (position, contents) in &observation.private_entry_ram {
                 input.write_observation(
                     directory,
