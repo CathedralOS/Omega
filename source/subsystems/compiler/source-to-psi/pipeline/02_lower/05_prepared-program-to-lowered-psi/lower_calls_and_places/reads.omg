@@ -376,3 +376,351 @@ public machine plan_collection_length(
         pops_final_segment: field_op
     }
 }
+
+public data FoundTypeIdx [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine bsearch_type_id_loop(
+    type_ids: @[u64],
+    target: u64,
+    low: u64,
+    high: u64
+) -> FoundTypeIdx
+    requires low <= high
+    requires high <= type_ids.length
+    ensures result.found == false || result.index < type_ids.length
+    terminates by high - low
+{
+    match low >= high {
+        true -> FoundTypeIdx { found: false, index: 0u64 },
+        false -> {
+            let mid: u64 = low + (high - low) / 2u64;
+            let value: u64 = type_ids[mid];
+            match value == target {
+                true -> FoundTypeIdx { found: true, index: mid },
+                false ->
+                    match value < target {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            match high - next_low < high - low {
+                                true -> bsearch_type_id_loop(type_ids, target, next_low, high),
+                                false -> FoundTypeIdx { found: false, index: 0u64 }
+                            }
+                        },
+                        false ->
+                            match mid - low < high - low {
+                                true -> bsearch_type_id_loop(type_ids, target, low, mid),
+                                false -> FoundTypeIdx { found: false, index: 0u64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// O(1) dense 1-based structural-type lookup with binary-search fallback (mirrors `find_type`).
+public machine find_structural_type_idx(
+    type_ids: @[u64],
+    target_id: u64
+) -> FoundTypeIdx
+    ensures result.found == false || result.index < type_ids.length
+{
+    match target_id >= 1u64 && target_id - 1u64 < type_ids.length {
+        true -> {
+            let dense: u64 = target_id - 1u64;
+            match type_ids[dense] == target_id {
+                true -> FoundTypeIdx { found: true, index: dense },
+                false -> bsearch_type_id_loop(type_ids, target_id, 0u64, type_ids.length)
+            }
+        },
+        false -> bsearch_type_id_loop(type_ids, target_id, 0u64, type_ids.length)
+    }
+}
+
+machine calls_are_sorted_loop(
+    calls: @[u64],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= calls.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> true,
+        false ->
+            match pos == 0u64 {
+                true -> calls_are_sorted_loop(calls, count, 1u64),
+                false ->
+                    match calls[pos - 1u64] <= calls[pos] {
+                        false -> false,
+                        true -> calls_are_sorted_loop(calls, count, pos + 1u64)
+                    }
+            }
+    }
+}
+
+machine insert_call_shift_loop(
+    calls: @mutable [u64],
+    key: u64,
+    pos: u64
+) -> bool
+    requires pos < calls.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            calls[0u64] = key;
+            true
+        },
+        false -> {
+            let prev: u64 = calls[pos - 1u64];
+            match key < prev {
+                true -> {
+                    calls[pos] = prev;
+                    insert_call_shift_loop(calls, key, pos - 1u64)
+                },
+                false -> {
+                    calls[pos] = key;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine sort_calls_loop(
+    calls: @mutable [u64],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= calls.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> true,
+        false -> {
+            let key: u64 = calls[pos];
+            _ = insert_call_shift_loop(calls, key, pos);
+            sort_calls_loop(calls, count, pos + 1u64)
+        }
+    }
+}
+
+machine skip_equal_run_loop(
+    calls: @[u64],
+    count: u64,
+    val: u64,
+    pos: u64
+) -> u64
+    requires count <= calls.length
+    requires pos <= count
+    ensures result >= pos
+    ensures result <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> pos,
+        false ->
+            match calls[pos] == val {
+                true -> skip_equal_run_loop(calls, count, val, pos + 1u64),
+                false -> pos
+            }
+    }
+}
+
+machine retain_unique_runs_loop(
+    calls: @mutable [u64],
+    count: u64,
+    read_pos: u64,
+    write_pos: u64
+) -> u64
+    requires count <= calls.length
+    requires read_pos <= count
+    requires write_pos <= count
+    ensures result <= count
+    terminates by count - read_pos
+{
+    match read_pos == count {
+        true -> write_pos,
+        false -> {
+            let cur: u64 = calls[read_pos];
+            let run_end: u64 = skip_equal_run_loop(@calls[..], count, cur, read_pos + 1u64);
+            let next_write: u64 = match run_end == read_pos + 1u64 && write_pos < count {
+                true -> {
+                    calls[write_pos] = cur;
+                    write_pos + 1u64
+                },
+                false -> write_pos
+            };
+            match count - run_end < count - read_pos {
+                true -> retain_unique_runs_loop(calls, count, run_end, next_write),
+                false -> next_write
+            }
+        }
+    }
+}
+
+// Retains only uniquely owned snapshot call boundaries in sorted order,
+// dropping duplicate runs (overlapping exclusive arguments) with an O(1) <=1 fast path.
+public machine unique_snapshot_owner_calls(
+    calls: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= calls.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            match calls_are_sorted_loop(@calls[..], count, 1u64) {
+                true -> {
+                },
+                false -> {
+                    _ = sort_calls_loop(calls, count, 1u64);
+                }
+            };
+            retain_unique_runs_loop(calls, count, 0u64, 0u64)
+        }
+    }
+}
+
+public data ErasedFieldEntry [copy] {
+    place_id: u64;
+    field_id: u64;
+    term_id: u64;
+}
+
+public data FieldInsertOutcome [copy] {
+    new_count: u64;
+    replaced: bool;
+}
+
+machine field_key_lt(
+    a_place: u64,
+    a_field: u64,
+    b_place: u64,
+    b_field: u64
+) -> bool {
+    match a_place < b_place {
+        true -> true,
+        false -> a_place == b_place && a_field < b_field
+    }
+}
+
+machine bsearch_field_entry_pos(
+    entries: @[ErasedFieldEntry],
+    place_id: u64,
+    field_id: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high
+    requires high <= entries.length
+    ensures result <= high
+    terminates by high - low
+{
+    match low >= high {
+        true -> low,
+        false -> {
+            let mid: u64 = low + (high - low) / 2u64;
+            let cur: ErasedFieldEntry = entries[mid];
+            match field_key_lt(cur.place_id, cur.field_id, place_id, field_id) {
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    match high - next_low < high - low {
+                        true -> bsearch_field_entry_pos(entries, place_id, field_id, next_low, high),
+                        false -> high
+                    }
+                },
+                false ->
+                    match mid - low < high - low {
+                        true -> bsearch_field_entry_pos(entries, place_id, field_id, low, mid),
+                        false -> low
+                    }
+            }
+        }
+    }
+}
+
+machine shift_field_entries_right(
+    entries: @mutable [ErasedFieldEntry],
+    pos: u64,
+    cursor: u64
+) -> bool
+    requires pos <= cursor
+    requires cursor < entries.length
+    terminates by cursor - pos
+{
+    match cursor == pos {
+        true -> true,
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_field_entries_right(entries, pos, cursor - 1u64)
+        }
+    }
+}
+
+// Monotonic-tail sorted insert/overwrite for ErasedFieldIndexTable.
+public machine insert_erased_field_index(
+    entries: @mutable [ErasedFieldEntry],
+    count: u64,
+    place_id: u64,
+    field_id: u64,
+    term_id: u64
+) -> FieldInsertOutcome
+    requires count <= entries.length
+    ensures result.new_count <= entries.length
+{
+    match count == 0u64 {
+        true ->
+            match count < entries.length {
+                true -> {
+                    entries[0u64] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                    FieldInsertOutcome { new_count: 1u64, replaced: false }
+                },
+                false -> FieldInsertOutcome { new_count: count, replaced: false }
+            },
+        false -> {
+            let last: ErasedFieldEntry = entries[count - 1u64];
+            match field_key_lt(last.place_id, last.field_id, place_id, field_id) {
+                true ->
+                    match count < entries.length {
+                        true -> {
+                            entries[count] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                            FieldInsertOutcome { new_count: count + 1u64, replaced: false }
+                        },
+                        false -> FieldInsertOutcome { new_count: count, replaced: false }
+                    },
+                false ->
+                    match last.place_id == place_id && last.field_id == field_id {
+                        true -> {
+                            entries[count - 1u64] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                            FieldInsertOutcome { new_count: count, replaced: true }
+                        },
+                        false -> {
+                            let pos: u64 = bsearch_field_entry_pos(@entries[..], place_id, field_id, 0u64, count);
+                            match pos < count && entries[pos].place_id == place_id && entries[pos].field_id == field_id {
+                                true -> {
+                                    entries[pos] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                                    FieldInsertOutcome { new_count: count, replaced: true }
+                                },
+                                false ->
+                                    match count < entries.length && pos <= count {
+                                        true -> {
+                                            _ = shift_field_entries_right(entries, pos, count);
+                                            entries[pos] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                                            FieldInsertOutcome { new_count: count + 1u64, replaced: false }
+                                        },
+                                        false -> FieldInsertOutcome { new_count: count, replaced: false }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
