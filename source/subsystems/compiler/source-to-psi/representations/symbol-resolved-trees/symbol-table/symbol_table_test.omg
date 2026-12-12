@@ -16,15 +16,13 @@ public trait SymbolTableTests {
     machine run(
         bufs: @mutable SymbolTableBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SymbolTableTestFn = machine(bufs: @mutable SymbolTableBufs) crashes? Trap terminates?;
+public data SymbolTableTestFn = machine(bufs: @mutable SymbolTableBufs) crashes? Trap;
 
 public machine with_symbol_table_bufs<const Test: SymbolTableTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SymbolTableBufs;
     Test(@mutable bufs);
@@ -53,7 +51,6 @@ public machine test_owner_sorted_rows_push_and_queries(
 )
     satisfies SymbolTableTests::run
     crashes? Trap
-    terminates?
 {
     |osr|::osr_init(@mutable bufs.rows);
     // Mixed out-of-order and monotonic tail pushes: (3,0), (1,1), (3,2), (2,3), (1,4), (5,5).
@@ -93,7 +90,6 @@ public machine test_semantic_domains_and_service_reach_rows(
 )
     satisfies SymbolTableTests::run
     crashes? Trap
-    terminates?
 {
     |st|::sdt_init_default(@mutable bufs.domains);
     // "Wrapping" -> 1, "Positive" -> interned at 4 and deduplicated on repeat.
@@ -157,7 +153,6 @@ public machine test_service_reach_table_slots_and_cow_guards(
 )
     satisfies SymbolTableTests::run
     crashes? Trap
-    terminates?
 {
     let zero_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(0u32);
     let base_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(5u32);

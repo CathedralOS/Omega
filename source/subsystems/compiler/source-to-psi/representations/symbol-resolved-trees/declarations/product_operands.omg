@@ -76,7 +76,6 @@ public machine parse_file_qualifier_alias(
 ) -> |cu|::TextSpan
     ensures result.start <= 1u64 && result.len <= text.length
     reaches none
-    terminates?
 {
     transition text.length >= 3u64 && text[0] == 124u8 {
         true -> find_close(text, 1u64),
@@ -126,7 +125,6 @@ machine span_bytes_eq(
     b: |cu|::TextSpan
 ) -> bool
     reaches none
-    terminates?
 {
     match a.len == b.len && a.start <= MAX_TEXT_POOL && a.len <= MAX_TEXT_POOL && a.start + a.len <= pool.length && b.start <= MAX_TEXT_POOL && b.len <= MAX_TEXT_POOL
             && b.start + b.len <= pool.length {
@@ -165,7 +163,6 @@ public machine collect_file_qualifiers(
     out: @mutable [FileQualifierHit]
 ) -> u64
     ensures result <= out.length
-    terminates?
 {
     scan(names, text_pool, out, 0u64, 0u64)
 
@@ -178,7 +175,7 @@ public machine collect_file_qualifiers(
         pos: u64
     ) -> bool
         requires count <= out.length && pos <= count
-        terminates?
+        terminates by count - pos
     {
         transition pos < count {
             true -> {
@@ -201,7 +198,7 @@ public machine collect_file_qualifiers(
     ) -> u64
         requires idx <= names.length && written <= out.length
         ensures result <= out.length
-        terminates?
+        terminates by names.length - idx
     {
         transition idx < names.length && written < out.length {
             true -> {
@@ -241,7 +238,6 @@ public machine authored_operand_span(
     match_arm_spans: @[|st|::SourceSpan]
 ) -> |st|::SourceSpan
     reaches none
-    terminates?
 {
     let end1: u64 = scan_names(leading, names, 0u64, leading.span.end);
     let end2: u64 = scan_spans(leading, expression_spans, 0u64, end1);

@@ -99,9 +99,7 @@ public machine source_map_push_file(
 public machine source_map_retains_prefix(
     backing: @SourceMapTable,
     candidate: @SourceMapTable
-) -> bool
-    terminates?
-{
+) -> bool {
     let b_len: u64 = match backing.file_len <= SRC_MAX_FILES {
         true -> backing.file_len,
         _ -> SRC_MAX_FILES
@@ -122,7 +120,7 @@ public machine source_map_retains_prefix(
         lim: u64
     ) -> bool
         requires i <= lim && lim <= SRC_MAX_FILES
-        terminates?
+        terminates by lim - i
     {
         transition i < lim {
             true -> {
@@ -144,9 +142,7 @@ public machine source_map_retains_prefix(
 public machine build_selected_toolchain_identities(
     map: @SourceMapTable,
     out: @mutable SelectedToolchainList
-)
-    terminates?
-{
+) {
     out.len = 0u64;
     let lim: u64 = match map.file_len <= SRC_MAX_FILES {
         true -> map.file_len,
@@ -161,7 +157,7 @@ public machine build_selected_toolchain_identities(
         dst: @mutable SelectedToolchainList
     )
         requires i <= n && n <= SRC_MAX_FILES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {

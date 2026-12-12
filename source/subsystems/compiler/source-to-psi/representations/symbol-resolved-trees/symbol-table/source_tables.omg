@@ -44,9 +44,7 @@ public data ServiceReachRowTable {
 public machine domain_name_eq(
     a: @DomainName,
     b: @DomainName
-) -> bool
-    terminates?
-{
+) -> bool {
     let la: u64 = match a.len <= SDT_MAX_NAME_BYTES {
         true -> a.len,
         _ -> SDT_MAX_NAME_BYTES
@@ -67,7 +65,7 @@ public machine domain_name_eq(
         lim: u64
     ) -> bool
         requires i <= lim && lim <= SDT_MAX_NAME_BYTES
-        terminates?
+        terminates by lim - i
     {
         transition i < lim {
             true -> {
@@ -124,9 +122,7 @@ public machine sdt_init_default(
 public machine sdt_lookup(
     tbl: @SemanticDomainTable,
     name: @DomainName
-) -> u32
-    terminates?
-{
+) -> u32 {
     let len: u64 = match tbl.len <= SDT_MAX_DOMAINS {
         true -> tbl.len,
         _ -> SDT_MAX_DOMAINS
@@ -140,7 +136,7 @@ public machine sdt_lookup(
         lim: u64
     ) -> u32
         requires i <= lim && lim <= SDT_MAX_DOMAINS
-        terminates?
+        terminates by lim - i
     {
         transition i < lim {
             true -> {
@@ -157,9 +153,7 @@ public machine sdt_lookup(
 public machine sdt_intern(
     tbl: @mutable SemanticDomainTable,
     name: @DomainName
-) -> u32
-    terminates?
-{
+) -> u32 {
     let existing: u32 = sdt_lookup(tbl, name);
     transition existing != 0u32 {
         true -> existing,
@@ -186,9 +180,7 @@ public machine srr_init(
 machine service_set_insert_sorted_unique(
     dst: @mutable ServiceSet,
     id: u32
-)
-    terminates?
-{
+) {
     let len: u64 = match dst.len <= SRR_MAX_SERVICES {
         true -> dst.len,
         _ -> SRR_MAX_SERVICES
@@ -222,7 +214,7 @@ machine service_set_insert_sorted_unique(
     ) -> u64
         requires i <= lim && lim <= SRR_MAX_SERVICES
         ensures result <= SRR_MAX_SERVICES
-        terminates?
+        terminates by lim - i
     {
         transition i < lim {
             true -> {
@@ -241,7 +233,7 @@ machine service_set_insert_sorted_unique(
         cur: u64
     )
         requires p <= cur && cur < SRR_MAX_SERVICES
-        terminates?
+        terminates by cur - p
     {
         transition cur > p {
             true -> {
@@ -257,9 +249,7 @@ machine service_set_insert_sorted_unique(
 public machine service_set_normalize(
     raw: @ServiceSet,
     out: @mutable ServiceSet
-)
-    terminates?
-{
+) {
     out.len = 0u64;
     let lim: u64 = match raw.len <= SRR_MAX_SERVICES {
         true -> raw.len,
@@ -274,7 +264,7 @@ public machine service_set_normalize(
         dst: @mutable ServiceSet
     )
         requires i <= n && n <= SRR_MAX_SERVICES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -290,9 +280,7 @@ public machine service_set_normalize(
 public machine service_set_eq(
     a: @ServiceSet,
     b: @ServiceSet
-) -> bool
-    terminates?
-{
+) -> bool {
     let la: u64 = match a.len <= SRR_MAX_SERVICES {
         true -> a.len,
         _ -> SRR_MAX_SERVICES
@@ -313,7 +301,7 @@ public machine service_set_eq(
         lim: u64
     ) -> bool
         requires i <= lim && lim <= SRR_MAX_SERVICES
-        terminates?
+        terminates by lim - i
     {
         transition i < lim {
             true -> {
@@ -347,9 +335,7 @@ machine srr_ensure_empty_row(
 public machine srr_intern_concrete(
     tbl: @mutable ServiceReachRowTable,
     raw: @ServiceSet
-) -> u32
-    terminates?
-{
+) -> u32 {
     srr_ensure_empty_row(tbl);
     transition raw.len == 0u64 {
         true -> SRR_EMPTY_ROW,
@@ -387,7 +373,7 @@ public machine srr_intern_concrete(
         lim: u64
     ) -> u32
         requires i <= lim && lim <= SRR_MAX_ROWS
-        terminates?
+        terminates by lim - i
     {
         transition i < lim {
             true -> {
@@ -408,9 +394,7 @@ public machine srr_intern_concrete(
 public machine srr_intern_abstract(
     tbl: @mutable ServiceReachRowTable,
     bound: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     srr_ensure_empty_row(tbl);
     let lim: u64 = match tbl.len <= SRR_MAX_ROWS {
         true -> tbl.len,
@@ -441,7 +425,7 @@ public machine srr_intern_abstract(
         lim: u64
     ) -> u32
         requires i <= lim && lim <= SRR_MAX_ROWS
-        terminates?
+        terminates by lim - i
     {
         transition i < lim {
             true -> {
@@ -460,9 +444,7 @@ public machine srr_resolve_services(
     tbl: @ServiceReachRowTable,
     row_id: u32,
     out: @mutable ServiceSet
-) -> bool
-    terminates?
-{
+) -> bool {
     out.len = 0u64;
     chase(tbl, row_id, SRR_MAX_ROWS, out)
 
@@ -472,7 +454,7 @@ public machine srr_resolve_services(
         fuel: u64,
         dst: @mutable ServiceSet
     ) -> bool
-        terminates?
+        terminates by fuel
     {
         transition fuel == 0u64 || cur_id == 0u32 {
             true -> false,

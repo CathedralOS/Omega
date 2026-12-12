@@ -379,9 +379,7 @@ public machine validate_product_declaration_request_shape(
     request_span: |st|::SourceSpan,
     operands: @[ProductDeclarationOperandView],
     path_pool: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match |bo|::build_op_product_operand_count_valid(operation, operands.length) {
         false -> SHAPE_ERR_OPERAND_COUNT,
         true ->
@@ -399,7 +397,7 @@ public machine validate_product_declaration_request_shape(
         seen_facts: u8
     ) -> u8
         requires pos <= ops.length
-        terminates?
+        terminates by ops.length - pos
     {
         transition pos < ops.length {
             true -> {
@@ -470,9 +468,7 @@ public data SealNativeBindingResult [copy] {
 public machine native_binding_formation_seal(
     formation: NativeBindingFormation,
     package: |sp|::PackageKeyIdentity
-) -> SealNativeBindingResult
-    terminates?
-{
+) -> SealNativeBindingResult {
     let empty_src: NativeBindingSource = NativeBindingSource {
         producer_package: |sp|::package_key_zero(),
         declaration_path: |cu|::TextSpan { start: 0u64, len: 0u64 },

@@ -26,15 +26,13 @@ public trait SourceDeclarationsTests {
     machine run(
         bufs: @mutable DeclarationsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data DeclarationsTestFn = machine(bufs: @mutable DeclarationsTestBufs) crashes? Trap terminates?;
+public data DeclarationsTestFn = machine(bufs: @mutable DeclarationsTestBufs) crashes? Trap;
 
 public machine with_declarations_bufs<const Test: DeclarationsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: DeclarationsTestBufs;
     Test(@mutable bufs);
@@ -102,7 +100,6 @@ machine append_pool(
     src: @[u8]
 ) -> |cu|::TextSpan
     requires pos <= buf.length
-    terminates?
 {
     match buf.length - pos >= src.length {
         true -> {
@@ -119,7 +116,7 @@ machine append_pool(
         i: u64
     )
         requires pos <= buf.length && i <= src.length && buf.length - pos >= src.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -138,7 +135,6 @@ public machine test_domain_routes_measures_wire_shape_and_native_sealing(
 )
     satisfies SourceDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     // DomainEstablishmentRoute
     let checked_trait: |sym|::SymbolHandle = sym_h(9u32);
@@ -361,7 +357,6 @@ public machine test_selection_ledger_recording_finalization_and_coordinates(
 )
     satisfies SourceDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable len: u64 = 0u64;
 
@@ -476,7 +471,6 @@ public machine test_suffix_rebase_preserves_prefix_and_rejects_tampering(
 )
     satisfies SourceDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable src_len: u64 = 0u64;
     mutable dst_len: u64 = 0u64;
@@ -573,7 +567,6 @@ public machine test_span_index_inline_single_and_overflow_wire_order(
 )
     satisfies SourceDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     |si|::si_reset(@mutable bufs.span_index);
 
@@ -635,7 +628,6 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
 )
     satisfies SourceDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     |fsp|::fsp_reset(@mutable bufs.flat_span_positions);
 

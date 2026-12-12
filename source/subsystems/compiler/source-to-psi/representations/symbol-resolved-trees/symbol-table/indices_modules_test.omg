@@ -13,15 +13,13 @@ public trait IndicesModulesTests {
     machine run(
         bufs: @mutable IndicesModulesBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data IndicesModulesTestFn = machine(bufs: @mutable IndicesModulesBufs) crashes? Trap terminates?;
+public data IndicesModulesTestFn = machine(bufs: @mutable IndicesModulesBufs) crashes? Trap;
 
 public machine with_indices_modules_bufs<const Test: IndicesModulesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: IndicesModulesBufs;
     Test(@mutable bufs);
@@ -50,7 +48,6 @@ public machine test_module_child_roster_grouping_and_lookup(
 )
     satisfies IndicesModulesTests::run
     crashes? Trap
-    terminates?
 {
     let m1: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: 2u32, generation: 1u32 };
     let m2: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: 5u32, generation: 1u32 };
@@ -107,7 +104,6 @@ public machine test_file_import_single_pass_selection(
 )
     satisfies IndicesModulesTests::run
     crashes? Trap
-    terminates?
 {
     // File 0: package 7, scope 1, hash 500 (selected)
     // File 1: package 7, scope 2, hash 500 (selected — different scope)
