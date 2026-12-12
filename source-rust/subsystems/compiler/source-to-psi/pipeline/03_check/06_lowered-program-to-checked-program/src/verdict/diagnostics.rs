@@ -715,7 +715,9 @@ impl<'a> Roster<'a> {
             .map(|names| names.machine.as_str())
             .filter(|name| !name.is_empty())
         {
-            refused.detail.push_str(&format!(" in machine `{name}`"));
+            refused.detail.push_str(" in machine `");
+            refused.detail.push_str(name);
+            refused.detail.push('`');
         }
         refused
     }
@@ -822,7 +824,7 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
 /// Drops a published `ensures` failure when a failing return edge already
 /// reports it at its own site.
 pub(super) fn without_restated_clauses(
-    unproved: Vec<UnprovedObligation>,
+    mut unproved: Vec<UnprovedObligation>,
 ) -> Vec<UnprovedObligation> {
     if unproved.len() <= 1
         || !unproved
@@ -831,21 +833,34 @@ pub(super) fn without_restated_clauses(
     {
         return unproved;
     }
-    let restated = |candidate: &UnprovedObligation| {
-        matches!(candidate.kind, ObligationKind::PublishedGuarantee { .. })
-            && unproved.iter().any(|exit| {
-                exit.machine == candidate.machine
-                    && matches!(
-                        exit.kind,
-                        ObligationKind::NormalGuarantee { published, .. }
-                            if candidate.source == ObligationSource::Lowered(published)
-                    )
-            })
-    };
-    let keep: Vec<bool> = unproved.iter().map(|entry| !restated(entry)).collect();
+    let mut normal_targets: Vec<(MachineId, ObligationId)> = unproved
+        .iter()
+        .filter_map(|exit| match exit.kind {
+            ObligationKind::NormalGuarantee { published, .. } => Some((exit.machine, published)),
+            _ => None,
+        })
+        .collect();
+    if normal_targets.is_empty() {
+        return unproved;
+    }
+    let use_binary_search = normal_targets.len() > 8;
+    if use_binary_search && !normal_targets.is_sorted() {
+        normal_targets.sort_unstable();
+        normal_targets.dedup();
+    }
+    unproved.retain(|candidate| {
+        if !matches!(candidate.kind, ObligationKind::PublishedGuarantee { .. }) {
+            return true;
+        }
+        let ObligationSource::Lowered(source_obligation) = candidate.source else {
+            return true;
+        };
+        let key = (candidate.machine, source_obligation);
+        if use_binary_search {
+            normal_targets.binary_search(&key).is_err()
+        } else {
+            !normal_targets.contains(&key)
+        }
+    });
     unproved
-        .into_iter()
-        .zip(keep)
-        .filter_map(|(entry, keep)| keep.then_some(entry))
-        .collect()
 }

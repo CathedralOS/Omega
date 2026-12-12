@@ -175,7 +175,9 @@ fn impossible_authored_arms<'a>(
     impossible: &'a [ImpossibleArm],
 ) -> impl Iterator<Item = (&'a Branch, &'a ImpossibleArm)> {
     let mut by_block: Vec<_> = impossible.iter().collect();
-    by_block.sort_unstable_by_key(|arm| arm.block);
+    if by_block.len() > 1 && !by_block.is_sorted_by_key(|arm| arm.block) {
+        by_block.sort_unstable_by_key(|arm| arm.block);
+    }
     let refutation = move |block| {
         by_block
             .binary_search_by_key(&block, |arm| arm.block)
@@ -189,8 +191,12 @@ fn impossible_authored_arms<'a>(
         .filter(|branch| refutation(branch.block).is_none())
         .filter_map(|branch| branch.arm.span().map(span_key))
         .collect();
-    excluded.sort_unstable();
-    excluded.dedup();
+    if excluded.len() > 1 {
+        if !excluded.is_sorted() {
+            excluded.sort_unstable();
+        }
+        excluded.dedup();
+    }
     branches.iter().filter_map(move |branch| {
         let impossible = refutation(branch.block)?;
         if let Some(span) = branch.arm.span() {
