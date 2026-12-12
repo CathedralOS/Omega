@@ -525,7 +525,7 @@ pub fn application<'a>(
     let mut incoming_edge = None;
     let mut ordinary_jump_sources = 0usize;
     for block in &machine.blocks {
-        for (edge, target) in block.terminator.successor_edges() {
+        for (edge, target) in block.terminator.successor_edge_iter() {
             if target == application.successor {
                 incoming_count += 1;
                 if incoming_count == 1 {

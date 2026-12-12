@@ -122,7 +122,7 @@ pub fn disposed_reference_on_return(
         let Some(step) = flow.get(&before) else {
             return false;
         };
-        for (identity, target) in block.terminator.successor_edges() {
+        for (identity, target) in block.terminator.successor_edge_iter() {
             let Some(edge) = step
                 .successors
                 .iter()

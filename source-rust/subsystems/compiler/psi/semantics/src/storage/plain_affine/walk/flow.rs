@@ -758,21 +758,12 @@ impl<'a> Analysis<'a> {
         }
         // Edge IDs are machine-wide and untrusted here. Index only the
         // actual local successors, never allocate up to a serialized raw ID.
-        let successors = block.terminator.successor_edges();
-        let arguments = block.terminator.successor_block_arguments();
-        if successors.len() != arguments.len() {
-            return Err(Error::malformed(
-                "successor bindings have no complete edge roster",
-            ));
-        }
-        let mut targets = successors
-            .into_iter()
-            .zip(arguments)
-            .map(|((edge, target), arguments)| (edge, target, arguments))
-            .collect::<Vec<_>>();
-        targets.sort_by_key(|(edge, _, _)| *edge);
-        if targets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(Error::malformed("successor edge has two binding rosters"));
+        let mut targets: Vec<_> = block.terminator.successor_edge_transfers().collect();
+        if targets.len() > 1 {
+            targets.sort_by_key(|(edge, _, _)| *edge);
+            if targets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(Error::malformed("successor edge has two binding rosters"));
+            }
         }
         let rosters = block.terminator.cleanup_rosters().collect::<Vec<_>>();
         let mut arrivals = Vec::with_capacity(rosters.len());

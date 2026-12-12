@@ -549,6 +549,20 @@ impl Terminator {
             .map(|successor| (successor.edge, successor.structural_arguments))
     }
 
+    /// Successor edges paired with their target block and transferred structural
+    /// arguments, in edge order, without intermediate allocation.
+    pub fn successor_edge_transfers(
+        &self,
+    ) -> impl Iterator<Item = (EdgeId, BlockId, &[StructuralArgument])> {
+        self.successors().map(|successor| {
+            (
+                successor.edge,
+                successor.target,
+                successor.structural_arguments,
+            )
+        })
+    }
+
     pub fn successor_block_arguments(&self) -> Vec<&[StructuralArgument]> {
         self.successor_storage_transfers()
             .map(|(_, arguments)| arguments)
@@ -692,6 +706,16 @@ mod tests {
         assert_eq!(
             terminator.successor_edge_iter().collect::<Vec<_>>(),
             terminator.successor_edges()
+        );
+        let expected_transfers: Vec<_> = terminator
+            .successor_edges()
+            .into_iter()
+            .zip(terminator.successor_block_arguments())
+            .map(|((edge_id, target_block), arguments)| (edge_id, target_block, arguments))
+            .collect();
+        assert_eq!(
+            terminator.successor_edge_transfers().collect::<Vec<_>>(),
+            expected_transfers
         );
     }
 }

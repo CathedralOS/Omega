@@ -413,7 +413,7 @@ fn block_reach_states(
             continue;
         }
         if let Some(block) = machine.block(&id) {
-            for (_, target) in block.terminator.successor_edges() {
+            for (_, target) in block.terminator.successor_edge_iter() {
                 if reachable.get(&target).is_none() {
                     stack.push(target);
                 }
@@ -483,7 +483,7 @@ fn block_reach_states(
                 };
             }
             ReachState::WaitGated => {
-                for (_, target) in block.terminator.successor_edges() {
+                for (_, target) in block.terminator.successor_edge_iter() {
                     if states.get(&target).is_none() {
                         wait_gated_seeds.push(target);
                     }
@@ -499,7 +499,7 @@ fn block_reach_states(
         }
         states.insert(id, ReachState::WaitGated);
         if let Some(block) = machine.block(&id) {
-            for (_, target) in block.terminator.successor_edges() {
+            for (_, target) in block.terminator.successor_edge_iter() {
                 if states.get(&target).is_none() {
                     wait_gated_seeds.push(target);
                 }

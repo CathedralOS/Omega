@@ -96,16 +96,14 @@ pub(crate) fn roots(
     let mut incoming = false;
     for predecessor in &machine.blocks {
         traversal.visit()?;
-        let arguments = predecessor.terminator.successor_block_arguments();
-        for (index, (_, target)) in predecessor.terminator.successor_edges().iter().enumerate() {
+        for (_, target, arguments) in predecessor.terminator.successor_edge_transfers() {
             traversal.visit()?;
-            if *target != destination.id {
+            if target != destination.id {
                 continue;
             }
             incoming = true;
             let actual = arguments
-                .get(index)
-                .and_then(|arguments| arguments.get(position))
+                .get(position)
                 .ok_or("content arrival lacks an exact positional structural actual")?;
             if actual.access != StructuralAccess::Owned {
                 return Err("content arrival changes the source's owned access");

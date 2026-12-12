@@ -530,14 +530,7 @@ pub(super) fn walk(
     }
     // Validate every successor edge's access and types before the copyable-storage fast path.
     for block in &machine.blocks {
-        let successors = block.terminator.successor_edges();
-        let arguments = block.terminator.successor_block_arguments();
-        if successors.len() != arguments.len() {
-            return Err(Error::malformed(
-                "successor bindings have no complete edge roster",
-            ));
-        }
-        for ((edge, target), arguments) in successors.into_iter().zip(arguments) {
+        for (edge, target, arguments) in block.terminator.successor_edge_transfers() {
             validate_successor(
                 machine,
                 type_index,
@@ -818,15 +811,11 @@ pub(super) fn walk(
         && machine.block_structural_parameters().next().is_none()
         && machine.blocks.iter().enumerate().all(|(i, block)| {
             block.id.get() == i as u64 + 1
-                && match (
-                    block.terminator.successor_edges().as_slice(),
-                    machine.blocks.get(i + 1),
-                ) {
-                    ([], None) => true,
-                    ([(_, target)], Some(next)) => {
-                        matches!(block.terminator, terminal_psi::Terminator::Jump { .. })
-                            && *target == next.id
+                && match (&block.terminator, machine.blocks.get(i + 1)) {
+                    (terminal_psi::Terminator::Jump { target, .. }, Some(next)) => {
+                        *target == next.id
                     }
+                    (_, None) => block.terminator.successor_edge_iter().next().is_none(),
                     _ => false,
                 }
         });

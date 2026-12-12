@@ -439,12 +439,7 @@ pub(super) fn validate_machine(
     let mut byte_establishments = Vec::new();
     let mut provisional = Vec::new();
     for block in &machine.blocks {
-        let edges = block.terminator.successor_edges();
-        let arguments = block.terminator.successor_block_arguments();
-        if edges.len() != arguments.len() {
-            return malformed(id, "a successor's structural arguments lost their edge");
-        }
-        for ((edge, target), arguments) in edges.into_iter().zip(arguments) {
+        for (edge, target, arguments) in block.terminator.successor_edge_transfers() {
             let Some(target) = machine.block(&target) else {
                 return malformed(id, "a structural successor names an absent block");
             };
