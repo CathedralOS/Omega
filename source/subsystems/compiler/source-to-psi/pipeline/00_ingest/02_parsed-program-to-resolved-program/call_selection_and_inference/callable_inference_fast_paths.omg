@@ -1,0 +1,93 @@
+// Stage 02 callable-type inference fast paths: compact static-selection
+// operands, lazy nominal publication/comparison, and empty-contract merge
+// skipping (`selections/callable_inference.rs`).
+
+public const SEL_OPERAND_SIMPLE_SYMBOL: u8 = 0u8;
+public const SEL_OPERAND_UNSUPPORTED_APPLIED: u8 = 1u8;
+
+public const NOMINAL_ACTION_PUBLISH_FRESH: u8 = 0u8;
+public const NOMINAL_ACTION_REJECT_ROUTE_MISMATCH: u8 = 1u8;
+public const NOMINAL_ACTION_COMPARE_DIRECT_NO_COPY: u8 = 2u8;
+public const NOMINAL_ACTION_COMPARE_WITH_COPY: u8 = 3u8;
+
+public const CONTRACT_MERGE_EMPTY_NO_CHANGE: u8 = 0u8;
+public const CONTRACT_MERGE_EMPTY_CLOSE_CRASHES: u8 = 1u8;
+public const CONTRACT_MERGE_FULL_MERGE: u8 = 2u8;
+
+public const CONTRACT_PARAM_CHECK_DIRECT_INFERRED: u8 = 0u8;
+public const CONTRACT_PARAM_CHECK_DIRECT_DONE: u8 = 1u8;
+public const CONTRACT_PARAM_CHECK_WALK_STRUCTURAL: u8 = 2u8;
+
+public const PARAM_KIND_INFERRED: u8 = 0u8;
+public const PARAM_KIND_STRUCTURAL: u8 = 1u8;
+public const PARAM_KIND_OTHER: u8 = 2u8;
+
+// Projects a `StaticMachineArgument` into either a plain symbol handle (stored
+// directly in `Use::selections` with zero struct cloning) or unsupported.
+public machine classify_static_selection_operand(
+    symbol_valid: bool,
+    has_application: bool,
+    has_evidence_projection: bool,
+    has_type_ref: bool
+) -> u8 {
+    match symbol_valid && !has_application && !has_evidence_projection && !has_type_ref {
+        true -> SEL_OPERAND_SIMPLE_SYMBOL,
+        false -> SEL_OPERAND_UNSUPPORTED_APPLIED
+    }
+}
+
+// Decides nominal callable publication vs validation without cloning
+// `authored_path` or copying `trait_arguments` on mismatch or zero-arg reuse.
+public machine plan_nominal_publish_action(
+    dest_pending: bool,
+    same_trait: bool,
+    same_requirement: bool,
+    has_usage_args: bool
+) -> u8 {
+    match dest_pending {
+        true -> NOMINAL_ACTION_PUBLISH_FRESH,
+        false ->
+            match same_trait && same_requirement {
+                false -> NOMINAL_ACTION_REJECT_ROUTE_MISMATCH,
+                true ->
+                    match has_usage_args {
+                        false -> NOMINAL_ACTION_COMPARE_DIRECT_NO_COPY,
+                        true -> NOMINAL_ACTION_COMPARE_WITH_COPY
+                    }
+            }
+    }
+}
+
+// Fast-path decision for contract merging in `combine_structural_signatures`:
+// skips all intermediate contract Vecs when both signatures carry zero clauses.
+public machine plan_contract_merge_fast_path(
+    existing_contracts_len: u64,
+    incoming_contracts_len: u64,
+    existing_crashes_open: bool,
+    incoming_crashes_closed: bool
+) -> u8 {
+    match existing_contracts_len == 0u64 && incoming_contracts_len == 0u64 {
+        false -> CONTRACT_MERGE_FULL_MERGE,
+        true ->
+            match existing_crashes_open && incoming_crashes_closed {
+                true -> CONTRACT_MERGE_EMPTY_CLOSE_CRASHES,
+                false -> CONTRACT_MERGE_EMPTY_NO_CHANGE
+            }
+    }
+}
+
+// Fast-path decision for `has_pending_contract_parameter` and
+// `collect_pending_contract_parameters`: only `Structural` contracts need
+// graph traversal via `visit`/`seen`.
+public machine classify_pending_contract_check(
+    param_kind: u8
+) -> u8 {
+    match param_kind == PARAM_KIND_INFERRED {
+        true -> CONTRACT_PARAM_CHECK_DIRECT_INFERRED,
+        false ->
+            match param_kind == PARAM_KIND_STRUCTURAL {
+                true -> CONTRACT_PARAM_CHECK_WALK_STRUCTURAL,
+                false -> CONTRACT_PARAM_CHECK_DIRECT_DONE
+            }
+    }
+}

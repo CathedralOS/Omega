@@ -1,4 +1,5 @@
 use call_identity_and_retarget.omg;
+use callable_inference_fast_paths.omg;
 use static_arguments_and_inference.omg;
 use structural_signature_combine.omg;
 
@@ -642,5 +643,71 @@ public machine test_alpha_equivalent_type_comparison_in_binders()
             |structural_signature_combine|::TypeCompareOutcome::DeferredOrUnsupported -> true,
             _ -> false
         }
+    );
+}
+
+public machine test_callable_inference_selection_and_nominal_fast_paths()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+{
+    assert_equal_u32(
+        |callable_inference_fast_paths|::classify_static_selection_operand(true, false, false, false) as u32,
+        |callable_inference_fast_paths|::SEL_OPERAND_SIMPLE_SYMBOL as u32
+    );
+    assert_equal_u32(
+        |callable_inference_fast_paths|::classify_static_selection_operand(true, true, false, false) as u32,
+        |callable_inference_fast_paths|::SEL_OPERAND_UNSUPPORTED_APPLIED as u32
+    );
+    assert_equal_u32(
+        |callable_inference_fast_paths|::classify_static_selection_operand(false, false, false, false) as u32,
+        |callable_inference_fast_paths|::SEL_OPERAND_UNSUPPORTED_APPLIED as u32
+    );
+
+    assert_equal_u32(
+        |callable_inference_fast_paths|::plan_nominal_publish_action(true, false, false, false) as u32,
+        |callable_inference_fast_paths|::NOMINAL_ACTION_PUBLISH_FRESH as u32
+    );
+    assert_equal_u32(
+        |callable_inference_fast_paths|::plan_nominal_publish_action(false, true, false, true) as u32,
+        |callable_inference_fast_paths|::NOMINAL_ACTION_REJECT_ROUTE_MISMATCH as u32
+    );
+    assert_equal_u32(
+        |callable_inference_fast_paths|::plan_nominal_publish_action(false, true, true, false) as u32,
+        |callable_inference_fast_paths|::NOMINAL_ACTION_COMPARE_DIRECT_NO_COPY as u32
+    );
+    assert_equal_u32(
+        |callable_inference_fast_paths|::plan_nominal_publish_action(false, true, true, true) as u32,
+        |callable_inference_fast_paths|::NOMINAL_ACTION_COMPARE_WITH_COPY as u32
+    );
+}
+
+public machine test_callable_inference_empty_contract_merge_and_direct_param_check()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+{
+    assert_equal_u32(
+        |callable_inference_fast_paths|::plan_contract_merge_fast_path(0u64, 0u64, false, true) as u32,
+        |callable_inference_fast_paths|::CONTRACT_MERGE_EMPTY_NO_CHANGE as u32
+    );
+    assert_equal_u32(
+        |callable_inference_fast_paths|::plan_contract_merge_fast_path(0u64, 0u64, true, true) as u32,
+        |callable_inference_fast_paths|::CONTRACT_MERGE_EMPTY_CLOSE_CRASHES as u32
+    );
+    assert_equal_u32(
+        |callable_inference_fast_paths|::plan_contract_merge_fast_path(1u64, 0u64, false, false) as u32,
+        |callable_inference_fast_paths|::CONTRACT_MERGE_FULL_MERGE as u32
+    );
+
+    assert_equal_u32(
+        |callable_inference_fast_paths|::classify_pending_contract_check(|callable_inference_fast_paths|::PARAM_KIND_INFERRED) as u32,
+        |callable_inference_fast_paths|::CONTRACT_PARAM_CHECK_DIRECT_INFERRED as u32
+    );
+    assert_equal_u32(
+        |callable_inference_fast_paths|::classify_pending_contract_check(|callable_inference_fast_paths|::PARAM_KIND_OTHER) as u32,
+        |callable_inference_fast_paths|::CONTRACT_PARAM_CHECK_DIRECT_DONE as u32
+    );
+    assert_equal_u32(
+        |callable_inference_fast_paths|::classify_pending_contract_check(|callable_inference_fast_paths|::PARAM_KIND_STRUCTURAL) as u32,
+        |callable_inference_fast_paths|::CONTRACT_PARAM_CHECK_WALK_STRUCTURAL as u32
     );
 }
