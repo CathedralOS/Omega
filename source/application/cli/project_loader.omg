@@ -1807,13 +1807,14 @@ public machine load_project_from_disk_for_target(
             pool.streaming_mode = saved_streaming;
             let s0: u64 = bsrc_s;
             let l0: u64 = bsrc_l;
-            transition ok_r && l0 == total && s0 <= |pl_pool|::POOL_CAP && l0 <= |pl_pool|::POOL_CAP - s0 {
-                true -> blocks? parse_sib(s0, l0, dir_s, dir_l, depth, pool, ts, prog),
+            transition ok_r && blen <= |pl_pool|::PATH_BUF_CAP && l0 == total && s0 <= |pl_pool|::POOL_CAP && l0 <= |pl_pool|::POOL_CAP - s0 {
+                true -> blocks? parse_sib(@bpath[0..blen], s0, l0, dir_s, dir_l, depth, pool, ts, prog),
                 _ -> {
                 }
             }
         }
         machine parse_sib(
+            path: @[u8],
             s0: u64,
             l0: u64,
             dir_s: u64,
@@ -1836,8 +1837,7 @@ public machine load_project_from_disk_for_target(
             let dep_ok: bool = match lex_ok {
                 true -> {
                     |pl_pool|::shift_toks(ts, s0);
-                    |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable uses, @mutable info);
-                    let parsed: bool = !info.has_bad_build_pkg_use && |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps);
+                    let parsed: bool = |pl_deps|::read_build_dependencies(pool, path, s0, ts, @mutable uses, @mutable info, @mutable deps);
                     match parsed {
                         true -> blocks? |dep_guards|::filter_path_dependencies(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable deps),
                         _ -> {
@@ -1996,12 +1996,14 @@ public machine load_project_from_disk_for_target(
             !visit_ok -> false,
             !ok_r -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_IO_READ),
             l0 != total -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP),
-            s0 <= |pl_pool|::POOL_CAP && l0 <= |pl_pool|::POOL_CAP - s0 -> blocks? parse_build(s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
+            clen <= |pl_pool|::PATH_BUF_CAP && s0 <= |pl_pool|::POOL_CAP && l0 <= |pl_pool|::POOL_CAP - s0 ->
+                blocks? parse_build(@bpath_copy[0..clen], s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
         }
     }
 
     machine parse_build(
+        path: @[u8],
         bsrc_s: u64,
         bsrc_l: u64,
         dir_s: u64,
@@ -2023,7 +2025,7 @@ public machine load_project_from_disk_for_target(
             _ -> |pl_pool|::LOAD_ERR_BUILD_PARSE
         };
         transition status == |pl_pool|::LOAD_ERR_NONE {
-            true -> blocks? process_build(bsrc_s, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
+            true -> blocks? process_build(path, bsrc_s, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
             _ -> {
                 |lex|::reset_tokens(ts);
                 |pl_pool|::pool_fail(
@@ -2038,6 +2040,7 @@ public machine load_project_from_disk_for_target(
     }
 
     machine process_build(
+        path: @[u8],
         bsrc_s: u64,
         dir_s: u64,
         dir_l: u64,
@@ -2056,15 +2059,13 @@ public machine load_project_from_disk_for_target(
         mutable uses: |pl_pool|::BuildUseMap;
         mutable info: |pl_pool|::BuildParseInfo;
         mutable deps: |sa_cor|::BuildDepList;
-        |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable uses, @mutable info);
-        let dependencies_parsed: bool = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps);
+        let dependencies_parsed: bool = |pl_deps|::read_build_dependencies(pool, path, bsrc_s, ts, @mutable uses, @mutable info, @mutable deps);
         mutable validation_site: u64 = 0;
         let registration_status: u8 = match dependencies_parsed && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
             true -> blocks? |dep_guards|::validate_registration_requests(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable validation_site),
             false -> |dep_guards|::REGISTRATION_NOT_REQUESTED
         };
-        let dep_ok: bool = !info.has_bad_build_pkg_use && dependencies_parsed && (registration_status == |dep_guards|::REGISTRATION_NOT_REQUESTED
-            || registration_status == |dep_guards|::REGISTRATION_PROVED);
+        let dep_ok: bool = dependencies_parsed && (registration_status == |dep_guards|::REGISTRATION_NOT_REQUESTED || registration_status == |dep_guards|::REGISTRATION_PROVED);
         match dep_ok && registration_status == |dep_guards|::REGISTRATION_NOT_REQUESTED && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
             true -> blocks? |dep_guards|::filter_path_dependencies(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable deps),
             _ -> {
@@ -2092,6 +2093,7 @@ public machine load_project_from_disk_for_target(
         let reg_ok: bool = reg1 && blocks? |pl_stm|::register_transitive_pkg_deps(pool, first_new_pkg, ts, prog);
         let uses_ok: bool = !reg_ok || chain_depth > 0 || resolve_build_uses(pool, @mutable uses, prog);
         transition {
+            info.import_error.code != 0 -> false,
             registration_status == |dep_guards|::REGISTRATION_AUTHORED -> {
                 pool.err_dep_site = validation_site;
                 pool.err_build_source_start = bsrc_s;

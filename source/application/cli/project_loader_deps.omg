@@ -386,7 +386,7 @@ public machine inspect_build_tokens(
     info.is_artifact_only = false;
     info.has_prod_only_op = false;
     info.has_await_provider = false;
-    info.has_bad_build_pkg_use = false;
+    info.import_error = |pl_pool|::ImportFailure { code: 0, .. };
     info.bound_targets = 0;
     info.sp_count = 0;
     clear_tgt_binds(info, 0);
@@ -460,7 +460,12 @@ public machine inspect_build_tokens(
         transition parsed.error == 0 {
             true -> walk(buf, ts, parsed.next, uses, info),
             _ -> {
-                info.has_bad_build_pkg_use = true;
+                info.import_error = |pl_pool|::ImportFailure {
+                    code: parsed.error,
+                    position: parsed.position,
+                    first: parsed.binding.effective_start,
+                    alias_len: parsed.binding.effective_len
+                };
             }
         }
     }
@@ -1069,6 +1074,33 @@ public machine inspect_build_tokens(
             _ -> {
             }
         };
+    }
+}
+
+// All Build reads use shifted tokens. Preserve the selected file and the
+// absolute import sites before the caller releases its token stream.
+public machine read_build_dependencies(
+    pool: @mutable |pl_pool|::ProjectPool,
+    path: @[u8],
+    start: u64,
+    ts: @|lex|::TokenStream,
+    uses: @mutable |pl_pool|::BuildUseMap,
+    info: @mutable |pl_pool|::BuildParseInfo,
+    deps: @mutable |sa_cor|::BuildDepList
+) -> bool
+    terminates?
+{
+    inspect_build_tokens(@pool.buf[..], ts, uses, info);
+    transition info.import_error.code == 0 {
+        true -> parse_build_deps_loader(@pool.buf[..], ts, deps),
+        _ -> {
+            |cli|::reset_build_dep_list(deps);
+            pool.err_build_path_s = pool_append(pool, path);
+            pool.err_build_path_l = path.length;
+            pool.err_build_source_start = start;
+            pool.err_import = info.import_error;
+            |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_IMPORT)
+        }
     }
 }
 

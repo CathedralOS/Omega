@@ -20,10 +20,16 @@ public machine read(
     let parsed: |index_core|::ParsedImport = |index_core|::parse_import(src, tokens, i);
     let binding: |index_core|::ImportBinding = parsed.binding;
     let slot: u64 = imports.count;
+    let prior: u64 = match parsed.error == 0 {
+        true -> find(src, imports, binding.effective_start, binding.effective_len),
+        _ -> |arena|::MAX_IMPORTS
+    };
     transition {
         parsed.error != 0 -> parsed,
-        find(src, imports, binding.effective_start, binding.effective_len) < |arena|::MAX_IMPORTS ->
+        // Point at the new spelling and retain the original binding for diagnostics.
+        prior < |arena|::MAX_IMPORTS ->
             |index_core|::ParsedImport {
+                binding: imports.entries[prior],
                 error: |arena|::CHK_IMPORT_DUP_ALIAS,
                 position: binding.effective_start,
                 ..

@@ -56,6 +56,7 @@ public const LOAD_ERR_GIT_SOURCE: u8 = 13;
 public const LOAD_ERR_BUILD_PLAN_OWNER: u8 = 14;
 public const LOAD_ERR_BUILD_REGISTRATION: u8 = 15;
 public const LOAD_ERR_AUTHORED_REGISTRATION: u8 = 16;
+public const LOAD_ERR_BUILD_IMPORT: u8 = 17;
 
 public data BuildSourceScope [copy] {
     entry_status: u8;
@@ -165,6 +166,9 @@ public data ProjectPool {
     err_dep_rel_l: u64;
     err_dep_site: u64;
     err_build_source_start: u64;
+    err_build_path_s: u64;
+    err_build_path_l: u64;
+    err_import: ImportFailure;
     ok: bool;
 }
 
@@ -193,6 +197,13 @@ public data FileSet [copy] {
     words: [u64; FILE_WORDS];
 }
 
+public data ImportFailure [copy] {
+    code: u8;
+    position: u64;
+    first: u64;
+    alias_len: u64;
+}
+
 public data BuildParseInfo [copy] {
     has_interp_entry: bool;
     interp_s: u64;
@@ -219,7 +230,7 @@ public data BuildParseInfo [copy] {
     is_artifact_only: bool;
     has_prod_only_op: bool;
     has_await_provider: bool;
-    has_bad_build_pkg_use: bool;
+    import_error: ImportFailure;
     bound_targets: u8;
     sp_count: u64;
     sp_slot_s: [u64; 32];
@@ -273,6 +284,9 @@ public machine project_pool_init(
     pool.err_dep_rel_l = 0;
     pool.err_dep_site = 0;
     pool.err_build_source_start = 0;
+    pool.err_build_path_s = 0;
+    pool.err_build_path_l = 0;
+    pool.err_import = ImportFailure { code: 0, .. };
     pool.ok = true;
 
     machine clear_target_entries(
