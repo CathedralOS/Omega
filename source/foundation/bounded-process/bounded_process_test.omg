@@ -3,6 +3,7 @@
 use bounded_process.omg as bp;
 use container_and_windows_job.omg as cwj;
 use linux_spawn_wire.omg as lsw;
+use linux_trampoline.omg as lt;
 
 public trait BoundedProcessTests {
     machine run()
@@ -453,4 +454,82 @@ public machine test_linux_spawn_trampoline_wire_and_relocation()
     require_true(!searched.is_direct_path && searched.candidate_count == 3u64);
     let no_path: |lsw|::ProgramCandidatePlan = |lsw|::plan_program_lookup_candidates("sh", false, "");
     require_true(!no_path.is_direct_path && no_path.candidate_count == 1u64);
+}
+
+public machine test_linux_trampoline_child_decode_relocation_and_hardening()
+    satisfies BoundedProcessTests::run
+    crashes? Trap
+{
+    // 1. Round-trip parent encode -> child decode of "OMBP" header + rlimits.
+    let flags: u32 = |lsw|::build_launch_flags(true, true, true);
+    let rlimits: [|lsw|::LinuxRlimitEntry; 2] = [
+        |lsw|::LinuxRlimitEntry { resource_id: 4i32, soft_limit: 0u64, hard_limit: 0u64 },
+        |lsw|::LinuxRlimitEntry { resource_id: 7i32, soft_limit: 32u64, hard_limit: 64u64 }
+    ];
+    mutable payload: [u8; 64];
+    let encoded: |lsw|::LaunchEncodeResult = |lsw|::encode_launch_header_and_rlimits(@mutable payload[..], flags, @rlimits[..]);
+    require_true(encoded.ok && encoded.bytes_written == 52u64);
+
+    mutable decoded_rlimits: [|lsw|::LinuxRlimitEntry; 2];
+    let decoded: |lt|::DecodedLaunchHeader = |lt|::decode_launch_header_and_rlimits(@payload[0u64..52u64], @mutable decoded_rlimits[..]);
+    require_true(decoded.status == |lt|::DECODE_OK && decoded.create_private_files && decoded.has_current_dir && decoded.has_private_root);
+    require_true(decoded.limit_count == 2u64 && decoded.bytes_consumed == 52u64);
+    require_true(decoded_rlimits[0u64].resource_id == 4i32 && decoded_rlimits[1u64].resource_id == 7i32 && decoded_rlimits[1u64].hard_limit == 64u64);
+
+    // Bad magic and truncated payload rejected.
+    payload[0u64] = 0u8;
+    require_true(|lt|::decode_launch_header_and_rlimits(@payload[0u64..52u64], @mutable decoded_rlimits[..]).status == |lt|::DECODE_ERR_BAD_MAGIC);
+    require_true(|lt|::validate_seccomp_word_byte_count(24u64));
+    require_true(!|lt|::validate_seccomp_word_byte_count(20u64));
+
+    // 2. 64-bit CmsgHdr SCM_RIGHTS ancillary buffer parsing (two descriptors: fd 9 and fd 12).
+    mutable cmsg_buf: [u8; 24];
+    cmsg_buf[0u64] = 24u8; // cmsg_len = 16 + 2 * 4 = 24
+    cmsg_buf[8u64] = 1u8; // SOL_SOCKET = 1
+    cmsg_buf[12u64] = 1u8; // SCM_RIGHTS = 1
+    cmsg_buf[16u64] = 9u8; // fd 9
+    cmsg_buf[20u64] = 12u8; // fd 12
+    mutable parsed_fds: [i32; 4];
+    let parsed: |lt|::ScmRightsParseResult = |lt|::parse_scm_rights_cmsg_buffer(1u64, 70u8, @cmsg_buf[..], @mutable parsed_fds[..]);
+    require_true(parsed.valid_marker && !parsed.overflowed_output && parsed.descriptors_parsed == 2u64);
+    require_true(parsed_fds[0u64] == 9i32 && parsed_fds[1u64] == 12i32);
+    require_true(!|lt|::parse_scm_rights_cmsg_buffer(1u64, 88u8, @cmsg_buf[..], @mutable parsed_fds[..]).valid_marker);
+
+    // 3. Post-fork descriptor relocation planning: err_write=11 (> max_target=5) stays in place,
+    // received=12 stays in place, received=4 and received=11 (== err_fd) must relocate above 12.
+    let targets: [i32; 3] = [0i32, 4i32, 5i32];
+    let received: [i32; 3] = [4i32, 11i32, 12i32];
+    let reloc: |lt|::ChildRelocationPlan = |lt|::plan_child_descriptor_relocation(@targets[..], @received[..], 11i32);
+    require_true(reloc.max_target_descriptor == 5i32 && !reloc.err_write_needs_relocation && reloc.relocation_floor == 12i32);
+    require_true(reloc.in_place_retained_count == 1u64 && reloc.relocated_retained_count == 2u64);
+
+    // 4. Child encode -> parent decode round-trip for spawn reply & 152-byte completion frame.
+    mutable reply_frame: [u8; 8];
+    require_true(|lt|::encode_spawn_reply_frame(0i32, 4242i32, @mutable reply_frame[..]));
+    let decoded_reply: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_frame[..]);
+    require_true(decoded_reply.status == |lsw|::REPLY_SPAWNED_OK && decoded_reply.target_pid == 4242i32);
+
+    mutable raw_rusage: [u8; 144];
+    raw_rusage[0u64] = 77u8;
+    raw_rusage[143u64] = 99u8;
+    mutable completion_frame: [u8; 152];
+    require_true(|lt|::encode_completion_frame(256i32, @raw_rusage, @mutable completion_frame[..]));
+    let decoded_comp: |lsw|::CompletionFrameResult = |lsw|::decode_completion_frame_header(@completion_frame[..]);
+    require_true(decoded_comp.valid && decoded_comp.raw_exit_status == 256i32 && completion_frame[8u64] == 77u8 && completion_frame[151u64] == 99u8);
+
+    // 5. Execve errno precedence, poll disconnect classification, and private-root hardening plan.
+    let errnos_eacces: [i32; 3] = [|lt|::ERRNO_ENOENT, 13i32, |lt|::ERRNO_ENOTDIR];
+    let errnos_notfound: [i32; 2] = [|lt|::ERRNO_ENOENT, |lt|::ERRNO_ENOTDIR];
+    require_true(|lt|::select_execve_failure_errno(@errnos_eacces[..]) == 13i32);
+    require_true(|lt|::select_execve_failure_errno(@errnos_notfound[..]) == |lt|::ERRNO_ENOENT);
+
+    require_true(|lt|::classify_trampoline_poll_revents(|lt|::POLLIN_BIT) == |lt|::POLL_ACTION_CONTINUE);
+    require_true(|lt|::classify_trampoline_poll_revents(|lt|::POLLHUP_BIT) == |lt|::POLL_ACTION_TERMINATE_AND_REAP);
+
+    let probe_plan: |lt|::PrivateRootHardeningPlan = |lt|::plan_private_root_hardening(|lsw|::PURPOSE_PROGRAM_ADMISSION_PROBE);
+    require_true(probe_plan.replace_stdio_with_tmpfiles && probe_plan.install_seccomp_filter && probe_plan.exit_immediately_after_seccomp);
+    require_true(probe_plan.securebits_mask == 47u64 && probe_plan.dropped_capability_count == 64u64);
+
+    let test_plan: |lt|::PrivateRootHardeningPlan = |lt|::plan_private_root_hardening(|lsw|::PURPOSE_NATIVE_TEST);
+    require_true(!test_plan.replace_stdio_with_tmpfiles && !test_plan.install_seccomp_filter && !test_plan.exit_immediately_after_seccomp);
 }
