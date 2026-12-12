@@ -1230,10 +1230,11 @@ public machine lower_qualified_atom(
             k5 == |lex|::TOK_COLON2 && k6 == |lex|::TOK_LT ->
                 do_q_tf_call(src, prog, mono, prov, ts, i + 6, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
             is_q_sum && i < 4087 -> do_q_sum_case(src, prog, mono, prov, ts, i + 6, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
-            float_type != |psi|::TY_NONE && k5 == |lex|::TOK_COLON2 && k6 == |lex|::TOK_IDENT && i < 4086 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN && |arena|::is_omega_module_alias(src, prog, cur_fid, a_s, a_l, "language/core/float/float_operations.omg") ->
-                |lpth|::lower_named_float_call(
+            float_type != |psi|::TY_NONE && k5 == |lex|::TOK_COLON2 && k6 == |lex|::TOK_IDENT && i < 4086 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN && |lidx|::is_core_float_operations(src, prog, cur_fid, a_s, a_l) ->
+                lower_float_atom(
                     src,
                     prog,
+                    cur_fid,
                     ts,
                     float_type,
                     |lcor|::tok_abs_start(ts, i + 6, base),
@@ -1268,6 +1269,89 @@ public machine lower_qualified_atom(
                 |lcal|::lower_inline_record_lit(src, prog, mono, prov, ts, i, base, expected_ty, ir),
             k5 == |lex|::TOK_LPAREN -> do_q_call_or_proj(src, prog, mono, prov, ts, i + 5, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
             _ -> do_q_const(src, prog, i + 5, pos, cur_fid, a_s, a_l, n_s, n_l, expected_ty, ir)
+        }
+    }
+
+    machine lower_float_atom(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        owner_file: u64,
+        ts: @|lex|::TokenStream,
+        float_type: u16,
+        operation_start: u64,
+        operation_length: u64,
+        argument: u64,
+        position: u64,
+        base: u64,
+        expected_type: u16,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let comparison: u64 = |lidx|::float_extremum_comparison(src, operation_start, operation_length);
+        mutable stack: |lidx|::ExtremumStack;
+        let start: |lcor|::ExprResult = |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: argument };
+        transition {
+            comparison == |lidx|::NO_FLOAT_EXTREMUM ->
+                |lpth|::lower_named_float_call(src, prog, ts, float_type, operation_start, operation_length, argument, position, base, expected_type, ir),
+            expected_type != |psi|::TY_NONE && expected_type != float_type -> |lcor|::err_expr_d(ir, 156, position),
+            |lidx|::begin_extremum(@mutable stack, comparison, position) -> walk(src, prog, owner_file, ts, float_type, start, base, @mutable stack, ir),
+            _ -> |lcor|::err_expr_d(ir, 156, position)
+        }
+        machine walk(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            owner_file: u64,
+            ts: @|lex|::TokenStream,
+            float_type: u16,
+            state: |lcor|::ExprResult,
+            base: u64,
+            stack: @mutable |lidx|::ExtremumStack,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            terminates?
+        {
+            let token: u64 = state.next_tok;
+            let position: u64 = |lcor|::tok_abs_start(ts, token, base);
+            transition {
+                token == 0 || token >= |lex|::TOK_LAST -> |lcor|::err_expr_d(ir, 156, position),
+                state.val_id > 0 && state.type_id != float_type -> |lcor|::err_expr_d(ir, 156, position),
+                state.val_id > 0 && stack.count == 0 -> state,
+                state.val_id > 0 -> {
+                    let next: |lcor|::ExprResult = |lidx|::accept_extremum_operand(state, |lcor|::tok_kind(ts, token), stack, ir);
+                    transition {
+                        _ -> walk(src, prog, owner_file, ts, float_type, next, base, stack, ir)
+                    }
+                },
+                token < 4086 && |lcor|::tok_kind(ts, token) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, token + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, token + 2) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, token + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, token + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, token + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, token + 6) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, token + 7) == |lex|::TOK_LPAREN && |lidx|::is_core_float_operations(src, prog, owner_file, |lcor|::tok_abs_start(ts, token + 1, base), |lcor|::tok_len(ts, token + 1)) -> {
+                    let carrier_start: u64 = |lcor|::tok_abs_start(ts, token + 4, base);
+                    let carrier_length: u64 = |lcor|::tok_len(ts, token + 4);
+                    let matches: bool = match float_type == |psi|::TY_F32 {
+                        true -> |lcor|::span_eq(src, carrier_start, carrier_length, "F32"),
+                        _ -> |lcor|::span_eq(src, carrier_start, carrier_length, "F64")
+                    };
+                    let name_start: u64 = |lcor|::tok_abs_start(ts, token + 6, base);
+                    let name_length: u64 = |lcor|::tok_len(ts, token + 6);
+                    let comparison: u64 = |lidx|::float_extremum_comparison(src, name_start, name_length);
+                    let next: |lcor|::ExprResult = match {
+                        !matches -> |lcor|::err_expr_d(ir, 156, position),
+                        comparison == |lidx|::NO_FLOAT_EXTREMUM ->
+                            |lpth|::lower_named_float_call(src, prog, ts, float_type, name_start, name_length, token + 8, position, base, float_type, ir),
+                        |lidx|::begin_extremum(stack, comparison, position) -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: token + 8 },
+                        _ -> |lcor|::err_expr_d(ir, 156, position)
+                    };
+                    transition {
+                        _ -> walk(src, prog, owner_file, ts, float_type, next, base, stack, ir)
+                    }
+                },
+                _ -> {
+                    let next: |lcor|::ExprResult = |lcal|::lower_acyclic_val_expr(src, prog, ts, token, base, float_type, ir);
+                    transition {
+                        next.val_id > 0 && next.next_tok > token -> walk(src, prog, owner_file, ts, float_type, next, base, stack, ir),
+                        _ -> |lcor|::err_expr_d(ir, 156, position)
+                    }
+                }
+            }
         }
     }
 

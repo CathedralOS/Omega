@@ -34,5 +34,6 @@ machine build(
     _ = builder.tests.group::<|case_copies_test|::CheckIrTests::run, |case_copies_test|::with_check_ir>();
     _ = builder.tests.group::<|check_test|::CheckTests::run, |check_test|::with_check_arenas>();
     _ = builder.tests.group::<|check_test|::SignedNonzeroTests::run, |check_test|::with_check_arenas>();
+    _ = builder.tests.group::<|check_test|::FloatMeaningTests::run, |check_test|::with_check_arenas>();
     _ = builder.tests.group::<|soundness_test|::SoundnessTests::run, |soundness_test|::with_soundness_arenas>();
 }
