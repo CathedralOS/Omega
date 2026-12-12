@@ -11339,6 +11339,190 @@ machine main() -> u8 {
     )
 
 
+def subrange_extent_chained_ceiling_shifted_call_u64_eq_and_offset_rank_cases():
+    """Cover non-zero subrange slice extents, chained clamp and subtraction ceilings,
+    shifted call-result strict order under !=, u64 entry equations with successor bounds,
+    OffsetOrder entry bounds, shifted-limit difference ranks, and guarded descending places."""
+    pos_src = b"""
+data Node [copy] { kind: u32; left: u64; }
+
+machine find_slot(s: @[u64], lo: u64, rem: u64) -> u64
+    requires lo <= s.length && rem <= s.length - lo
+    ensures result <= s.length
+{
+    lo + rem
+}
+
+machine clamp_and_sub_ceiling(arr: @[u64; 8], tlen: u64, sp: u64, ep: u64) -> u64 {
+    let limit: u64 = match tlen <= 8u64 { true -> tlen, _ -> 8u64 };
+    let e_pos: u64 = match ep <= limit { true -> ep, _ -> limit };
+    let a: u64 = match sp < e_pos { true -> arr[sp], _ -> 0u64 };
+    transition limit > 2u64 {
+        false -> a,
+        true -> {
+            let last: u64 = limit - 1u64;
+            let interior: u64 = last - 1u64;
+            let slot: u64 = find_slot(@arr[1u64..last], 0u64, interior);
+            let b: u64 = match slot < interior {
+                true -> arr[slot + 1u64],
+                false -> slot
+            };
+            match a < 100u64 && b < 100u64 {
+                true -> a + b,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine advance_up_to(lim: u64, cur: u64) -> u64
+    requires cur <= lim
+    ensures result <= lim
+{
+    cur
+}
+
+machine consume_step(lim: u64, idx: u64) -> u64
+    requires idx <= lim
+{
+    idx
+}
+
+machine advance_ne_step(lim: u64, cur: u64) -> u64
+    requires cur <= lim && lim < 100u64
+{
+    let next: u64 = advance_up_to(lim, cur);
+    transition next == lim {
+        true -> next,
+        _ -> consume_step(lim, next + 1u64)
+    }
+}
+
+machine take_pos(s: @[u64], pos: u64) -> u64
+    requires pos <= s.length
+{
+    pos
+}
+
+machine u64_eq_succ(s: @[u64], idx: u64, next: u64) -> u64
+    requires idx < s.length, next == idx + 1u64
+{
+    take_pos(s, next)
+}
+
+machine peel_nodes(nodes: @[Node], idx: u64) -> u64
+    requires idx < nodes.length
+    ensures result < nodes.length
+    terminates by idx
+{
+    let n: Node = nodes[idx];
+    transition n.kind == 1u32 && n.left < idx {
+        true -> peel_nodes(nodes, n.left),
+        false -> idx
+    }
+}
+
+machine scan_inclusive(nodes: @[Node], root: u64, scan: u64, acc: u64) -> u64
+    requires root < nodes.length, root < 16u64, scan <= root + 1u64
+    terminates by (root + 1u64 - scan)
+{
+    transition scan <= root {
+        false -> acc,
+        true -> {
+            let _n: Node = nodes[scan];
+            let next_acc: u64 = match acc < 100u64 { true -> acc + 1u64, false -> acc };
+            scan_inclusive(nodes, root, scan + 1u64, next_acc)
+        }
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u64; 8] = [10u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
+    let r1: u64 = clamp_and_sub_ceiling(@arr, 6u64, 0u64, 5u64);
+    let r2: u64 = advance_ne_step(5u64, 2u64);
+    let r3: u64 = u64_eq_succ(@arr[..], 3u64, 4u64);
+    let nodes: [Node; 3] = [
+        Node { kind: 0u32, left: 0u64 },
+        Node { kind: 1u32, left: 0u64 },
+        Node { kind: 1u32, left: 1u64 }
+    ];
+    let r4: u64 = peel_nodes(@nodes[..], 2u64);
+    let r5: u64 = scan_inclusive(@nodes[..], 2u64, 0u64, 0u64);
+    match r1 == 14u64 && r2 == 3u64 && r3 == 4u64 && r4 == 0u64 && r5 == 3u64 {
+        true -> 42,
+        false -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, src, code, marker):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (code, rows[0][1] + src.index(marker)))
+
+    neg_cases = [
+        neg_case(
+            "subrange-extent-rem-exceeds-diff-refused",
+            b"machine find_slot(s: @[u64], lo: u64, rem: u64) -> u64 requires lo <= s.length && rem <= s.length - lo { lo + rem }\nmachine bad(arr: @[u64; 8], last: u64) -> u64 {\n    transition last > 1u64 && last <= 8u64 { false -> 0u64, true -> find_slot(@arr[1u64..last], 0u64, last) }\n}\nmachine main() -> u8 { let arr: [u64; 8] = [0u64,1u64,2u64,3u64,4u64,5u64,6u64,7u64]; let _r: u64 = bad(@arr, 6u64); 42 }\n",
+            2,
+            b"find_slot(@arr[1u64..last], 0u64, last)",
+        ),
+        neg_case(
+            "subrange-extent-nonzero-lo-refused",
+            b"machine find_slot(s: @[u64], lo: u64, rem: u64) -> u64 requires lo <= s.length && rem <= s.length - lo { lo + rem }\nmachine bad(arr: @[u64; 8], last: u64) -> u64 {\n    transition last > 2u64 && last <= 8u64 {\n        false -> 0u64,\n        true -> { let interior: u64 = last - 1u64; find_slot(@arr[1u64..last], 1u64, interior) }\n    }\n}\nmachine main() -> u8 { let arr: [u64; 8] = [0u64,1u64,2u64,3u64,4u64,5u64,6u64,7u64]; let _r: u64 = bad(@arr, 6u64); 42 }\n",
+            2,
+            b"find_slot(@arr[1u64..last], 1u64, interior)",
+        ),
+        neg_case(
+            "chained-clamp-unbounded-outer-refused",
+            b"machine bad(arr: @[u64; 8], tlen: u64, sp: u64, ep: u64) -> u64 {\n    let e_pos: u64 = match ep <= tlen { true -> ep, _ -> tlen };\n    transition sp < e_pos { true -> arr[sp], _ -> 0u64 }\n}\nmachine main() -> u8 { let arr: [u64; 8] = [0u64,1u64,2u64,3u64,4u64,5u64,6u64,7u64]; let _r: u64 = bad(@arr, 4u64, 0u64, 2u64); 42 }\n",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "sub-ceiling-off-by-one-index-refused",
+            b"machine bad(arr: @[u64; 8], tlen: u64, slot: u64) -> u64 {\n    let limit: u64 = match tlen <= 8u64 { true -> tlen, _ -> 8u64 };\n    transition limit > 1u64 {\n        false -> 0u64,\n        true -> { let last: u64 = limit - 1u64; match slot <= last { true -> arr[slot + 1u64], false -> 0u64 } }\n    }\n}\nmachine main() -> u8 { let arr: [u64; 8] = [0u64,1u64,2u64,3u64,4u64,5u64,6u64,7u64]; let _r: u64 = bad(@arr, 6u64, 0u64); 42 }\n",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "shifted-call-order-without-ne-guard-refused",
+            b"machine advance_up_to(lim: u64, cur: u64) -> u64 requires cur <= lim ensures result <= lim { cur }\nmachine consume_step(lim: u64, idx: u64) -> u64 requires idx <= lim { idx }\nmachine bad(lim: u64, cur: u64) -> u64 requires cur <= lim && lim < 100u64 {\n    let next: u64 = advance_up_to(lim, cur);\n    consume_step(lim, next + 1u64)\n}\nmachine main() -> u8 { let _r: u64 = bad(5u64, 2u64); 42 }\n",
+            2,
+            b"consume_step(lim, next + 1u64)",
+        ),
+        neg_case(
+            "u64-equation-mismatched-step-refused",
+            b"machine u64_eq_succ(s: @[u64], idx: u64, next: u64) -> u64 requires idx < s.length, next == idx + 1u64 { next }\nmachine bad(s: @[u64], idx: u64) -> u64 requires idx < s.length {\n    match idx + 1u64 < s.length { true -> u64_eq_succ(s, idx, idx + 2u64), false -> 0u64 }\n}\nmachine main() -> u8 { let arr: [u64; 4] = [0u64,1u64,2u64,3u64]; let _r: u64 = bad(@arr[..], 0u64); 42 }\n",
+            2,
+            b"u64_eq_succ(s, idx, idx + 2u64)",
+        ),
+        neg_case(
+            "offset-order-unbounded-rhs-overflow-refused",
+            b"machine callee(root: u64, scan: u64) -> u64 requires scan <= root + 1u64 { scan }\nmachine bad(root: u64) -> u64 { callee(root, 0u64) }\nmachine main() -> u8 { let _r: u64 = bad(2u64); 42 }\n",
+            2,
+            b"callee(root, 0u64)",
+        ),
+        neg_case(
+            "shifted-param-rank-unguarded-step-refused",
+            b"machine bad(root: u64, scan: u64) -> u64 requires root < 16u64, scan <= root + 1u64 terminates by (root + 1u64 - scan) {\n    bad(root, scan + 1u64)\n}\nmachine main() -> u8 { let _r: u64 = bad(2u64, 0u64); 42 }\n",
+            2,
+            b"bad(root, scan + 1u64)",
+        ),
+        neg_case(
+            "descending-place-non-strict-guard-refused",
+            b"data Node [copy] { left: u64; }\nmachine bad(nodes: @[Node], idx: u64) -> u64 requires idx < nodes.length terminates by idx {\n    let n: Node = nodes[idx];\n    transition n.left <= idx { true -> bad(nodes, n.left), false -> idx }\n}\nmachine main() -> u8 { let nodes: [Node; 2] = [Node { left: 0u64 }, Node { left: 0u64 }]; let _r: u64 = bad(@nodes[..], 1u64); 42 }\n",
+            2,
+            b"bad(nodes, n.left)",
+        ),
+    ]
+
+    return (
+        [("subrange-extent-chained-ceiling-shifted-call-u64-eq-and-offset-rank", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -11561,6 +11745,9 @@ if __name__ == "__main__":
     su_pr73_pos, su_pr73_neg = subword_unsigned_literal_rank_derived_lower_guarded_strict_and_subrange_index_cases()
     programs.extend(su_pr73_pos)
     refusals.extend(su_pr73_neg)
+    se_pr74_pos, se_pr74_neg = subrange_extent_chained_ceiling_shifted_call_u64_eq_and_offset_rank_cases()
+    programs.extend(se_pr74_pos)
+    refusals.extend(se_pr74_neg)
     run_cases(__doc__, programs, refusals)
 
 

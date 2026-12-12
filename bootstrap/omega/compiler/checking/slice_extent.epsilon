@@ -79,8 +79,8 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
         }
     }
     machine subrange_endpoint(strict: i32, sub: OmegaSliceSubrange) {
-        transition (width == 64) && (self.interval_literal(sub.start) == 0) &&
-            (self.slice_term_zero_addend_scalar(source, state, before, term, sub.end, strict, first, count, target, guard, truth) == 1) {
+        transition (width == 64) &&
+            (self.slice_term_zero_addend_subrange(source, state, before, term, slice, sub, strict, first, count, target, guard, truth) == 1) {
             true -> return 1
             _ -> length(strict, self.known_slice_length(source, slice))
         }
@@ -629,9 +629,10 @@ machine OmegaScalarCompiler::sum_order_pair(@mutable self, source: @[u8], state:
     }
 }
 
-// A + 0 <=/< limit reduces to A <=/< limit for scalar subrange endpoints.
-machine OmegaScalarCompiler::slice_term_zero_addend_scalar(
-    @mutable self, source: @[u8], state: i32, before: i32, term: i32, limit_expr: i32,
+// A + 0 <=/< slice.length reduces to A <=/< slice.length for any SliceSubrange.
+machine OmegaScalarCompiler::slice_term_zero_addend_subrange(
+    @mutable self, source: @[u8], state: i32, before: i32, term: i32,
+    slice_expr: i32, sub: OmegaSliceSubrange,
     strict: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32
 ) -> i32 {
     transition self.equation_terms[term] {
@@ -658,8 +659,8 @@ machine OmegaScalarCompiler::slice_term_zero_addend_scalar(
     }
     machine check_param(arg: i32) {
         return (arg >= 0) &&
-            (((strict == 0) && (self.same_unsigned_value(arg, limit_expr) == 1)) ||
-             (self.prove_actual_scalar_order(source, state, before, arg, limit_expr, guard, truth, strict) == 1));
+            (((self.interval_literal(sub.start) == 0) && (strict == 0) && (self.same_unsigned_value(arg, sub.end) == 1)) ||
+             (self.prove_actual_slice_index(source, state, before, arg, slice_expr, guard, truth, strict) == 1));
     }
 }
 
