@@ -5,14 +5,13 @@ Semantics/replay-case-flow/flat_result_cases_and_equivalents.omg:
   O(log N) `get_fact`, sorted `join`, and multi-segment `excludes_payload`),
 - `descriptors/replay/case_flow/values.rs::Copies::equivalents` (flat sorted worklist
   closure over copy classes without `BTreeSet`),
-- `descriptors/replay/case_flow/case_flow.rs::validate_graph` (dense sorted key table
-  + boolean visited array replacing `HashSet`).
+- `descriptors/replay/case_flow/case_flow.rs::validate_graph` (borrowed sorted keys
+  and one visited bit per row).
 */
 
 use copies_and_result.omg as cr;
 
 public const RC_MAX_FACTS: u64 = 16u64;
-public const RC_MAX_NODES: u64 = 16u64;
 
 public data ResultFactEntry [copy] {
     path: |cr|::CompactPath;
@@ -352,72 +351,73 @@ public machine flat_result_cases_excludes_payload(
     }
 }
 
-// Mirrors Rust `case_flow.rs::validate_graph` dense sorted keys + boolean visited array.
-public data GraphKeys [copy] {
-    keys: [u64; 16];
-    visited: [bool; 16];
-    len: u64;
-}
+public const GRAPH_INVALID: u8 = 0u8;
+public const GRAPH_ENTERED: u8 = 1u8;
+public const GRAPH_REVISITED: u8 = 2u8;
 
-machine u64_key_lower_bound(
+machine graph_key_lower_bound(
     keys: @[u64],
-    lo: u64,
+    start: u64,
     span: u64,
     target: u64
 ) -> u64
-    requires lo <= keys.length && span <= keys.length - lo
+    requires start <= keys.length && span <= keys.length - start
     reaches none
     terminates by span
 {
     match span == 0u64 {
-        true -> lo,
+        true -> start,
         false -> {
-            let span_m1: u64 = span - 1u64;
+            let remaining: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < keys.length - lo {
+            match half <= remaining && half < keys.length - start {
                 true -> {
-                    let mid: u64 = lo + half;
-                    match keys[mid] < target {
-                        true -> u64_key_lower_bound(keys, mid + 1u64, span_m1 - half, target),
-                        false -> u64_key_lower_bound(keys, lo, half, target)
+                    let middle: u64 = start + half;
+                    match keys[middle] < target {
+                        true -> graph_key_lower_bound(keys, middle + 1u64, remaining - half, target),
+                        false -> graph_key_lower_bound(keys, start, half, target)
                     }
                 },
-                false -> lo
+                false -> start
             }
         }
     }
 }
 
-// Marks `target` visited in sorted `gk.keys[0..gk.len]`.
-// Returns: 0 = missing key (invalid edge), 1 = newly entered, 2 = already visited.
+// Keys are the sorted flow positions. Start each traversal with zeroed words.
+// The bit follows the row index even when the position keys are sparse.
 public machine graph_keys_enter(
-    gk: @mutable GraphKeys,
+    keys: @[u64],
+    visited: @mutable [u64],
     target: u64
 ) -> u8
     reaches none
 {
-    let len: u64 = gk.len;
-    transition len <= RC_MAX_NODES {
+    transition keys.length > 0u64 && (keys.length - 1u64) / 64u64 < visited.length {
+        false -> GRAPH_INVALID,
         true -> {
-            let pos: u64 = u64_key_lower_bound(@gk.keys[0u64..len], 0u64, len, target);
-            transition pos < len {
+            let position: u64 = graph_key_lower_bound(keys, 0u64, keys.length, target);
+            transition position < keys.length && keys[position] == target {
+                false -> GRAPH_INVALID,
                 true -> {
-                    transition gk.keys[pos] == target {
+                    let word: u64 = position / 64u64;
+                    let bit: u64 = position % 64u64;
+                    transition word < visited.length && bit < 64u64 {
+                        false -> GRAPH_INVALID,
                         true -> {
-                            transition gk.visited[pos] {
-                                true -> 2u8,
-                                false -> {
-                                    gk.visited[pos] = true;
-                                    1u8
+                            let mask: u64 = 1u64 << bit;
+                            let previous: u64 = visited[word];
+                            transition (previous & mask) == 0u64 {
+                                false -> GRAPH_REVISITED,
+                                true -> {
+                                    visited[word] = previous | mask;
+                                    GRAPH_ENTERED
                                 }
                             }
-                        },
-                        _ -> 0u8
+                        }
                     }
-                },
-                _ -> 0u8
+                }
             }
-        },
-        _ -> 0u8
+        }
     }
 }

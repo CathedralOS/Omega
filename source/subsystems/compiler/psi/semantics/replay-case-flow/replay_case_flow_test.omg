@@ -215,15 +215,44 @@ public machine test_flat_result_cases_and_graph_keys()
     // Wrong root_type never excludes
     assert_true(!|frc|::flat_result_cases_excludes_payload(@joined, 99u64, p_f1_case2_x));
 
-    // GraphKeys dense visited array: 0 = missing, 1 = newly entered, 2 = already visited
-    mutable gk: |frc|::GraphKeys;
-    gk.len = 4u64;
-    gk.keys[0u64] = 10u64;
-    gk.keys[1u64] = 20u64;
-    gk.keys[2u64] = 35u64;
-    gk.keys[3u64] = 50u64;
-    assert_true(|frc|::graph_keys_enter(@mutable gk, 20u64) == 1u8);
-    assert_true(|frc|::graph_keys_enter(@mutable gk, 20u64) == 2u8);
-    assert_true(|frc|::graph_keys_enter(@mutable gk, 35u64) == 1u8);
-    assert_true(|frc|::graph_keys_enter(@mutable gk, 25u64) == 0u8);
+    let keys: [u64; 4] = [10u64, 20u64, 35u64, 50u64];
+    mutable visited: [u64; 1] = [0u64];
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 20u64) == |frc|::GRAPH_ENTERED);
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 20u64) == |frc|::GRAPH_REVISITED);
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 35u64) == |frc|::GRAPH_ENTERED);
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 25u64) == |frc|::GRAPH_INVALID);
+    assert_true(|frc|::graph_keys_enter(@keys[..0u64], @mutable visited[..0u64], 0u64) == |frc|::GRAPH_INVALID);
+}
+
+machine fill_graph_keys(
+    keys: @mutable [u64],
+    position: u64
+)
+    requires position <= keys.length
+    terminates by keys.length - position
+{
+    transition position < keys.length {
+        true -> {
+            keys[position] = position;
+            fill_graph_keys(keys, position + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine test_graph_visits_cross_word_boundary()
+    satisfies PsiSemanticsReplayCaseFlowTests::run
+    crashes? Trap
+{
+    mutable keys: [u64; 65];
+    fill_graph_keys(@mutable keys[..], 0u64);
+    mutable visited: [u64; 2] = [0u64, 0u64];
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..1u64], 0u64) == |frc|::GRAPH_INVALID);
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 0u64) == |frc|::GRAPH_ENTERED);
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 63u64) == |frc|::GRAPH_ENTERED);
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 64u64) == |frc|::GRAPH_ENTERED);
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 65u64) == |frc|::GRAPH_INVALID);
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 63u64) == |frc|::GRAPH_REVISITED);
+    assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 64u64) == |frc|::GRAPH_REVISITED);
 }

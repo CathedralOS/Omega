@@ -899,19 +899,16 @@ fn bare_machine(
     }
 }
 
-#[test]
-fn replay_joins_diamond_inputs_once_and_keeps_loop_effects() {
+fn flow_step(
+    targets: impl IntoIterator<Item = DescriptorPosition>,
+) -> crate::descriptor_lifetimes::DescriptorFlowStep {
     use crate::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
-
-    let identity = MachineId::new(1).unwrap();
-    let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
-    let block = machine.entry.0;
-    let step = |targets: &[u32]| DescriptorFlowStep {
+    DescriptorFlowStep {
         successors: targets
-            .iter()
-            .map(|&index| DescriptorFlowEdge {
+            .into_iter()
+            .map(|target| DescriptorFlowEdge {
                 borrowed_header_ends: Box::default(),
-                target: (block, index),
+                target,
                 edge: None,
                 effects: Vec::new(),
                 definitions: Vec::new(),
@@ -920,7 +917,39 @@ fn replay_joins_diamond_inputs_once_and_keeps_loop_effects() {
             })
             .collect(),
         ..Default::default()
+    }
+}
+
+#[test]
+fn replay_graph_visits_sparse_cycles_in_postorder_and_rejects_incomplete_flow() {
+    let identity = MachineId::new(1).unwrap();
+    let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
+    let block = machine.entry.0;
+    let entry = (block, 90);
+    let branch = (block, 10);
+    let exit = (block, 130);
+    machine.entry = entry;
+    machine.normal_exits = vec![exit];
+    machine.flow.insert(entry, flow_step([branch, exit]));
+    machine.flow.insert(branch, flow_step([entry, exit]));
+    let validate = |machine: &DescriptorMachine| {
+        Replay::new(&[], std::slice::from_ref(machine)).validate_graph_cached(machine)
     };
+    assert!(validate(&machine).is_none(), "the exit is missing");
+    machine.flow.insert(exit, flow_step([]));
+    assert_eq!(validate(&machine).unwrap().as_ref(), &[exit, branch, entry]);
+    machine.flow.insert((block, 3), flow_step([]));
+    assert!(validate(&machine).is_none(), "one row is unreachable");
+    machine.flow.remove(&entry);
+    assert!(validate(&machine).is_none(), "the entry is missing");
+}
+
+#[test]
+fn replay_joins_diamond_inputs_once_and_keeps_loop_effects() {
+    let identity = MachineId::new(1).unwrap();
+    let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
+    let block = machine.entry.0;
+    let step = |targets: &[u32]| flow_step(targets.iter().map(|&index| (block, index)));
     // One arm invalidates contents, the other preserves them. Both feed a
     // long straight-line suffix, which should see the joined state once.
     const EXIT: u32 = 80;
@@ -957,29 +986,13 @@ fn replay_joins_diamond_inputs_once_and_keeps_loop_effects() {
 
 #[test]
 fn an_unresolved_write_only_invalidates_returns_it_can_reach() {
-    use crate::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
-
     let identity = MachineId::new(1).unwrap();
     let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
     let entry = machine.entry;
     let write = (entry.0, 1);
     let normal = (entry.0, 2);
     let exits_process = (entry.0, 3);
-    let step = |targets: &[DescriptorPosition]| DescriptorFlowStep {
-        successors: targets
-            .iter()
-            .map(|&target| DescriptorFlowEdge {
-                borrowed_header_ends: Box::default(),
-                target,
-                edge: None,
-                effects: Vec::new(),
-                definitions: Vec::new(),
-                parameters: Vec::new(),
-                bindings: Vec::new(),
-            })
-            .collect(),
-        ..Default::default()
-    };
+    let step = |targets: &[DescriptorPosition]| flow_step(targets.iter().copied());
     machine.normal_exits.push(normal);
     machine.flow = FlatIdMap::from([
         (entry, step(&[normal, write])),
