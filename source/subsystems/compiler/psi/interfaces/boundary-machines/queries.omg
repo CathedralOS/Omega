@@ -193,17 +193,21 @@ machine find_direct_callback_position(
                                 false ->
                                     match target_index == last_idx {
                                         true -> last_pos,
-                                        false -> {
-                                            let probe: u64 = target_index as u64;
-                                            transition probe < len {
-                                                true ->
-                                                    match rows[probe].application_index == target_index {
-                                                        true -> probe,
-                                                        false -> bsearch_callback_step(rows, 0u64, len, target_index, len)
-                                                    },
-                                                false -> bsearch_callback_step(rows, 0u64, len, target_index, len)
+                                        false ->
+                                            match last_pos <= 1u64 {
+                                                true -> len,
+                                                false -> {
+                                                    let probe: u64 = target_index as u64;
+                                                    transition probe < len {
+                                                        true ->
+                                                            match rows[probe].application_index == target_index {
+                                                                true -> probe,
+                                                                false -> bsearch_callback_step(rows, 1u64, last_pos, target_index, len)
+                                                            },
+                                                        false -> bsearch_callback_step(rows, 1u64, last_pos, target_index, len)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }
@@ -303,17 +307,21 @@ public machine find_calling_abi_signature(
                                 false ->
                                     match target_id == last_id {
                                         true -> last_pos,
-                                        false -> {
-                                            let probe: u64 = target_id - 1u64;
-                                            transition probe < len {
-                                                true ->
-                                                    match rows[probe].id == target_id {
-                                                        true -> probe,
-                                                        false -> bsearch_calling_abi_step(rows, 0u64, len, target_id, len)
-                                                    },
-                                                false -> bsearch_calling_abi_step(rows, 0u64, len, target_id, len)
+                                        false ->
+                                            match last_pos <= 1u64 {
+                                                true -> len,
+                                                false -> {
+                                                    let probe: u64 = target_id - 1u64;
+                                                    transition probe < len {
+                                                        true ->
+                                                            match rows[probe].id == target_id {
+                                                                true -> probe,
+                                                                false -> bsearch_calling_abi_step(rows, 1u64, last_pos, target_id, len)
+                                                            },
+                                                        false -> bsearch_calling_abi_step(rows, 1u64, last_pos, target_id, len)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }
@@ -422,17 +430,21 @@ machine find_calling_sig_position(
                                 false ->
                                     match boundary == last_b {
                                         true -> last_pos,
-                                        false -> {
-                                            let probe: u64 = boundary - 1u64;
-                                            transition probe < sigs_len {
-                                                true ->
-                                                    match sigs[probe].boundary == boundary {
-                                                        true -> probe,
-                                                        false -> bsearch_calling_sig_step(sigs, 0u64, sigs_len, boundary, sigs_len)
-                                                    },
-                                                false -> bsearch_calling_sig_step(sigs, 0u64, sigs_len, boundary, sigs_len)
+                                        false ->
+                                            match last_pos <= 1u64 {
+                                                true -> sigs_len,
+                                                false -> {
+                                                    let probe: u64 = boundary - 1u64;
+                                                    transition probe < sigs_len {
+                                                        true ->
+                                                            match sigs[probe].boundary == boundary {
+                                                                true -> probe,
+                                                                false -> bsearch_calling_sig_step(sigs, 1u64, last_pos, boundary, sigs_len)
+                                                            },
+                                                        false -> bsearch_calling_sig_step(sigs, 1u64, last_pos, boundary, sigs_len)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }

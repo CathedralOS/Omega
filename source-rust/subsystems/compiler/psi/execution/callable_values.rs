@@ -142,7 +142,10 @@ impl TerminalCallableCatalog {
         if contract == last.contract {
             return (rows[last_index - 1].contract != contract).then_some(&last.envelope);
         }
-        let position = rows.partition_point(|row| row.contract < contract);
+        if last_index <= 1 {
+            return None;
+        }
+        let position = 1 + rows[1..last_index].partition_point(|row| row.contract < contract);
         let row = rows.get(position)?;
         if row.contract != contract
             || rows

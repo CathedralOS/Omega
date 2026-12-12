@@ -56,7 +56,8 @@ impl InvocationPrivateInputs {
         if key == first_key {
             return Some(&first.2);
         }
-        let last = &self.clauses[self.clauses.len() - 1];
+        let last_index = self.clauses.len() - 1;
+        let last = &self.clauses[last_index];
         let last_key = (last.0, last.1);
         if key > last_key {
             return None;
@@ -64,11 +65,13 @@ impl InvocationPrivateInputs {
         if key == last_key {
             return Some(&last.2);
         }
-        let index = self
-            .clauses
+        if last_index <= 1 {
+            return None;
+        }
+        let offset = self.clauses[1..last_index]
             .binary_search_by_key(&key, |row| (row.0, row.1))
             .ok()?;
-        Some(&self.clauses[index].2)
+        Some(&self.clauses[1 + offset].2)
     }
 
     pub(super) fn proved(
@@ -92,13 +95,17 @@ impl InvocationPrivateInputs {
         if key == first {
             return true;
         }
-        let last = self.calls[self.calls.len() - 1];
+        let last_index = self.calls.len() - 1;
+        let last = self.calls[last_index];
         if key > last {
             return false;
         }
         if key == last {
             return true;
         }
-        self.calls.binary_search(&key).is_ok()
+        if last_index <= 1 {
+            return false;
+        }
+        self.calls[1..last_index].binary_search(&key).is_ok()
     }
 }
