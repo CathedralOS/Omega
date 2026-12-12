@@ -44,6 +44,43 @@ machine has_duplicate(
 }
 
 #[test]
+fn compacts_only_empty_transition_and_match_arms() {
+    let input = "\
+machine update(ready: bool) {
+    match ready { true -> {
+    }, false -> { apply(); } };
+    transition ready { true -> {
+        // Deliberately idle.
+    }, false -> {} }
+}
+";
+    let expected = "\
+machine update(
+    ready: bool
+) {
+    match ready {
+        true -> {},
+        false -> {
+            apply();
+        }
+    };
+    transition ready {
+        true -> {
+            // Deliberately idle.
+        },
+        false -> {}
+    }
+}
+";
+    let formatted = format_text(input).expect("format should succeed");
+    assert_eq!(formatted, expected);
+    assert_eq!(
+        format_text(&formatted).expect("format must be idempotent"),
+        expected
+    );
+}
+
+#[test]
 fn formats_zero_arg_and_single_arg_machines_according_to_rules() {
     let input = "\
 machine asdf() {}

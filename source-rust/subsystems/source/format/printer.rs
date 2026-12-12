@@ -1148,6 +1148,12 @@ impl<'a> Printer<'a> {
             .find_matching_closing_delimiter(open_brace_index, block_end_index)
             .unwrap_or(block_end_index - 1);
         self.emit_token_text(open_brace_index);
+        if open_brace_index + 1 == close_brace_index
+            && !self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1)
+        {
+            self.emit_token_text(close_brace_index);
+            return;
+        }
         self.emit_trailing_comment(open_brace_index);
         self.push_newline();
         if open_brace_index + 1 < close_brace_index {
