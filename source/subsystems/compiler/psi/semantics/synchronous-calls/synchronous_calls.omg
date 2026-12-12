@@ -87,32 +87,62 @@ machine bit_for(
     }
 }
 
+machine popcount16(
+    mask: u64
+) -> u64
+    ensures result <= 16u64
+{
+    let x0: u64 = mask & 65535u64;
+    let x1: u64 = (x0 & 21845u64) + ((x0 >> 1u64) & 21845u64);
+    let x2: u64 = (x1 & 13107u64) + ((x1 >> 2u64) & 13107u64);
+    let x3: u64 = (x2 & 3855u64) + ((x2 >> 4u64) & 3855u64);
+    let x4: u64 = (x3 & 255u64) + ((x3 >> 8u64) & 255u64);
+    transition (x4 <= 16u64) {
+        true -> x4,
+        false -> 16u64
+    }
+}
+
+machine popcount64(
+    mask: u64
+) -> u64
+    ensures result <= 64u64
+{
+    let lo: u64 = popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64);
+    let hi: u64 = popcount16((mask >> 32u64) & 65535u64) + popcount16((mask >> 48u64) & 65535u64);
+    lo + hi
+}
+
 machine bsearch_u64(
     sorted: @[u64],
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> bool
-    terminates by fuel
+    requires lo <= hi, hi <= sorted.length
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < sorted.length {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
                 false -> false,
-                true -> {
-                    let cur: u64 = sorted[mid];
-                    match cur == target {
-                        true -> true,
-                        false ->
-                            match cur < target {
-                                true -> bsearch_u64(sorted, target, mid +% 1u64, hi, fuel - 1u64),
-                                false -> bsearch_u64(sorted, target, lo, mid, fuel - 1u64)
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> false,
+                        true -> {
+                            let cur: u64 = sorted[mid];
+                            match cur == target {
+                                true -> true,
+                                false ->
+                                    match cur < target {
+                                        true -> bsearch_u64(sorted, target, mid + 1u64, hi),
+                                        false -> bsearch_u64(sorted, target, lo, mid)
+                                    }
                             }
+                        }
                     }
-                }
             }
         }
     }
@@ -122,28 +152,32 @@ machine bsearch_binding(
     bindings: @[BoundaryBinding],
     boundary: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> LookupU64
-    terminates by fuel
+    requires lo <= hi, hi <= bindings.length
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < bindings.length {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
                 false -> LookupU64 { found: false, value: 0u64 },
-                true -> {
-                    let cur: BoundaryBinding = bindings[mid];
-                    match cur.boundary == boundary {
-                        true -> LookupU64 { found: true, value: cur.machine },
-                        false ->
-                            match cur.boundary < boundary {
-                                true -> bsearch_binding(bindings, boundary, mid +% 1u64, hi, fuel - 1u64),
-                                false -> bsearch_binding(bindings, boundary, lo, mid, fuel - 1u64)
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> LookupU64 { found: false, value: 0u64 },
+                        true -> {
+                            let cur: BoundaryBinding = bindings[mid];
+                            match cur.boundary == boundary {
+                                true -> LookupU64 { found: true, value: cur.machine },
+                                false ->
+                                    match cur.boundary < boundary {
+                                        true -> bsearch_binding(bindings, boundary, mid + 1u64, hi),
+                                        false -> bsearch_binding(bindings, boundary, lo, mid)
+                                    }
                             }
+                        }
                     }
-                }
             }
         }
     }
@@ -212,7 +246,7 @@ public machine lookup_boundary_callee(
 ) -> LookupU64 {
     match has_bridge && bridge_boundary == boundary {
         true -> LookupU64 { found: true, value: bridge_machine },
-        false -> bsearch_binding(bindings, boundary, 0u64, bindings.length, 64u64)
+        false -> bsearch_binding(bindings, boundary, 0u64, bindings.length)
     }
 }
 
@@ -224,7 +258,8 @@ machine push_machine_edges_loop(
     pending_len: u64,
     off: u64
 ) -> u64
-    requires off <= len
+    requires off <= len, pending_len <= pending.length
+    ensures result <= pending.length
     terminates by len - off
 {
     match off < len {
@@ -276,9 +311,10 @@ machine closure_dfs(
     out_b_len: u64,
     pending: @mutable [CallableRef],
     pending_len: u64,
-    fuel: u64
+    unvisited: u64
 ) -> ClosureResult
-    terminates by fuel
+    requires pending.length <= 1000000u64, pending_len <= pending.length, unvisited <= 2000000u64
+    terminates by 1000001u64 * unvisited + pending_len
 {
     match pending_len == 0u64 {
         true -> ClosureResult {
@@ -286,142 +322,140 @@ machine closure_dfs(
                 machines_len: out_m_len,
                 boundaries_len: out_b_len
             },
-        false ->
-            match fuel == 0u64 {
-                true -> ClosureResult {
-                        status: REACH_UNRESOLVED_OR_CYCLIC,
-                        machines_len: out_m_len,
-                        boundaries_len: out_b_len
-                    },
-                false -> {
-                    let top: u64 = pending_len - 1u64;
-                    match top < pending.length {
+        false -> {
+            let top: u64 = pending_len - 1u64;
+            let item: CallableRef = pending[top];
+            match item.kind == CALLABLE_BOUNDARY {
+                true -> {
+                    let b_hit: LookupU64 = find_boundary_loop(boundaries, item.id, 0u64);
+                    match b_hit.found && b_hit.value < visited_b.length {
                         false -> ClosureResult {
                                 status: REACH_ABSENT_NODE,
                                 machines_len: out_m_len,
                                 boundaries_len: out_b_len
                             },
-                        true -> {
-                            let item: CallableRef = pending[top];
-                            match item.kind == CALLABLE_BOUNDARY {
-                                true -> {
-                                    let b_hit: LookupU64 = find_boundary_loop(boundaries, item.id, 0u64);
-                                    match b_hit.found && b_hit.value < visited_b.length {
-                                        false -> ClosureResult {
-                                                status: REACH_ABSENT_NODE,
+                        true ->
+                            match visited_b[b_hit.value] {
+                                true ->
+                                    closure_dfs(
+                                        machines,
+                                        boundaries,
+                                        edges,
+                                        has_bridge,
+                                        bridge_boundary,
+                                        bridge_machine,
+                                        bindings,
+                                        install_reqs,
+                                        visited_m,
+                                        visited_b,
+                                        out_machines,
+                                        out_m_len,
+                                        out_boundaries,
+                                        out_b_len,
+                                        pending,
+                                        top,
+                                        unvisited
+                                    ),
+                                false ->
+                                    match unvisited == 0u64 {
+                                        true -> ClosureResult {
+                                                status: REACH_UNRESOLVED_OR_CYCLIC,
                                                 machines_len: out_m_len,
                                                 boundaries_len: out_b_len
                                             },
-                                        true ->
-                                            match visited_b[b_hit.value] {
-                                                true ->
-                                                    closure_dfs(
-                                                        machines,
-                                                        boundaries,
-                                                        edges,
-                                                        has_bridge,
-                                                        bridge_boundary,
-                                                        bridge_machine,
-                                                        bindings,
-                                                        install_reqs,
-                                                        visited_m,
-                                                        visited_b,
-                                                        out_machines,
-                                                        out_m_len,
-                                                        out_boundaries,
-                                                        out_b_len,
-                                                        pending,
-                                                        top,
-                                                        fuel - 1u64
-                                                    ),
-                                                false -> {
-                                                    visited_b[b_hit.value] = true;
-                                                    let next_b_len: u64 = match out_b_len < out_boundaries.length {
-                                                        true -> {
-                                                            out_boundaries[out_b_len] = b_hit.value;
-                                                            out_b_len + 1u64
-                                                        },
-                                                        false -> out_b_len
-                                                    };
-                                                    let stopped: bool = bsearch_u64(install_reqs, item.id, 0u64, install_reqs.length, 64u64);
-                                                    let callee: LookupU64 = lookup_boundary_callee(
-                                                        has_bridge,
-                                                        bridge_boundary,
-                                                        bridge_machine,
-                                                        bindings,
-                                                        item.id
-                                                    );
-                                                    let next_p_len: u64 = match !stopped && callee.found && top < pending.length {
-                                                        true -> {
-                                                            pending[top] = CallableRef { kind: CALLABLE_MACHINE, id: callee.value };
-                                                            top + 1u64
-                                                        },
-                                                        false -> top
-                                                    };
-                                                    closure_dfs(
-                                                        machines,
-                                                        boundaries,
-                                                        edges,
-                                                        has_bridge,
-                                                        bridge_boundary,
-                                                        bridge_machine,
-                                                        bindings,
-                                                        install_reqs,
-                                                        visited_m,
-                                                        visited_b,
-                                                        out_machines,
-                                                        out_m_len,
-                                                        out_boundaries,
-                                                        next_b_len,
-                                                        pending,
-                                                        next_p_len,
-                                                        fuel - 1u64
-                                                    )
-                                                }
-                                            }
+                                        false -> {
+                                            visited_b[b_hit.value] = true;
+                                            let next_b_len: u64 = match out_b_len < out_boundaries.length {
+                                                true -> {
+                                                    out_boundaries[out_b_len] = b_hit.value;
+                                                    out_b_len + 1u64
+                                                },
+                                                false -> out_b_len
+                                            };
+                                            let stopped: bool = bsearch_u64(install_reqs, item.id, 0u64, install_reqs.length);
+                                            let callee: LookupU64 = lookup_boundary_callee(has_bridge, bridge_boundary, bridge_machine, bindings, item.id);
+                                            let next_p_len: u64 = match !stopped && callee.found && top < pending.length {
+                                                true -> {
+                                                    pending[top] = CallableRef { kind: CALLABLE_MACHINE, id: callee.value };
+                                                    top + 1u64
+                                                },
+                                                false -> top
+                                            };
+                                            closure_dfs(
+                                                machines,
+                                                boundaries,
+                                                edges,
+                                                has_bridge,
+                                                bridge_boundary,
+                                                bridge_machine,
+                                                bindings,
+                                                install_reqs,
+                                                visited_m,
+                                                visited_b,
+                                                out_machines,
+                                                out_m_len,
+                                                out_boundaries,
+                                                next_b_len,
+                                                pending,
+                                                next_p_len,
+                                                unvisited - 1u64
+                                            )
+                                        }
                                     }
-                                },
-                                false -> {
-                                    let m_hit: LookupU64 = find_machine_loop(machines, item.id, 0u64);
-                                    match m_hit.found && m_hit.value < visited_m.length && m_hit.value < machines.length {
-                                        false -> ClosureResult {
-                                                status: REACH_ABSENT_NODE,
+                            }
+                    }
+                },
+                false -> {
+                    let m_hit: LookupU64 = find_machine_loop(machines, item.id, 0u64);
+                    match m_hit.found && m_hit.value < visited_m.length && m_hit.value < machines.length {
+                        false -> ClosureResult {
+                                status: REACH_ABSENT_NODE,
+                                machines_len: out_m_len,
+                                boundaries_len: out_b_len
+                            },
+                        true ->
+                            match visited_m[m_hit.value] {
+                                true ->
+                                    closure_dfs(
+                                        machines,
+                                        boundaries,
+                                        edges,
+                                        has_bridge,
+                                        bridge_boundary,
+                                        bridge_machine,
+                                        bindings,
+                                        install_reqs,
+                                        visited_m,
+                                        visited_b,
+                                        out_machines,
+                                        out_m_len,
+                                        out_boundaries,
+                                        out_b_len,
+                                        pending,
+                                        top,
+                                        unvisited
+                                    ),
+                                false ->
+                                    match unvisited == 0u64 {
+                                        true -> ClosureResult {
+                                                status: REACH_UNRESOLVED_OR_CYCLIC,
                                                 machines_len: out_m_len,
                                                 boundaries_len: out_b_len
                                             },
-                                        true ->
-                                            match visited_m[m_hit.value] {
+                                        false -> {
+                                            visited_m[m_hit.value] = true;
+                                            let next_m_len: u64 = match out_m_len < out_machines.length {
+                                                true -> {
+                                                    out_machines[out_m_len] = m_hit.value;
+                                                    out_m_len + 1u64
+                                                },
+                                                false -> out_m_len
+                                            };
+                                            let mrow: MachineRow = machines[m_hit.value];
+                                            let next_p_len: u64 = push_machine_edges_loop(edges, mrow.edges_start, mrow.edges_len, pending, top, 0u64);
+                                            let next_unvisited: u64 = unvisited - 1u64;
+                                            match next_p_len <= pending.length && 1000001u64 * next_unvisited + next_p_len < 1000001u64 * unvisited + pending_len {
                                                 true ->
-                                                    closure_dfs(
-                                                        machines,
-                                                        boundaries,
-                                                        edges,
-                                                        has_bridge,
-                                                        bridge_boundary,
-                                                        bridge_machine,
-                                                        bindings,
-                                                        install_reqs,
-                                                        visited_m,
-                                                        visited_b,
-                                                        out_machines,
-                                                        out_m_len,
-                                                        out_boundaries,
-                                                        out_b_len,
-                                                        pending,
-                                                        top,
-                                                        fuel - 1u64
-                                                    ),
-                                                false -> {
-                                                    visited_m[m_hit.value] = true;
-                                                    let next_m_len: u64 = match out_m_len < out_machines.length {
-                                                        true -> {
-                                                            out_machines[out_m_len] = m_hit.value;
-                                                            out_m_len + 1u64
-                                                        },
-                                                        false -> out_m_len
-                                                    };
-                                                    let mrow: MachineRow = machines[m_hit.value];
-                                                    let next_p_len: u64 = push_machine_edges_loop(edges, mrow.edges_start, mrow.edges_len, pending, top, 0u64);
                                                     closure_dfs(
                                                         machines,
                                                         boundaries,
@@ -439,17 +473,22 @@ machine closure_dfs(
                                                         out_b_len,
                                                         pending,
                                                         next_p_len,
-                                                        fuel - 1u64
-                                                    )
-                                                }
+                                                        next_unvisited
+                                                    ),
+                                                false ->
+                                                    ClosureResult {
+                                                        status: REACH_UNRESOLVED_OR_CYCLIC,
+                                                        machines_len: next_m_len,
+                                                        boundaries_len: out_b_len
+                                                    }
                                             }
+                                        }
                                     }
-                                }
                             }
-                        }
                     }
                 }
             }
+        }
     }
 }
 
@@ -469,7 +508,7 @@ public machine collect_synchronous_closure(
     out_boundaries: @mutable [u64],
     pending: @mutable [CallableRef]
 ) -> ClosureResult {
-    match pending.length == 0u64 {
+    match pending.length == 0u64 || pending.length > 1000000u64 || visited_m.length > 1000000u64 || visited_b.length > 1000000u64 {
         true -> ClosureResult {
                 status: REACH_ABSENT_NODE,
                 machines_len: 0u64,
@@ -479,6 +518,7 @@ public machine collect_synchronous_closure(
             clear_bools_loop(visited_m, 0u64);
             clear_bools_loop(visited_b, 0u64);
             pending[0u64] = CallableRef { kind: CALLABLE_MACHINE, id: root_machine };
+            let total_unvisited: u64 = visited_m.length + visited_b.length;
             closure_dfs(
                 machines,
                 boundaries,
@@ -496,7 +536,7 @@ public machine collect_synchronous_closure(
                 0u64,
                 pending,
                 1u64,
-                256u64
+                total_unvisited
             )
         }
     }
@@ -626,7 +666,7 @@ machine collect_boundaries_reach_loop(
                     },
                 true -> {
                     let brow: BoundaryRow = boundaries[b_idx];
-                    let is_stop: bool = bsearch_u64(install_reqs, brow.id, 0u64, install_reqs.length, 64u64);
+                    let is_stop: bool = bsearch_u64(install_reqs, brow.id, 0u64, install_reqs.length);
                     match is_stop {
                         true ->
                             match brow.is_installation_bound {
@@ -842,17 +882,19 @@ machine resolve_rows_fixed_point(
     count: u64,
     resolved_mask: u64,
     resolved_services: @mutable [u64],
-    fuel: u64
+    unresolved: u64
 ) -> u64
-    terminates by fuel
+    requires unresolved <= 64u64
+    terminates by unresolved
 {
-    match fuel == 0u64 {
+    let next_mask: u64 = resolve_ready_row_loop(fixed_masks, deps_masks, count, resolved_mask, resolved_services, 0u64);
+    match next_mask == resolved_mask {
         true -> resolved_mask,
         false -> {
-            let next_mask: u64 = resolve_ready_row_loop(fixed_masks, deps_masks, count, resolved_mask, resolved_services, 0u64);
-            match next_mask == resolved_mask {
-                true -> resolved_mask,
-                false -> resolve_rows_fixed_point(fixed_masks, deps_masks, count, next_mask, resolved_services, fuel - 1u64)
+            let next_unresolved: u64 = 64u64 - popcount64(next_mask);
+            match next_unresolved < unresolved {
+                true -> resolve_rows_fixed_point(fixed_masks, deps_masks, count, next_mask, resolved_services, next_unresolved),
+                false -> next_mask
             }
         }
     }
@@ -906,7 +948,7 @@ public machine validate_installed_reach_bounds(
     match count <= 64u64 && count <= fixed_masks.length && count <= deps_masks.length && count <= ceilings.length && count <= resolved_services.length {
         false -> REACH_ABSENT_NODE,
         true -> {
-            let final_mask: u64 = resolve_rows_fixed_point(fixed_masks, deps_masks, count, 0u64, resolved_services, 65u64);
+            let final_mask: u64 = resolve_rows_fixed_point(fixed_masks, deps_masks, count, 0u64, resolved_services, 64u64);
             match all_bits_set_loop(final_mask, count, 0u64) {
                 false -> REACH_UNRESOLVED_OR_CYCLIC,
                 true ->
@@ -940,21 +982,25 @@ machine lower_bound_condition(
     subj_kind: u8,
     subj_id: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
-    terminates by fuel
+    requires lo <= hi, hi <= rows.length
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> lo,
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < rows.length {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
                 false -> lo,
                 true ->
-                    match subject_lt(rows[mid].subject_kind, rows[mid].subject_id, subj_kind, subj_id) {
-                        true -> lower_bound_condition(rows, subj_kind, subj_id, mid +% 1u64, hi, fuel - 1u64),
-                        false -> lower_bound_condition(rows, subj_kind, subj_id, lo, mid, fuel - 1u64)
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> lo,
+                        true ->
+                            match subject_lt(rows[mid].subject_kind, rows[mid].subject_id, subj_kind, subj_id) {
+                                true -> lower_bound_condition(rows, subj_kind, subj_id, mid + 1u64, hi),
+                                false -> lower_bound_condition(rows, subj_kind, subj_id, lo, mid)
+                            }
                     }
             }
         }
@@ -1003,7 +1049,7 @@ public machine include_condition_subject(
     address_model_only: bool,
     visited: @mutable [bool]
 ) -> u64 {
-    let first: u64 = lower_bound_condition(rows, subj_kind, subj_id, 0u64, rows.length, 64u64);
+    let first: u64 = lower_bound_condition(rows, subj_kind, subj_id, 0u64, rows.length);
     match first <= rows.length {
         false -> 0u64,
         true -> include_subject_loop(rows, subj_kind, subj_id, address_model_only, visited, first, 0u64)
