@@ -1,0 +1,322 @@
+// Stage 02 data declaration lowering: generic-instance derived const-argument
+// origin collection, single-pass member/retired partitioning, type-parameter
+// contract validation & sparse service-reach classification, and zero-gating.
+
+public const MEMBER_KIND_FIELD: u8 = 0u8;
+public const MEMBER_KIND_VARIANT: u8 = 1u8;
+public const MEMBER_KIND_RETIRED: u8 = 2u8;
+
+public const TYPE_PARAM_TYPE: u8 = 0u8;
+public const TYPE_PARAM_SOME_TYPE: u8 = 1u8;
+public const TYPE_PARAM_IMPLEMENTATION: u8 = 2u8;
+public const TYPE_PARAM_CONST: u8 = 3u8;
+public const TYPE_PARAM_VALUE: u8 = 4u8;
+public const TYPE_PARAM_PROOF: u8 = 5u8;
+public const TYPE_PARAM_MACHINE_INFERRED: u8 = 6u8;
+public const TYPE_PARAM_MACHINE_REQ_ID: u8 = 7u8;
+public const TYPE_PARAM_MACHINE_STRUCTURAL: u8 = 8u8;
+public const TYPE_PARAM_MACHINE_NOMINAL: u8 = 9u8;
+public const TYPE_PARAM_PROPOSITION: u8 = 10u8;
+
+public const TYPE_PARAM_STATUS_OK: u8 = 0u8;
+public const TYPE_PARAM_ERR_MISSING_MACHINE_CONTRACT: u8 = 1u8;
+public const TYPE_PARAM_ERR_MISSING_PROPOSITION_CONTRACT: u8 = 2u8;
+
+public const TYPE_GRAPH_LEAF: u8 = 0u8;
+public const TYPE_GRAPH_UNARY: u8 = 1u8;
+public const TYPE_GRAPH_BINARY: u8 = 2u8;
+
+public data DataMemberEntry [copy] {
+    kind: u8;
+    identity: u32;
+    has_authored_type: bool;
+}
+
+public data MemberPartitionSummary [copy] {
+    active_count: u32;
+    retired_count: u32;
+    field_origin_count: u32;
+}
+
+public data TypeParamEntry [copy] {
+    kind: u8;
+    has_contract: bool;
+}
+
+public data TypeParamLoweringSummary [copy] {
+    status: u8;
+    lowered_count: u32;
+    pending_service_reach_count: u32;
+    pending_callable_type_count: u32;
+}
+
+public data TypeRefOriginNode [copy] {
+    kind: u8;
+    child_a: u32;
+    child_b: u32;
+    has_authored_origin: bool;
+    authored_origin: u32;
+    has_const_norm: bool;
+    authored_expr_valid: bool;
+    selection_count: u32;
+    operator_count: u32;
+}
+
+public data DerivedOriginCounts [copy] {
+    visited_nodes: u32;
+    authored_expr_count: u32;
+    selection_origin_count: u32;
+    builtin_operator_count: u32;
+}
+
+machine write_u32_at(
+    buf: @mutable [u32],
+    index: u64,
+    value: u32
+) {
+    transition index < buf.length {
+        true -> {
+            buf[index] = value;
+        },
+        false -> {
+        }
+    }
+}
+
+machine partition_members_loop(
+    members: @[DataMemberEntry],
+    index: u64,
+    track_equations: bool,
+    out_retired: @mutable [u32],
+    active: u32,
+    retired: u32,
+    field_origins: u32
+) -> MemberPartitionSummary
+    requires index <= members.length
+    terminates by members.length - index
+{
+    match index < members.length {
+        false -> MemberPartitionSummary {
+                active_count: active,
+                retired_count: retired,
+                field_origin_count: field_origins
+            },
+        true -> {
+            let member: DataMemberEntry = members[index];
+            match member.kind == MEMBER_KIND_RETIRED {
+                true -> {
+                    write_u32_at(out_retired, retired as u64, member.identity);
+                    partition_members_loop(members, index + 1u64, track_equations, out_retired, active, retired +% 1u32, field_origins)
+                },
+                false -> {
+                    let next_origins: u32 = match track_equations && member.kind == MEMBER_KIND_FIELD && member.has_authored_type {
+                        true -> field_origins +% 1u32,
+                        false -> field_origins
+                    };
+                    partition_members_loop(members, index + 1u64, track_equations, out_retired, active +% 1u32, retired, next_origins)
+                }
+            }
+        }
+    }
+}
+
+public machine partition_data_members(
+    members: @[DataMemberEntry],
+    track_equations: bool,
+    out_retired: @mutable [u32]
+) -> MemberPartitionSummary {
+    partition_members_loop(members, 0u64, track_equations, out_retired, 0u32, 0u32, 0u32)
+}
+
+machine classify_type_params_loop(
+    params: @[TypeParamEntry],
+    index: u64,
+    out_reach_ordinals: @mutable [u32],
+    reach_count: u32,
+    callable_count: u32
+) -> TypeParamLoweringSummary
+    requires index <= params.length
+    terminates by params.length - index
+{
+    match index < params.length {
+        false -> {
+            let total: u32 = match params.length <= 4294967295u64 {
+                true -> params.length as u32,
+                false -> 4294967295u32
+            };
+            TypeParamLoweringSummary {
+                status: TYPE_PARAM_STATUS_OK,
+                lowered_count: total,
+                pending_service_reach_count: reach_count,
+                pending_callable_type_count: callable_count
+            }
+        },
+        true -> {
+            let param: TypeParamEntry = params[index];
+            let is_machine: bool = param.kind == TYPE_PARAM_MACHINE_INFERRED || param.kind == TYPE_PARAM_MACHINE_REQ_ID || param.kind == TYPE_PARAM_MACHINE_STRUCTURAL
+                || param.kind == TYPE_PARAM_MACHINE_NOMINAL;
+            match is_machine && !param.has_contract {
+                true ->
+                    TypeParamLoweringSummary {
+                        status: TYPE_PARAM_ERR_MISSING_MACHINE_CONTRACT,
+                        lowered_count: 0u32,
+                        pending_service_reach_count: 0u32,
+                        pending_callable_type_count: 0u32
+                    },
+                false ->
+                    match param.kind == TYPE_PARAM_PROPOSITION && !param.has_contract {
+                        true ->
+                            TypeParamLoweringSummary {
+                                status: TYPE_PARAM_ERR_MISSING_PROPOSITION_CONTRACT,
+                                lowered_count: 0u32,
+                                pending_service_reach_count: 0u32,
+                                pending_callable_type_count: 0u32
+                            },
+                        false -> {
+                            let needs_reach: bool = param.kind == TYPE_PARAM_PROOF || param.kind == TYPE_PARAM_MACHINE_STRUCTURAL;
+                            let next_reach: u32 = match needs_reach && index <= 4294967295u64 {
+                                true -> {
+                                    write_u32_at(out_reach_ordinals, reach_count as u64, index as u32);
+                                    reach_count +% 1u32
+                                },
+                                false -> reach_count
+                            };
+                            let next_callable: u32 = match param.kind == TYPE_PARAM_MACHINE_INFERRED {
+                                true -> callable_count +% 1u32,
+                                false -> callable_count
+                            };
+                            classify_type_params_loop(params, index + 1u64, out_reach_ordinals, next_reach, next_callable)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine classify_type_parameters(
+    params: @[TypeParamEntry],
+    out_reach_ordinals: @mutable [u32]
+) -> TypeParamLoweringSummary {
+    match params.length == 0u64 {
+        true ->
+            TypeParamLoweringSummary {
+                status: TYPE_PARAM_STATUS_OK,
+                lowered_count: 0u32,
+                pending_service_reach_count: 0u32,
+                pending_callable_type_count: 0u32
+            },
+        false -> classify_type_params_loop(params, 0u64, out_reach_ordinals, 0u32, 0u32)
+    }
+}
+
+machine push_worklist(
+    worklist: @mutable [u32],
+    len: u32,
+    node: u32
+) -> u32 {
+    let slot: u64 = len as u64;
+    match slot < worklist.length {
+        true -> {
+            worklist[slot] = node;
+            len +% 1u32
+        },
+        false -> len
+    }
+}
+
+machine collect_origins_loop(
+    nodes: @[TypeRefOriginNode],
+    visited: @mutable [u8],
+    worklist: @mutable [u32],
+    work_len: u32,
+    counts: DerivedOriginCounts,
+    budget: u64
+) -> DerivedOriginCounts
+    terminates by budget
+{
+    match budget == 0u64 || work_len == 0u32 {
+        true -> counts,
+        false -> {
+            let top_slot: u32 = work_len - 1u32;
+            let top_idx: u64 = top_slot as u64;
+            match top_idx < worklist.length {
+                false -> counts,
+                true -> {
+                    let handle: u32 = worklist[top_idx];
+                    let h_idx: u64 = handle as u64;
+                    match h_idx < nodes.length && h_idx < visited.length {
+                        false -> collect_origins_loop(nodes, visited, worklist, top_slot, counts, budget - 1u64),
+                        true ->
+                            match visited[h_idx] != 0u8 {
+                                true -> collect_origins_loop(nodes, visited, worklist, top_slot, counts, budget - 1u64),
+                                false -> {
+                                    visited[h_idx] = 1u8;
+                                    let node: TypeRefOriginNode = nodes[h_idx];
+                                    let next_exprs: u32 = match node.has_const_norm && node.authored_expr_valid {
+                                        true -> counts.authored_expr_count +% 1u32,
+                                        false -> counts.authored_expr_count
+                                    };
+                                    let next_sels: u32 = match node.has_const_norm {
+                                        true -> counts.selection_origin_count +% node.selection_count,
+                                        false -> counts.selection_origin_count
+                                    };
+                                    let next_ops: u32 = match node.has_const_norm {
+                                        true -> counts.builtin_operator_count +% node.operator_count,
+                                        false -> counts.builtin_operator_count
+                                    };
+                                    let next_counts: DerivedOriginCounts = DerivedOriginCounts {
+                                        visited_nodes: counts.visited_nodes +% 1u32,
+                                        authored_expr_count: next_exprs,
+                                        selection_origin_count: next_sels,
+                                        builtin_operator_count: next_ops
+                                    };
+                                    let w1: u32 = match node.has_authored_origin {
+                                        true -> push_worklist(worklist, top_slot, node.authored_origin),
+                                        false -> top_slot
+                                    };
+                                    let w2: u32 = match node.kind == TYPE_GRAPH_UNARY || node.kind == TYPE_GRAPH_BINARY {
+                                        true -> push_worklist(worklist, w1, node.child_a),
+                                        false -> w1
+                                    };
+                                    let w3: u32 = match node.kind == TYPE_GRAPH_BINARY {
+                                        true -> push_worklist(worklist, w2, node.child_b),
+                                        false -> w2
+                                    };
+                                    collect_origins_loop(nodes, visited, worklist, w3, next_counts, budget - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_derived_const_arg_origins(
+    nodes: @[TypeRefOriginNode],
+    root: u32,
+    visited: @mutable [u8],
+    worklist: @mutable [u32]
+) -> DerivedOriginCounts {
+    let w0: u32 = push_worklist(worklist, 0u32, root);
+    let init: DerivedOriginCounts = DerivedOriginCounts {
+        visited_nodes: 0u32,
+        authored_expr_count: 0u32,
+        selection_origin_count: 0u32,
+        builtin_operator_count: 0u32
+    };
+    let budget: u64 = worklist.length;
+    collect_origins_loop(nodes, visited, worklist, w0, init, budget)
+}
+
+public machine classify_data_zero_gated(
+    remaining_requires_fact_count: u32
+) -> bool {
+    remaining_requires_fact_count > 0u32
+}
+
+public machine field_uses_unit_default(
+    type_reference_valid: bool
+) -> bool {
+    !type_reference_valid
+}

@@ -32,12 +32,13 @@ pub(crate) fn lower_data_definition(
     syntax_trees: &SyntaxTrees,
     data_definition: &syntax::item::DataDefinition,
 ) -> Result<DataDefinition, Diagnostic> {
+    let Some(application) = data_definition.generic_instance else {
+        return lower_data_definition_with_argument_origins(lowerer, syntax_trees, data_definition);
+    };
     let prior_origins = lowerer.derived_const_argument_origins.len();
     let prior_expressions = lowerer.derived_const_argument_expressions.len();
     let prior_operators = lowerer.derived_const_argument_builtin_operators.len();
-    if let Some(application) = data_definition.generic_instance {
-        retain_derived_const_argument_origins(lowerer, syntax_trees, application);
-    }
+    retain_derived_const_argument_origins(lowerer, syntax_trees, application);
     let result =
         lower_data_definition_with_argument_origins(lowerer, syntax_trees, data_definition);
     lowerer
@@ -125,8 +126,10 @@ fn lower_data_definition_with_argument_origins(
     // index stays proof-only unless the author stores it (generics.md,
     // "Value binders and const requirements").
     let mut members = HandleSpan::empty();
+    let mut retired_identities = Vec::new();
     for member in syntax_trees.items.data_members(data_definition.members) {
-        if matches!(member, syntax::item::DataMember::Retired(_)) {
+        if let syntax::item::DataMember::Retired(identity) = member {
+            retired_identities.push(*identity);
             continue;
         }
         let authored_type = match member {
@@ -148,14 +151,6 @@ fn lower_data_definition_with_argument_origins(
                 .push((DeclaredTypeOrigin::Field(handle), authored_type));
         }
     }
-    let retired_identities = syntax_items(syntax_trees)
-        .data_members(data_definition.members)
-        .iter()
-        .filter_map(|member| match member {
-            syntax::item::DataMember::Retired(identity) => Some(*identity),
-            _ => None,
-        })
-        .collect();
     let quotient = data_definition
         .quotient
         .as_ref()
@@ -305,46 +300,42 @@ pub(crate) fn lower_type_parameters(
     syntax_trees: &SyntaxTrees,
     type_parameters: HandleSpan<syntax::item::TypeParameter>,
 ) -> Result<HandleSpan<TypeParameter>, Diagnostic> {
-    let mut lowered = Vec::new();
-    for parameter in syntax_trees.items.type_parameters(type_parameters) {
-        let (kind, pending_service_reaches) = match &parameter.kind {
-            syntax::item::TypeParameterKind::Type => (TypeParameterKind::Type, None),
-            syntax::item::TypeParameterKind::SomeType => (TypeParameterKind::SomeType, None),
-            syntax::item::TypeParameterKind::Implementation => {
-                (TypeParameterKind::Implementation, None)
-            }
-            syntax::item::TypeParameterKind::Const { type_reference } => (
-                TypeParameterKind::Const {
-                    type_reference: lower_type_reference_handle(
-                        lowerer,
-                        syntax_trees,
-                        *type_reference,
-                    )?,
-                },
-                None,
-            ),
-            syntax::item::TypeParameterKind::Value { type_reference } => (
-                TypeParameterKind::Value {
-                    type_reference: lower_type_reference_handle(
-                        lowerer,
-                        syntax_trees,
-                        *type_reference,
-                    )?,
-                },
-                None,
-            ),
+    if type_parameters.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
+    let source_parameters = syntax_trees.items.type_parameters(type_parameters);
+    let mut parameters = Vec::with_capacity(source_parameters.len());
+    let mut pending_service_reaches = Vec::new();
+    for (index, parameter) in source_parameters.iter().enumerate() {
+        let kind = match &parameter.kind {
+            syntax::item::TypeParameterKind::Type => TypeParameterKind::Type,
+            syntax::item::TypeParameterKind::SomeType => TypeParameterKind::SomeType,
+            syntax::item::TypeParameterKind::Implementation => TypeParameterKind::Implementation,
+            syntax::item::TypeParameterKind::Const { type_reference } => TypeParameterKind::Const {
+                type_reference: lower_type_reference_handle(
+                    lowerer,
+                    syntax_trees,
+                    *type_reference,
+                )?,
+            },
+            syntax::item::TypeParameterKind::Value { type_reference } => TypeParameterKind::Value {
+                type_reference: lower_type_reference_handle(
+                    lowerer,
+                    syntax_trees,
+                    *type_reference,
+                )?,
+            },
             syntax::item::TypeParameterKind::Proof { contract } => {
                 let lowered_contract = lower_parameter_contract(lowerer, syntax_trees, contract)?;
-                (
-                    TypeParameterKind::Proof {
-                        contract: Box::new(lowered_contract.signature),
-                    },
-                    Some((
-                        lowered_contract.service_reach_keyword_source_spans,
-                        lowered_contract.service_reaches,
-                        lowered_contract.callable_scope,
-                    )),
-                )
+                pending_service_reaches.push((
+                    index,
+                    lowered_contract.service_reach_keyword_source_spans,
+                    lowered_contract.service_reaches,
+                    lowered_contract.callable_scope,
+                ));
+                TypeParameterKind::Proof {
+                    contract: Box::new(lowered_contract.signature),
+                }
             }
             syntax::item::TypeParameterKind::Machine { contract } => {
                 let contract = contract.as_ref().ok_or_else(|| {
@@ -355,52 +346,48 @@ pub(crate) fn lower_type_parameters(
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
                 })?;
                 match contract {
-                    syntax::item::MachineParameterContract::Inferred => (
-                        TypeParameterKind::Machine {
-                            contract: crate::source_resolved::data::MachineParameterContract::Inferred,
-                        },
-                        None,
-                    ),
-                    syntax::item::MachineParameterContract::RequirementIdentity => (
+                    syntax::item::MachineParameterContract::Inferred => TypeParameterKind::Machine {
+                        contract: crate::source_resolved::data::MachineParameterContract::Inferred,
+                    },
+                    syntax::item::MachineParameterContract::RequirementIdentity => {
                         TypeParameterKind::Machine {
                             contract: crate::source_resolved::data::MachineParameterContract::RequirementIdentity,
-                        },
-                        None,
-                    ),
+                        }
+                    }
                     syntax::item::MachineParameterContract::Structural(contract) => {
-                        let lowered_contract = lower_parameter_contract(lowerer, syntax_trees, contract)?;
-                        (
-                            TypeParameterKind::Machine {
-                                contract: crate::source_resolved::data::MachineParameterContract::Structural(
+                        let lowered_contract =
+                            lower_parameter_contract(lowerer, syntax_trees, contract)?;
+                        pending_service_reaches.push((
+                            index,
+                            lowered_contract.service_reach_keyword_source_spans,
+                            lowered_contract.service_reaches,
+                            lowered_contract.callable_scope,
+                        ));
+                        TypeParameterKind::Machine {
+                            contract:
+                                crate::source_resolved::data::MachineParameterContract::Structural(
                                     Box::new(lowered_contract.signature),
                                 ),
-                            },
-                            Some((
-                                lowered_contract.service_reach_keyword_source_spans,
-                                lowered_contract.service_reaches,
-                                lowered_contract.callable_scope,
-                            )),
-                        )
+                        }
                     }
                     syntax::item::MachineParameterContract::Nominal {
                         requirement,
                         trait_arguments,
-                    } => (
-                        TypeParameterKind::Machine {
-                            contract: crate::source_resolved::data::MachineParameterContract::AuthoredNominal {
+                    } => TypeParameterKind::Machine {
+                        contract:
+                            crate::source_resolved::data::MachineParameterContract::AuthoredNominal {
                                 requirement: lower_names(
                                     syntax_trees,
                                     syntax_trees.items.identifier_path_members(*requirement),
                                 ),
-                                trait_arguments: crate::lowering::type_reference::lower_child_type_references(
-                                    lowerer,
-                                    syntax_trees,
-                                    *trait_arguments,
-                                )?,
+                                trait_arguments:
+                                    crate::lowering::type_reference::lower_child_type_references(
+                                        lowerer,
+                                        syntax_trees,
+                                        *trait_arguments,
+                                    )?,
                             },
-                        },
-                        None,
-                    ),
+                    },
                 }
             }
             syntax::item::TypeParameterKind::Proposition { contract } => {
@@ -411,40 +398,33 @@ pub(crate) fn lower_type_parameters(
                     ))
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
                 })?;
-                (
-                    TypeParameterKind::Proposition {
-                        contract: crate::source_resolved::data::PropositionParameterSignature {
-                            name: lower_name(syntax_trees, &contract.name),
-                            parameters: crate::lowering::state::lower_state_parameters(
-                                lowerer,
-                                syntax_trees,
-                                contract.parameters,
-                            )?,
-                            result: lower_type_reference_handle(
-                                lowerer,
-                                syntax_trees,
-                                contract.result,
-                            )?,
-                        },
+                TypeParameterKind::Proposition {
+                    contract: crate::source_resolved::data::PropositionParameterSignature {
+                        name: lower_name(syntax_trees, &contract.name),
+                        parameters: crate::lowering::state::lower_state_parameters(
+                            lowerer,
+                            syntax_trees,
+                            contract.parameters,
+                        )?,
+                        result: lower_type_reference_handle(
+                            lowerer,
+                            syntax_trees,
+                            contract.result,
+                        )?,
                     },
-                    None,
-                )
+                }
             }
         };
-        lowered.push((
-            TypeParameter {
-                symbol: SymbolHandle::invalid(),
-                name: lower_name(syntax_trees, &parameter.name),
-                kind,
-                bounds: DataProperties {
-                    multiplicity: parameter.bounds.multiplicity,
-                },
+        parameters.push(TypeParameter {
+            symbol: SymbolHandle::invalid(),
+            name: lower_name(syntax_trees, &parameter.name),
+            kind,
+            bounds: DataProperties {
+                multiplicity: parameter.bounds.multiplicity,
             },
-            pending_service_reaches,
-        ));
+        });
     }
 
-    let (parameters, pending_service_reaches): (Vec<_>, Vec<_>) = lowered.into_iter().unzip();
     let span = lowerer
         .symbol_resolved_trees
         .tables
@@ -464,39 +444,33 @@ pub(crate) fn lower_type_parameters(
             lowerer.pending_callable_types.push(handle);
         }
     }
-    if !span.is_empty() {
-        for (index, authored) in pending_service_reaches.into_iter().enumerate() {
-            let Some((keyword_source_spans, authored, callable_scope)) = authored else {
-                continue;
-            };
-            let handle =
-                span.handle_at(u32::try_from(index).expect("type-parameter span fits u32"));
-            lowerer.runtime_callable_scopes.bind(
-                callable_scope,
-                crate::names::runtime_callable_scopes::CallableScopeOwner::Signature(
-                    PendingSignatureLocation::ParameterContract(handle),
-                ),
-            );
-            let owner = lowerer
-                .symbol_resolved_trees
-                .tables
-                .declarations
-                .data_type_parameters
-                .get(handle)
-                .name
-                .clone();
-            lowerer.pending_signature_service_reaches.push(
-                crate::lowering::lowerer::PendingSignatureServiceReach {
-                    location: PendingSignatureLocation::ParameterContract(handle),
-                    owner: crate::lowering::lowerer::PendingSignatureOwner::Requirement(owner),
-                    reaches:
-                        crate::selections::service_reaches::PendingAuthoredServiceReach::Authored {
-                            keyword_source_spans,
-                            authored,
-                        },
-                },
-            );
-        }
+    for (index, keyword_source_spans, authored, callable_scope) in pending_service_reaches {
+        let handle = span.handle_at(u32::try_from(index).expect("type-parameter span fits u32"));
+        lowerer.runtime_callable_scopes.bind(
+            callable_scope,
+            crate::names::runtime_callable_scopes::CallableScopeOwner::Signature(
+                PendingSignatureLocation::ParameterContract(handle),
+            ),
+        );
+        let owner = lowerer
+            .symbol_resolved_trees
+            .tables
+            .declarations
+            .data_type_parameters
+            .get(handle)
+            .name
+            .clone();
+        lowerer.pending_signature_service_reaches.push(
+            crate::lowering::lowerer::PendingSignatureServiceReach {
+                location: PendingSignatureLocation::ParameterContract(handle),
+                owner: crate::lowering::lowerer::PendingSignatureOwner::Requirement(owner),
+                reaches:
+                    crate::selections::service_reaches::PendingAuthoredServiceReach::Authored {
+                        keyword_source_spans,
+                        authored,
+                    },
+            },
+        );
     }
 
     Ok(span)
