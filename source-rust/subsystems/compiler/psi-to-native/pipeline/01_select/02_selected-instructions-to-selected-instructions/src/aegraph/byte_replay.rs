@@ -655,17 +655,13 @@ fn compare_production_traces() {
     let mut arm = Corpus::default();
     for path in std::env::split_paths(&traces) {
         let mut count = 0;
+        let mut coverage = super::byte_site_replay::Coverage::default();
         let input = BufReader::new(std::fs::File::open(&path).unwrap());
         for line in input.lines() {
             let line = line.unwrap();
-            let Some(row) = line
-                .strip_prefix("DAGBYTES1 ")
-                .or_else(|| line.strip_prefix("DAGBYTES2 "))
-            else {
-                assert!(!line.contains("DAGBYTES"), "bad trace record {line}");
+            let Some((arch, region)) = coverage.read(&line) else {
                 continue;
             };
-            let (arch, region) = row.split_once(' ').unwrap();
             match arch {
                 "X86_64" => x86.add(region),
                 "Aarch64" => arm.add(region),
@@ -673,6 +669,7 @@ fn compare_production_traces() {
             }
             count += 1;
         }
+        coverage.finish(std::env::var_os("OMEGA_DAG_COVERAGE").is_some());
         assert!(count > 0, "no observations in {}", path.display());
     }
     let enforce = std::env::var_os("OMEGA_DAG_ENFORCE").is_some();
