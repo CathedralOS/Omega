@@ -184,13 +184,15 @@ pub(super) fn desugar_generic_data_instances_in(
             argument_identity,
         });
     }
+    let mut round = 0usize;
     loop {
-        {
+        if round > 0 {
             let domain_positions = work.type_positions(syntax, TypePositionPurpose::Identity, true);
             normalize_domain_head_positions(syntax, selection, &domain_positions);
             canonicalize_closed_domain_indices(syntax, selection, warnings, &work)
                 .map_err(|diagnostic| vec![diagnostic])?;
         }
+        round += 1;
         let storage_positions: crate::tables::HandleSet<syntax_trees::types::TypeReferenceNode> =
             work.type_positions(syntax, TypePositionPurpose::Materialization, false)
                 .into_iter()
@@ -354,217 +356,249 @@ fn synthesize_instance(
         .cloned()
         .zip(instance.argument_handles.iter().copied())
         .collect();
-    let const_parameter_values: SortedMap<String, BigInt> = base_info
-        .parameter_names
-        .iter()
-        .zip(&base_info.const_parameter_types)
-        .filter_map(|(name, parameter_type)| {
-            parameter_type.as_ref()?;
-            let argument = substitution.get(name)?;
-            let value = syntax_type_references(syntax)
-                .type_reference(*argument)
-                .as_named()?;
-            Some((name.clone(), value.as_str(syntax).parse().ok()?))
-        })
-        .collect();
-    let const_parameter_types = base_info
-        .parameter_names
-        .iter()
-        .zip(&base_info.const_parameter_types)
-        .filter_map(|(name, parameter_type)| {
-            let carrier = crate::declarations::generic_data::const_integer_type(
-                syntax,
-                (*parameter_type)?,
-                selection,
-            )?;
-            Some((name.clone(), carrier))
-        })
-        .collect::<SortedMap<_, _>>();
-    let mut const_expressions: SortedMap<String, ExpressionNode> = const_parameter_values
-        .iter()
-        .map(|(name, value)| {
-            use numeric_literals::IntegerLanding;
-            let Some(landed_type) = const_parameter_types.get(name).copied() else {
-                return Err(vec![
+    let has_const_params = base_info.const_parameter_types.iter().any(Option::is_some);
+    let (const_parameter_values, const_parameter_types, const_expressions, const_parameter_scalars) =
+        if has_const_params {
+            let const_parameter_values: SortedMap<String, BigInt> = base_info
+                .parameter_names
+                .iter()
+                .zip(&base_info.const_parameter_types)
+                .filter_map(|(name, parameter_type)| {
+                    parameter_type.as_ref()?;
+                    let argument = substitution.get(name)?;
+                    let value = syntax_type_references(syntax)
+                        .type_reference(*argument)
+                        .as_named()?;
+                    Some((name.clone(), value.as_str(syntax).parse().ok()?))
+                })
+                .collect();
+            let const_parameter_types = base_info
+                .parameter_names
+                .iter()
+                .zip(&base_info.const_parameter_types)
+                .filter_map(|(name, parameter_type)| {
+                    let carrier = crate::declarations::generic_data::const_integer_type(
+                        syntax,
+                        (*parameter_type)?,
+                        selection,
+                    )?;
+                    Some((name.clone(), carrier))
+                })
+                .collect::<SortedMap<_, _>>();
+            let mut const_expressions: SortedMap<String, ExpressionNode> = const_parameter_values
+                .iter()
+                .map(|(name, value)| {
+                    use numeric_literals::IntegerLanding;
+                    let Some(landed_type) = const_parameter_types.get(name).copied() else {
+                        return Err(vec![
+                            Diagnostic::error(format!(
+                                "const parameter `{name}` must have a supported integer type"
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                            ),
+                        ]);
+                    };
+                    let literal = IntegerLiteral::from_parts(
+                        value.is_negative(),
+                        IntegerRadix::Decimal,
+                        value.abs().to_string().as_str(),
+                    )
+                    .expect("a concrete const argument is a valid decimal integer literal")
+                    .with_landing(IntegerLanding {
+                        landed_type,
+                        domain: numerics::arithmetic::ArithmeticDomain::Exact,
+                    });
+                    Ok((name.clone(), ExpressionNode::Integer(literal)))
+                })
+                .collect::<Result<_, Vec<Diagnostic>>>()?;
+            let mut const_parameter_scalars = const_parameter_values
+                .iter()
+                .map(|(name, value)| {
+                    let integer_type =
+                        const_parameter_types.get(name).copied().ok_or_else(|| {
+                            vec![
+                                Diagnostic::error(
+                                    "const binding lost its selected integer carrier",
+                                )
+                                .with_refusal_kind(
+                                    diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                                ),
+                            ]
+                        })?;
+                    Ok((
+                        name.clone(),
+                        ConstScalarValue::DeclaredInteger {
+                            value: value.clone(),
+                            integer_type,
+                        },
+                    ))
+                })
+                .collect::<Result<SortedMap<_, _>, Vec<Diagnostic>>>()?;
+            for (name, parameter_type) in base_info
+                .parameter_names
+                .iter()
+                .zip(&base_info.const_parameter_types)
+            {
+                if parameter_type.is_none() {
+                    continue;
+                }
+                let Some(argument) = substitution.get(name) else {
+                    continue;
+                };
+                let Some(value) = syntax.type_references.type_reference(*argument).as_named()
+                else {
+                    continue;
+                };
+                if let Some(value) = normalized_boolean_argument(value.as_str(syntax)) {
+                    const_parameter_scalars.insert(name.clone(), ConstScalarValue::Boolean(value));
+                    const_expressions.insert(name.clone(), ExpressionNode::Boolean(value));
+                }
+            }
+            (
+                const_parameter_values,
+                const_parameter_types,
+                const_expressions,
+                const_parameter_scalars,
+            )
+        } else {
+            (
+                SortedMap::new(),
+                SortedMap::new(),
+                SortedMap::new(),
+                SortedMap::new(),
+            )
+        };
+
+    let type_watermark = syntax.type_references.node_count();
+    let fact_expression_watermark = syntax.expressions.frontier();
+    let mut impossible_variants: SortedSet<String> = SortedSet::new();
+    let mut first_fact = Handle::invalid();
+    let mut fact_count = 0u32;
+    if !base_info.requires_facts.is_empty() {
+        let type_identities: SortedMap<String, ClosedArgumentIdentity> = {
+            let Some(template) = snapshot.root_item(instance.template).as_data() else {
+                unreachable!("a discovered template is a data item");
+            };
+            syntax_items(snapshot)
+                .type_parameters(template.type_parameters)
+                .iter()
+                .zip(instance.argument_identity.iter())
+                .filter(|(parameter, _)| matches!(parameter.kind, TypeParameterKind::Type))
+                .map(|(parameter, identity)| {
+                    (parameter.name.as_str(syntax).to_owned(), identity.clone())
+                })
+                .collect()
+        };
+        let template_variant_names: Vec<String> = syntax_items(snapshot)
+            .data_members(base_info.members)
+            .iter()
+            .filter_map(|member| match member {
+                DataMember::Variant(variant) => Some(variant.name.as_str(snapshot).to_owned()),
+                _ => None,
+            })
+            .collect();
+        let mut copied_fact_roots: Vec<ExpressionHandle> = Vec::new();
+        for (offset, fact) in syntax_items(snapshot)
+            .proof_facts(base_info.requires_facts)
+            .iter()
+            .enumerate()
+        {
+            if base_info
+                .type_equations
+                .iter()
+                .any(|equation| equation.fact_offset == offset)
+            {
+                continue;
+            }
+            let fact_warning_start = warnings.len();
+            let const_result = match fact {
+                ProofFact::Expression(expression) => evaluate_const_fact_expression(
+                    snapshot,
+                    *expression,
+                    &const_parameter_scalars,
+                    selection,
+                    warnings,
+                )
+                .map(|value| match value {
+                    Some(ConstFactValue::Boolean(value)) => Some(value),
+                    _ => None,
+                }),
+                ProofFact::Membership(membership) => evaluate_const_membership_fact(
+                    snapshot,
+                    membership,
+                    &const_parameter_values,
+                    &const_parameter_types,
+                    selection,
+                    warnings,
+                ),
+            }
+            .map_err(|reason| {
+                vec![
                     Diagnostic::error(format!(
-                        "const parameter `{name}` must have a supported integer type"
+                        "const fact for generic instance `{}` is invalid: {reason}",
+                        instance.synthetic_name
                     ))
                     .with_refusal_kind(
                         diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
                     ),
-                ]);
-            };
-            let literal = IntegerLiteral::from_parts(
-                value.is_negative(),
-                IntegerRadix::Decimal,
-                value.abs().to_string().as_str(),
-            )
-            .expect("a concrete const argument is a valid decimal integer literal")
-            .with_landing(IntegerLanding {
-                landed_type,
-                domain: numerics::arithmetic::ArithmeticDomain::Exact,
-            });
-            Ok((name.clone(), ExpressionNode::Integer(literal)))
-        })
-        .collect::<Result<_, Vec<Diagnostic>>>()?;
-    let mut const_parameter_scalars = const_parameter_values
-        .iter()
-        .map(|(name, value)| {
-            let integer_type = const_parameter_types.get(name).copied().ok_or_else(|| {
-                vec![
-                    Diagnostic::error("const binding lost its selected integer carrier")
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
-                        ),
                 ]
             })?;
-            Ok((
-                name.clone(),
-                ConstScalarValue::DeclaredInteger {
-                    value: value.clone(),
-                    integer_type,
-                },
-            ))
-        })
-        .collect::<Result<SortedMap<_, _>, Vec<Diagnostic>>>()?;
-    for (name, parameter_type) in base_info
-        .parameter_names
-        .iter()
-        .zip(&base_info.const_parameter_types)
-    {
-        if parameter_type.is_none() {
-            continue;
-        }
-        let Some(argument) = substitution.get(name) else {
-            continue;
-        };
-        let Some(value) = syntax.type_references.type_reference(*argument).as_named() else {
-            continue;
-        };
-        if let Some(value) = normalized_boolean_argument(value.as_str(syntax)) {
-            const_parameter_scalars.insert(name.clone(), ConstScalarValue::Boolean(value));
-            const_expressions.insert(name.clone(), ExpressionNode::Boolean(value));
-        }
-    }
-
-    let type_identities: SortedMap<String, ClosedArgumentIdentity> = {
-        let Some(template) = snapshot.root_item(instance.template).as_data() else {
-            unreachable!("a discovered template is a data item");
-        };
-        syntax_items(snapshot)
-            .type_parameters(template.type_parameters)
-            .iter()
-            .zip(instance.argument_identity.iter())
-            .filter(|(parameter, _)| matches!(parameter.kind, TypeParameterKind::Type))
-            .map(|(parameter, identity)| {
-                (parameter.name.as_str(syntax).to_owned(), identity.clone())
-            })
-            .collect()
-    };
-
-    let type_watermark = syntax.type_references.node_count();
-    let fact_expression_watermark = syntax.expressions.frontier();
-    let template_variant_names: Vec<String> = syntax_items(snapshot)
-        .data_members(base_info.members)
-        .iter()
-        .filter_map(|member| match member {
-            DataMember::Variant(variant) => Some(variant.name.as_str(snapshot).to_owned()),
-            _ => None,
-        })
-        .collect();
-    let mut impossible_variants: SortedSet<String> = SortedSet::new();
-    let mut copied_fact_roots: Vec<ExpressionHandle> = Vec::new();
-    let mut first_fact = Handle::invalid();
-    let mut fact_count = 0u32;
-    for (offset, fact) in syntax_items(snapshot)
-        .proof_facts(base_info.requires_facts)
-        .iter()
-        .enumerate()
-    {
-        if base_info
-            .type_equations
-            .iter()
-            .any(|equation| equation.fact_offset == offset)
-        {
-            continue;
-        }
-        let fact_warning_start = warnings.len();
-        let const_result = match fact {
-            ProofFact::Expression(expression) => evaluate_const_fact_expression(
-                snapshot,
-                *expression,
-                &const_parameter_scalars,
-                selection,
-                warnings,
-            )
-            .map(|value| match value {
-                Some(ConstFactValue::Boolean(value)) => Some(value),
+            if const_result == Some(true) {
+                continue;
+            }
+            warnings.truncate(fact_warning_start);
+            let source = Handle::from_parts(
+                base_info
+                    .requires_facts
+                    .start()
+                    .arena_index()
+                    .checked_add(u32::try_from(offset).expect("proof fact offset overflow"))
+                    .expect("proof fact source handle overflow"),
+                base_info.requires_facts.start().generation(),
+            );
+            let handle = syntax.copy_proof_fact_from(snapshot, source);
+            let copied_root = match syntax.items.proof_fact(handle) {
+                ProofFact::Expression(root) => Some(*root),
                 _ => None,
-            }),
-            ProofFact::Membership(membership) => evaluate_const_membership_fact(
-                snapshot,
-                membership,
-                &const_parameter_values,
-                &const_parameter_types,
-                selection,
-                warnings,
-            ),
-        }
-        .map_err(|reason| {
-            vec![
-                Diagnostic::error(format!(
-                    "const fact for generic instance `{}` is invalid: {reason}",
-                    instance.synthetic_name
-                ))
-                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument),
-            ]
-        })?;
-        if const_result == Some(true) {
-            continue;
-        }
-        warnings.truncate(fact_warning_start);
-        let source = Handle::from_parts(
-            base_info
-                .requires_facts
-                .start()
-                .arena_index()
-                .checked_add(u32::try_from(offset).expect("proof fact offset overflow"))
-                .expect("proof fact source handle overflow"),
-            base_info.requires_facts.start().generation(),
-        );
-        let handle = syntax.copy_proof_fact_from(snapshot, source);
-        let copied_root = match syntax.items.proof_fact(handle) {
-            ProofFact::Expression(root) => Some(*root),
-            _ => None,
-        };
-        if let Some(copied_root) = copied_root {
-            super::substitution::decide_instance_type_equalities(
-                syntax,
-                copied_root,
-                &type_identities,
-                selection,
-                &instance.synthetic_name,
-            )?;
-            copied_fact_roots.push(copied_root);
-            let type_name = base_info.origin_name.as_str(syntax);
-            for variant_name in &template_variant_names {
-                if matches!(
-                    variant_fact_verdict(syntax, copied_root, type_name, variant_name,),
-                    super::substitution::VariantFactVerdict::Refuted
-                ) {
-                    impossible_variants.insert(variant_name.clone());
+            };
+            if let Some(copied_root) = copied_root {
+                super::substitution::decide_instance_type_equalities(
+                    syntax,
+                    copied_root,
+                    &type_identities,
+                    selection,
+                    &instance.synthetic_name,
+                )?;
+                copied_fact_roots.push(copied_root);
+                let type_name = base_info.origin_name.as_str(syntax);
+                for variant_name in &template_variant_names {
+                    if impossible_variants.contains(variant_name.as_str()) {
+                        continue;
+                    }
+                    if matches!(
+                        variant_fact_verdict(syntax, copied_root, type_name, variant_name),
+                        super::substitution::VariantFactVerdict::Refuted
+                    ) {
+                        impossible_variants.insert(variant_name.clone());
+                    }
                 }
             }
+            if fact_count == 0 {
+                first_fact = handle;
+            }
+            fact_count += 1;
         }
-        if fact_count == 0 {
-            first_fact = handle;
-        }
-        fact_count += 1;
-    }
-    if !impossible_variants.is_empty() {
-        let type_name = base_info.origin_name.as_str(syntax).to_owned();
-        for copied_root in copied_fact_roots {
-            fold_impossible_case_memberships(syntax, copied_root, &type_name, &impossible_variants);
+        if !impossible_variants.is_empty() {
+            let type_name = base_info.origin_name.as_str(syntax).to_owned();
+            for copied_root in copied_fact_roots {
+                fold_impossible_case_memberships(
+                    syntax,
+                    copied_root,
+                    &type_name,
+                    &impossible_variants,
+                );
+            }
         }
     }
     let requires_facts = HandleSpan::from_parts(first_fact, fact_count);
@@ -605,7 +639,9 @@ fn synthesize_instance(
     }
     let copied_types = syntax_type_references(syntax).named_nodes_from(type_watermark, syntax);
     substitute_copied_type_names(syntax, copied_types, &substitution);
-    replace_const_expression_names_from(syntax, fact_expression_watermark, &const_expressions);
+    if !const_expressions.is_empty() {
+        replace_const_expression_names_from(syntax, fact_expression_watermark, &const_expressions);
+    }
     let cleanup_selection = base_info.cleanup_selection.clone().map(|cleanup| {
         Box::new(super::substitution::substitute_cleanup_selection(
             syntax,
@@ -629,8 +665,12 @@ fn synthesize_instance(
                 warnings,
             )
         };
+        quotient.carrier = substitute(syntax, quotient.carrier);
         let mut substitute_span =
             |syntax: &mut SyntaxTrees, span: HandleSpan<TypeReferenceHandle>| {
+                if span.is_empty() {
+                    return span;
+                }
                 let handles = syntax.type_references.type_reference_handles(span).to_vec();
                 let substituted = handles
                     .into_iter()
@@ -641,14 +681,6 @@ fn synthesize_instance(
                     .type_references
                     .insert_type_reference_handles(substituted)
             };
-        quotient.carrier = {
-            let span = syntax
-                .tables
-                .type_references
-                .insert_type_reference_handles([quotient.carrier]);
-            let span = substitute_span(syntax, span);
-            syntax.type_references.type_reference_handles(span)[0]
-        };
         quotient.relation_arguments = substitute_span(syntax, quotient.relation_arguments);
         if let Some(selection) = &mut quotient.equivalence {
             selection.relation_arguments = substitute_span(syntax, selection.relation_arguments);
