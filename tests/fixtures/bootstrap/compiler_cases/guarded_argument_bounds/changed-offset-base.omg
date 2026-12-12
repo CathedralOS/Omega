@@ -1,0 +1,21 @@
+machine take(index: u64, end: u64) -> u8 requires index <= end { 42 }
+
+machine run(end: u64) -> u8 {
+    mutable base: u64 = 8;
+    transition base <= 10 {
+        true -> {
+            let next: u64 = base + 2;
+            base = 0;
+            match base <= 10 {
+                true -> {
+                    let earlier: u64 = base + 1;
+                    match earlier < end { true -> take(next, end), _ -> 7 }
+                },
+                _ -> 7
+            }
+        },
+        _ -> 7
+    }
+}
+
+machine main() -> u8 { run(2) }
