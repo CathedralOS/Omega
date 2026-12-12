@@ -2,7 +2,6 @@
 // `inet_lnaof` and `inet_makeaddr` from pre-encoded machine code.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/windows_provider.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
 use headers.omg as hdr;
 
 public const PROVIDER_RDATA_LEN: u64 = 100u64;
@@ -34,13 +33,27 @@ machine zero_range(
         reaches none
         terminates by end - i
     {
-        transition i < end {
+        match end >= 8u64 && i <= end - 8u64 {
             true -> {
                 dst[i] = 0u8;
-                loop (dst, i + 1u64, end)
+                dst[i + 1u64] = 0u8;
+                dst[i + 2u64] = 0u8;
+                dst[i + 3u64] = 0u8;
+                dst[i + 4u64] = 0u8;
+                dst[i + 5u64] = 0u8;
+                dst[i + 6u64] = 0u8;
+                dst[i + 7u64] = 0u8;
+                loop (dst, i + 8u64, end)
             },
-            _ -> {
-            }
+            false ->
+                match i < end {
+                    true -> {
+                        dst[i] = 0u8;
+                        loop (dst, i + 1u64, end)
+                    },
+                    false -> {
+                    }
+                }
         }
     }
 }
@@ -65,13 +78,27 @@ machine copy_at(
         reaches none
         terminates by src.length - i
     {
-        transition i < src.length && dst_pos < dst.length {
+        match src.length >= 8u64 && i <= src.length - 8u64 && dst.length >= 8u64 && dst_pos <= dst.length - 8u64 {
             true -> {
                 dst[dst_pos] = src[i];
-                loop (src, dst, dst_pos + 1u64, i + 1u64)
+                dst[dst_pos + 1u64] = src[i + 1u64];
+                dst[dst_pos + 2u64] = src[i + 2u64];
+                dst[dst_pos + 3u64] = src[i + 3u64];
+                dst[dst_pos + 4u64] = src[i + 4u64];
+                dst[dst_pos + 5u64] = src[i + 5u64];
+                dst[dst_pos + 6u64] = src[i + 6u64];
+                dst[dst_pos + 7u64] = src[i + 7u64];
+                loop (src, dst, dst_pos + 8u64, i + 8u64)
             },
-            _ -> {
-            }
+            false ->
+                match i < src.length && dst_pos < dst.length {
+                    true -> {
+                        dst[dst_pos] = src[i];
+                        loop (src, dst, dst_pos + 1u64, i + 1u64)
+                    },
+                    false -> {
+                    }
+                }
         }
     }
 }
@@ -84,9 +111,8 @@ machine put_u16(
     requires dst.length >= 2u64 && off <= dst.length - 2u64
     reaches none
 {
-    let b: [u8; 2] = |cb|::u16_to_le_bytes(v);
-    dst[off] = b[0];
-    dst[off + 1u64] = b[1];
+    dst[off] = (v & 0xffu16) as u8;
+    dst[off + 1u64] = ((v >> 8u16) & 0xffu16) as u8;
 }
 
 machine put_u32(
@@ -97,11 +123,10 @@ machine put_u32(
     requires dst.length >= 4u64 && off <= dst.length - 4u64
     reaches none
 {
-    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
-    dst[off] = b[0];
-    dst[off + 1u64] = b[1];
-    dst[off + 2u64] = b[2];
-    dst[off + 3u64] = b[3];
+    dst[off] = (v & 0xffu32) as u8;
+    dst[off + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
+    dst[off + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
+    dst[off + 3u64] = ((v >> 24u32) & 0xffu32) as u8;
 }
 
 machine put_u64(
@@ -112,15 +137,14 @@ machine put_u64(
     requires dst.length >= 8u64 && off <= dst.length - 8u64
     reaches none
 {
-    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
-    dst[off] = b[0];
-    dst[off + 1u64] = b[1];
-    dst[off + 2u64] = b[2];
-    dst[off + 3u64] = b[3];
-    dst[off + 4u64] = b[4];
-    dst[off + 5u64] = b[5];
-    dst[off + 6u64] = b[6];
-    dst[off + 7u64] = b[7];
+    dst[off] = (v & 0xffu64) as u8;
+    dst[off + 1u64] = ((v >> 8u64) & 0xffu64) as u8;
+    dst[off + 2u64] = ((v >> 16u64) & 0xffu64) as u8;
+    dst[off + 3u64] = ((v >> 24u64) & 0xffu64) as u8;
+    dst[off + 4u64] = ((v >> 32u64) & 0xffu64) as u8;
+    dst[off + 5u64] = ((v >> 40u64) & 0xffu64) as u8;
+    dst[off + 6u64] = ((v >> 48u64) & 0xffu64) as u8;
+    dst[off + 7u64] = ((v >> 56u64) & 0xffu64) as u8;
 }
 
 machine write_section_raw(
@@ -167,7 +191,7 @@ public machine emit_windows_internet_provider(
             let text_len: u64 = make_bytes.length + host_bytes.length;
             let text_rva_make: u32 = 4096u32;
             let text_rva_host: u32 = 4096u32 + (make_bytes.length as u32);
-            let rem: u64 = text_len % 512u64;
+            let rem: u64 = text_len & 511u64;
             let text_raw_len: u64 = match rem == 0u64 {
                 true -> text_len,
                 false -> text_len + (512u64 - rem)
