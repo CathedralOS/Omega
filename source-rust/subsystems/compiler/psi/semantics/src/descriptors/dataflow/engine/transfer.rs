@@ -1,5 +1,6 @@
 //! Initial state setup, operation/edge transfers, invocations, and cleanup effects.
 
+use super::state::RootStorage;
 use super::*;
 
 /// Stably sort `(DescriptorLocation, Value)` updates by location and compact
@@ -37,35 +38,37 @@ impl<'a> DescriptorDataflow<'a> {
     }
 
     fn build_initial(&self, machine: &DescriptorMachine) -> Option<State> {
-        let mut independent_vec = Vec::with_capacity(machine.places.len());
-        let mut place_info: Vec<(StructuralTypeId, Option<bool>)> =
-            Vec::with_capacity(machine.places.len());
-        for row in &machine.places {
-            let ty = *machine.place_types.get(&row.place)?;
-            let direct_fields = self.type_index.find(ty).is_some_and(|decl| {
-                !matches!(decl.shape, StructuralTypeShape::Reference { .. })
-                    && !self.is_descriptor(ty)
-            });
-            if row.definition.has_independent_storage() {
-                independent_vec.push((row.place, direct_fields));
-                place_info.push((ty, Some(direct_fields)));
-            } else {
-                place_info.push((ty, None));
-            }
-        }
-        let independent: Arc<[(PlaceId, bool)]> = independent_vec.into();
+        let mut independent = Vec::with_capacity(machine.places.len());
         let none = shared_none_value();
         let mut root_entries = Vec::with_capacity(machine.places.len());
         let mut indirect = Vec::new();
         let mut unknown_projected_roots = Vec::new();
         let mut places_strictly_sorted = true;
-        let mut prev_place: Option<PlaceId> = None;
+        let mut previous_place = None;
 
-        for (row, (structural_type, root_indep)) in machine.places.iter().zip(place_info) {
-            if prev_place.is_some_and(|prev| prev >= row.place) {
+        for row in &machine.places {
+            if previous_place.is_some_and(|previous| previous >= row.place) {
                 places_strictly_sorted = false;
             }
-            prev_place = Some(row.place);
+            previous_place = Some(row.place);
+            let structural_type = *machine.place_types.get(&row.place)?;
+            let storage = if !row.definition.has_independent_storage() {
+                RootStorage::Dependent
+            } else if self
+                .type_index
+                .find(structural_type)
+                .is_some_and(|declaration| {
+                    !matches!(declaration.shape, StructuralTypeShape::Reference { .. })
+                        && !self.is_descriptor(structural_type)
+                })
+            {
+                RootStorage::DirectFields
+            } else {
+                RootStorage::DirectRoot
+            };
+            if storage != RootStorage::Dependent {
+                independent.push((row.place, storage));
+            }
             let template = self.slot_kind.entry_inventory_template_for_place_indexed(
                 &self.type_index,
                 structural_type,
@@ -89,15 +92,16 @@ impl<'a> DescriptorDataflow<'a> {
                 _ => false,
             };
 
-            let all_projected_redirect = !matches!(root_indep, Some(true));
-            let check_per_path_redirect =
-                matches!(root_indep, Some(true)) && template.any_path_may_redirect;
+            let all_projected_redirect = storage != RootStorage::DirectFields;
+            let check_per_path_redirect = !all_projected_redirect && template.any_path_may_redirect;
             if all_projected_redirect {
-                indirect.reserve(sorted_non_empty.len() + usize::from(root_indep.is_none()));
+                indirect.reserve(
+                    sorted_non_empty.len() + usize::from(storage == RootStorage::Dependent),
+                );
             }
             // Push the whole root before its sorted non-empty paths so `indirect`
             // stays strictly sorted whenever `machine.places` is strictly ordered.
-            if root_indep.is_none() {
+            if storage == RootStorage::Dependent {
                 indirect.push(DescriptorLocation::whole(row.place));
             }
 
@@ -183,6 +187,8 @@ impl<'a> DescriptorDataflow<'a> {
         }
 
         if !places_strictly_sorted {
+            independent.sort_unstable_by_key(|&(root, _)| root);
+            independent.dedup_by_key(|(root, _)| *root);
             if indirect.len() > 1 && indirect.windows(2).any(|pair| pair[0] >= pair[1]) {
                 indirect.sort_unstable();
                 indirect.dedup();
@@ -196,6 +202,7 @@ impl<'a> DescriptorDataflow<'a> {
                 unknown_projected_roots.dedup();
             }
         }
+        debug_assert!(independent.windows(2).all(|pair| pair[0].0 < pair[1].0));
         debug_assert!(indirect.windows(2).all(|w| w[0] < w[1]));
         debug_assert!(unknown_projected_roots.windows(2).all(|w| w[0] < w[1]));
 
@@ -203,7 +210,7 @@ impl<'a> DescriptorDataflow<'a> {
             slots: Arc::new(super::state::Slots {
                 values: LocationMap::from_sorted_root_entries(root_entries),
                 alias_index: Some(AliasIndex {
-                    independent,
+                    independent: independent.into(),
                     indirect: Arc::new(indirect),
                 }),
                 unknown_projected_roots: Arc::new(unknown_projected_roots),

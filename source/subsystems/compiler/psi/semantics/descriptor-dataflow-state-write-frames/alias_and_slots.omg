@@ -1,29 +1,116 @@
-// 1:1 Omega port of `AliasIndex::may_redirect_for_root`, `StorageResolution`
-// coordinate classification, `Slots::has_unknown_ancestor`, and `merge_slots`
-// join semantics from `descriptors/dataflow/engine/state.rs`.
-// root_indep: 0 = Dependent(None), 1 = IndependentIndirect(Some(false)),
-//             2 = IndependentDirectFields(Some(true)).
-public machine may_redirect_for_root(
-    root_indep: u64,
-    path_len: u64,
-    contains_referent: bool,
-    ends_with_unknown_contents: bool
-) -> bool {
-    transition (root_indep == 0u64) {
-        true -> true,
+// Root storage and redirect checks mirror the dataflow alias index. Missing
+// roots conservatively redirect, including a default or zero place handle.
+public data RootStorage [copy] {
+    case Dependent;
+    case DirectRoot;
+    case DirectFields;
+}
+
+public data RootAlias [copy] {
+    root: u64;
+    storage: RootStorage;
+}
+
+machine root_lower_bound(
+    rows: @[RootAlias],
+    start: u64,
+    span: u64,
+    root: u64
+) -> u64
+    requires start <= rows.length && span <= rows.length - start
+    ensures result <= rows.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> start,
         false -> {
-            transition (path_len == 0u64) {
-                true -> false,
-                false -> {
-                    transition (root_indep == 1u64) {
-                        true -> true,
-                        false -> {
-                            contains_referent || ends_with_unknown_contents
-                        }
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= remaining && half < rows.length - start {
+                true -> {
+                    let middle: u64 = start + half;
+                    match rows[middle].root < root {
+                        true -> root_lower_bound(rows, middle + 1u64, remaining - half, root),
+                        false -> root_lower_bound(rows, start, half, root)
                     }
+                },
+                false -> start
+            }
+        }
+    }
+}
+
+// Append ordered roots directly. Only an out-of-order declaration moves
+// existing rows. The caller provides one slot per place during initialization.
+public machine index_root(
+    rows: @mutable [RootAlias],
+    count: u64,
+    root: u64,
+    storage: RootStorage
+) -> u64
+    requires count < rows.length
+    ensures result <= rows.length && result <= count + 1u64
+{
+    transition root == 0u64 || storage == RootStorage::Dependent {
+        true -> count,
+        false -> {
+            let position: u64 = match count == 0u64 || rows[count - 1u64].root < root {
+                true -> count,
+                false -> root_lower_bound(@rows[..count], 0u64, count, root)
+            };
+            transition position < count && rows[position].root == root {
+                true -> count,
+                false -> {
+                    insert_root(rows, position, count, RootAlias { root: root, storage: storage });
+                    count + 1u64
                 }
             }
         }
+    }
+
+    machine insert_root(
+        rows: @mutable [RootAlias],
+        position: u64,
+        cursor: u64,
+        entry: RootAlias
+    )
+        requires position <= cursor && cursor < rows.length
+        terminates by cursor - position
+    {
+        transition cursor == position {
+            true -> {
+                rows[position] = entry;
+            },
+            false -> {
+                let previous: u64 = cursor - 1u64;
+                rows[cursor] = rows[previous];
+                insert_root(rows, position, previous, entry)
+            }
+        }
+    }
+}
+
+public machine root_storage(
+    rows: @[RootAlias],
+    root: u64
+) -> RootStorage {
+    let position: u64 = root_lower_bound(rows, 0u64, rows.length, root);
+    match root != 0u64 && position < rows.length && rows[position].root == root {
+        true -> rows[position].storage,
+        false -> RootStorage::Dependent
+    }
+}
+
+public machine may_redirect_for_root(
+    storage: RootStorage,
+    path_length: u64,
+    contains_referent: bool,
+    ends_with_unknown_contents: bool
+) -> bool {
+    match storage {
+        RootStorage::Dependent -> true,
+        RootStorage::DirectRoot -> path_length != 0u64,
+        RootStorage::DirectFields -> path_length != 0u64 && (ends_with_unknown_contents || contains_referent)
     }
 }
 
