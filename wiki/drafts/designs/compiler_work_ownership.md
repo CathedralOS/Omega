@@ -77,12 +77,44 @@ The differences fit within run-to-run variation. Count this as less
 serial data movement. All four `codegen_heavy` Psi artifacts matched
 byte for byte across revisions and one and four workers.
 
+### Combined release comparison
+
+The control used the same Rust tree as `57f2b03ee21` with just the four
+patches reversed. [The integration record](https://github.com/CathedralOS/Omega/pull/14179)
+includes commands, sample order, CPU time and peak memory. The table
+shows median elapsed seconds for alternating release checks without
+stage timers on Linux x86-64.
+
+| Check | Workers | Pairs | Control | Merged |
+| --- | ---: | ---: | ---: | ---: |
+| `floor` | 4 | 15 | 2.20 | 2.23 |
+| `generics_heavy` | 1 | 5 | 5.13 | 5.03 |
+| `generics_heavy` | 4 | 5 | 3.15 | 3.11 |
+| `codegen_heavy` | 4 | 5 | 14.80 | 14.75 |
+| `psi-to-native` | 4 | 11 | 33.65 | 35.28 |
+| `psi-to-native` restricted to CPUs 0–3 | 4 | 7 | 40.48 | 39.81 |
+
+The first compiler comparison showed 4.8% higher wall time and 5.4%
+higher CPU time, crossing the 5% CPU threshold. The separate run with
+fixed CPU affinity showed 1.7% lower wall time and 1.5% lower CPU time.
+Five additional pairs with stage timers showed 0.3% higher total CPU
+time. Product typing was slower in all five (median 2.706 → 2.873 s).
+The combined measurements show no consistent end-to-end speedup or
+sustained CPU regression. Isolate typing on larger inputs before
+attributing its timing difference to any one change.
+
+Keep the changes for the eliminated scans and intermediate tables.
+All 22 diagnostic logs from the first compiler comparison matched.
+For `codegen_heavy`, both builds produced identical Psi files and
+identical native images across one and four workers. The integrated
+interpreter and executable produced the expected output.
+
 ### Where the time went
 
 On the same four-CPU host at `c9a6fd86057`, one release trace per
-configuration gave these elapsed seconds. Each column used that many
-workers. These diagnostic runs include local timers.
-Use the paired runs above to assess the change.
+configuration gave these elapsed seconds. The columns show scaling
+with worker count. These diagnostic runs include local timers.
+Use the paired runs above to assess the code changes.
 
 | Request | 1 | 2 | 4 |
 | --- | ---: | ---: | ---: |
@@ -127,14 +159,21 @@ In particular, the file journal check includes three Product judgments.
   source judgments. The two emission intervals totaled 106 ms. Overlapping
   only those intervals could save at most 50 ms. The x86-64 images were
   byte-identical across all worker counts and the dual-target build.
-  The file journal build emitted one body object. That leaves little
-  scope here for overlapping root and private object emission.
+  The file journal build spent 41 ms in framing, 7 ms encoding and
+  5 ms creating body objects. Only one object reached Native 15.
+  Keep spill recovery and object emission as they are on this evidence.
 
 ### Larger batches and dependency joins
 
 At the same revision, a four-worker Foundation build reached 69
-plans and 2,346 comparisons. The comparisons took 59 µs against 65.4 ms
-of judgment. Even this larger group gave little reason to build an index.
+plans and 2,346 comparisons. Partitioning took 59 µs of the 18.3 ms spent
+sharing callers. The separate value judgments took 65.4 ms. Even this
+larger group gave little reason to build an index.
+
+On the four-worker `generics_heavy` check, Product typed source
+preparation took 78 ms across three judgments. The timer covers more
+than specialization. Keep the shared specialization index and the walk
+that discovers nested applications as it generates their callers.
 
 With `OMEGA_TEST_TIMINGS=1` and the same settings, run `build --tests`
 on `source/subsystems/compiler/foundation/build.omg`. The 51 registered
@@ -312,7 +351,7 @@ constraints. Reject a design that requires cloning the typed program per job.
   results against the cap. A slow first result can still block progress.
   Keep the batches if that dominates. Preserve ordered execution, refusal,
   receipts and accounting. Test equal plans and a refusal in the middle.
-- **Specialization.** In the [specialization pass](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/passes/specialization/specialization.rs),
+- **Specialization.** If [specialization](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/passes/specialization/specialization.rs) becomes expensive,
   collect exact template and argument requests, deduplicate and reserve
   canonical slots before constructing independent instances. Merge new
   requests in stable order for the next round. Keep refusals deferred
