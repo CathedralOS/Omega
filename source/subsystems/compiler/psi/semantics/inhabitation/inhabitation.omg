@@ -351,8 +351,22 @@ public machine solve_inhabitation(
         }
     }
 
-    // A link names the original field edge, which already has its owner
-    // and case position. Resolve the dependent only on exclusion.
+    machine case_slot(
+        edge: OwnedFieldEdge,
+        first_case: @[u8]
+    ) -> u64
+        requires edge.owner_idx < MAX_TYPES && first_case.length == MAX_TYPES + 1u64
+        ensures result <= MAX_CASES
+    {
+        let first: u64 = first_case[edge.owner_idx] as u64;
+        let end: u64 = first_case[edge.owner_idx + 1u64] as u64;
+        match edge.case_idx < MAX_CASES && first + edge.case_idx < end && first + edge.case_idx < MAX_CASES {
+            true -> first + edge.case_idx,
+            false -> MAX_CASES
+        }
+    }
+
+    // A reverse link names the original field edge, including its case.
     machine notify_edge(
         edge: OwnedFieldEdge,
         first_case: @[u8],
@@ -369,14 +383,7 @@ public machine solve_inhabitation(
             edge.owner_idx >= MAX_TYPES -> queue_length,
             propagation.type_empty[edge.owner_idx] -> queue_length,
             !edge.is_case -> exclude_type(edge.owner_idx, propagation, queue_length),
-            _ -> {
-                let first: u64 = first_case[edge.owner_idx] as u64;
-                let end: u64 = first_case[edge.owner_idx + 1u64] as u64;
-                match edge.case_idx < MAX_CASES && first + edge.case_idx < end {
-                    true -> notify_case(edge.owner_idx, first + edge.case_idx, propagation, case_empty, queue_length),
-                    false -> queue_length
-                }
-            }
+            _ -> notify_case(edge.owner_idx, case_slot(edge, first_case), propagation, case_empty, queue_length)
         }
     }
 
@@ -400,10 +407,23 @@ public machine solve_inhabitation(
         ensures result <= MAX_TYPES
     {
         let edge: OwnedFieldEdge = edges[edge_index];
-        let child: u64 = find_type_index(types, num_types, edge.child_id);
+        // Validation already checked every child. Resolve it again only
+        // when its exclusion can still change the owner or its case.
+        let pending: bool = match {
+            edge.owner_idx >= MAX_TYPES -> false,
+            propagation.type_empty[edge.owner_idx] -> false,
+            !edge.is_case -> true,
+            _ -> {
+                let slot: u64 = case_slot(edge, first_case);
+                slot < MAX_CASES && !case_empty[slot]
+            }
+        };
+        let child: u64 = match pending {
+            true -> find_type_index(types, num_types, edge.child_id),
+            false -> MAX_TYPES
+        };
         transition {
-            child >= MAX_TYPES || edge.owner_idx >= MAX_TYPES -> queue_length,
-            propagation.type_empty[edge.owner_idx] -> queue_length,
+            child >= MAX_TYPES -> queue_length,
             propagation.type_empty[child] -> notify_edge(edge, first_case, propagation, case_empty, queue_length),
             _ -> {
                 propagation.previous_link[edge_index] = propagation.first_link[child];
