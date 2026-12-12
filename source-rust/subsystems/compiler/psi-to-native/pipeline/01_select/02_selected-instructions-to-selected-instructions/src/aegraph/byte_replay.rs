@@ -711,7 +711,8 @@ fn compare_production_traces() {
     let mut x86 = Corpus::default();
     let mut arm = Corpus::default();
     let mut correspondence = [0usize; 3];
-    let mut proof_tokens = [0usize; 2];
+    let mut proof_tokens = [0usize; 3];
+    let mut conditional = 0usize;
     for path in std::env::split_paths(&traces) {
         let mut count = 0;
         let mut coverage = super::byte_site_replay::Coverage::default();
@@ -729,8 +730,10 @@ fn compare_production_traces() {
             count += 1;
         }
         let [checked, unsupported] = coverage.correspondence;
+        conditional += coverage.conditional;
         proof_tokens[0] += coverage.proof_tokens[0];
         proof_tokens[1] += coverage.proof_tokens[1];
+        proof_tokens[2] += coverage.proof_tokens[2];
         correspondence[0] += checked;
         correspondence[1] += unsupported;
         correspondence[2] += count - checked - unsupported;
@@ -738,10 +741,13 @@ fn compare_production_traces() {
         assert!(count > 0, "no observations in {}", path.display());
     }
     let [checked, unsupported, missing] = correspondence;
-    let [input, retained] = proof_tokens;
-    eprintln!("DAG checked_exact_facts input={input} retained={retained} absent={}", input - retained);
+    let [input, retained, commuted] = proof_tokens;
     eprintln!(
-        "DAG scalar_correspondence checked={checked} unsupported={unsupported} missing={missing}"
+        "DAG checked_exact_facts input={input} retained={retained} commuted={commuted} absent={}",
+        input - retained
+    );
+    eprintln!(
+        "DAG scalar_correspondence checked={checked} unsupported={unsupported} missing={missing} of_unsupported_need_entry_range={conditional}"
     );
     if std::env::var_os("OMEGA_DAG_REQUIRE_IDENTITY").is_some() {
         assert!(

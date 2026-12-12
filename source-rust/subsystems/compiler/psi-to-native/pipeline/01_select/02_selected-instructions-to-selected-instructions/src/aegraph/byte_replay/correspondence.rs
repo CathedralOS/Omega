@@ -25,7 +25,12 @@ struct Row<'row> {
     bytes: Option<u32>,
 }
 
-fn rows<'row>(text: &'row str, class: &str, live: &str) -> Check<Vec<Row<'row>>> {
+fn rows<'row>(
+    text: &'row str,
+    class: &str,
+    live: &str,
+    flags: Option<&str>,
+) -> Check<Vec<Row<'row>>> {
     let mut result = Vec::new();
     for row in text.split_terminator(';') {
         let fields = row.split('~').collect::<Vec<_>>();
@@ -43,7 +48,15 @@ fn rows<'row>(text: &'row str, class: &str, live: &str) -> Check<Vec<Row<'row>>>
         else {
             return Err(Invalid("malformed instruction"));
         };
-        if *implicit != "[]" || *definitions != "[]" {
+        if kind.starts_with("SelectI64{") {
+            let flags = flags.ok_or(Unsupported)?;
+            if *implicit != format!("[{flags}]") || *clobbers != "[]" || !live.contains(flags) {
+                return Err(Invalid("wrong flag input"));
+            }
+        } else if *implicit != "[]" {
+            return Err(Unsupported);
+        }
+        if *definitions != "[]" {
             return Err(Unsupported);
         }
         if *clobbers != "[]" {
@@ -247,7 +260,25 @@ fn check(witness: &str, width: usize, observation: &str) -> Check<()> {
     check_evidence(witness, width, observation).map(|_| ())
 }
 
-pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> Check<[usize; 2]> {
+#[cfg(test)]
+pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> Check<[usize; 3]> {
+    verify(witness, width, observation, &Premises::default(), false)
+}
+
+#[derive(Default)]
+pub(crate) struct Premises {
+    pub(crate) literals: Vec<(u32, u64)>,
+    pub(crate) entries: Vec<(u32, i128, i128)>,
+    pub(crate) flags: Option<&'static str>,
+}
+
+pub(crate) fn verify(
+    witness: &str,
+    width: usize,
+    observation: &str,
+    premises: &Premises,
+    use_parameter_ranges: bool,
+) -> Check<[usize; 3]> {
     let fields = witness.split('!').collect::<Vec<_>>();
     let [class, live, constants, incoming, external, emitted] = fields.as_slice() else {
         return Err(Invalid("missing witness fields"));
@@ -259,7 +290,14 @@ pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> 
     if *mode == "joined" || *payload == "uncaptured" || width > 256 {
         return Err(Unsupported);
     }
-    let original = rows(incoming, class, live)?;
+    // A retained isolated select observes the same incoming condition
+    // flags for both expressions. No flag-producing row may intervene.
+    let flags = if *mode == "keep" && width == 1 {
+        premises.flags
+    } else {
+        None
+    };
+    let original = rows(incoming, class, live, flags)?;
     if original.len() != width {
         return Err(Invalid("span length"));
     }
@@ -299,6 +337,26 @@ pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> 
             *value = constant;
         }
     }
+    for (register, value) in &mut inputs {
+        if let Some((_, bits)) = premises
+            .literals
+            .iter()
+            .find(|(number, _)| number == register)
+        {
+            *value = Value::literal(*bits);
+        } else if use_parameter_ranges
+            && let Some(&(_, min, max)) = premises
+                .entries
+                .iter()
+                .find(|(number, _, _)| number == register)
+        {
+            if min == max && (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(&min) {
+                *value = Value::literal(min as u64);
+            } else {
+                algebra.range(*register, min, max);
+            }
+        }
+    }
     let mut incoming_facts = Vec::new();
     let reference = execute(
         &mut algebra,
@@ -307,11 +365,11 @@ pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> 
         before,
         &mut incoming_facts,
     )?;
-    let mut counts = [incoming_facts.len(); 2];
+    let mut counts = [incoming_facts.len(), incoming_facts.len(), 0];
     let retained = match (*mode, *emitted) {
         ("keep", "=") if before == after => reference.clone(),
         ("rewrite", text) => {
-            let rewritten = rows(text, class, live)?;
+            let rewritten = rows(text, class, live, None)?;
             // An input whose final read preceded the original result may
             // share its home. A same-row read happens before its write.
             for &(register, _) in &inputs {

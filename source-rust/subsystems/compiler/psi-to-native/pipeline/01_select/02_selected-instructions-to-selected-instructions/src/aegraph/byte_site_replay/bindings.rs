@@ -9,6 +9,8 @@ struct Register {
     definitions: usize,
     uses: usize,
     literal: Option<u64>,
+    copy: Option<usize>,
+    entry_range: Option<(i128, i128)>,
 }
 
 struct Site {
@@ -54,7 +56,7 @@ impl Input {
         let mut registers = Vec::new();
         for entry in parts.next().unwrap().split_terminator(';') {
             let fields = entry.split('~').collect::<Vec<_>>();
-            assert_eq!(fields.len(), 6);
+            assert!(matches!(fields.len(), 6 | 7));
             assert_eq!(
                 fields[0].parse::<usize>().unwrap(),
                 registers.len(),
@@ -71,6 +73,24 @@ impl Input {
                 ),
                 uses: 0,
                 literal: None,
+                copy: None,
+                entry_range: fields
+                    .get(6)
+                    .filter(|value| !value.is_empty())
+                    .map(|interval| {
+                        let mut values = interval.split(':');
+                        let value = values.next().unwrap().parse::<u32>().unwrap();
+                        assert!(fields[3].starts_with(&format!(
+                            "EntryParameter{{source_value:ValueId({value}),"
+                        )));
+                        let min = values.next().unwrap().parse::<i128>().unwrap();
+                        let max = values.next().unwrap().parse::<i128>().unwrap();
+                        assert!(
+                            values.next().is_none() && min <= max,
+                            "invalid parameter range"
+                        );
+                        (min, max)
+                    }),
             });
         }
         let mut rows = Vec::new();
@@ -96,6 +116,11 @@ impl Input {
                 registers[destination].definitions += 1;
                 if writes.len() == 1 {
                     registers[destination].literal = bits(kind);
+                    if kind == "CopyI64"
+                        && let [source] = reads.as_slice()
+                    {
+                        registers[destination].copy = Some(*source);
+                    }
                 }
             }
             rows.push(Site {
@@ -129,7 +154,12 @@ impl Input {
         }
     }
 
-    pub(super) fn consume(&mut self, span: &Span, witness: &str) -> bool {
+    pub(super) fn consume(
+        &mut self,
+        span: &Span,
+        witness: &str,
+        premises: &mut super::super::byte_replay::correspondence::Premises,
+    ) -> bool {
         let fields = witness.split('!').collect::<Vec<_>>();
         let [_, _, constants, incoming, _, retained] = fields.as_slice() else {
             panic!("bad witness")
@@ -151,6 +181,26 @@ impl Input {
             let mut operands = String::new();
             for &source in &site.reads {
                 let register = &self.registers[source];
+                // Follow only unique definitions. A declared narrow entry
+                // type alone cannot prove the carrier's upper bits.
+                let mut upstream = register;
+                for _ in 0..64 {
+                    if upstream.definitions != 1 {
+                        break;
+                    }
+                    if let Some(bits) = upstream.literal {
+                        premises.literals.push((source as u32, bits));
+                        break;
+                    }
+                    if let Some((min, max)) = upstream.entry_range {
+                        premises.entries.push((source as u32, min, max));
+                        break;
+                    }
+                    let Some(parent) = upstream.copy else {
+                        break;
+                    };
+                    upstream = &self.registers[parent];
+                }
                 write!(operands, "{source}.{}.Use,", register.class).unwrap();
                 if register.definitions == 1
                     && let Some(bits) = register.literal

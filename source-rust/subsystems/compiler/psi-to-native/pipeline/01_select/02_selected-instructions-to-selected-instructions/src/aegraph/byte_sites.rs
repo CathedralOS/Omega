@@ -11,13 +11,26 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Preserve the typed register census before any region rewrites. Include
 // successor transfers, which are not instruction operands.
-fn bindings(function: &SelectedFunction, sites: &str) -> String {
+fn bindings(
+    function: &SelectedFunction,
+    sites: &str,
+    ranges: Option<&super::MachineValueRanges>,
+) -> String {
     use super::{EdgeRegister, successor_registers, terminator_successors};
     let mut result = String::new();
     for register in &function.virtual_registers {
+        let interval = if let Some(ranges) = ranges
+            && let super::VirtualRegisterOrigin::EntryParameter { source_value, .. } =
+                register.origin
+            && let Some(range) = ranges.parameter(source_value)
+        {
+            format!("{}:{}:{}", source_value.get(), range.min, range.max)
+        } else {
+            String::new()
+        };
         write!(
             result,
-            "{}~{}~{:?}~{:?}~{:?}~{:?};",
+            "{}~{}~{:?}~{:?}~{:?}~{:?}~{interval};",
             register.id.0,
             register.class.0,
             register.scalar_type,
@@ -160,6 +173,7 @@ pub(super) fn bypass(arch: Architecture, function: &SelectedFunction, reason: ch
 pub(super) fn inventory(
     arch: Architecture,
     function: &SelectedFunction,
+    ranges: Option<&super::MachineValueRanges>,
     admitted: impl Fn(&SelectedInstruction) -> bool,
 ) -> Option<usize> {
     enabled().then(|| {
@@ -180,7 +194,7 @@ pub(super) fn inventory(
         });
         let serial = next();
         let machine = function.machine.get();
-        let operands = bindings(function, &sites);
+        let operands = bindings(function, &sites, ranges);
         eprintln!("DAGPASS2 {serial} {arch:?} {machine} {sites} {operands}");
         serial
     })

@@ -287,7 +287,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
     let has_settlements = !function.boundary_settlements.is_empty();
 
     #[cfg(feature = "dag-bytes")]
-    let visit = byte_sites::inventory(arch, function, |instruction| {
+    let visit = byte_sites::inventory(arch, function, proved_value_ranges, |instruction| {
         is_pure_aegraph_inst(
             instruction,
             &def_count,

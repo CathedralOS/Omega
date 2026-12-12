@@ -71,14 +71,47 @@ impl Value {
 #[derive(PartialEq)]
 enum Symbol {
     Input(u32),
+    Select(String, Value, Value),
     Unary(&'static str, u8, Value),
     Binary(&'static str, Value, Value),
 }
 
 #[derive(Default)]
-pub(super) struct Algebra(Vec<Symbol>);
+pub(super) struct Algebra(Vec<Symbol>, Vec<(u32, i128, i128)>);
 
 impl Algebra {
+    pub(super) fn range(&mut self, register: u32, min: i128, max: i128) {
+        self.1.push((register, min, max));
+    }
+
+    // Bound a polynomial without using the production interval engine.
+    // Signed representatives of the coefficients give the same low word.
+    // Any wide arithmetic overflow leaves the proof open.
+    fn bounds(&self, value: &Value) -> Option<(i128, i128)> {
+        let (mut minimum, mut maximum) = (0i128, 0i128);
+        for (symbols, bits) in &value.0 {
+            let coefficient = i128::from(*bits as i64);
+            let (mut low, mut high) = (coefficient, coefficient);
+            for &index in symbols {
+                let Symbol::Input(register) = self.0[index] else {
+                    return None;
+                };
+                let &(_, min, max) = self.1.iter().find(|(source, _, _)| *source == register)?;
+                let products = [
+                    low.checked_mul(min)?,
+                    low.checked_mul(max)?,
+                    high.checked_mul(min)?,
+                    high.checked_mul(max)?,
+                ];
+                low = *products.iter().min()?;
+                high = *products.iter().max()?;
+            }
+            minimum = minimum.checked_add(low)?;
+            maximum = maximum.checked_add(high)?;
+        }
+        Some((minimum, maximum))
+    }
+
     fn intern(&mut self, symbol: Symbol) -> Value {
         let index = self
             .0
@@ -179,6 +212,21 @@ impl Algebra {
                 self.unary(operation, amount, value)
             }
             [left, right] => {
+                if let Some(condition) = integer("SelectI64{condition:").or_else(|| {
+                    integer("Select{transform:None,cond:")?.strip_suffix(",true_val:_,false_val:_")
+                }) {
+                    if !matches!(
+                        condition,
+                        "Equal" | "NotEqual" | "U64GreaterOrEqual" | "U64LessThan"
+                    ) {
+                        return Err(Unsupported);
+                    }
+                    return Ok(self.intern(Symbol::Select(
+                        condition.to_owned(),
+                        left.clone(),
+                        right.clone(),
+                    )));
+                }
                 let operation = match name {
                     "WrappingAddI64" | "Add(_,_)" => return left.clone().sum(right.clone()),
                     "WrappingSubtractI64" | "Sub(_,_)" => {
@@ -263,6 +311,38 @@ impl Algebra {
     }
 
     fn unary(&mut self, operation: &'static str, amount: u8, value: &Value) -> Check<Value> {
+        if !self.1.is_empty()
+            && matches!(operation, "mask" | "sign")
+            && let Some((low, high)) = self.bounds(value)
+        {
+            let limit = 1i128 << (amount - u8::from(operation == "sign"));
+            let minimum = if operation == "sign" { -limit } else { 0 };
+            if low >= minimum && high < limit {
+                return Ok(value.clone());
+            }
+        }
+        // An unsigned k-bit value shifted left by d has at most k+d
+        // significant bits. A sign extension needs one more zero bit.
+        if matches!(operation, "mask" | "sign")
+            && let [(symbols, coefficient)] = value.0.as_slice()
+            && coefficient.is_power_of_two()
+            && let [index] = symbols.as_slice()
+            && let Symbol::Unary("mask", width, _) = &self.0[*index]
+            && u32::from(*width) + coefficient.trailing_zeros() + u32::from(operation == "sign")
+                <= u32::from(amount)
+        {
+            return Ok(value.clone());
+        }
+        // A second extension reads only the low bits. Prior extension
+        // above that width cannot influence any of those bits.
+        if matches!(operation, "mask" | "sign")
+            && let [(symbols, 1)] = value.0.as_slice()
+            && let [index] = symbols.as_slice()
+            && let Symbol::Unary("mask" | "sign", width, inner) = &self.0[*index]
+            && *width >= amount
+        {
+            return self.unary(operation, amount, &inner.clone());
+        }
         if let Some(bits) = value.constant() {
             return Ok(Value::literal(match operation {
                 "not" => !bits,

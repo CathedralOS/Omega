@@ -77,14 +77,27 @@ impl Fact {
     }
 }
 
-pub(super) fn compare(mut incoming: Vec<Fact>, retained: Vec<Fact>) -> Check<[usize; 2]> {
+pub(super) fn compare(mut incoming: Vec<Fact>, retained: Vec<Fact>) -> Check<[usize; 3]> {
     let count = incoming.len();
-    for observed in retained {
-        let index = incoming
-            .iter()
-            .position(|expected| *expected == observed)
-            .ok_or(Invalid("proof token or subjects differ"))?;
+    let mut commuted = 0;
+    for mut observed in retained {
+        let index = if let Some(index) = incoming.iter().position(|expected| *expected == observed)
+        {
+            index
+        } else {
+            // Swapping the arguments preserves the mathematical result and
+            // overflow predicate of addition and multiplication only.
+            if !matches!(observed.operation, "Add(_,_)" | "Mul(_,_)") {
+                return Err(Invalid("proof token or subjects differ"));
+            }
+            observed.arguments.reverse();
+            commuted += 1;
+            incoming
+                .iter()
+                .position(|expected| *expected == observed)
+                .ok_or(Invalid("proof token or subjects differ"))?
+        };
         incoming.swap_remove(index);
     }
-    Ok([count, count - incoming.len()])
+    Ok([count, count - incoming.len(), commuted])
 }

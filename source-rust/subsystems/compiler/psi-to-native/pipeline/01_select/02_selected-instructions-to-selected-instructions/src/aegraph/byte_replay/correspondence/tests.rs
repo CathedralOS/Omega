@@ -7,6 +7,33 @@ const SUBTRACT: &str = "3![]!!0~WrappingSubtractI64~1.3.Use,2.3.Use,7.3.Def,~1~6
 const GRAPH: &str = "keep 6 6 0,0,0/,0,0 0 Sub(_,_)~1@6,1,2|input~0@0|input~0@0";
 
 #[test]
+fn a_shift_needs_a_proved_entry_range_to_remove_an_extension() {
+    let witness = "3![]!!1~ShiftLeftI64Immediate{shift:8}~0.3.Use,1.3.Def,~1~7~[]~[]~[]~;2~ZeroExtendU16~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!0,!2~ShiftLeftI64Immediate{shift:8}~0.3.Use,2.3.Def,~0~7~[]~[]~[]~;";
+    let graph = "rewrite 10 7 0,0/,0 0 ShlImm(_,8)~1@7,1|input~0@0";
+    let mut premises = super::Premises::default();
+    premises.entries.push((0, 0, 255));
+    assert!(super::verify(witness, 2, graph, &premises, false).is_err());
+    assert!(super::verify(witness, 2, graph, &premises, true).is_ok());
+    premises.entries[0].2 = 256;
+    assert!(super::verify(witness, 2, graph, &premises, true).is_err());
+}
+
+#[test]
+fn compare_the_flags_predicate_and_both_select_inputs() {
+    let witness = "3![RegisterUnitId(96)]!!1~SelectI64{condition:Equal}~0.3.Use,1.3.Use,2.3.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!0,1,!=";
+    let graph = "keep 7 7 0,0,0/,0,0 0 Select{transform:None,cond:Equal,true_val:_,false_val:_}~2@7,1,2|input~0@0|input~0@0";
+    let premises = super::Premises {
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let verify = |witness: &str, graph: &str| super::verify(witness, 1, graph, &premises, false);
+    assert!(verify(witness, graph).is_ok());
+    assert!(verify(&witness.replace("96", "97"), graph).is_err());
+    assert!(verify(witness, &graph.replace("Equal", "NotEqual")).is_err());
+    assert!(verify(witness, &graph.replace("@7,1,2", "@7,2,1")).is_err());
+}
+
+#[test]
 fn exact_proofs_require_the_same_token_and_subjects() {
     let digest = [7u8; 32].map(|byte| byte.to_string()).join(",");
     let name = format!(
@@ -16,17 +43,21 @@ fn exact_proofs_require_the_same_token_and_subjects() {
     let graph = GRAPH.replace("keep", "rewrite").replace("Sub", "Add");
     let verify =
         |retained: &str| super::check_evidence(&format!("3![]!!{row}!1,2,!{retained}"), 1, &graph);
-    assert_eq!(verify(&row), Ok([1, 1]));
+    assert_eq!(verify(&row), Ok([1, 1, 0]));
+    assert_eq!(
+        verify(&row.replace("1.3.Use,2.3.Use", "2.3.Use,1.3.Use")),
+        Ok([1, 1, 1])
+    );
     for altered in [
         row.replacen("[7", "[8", 1),
-        row.replace("1.3.Use,2.3.Use", "2.3.Use,1.3.Use"),
+        row.replace("2.3.Use", "1.3.Use"),
     ] {
         assert_eq!(
             verify(&altered),
             Err(Invalid("proof token or subjects differ"))
         );
     }
-    assert_eq!(verify(&row.replace(&name, "WrappingAddI64")), Ok([1, 0]));
+    assert_eq!(verify(&row.replace(&name, "WrappingAddI64")), Ok([1, 0, 0]));
 }
 
 #[test]

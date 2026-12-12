@@ -6,7 +6,8 @@ mod bindings;
 pub(super) struct Coverage {
     pending: Vec<bindings::Input>,
     pub(super) correspondence: [usize; 2],
-    pub(super) proof_tokens: [usize; 2],
+    pub(super) proof_tokens: [usize; 3],
+    pub(super) conditional: usize,
     legacy: bool,
     serials: Vec<usize>,
     plans: Vec<Plan>,
@@ -255,23 +256,39 @@ impl Coverage {
             };
             let observation = fields.next().unwrap();
             let observation = if line.starts_with("DAGBYTES4 ") {
-                use super::byte_replay::correspondence::{Failure, check_evidence};
+                use super::byte_replay::correspondence::{Failure, Premises, verify};
                 let (witness, region) = observation.split_once(' ').expect("missing witness");
                 let index = self
                     .pending
                     .iter()
                     .position(|input| input.serial == span.visit)
                     .expect("missing input inventory");
-                if self.pending[index].consume(&span, witness) {
+                let mut premises = Premises {
+                    flags: match arch {
+                        "X86_64" => Some("RegisterUnitId(96)"),
+                        "Aarch64" => Some("RegisterUnitId(97)"),
+                        _ => None,
+                    },
+                    ..Default::default()
+                };
+                if self.pending[index].consume(&span, witness, &mut premises) {
                     self.pending.swap_remove(index);
                 }
-                match check_evidence(witness, span.width, region) {
-                    Ok([input, retained]) => {
+                match verify(witness, span.width, region, &premises, false) {
+                    Ok([input, retained, commuted]) => {
                         self.correspondence[0] += 1;
                         self.proof_tokens[0] += input;
                         self.proof_tokens[1] += retained;
+                        self.proof_tokens[2] += commuted;
                     }
                     Err(Failure::Unsupported) => self.correspondence[1] += 1,
+                    Err(Failure::Invalid(_))
+                        if !premises.entries.is_empty()
+                            && verify(witness, span.width, region, &premises, true).is_ok() =>
+                    {
+                        self.conditional += 1;
+                        self.correspondence[1] += 1;
+                    }
                     Err(Failure::Invalid(reason)) => panic!("{span:?} {reason}: {observation}"),
                 }
                 region
