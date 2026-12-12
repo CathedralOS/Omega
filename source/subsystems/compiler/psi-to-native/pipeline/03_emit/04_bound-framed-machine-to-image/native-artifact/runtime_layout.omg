@@ -151,8 +151,32 @@ machine check_all_unique_loop(
     }
 }
 
+machine strictly_increasing_both_loop(
+    rows: @[RootDescriptorKey],
+    i: u64
+) -> bool
+    requires i >= 1u64 && i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        true ->
+            match rows[i - 1u64].machine_id < rows[i].machine_id && rows[i - 1u64].data_offset < rows[i].data_offset {
+                true -> strictly_increasing_both_loop(rows, i + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
 public machine validate_unique_root_descriptors(
     rows: @[RootDescriptorKey]
 ) -> bool {
-    check_all_unique_loop(rows, 0u64)
+    match rows.length <= 1u64 {
+        true -> true,
+        false ->
+            match strictly_increasing_both_loop(rows, 1u64) {
+                true -> true,
+                false -> check_all_unique_loop(rows, 0u64)
+            }
+    }
 }

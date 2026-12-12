@@ -31,25 +31,75 @@ impl crate::RetainedNativeArtifact {
             data_address: output.final_image_layout.data_address,
             data: &output.final_data_bytes,
         };
-        let mut machines = Vec::with_capacity(descriptions.len());
-        let mut offsets = Vec::with_capacity(descriptions.len());
-        descriptions
-            .iter()
-            .filter(|row| belongs_to_root(row, artifact.view().identity()))
-            .map(|row| {
-                if artifact.view().module().machine(row.machine).is_none()
-                    || !insert_unique_sorted(&mut machines, row.machine)
-                    || !insert_unique_sorted(&mut offsets, row.data_section_offset)
-                {
-                    return Err(
-                        "native layout descriptor has no unique root machine and placement".into(),
-                    );
-                }
+        let root_identity = artifact.view().identity();
+        let mut results = Vec::new();
+        let mut last_machine: Option<MachineId> = None;
+        let mut sorted_machines: Option<Vec<MachineId>> = None;
+        let mut last_offset: Option<usize> = None;
+        let mut sorted_offsets: Option<Vec<usize>> = None;
+        for (row_index, row) in descriptions.iter().enumerate() {
+            if !belongs_to_root(row, root_identity) {
+                continue;
+            }
+            if artifact.view().module().machine(row.machine).is_none() {
+                return Err(
+                    "native layout descriptor has no unique root machine and placement".into(),
+                );
+            }
+            let unique_machine = if let Some(machines) = &mut sorted_machines {
+                insert_unique_sorted(machines, row.machine)
+            } else if last_machine.is_none_or(|previous| previous < row.machine) {
+                last_machine = Some(row.machine);
+                true
+            } else if last_machine == Some(row.machine) {
+                false
+            } else {
+                let mut machines = Vec::with_capacity(results.len() + 1);
+                machines.extend(
+                    results
+                        .iter()
+                        .map(|layout: &RuntimeCodeLayout| layout.machine),
+                );
+                let unique = insert_unique_sorted(&mut machines, row.machine);
+                sorted_machines = Some(machines);
+                unique
+            };
+            if !unique_machine {
+                return Err(
+                    "native layout descriptor has no unique root machine and placement".into(),
+                );
+            }
+            let unique_offset = if let Some(offsets) = &mut sorted_offsets {
+                insert_unique_sorted(offsets, row.data_section_offset)
+            } else if last_offset.is_none_or(|previous| previous < row.data_section_offset) {
+                last_offset = Some(row.data_section_offset);
+                true
+            } else if last_offset == Some(row.data_section_offset) {
+                false
+            } else {
+                let mut offsets = Vec::with_capacity(results.len() + 1);
+                offsets.extend(
+                    descriptions[..row_index]
+                        .iter()
+                        .filter(|prior| belongs_to_root(prior, root_identity))
+                        .map(|prior| prior.data_section_offset),
+                );
+                let unique = insert_unique_sorted(&mut offsets, row.data_section_offset);
+                sorted_offsets = Some(offsets);
+                unique
+            };
+            if !unique_offset {
+                return Err(
+                    "native layout descriptor has no unique root machine and placement".into(),
+                );
+            }
+            results.push(
                 sections
                     .read_attributed_descriptor(row)
-                    .map_err(str::to_owned)
-            })
-            .collect()
+                    .map_err(str::to_owned)?,
+            );
+        }
+        Ok(results)
     }
 }
 
