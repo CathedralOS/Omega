@@ -1,3 +1,4 @@
+use cast_operand_and_view_accounting.omg as cov;
 use domain_cast_accounting.omg as dca;
 use typing_queries.omg as tq;
 
@@ -229,4 +230,86 @@ public machine test_typing_queries_fixed_byte_literal_match_join_and_arithmetic(
     let bitwise_tp: |tq|::TypeJoinResult = |tq|::resolve_arithmetic_binary_type(false, true, tp, anon);
     require_true(bitwise_tp.valid);
     require_true(bitwise_tp.type_id == 20u32);
+}
+
+public machine test_domain_cast_operand_walk_zero_alloc()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // 0: plain expr, 1: first entry (value=0), 2: second entry (value=1), 3: plain cast (not domain entry)
+    let nodes: [|cov|::CastChainNode; 4] = [
+        |cov|::CastChainNode {
+            kind: |cov|::CAST_NODE_OTHER,
+            value_expr: 0u32,
+            is_first: false
+        },
+        |cov|::CastChainNode {
+            kind: |cov|::CAST_NODE_DOMAIN_ENTRY,
+            value_expr: 0u32,
+            is_first: true
+        },
+        |cov|::CastChainNode {
+            kind: |cov|::CAST_NODE_DOMAIN_ENTRY,
+            value_expr: 1u32,
+            is_first: false
+        },
+        |cov|::CastChainNode {
+            kind: |cov|::CAST_NODE_PLAIN_CAST,
+            value_expr: 2u32,
+            is_first: false
+        }
+    ];
+
+    let found: |cov|::CastOperandResult = |cov|::walk_domain_cast_operand(@nodes[..], 2u32);
+    require_true(found.found && found.operand_expr == 0u32);
+
+    let miss: |cov|::CastOperandResult = |cov|::walk_domain_cast_operand(@nodes[..], 3u32);
+    require_true(!miss.found);
+}
+
+public machine test_domain_cast_constrained_peeling_and_view_unwrap()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // 0: Plain(u8), 1: Slice([u8]), 2: Constrained(Slice), 3: Reference(@Constrained(Slice)), 4: Constrained(@Constrained(Slice))
+    let nodes: [|cov|::CastTypeNode; 5] = [
+        |cov|::CastTypeNode { kind: |cov|::TNODE_PLAIN, inner: 0u32 },
+        |cov|::CastTypeNode { kind: |cov|::TNODE_SLICE, inner: 0u32 },
+        |cov|::CastTypeNode { kind: |cov|::TNODE_CONSTRAINED, inner: 1u32 },
+        |cov|::CastTypeNode { kind: |cov|::TNODE_REFERENCE, inner: 2u32 },
+        |cov|::CastTypeNode { kind: |cov|::TNODE_CONSTRAINED, inner: 3u32 }
+    ];
+
+    require_true(|cov|::peel_constrained_base_type(@nodes[..], 2u32) == 1u32);
+    require_true(|cov|::peel_constrained_base_type(@nodes[..], 4u32) == 3u32);
+
+    let slice_elem: |cov|::ViewUnwrapOutcome = |cov|::unwrap_domain_cast_view(@nodes[..], 4u32, true);
+    require_true(slice_elem.status == |cov|::VIEW_ACCOUNT_SLICE_ELEMENT && slice_elem.accounted_type == 0u32);
+
+    let ref_direct: |cov|::ViewUnwrapOutcome = |cov|::unwrap_domain_cast_view(@nodes[..], 3u32, false);
+    require_true(ref_direct.status == |cov|::VIEW_ACCOUNT_REFEREE && ref_direct.accounted_type == 2u32);
+
+    let bad_slice: |cov|::ViewUnwrapOutcome = |cov|::unwrap_domain_cast_view(@nodes[..], 0u32, true);
+    require_true(bad_slice.status == |cov|::VIEW_ACCOUNT_ERR_NOT_BORROWED_SLICE);
+
+    let direct: |cov|::ViewUnwrapOutcome = |cov|::unwrap_domain_cast_view(@nodes[..], 0u32, false);
+    require_true(direct.status == |cov|::VIEW_ACCOUNT_DIRECT && direct.accounted_type == 0u32);
+}
+
+public machine test_domain_cast_keep_reuse_and_policy_conflict_scan()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    require_true(|cov|::entry_reuses_before_type(|cov|::ENTRY_KIND_KEEP));
+    require_true(!|cov|::entry_reuses_before_type(|cov|::ENTRY_KIND_REMOVE));
+    require_true(!|cov|::entry_reuses_before_type(|cov|::ENTRY_KIND_ADD));
+
+    // Removing one policy and adding another leaves only 1 surviving policy -> no conflict.
+    let swap_kinds: [u8; 2] = [|cov|::ENTRY_KIND_REMOVE, |cov|::ENTRY_KIND_ADD];
+    let both_policy: [bool; 2] = [true, true];
+    require_true(!|cov|::has_competing_arithmetic_policies(@swap_kinds[..], @both_policy[..]));
+
+    // Keeping one policy and adding another leaves 2 surviving policies -> conflict!
+    let conflict_kinds: [u8; 2] = [|cov|::ENTRY_KIND_KEEP, |cov|::ENTRY_KIND_ADD];
+    require_true(|cov|::has_competing_arithmetic_policies(@conflict_kinds[..], @both_policy[..]));
 }

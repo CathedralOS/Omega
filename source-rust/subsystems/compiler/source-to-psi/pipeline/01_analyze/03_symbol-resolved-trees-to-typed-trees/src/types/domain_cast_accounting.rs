@@ -144,9 +144,19 @@ pub(crate) fn domain_cast_operand(
     program: &TypedTrees,
     outermost: ExpressionHandle,
 ) -> Option<ExpressionHandle> {
-    read_run(program, outermost)
-        .first()
-        .map(|(_, first, _)| first.value)
+    let mut cursor = outermost;
+    let mut operand = None;
+    while let Some(cast) = program.expression_table.cast_node(cursor) {
+        let Some(entry) = cast.form.entry() else {
+            break;
+        };
+        operand = Some(cast.value);
+        if entry.first {
+            break;
+        }
+        cursor = cast.value;
+    }
+    operand
 }
 
 /// A domain-only cast names its complete input set with `=` and `-`.
@@ -193,7 +203,7 @@ pub(crate) fn call_operand_destination(
                 ));
             };
             (
-                flatten(program, element_type).0,
+                flatten_base(program, element_type),
                 Some((access, lifetime)),
                 slice_constraints,
             )
@@ -205,7 +215,7 @@ pub(crate) fn call_operand_destination(
         } => {
             let (referee, access, lifetime) = (*referee, *access, lifetime.clone());
             (
-                flatten(program, referee).0,
+                flatten_base(program, referee),
                 Some((access, lifetime)),
                 Vec::new(),
             )
@@ -406,6 +416,15 @@ fn refuse(program: &TypedTrees, handle: ExpressionHandle, message: String) -> Di
         .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
 }
 
+fn flatten_base(program: &TypedTrees, mut reference: TypeReferenceHandle) -> TypeReferenceHandle {
+    while let TypeReferenceNode::Constrained { base_type, .. } =
+        program.type_reference_table.type_reference(reference)
+    {
+        reference = *base_type;
+    }
+    reference
+}
+
 fn flatten(
     program: &TypedTrees,
     mut reference: TypeReferenceHandle,
@@ -574,6 +593,12 @@ fn refuse_qualified_carrier_operand(
             DeferredRequest::DomainCastOperandType,
         ));
     };
+    if !matches!(
+        program.type_reference_table.type_reference(converted),
+        TypeReferenceNode::Constrained { .. }
+    ) {
+        return Ok(());
+    }
     let (_, constraints) = flatten(program, converted);
     let carried = constraints
         .iter()
@@ -641,7 +666,7 @@ fn operand_type(
         ExpressionNode::String(_) | ExpressionNode::ArrayLiteral(_)
     ) && let Some(destination) = destination
     {
-        let plain = flatten(program, destination).0;
+        let plain = flatten_base(program, destination);
         if matches!(
             program.type_reference_table.type_reference(plain),
             TypeReferenceNode::FixedArray { .. }
@@ -707,7 +732,7 @@ fn operand_type(
                 DeferredRequest::DomainCastOperandType,
             ));
         };
-        let referee = flatten(program, referee).0;
+        let referee = flatten_base(program, referee);
         return Ok(program
             .type_reference_table
             .insert(TypeReferenceNode::Reference {
@@ -725,7 +750,7 @@ fn operand_type(
         // The anonymous operand starts unqualified. Taking the full
         // expected type here would silently insert its domains before
         // the authored entries have accounted for them.
-        return Ok(flatten(program, destination).0);
+        return Ok(flatten_base(program, destination));
     }
     for (handle, cast, _) in run {
         if cast.semantic_domain.is_empty() {
@@ -771,9 +796,9 @@ fn borrowed_range_slice_type(
         return None;
     }
     let collection = declared_type(program, owner?, indexed.collection)?;
-    let (base, _) = flatten(program, collection);
+    let base = flatten_base(program, collection);
     let inner = match program.type_reference_table.type_reference(base) {
-        TypeReferenceNode::Reference { referee, .. } => flatten(program, *referee).0,
+        TypeReferenceNode::Reference { referee, .. } => flatten_base(program, *referee),
         _ => base,
     };
     let element_type = match *program.type_reference_table.type_reference(inner) {
@@ -801,7 +826,7 @@ fn carried(
     carrier: TypeReferenceHandle,
     constraints: &[TypeConstraintNode],
 ) -> Result<Vec<Spelled>, Unaccounted> {
-    let mut members: Vec<Spelled> = Vec::new();
+    let mut members: Vec<Spelled> = Vec::with_capacity(constraints.len());
     for constraint in constraints {
         let (atom, label) = match constraint {
             TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Exact) => continue,
@@ -859,7 +884,7 @@ fn named_domains(
     run: &Run,
     carrier: TypeReferenceHandle,
 ) -> Result<Vec<Named>, Diagnostic> {
-    let mut named: Vec<Named> = Vec::new();
+    let mut named: Vec<Named> = Vec::with_capacity(run.len());
     let mut before = None;
     let mut after = None;
     for (handle, cast, entry) in run {
@@ -1053,7 +1078,6 @@ fn account_run(
     // Account for the selected level's domains while retaining the complete
     // loan and any slice-level qualifications.
     let slice_element = run[0].2.slice_element;
-    let operand_display = program.display_type_reference_with_constraints(operand_type);
     let (unconstrained_outer, outer_constraints) = if slice_element {
         flatten(program, operand_type)
     } else {
@@ -1062,19 +1086,18 @@ fn account_run(
     let (view, slice_constraints, accounted) = match program
         .type_reference_table
         .type_reference(unconstrained_outer)
-        .clone()
     {
         TypeReferenceNode::Reference {
             referee,
             access,
             lifetime,
         } if slice_element => {
+            let (referee, access, lifetime) = (*referee, *access, lifetime.clone());
             let (slice_base, slice_constraints) = flatten(program, referee);
-            let TypeReferenceNode::Slice { element_type } = program
-                .type_reference_table
-                .type_reference(slice_base)
-                .clone()
+            let TypeReferenceNode::Slice { element_type } =
+                *program.type_reference_table.type_reference(slice_base)
             else {
+                let operand_display = program.display_type_reference_with_constraints(operand_type);
                 return Err(refuse(
                     program,
                     outermost,
@@ -1095,11 +1118,12 @@ fn account_run(
             access,
             lifetime,
         } => (
-            Some((unconstrained_outer, access, lifetime)),
+            Some((unconstrained_outer, *access, lifetime.clone())),
             Vec::new(),
-            referee,
+            *referee,
         ),
         _ if slice_element => {
+            let operand_display = program.display_type_reference_with_constraints(operand_type);
             return Err(refuse(
                 program,
                 outermost,
@@ -1121,6 +1145,8 @@ fn account_run(
             let carried = members.iter().any(|member| member.0 == *atom);
             match entry.entry.kind {
                 CastEntryKind::Add if carried => {
+                    let operand_display =
+                        program.display_type_reference_with_constraints(operand_type);
                     return Err(refuse(
                         program,
                         entry.handle,
@@ -1132,6 +1158,8 @@ fn account_run(
                     .into());
                 }
                 CastEntryKind::Keep | CastEntryKind::Remove if !carried => {
+                    let operand_display =
+                        program.display_type_reference_with_constraints(operand_type);
                     return Err(refuse(
                         program,
                         entry.handle,
@@ -1185,6 +1213,7 @@ fn account_run(
     }
     for (atom, label, _) in &members {
         if kind_of(*atom).is_none() && !inherited.iter().any(|(_, member)| member.0 == *atom) {
+            let operand_display = program.display_type_reference_with_constraints(operand_type);
             return Err(refuse(
                 program,
                 outermost,
@@ -1194,14 +1223,20 @@ fn account_run(
             ).into());
         }
     }
-    let policies = named
+    let surviving_policies = named
         .iter()
         .filter(|entry| entry.entry.kind != CastEntryKind::Remove)
         .flat_map(|entry| &entry.atoms)
         .filter(|(atom, _, _)| matches!(atom, Atom::Policy(_)))
-        .map(|(_, label, _)| format!("`{label}`"))
-        .collect::<Vec<_>>();
-    if policies.len() > 1 {
+        .count();
+    if surviving_policies > 1 {
+        let policies = named
+            .iter()
+            .filter(|entry| entry.entry.kind != CastEntryKind::Remove)
+            .flat_map(|entry| &entry.atoms)
+            .filter(|(atom, _, _)| matches!(atom, Atom::Policy(_)))
+            .map(|(_, label, _)| format!("`{label}`"))
+            .collect::<Vec<_>>();
         return Err(refuse(
             program,
             outermost,
@@ -1221,8 +1256,8 @@ fn account_run(
     let mut removed_domains = Vec::new();
     for (position, entry) in named.iter().enumerate() {
         let before = spell(source, program, carrier, &running)?;
-        match entry.entry.kind {
-            CastEntryKind::Keep => {}
+        let after = match entry.entry.kind {
+            CastEntryKind::Keep => before,
             CastEntryKind::Remove => {
                 running.retain(|member| !entry.atoms.iter().any(|removed| removed.0 == member.0));
                 let entry_args = entry
@@ -1251,6 +1286,7 @@ fn account_run(
                         );
                     }
                 }
+                spell(source, program, carrier, &running)?
             }
             CastEntryKind::Add => {
                 running.extend(entry.atoms.iter().cloned());
@@ -1259,9 +1295,9 @@ fn account_run(
                         running.push(parent.clone());
                     }
                 }
+                spell(source, program, carrier, &running)?
             }
-        }
-        let after = spell(source, program, carrier, &running)?;
+        };
         // A view's entry carries the same reference to each referent type.
         let (before, after) = match &view {
             Some((ref_occurrence, access, lifetime)) => {
