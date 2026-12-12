@@ -56,6 +56,16 @@ impl SmallTypeVisited {
                 .extend_from_slice(&self.inline[..self.inline_len]);
             self.overflow.sort_unstable();
         }
+        if let Some(&last_id) = self.overflow.last() {
+            match last_id.cmp(&id) {
+                std::cmp::Ordering::Less => {
+                    self.overflow.push(id);
+                    return true;
+                }
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Greater => {}
+            }
+        }
         match self.overflow.binary_search(&id) {
             Ok(_) => false,
             Err(pos) => {
@@ -67,6 +77,16 @@ impl SmallTypeVisited {
 }
 
 fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
+    if let Some(last_value) = sorted.last() {
+        match last_value.cmp(&value) {
+            std::cmp::Ordering::Less => {
+                sorted.push(value);
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+    }
     match sorted.binary_search(&value) {
         Ok(_) => false,
         Err(pos) => {
