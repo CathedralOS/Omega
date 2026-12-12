@@ -366,7 +366,7 @@ impl<'a> Lowering<'a> {
                 Unserved::Expression("slice element read without a static scalar projection"),
             ));
         }
-        let (_, _, length) = self.collection_length_at(at, source)?;
+        let (_, length) = self.collection_length_value(at, source)?;
         let operation = self.operation_identity(source);
         let site = ExecutionSite::Operation(operation);
         let descriptor = self.storage_path(&at.path, site, source)?;
@@ -436,10 +436,59 @@ impl<'a> Lowering<'a> {
                     record: owner,
                     fresh: false,
                 };
-                self.collection_length_at(&descriptor, source)?;
+                self.collection_length_value(&descriptor, source)?;
             }
         }
         Ok(())
+    }
+
+    /// Observe the selected collection without taking custody of its contents.
+    /// Moves the lowered storage path directly into the length operation when
+    /// the caller does not need a separate `StructuralArgument` copy.
+    fn collection_length_value(
+        &mut self,
+        at: &Located,
+        source: SourceOrigin,
+    ) -> Checked<(Option<semantic_vocabulary::StructuralFieldId>, ValueId)> {
+        let read = self
+            .record_type(at.record)?
+            .shape
+            .length_operation()
+            .ok_or_else(|| self.internal("a length observation requires a readable collection"))?;
+        self.name_contents(at.place, ValueType::record(at.record))?;
+        let operation = self.operation_identity(source);
+        let mut path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
+        let field = match at.path.last() {
+            Some(step @ (Step::Field { .. } | Step::Payload { .. }))
+                if self.is_stored_view(at.record)? =>
+            {
+                Some(self.declared(*step)?.id)
+            }
+            _ => None,
+        };
+        let kind = match field {
+            Some(field) => {
+                path.pop();
+                OperationKind::StructuralByteSequenceFieldLength {
+                    source: at.root,
+                    path,
+                    field,
+                }
+            }
+            None => read(StructuralArgument {
+                place: at.root,
+                path,
+                access: StructuralAccess::SharedBorrow,
+            }),
+        };
+        let count = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is valid"),
+        );
+        let Value::Scalar(length) = self.emit(operation, Some(count), kind)? else {
+            return Err(self.internal("a length observation produced no scalar"));
+        };
+        Ok((field, length))
     }
 
     /// Observe the selected collection without taking custody of its contents.
@@ -498,6 +547,23 @@ impl<'a> Lowering<'a> {
             access: StructuralAccess::SharedBorrow,
         };
         Ok((source, field, length))
+    }
+
+    fn measured_byte_view_length(
+        &mut self,
+        at: &Located,
+        source: SourceOrigin,
+    ) -> Checked<(Option<semantic_vocabulary::StructuralFieldId>, ValueId)> {
+        if !matches!(
+            self.record_type(at.record)?.shape,
+            StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: None
+                    | Some(StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
+            })
+        ) {
+            return Err(self.internal("a byte observation has no byte descriptor"));
+        }
+        self.collection_length_value(at, source)
     }
 
     pub(super) fn measured_byte_view(
@@ -643,7 +709,7 @@ impl<'a> Lowering<'a> {
         {
             let (root, path, place) = self.capture_view_element(
                 at.root,
-                at.path.clone(),
+                at.path,
                 at.place,
                 StructuralAccess::SharedBorrow,
                 source,
@@ -656,7 +722,7 @@ impl<'a> Lowering<'a> {
                 fresh: false,
             };
         }
-        let (_, _, length) = self.collection_length_at(&at, source)?;
+        let (_, length) = self.collection_length_value(&at, source)?;
         if at.fresh {
             self.retire_homes(&[at.root], source)?;
         }
@@ -710,13 +776,17 @@ impl<'a> Lowering<'a> {
             observed.push(value);
         }
         let right = continuing!(self.located(right));
-        let temporaries = [
-            left.fresh.then_some(left.root),
-            right.fresh.then_some(right.root),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+        let mut temporaries = [left.root, right.root];
+        let mut temp_len = 0usize;
+        if left.fresh {
+            temporaries[temp_len] = left.root;
+            temp_len += 1;
+        }
+        if right.fresh {
+            temporaries[temp_len] = right.root;
+            temp_len += 1;
+        }
+        let temporaries = &temporaries[..temp_len];
         let roster = (0..cases.len()).collect::<Vec<_>>();
         let (blocks, _) = continuing!(self.select_at(right, &roster, None, source, None));
         let join = self.block(source);
@@ -731,7 +801,7 @@ impl<'a> Lowering<'a> {
         for ((block, _), value) in blocks.into_iter().zip(observed) {
             self.enter(block);
             if !temporaries.is_empty() {
-                self.retire_homes(&temporaries, source)?;
+                self.retire_homes(temporaries, source)?;
             }
             self.jump_with_structural(join, vec![value], Vec::new(), source)?;
         }
@@ -752,12 +822,8 @@ impl<'a> Lowering<'a> {
     ) -> Evaluation<Value> {
         let left = continuing!(self.located(left));
         let right = continuing!(self.located(right));
-        let mut operands = Vec::with_capacity(2);
-        for at in [left, right] {
-            operands.push(self.measured_byte_view(&at, source)?);
-        }
-        let right = operands.pop().expect("two operands");
-        let left = operands.pop().expect("two operands");
+        let left = self.measured_byte_view(&left, source)?;
+        let right = self.measured_byte_view(&right, source)?;
         let operation = self.operation_identity(source);
         self.emit(
             operation,
@@ -780,11 +846,9 @@ impl<'a> Lowering<'a> {
         contract: &crate::body::CollectionContract,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
-        use terminal_psi::control_flow::ByteSequenceOperand;
         let at = continuing!(self.located(base));
         let selector = continuing!(self.scalar(index));
-        let measured = self.measured_byte_view(&at, source)?;
-        let length = measured.length();
+        let (field, length) = self.measured_byte_view_length(&at, source)?;
         let operation = self.operation_identity(source);
         let before = self.here()?;
         let obligation = self
@@ -799,19 +863,15 @@ impl<'a> Lowering<'a> {
                 source,
             )?
             .ok_or_else(|| self.internal("byte element read contract owes no bound requirement"))?;
-        let read = match measured {
-            ByteSequenceOperand::Field {
-                source: view,
-                field,
-                ..
-            } => {
+        let read = match field {
+            Some(field) => {
                 // Runtime selectors keep their SSA values, but this read owns
                 // its own path obligations independently of the measurement.
                 let mut path =
                     self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
                 path.pop();
                 OperationKind::StructuralByteSequenceFieldRead {
-                    source: view.place,
+                    source: at.root,
                     path,
                     field,
                     index: selector,
@@ -819,16 +879,16 @@ impl<'a> Lowering<'a> {
                     obligation,
                 }
             }
-            ByteSequenceOperand::Whole { source: view, .. } => {
+            None => {
                 // Runtime selectors keep their SSA values, but this read owns
                 // its own path obligations independently of the measurement.
                 let path =
                     self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
                 OperationKind::ByteSequenceRead {
                     source: StructuralArgument {
-                        place: view.place,
+                        place: at.root,
                         path,
-                        access: view.access,
+                        access: StructuralAccess::SharedBorrow,
                     },
                     index: selector,
                     length,
@@ -853,11 +913,9 @@ impl<'a> Lowering<'a> {
         bits: u16,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
-        use terminal_psi::control_flow::ByteSequenceOperand;
         let at = continuing!(self.located(base));
         let selector = continuing!(self.scalar(index));
-        let measured = self.measured_byte_view(&at, source)?;
-        let length = measured.length();
+        let (field, length) = self.measured_byte_view_length(&at, source)?;
         let operation = self.operation_identity(source);
         let before = self.here()?;
         let obligation = self.obligation(
@@ -867,15 +925,15 @@ impl<'a> Lowering<'a> {
             before,
             source,
         );
-        let ByteSequenceOperand::Whole { source: view, .. } = measured else {
+        if field.is_some() {
             return Err(self.internal("byte word load requires a whole byte sequence view"));
-        };
+        }
         let path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
         let read = OperationKind::ByteSequenceRead {
             source: StructuralArgument {
-                place: view.place,
+                place: at.root,
                 path,
-                access: view.access,
+                access: StructuralAccess::SharedBorrow,
             },
             index: selector,
             length,
