@@ -228,13 +228,14 @@ pub(crate) fn direct_port_read_custody(
         .text_offset
         .checked_add(return_offset)
         .ok_or("direct port-read D41 return object span overflow")?;
+    let function_bytes = function.bytes(object);
     let machine_span = native_byte_span(settlement.code_offset, settlement.byte_count);
-    let bytes = span(function.bytes(object), machine_span)?;
+    let bytes = span(function_bytes, machine_span)?;
     if return_attribution.text_offset != expected_return_object_offset {
         return Err("direct port-read D41 return moved away from its custody");
     }
     if target_x86_64::inspection::decode_immediate_port_read_u8(bytes) != Some(realization.port)
-        || function.bytes(object).get(return_offset) != Some(&0xc3)
+        || function_bytes.get(return_offset) != Some(&0xc3)
         || object.text_bytes().get(return_attribution.text_offset) != Some(&0xc3)
         || image.get(return_attribution.text_offset) != Some(&0xc3)
     {
@@ -251,7 +252,13 @@ pub(crate) fn settlement_completion_custody_is_exact(
         argument.path.iter().any(
             |segment| matches!(segment, terminal_psi::StructuralPathSegment::Field(identity) if *identity == terminal_psi::TerminalIdentityIndex::ABSENT),
         )
-    }) || settlement.completion_receipts.iter().any(|receipt| {
+    }) {
+        return false;
+    }
+    if settlement.completion_claim_sources.is_empty() && settlement.completion_receipts.is_empty() {
+        return settlement.completion_provider_custody.is_empty();
+    }
+    if settlement.completion_receipts.iter().any(|receipt| {
         usize::try_from(receipt.argument_index)
             .map_or(true, |index| index >= settlement.arguments.len())
     }) {

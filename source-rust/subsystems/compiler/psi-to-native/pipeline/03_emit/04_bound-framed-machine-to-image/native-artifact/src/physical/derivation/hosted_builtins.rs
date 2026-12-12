@@ -101,9 +101,13 @@ pub(crate) fn hosted_builtin_settlement(
     let BoundaryExecutionRecord::CompilerBuiltin(execution) = settlement.execution else {
         return None;
     };
-    HOSTED_BUILTIN_SETTLEMENTS.iter().find(|builtin| {
-        builtin.execution == execution && builtin.realization == settlement.realization
-    })
+    let builtin = match execution {
+        CompilerBuiltinExecution::HostedExitProcessI32 => &HOSTED_BUILTIN_SETTLEMENTS[0],
+        CompilerBuiltinExecution::HostedWriteByteI32 => &HOSTED_BUILTIN_SETTLEMENTS[1],
+        CompilerBuiltinExecution::HostedReadByte => &HOSTED_BUILTIN_SETTLEMENTS[2],
+        _ => return None,
+    };
+    (builtin.realization == settlement.realization).then_some(builtin)
 }
 
 fn i32_scalar() -> ScalarType {

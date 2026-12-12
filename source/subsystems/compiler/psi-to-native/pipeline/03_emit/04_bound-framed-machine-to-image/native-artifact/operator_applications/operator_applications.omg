@@ -126,7 +126,7 @@ public machine validate_resolved_call_destination(
         false ->
             match architecture == ARCH_AARCH64 {
                 true ->
-                    match bytes.length == 4u64 && opcode % 4u64 == 0u64 {
+                    match bytes.length == 4u64 && (opcode & 3u64) == 0u64 {
                         false -> false,
                         true -> {
                             let word: u32 = read_u32_le(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
@@ -136,11 +136,11 @@ public machine validate_resolved_call_destination(
                                     let imm26: u64 = (word & 0x03ffffffu32) as u64;
                                     match imm26 < 0x02000000u64 {
                                         true -> {
-                                            let disp: u64 = imm26 * 4u64;
+                                            let disp: u64 = imm26 << 2u64;
                                             callee >= opcode && callee - opcode == disp
                                         },
                                         false -> {
-                                            let neg: u64 = (0x04000000u64 - imm26) * 4u64;
+                                            let neg: u64 = (0x04000000u64 - imm26) << 2u64;
                                             opcode >= neg && opcode - neg == callee
                                         }
                                     }
@@ -198,7 +198,9 @@ machine collect_comparison_interval_loop(
     index: u64,
     has_first: bool,
     first: u64,
-    end: u64
+    end: u64,
+    max_prefix_end: u64,
+    min_after_first_start: u64
 ) -> IntervalResult
     requires index <= rows.length && (!has_first || first <= end)
     terminates by rows.length - index
@@ -213,9 +215,13 @@ machine collect_comparison_interval_loop(
                         true -> {
                             let start: u64 = function_offset + first;
                             let limit: u64 = function_offset + end;
-                            match check_foreign_attributions_loop(machine_id, operation_id, start, limit, rows, 0u64) {
+                            match max_prefix_end <= start && min_after_first_start >= limit {
                                 true -> IntervalResult { ok: true, offset: first, length: end - first },
-                                false -> IntervalResult { ok: false, offset: 0u64, length: 0u64 }
+                                false ->
+                                    match check_foreign_attributions_loop(machine_id, operation_id, start, limit, rows, 0u64) {
+                                        true -> IntervalResult { ok: true, offset: first, length: end - first },
+                                        false -> IntervalResult { ok: false, offset: 0u64, length: 0u64 }
+                                    }
                             }
                         }
                     }
@@ -224,18 +230,34 @@ machine collect_comparison_interval_loop(
             let row: ObjectCodeAttribution = rows[index];
             match row.machine_id == machine_id && row.site_kind == SITE_OPERATION && row.site_id == operation_id {
                 false ->
-                    collect_comparison_interval_loop(
-                        machine_id,
-                        operation_id,
-                        ordinal,
-                        function_offset,
-                        function_length,
-                        rows,
-                        index + 1u64,
-                        has_first,
-                        first,
-                        end
-                    ),
+                    match row.text_offset <= MAX_U64 - row.byte_count {
+                        false -> IntervalResult { ok: false, offset: 0u64, length: 0u64 },
+                        true -> {
+                            let row_end: u64 = row.text_offset + row.byte_count;
+                            let next_prefix_end: u64 = match !has_first && row_end > max_prefix_end {
+                                true -> row_end,
+                                false -> max_prefix_end
+                            };
+                            let next_after_start: u64 = match has_first && row.text_offset < min_after_first_start {
+                                true -> row.text_offset,
+                                false -> min_after_first_start
+                            };
+                            collect_comparison_interval_loop(
+                                machine_id,
+                                operation_id,
+                                ordinal,
+                                function_offset,
+                                function_length,
+                                rows,
+                                index + 1u64,
+                                has_first,
+                                first,
+                                end,
+                                next_prefix_end,
+                                next_after_start
+                            )
+                        }
+                    },
                 true -> {
                     let valid_row: bool = row.operation_ordinal == ordinal && row.byte_count > 0u64 && row.code_offset <= function_length && row.byte_count <= function_length - row.code_offset
                         && function_offset <= MAX_U64 - row.code_offset && function_offset + row.code_offset == row.text_offset && (!has_first
@@ -256,7 +278,9 @@ machine collect_comparison_interval_loop(
                                         index + 1u64,
                                         true,
                                         first,
-                                        row_end
+                                        row_end,
+                                        max_prefix_end,
+                                        min_after_first_start
                                     ),
                                 false ->
                                     collect_comparison_interval_loop(
@@ -269,7 +293,9 @@ machine collect_comparison_interval_loop(
                                         index + 1u64,
                                         true,
                                         row.code_offset,
-                                        row_end
+                                        row_end,
+                                        max_prefix_end,
+                                        min_after_first_start
                                     )
                             }
                         }
@@ -288,7 +314,7 @@ public machine comparison_interval(
     function_length: u64,
     rows: @[ObjectCodeAttribution]
 ) -> IntervalResult {
-    collect_comparison_interval_loop(machine_id, operation_id, ordinal, function_offset, function_length, rows, 0u64, false, 0u64, 0u64)
+    collect_comparison_interval_loop(machine_id, operation_id, ordinal, function_offset, function_length, rows, 0u64, false, 0u64, 0u64, 0u64, MAX_U64)
 }
 
 machine bytes_equal_loop(

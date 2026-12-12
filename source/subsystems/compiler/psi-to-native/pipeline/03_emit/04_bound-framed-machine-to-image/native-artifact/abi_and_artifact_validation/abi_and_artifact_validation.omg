@@ -206,7 +206,7 @@ public machine validate_hosted_read_byte_result(
                         byte_count: x86_leaf_bytes
                     },
                 false ->
-                    match architecture == ARCH_AARCH64 && layout.home_byte_offset % 4u64 == 0u64 {
+                    match architecture == ARCH_AARCH64 && (layout.home_byte_offset & 3u64) == 0u64 {
                         false -> ReadByteResult { ok: false, home: 0u64, byte_count: 0u64 },
                         true -> {
                             let reach: u64 = aarch64_address_word_count(payload_offset);
@@ -214,8 +214,8 @@ public machine validate_hosted_read_byte_result(
                                 false -> ReadByteResult { ok: false, home: 0u64, byte_count: 0u64 },
                                 true -> {
                                     let byte_count: u64 = match is_macos_arm64 {
-                                        true -> (14u64 + 2u64 * reach) * 4u64,
-                                        false -> (13u64 + reach) * 4u64
+                                        true -> (14u64 + (reach << 1u64)) << 2u64,
+                                        false -> (13u64 + reach) << 2u64
                                     };
                                     ReadByteResult {
                                         ok: true,

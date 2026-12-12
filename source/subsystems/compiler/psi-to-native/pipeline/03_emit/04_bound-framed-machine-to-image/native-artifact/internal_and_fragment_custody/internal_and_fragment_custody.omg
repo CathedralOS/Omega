@@ -176,7 +176,21 @@ machine find_sole_origin_loop(
                 false -> find_sole_origin_loop(owner_kind, owner_id, callee, origins, index + 1u64, found_count, found_ok, found_instr, found_block),
                 true -> {
                     let row_ok: bool = row.call_target_machine == callee && row.instruction_callee == callee && row.retains_owner;
-                    find_sole_origin_loop(owner_kind, owner_id, callee, origins, index + 1u64, found_count + 1u64, row_ok, row.instruction_id, row.block_id)
+                    match row_ok {
+                        false -> OriginMatch { ok: false, instruction_id: 0u64, block_id: 0u64 },
+                        true ->
+                            find_sole_origin_loop(
+                                owner_kind,
+                                owner_id,
+                                callee,
+                                origins,
+                                index + 1u64,
+                                found_count + 1u64,
+                                true,
+                                row.instruction_id,
+                                row.block_id
+                            )
+                    }
                 }
             }
         }
@@ -221,19 +235,23 @@ machine find_sole_resolution_loop(
                 true -> {
                     let row_ok: bool = row.instruction_id == expected_instr && row.block_id == expected_block && row.callee == expected_callee
                         && row.field_section_offset == expected_field_offset;
-                    find_sole_resolution_loop(
-                        caller,
-                        owner_kind,
-                        owner_id,
-                        expected_instr,
-                        expected_block,
-                        expected_callee,
-                        expected_field_offset,
-                        resolutions,
-                        index + 1u64,
-                        found_count + 1u64,
-                        row_ok
-                    )
+                    match row_ok {
+                        false -> false,
+                        true ->
+                            find_sole_resolution_loop(
+                                caller,
+                                owner_kind,
+                                owner_id,
+                                expected_instr,
+                                expected_block,
+                                expected_callee,
+                                expected_field_offset,
+                                resolutions,
+                                index + 1u64,
+                                found_count + 1u64,
+                                true
+                            )
+                    }
                 }
             }
         }
