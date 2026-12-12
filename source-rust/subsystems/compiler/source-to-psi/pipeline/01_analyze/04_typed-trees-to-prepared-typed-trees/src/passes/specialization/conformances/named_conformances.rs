@@ -111,14 +111,19 @@ pub(super) fn serve(
             crate::source_state::NamedCaptureError::Invalid(message) => Stop::Defect(message),
             crate::source_state::NamedCaptureError::Expanding => unserved(error.detail()),
         })?;
-    let parameters = program
-        .conformance_type_parameters(member.implementation)
-        .to_vec();
+    let implementation_symbol = member.implementation.symbol;
     let handle = if let Some(handle) = selected {
         let group = program.captured_machine_applications.get(handle);
         if group.declaration(declared).map_err(Stop::Defect)?.is_none() {
-            let declarations =
-                copy_member(program, declared, &parameters, group.binding_application())?;
+            let binding_application = group.binding_application();
+            let parameters = program
+                .conformance_type_parameters(
+                    program
+                        .conformance_by_symbol(implementation_symbol)
+                        .ok_or(Stop::Defect("selected implementation lost its conformance"))?,
+                )
+                .to_vec();
+            let declarations = copy_member(program, declared, &parameters, binding_application)?;
             index.mark_closed_requirements_dirty();
             program
                 .captured_machine_applications
@@ -130,6 +135,9 @@ pub(super) fn serve(
     } else if let StaticArgumentCall::Expression(expression, written) = call
         && written.requirement_application.is_valid()
     {
+        let parameters = program
+            .conformance_type_parameters(member.implementation)
+            .to_vec();
         let call = written.clone();
         let application = program
             .prepare_named_conformance_application(&call)
@@ -199,11 +207,10 @@ fn specialize_own_arguments(
             "copied generic member call has no static application",
         ));
     };
-    let mut arguments = program
+    let arg_slice = program
         .expression_table
-        .static_machine_application_arguments(applied.application)
-        .to_vec();
-    if arguments.len() != parameters.len() {
+        .static_machine_application_arguments(applied.application);
+    if arg_slice.len() != parameters.len() {
         return Err(unserved(
             "copied generic member call needs one argument for each own binder",
         ));
@@ -216,6 +223,7 @@ fn specialize_own_arguments(
     {
         return Ok(true);
     }
+    let mut arguments = arg_slice.to_vec();
     // Close a separate application so the authored call keeps its requirement,
     // receiver and arguments for the named-call checks that read it.
     let source = program
@@ -479,7 +487,6 @@ fn prepare_conformance_capture_bodies(
     let provider = program
         .conformance_by_symbol(record.declaration)
         .ok_or_else(|| unserved("selected provider lost its declared members"))?;
-    let parameters = program.conformance_type_parameters(provider).to_vec();
     let mut missing = Vec::new();
     for row in &provider.rows {
         if row.source.owns_realization()
@@ -491,6 +498,10 @@ fn prepare_conformance_capture_bodies(
             missing.push(row.realization_machine);
         }
     }
+    if missing.is_empty() {
+        return Ok(record);
+    }
+    let parameters = program.conformance_type_parameters(provider).to_vec();
     if missing.len() > 1
         && !missing.windows(2).all(|pair| {
             (pair[0].arena_index(), pair[0].generation())
@@ -526,15 +537,15 @@ fn copy_member(
         .expression_table
         .static_machine_application(binding)
         .lexical_owner;
-    let arguments = program
+    let arg_slice = program
         .expression_table
-        .static_machine_application_arguments(binding)
-        .to_vec();
-    if arguments.len() != parameters.len() {
+        .static_machine_application_arguments(binding);
+    if arg_slice.len() != parameters.len() {
         return Err(unserved(
             "selected implementation argument count differs from its parameters",
         ));
     }
+    let arguments = arg_slice.to_vec();
     let mut operands = Vec::with_capacity(parameters.len());
     for (parameter, argument) in parameters.iter().zip(&arguments) {
         let operand = Operand::read_after(program, parameter, argument, supplier, &operands)?;

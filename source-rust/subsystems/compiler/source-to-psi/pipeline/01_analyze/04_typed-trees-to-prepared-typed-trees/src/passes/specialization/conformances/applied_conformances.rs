@@ -169,9 +169,24 @@ fn close_type_reference(
                 } else {
                     path.resolved_symbol().unwrap_or_default()
                 };
-                let lifetime_arguments_empty = application.lifetime_arguments.is_empty();
+                if !application.lifetime_arguments.is_empty()
+                    || !base_symbol.is_valid()
+                    || !program.symbols.symbols().nodes().is_valid(base_symbol)
+                {
+                    return Ok(());
+                }
+                let Some(conformance) = program.conformance_by_symbol(base_symbol) else {
+                    return Ok(());
+                };
+                if conformance.type_parameters.is_empty()
+                    || !conformance.lifetime_parameters.is_empty()
+                    || program.conformance_type_parameters(conformance).len()
+                        != application.arguments.len()
+                {
+                    return Ok(());
+                }
                 let args = application.arguments.to_vec();
-                (base_symbol, lifetime_arguments_empty, args)
+                (base_symbol, true, args)
             }
             _ => return Ok(()),
         };
@@ -244,6 +259,7 @@ pub(super) fn close_static_arguments(
         {
             continue;
         }
+        let arg_len = application.arguments.len();
         let Some(conformance) = program.conformance_by_symbol(argument.symbol) else {
             continue;
         };
@@ -251,21 +267,24 @@ pub(super) fn close_static_arguments(
             continue;
         }
         let param_slice = program.conformance_type_parameters(conformance);
-        if param_slice.len() != application.arguments.len() {
+        if param_slice.len() != arg_len {
             continue;
         }
         let conformance_symbol = conformance.symbol;
         let parameters = param_slice.to_vec();
-        let app_args = application.arguments.clone();
-        let Some(operands) =
-            bind_closed_operands(program, &parameters, &app_args, supplying_owner)?
+        let app_args = &argument
+            .application
+            .as_ref()
+            .expect("validated static application")
+            .arguments;
+        let Some(operands) = bind_closed_operands(program, &parameters, app_args, supplying_owner)?
         else {
             continue;
         };
         let closed_symbol = specialize_conformance(
             program,
             conformance_symbol,
-            &app_args,
+            app_args,
             &operands,
             supplying_owner,
             generated,
@@ -411,9 +430,10 @@ pub(super) fn specialize_conformance(
             .type_reference_table
             .insert_type_reference_handles(closed_args);
 
-        let mut copied_members: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)> = Vec::new();
-        let mut captured_declarations = Vec::new();
-        let mut rows = template.rows.clone();
+        let mut rows = template.rows;
+        let mut copied_members: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)> =
+            Vec::with_capacity(rows.len());
+        let mut captured_declarations = Vec::with_capacity(rows.len());
         for row in &mut rows {
             if !row.source.owns_realization() {
                 continue;
