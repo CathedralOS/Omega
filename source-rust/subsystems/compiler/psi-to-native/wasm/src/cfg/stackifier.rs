@@ -245,45 +245,55 @@ pub fn structure_cfg<Op: Clone>(
     //    - ForwardBlock interval: `[open ..= k_pos - 1]` (targets block `k_pos`)
     //    Invariant: no two spans cross; if `[a, b]` crosses `[c, d]` (`a < c <= b < d`),
     //    widen `c = a`.
-    loop {
-        let mut changed = false;
-        let snapshot: Vec<(usize, usize)> = fwd_open
-            .iter()
-            .enumerate()
-            .filter_map(|(k, &o)| o.map(|open| (k, open)))
-            .collect();
-        for &(k_pos, open_pos) in &snapshot {
-            let close_pos = k_pos - 1;
-            let mut new_open = open_pos;
+    let loops: Vec<(usize, usize)> = loop_headers
+        .iter()
+        .enumerate()
+        .filter_map(|(l_start, &l_end)| l_end.map(|end| (l_start, end)))
+        .collect();
+    let mut fwd_spans: Vec<(usize, usize)> = fwd_open
+        .iter()
+        .enumerate()
+        .filter_map(|(k_pos, &open)| open.map(|open_pos| (k_pos, open_pos)))
+        .collect();
+    if !fwd_spans.is_empty() && (!loops.is_empty() || fwd_spans.len() > 1) {
+        let mut updated_opens: Vec<usize> = vec![0; fwd_spans.len()];
+        loop {
+            let mut changed = false;
+            for (span_index, &(k_pos, open_pos)) in fwd_spans.iter().enumerate() {
+                let close_pos = k_pos - 1;
+                let mut new_open = open_pos;
 
-            // Check against all Loops: if Loop `[l_start, l_end]` satisfies `l_start < new_open <= l_end < close_pos`
-            // (forward branch exits Loop!), move `new_open = l_start` (outside the Loop).
-            for (l_start, l_end_opt) in loop_headers.iter().enumerate() {
-                if let Some(l_end) = *l_end_opt
-                    && l_start < new_open
-                    && new_open <= l_end
-                    && l_end < close_pos
-                {
-                    new_open = l_start;
+                // Check against all Loops: if Loop `[l_start, l_end]` satisfies `l_start < new_open <= l_end < close_pos`
+                // (forward branch exits Loop!), move `new_open = l_start` (outside the Loop).
+                for &(l_start, l_end) in &loops {
+                    if l_start < new_open && new_open <= l_end && l_end < close_pos {
+                        new_open = l_start;
+                    }
+                }
+
+                // Check against other ForwardBlocks `[o2, c2]`:
+                // if `o2 < new_open <= c2 < close_pos`, move `new_open = o2`.
+                for &(k2, o2) in &fwd_spans {
+                    let c2 = k2 - 1;
+                    if o2 < new_open && new_open <= c2 && c2 < close_pos {
+                        new_open = o2;
+                    }
+                }
+
+                updated_opens[span_index] = new_open;
+                if new_open != open_pos {
+                    changed = true;
                 }
             }
-
-            // Check against other ForwardBlocks `[o2, c2]`:
-            // if `o2 < new_open <= c2 < close_pos`, move `new_open = o2`.
-            for &(k2, o2) in &snapshot {
-                let c2 = k2 - 1;
-                if o2 < new_open && new_open <= c2 && c2 < close_pos {
-                    new_open = o2;
-                }
+            if !changed {
+                break;
             }
-
-            if new_open != open_pos {
-                fwd_open[k_pos] = Some(new_open);
-                changed = true;
+            for (span_index, &(k_pos, _)) in fwd_spans.iter().enumerate() {
+                fwd_open[k_pos] = Some(updated_opens[span_index]);
             }
-        }
-        if !changed {
-            break;
+            for (span_index, (_, open_pos)) in fwd_spans.iter_mut().enumerate() {
+                *open_pos = updated_opens[span_index];
+            }
         }
     }
 
@@ -304,19 +314,15 @@ pub fn structure_cfg<Op: Clone>(
     let mut fwd_labels: Vec<Option<CfgLabelId>> = vec![None; n_order];
     let mut loop_labels: Vec<Option<CfgLabelId>> = vec![None; n_order];
 
-    for (k_pos, open_opt) in fwd_open.iter().enumerate() {
-        if open_opt.is_some() {
-            let lbl = CfgLabelId(next_label);
-            next_label += 1;
-            fwd_labels[k_pos] = Some(lbl);
-        }
+    for &(k_pos, _) in &fwd_spans {
+        let lbl = CfgLabelId(next_label);
+        next_label += 1;
+        fwd_labels[k_pos] = Some(lbl);
     }
-    for (l_start, l_end_opt) in loop_headers.iter().enumerate() {
-        if l_end_opt.is_some() {
-            let lbl = CfgLabelId(next_label);
-            next_label += 1;
-            loop_labels[l_start] = Some(lbl);
-        }
+    for &(l_start, _) in &loops {
+        let lbl = CfgLabelId(next_label);
+        next_label += 1;
+        loop_labels[l_start] = Some(lbl);
     }
 
     // Group opens at each `pos`:
@@ -329,33 +335,35 @@ pub fn structure_cfg<Op: Clone>(
     // If `open == l_start` and `close < l_end`, we want `Loop` OUTSIDE `ForwardBlock` (`Loop` close = `l_end` > `ForwardBlock` close),
     // which DESCENDING close_pos handles automatically!
     let mut opens_at: Vec<Vec<(usize, bool, ScopeKind)>> = vec![Vec::new(); n_order];
-    for (k_pos, open_opt) in fwd_open.iter().enumerate() {
-        if let Some(open_pos) = *open_opt {
-            opens_at[open_pos].push((
-                k_pos - 1,
-                false,
-                ScopeKind::Forward {
-                    target_pos: k_pos,
-                    label: fwd_labels[k_pos].expect("forward label allocated"),
-                },
-            ));
-        }
+    for &(k_pos, open_pos) in &fwd_spans {
+        opens_at[open_pos].push((
+            k_pos - 1,
+            false,
+            ScopeKind::Forward {
+                target_pos: k_pos,
+                label: fwd_labels[k_pos].expect("forward label allocated"),
+            },
+        ));
     }
-    for (l_start, l_end_opt) in loop_headers.iter().enumerate() {
-        if let Some(l_end) = *l_end_opt {
-            opens_at[l_start].push((
-                l_end,
-                true,
-                ScopeKind::Loop {
-                    end_pos: l_end,
-                    label: loop_labels[l_start].expect("loop label allocated"),
-                },
-            ));
-        }
+    for &(l_start, l_end) in &loops {
+        opens_at[l_start].push((
+            l_end,
+            true,
+            ScopeKind::Loop {
+                end_pos: l_end,
+                label: loop_labels[l_start].expect("loop label allocated"),
+            },
+        ));
     }
     for list in &mut opens_at {
         // Larger close_pos opens first (outer); on tie, Forward wraps Loop (`is_loop = false` first).
-        list.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        if list.len() > 1
+            && !list.is_sorted_by(|a, b| {
+                b.0.cmp(&a.0).then(a.1.cmp(&b.1)) != std::cmp::Ordering::Greater
+            })
+        {
+            list.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        }
     }
 
     struct OpenContainer<Op> {
@@ -585,20 +593,18 @@ fn compute_reachable<Op>(
     entry_id: CfgBlockId,
 ) -> Vec<bool> {
     let mut visited = vec![false; blocks.len()];
-    let mut work = vec![entry_id];
-    while let Some(id) = work.pop() {
-        let Some(&idx) = by_id.get(&id) else {
-            continue;
-        };
-        if visited[idx] {
-            continue;
-        }
-        visited[idx] = true;
+    let Some(&entry_idx) = by_id.get(&entry_id) else {
+        return visited;
+    };
+    visited[entry_idx] = true;
+    let mut work = vec![entry_idx];
+    while let Some(idx) = work.pop() {
         for_each_terminator_succ(&blocks[idx].terminator, |succ| {
             if let Some(&s_idx) = by_id.get(&succ)
                 && !visited[s_idx]
             {
-                work.push(succ);
+                visited[s_idx] = true;
+                work.push(s_idx);
             }
         });
     }

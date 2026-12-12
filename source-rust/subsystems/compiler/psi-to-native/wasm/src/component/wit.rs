@@ -327,11 +327,11 @@ pub fn structural_to_wit_type(
     let raw_name = decl
         .and_then(|d| module.identities.text(d.identity))
         .unwrap_or("record");
-    let lower_name = raw_name.to_ascii_lowercase();
 
     match &layout.kind {
         WasmTypeLayoutKind::Scalar(sc) => Some(scalar_to_wit_type(*sc, is_memory64)),
         WasmTypeLayoutKind::FatDescriptor => {
+            let lower_name = raw_name.to_ascii_lowercase();
             if lower_name.contains("string")
                 || lower_name.contains("str")
                 || lower_name.contains("utf8")
@@ -466,11 +466,10 @@ pub(crate) fn prepare_wit_exports(
                 s_cnt == abs_fn.parameters.len() && st_cnt == abs_fn.structural_parameters.len()
             })
             .unwrap_or_else(|| {
-                let mut v = vec![BoundaryParameterKind::Scalar; abs_fn.parameters.len()];
-                v.extend(vec![
-                    BoundaryParameterKind::Structural;
-                    abs_fn.structural_parameters.len()
-                ]);
+                let total = abs_fn.parameters.len() + abs_fn.structural_parameters.len();
+                let mut v = Vec::with_capacity(total);
+                v.resize(abs_fn.parameters.len(), BoundaryParameterKind::Scalar);
+                v.resize(total, BoundaryParameterKind::Structural);
                 v
             });
 
