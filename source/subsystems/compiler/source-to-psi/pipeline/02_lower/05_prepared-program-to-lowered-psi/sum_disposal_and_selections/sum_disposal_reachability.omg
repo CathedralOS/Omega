@@ -351,3 +351,13 @@ public machine mark_eligible_machines(
         }
     }
 }
+
+// Mirrors the empty-subset early exit in `sum_disposal.rs::expand_unmatched_sums`
+// that skips scanning structural types and allocating eligibility flags when
+// `only_machines` is `Some(&[])`.
+public machine should_scan_sum_disposal(
+    has_subset_filter: bool,
+    allowed_count: u64
+) -> bool {
+    !has_subset_filter || allowed_count > 0u64
+}

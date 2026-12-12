@@ -98,7 +98,9 @@ pub(crate) fn publish(
                         surface: std::sync::Arc::clone(&source.surface),
                     });
                     let mut members = source.members.clone();
-                    members.sort_unstable();
+                    if members.len() > 1 && !members.is_sorted() {
+                        members.sort_unstable();
+                    }
                     exports.push(terminal_psi::TerminalProviderExport {
                         schema_declaration: declaration,
                         schema_application: application,
@@ -160,7 +162,11 @@ pub(crate) fn publish(
     )
     .map_err(|reason| identity(context, reason))?;
     elaboration.module.interfaces.provider_selections = rows;
-    exports.sort_unstable_by_key(|row| (row.schema_declaration, row.schema_application));
+    if exports.len() > 1
+        && !exports.is_sorted_by_key(|row| (row.schema_declaration, row.schema_application))
+    {
+        exports.sort_unstable_by_key(|row| (row.schema_declaration, row.schema_application));
+    }
     elaboration.module.interfaces.provider_exports = exports;
     Ok(())
 }
