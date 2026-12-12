@@ -105,9 +105,7 @@ public machine parse_property_brackets(
     stream: @|cm|::CompactTokenStream,
     src: @[u8; 512],
     start_pos: u64
-) -> DataPropertiesResult
-    terminates?
-{
+) -> DataPropertiesResult {
     let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> stream.token_len,
         _ -> |cm|::COMPACT_MAX_TOKENS
@@ -119,22 +117,23 @@ public machine parse_property_brackets(
                 multiplicity: MULT_AFFINE,
                 next_pos: open_pos
             },
-        true -> loop_props(stream, src, open_pos + 1u64, limit, MULT_AFFINE, 0u8)
+        true -> loop_props(stream, src, open_pos + 1u64, limit, MULT_AFFINE, 0u8, 0u64)
     }
 
-    // `declared`: 0 = none, 1 = copy, 2 = linear.
+    // `declared`: 0 = none, 1 = copy, 2 = linear; `declared_count`: 0 or 1.
     machine loop_props(
         st: @|cm|::CompactTokenStream,
         buf: @[u8; 512],
         cur_pos: u64,
         lim: u64,
         mult: u8,
-        declared: u8
+        declared: u8,
+        declared_count: u64
     ) -> DataPropertiesResult
-        requires cur_pos <= lim && lim <= |cm|::COMPACT_MAX_TOKENS
-        terminates?
+        requires cur_pos <= lim && lim <= |cm|::COMPACT_MAX_TOKENS && declared_count <= 1u64
+        terminates by 1u64 - declared_count
     {
-        let p: u64 = |ti|::skip_trivia_from(st, cur_pos);
+        let p: u64 = |ti|::skip_trivia_within(st, cur_pos, lim);
         transition p < lim && p < |cm|::COMPACT_MAX_TOKENS {
             false -> DataPropertiesResult {
                     status: PROP_ERR_EXPECTED_CLOSE,
@@ -162,7 +161,7 @@ public machine parse_property_brackets(
                                             true -> 1u8,
                                             _ -> 2u8
                                         };
-                                        transition declared != 0u8 {
+                                        transition declared_count != 0u64 {
                                             true -> {
                                                 let err: u8 = match declared == kind_tag {
                                                     true -> PROP_ERR_DUPLICATE,
@@ -175,9 +174,9 @@ public machine parse_property_brackets(
                                                     true -> MULT_UNRESTRICTED,
                                                     _ -> MULT_LINEAR
                                                 };
-                                                let after: u64 = |ti|::skip_trivia_from(st, p + 1u64);
+                                                let after: u64 = |ti|::skip_trivia_within(st, p + 1u64, lim);
                                                 transition after < lim && after < |cm|::COMPACT_MAX_TOKENS && st.kinds[after] == |ti|::PUNCT_COMMA {
-                                                    true -> loop_props(st, buf, after + 1u64, lim, next_mult, kind_tag),
+                                                    true -> loop_props(st, buf, after + 1u64, lim, next_mult, kind_tag, 1u64),
                                                     _ -> {
                                                         match after < lim && after < |cm|::COMPACT_MAX_TOKENS && st.kinds[after] == |ti|::PUNCT_RIGHT_BRACKET {
                                                             true -> DataPropertiesResult {
@@ -231,9 +230,7 @@ public machine parse_binding_relevance_brackets(
     stream: @|cm|::CompactTokenStream,
     src: @[u8; 512],
     start_pos: u64
-) -> BindingRelevanceResult
-    terminates?
-{
+) -> BindingRelevanceResult {
     let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> stream.token_len,
         _ -> |cm|::COMPACT_MAX_TOKENS
@@ -241,7 +238,7 @@ public machine parse_binding_relevance_brackets(
     let open_pos: u64 = |ti|::skip_trivia_from(stream, start_pos);
     transition open_pos < limit && open_pos < |cm|::COMPACT_MAX_TOKENS && stream.kinds[open_pos] == |ti|::PUNCT_LEFT_BRACKET {
         false -> BindingRelevanceResult { status: PROP_OK, relevance: REL_RELEVANT, next_pos: open_pos },
-        true -> loop_rel(stream, src, open_pos + 1u64, limit, REL_RELEVANT, false)
+        true -> loop_rel(stream, src, open_pos + 1u64, limit, REL_RELEVANT, 0u64)
     }
 
     machine loop_rel(
@@ -250,12 +247,12 @@ public machine parse_binding_relevance_brackets(
         cur_pos: u64,
         lim: u64,
         rel: u8,
-        declared_erased: bool
+        erased_count: u64
     ) -> BindingRelevanceResult
-        requires cur_pos <= lim && lim <= |cm|::COMPACT_MAX_TOKENS
-        terminates?
+        requires cur_pos <= lim && lim <= |cm|::COMPACT_MAX_TOKENS && erased_count <= 1u64
+        terminates by 1u64 - erased_count
     {
-        let p: u64 = |ti|::skip_trivia_from(st, cur_pos);
+        let p: u64 = |ti|::skip_trivia_within(st, cur_pos, lim);
         transition p < lim && p < |cm|::COMPACT_MAX_TOKENS {
             false -> BindingRelevanceResult { status: PROP_ERR_EXPECTED_CLOSE, relevance: rel, next_pos: p },
             true -> {
@@ -271,16 +268,16 @@ public machine parse_binding_relevance_brackets(
                                 transition match_6(buf, s, e, 101u8, 114u8, 97u8, 115u8, 101u8, 100u8) {
                                     false -> BindingRelevanceResult { status: PROP_ERR_UNKNOWN, relevance: rel, next_pos: p + 1u64 },
                                     true -> {
-                                        transition declared_erased {
+                                        transition erased_count != 0u64 {
                                             true -> BindingRelevanceResult {
                                                     status: PROP_ERR_DUPLICATE,
                                                     relevance: rel,
                                                     next_pos: p + 1u64
                                                 },
                                             _ -> {
-                                                let after: u64 = |ti|::skip_trivia_from(st, p + 1u64);
+                                                let after: u64 = |ti|::skip_trivia_within(st, p + 1u64, lim);
                                                 transition after < lim && after < |cm|::COMPACT_MAX_TOKENS && st.kinds[after] == |ti|::PUNCT_COMMA {
-                                                    true -> loop_rel(st, buf, after + 1u64, lim, REL_ERASED, true),
+                                                    true -> loop_rel(st, buf, after + 1u64, lim, REL_ERASED, 1u64),
                                                     _ -> {
                                                         match after < lim && after < |cm|::COMPACT_MAX_TOKENS && st.kinds[after] == |ti|::PUNCT_RIGHT_BRACKET {
                                                             true -> BindingRelevanceResult {

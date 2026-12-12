@@ -45,12 +45,44 @@ public data ParseRefusal [copy] {
     found_kind: u8;
 }
 
+public machine skip_trivia_within(
+    stream: @|cm|::CompactTokenStream,
+    pos: u64,
+    limit: u64
+) -> u64
+    requires pos <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result >= pos
+    ensures result <= limit
+{
+    step(stream, pos, limit)
+
+    machine step(
+        stream: @|cm|::CompactTokenStream,
+        token_index: u64,
+        limit: u64
+    ) -> u64
+        requires token_index <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+        ensures result >= token_index
+        ensures result <= limit
+        terminates by limit - token_index
+    {
+        transition token_index < limit {
+            true -> {
+                transition |cm|::compact_is_trivia(stream.kinds[token_index]) {
+                    true -> step(stream, token_index + 1u64, limit),
+                    _ -> token_index
+                }
+            },
+            _ -> token_index
+        }
+    }
+}
+
 public machine skip_trivia_from(
     stream: @|cm|::CompactTokenStream,
     pos: u64
 ) -> u64
     ensures result <= |cm|::COMPACT_MAX_TOKENS
-    terminates?
 {
     let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> stream.token_len,
@@ -60,35 +92,13 @@ public machine skip_trivia_from(
         true -> pos,
         _ -> limit
     };
-    step(stream, start, limit)
-
-    machine step(
-        stream: @|cm|::CompactTokenStream,
-        i: u64,
-        limit: u64
-    ) -> u64
-        requires i <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
-        ensures result <= |cm|::COMPACT_MAX_TOKENS
-        terminates?
-    {
-        transition i < limit {
-            true -> {
-                transition |cm|::compact_is_trivia(stream.kinds[i]) {
-                    true -> step(stream, i + 1u64, limit),
-                    _ -> i
-                }
-            },
-            _ -> i
-        }
-    }
+    skip_trivia_within(stream, start, limit)
 }
 
 public machine cursor_new(
     stream: @|cm|::CompactTokenStream,
     source_id: u32
-) -> ParserCursor
-    terminates?
-{
+) -> ParserCursor {
     ParserCursor {
         source_id: source_id,
         pos: skip_trivia_from(stream, 0u64),
@@ -100,9 +110,7 @@ public machine cursor_new(
 public machine cursor_advance(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
-) -> ParserCursor
-    terminates?
-{
+) -> ParserCursor {
     let next_raw: u64 = match cursor.pos < |cm|::COMPACT_MAX_TOKENS {
         true -> cursor.pos + 1u64,
         _ -> |cm|::COMPACT_MAX_TOKENS
@@ -143,9 +151,7 @@ public machine cursor_source_span_until(
     stream: @|cm|::CompactTokenStream,
     start_cursor: ParserCursor,
     rest_cursor: ParserCursor
-) -> SourceSpan
-    terminates?
-{
+) -> SourceSpan {
     let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> stream.token_len,
         _ -> |cm|::COMPACT_MAX_TOKENS
@@ -165,27 +171,27 @@ public machine cursor_source_span_until(
                 end: stream.source_len
             },
         _ -> {
-            let first_idx: u64 = match !|cm|::compact_is_trivia(stream.kinds[s_pos]) {
+            let first_token_index: u64 = match !|cm|::compact_is_trivia(stream.kinds[s_pos]) {
                 true -> s_pos,
                 _ -> skip_trivia_from(stream, s_pos)
             };
-            transition first_idx < e_pos {
+            transition first_token_index < e_pos {
                 false -> SourceSpan {
                         source_id: start_cursor.source_id,
                         start: stream.source_len,
                         end: stream.source_len
                     },
                 _ -> {
-                    let first_span: |cm|::TokenSpan = |cm|::stream_span(stream, first_idx);
-                    transition e_pos == first_idx + 1u64 {
+                    let first_span: |cm|::TokenSpan = |cm|::stream_span(stream, first_token_index);
+                    transition e_pos == first_token_index + 1u64 {
                         true -> SourceSpan {
                                 source_id: start_cursor.source_id,
                                 start: first_span.start,
                                 end: first_span.end
                             },
                         _ -> {
-                            let last_idx: u64 = find_last_semantic(stream, first_idx, e_pos);
-                            let last_span: |cm|::TokenSpan = |cm|::stream_span(stream, last_idx);
+                            let last_token_index: u64 = find_last_semantic(stream, first_token_index, e_pos);
+                            let last_span: |cm|::TokenSpan = |cm|::stream_span(stream, last_token_index);
                             SourceSpan {
                                 source_id: start_cursor.source_id,
                                 start: first_span.start,
@@ -200,20 +206,20 @@ public machine cursor_source_span_until(
 
     machine find_last_semantic(
         stream: @|cm|::CompactTokenStream,
-        first_idx: u64,
+        first_token_index: u64,
         cursor: u64
     ) -> u64
-        requires first_idx < cursor && cursor <= |cm|::COMPACT_MAX_TOKENS
+        requires first_token_index < cursor && cursor <= |cm|::COMPACT_MAX_TOKENS
         ensures result < |cm|::COMPACT_MAX_TOKENS
-        terminates?
+        terminates by cursor - first_token_index
     {
-        let idx: u64 = cursor - 1u64;
-        transition !|cm|::compact_is_trivia(stream.kinds[idx]) {
-            true -> idx,
+        let token_index: u64 = cursor - 1u64;
+        transition !|cm|::compact_is_trivia(stream.kinds[token_index]) {
+            true -> token_index,
             _ -> {
-                transition idx > first_idx {
-                    true -> find_last_semantic(stream, first_idx, idx),
-                    _ -> first_idx
+                transition token_index > first_token_index {
+                    true -> find_last_semantic(stream, first_token_index, token_index),
+                    _ -> first_token_index
                 }
             }
         }
@@ -227,9 +233,7 @@ public machine find_top_level_punctuation(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor,
     delimiter_code: u8
-) -> OptionalPos
-    terminates?
-{
+) -> OptionalPos {
     let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> stream.token_len,
         _ -> |cm|::COMPACT_MAX_TOKENS
@@ -242,24 +246,24 @@ public machine find_top_level_punctuation(
 
     machine scan(
         stream: @|cm|::CompactTokenStream,
-        i: u64,
+        token_index: u64,
         limit: u64,
         delimiter_code: u8,
         paren_depth: u64,
         bracket_depth: u64,
         brace_depth: u64
     ) -> OptionalPos
-        requires limit <= |cm|::COMPACT_MAX_TOKENS
-        terminates?
+        requires token_index <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+        terminates by limit - token_index
     {
-        transition i < limit {
+        transition token_index < limit {
             true -> {
-                let code: u8 = stream.kinds[i];
+                let code: u8 = stream.kinds[token_index];
                 transition !|cm|::compact_is_punctuation(code) {
-                    true -> scan(stream, i + 1u64, limit, delimiter_code, paren_depth, bracket_depth, brace_depth),
+                    true -> scan(stream, token_index + 1u64, limit, delimiter_code, paren_depth, bracket_depth, brace_depth),
                     _ -> {
                         transition code == delimiter_code && (paren_depth | bracket_depth | brace_depth) == 0u64 {
-                            true -> OptionalPos { found: true, pos: i },
+                            true -> OptionalPos { found: true, pos: token_index },
                             _ -> {
                                 let next_paren: u64 = match code == PUNCT_LEFT_PAREN {
                                     true ->
@@ -297,7 +301,7 @@ public machine find_top_level_punctuation(
                                             _ -> brace_depth
                                         }
                                 };
-                                scan(stream, i + 1u64, limit, delimiter_code, next_paren, next_bracket, next_brace)
+                                scan(stream, token_index + 1u64, limit, delimiter_code, next_paren, next_bracket, next_brace)
                             }
                         }
                     }

@@ -71,16 +71,15 @@ impl DataOwner<'_> {
         if self.parent.is_none() && self.lifetimes.len() <= 1 && self.parameters.len() <= 1 {
             return HiddenParameters::default();
         }
-        let mut seen: Vec<(Namespace, &str)> = Vec::new();
+        let mut seen = FlatNamespaceNameSet::new();
         let mut names = Vec::new();
         for (scope, binder, namespace) in self.binders(syntax) {
             let spelling = binder.as_str(syntax);
-            match seen.binary_search(&(namespace, spelling)) {
-                Ok(_) => names.push(Identifier::new(
+            if !seen.insert(namespace, spelling) {
+                names.push(Identifier::new(
                     format!("{}.{spelling}", scope.replace("::", ".")),
                     binder.source_span(),
-                )),
-                Err(slot) => seen.insert(slot, (namespace, spelling)),
+                ));
             }
         }
         HiddenParameters { names }
@@ -118,12 +117,11 @@ impl DataOwner<'_> {
             // Bind a dependent header in its own lexical scope. The nearest
             // original declaration of a name supplies that spelling.
             if !hidden.names.is_empty() {
-                let mut seen: Vec<(Namespace, &str)> = Vec::new();
+                let mut seen = FlatNamespaceNameSet::new();
                 for (_, binder, namespace) in owner.binders(syntax) {
                     let spelling = binder.as_str(syntax);
-                    match seen.binary_search(&(namespace, spelling)) {
-                        Ok(_) => continue,
-                        Err(slot) => seen.insert(slot, (namespace, spelling)),
+                    if !seen.insert(namespace, spelling) {
+                        continue;
                     }
                     let selected = hidden.selected(binder);
                     if selected.as_str(syntax) == spelling {
@@ -229,5 +227,96 @@ impl DataOwner<'_> {
                     .iter()
                     .any(|parameter| parameter.kind.is_inherited_by_nested_data())
         })
+    }
+}
+
+const FLAT_BINDER_HASH_THRESHOLD: usize = 16;
+
+struct FlatNamespaceNameSet<'a> {
+    entries: Vec<(Namespace, &'a str)>,
+    buckets: Vec<usize>,
+}
+
+impl<'a> FlatNamespaceNameSet<'a> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn hash_key(namespace: Namespace, spelling: &str) -> usize {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let tag = match namespace {
+            Namespace::Static => 1u64,
+            Namespace::Lifetime => 2u64,
+        };
+        hash ^= tag;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        for &byte in spelling.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        (hash ^ (hash >> 32)) as usize
+    }
+
+    fn rebuild_buckets(&mut self, min_entries: usize) {
+        let bucket_count = (min_entries.saturating_mul(2)).max(32).next_power_of_two();
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, usize::MAX);
+        let mask = bucket_count - 1;
+        for (entry_index, &(namespace, spelling)) in self.entries.iter().enumerate() {
+            let mut bucket_index = Self::hash_key(namespace, spelling) & mask;
+            while self.buckets[bucket_index] != usize::MAX {
+                bucket_index = (bucket_index + 1) & mask;
+            }
+            self.buckets[bucket_index] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, namespace: Namespace, spelling: &'a str) -> bool {
+        let key = (namespace, spelling);
+        if self.buckets.is_empty() {
+            match self.entries.last().copied() {
+                None => {
+                    self.entries.push(key);
+                    return true;
+                }
+                Some(last) if key > last => {
+                    self.entries.push(key);
+                    return true;
+                }
+                Some(last) if key == last => return false,
+                Some(_) => {}
+            }
+            if self.entries.len() < FLAT_BINDER_HASH_THRESHOLD {
+                match self.entries.binary_search(&key) {
+                    Ok(_) => return false,
+                    Err(slot) => {
+                        self.entries.insert(slot, key);
+                        return true;
+                    }
+                }
+            }
+            self.rebuild_buckets(self.entries.len() + 1);
+        } else if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            self.rebuild_buckets(self.entries.len() + 1);
+        }
+
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_key(namespace, spelling) & mask;
+        loop {
+            let entry_index = self.buckets[bucket_index];
+            if entry_index == usize::MAX {
+                let new_index = self.entries.len();
+                self.entries.push(key);
+                self.buckets[bucket_index] = new_index;
+                return true;
+            }
+            if self.entries[entry_index] == key {
+                return false;
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
     }
 }

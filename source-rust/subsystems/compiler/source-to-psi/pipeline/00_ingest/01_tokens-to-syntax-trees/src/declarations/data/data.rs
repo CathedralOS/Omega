@@ -540,18 +540,95 @@ fn validate_identity_scope(
         )));
     }
 
-    let mut seen: Vec<u64> = Vec::with_capacity(numbered_count + retired_count);
+    let mut seen = FlatU64Set::with_capacity(numbered_count + retired_count);
     for identity in identities {
-        match seen.binary_search(&identity) {
-            Ok(_) => {
-                return Err(input.error_here(format!(
-                    "stable identity #{identity} is declared more than once among {scope} and their retired identities"
-                )));
-            }
-            Err(slot) => seen.insert(slot, identity),
+        if !seen.insert(identity) {
+            return Err(input.error_here(format!(
+                "stable identity #{identity} is declared more than once among {scope} and their retired identities"
+            )));
         }
     }
     Ok(())
+}
+
+const FLAT_IDENTITY_HASH_THRESHOLD: usize = 16;
+
+struct FlatU64Set {
+    entries: Vec<u64>,
+    buckets: Vec<usize>,
+}
+
+impl FlatU64Set {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn hash_identity(identity: u64) -> usize {
+        let mixed = identity.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn rebuild_buckets(&mut self, min_entries: usize) {
+        let bucket_count = (min_entries.saturating_mul(2)).max(32).next_power_of_two();
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, usize::MAX);
+        let mask = bucket_count - 1;
+        for (entry_index, &identity) in self.entries.iter().enumerate() {
+            let mut bucket_index = Self::hash_identity(identity) & mask;
+            while self.buckets[bucket_index] != usize::MAX {
+                bucket_index = (bucket_index + 1) & mask;
+            }
+            self.buckets[bucket_index] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, identity: u64) -> bool {
+        if self.buckets.is_empty() {
+            match self.entries.last().copied() {
+                None => {
+                    self.entries.push(identity);
+                    return true;
+                }
+                Some(last) if identity > last => {
+                    self.entries.push(identity);
+                    return true;
+                }
+                Some(last) if identity == last => return false,
+                Some(_) => {}
+            }
+            if self.entries.len() < FLAT_IDENTITY_HASH_THRESHOLD {
+                match self.entries.binary_search(&identity) {
+                    Ok(_) => return false,
+                    Err(slot) => {
+                        self.entries.insert(slot, identity);
+                        return true;
+                    }
+                }
+            }
+            self.rebuild_buckets(self.entries.len() + 1);
+        } else if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            self.rebuild_buckets(self.entries.len() + 1);
+        }
+
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_identity(identity) & mask;
+        loop {
+            let entry_index = self.buckets[bucket_index];
+            if entry_index == usize::MAX {
+                let new_index = self.entries.len();
+                self.entries.push(identity);
+                self.buckets[bucket_index] = new_index;
+                return true;
+            }
+            if self.entries[entry_index] == identity {
+                return false;
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
 }
 
 fn take_optional_identity<'tokens, 'source>(
