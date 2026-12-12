@@ -38,28 +38,89 @@ pub fn resolve_signature_free_requirement<'program>(
         return Err(SignatureFreeRequirementResolutionError::InvalidPath);
     }
 
-    let trait_name = trait_path.joined_path();
     let use_span = requirement_name.source_span();
-    let matching_traits = signature_free_trait_candidates(program, &trait_name, use_span);
-    let [trait_definition] = matching_traits.as_slice() else {
+    if let [single_trait] = trait_path {
+        resolve_signature_free_requirement_parts(
+            program,
+            single_trait.as_str(),
+            requirement_name.as_str(),
+            use_span,
+        )
+    } else {
+        let trait_name = trait_path.joined_path();
+        resolve_signature_free_requirement_parts(
+            program,
+            &trait_name,
+            requirement_name.as_str(),
+            use_span,
+        )
+    }
+}
+
+fn resolve_signature_free_requirement_parts<'program>(
+    program: &'program SymbolResolvedTrees,
+    trait_name: &str,
+    requirement_name: &str,
+    use_span: source_text::SourceSpan,
+) -> Result<ExactSignatureFreeRequirement<'program>, SignatureFreeRequirementResolutionError> {
+    let Some(trait_definition) = unique_signature_free_trait(program, trait_name, use_span) else {
         return Err(SignatureFreeRequirementResolutionError::TraitNotUnique);
     };
 
-    let matching_requirements = inherited_requirement_candidates(
-        program,
-        trait_definition,
-        requirement_name.as_str(),
-        use_span,
-    );
-    let [(declaring_trait, requirement)] = matching_requirements.as_slice() else {
+    let scanned =
+        scan_inherited_requirements(program, trait_definition, requirement_name, use_span, true);
+    if scanned.candidate_count != 1 {
         return Err(SignatureFreeRequirementResolutionError::RequirementNotUnique);
-    };
+    }
 
     Ok(ExactSignatureFreeRequirement {
         trait_definition,
-        declaring_trait,
-        requirement,
+        declaring_trait: scanned
+            .first_declaring_trait
+            .expect("unique requirement scan retains declaring trait"),
+        requirement: scanned
+            .first_requirement
+            .expect("unique requirement scan retains requirement signature"),
     })
+}
+
+struct RequirementScanState<'program> {
+    candidate_count: usize,
+    first_declaring_trait: Option<&'program TraitDefinition>,
+    first_requirement: Option<&'program StateSignature>,
+    all_share_first_owner: bool,
+}
+
+impl<'program> RequirementScanState<'program> {
+    fn new() -> Self {
+        Self {
+            candidate_count: 0,
+            first_declaring_trait: None,
+            first_requirement: None,
+            all_share_first_owner: true,
+        }
+    }
+
+    fn record(
+        &mut self,
+        declaring_trait: &'program TraitDefinition,
+        signature: &'program StateSignature,
+    ) {
+        if self.candidate_count == 0 {
+            self.first_declaring_trait = Some(declaring_trait);
+            self.first_requirement = Some(signature);
+        } else if self
+            .first_declaring_trait
+            .is_some_and(|first| first.symbol != declaring_trait.symbol)
+        {
+            self.all_share_first_owner = false;
+        }
+        self.candidate_count += 1;
+    }
+
+    fn should_stop(&self, stop_on_ambiguity: bool) -> bool {
+        self.candidate_count > 1 && (stop_on_ambiguity || !self.all_share_first_owner)
+    }
 }
 
 /*
@@ -68,31 +129,62 @@ pub fn resolve_signature_free_requirement<'program>(
     declarations with the same name remain ambiguous. Typed application checking
     separately checks that every path supplies the same parent arguments.
 */
-fn inherited_requirement_candidates<'program>(
+fn scan_inherited_requirements<'program>(
     program: &'program SymbolResolvedTrees,
     selected_trait: &'program TraitDefinition,
     name: &str,
     use_span: source_text::SourceSpan,
-) -> Vec<(&'program TraitDefinition, &'program StateSignature)> {
+    stop_on_ambiguity: bool,
+) -> RequirementScanState<'program> {
+    let mut state = RequirementScanState::new();
+    let scan_declaration = |declaration: &'program TraitDefinition,
+                            state: &mut RequirementScanState<'program>| {
+        for signature in program.trait_machine_signatures(declaration.machines) {
+            if signature.name.as_str() == name
+                && program
+                    .symbols
+                    .source_reference_can_see_symbol(use_span, signature.symbol)
+            {
+                state.record(declaration, signature);
+                if state.should_stop(stop_on_ambiguity) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    if program
+        .trait_requirements(selected_trait.requires)
+        .is_empty()
+        && selected_trait.refines.is_none()
+    {
+        // A leaf trait has no parents; avoid allocating traversal scratch and
+        // stop as soon as a second matching requirement is seen.
+        for signature in program.trait_machine_signatures(selected_trait.machines) {
+            if signature.name.as_str() == name
+                && program
+                    .symbols
+                    .source_reference_can_see_symbol(use_span, signature.symbol)
+            {
+                state.record(selected_trait, signature);
+                if state.candidate_count > 1 {
+                    break;
+                }
+            }
+        }
+        return state;
+    }
+
     let mut pending = vec![selected_trait];
     let mut visited = arena::HandleSet::new();
-    let mut requirements = Vec::new();
     while let Some(declaration) = pending.pop() {
         if !visited.insert(declaration.symbol) {
             continue;
         }
-        requirements.extend(
-            program
-                .trait_machine_signatures(declaration.machines)
-                .iter()
-                .filter(|signature| {
-                    signature.name.as_str() == name
-                        && program
-                            .symbols
-                            .source_reference_can_see_symbol(use_span, signature.symbol)
-                })
-                .map(|signature| (declaration, signature)),
-        );
+        if scan_declaration(declaration, &mut state) {
+            break;
+        }
         for parent in program
             .trait_requirements(declaration.requires)
             .iter()
@@ -103,7 +195,7 @@ fn inherited_requirement_candidates<'program>(
             }
         }
     }
-    requirements
+    state
 }
 
 /*
@@ -113,11 +205,11 @@ fn inherited_requirement_candidates<'program>(
     The lookup retains two witnesses for ambiguity; callers need exactly one
     owner before checking its requirement signatures.
 */
-pub(crate) fn signature_free_trait_candidates<'program>(
+fn unique_signature_free_trait<'program>(
     program: &'program SymbolResolvedTrees,
     trait_name: &str,
     use_span: source_text::SourceSpan,
-) -> Vec<&'program TraitDefinition> {
+) -> Option<&'program TraitDefinition> {
     match program
         .symbols
         .lookup_signature_free_top_level_from_source_matching(
@@ -126,21 +218,17 @@ pub(crate) fn signature_free_trait_candidates<'program>(
             use_span,
             |_| true,
         ) {
-        crate::source_symbols::SymbolLookup::NotFound => Vec::new(),
-        crate::source_symbols::SymbolLookup::Unique(selected) => {
-            program.trait_definition(selected).into_iter().collect()
-        }
+        crate::source_symbols::SymbolLookup::NotFound => None,
+        crate::source_symbols::SymbolLookup::Unique(selected) => program.trait_definition(selected),
         crate::source_symbols::SymbolLookup::Ambiguous { first, second } => {
-            let mut matches = Vec::with_capacity(2);
-            if let Some(definition) = program.trait_definition(first) {
-                matches.push(definition);
+            let first_def = program.trait_definition(first);
+            let second_def = (second != first)
+                .then(|| program.trait_definition(second))
+                .flatten();
+            match (first_def, second_def) {
+                (Some(definition), None) | (None, Some(definition)) => Some(definition),
+                _ => None,
             }
-            if second != first
-                && let Some(definition) = program.trait_definition(second)
-            {
-                matches.push(definition);
-            }
-            matches
         }
     }
 }
@@ -267,27 +355,30 @@ fn collect_ambiguous_use(
     let [trait_path @ .., requirement_name] = path else {
         return;
     };
-    let trait_name = trait_path.joined_path();
-    let matching_traits =
-        signature_free_trait_candidates(program, &trait_name, requirement_name.source_span());
-    let [trait_definition] = matching_traits.as_slice() else {
+    let use_span = requirement_name.source_span();
+    let trait_definition = if let [single_trait] = trait_path {
+        unique_signature_free_trait(program, single_trait.as_str(), use_span)
+    } else {
+        let trait_name = trait_path.joined_path();
+        unique_signature_free_trait(program, &trait_name, use_span)
+    };
+    let Some(trait_definition) = trait_definition else {
         return;
     };
-    let candidates = inherited_requirement_candidates(
+    let scanned = scan_inherited_requirements(
         program,
         trait_definition,
         requirement_name.as_str(),
-        requirement_name.source_span(),
+        use_span,
+        false,
     );
-    if candidates.len() <= 1 {
+    if scanned.candidate_count <= 1 {
         return;
     }
-    let first_owner = candidates[0].0;
-    let trait_definition = if candidates
-        .iter()
-        .all(|(owner, _)| owner.symbol == first_owner.symbol)
-    {
-        first_owner
+    let trait_definition = if scanned.all_share_first_owner {
+        scanned
+            .first_declaring_trait
+            .expect("ambiguous requirement scan retains first owner")
     } else {
         trait_definition
     };
@@ -295,7 +386,7 @@ fn collect_ambiguous_use(
         trait_symbol: trait_definition.symbol,
         trait_name: trait_definition.name.as_str().to_owned(),
         requirement_name: requirement_name.as_str().to_owned(),
-        use_span: requirement_name.source_span(),
+        use_span,
         message,
     });
 }
@@ -395,8 +486,13 @@ pub(crate) fn bind_requirement_binding_expressions(
         let ExpressionNode::RequirementBinding(binding) = table.expression(expression) else {
             continue;
         };
-        let path = [binding.trait_name.clone(), binding.requirement.clone()];
-        let exact = resolve_signature_free_requirement(program, &path).map_err(|error| {
+        let exact = resolve_signature_free_requirement_parts(
+            program,
+            binding.trait_name.as_str(),
+            binding.requirement.as_str(),
+            binding.requirement.source_span(),
+        )
+        .map_err(|error| {
             let rendered = format!("{}::{}", binding.trait_name, binding.requirement);
             let reason = match error {
                 SignatureFreeRequirementResolutionError::InvalidPath => {
