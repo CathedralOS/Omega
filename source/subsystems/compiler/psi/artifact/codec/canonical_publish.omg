@@ -39,11 +39,21 @@ public data PublishedMachineSpec [copy] {
     name_len: u64;
     first_param: u64;
     param_count: u64;
-    block: |scalar|::ScalarBlock;
-    result_type: |scalar|::ScalarType;
+    first_block: u64;
+    block_count: u64;
+    entry_block: u64;
+    result: |scalar|::ScalarValue;
+}
+
+data BlockSection [copy] {
+    case Summary;
+    case Behavior;
+    case Formations;
+    case Body;
 }
 
 public data CanonicalPublishInput {
+    blocks: |scalar|::ScalarBlocks;
     entry: |prefix|::CallableEntry;
     package_key: [u8; 32];
     machine_count: u64;
@@ -90,6 +100,7 @@ public machine reset_publish_input(
     input.entry = |prefix|::CallableEntry::None;
     clear_digest(@mutable input.package_key, 0u64);
     input.machine_count = 0u64;
+    |scalar|::reset_blocks(@mutable input.blocks);
     input.param_count = 0u64;
     input.op_count = 0u64;
     input.arg_count = 0u64;
@@ -297,20 +308,21 @@ machine build_identities(
                     spec.id != machine_index + 1u64 || spec.name_len == 0u64 || spec.name_start > CANONICAL_MAX_NAMES || spec.name_len > CANONICAL_MAX_NAMES - spec.name_start ->
                         false,
                     spec.first_param > CANONICAL_MAX_PARAMS || spec.param_count > CANONICAL_MAX_PARAMS - spec.first_param -> false,
-                    spec.block.first_op > CANONICAL_MAX_OPS || spec.block.op_count > CANONICAL_MAX_OPS - spec.block.first_op -> false,
+                    spec.entry_block == 0 || spec.block_count == 0 || input.blocks.count > |scalar|::MAX_BLOCKS || spec.first_block > input.blocks.count || spec.block_count > input.blocks.count - spec.first_block ->
+                        false,
                     _ -> {
                         let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
                         let callable_idx: u32 = intern_identity(scratch, name);
                         let machine_idx: u32 = intern_prefixed(scratch, "machine:", name);
                         let state_idx: u32 = intern_prefixed(scratch, "state:", name);
                         let decl_idx: u32 = intern_prefixed(scratch, "decl:", name);
-                        let res_idx: u32 = intern_scalar_type(scratch, spec.result_type);
+                        let res_idx: u32 = intern_scalar_type(scratch, spec.result.scalar_type);
                         scratch.callable_id_idx[machine_index] = callable_idx;
                         scratch.machine_id_idx[machine_index] = machine_idx;
                         scratch.state_id_idx[machine_index] = state_idx;
                         scratch.semantic_decl_idx[machine_index] = decl_idx;
                         scratch.result_type_idx[machine_index] = res_idx;
-                        scratch.call_count[machine_index] = count_calls_in_machine(input, spec.block.first_op, spec.block.op_count, 0u64, 0u64);
+                        scratch.call_count[machine_index] = count_calls_in_machine(input, spec, 0, 0);
                         transition callable_idx != 0u32 && machine_idx != 0u32 && state_idx != 0u32 && decl_idx != 0u32 && res_idx != 0u32 && intern_params(
                                 input,
                                 scratch,
@@ -354,6 +366,36 @@ machine build_identities(
 
 machine count_calls_in_machine(
     input: @CanonicalPublishInput,
+    spec: PublishedMachineSpec,
+    index: u64,
+    acc: u64
+) -> u64
+    requires index <= spec.block_count
+    terminates by spec.block_count - index
+{
+    transition {
+        index == spec.block_count -> acc,
+        spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> (CANONICAL_MAX_OPS + 1),
+        _ -> {
+            let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + index];
+            let first: u64 = row.first_op;
+            let n: u64 = row.op_count;
+            transition first <= CANONICAL_MAX_OPS && n <= CANONICAL_MAX_OPS - first {
+                false -> (CANONICAL_MAX_OPS + 1),
+                _ -> {
+                    let count: u64 = count_calls_in_block(input, first, n, 0u64, 0u64);
+                    transition count <= CANONICAL_MAX_OPS && acc <= CANONICAL_MAX_OPS - count {
+                        true -> count_calls_in_machine(input, spec, index + 1, acc + count),
+                        _ -> (CANONICAL_MAX_OPS + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_calls_in_block(
+    input: @CanonicalPublishInput,
     first_op: u64,
     count: u64,
     op_offset: u64,
@@ -369,7 +411,7 @@ machine count_calls_in_machine(
                 true -> acc + 1u64,
                 _ -> acc
             };
-            count_calls_in_machine(input, first_op, count, op_offset + 1u64, next_acc)
+            count_calls_in_block(input, first_op, count, op_offset + 1u64, next_acc)
         }
     }
 }
@@ -829,8 +871,8 @@ machine encode_semantic_module(
                             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, calls as u32),
                             _ -> w0
                         };
-                        let w2: |codec_bytes|::WriteResult = match w1.ok && spec.block.first_op <= CANONICAL_MAX_OPS && spec.block.op_count <= CANONICAL_MAX_OPS - spec.block.first_op {
-                            true -> write_summary_calls(input, @mutable scratch.semantic_bytes[..], w1.next_pos, spec.block.first_op, spec.block.op_count, 0u64),
+                        let w2: |codec_bytes|::WriteResult = match w1.ok {
+                            true -> write_blocks(input, @mutable scratch.semantic_bytes[..], w1.next_pos, spec, BlockSection::Summary, 0),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         let w3: |codec_bytes|::WriteResult = match w2.ok {
@@ -911,17 +953,8 @@ machine encode_semantic_module(
                             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, calls as u32),
                             _ -> w0
                         };
-                        let w2: |codec_bytes|::WriteResult = match w1.ok && spec.block.first_op <= CANONICAL_MAX_OPS && spec.block.op_count <= CANONICAL_MAX_OPS - spec.block.first_op {
-                            true ->
-                                write_behavior_rows(
-                                    input,
-                                    @mutable scratch.semantic_bytes[..],
-                                    w1.next_pos,
-                                    spec.block.id,
-                                    spec.block.first_op,
-                                    spec.block.op_count,
-                                    0u64
-                                ),
+                        let w2: |codec_bytes|::WriteResult = match w1.ok {
+                            true -> write_blocks(input, @mutable scratch.semantic_bytes[..], w1.next_pos, spec, BlockSection::Behavior, 0),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         transition w2.ok {
@@ -1053,9 +1086,8 @@ machine encode_semantic_module(
                             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w1.next_pos, calls as u32),
                             _ -> w1
                         };
-                        let w3: |codec_bytes|::WriteResult = match w2.ok && spec.block.first_op <= CANONICAL_MAX_OPS && spec.block.op_count <= CANONICAL_MAX_OPS - spec.block.first_op {
-                            true ->
-                                write_call_formations(input, @mutable scratch.semantic_bytes[..], w2.next_pos, spec.block.first_op, spec.block.op_count, 0u64),
+                        let w3: |codec_bytes|::WriteResult = match w2.ok {
+                            true -> write_blocks(input, @mutable scratch.semantic_bytes[..], w2.next_pos, spec, BlockSection::Formations, 0),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         let w4: |codec_bytes|::WriteResult = match w3.ok {
@@ -1063,7 +1095,7 @@ machine encode_semantic_module(
                             _ -> w3
                         };
                         let w5: |codec_bytes|::WriteResult = match w4.ok {
-                            true -> write_single_block(input, @mutable scratch.semantic_bytes[..], w4.next_pos, spec),
+                            true -> write_machine_blocks(input, @mutable scratch.semantic_bytes[..], w4.next_pos, spec),
                             _ -> w4
                         };
                         let w6: |codec_bytes|::WriteResult = match w5.ok {
@@ -1118,20 +1150,69 @@ machine encode_semantic_module(
         }
     }
 
-    machine write_single_block(
+    machine write_machine_blocks(
         input: @CanonicalPublishInput,
         out: @mutable [u8],
         offset: u64,
         spec: PublishedMachineSpec
     ) -> |codec_bytes|::WriteResult {
-        let entry: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, spec.block.id);
-        let count: |codec_bytes|::WriteResult = match entry.ok {
-            true -> |codec_bytes|::write_u32(out, entry.next_pos, 1),
-            _ -> entry
-        };
-        transition count.ok && input.op_count <= CANONICAL_MAX_OPS && input.arg_count <= CANONICAL_MAX_ARGS {
-            true -> |scalar|::write_block(@input.ops[0..input.op_count], @input.args[0..input.arg_count], out, count.next_pos, spec.block),
+        let entry: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, spec.entry_block);
+        let count: |codec_bytes|::WriteResult = match entry.ok && spec.block_count <= |scalar|::MAX_BLOCKS {
+            true -> |codec_bytes|::write_u32(out, entry.next_pos, spec.block_count as u32),
             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+        };
+        transition count.ok {
+            true -> write_blocks(input, out, count.next_pos, spec, BlockSection::Body, 0),
+            _ -> count
+        }
+    }
+
+    // All sections walk the same block spans in stored order. In particular a
+    // direct call belongs to the block containing it, even after a branch.
+    machine write_blocks(
+        input: @CanonicalPublishInput,
+        out: @mutable [u8],
+        offset: u64,
+        spec: PublishedMachineSpec,
+        section: BlockSection,
+        index: u64
+    ) -> |codec_bytes|::WriteResult
+        requires index <= spec.block_count
+        terminates by spec.block_count - index
+    {
+        let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
+        transition {
+            index == spec.block_count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> fail,
+            input.op_count > CANONICAL_MAX_OPS || input.arg_count > CANONICAL_MAX_ARGS || input.blocks.param_count > |scalar|::MAX_BLOCK_PARAMS -> fail,
+            _ -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + index];
+                let first: u64 = row.first_op;
+                let n: u64 = row.op_count;
+                transition first <= input.op_count && n <= input.op_count - first && first <= CANONICAL_MAX_OPS && n <= CANONICAL_MAX_OPS - first {
+                    false -> fail,
+                    _ -> {
+                        let next: |codec_bytes|::WriteResult = match section {
+                            BlockSection::Summary -> write_summary_calls(input, out, offset, first, n, 0),
+                            BlockSection::Behavior -> write_behavior_rows(input, out, offset, row.id, first, n, 0),
+                            BlockSection::Formations -> write_call_formations(input, out, offset, first, n, 0),
+                            BlockSection::Body ->
+                                |scalar|::write_block(
+                                    @input.blocks.params[0..input.blocks.param_count],
+                                    @input.ops[0..input.op_count],
+                                    @input.args[0..input.arg_count],
+                                    out,
+                                    offset,
+                                    row
+                                )
+                        };
+                        transition next.ok {
+                            true -> write_blocks(input, out, next.next_pos, spec, section, index + 1),
+                            _ -> next
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1266,12 +1347,12 @@ machine encode_semantic_module(
         offset: u64,
         spec: PublishedMachineSpec
     ) -> |codec_bytes|::WriteResult {
-        transition spec.block.return_value == 0u64 {
+        transition spec.result.id == 0 {
             true -> |codec_bytes|::write_byte(out, offset, |contract|::MACHINE_RESULT_UNIT),
             _ -> {
                 let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, |contract|::MACHINE_RESULT_SCALAR);
                 match w0.ok {
-                    true -> |scalar|::write_value_decl(out, w0.next_pos, |scalar|::ScalarValue { id: spec.block.return_value, scalar_type: spec.result_type }),
+                    true -> |scalar|::write_value_decl(out, w0.next_pos, spec.result),
                     _ -> w0
                 }
             }

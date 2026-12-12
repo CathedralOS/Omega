@@ -96,10 +96,6 @@ public data PairedObligationResult [copy] {
 public data BlockHeader [copy] {
     block_id: u64;
     param_count: u32;
-    erased_scalar_count: u32;
-    erased_proof_count: u32;
-    structural_param_count: u32;
-    operation_count: u32;
 }
 
 public data DecodeBlockHeader [copy] {
@@ -405,42 +401,20 @@ public machine decode_transform_content_payload_count(
     }
 }
 
+// Only the identity and first list length precede the block parameters.
+// Every subsequent list length follows the preceding list's values.
 public machine encode_block_header(
     buf: @mutable [u8],
     offset: u64,
     hdr: BlockHeader
 ) -> WireCursor {
-    match hdr.block_id == 0u64 {
+    transition hdr.block_id == 0 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-        false -> {
-            let r0: WireCursor = write_u64_le(buf, offset, hdr.block_id);
-            match r0.code == OK {
-                false -> r0,
-                true -> {
-                    let r1: WireCursor = write_u32_le(buf, r0.offset, hdr.param_count);
-                    match r1.code == OK {
-                        false -> r1,
-                        true -> {
-                            let r2: WireCursor = write_u32_le(buf, r1.offset, hdr.erased_scalar_count);
-                            match r2.code == OK {
-                                false -> r2,
-                                true -> {
-                                    let r3: WireCursor = write_u32_le(buf, r2.offset, hdr.erased_proof_count);
-                                    match r3.code == OK {
-                                        false -> r3,
-                                        true -> {
-                                            let r4: WireCursor = write_u32_le(buf, r3.offset, hdr.structural_param_count);
-                                            match r4.code == OK {
-                                                false -> r4,
-                                                true -> write_u32_le(buf, r4.offset, hdr.operation_count)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        _ -> {
+            let id: WireCursor = write_u64_le(buf, offset, hdr.block_id);
+            transition id.code == OK {
+                true -> write_u32_le(buf, id.offset, hdr.param_count),
+                _ -> id
             }
         }
     }
@@ -450,63 +424,21 @@ public machine decode_block_header(
     buf: @[u8],
     offset: u64
 ) -> DecodeBlockHeader {
-    let fallback: BlockHeader = BlockHeader {
-        block_id: 0u64,
-        param_count: 0u32,
-        erased_scalar_count: 0u32,
-        erased_proof_count: 0u32,
-        structural_param_count: 0u32,
-        operation_count: 0u32
-    };
-    let r0: ReadU64 = read_u64_le(buf, offset);
-    match r0.code == OK {
-        false -> DecodeBlockHeader { code: r0.code, offset: offset, value: fallback },
-        true ->
-            match r0.value == 0u64 {
-                true -> DecodeBlockHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                false -> {
-                    let r1: ReadU32 = read_u32_le(buf, r0.offset);
-                    match r1.code == OK {
-                        false -> DecodeBlockHeader { code: r1.code, offset: offset, value: fallback },
-                        true -> {
-                            let r2: ReadU32 = read_u32_le(buf, r1.offset);
-                            match r2.code == OK {
-                                false -> DecodeBlockHeader { code: r2.code, offset: offset, value: fallback },
-                                true -> {
-                                    let r3: ReadU32 = read_u32_le(buf, r2.offset);
-                                    match r3.code == OK {
-                                        false -> DecodeBlockHeader { code: r3.code, offset: offset, value: fallback },
-                                        true -> {
-                                            let r4: ReadU32 = read_u32_le(buf, r3.offset);
-                                            match r4.code == OK {
-                                                false -> DecodeBlockHeader { code: r4.code, offset: offset, value: fallback },
-                                                true -> {
-                                                    let r5: ReadU32 = read_u32_le(buf, r4.offset);
-                                                    match r5.code == OK {
-                                                        false -> DecodeBlockHeader { code: r5.code, offset: offset, value: fallback },
-                                                        true ->
-                                                            DecodeBlockHeader {
-                                                                code: OK,
-                                                                offset: r5.offset,
-                                                                value: BlockHeader {
-                                                                    block_id: r0.value,
-                                                                    param_count: r1.value,
-                                                                    erased_scalar_count: r2.value,
-                                                                    erased_proof_count: r3.value,
-                                                                    structural_param_count: r4.value,
-                                                                    operation_count: r5.value
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    let fallback: BlockHeader = BlockHeader { block_id: 0, param_count: 0 };
+    let id: ReadU64 = read_u64_le(buf, offset);
+    transition {
+        id.code != OK -> DecodeBlockHeader { code: id.code, offset: offset, value: fallback },
+        id.value == 0 -> DecodeBlockHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+        _ -> {
+            let count: ReadU32 = read_u32_le(buf, id.offset);
+            transition count.code == OK {
+                true -> DecodeBlockHeader {
+                        code: OK,
+                        offset: count.offset,
+                        value: BlockHeader { block_id: id.value, param_count: count.value }
+                    },
+                _ -> DecodeBlockHeader { code: count.code, offset: offset, value: fallback }
             }
+        }
     }
 }

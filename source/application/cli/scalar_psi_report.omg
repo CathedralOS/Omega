@@ -68,7 +68,14 @@ machine write_machines(
             transition row.first_parameter <= params.length && row.first_operation <= ops.length && row.body.parameter_count <= params.length - row.first_parameter
                     && row.body.operation_count <= ops.length - row.first_operation {
                 true -> {
-                    write_machine(row.id, row.body, @params[row.first_parameter..params.length], @ops[row.first_operation..ops.length], arguments);
+                    write_machine(
+                        row.id,
+                        row.body,
+                        @program.blocks,
+                        @params[row.first_parameter..params.length],
+                        @ops[row.first_operation..ops.length],
+                        arguments
+                    );
                     write_machines(program, params, ops, arguments, i + 1)
                 },
                 _ -> {
@@ -102,6 +109,7 @@ machine write_entry(
 machine write_machine(
     machine: u64,
     body: |scalar|::ScalarBodyResult,
+    blocks: @|scalar|::ScalarBlocks,
     parameters: @[|scalar|::ScalarValue],
     operations: @[|scalar|::ScalarOperation],
     arguments: @[u64]
@@ -112,7 +120,7 @@ machine write_machine(
 {
     |console|::Console::write("machine id=machine:");
     |output|::write_u64(machine);
-    match body.return_value == 0 {
+    match body.result.id == 0 {
         true -> |console|::Console::write_line(" attachment=none result=unit services=[]"),
         _ -> |console|::Console::write_line(" attachment=none result=scalar services=[]")
     };
@@ -121,24 +129,95 @@ machine write_machine(
     |console|::Console::write(" runtime_scalars=[");
     print_parameters(@parameters[0..body.parameter_count], 0);
     |console|::Console::write_line("] erased_scalars=[] erased_proofs=[]");
-    locator("block_signature", machine, body.entry_block);
-    |console|::Console::write_line(" runtime_scalars=[] erased_scalars=[] erased_proofs=[]");
-    print_operations(@operations[0..body.operation_count], machine, body.entry_block, arguments, 0);
-    locator("terminator", machine, body.entry_block);
-    match body.return_value == 0 {
+    write_blocks(machine, blocks, @operations[0..body.operation_count], arguments, body.first_block, body.block_count)
+}
+
+machine write_blocks(
+    machine: u64,
+    blocks: @|scalar|::ScalarBlocks,
+    operations: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    index: u64,
+    remaining: u64
+)
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
+    transition remaining != 0 && index < |scalar|::MAX_BLOCKS {
         true -> {
-            |console|::Console::write(" kind=ReturnUnit edge=edge:");
-            |output|::write_u64(body.return_edge);
-            |console|::Console::write_line(" cleanup_actions=[]");
+            let row: |scalar|::ScalarBlock = blocks.rows[index];
+            transition row.first_param <= |scalar|::MAX_BLOCK_PARAMS && row.param_count <= |scalar|::MAX_BLOCK_PARAMS - row.first_param && row.first_op <= operations.length
+                    && row.op_count <= operations.length - row.first_op {
+                true -> {
+                    locator("block_signature", machine, row.id);
+                    |console|::Console::write(" runtime_scalars=[");
+                    print_parameters(@blocks.params[row.first_param..row.first_param + row.param_count], 0);
+                    |console|::Console::write_line("] erased_scalars=[] erased_proofs=[]");
+                    print_operations(@operations[row.first_op..row.first_op + row.op_count], machine, row.id, arguments, 0);
+                    locator("terminator", machine, row.id);
+                    print_exit(row.exit, arguments);
+                    write_blocks(machine, blocks, operations, arguments, index + 1, remaining - 1)
+                },
+                _ -> {
+                }
+            }
         },
         _ -> {
-            |console|::Console::write(" kind=Return { edge: EdgeId(");
-            |output|::write_u64(body.return_edge);
-            |console|::Console::write("), value: ValueId(");
-            |output|::write_u64(body.return_value);
-            |console|::Console::write_line("), cleanup_actions: [] }");
         }
     }
+}
+
+machine print_exit(
+    exit: |scalar|::ScalarExit,
+    arguments: @[u64]
+)
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
+    match exit {
+        |scalar|::ScalarExit::ReturnUnit { edge } -> {
+            |console|::Console::write(" kind=ReturnUnit edge=edge:");
+            |output|::write_u64(edge);
+            |console|::Console::write_line(" cleanup_actions=[]");
+        },
+        |scalar|::ScalarExit::Return { edge, value } -> {
+            |console|::Console::write(" kind=Return { edge: EdgeId(");
+            |output|::write_u64(edge);
+            |console|::Console::write("), value: ValueId(");
+            |output|::write_u64(value);
+            |console|::Console::write_line("), cleanup_actions: [] }");
+        },
+        |scalar|::ScalarExit::Jump { successor } -> {
+            |console|::Console::write(" kind=Jump ");
+            print_successor(successor, arguments);
+            |console|::Console::write_line("");
+        },
+        |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+            |console|::Console::write(" kind=Conditional { condition: ValueId(");
+            |output|::write_u64(condition);
+            |console|::Console::write("), when_true: SuccessorEdge ");
+            print_successor(when_true, arguments);
+            |console|::Console::write(", when_false: SuccessorEdge ");
+            print_successor(when_false, arguments);
+            |console|::Console::write_line(" }");
+        }
+    }
+}
+
+machine print_successor(
+    successor: |scalar|::ScalarSuccessor,
+    arguments: @[u64]
+)
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
+    |console|::Console::write("{ edge: EdgeId(");
+    |output|::write_u64(successor.edge);
+    |console|::Console::write("), target: BlockId(");
+    |output|::write_u64(successor.target);
+    |console|::Console::write("), arguments: [");
+    print_arguments(arguments, successor.argument_count, successor.argument_start, 0);
+    |console|::Console::write("], erased_arguments: [], erased_proof_arguments: [], structural_arguments: [], cleanup_actions: [] }");
 }
 
 machine finish(
@@ -271,7 +350,7 @@ machine print_operations(
                     |console|::Console::write(" { callee: MachineId(");
                     |output|::write_u64(ops[i].callee);
                     |console|::Console::write("), arguments: [");
-                    print_call_arguments(arguments, ops[i].argument_count, ops[i].argument_start, 0);
+                    print_arguments(arguments, ops[i].argument_count, ops[i].argument_start, 0);
                     |console|::Console::write_line("], erased_arguments: [], erased_proof_arguments: [], requirement_obligations: [], crash_continuations: [] }");
                 },
                 |scalar|::BOOLEAN_CONSTANT -> {
@@ -313,7 +392,7 @@ machine print_operations(
     }
 }
 
-machine print_call_arguments(
+machine print_arguments(
     args: @[u64],
     count: u64,
     start: u64,
@@ -332,7 +411,7 @@ machine print_call_arguments(
             |console|::Console::write("ValueId(");
             |output|::write_u64(args[start + i]);
             |console|::Console::write(")");
-            print_call_arguments(args, count, start, i + 1)
+            print_arguments(args, count, start, i + 1)
         },
         _ -> {
         }
