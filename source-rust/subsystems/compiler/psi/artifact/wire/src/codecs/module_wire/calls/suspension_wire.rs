@@ -171,6 +171,9 @@ pub(crate) fn decode_suspension_call_plan(
 fn encode_loans(writer: &mut Writer, loans: &TerminalSuspensionLoans) -> Result<(), CodecError> {
     if loans.paths.is_empty() {
         encode_structural_path(writer, "suspension loan paths", &[])?;
+    } else if loans.paths.len() == loans.paths.storage_slice().len() {
+        // With no vacant slots, storage order is exactly the live path order.
+        encode_structural_path(writer, "suspension loan paths", loans.paths.storage_slice())?;
     } else {
         let paths: Vec<_> = loans
             .paths
@@ -415,6 +418,33 @@ mod tests {
         TerminalSuspensionCallTarget, TerminalSuspensionLiveValue, TerminalSuspensionPlace,
         TerminalSuspensionStorage, TerminalSuspensionValueType, suspension_frontier_commitment,
     };
+
+    #[test]
+    fn suspension_paths_encode_only_live_segments_in_slot_order() {
+        use StructuralPathSegment::{AllElements, FixedIndex, Referent};
+        use terminal_psi::TerminalSuspensionLoans;
+
+        let mut loans = TerminalSuspensionLoans::default();
+        loans.paths.insert(FixedIndex(7));
+        let middle = loans.paths.insert(Referent);
+        loans.paths.insert(FixedIndex(11));
+
+        let check = |loans: &TerminalSuspensionLoans, path: &[StructuralPathSegment]| {
+            let mut expected = Writer::default();
+            super::encode_structural_path(&mut expected, "suspension loan paths", path).unwrap();
+            expected.bytes(&[0; 16]); // Empty value, supplier, input and occurrence tables.
+            let mut actual = Writer::default();
+            super::encode_loans(&mut actual, loans).unwrap();
+            assert_eq!(actual.finish(), expected.finish());
+        };
+        check(&loans, &[FixedIndex(7), Referent, FixedIndex(11)]);
+        assert!(loans.paths.free(middle));
+        check(&loans, &[FixedIndex(7), FixedIndex(11)]);
+        loans.paths.insert(AllElements);
+        assert!(super::encode_loans(&mut Writer::default(), &loans).is_err());
+        loans.paths.clear();
+        check(&loans, &[]);
+    }
 
     #[test]
     fn dynamic_suspension_target_keeps_its_slot_and_rejects_retired_tags() {
