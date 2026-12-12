@@ -2,12 +2,14 @@ use {wire}/digest_encoder.omg as de;
 use dominance.omg as dom;
 use proof_and_graph.omg as pg;
 use graph_queries.omg as gq;
+use seed_construction.omg as sc;
 
 public data OuTestBufs {
     sets: |dom|::DominatorSets;
     scratch: |dom|::DomScratch;
     enc: |de|::DomainDigestEncoder;
     sorted_facts: [|pg|::AcceptedObligationFactRecord; 64];
+    seed_output: |sc|::SeedOutputBuffers;
 }
 
 public data OuTestFn = machine(bufs: @mutable OuTestBufs) crashes? Trap;
@@ -565,4 +567,147 @@ public machine test_graph_queries_and_producers(
     let descs: [u64; 2] = [100u64, 200u64];
     let oref_sel: |gq|::OptU64 = |gq|::operation_machine_reference(nodes[3u64], @descs[..]);
     require_ok(oref_sel.some && oref_sel.value == 200u64);
+}
+
+public machine test_seed_construction_ordering_effects_and_dedup(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+{
+    // Unit machine ordering check.
+    let ordered_machines: [u64; 3] = [1u64, 4u64, 9u64];
+    let order_ok: |sc|::SeedOrderCheck = |sc|::validate_unit_machine_order(@ordered_machines[..]);
+    require_ok(order_ok.status == |sc|::SEED_OK);
+    let duplicate_machines: [u64; 3] = [1u64, 4u64, 4u64];
+    let order_dup: |sc|::SeedOrderCheck = |sc|::validate_unit_machine_order(@duplicate_machines[..]);
+    require_ok(order_dup.status == |sc|::SEED_ERR_UNORDERED_MACHINE && order_dup.offending_id == 4u64);
+
+    // Missing blocks refusal.
+    let empty_blocks: [|sc|::SeedBlockInput; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_claims: [|sc|::SeedEntryClaim; 0] = [];
+    let empty_ops: [|sc|::SeedOperationPlace; 0] = [];
+    let missing_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+        7u64,
+        0u64,
+        @empty_blocks[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        0u64,
+        @empty_claims[..],
+        @empty_ops[..],
+        @mutable bufs.seed_output
+    );
+    require_ok(missing_res.status == |sc|::SEED_ERR_MISSING_BLOCKS && missing_res.offending_id == 7u64);
+
+    // Unordered blocks refusal.
+    let bad_blocks: [|sc|::SeedBlockInput; 2] = [
+        |sc|::SeedBlockInput { block_id: 5u64, parameter_count: 0u64, operation_count: 1u64 },
+        |sc|::SeedBlockInput { block_id: 3u64, parameter_count: 0u64, operation_count: 1u64 }
+    ];
+    let bad_order_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+        7u64,
+        0u64,
+        @bad_blocks[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        0u64,
+        @empty_claims[..],
+        @empty_ops[..],
+        @mutable bufs.seed_output
+    );
+    require_ok(bad_order_res.status == |sc|::SEED_ERR_UNORDERED_BLOCK && bad_order_res.offending_id == 3u64);
+
+    // Parameter index overflow refusal.
+    let one_block: [|sc|::SeedBlockInput; 1] = [|sc|::SeedBlockInput { block_id: 1u64, parameter_count: 0u64, operation_count: 1u64 }];
+    let param_overflow: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+        9u64,
+        4294967296u64,
+        @one_block[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        0u64,
+        @empty_claims[..],
+        @empty_ops[..],
+        @mutable bufs.seed_output
+    );
+    require_ok(param_overflow.status == |sc|::SEED_ERR_PARAM_INDEX_OVERFLOW && param_overflow.offending_id == 9u64);
+
+    // Full multi-block seed reconstruction with unsorted + duplicate places and claims.
+    let blocks: [|sc|::SeedBlockInput; 2] = [
+        |sc|::SeedBlockInput { block_id: 1u64, parameter_count: 1u64, operation_count: 2u64 },
+        |sc|::SeedBlockInput { block_id: 4u64, parameter_count: 0u64, operation_count: 1u64 }
+    ];
+    let struct_params: [u64; 2] = [30u64, 10u64];
+    let block_struct_params: [u64; 1] = [20u64];
+    let entry_claims: [|sc|::SeedEntryClaim; 3] = [
+        |sc|::SeedEntryClaim { input_place: 10u64, claim_id: 90u64 },
+        |sc|::SeedEntryClaim { input_place: 5u64, claim_id: 50u64 },
+        |sc|::SeedEntryClaim { input_place: 30u64, claim_id: 90u64 }
+    ];
+    let operations: [|sc|::SeedOperationPlace; 3] = [
+        |sc|::SeedOperationPlace { place_id: 20u64, has_obligation: true },
+        |sc|::SeedOperationPlace { place_id: 0u64, has_obligation: false },
+        |sc|::SeedOperationPlace { place_id: 15u64, has_obligation: true }
+    ];
+    let summary: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+        11u64,
+        2u64,
+        @blocks[..],
+        @struct_params[..],
+        @block_struct_params[..],
+        true,
+        25u64,
+        @entry_claims[..],
+        @operations[..],
+        @mutable bufs.seed_output
+    );
+    require_ok(summary.status == |sc|::SEED_OK);
+    require_ok(summary.node_count == 3u64 && summary.effect_token_end == 3u64);
+    require_ok(summary.fact_count == 2u64);
+    // Effect links: (block 1, node 0, 0->1), (block 1, node 1, 1->2), (block 4, node 0, 2->3).
+    require_ok(bufs.seed_output.effect_links[0u64].block_id == 1u64 && bufs.seed_output.effect_links[0u64].node_index == 0u32 && bufs.seed_output.effect_links[0u64].effect_input == 0u64
+        && bufs.seed_output.effect_links[0u64].effect_output == 1u64);
+    require_ok(bufs.seed_output.effect_links[1u64].block_id == 1u64 && bufs.seed_output.effect_links[1u64].node_index == 1u32 && bufs.seed_output.effect_links[1u64].effect_input == 1u64
+        && bufs.seed_output.effect_links[1u64].effect_output == 2u64);
+    require_ok(bufs.seed_output.effect_links[2u64].block_id == 4u64 && bufs.seed_output.effect_links[2u64].node_index == 0u32 && bufs.seed_output.effect_links[2u64].effect_input == 2u64
+        && bufs.seed_output.effect_links[2u64].effect_output == 3u64);
+    // Sorted deduplicated places: [5, 10, 15, 20, 25, 30].
+    require_ok(summary.declared_place_count == 6u64);
+    require_ok(bufs.seed_output.declared_places[0u64] == 5u64);
+    require_ok(bufs.seed_output.declared_places[1u64] == 10u64);
+    require_ok(bufs.seed_output.declared_places[2u64] == 15u64);
+    require_ok(bufs.seed_output.declared_places[3u64] == 20u64);
+    require_ok(bufs.seed_output.declared_places[4u64] == 25u64);
+    require_ok(bufs.seed_output.declared_places[5u64] == 30u64);
+    // Sorted deduplicated entry claims: [50, 90].
+    require_ok(summary.entry_claim_count == 2u64);
+    require_ok(bufs.seed_output.entry_claims[0u64] == 50u64);
+    require_ok(bufs.seed_output.entry_claims[1u64] == 90u64);
+
+    // Already-sorted fast path with duplicates.
+    let sorted_claims: [|sc|::SeedEntryClaim; 3] = [
+        |sc|::SeedEntryClaim { input_place: 1u64, claim_id: 10u64 },
+        |sc|::SeedEntryClaim { input_place: 2u64, claim_id: 10u64 },
+        |sc|::SeedEntryClaim { input_place: 3u64, claim_id: 20u64 }
+    ];
+    let sorted_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+        12u64,
+        0u64,
+        @one_block[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        0u64,
+        @sorted_claims[..],
+        @empty_ops[..],
+        @mutable bufs.seed_output
+    );
+    require_ok(sorted_res.status == |sc|::SEED_OK);
+    require_ok(sorted_res.declared_place_count == 3u64 && sorted_res.entry_claim_count == 2u64);
+    require_ok(bufs.seed_output.entry_claims[0u64] == 10u64 && bufs.seed_output.entry_claims[1u64] == 20u64);
 }

@@ -462,7 +462,11 @@ pub fn attach_accepted_obligation_facts(
     if facts.iter().any(|fact| !fact.has_canonical_identity()) {
         return Err(AcceptedObligationFactIndexError::InvalidFactIdentity);
     }
-    facts.sort_unstable_by_key(|fact| (fact.machine, fact.owner, fact.obligation));
+    if facts.len() > 1
+        && !facts.is_sorted_by_key(|fact| (fact.machine, fact.owner, fact.obligation))
+    {
+        facts.sort_unstable_by_key(|fact| (fact.machine, fact.owner, fact.obligation));
+    }
     if facts.windows(2).any(|pair| {
         (pair[0].machine, pair[0].owner, pair[0].obligation)
             == (pair[1].machine, pair[1].owner, pair[1].obligation)
