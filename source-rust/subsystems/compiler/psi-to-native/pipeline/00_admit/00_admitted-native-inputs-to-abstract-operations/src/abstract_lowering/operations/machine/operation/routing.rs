@@ -18,7 +18,7 @@ pub(super) fn lower(
     machine: &TerminalMachine,
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
-    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    storage_types: &abstract_operations::atomic::AtomicStorageTypes<'_>,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     access_view_plans: &[terminal_psi::TerminalAccessViewPlan],
     value_types: &ValueTypeTable,
@@ -26,6 +26,7 @@ pub(super) fn lower(
     unit_affine_locals: &[StructuralLiteral<'_>],
     lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,
 ) -> Result<AbstractOperation, LoweringError> {
+    let structural_types = storage_types.declarations();
     match &operation.kind {
         OperationKind::CpuSupports { feature } => Ok(AbstractOperation::RegisterAccess {
             psi_operation: operation.id,
@@ -983,7 +984,7 @@ pub(super) fn lower(
             })
         }
         OperationKind::AtomicAccess { .. } => {
-            atomic_events::lower(operation, machine, structural_types)
+            atomic_events::lower(operation, machine, storage_types)
         }
     }
 }

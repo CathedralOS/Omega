@@ -73,7 +73,7 @@ fn may_alias(
     atomic_projections_may_alias(
         &places,
         std::iter::once(arrivals.as_slice()),
-        std::iter::once(declaration),
+        &AtomicStorageTypes::new(std::slice::from_ref(declaration)),
         query,
         &[],
         value,
@@ -85,10 +85,10 @@ fn may_alias(
 fn fresh_scalar_values_cannot_lend_separate_atomic_backing() {
     let mut declaration = declaration();
     declaration.descriptor_cleanup = true;
-    assert!(contains_only_scalars(
-        std::iter::once(&declaration),
-        declaration.id
-    ));
+    assert!(
+        AtomicStorageTypes::new(std::slice::from_ref(&declaration))
+            .contains_only_scalars(declaration.id)
+    );
     assert!(!may_alias(&declaration, true, &[]));
     assert!(
         may_alias(&declaration, false, &[]),
@@ -144,16 +144,16 @@ fn all_cases_and_closed_children_constrain_storage_reach() {
     second.id = StructuralCaseId::new(2).unwrap();
     second.fields[0].field_type = StructuralFieldType::Structural(child.id);
     cases.push(second);
-    assert!(contains_only_scalars(
-        [&outer, &child].into_iter(),
-        outer.id
-    ));
     assert!(
-        !contains_only_scalars([&outer].into_iter(), outer.id),
+        AtomicStorageTypes::new(&[outer.clone(), child.clone()]).contains_only_scalars(outer.id)
+    );
+    assert!(
+        !AtomicStorageTypes::new(std::slice::from_ref(&outer)).contains_only_scalars(outer.id),
         "missing child"
     );
     assert!(
-        !contains_only_scalars([&outer, &child, &child].into_iter(), outer.id),
+        !AtomicStorageTypes::new(&[outer.clone(), child.clone(), child.clone()])
+            .contains_only_scalars(outer.id),
         "ambiguous child"
     );
     child.shape = StructuralTypeShape::Reference {
@@ -161,7 +161,7 @@ fn all_cases_and_closed_children_constrain_storage_reach() {
         access: StructuralAccess::SharedBorrow,
     };
     assert!(
-        !contains_only_scalars([&outer, &child].into_iter(), outer.id),
+        !AtomicStorageTypes::new(&[outer.clone(), child.clone()]).contains_only_scalars(outer.id),
         "an inactive case can carry a reference"
     );
     child.shape = StructuralTypeShape::FixedArray {
@@ -169,9 +169,80 @@ fn all_cases_and_closed_children_constrain_storage_reach() {
         length: terminal_psi::ArrayExtent::Literal(1),
     };
     assert!(
-        !contains_only_scalars([&outer, &child].into_iter(), outer.id),
+        !AtomicStorageTypes::new(&[outer.clone(), child.clone()]).contains_only_scalars(outer.id),
         "recursive graph is unknown"
     );
+}
+
+#[test]
+fn atomic_alias_queries_share_type_walks_and_still_check_each_path() {
+    let mut parent = declaration();
+    let mut child = declaration();
+    child.id = StructuralTypeId::new(87).unwrap();
+    let StructuralTypeShape::Sum { cases } = &mut parent.shape else {
+        unreachable!()
+    };
+    cases[0].fields[0].field_type = StructuralFieldType::Structural(child.id);
+    let mut second = cases[0].clone();
+    second.id = StructuralCaseId::new(2).unwrap();
+    cases.push(second);
+    let parent_id = parent.id;
+    let child_id = child.id;
+    // Deliberately sparse and out of order. Both paths share the same child.
+    let declarations = [child, parent];
+    let types = AtomicStorageTypes::new(&declarations);
+    let left = PlaceId::new(1).unwrap();
+    let right = PlaceId::new(2).unwrap();
+    let places = [StructuralPlaceDeclaration {
+        id: right,
+        kind: StructuralPlaceKind::OperationResult {
+            producer: OperationId::new(1).unwrap(),
+            structural_type: parent_id,
+        },
+    }];
+    let may_alias = |path: &[StructuralPathSegment]| {
+        atomic_projections_may_alias(&places, std::iter::empty(), &types, left, &[], right, path)
+    };
+    assert!(may_alias(&[StructuralPathSegment::Referent]));
+    assert!(types.rows.get().is_none());
+    assert!(!may_alias(&[]));
+    assert_eq!(types.classified.get(), 2);
+    assert!(types.contains_only_scalars(child_id));
+    assert!(!may_alias(&[]));
+    assert!(may_alias(&[StructuralPathSegment::Referent]));
+    assert_eq!(types.classified.get(), 2);
+}
+
+#[test]
+fn failed_scalar_classifications_are_scoped_to_the_exact_roster() {
+    let mut parent = declaration();
+    let mut child = declaration();
+    child.id = StructuralTypeId::new(2).unwrap();
+    let parent_id = parent.id;
+    let child_id = child.id;
+    parent.shape = StructuralTypeShape::FixedArray {
+        element: child_id,
+        length: terminal_psi::ArrayExtent::Literal(1),
+    };
+    let mut recursive = child.clone();
+    recursive.shape = StructuralTypeShape::FixedArray {
+        element: parent_id,
+        length: terminal_psi::ArrayExtent::Literal(1),
+    };
+    let cycle = [parent.clone(), recursive];
+    let types = AtomicStorageTypes::new(&cycle);
+    assert!(!types.contains_only_scalars(parent_id));
+    assert!(!types.contains_only_scalars(child_id));
+    assert!(!types.contains_only_scalars(parent_id));
+    assert_eq!(types.classified.get(), 2);
+
+    let missing = AtomicStorageTypes::new(std::slice::from_ref(&parent));
+    assert!(!missing.contains_only_scalars(parent_id));
+    assert!(!missing.contains_only_scalars(parent_id));
+    assert_eq!(missing.classified.get(), 1);
+    let ambiguous = [child.clone(), parent.clone(), child.clone()];
+    assert!(!AtomicStorageTypes::new(&ambiguous).contains_only_scalars(parent_id));
+    assert!(AtomicStorageTypes::new(&[parent, child]).contains_only_scalars(parent_id));
 }
 
 fn operation(edge: AtomicResidencyEdge) -> AbstractOperation {
