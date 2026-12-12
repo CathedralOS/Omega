@@ -258,22 +258,24 @@ machine fm_mark_reachable(
     clause: @FloatMeaningClause,
     scratch: @mutable FloatMeaningScratch,
     n: u64,
-    fuel: u64
+    rem_unvisited: u64,
+    sp: u64
 )
     requires n <= FM_MAX_VALUES
+    requires rem_unvisited <= FM_MAX_VALUES
+    requires sp <= 32u64
     reaches none
-    terminates by fuel
+    terminates by 33u64 * rem_unvisited + sp
 {
-    let plen: u64 = scratch.pending_len;
-    transition fuel > 0u64 && plen > 0u64 && plen <= 32u64 {
+    transition sp > 0u64 {
         true -> {
-            let top: u64 = plen - 1u64;
+            let top: u64 = sp - 1u64;
             let slot: u64 = scratch.pending[top] as u64;
             scratch.pending_len = top;
             transition slot < n {
                 true -> {
                     transition scratch.reached[slot] {
-                        true -> fm_mark_reachable(clause, scratch, n, fuel - 1u64),
+                        true -> fm_mark_reachable(clause, scratch, n, rem_unvisited, top),
                         _ -> {
                             scratch.reached[slot] = true;
                             let val: FloatMeaningValue = clause.values[slot];
@@ -281,14 +283,25 @@ machine fm_mark_reachable(
                             transition val.kind == FM_VAL_APPLICATION && op_n <= FM_MAX_OPERANDS {
                                 true -> {
                                     fm_push_meaning_operands(@val, scratch, 0u64, op_n);
-                                    fm_mark_reachable(clause, scratch, n, fuel - 1u64)
+                                    let next_sp: u64 = scratch.pending_len;
+                                    transition rem_unvisited > 0u64 && next_sp <= 32u64 && 33u64 * (rem_unvisited - 1u64) + next_sp < 33u64 * rem_unvisited + sp {
+                                        true -> fm_mark_reachable(clause, scratch, n, rem_unvisited - 1u64, next_sp),
+                                        _ -> {
+                                        }
+                                    }
                                 },
-                                _ -> fm_mark_reachable(clause, scratch, n, fuel - 1u64)
+                                _ -> {
+                                    transition rem_unvisited > 0u64 && 33u64 * (rem_unvisited - 1u64) + top < 33u64 * rem_unvisited + sp {
+                                        true -> fm_mark_reachable(clause, scratch, n, rem_unvisited - 1u64, top),
+                                        _ -> {
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 },
-                _ -> fm_mark_reachable(clause, scratch, n, fuel - 1u64)
+                _ -> fm_mark_reachable(clause, scratch, n, rem_unvisited, top)
             }
         },
         _ -> {
@@ -343,7 +356,7 @@ public machine fm_validate(
                                             scratch.pending[0u64] = clause.left;
                                             scratch.pending[1u64] = clause.right;
                                             scratch.pending_len = 2u64;
-                                            fm_mark_reachable(clause, scratch, n, 64u64);
+                                            fm_mark_reachable(clause, scratch, n, n, 2u64);
                                             transition fm_all_reached(scratch, 0u64, n) {
                                                 true -> FM_OK,
                                                 _ -> FM_ERR_DISCONNECTED_VALUE
