@@ -3774,6 +3774,31 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
             ownership: Vec::new(),
         });
 
+    // Give the arithmetic after the call a live result. The graph can
+    // eliminate its copy, but must keep the identical-looking home and
+    // argument transport before the call.
+    let mut selected = func.clone();
+    let return_row = env.constraint(keys.return_i64).unwrap();
+    let SelectedTerminator::Return { instruction, .. } = &mut selected.blocks[0].terminator else {
+        unreachable!()
+    };
+    instruction.constraint = keys.return_i64;
+    instruction.kind = SelectedInstructionKind::ReturnScalar;
+    instruction.operands = make_test_return_operands(return_row, v_sum);
+    instruction.implicit_uses = return_row.implicit_uses.clone();
+    instruction.implicit_defs = return_row.implicit_defs.clone();
+    instruction.clobbers = return_row.clobbers.clone();
+    promote_and_simplify(std::slice::from_mut(&mut selected), &env).unwrap();
+    assert_eq!(selected.blocks[0].instructions.len(), 4);
+    assert_eq!(
+        selected.blocks[0].instructions[..3],
+        func.blocks[0].instructions[..3]
+    );
+    assert_eq!(
+        selected.normalized_foreign_calls,
+        func.normalized_foreign_calls
+    );
+
     let multi_def =
         crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
     crate::selected_rewrites::vector_promotion::cleanup::dce_and_copy_prop_with_policy(

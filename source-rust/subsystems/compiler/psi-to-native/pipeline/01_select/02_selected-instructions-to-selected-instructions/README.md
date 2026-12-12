@@ -32,6 +32,8 @@ The last comparison prices the original and proposed sequences after placement, 
 
 ## Checking which instructions reached the graph
 
+With packed vector promotion enabled, a scalar function containing a foreign call used to skip graph selection entirely. The pass now sends the function to the same scalar graph optimizer used after vector promotion. The call, its scalar argument producers and its result transfers remain barriers. Independent expressions on either side can still be optimized. The scalar path skips slot and vector rewrites and compacts instruction IDs only when selection changes the function.
+
 A byte trace can omit a region without changing the optimum on any remaining graph. Set `OMEGA_DAG_COVERAGE=1` for both the instrumented compiler and the replay test to check the population separately. Use one process per trace and retain every line of stderr.
 
 ```sh
