@@ -439,6 +439,9 @@ fn compare_retained(
     visits: &[Visit],
     copy: u32,
 ) {
+    let study = std::env::var_os("OMEGA_DAG_JOINT")
+        .is_some()
+        .then(|| (graph.clone(), solve(graph, 100_000)));
     let prices = charge_outputs(graph, copy, arch);
     let best = solve(graph, 100_000);
     if let Ok(answer) = &best {
@@ -474,6 +477,31 @@ fn compare_retained(
                     1_000_000,
                 ) {
                     Ok(Some((solution, placement))) => {
+                        if let Some((raw, Ok(additive))) = &study {
+                            let chosen = verify(raw, &solution.plan).unwrap();
+                            assert!(chosen >= additive.bytes);
+                            if chosen > additive.bytes {
+                                let restricted = super::byte_placement::best_at_minimum(
+                                    raw,
+                                    additive.bytes,
+                                    graph,
+                                    &visit.cutoffs,
+                                    prices,
+                                    before,
+                                );
+                                if let Ok(tied) = restricted {
+                                    assert!(tied >= solution.bytes);
+                                }
+                                eprintln!(
+                                    "DAG joint {arch} visits={} extraction={} chosen={chosen} restricted={restricted:?} placed={} original={before} retained={actual:?} cutoffs={} graph={}",
+                                    same.len(),
+                                    additive.bytes,
+                                    solution.bytes,
+                                    visit.cutoffs,
+                                    visit.key
+                                );
+                            }
+                        }
                         certified_minimum = Ok(solution.bytes);
                         placed = Some((solution, placement));
                     }
@@ -855,4 +883,100 @@ fn an_external_result_can_lose_after_paying_for_output_copies() {
     let best = solve(&example, 20).unwrap();
     assert_eq!(best.bytes, 5);
     assert_eq!(best.plan, [Some(1)]);
+}
+
+#[test]
+fn prism_placements() {
+    let mut repaired =
+        include_str!("../../tests/fixtures/byte_oracle/positive/prism/repaired.trace").lines();
+    let mut cases = 0;
+    for line in
+        include_str!("../../tests/fixtures/byte_oracle/positive/prism/placement.trace").lines()
+    {
+        let fields = line.splitn(11, ' ').collect::<Vec<_>>();
+        let raw = graph(fields[10]);
+        let mut region = raw.clone();
+        let original = fields[7].parse::<u64>().unwrap();
+        let cutoffs = fields[9].split_once('/').unwrap().1;
+        let additive = solve(&region, 100_000).unwrap();
+        let prices = charge_outputs(&mut region, 3, "x86_64");
+        let relaxed = solve(&region, 100_000).unwrap();
+        let result =
+            super::byte_placement::minimum(&region, &relaxed, cutoffs, prices, original, 1_000_000);
+        let (solution, proof) = result.unwrap().unwrap();
+        let (previous, extraction, placed) = match region.classes.len() {
+            15 => (53, 39, 51),
+            105 => (377, 371, 371),
+            98 => (335, 323, 323),
+            _ => panic!("unrecognized fixture"),
+        };
+        // Check the emitted operands, exact-operation facts and last reads
+        // against the incoming rows, independently of the cost proof above.
+        // Parallel captures can assign different visit serial numbers.
+        let emitted = repaired.next().unwrap().splitn(8, ' ').collect::<Vec<_>>();
+        assert_eq!(emitted[0], "DAGBYTES4");
+        assert_eq!(emitted[1], fields[1]);
+        assert_eq!(emitted[3..6], fields[3..6]);
+        assert_eq!(
+            emitted[7],
+            format!("rewrite {original} {placed} {} {}", fields[9], fields[10])
+        );
+        correspondence::check_evidence(emitted[6], fields[5].parse().unwrap(), emitted[7]).unwrap();
+        assert_eq!(fields[8].parse::<u64>().unwrap(), previous);
+        assert_eq!(additive.bytes, extraction);
+        assert_eq!(verify(&raw, &solution.plan), Ok(extraction));
+        assert_eq!(solution.bytes, placed);
+        assert!(proof.saved.is_empty());
+        cases += 1;
+    }
+    assert_eq!(cases, 7);
+    assert!(repaired.next().is_none());
+}
+
+// Each row retains the original limit, the additive minimum, the cheapest
+// placement across *all* additive minimizers, the joint minimum and the DAG.
+// Recompute every bound. A single expensive witness would not rule out a tie.
+#[test]
+fn captured_tradeoffs_require_reopening_extraction() {
+    let cases =
+        include_str!("../../tests/fixtures/byte_oracle/positive/placement_tradeoffs/cases.txt");
+    assert!(!cases.is_empty());
+    for line in cases.lines() {
+        let fields = line.splitn(7, ' ').collect::<Vec<_>>();
+        let arch = fields[0];
+        let copy = match arch {
+            "x86_64" => 3,
+            "arm64" => 4,
+            _ => panic!("bad target"),
+        };
+        let original = fields[1].parse().unwrap();
+        let raw = graph(fields[6]);
+        let additive = solve(&raw, 100_000).unwrap();
+        let mut region = raw.clone();
+        let prices = charge_outputs(&mut region, copy, arch);
+        let relaxed = solve(&region, 100_000).unwrap();
+        let (best, _) = super::byte_placement::minimum(
+            &region, &relaxed, fields[5], prices, original, 1_000_000,
+        )
+        .unwrap()
+        .unwrap();
+        let restricted = super::byte_placement::best_at_minimum(
+            &raw,
+            additive.bytes,
+            &region,
+            fields[5],
+            prices,
+            original,
+        )
+        .unwrap();
+        assert_eq!(
+            [additive.bytes, restricted, best.bytes],
+            [2, 3, 4].map(|index| fields[index].parse::<u64>().unwrap()),
+            "{line}"
+        );
+        assert!(
+            restricted > best.bytes && verify(&raw, &best.plan).unwrap() > additive.bytes,
+            "{line}"
+        );
+    }
 }
