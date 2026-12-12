@@ -495,3 +495,58 @@ public machine test_committed_extent_and_red_zone_rules()
     let rz_struct: |fa|::CommittedExtentResult = |fa|::committed_extent(32u64, 32u64, false, 0u64, @with_struct[..], 2u64);
     require_true(normal.valid && normal.committed_bytes == 48u64 && rz_ok.valid && rz_ok.committed_bytes == 0u64 && !rz_call.valid && !rz_struct.valid);
 }
+
+// 1:1 port of oversized-frame diagnostic attribution from `frame-admission/src/frame_layout.rs`.
+public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_largest_local()
+    satisfies FrameAdmissionTests::run
+    crashes? Trap
+{
+    let empty_slots: [|fl|::LocalStorageFrameSlotSpec; 0] = [];
+    let empty_diag: |fl|::OversizedFrameDiagnostic = |fl|::oversized_frame_diagnostic(281u64, 2869402232u64, 64u64, @empty_slots[..]);
+    let empty_ok: bool = empty_diag.has_diagnostic && empty_diag.machine_id == 281u64 && empty_diag.frame_size_bytes == 2869402232u64 && empty_diag.outgoing_bytes == 64u64
+        && !empty_diag.has_largest_local;
+
+    let locals: [|fl|::LocalStorageFrameSlotSpec; 3] = [
+        |fl|::LocalStorageFrameSlotSpec { slot_id: 10u64, size_bytes: 128u32 },
+        |fl|::LocalStorageFrameSlotSpec { slot_id: 406u64, size_bytes: 956452632u32 },
+        |fl|::LocalStorageFrameSlotSpec { slot_id: 407u64, size_bytes: 956452632u32 }
+    ];
+    let spec: |fl|::FrameGeometrySpec = |fl|::FrameGeometrySpec {
+        target: |fp|::target_linux_x64(),
+        contains_call: false,
+        writes_link_register: false,
+        canonical_saved_ret_policy: false,
+        outgoing_bytes: 0u64,
+        local_area_bytes: 2869402232u64,
+        callee_save_area_bytes: 0u64,
+        callee_save_alignment: 8u64,
+        callee_save_count: 0u64,
+        all_locals_are_spills: false,
+        locals_need_aligned_activation: false,
+        red_zone_resident_bytes: 0u64,
+        red_zone_capacity_bytes: 128u64,
+        frame_size_bytes: 2869402232u64,
+        probe_interval_bytes: 4096u64,
+        probe_touches: 0u32,
+        return_address: |fl|::ReturnAddressSpec {
+            kind: |fl|::RET_CALLER_ACTIVATION_STACK,
+            view: 0u32,
+            frame_offset_bytes: 2869402232u64,
+            size_bytes: 8u16
+        }
+    };
+    let empty_cs: [|fl|::CalleeSaveSlotSpec; 0] = [];
+    let empty_restores: [|fl|::UnwindRestoreSpec; 0] = [];
+    let res: |fl|::FrameGeometryValidationResult = |fl|::validate_function_frame_geometry_with_diagnostic(
+        281u64,
+        spec,
+        @locals[..],
+        @empty_cs[..],
+        @empty_restores[..]
+    );
+    let oversized_ok: bool = res.status == |fl|::FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT && res.oversized.has_diagnostic && res.oversized.machine_id == 281u64
+        && res.oversized.frame_size_bytes == 2869402232u64 && res.oversized.outgoing_bytes == 0u64 && res.oversized.has_largest_local && res.oversized.largest_local_slot_id == 407u64
+        && res.oversized.largest_local_size_bytes == 956452632u32;
+
+    require_true(empty_ok && oversized_ok);
+}

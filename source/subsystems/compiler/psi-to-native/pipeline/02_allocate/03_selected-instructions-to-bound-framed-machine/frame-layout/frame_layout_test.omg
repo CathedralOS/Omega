@@ -411,3 +411,132 @@ public machine test_arm64_link_register_and_low_preservation()
     );
     assert_eq_u8(r_bad_loan.status, |fl|::LAYOUT_ERR_NON_CANONICAL);
 }
+
+// 1:1 port of `frames_past_the_shared_displacement_reach_are_refused_by_name`.
+public machine test_oversized_frame_diagnostic_and_boundary_limit()
+    satisfies FrameLayoutTests::run
+    crashes? Trap
+{
+    let sysv: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
+        abi: |fl|::ABI_SYSV_AMD64,
+        continuation_kind: |fl|::CUSTODY_CALLER_STACK,
+        preservation_placement: |fl|::PRESERVE_ABOVE_LOCALS,
+        stack_alignment_bytes: 16u32,
+        entry_residue_bytes: 8u64,
+        red_zone_bytes: 128u64,
+        return_or_link_size_bytes: 8u32,
+        commit_granule_bytes: 4096u64
+    };
+    let arm64: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
+        abi: |fl|::ABI_AAPCS64,
+        continuation_kind: |fl|::CUSTODY_LINK_REGISTER,
+        preservation_placement: |fl|::PRESERVE_BELOW_LOCALS,
+        stack_alignment_bytes: 16u32,
+        entry_residue_bytes: 0u64,
+        red_zone_bytes: 0u64,
+        return_or_link_size_bytes: 8u32,
+        commit_granule_bytes: 4096u64
+    };
+    let empty_out: [|fl|::OutgoingArgSlotIn; 1] = [|fl|::OutgoingArgSlotIn { slot_id: 0u64, invocation_site: 0u64, is_value_copy: false, abi_stack_byte_offset: 0u32, byte_size: 8u32, alignment: 8u32 }];
+    let empty_loans: [u64; 1] = [0u64];
+    let zc: |fl|::CalleeSaveFrameSlot = |fl|::CalleeSaveFrameSlot {
+        abstract_slot: 0u16,
+        storage_view: 0u16,
+        frame_offset_bytes: 0u64,
+        size_bytes: 8u64,
+        alignment_bytes: 8u64
+    };
+    mutable cs_slots: [|fl|::CalleeSaveFrameSlot; 1] = [zc];
+    let zl: |fl|::PlacedLocalSlot = |fl|::PlacedLocalSlot {
+        slot_id: 0u64,
+        frame_offset_bytes: 0u64,
+        size_bytes: 0u32,
+        alignment_bytes: 0u32
+    };
+    mutable placed: [|fl|::PlacedLocalSlot; 2] = [zl, zl];
+
+    // 1. Frame just inside MAX_FRAME_BYTES (2,147,483,632 -> aligned to 2,147,483,640 <= i32::MAX with alignment 16) succeeds.
+    let inside_local: [|fl|::LocalSlotIn; 1] = [|fl|::LocalSlotIn { slot_id: 711u64, is_spill: false, byte_size: 2147483632u32, alignment: 16u32 }];
+    let r_ok: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        sysv,
+        |fl|::POLICY_STANDARD,
+        false,
+        false,
+        @empty_out[..],
+        0u64,
+        @inside_local[..],
+        1u64,
+        @empty_loans[..],
+        0u64,
+        0u64,
+        @mutable cs_slots[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_ok.status, |fl|::LAYOUT_OK);
+    assert_eq_u64(r_ok.frame_size_bytes, 2147483640u64);
+
+    // 2. Local of 0x8000_0000 (2,147,483,648) bytes exceeds i32::MAX and reports outgoing bytes + largest local.
+    let oversized_locals: [|fl|::LocalSlotIn; 2] = [
+        |fl|::LocalSlotIn {
+            slot_id: 3u64,
+            is_spill: false,
+            byte_size: 64u32,
+            alignment: 8u32
+        },
+        |fl|::LocalSlotIn {
+            slot_id: 711u64,
+            is_spill: false,
+            byte_size: 2147483648u32,
+            alignment: 8u32
+        }
+    ];
+    let r_sysv_over: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        sysv,
+        |fl|::POLICY_STANDARD,
+        false,
+        false,
+        @empty_out[..],
+        0u64,
+        @oversized_locals[..],
+        2u64,
+        @empty_loans[..],
+        0u64,
+        0u64,
+        @mutable cs_slots[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_sysv_over.status, |fl|::LAYOUT_ERR_EXCEEDS_MAX_FRAME);
+    assert_eq_u64(r_sysv_over.outgoing_byte_size, 0u64);
+    match r_sysv_over.frame_size_bytes > |fl|::MAX_FRAME_BYTES && r_sysv_over.has_largest_local {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    assert_eq_u64(r_sysv_over.largest_local_slot_id, 711u64);
+    assert_eq_u32(r_sysv_over.largest_local_size_bytes, 2147483648u32);
+
+    let r_arm64_over: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        arm64,
+        |fl|::POLICY_STANDARD,
+        false,
+        false,
+        @empty_out[..],
+        0u64,
+        @oversized_locals[..],
+        2u64,
+        @empty_loans[..],
+        0u64,
+        0u64,
+        @mutable cs_slots[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_arm64_over.status, |fl|::LAYOUT_ERR_EXCEEDS_MAX_FRAME);
+    assert_eq_u64(r_arm64_over.outgoing_byte_size, 0u64);
+    assert_eq_u64(r_arm64_over.largest_local_slot_id, 711u64);
+    assert_eq_u32(r_arm64_over.largest_local_size_bytes, 2147483648u32);
+}

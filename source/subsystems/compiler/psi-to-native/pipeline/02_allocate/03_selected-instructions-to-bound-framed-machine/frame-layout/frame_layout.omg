@@ -26,8 +26,8 @@ public const LAYOUT_ERR_OVERFLOW: u8 = 2u8;
 public const LAYOUT_ERR_EXCEEDS_MAX_FRAME: u8 = 3u8;
 public const LAYOUT_ERR_CAPACITY: u8 = 4u8;
 
-// 2 GiB addressable frame ceiling (matches `MAX_FRAME_BYTES`).
-public const MAX_FRAME_BYTES: u64 = 2147483648u64;
+// Maximum nonnegative i32-addressable frame extent (matches `frame-admission::MAX_FRAME_BYTES`).
+public const MAX_FRAME_BYTES: u64 = 2147483647u64;
 
 public data TargetFrameContract [copy] {
     abi: u8;
@@ -82,6 +82,9 @@ public data FunctionFrameLayoutResult [copy] {
     return_offset_bytes: u64;
     probe_interval_bytes: u64;
     probe_touches: u32;
+    has_largest_local: bool;
+    largest_local_slot_id: u64;
+    largest_local_size_bytes: u32;
 }
 
 public data CheckedU64 [copy] {
@@ -206,7 +209,57 @@ machine err_layout(
         return_custody_kind: RET_CALLER_STACK,
         return_offset_bytes: 0u64,
         probe_interval_bytes: 0u64,
-        probe_touches: 0u32
+        probe_touches: 0u32,
+        has_largest_local: false,
+        largest_local_slot_id: 0u64,
+        largest_local_size_bytes: 0u32
+    }
+}
+
+machine scan_largest_placed_local(
+    local_index: u64,
+    local_count: u64,
+    out_locals: @[PlacedLocalSlot],
+    has_largest: bool,
+    best_slot_id: u64,
+    best_size_bytes: u32,
+    outgoing_extent: u64,
+    frame_size: u64
+) -> FunctionFrameLayoutResult
+    requires local_count <= out_locals.length
+    requires local_index <= local_count
+    terminates by local_count - local_index
+{
+    match local_index < local_count {
+        false ->
+            FunctionFrameLayoutResult {
+                status: LAYOUT_ERR_EXCEEDS_MAX_FRAME,
+                outgoing_byte_size: outgoing_extent,
+                outgoing_shadow_bytes: 0u32,
+                frame_size_bytes: frame_size,
+                red_zone_resident_bytes: 0u64,
+                committed_bytes: 0u64,
+                return_custody_kind: RET_CALLER_STACK,
+                return_offset_bytes: 0u64,
+                probe_interval_bytes: 0u64,
+                probe_touches: 0u32,
+                has_largest_local: has_largest,
+                largest_local_slot_id: best_slot_id,
+                largest_local_size_bytes: best_size_bytes
+            },
+        true -> {
+            let slot: PlacedLocalSlot = out_locals[local_index];
+            let takes_best: bool = !has_largest || slot.size_bytes >= best_size_bytes;
+            let next_slot_id: u64 = match takes_best {
+                true -> slot.slot_id,
+                false -> best_slot_id
+            };
+            let next_size_bytes: u32 = match takes_best {
+                true -> slot.size_bytes,
+                false -> best_size_bytes
+            };
+            scan_largest_placed_local(local_index + 1u64, local_count, out_locals, true, next_slot_id, next_size_bytes, outgoing_extent, frame_size)
+        }
     }
 }
 
@@ -1019,7 +1072,7 @@ machine finish_layout_checks(
     requires local_count <= out_locals.length
 {
     match frame_size > MAX_FRAME_BYTES {
-        true -> err_layout(LAYOUT_ERR_EXCEEDS_MAX_FRAME),
+        true -> scan_largest_placed_local(0u64, local_count, out_locals, false, 0u64, 0u32, outgoing_extent, frame_size),
         false -> {
             match !verify_locals_disjoint_and_in_bounds(0u64, local_count, frame_size, out_locals) {
                 true -> err_layout(LAYOUT_ERR_NON_CANONICAL),
@@ -1038,7 +1091,10 @@ machine finish_layout_checks(
                                 return_custody_kind: ret_kind,
                                 return_offset_bytes: ret_offset,
                                 probe_interval_bytes: granule,
-                                probe_touches: touches_u64 as u32
+                                probe_touches: touches_u64 as u32,
+                                has_largest_local: false,
+                                largest_local_slot_id: 0u64,
+                                largest_local_size_bytes: 0u32
                             }
                     }
                 }
