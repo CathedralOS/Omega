@@ -358,45 +358,32 @@ data EffectScanResult [copy] {
     count: u64;
 }
 
-machine scan_reference_outputs_loop(
+machine scan_reference_outputs(
     outputs: @[ReferenceOutputRow],
-    idx: u64,
+    index: u64,
     formal_count: u64,
-    acc: u64
+    effects: u64
 ) -> EffectScanResult
-    requires idx <= outputs.length
-    requires acc <= idx
-    terminates by outputs.length - idx
+    requires index <= outputs.length
+    requires effects <= index
+    terminates by outputs.length - index
 {
-    transition idx < outputs.length {
-        true -> {
-            let row: ReferenceOutputRow = outputs[idx];
-            let pos: u64 = row.destination_param as u64;
-            transition pos < formal_count {
-                false -> EffectScanResult { ok: false, count: 0u64 },
-                true -> {
-                    transition row.valid_location {
-                        false -> EffectScanResult { ok: false, count: 0u64 },
-                        true -> {
-                            transition row.is_owned_slot {
-                                false -> scan_reference_outputs_loop(outputs, idx + 1u64, formal_count, acc),
-                                true -> {
-                                    transition row.debts_valid {
-                                        false -> EffectScanResult { ok: false, count: 0u64 },
-                                        true -> scan_reference_outputs_loop(outputs, idx + 1u64, formal_count, acc + 1u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    transition {
+        index >= outputs.length -> EffectScanResult { ok: true, count: effects },
+        _ -> {
+            let output: ReferenceOutputRow = outputs[index];
+            transition {
+                (output.destination_param as u64) >= formal_count || !output.valid_location -> EffectScanResult { ok: false, count: 0u64 },
+                // Only an exact owned slot carries this output's debts.
+                !output.is_owned_slot -> scan_reference_outputs(outputs, index + 1u64, formal_count, effects),
+                !output.debts_valid -> EffectScanResult { ok: false, count: 0u64 },
+                _ -> scan_reference_outputs(outputs, index + 1u64, formal_count, effects + 1u64)
             }
-        },
-        false -> EffectScanResult { ok: true, count: acc }
+        }
     }
 }
 
-// 1:1 with `provider_invocation_with_write_effect_indexed`.
+// Mirrors provider_invocation_with_write_effect_indexed.
 public machine plan_provider_invocation(
     slot_kind: u8,
     formal_count: u64,
@@ -406,85 +393,44 @@ public machine plan_provider_invocation(
     has_result_regions: bool,
     has_result_place: bool
 ) -> ProviderInvocationPlan {
-    transition args.length != formal_count {
-        true -> ProviderInvocationPlan {
-                ok: false,
-                invalidates_contents: false,
-                effect_count: 0u64,
-                result_source: RESULT_SOURCE_NONE
-            },
-        false -> {
-            transition slot_kind == SLOT_ACCESS_ORIGINS {
-                true -> ProviderInvocationPlan {
-                        ok: false,
-                        invalidates_contents: false,
-                        effect_count: 0u64,
-                        result_source: RESULT_SOURCE_NONE
-                    },
-                false -> {
-                    let arg_res: ArgScanResult = scan_provider_args_loop(args, 0u64, write_effect, false);
-                    transition arg_res.ok {
-                        false -> ProviderInvocationPlan {
-                                ok: false,
-                                invalidates_contents: false,
-                                effect_count: 0u64,
-                                result_source: RESULT_SOURCE_NONE
-                            },
-                        true -> {
-                            let eff_res: EffectScanResult = scan_reference_outputs_loop(ref_outputs, 0u64, formal_count, 0u64);
-                            transition eff_res.ok {
-                                false ->
-                                    ProviderInvocationPlan {
-                                        ok: false,
-                                        invalidates_contents: false,
-                                        effect_count: 0u64,
-                                        result_source: RESULT_SOURCE_NONE
-                                    },
-                                true -> {
-                                    transition has_result_regions {
-                                        true -> {
-                                            transition has_result_place {
-                                                true ->
-                                                    ProviderInvocationPlan {
-                                                        ok: true,
-                                                        invalidates_contents: arg_res.invalidates_contents,
-                                                        effect_count: eff_res.count,
-                                                        result_source: RESULT_SOURCE_REFERENCE_REGIONS
-                                                    },
-                                                false ->
-                                                    ProviderInvocationPlan {
-                                                        ok: false,
-                                                        invalidates_contents: false,
-                                                        effect_count: 0u64,
-                                                        result_source: RESULT_SOURCE_NONE
-                                                    }
-                                            }
-                                        },
-                                        false -> {
-                                            transition has_result_place {
-                                                true ->
-                                                    ProviderInvocationPlan {
-                                                        ok: true,
-                                                        invalidates_contents: arg_res.invalidates_contents,
-                                                        effect_count: eff_res.count,
-                                                        result_source: RESULT_SOURCE_BOUNDARY_SLOTS
-                                                    },
-                                                false ->
-                                                    ProviderInvocationPlan {
-                                                        ok: true,
-                                                        invalidates_contents: arg_res.invalidates_contents,
-                                                        effect_count: eff_res.count,
-                                                        result_source: RESULT_SOURCE_NONE
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
+    let invalid: ProviderInvocationPlan = ProviderInvocationPlan {
+        ok: false,
+        invalidates_contents: false,
+        effect_count: 0u64,
+        result_source: RESULT_SOURCE_NONE
+    };
+    transition {
+        args.length != formal_count || slot_kind == SLOT_ACCESS_ORIGINS -> invalid,
+        has_result_regions && !has_result_place -> invalid,
+        _ -> {
+            let arguments: ArgScanResult = scan_provider_args_loop(args, 0u64, write_effect, false);
+            transition {
+                !arguments.ok -> invalid,
+                _ -> {
+                    let effects: EffectScanResult = scan_reference_outputs(ref_outputs, 0u64, formal_count, 0u64);
+                    transition {
+                        !effects.ok -> invalid,
+                        _ ->
+                            ProviderInvocationPlan {
+                                ok: true,
+                                invalidates_contents: arguments.invalidates_contents,
+                                effect_count: effects.count,
+                                result_source: result_source(has_result_regions, has_result_place)
                             }
-                        }
                     }
                 }
             }
+        }
+    }
+
+    machine result_source(
+        has_result_regions: bool,
+        has_result_place: bool
+    ) -> u8 {
+        transition {
+            has_result_regions -> RESULT_SOURCE_REFERENCE_REGIONS,
+            has_result_place -> RESULT_SOURCE_BOUNDARY_SLOTS,
+            _ -> RESULT_SOURCE_NONE
         }
     }
 }

@@ -706,6 +706,82 @@ fn reference_type(
 }
 
 #[test]
+fn owned_slot_lookup_matches_the_full_inventory() {
+    use crate::descriptor_lifetimes::StructuralTypeIndex;
+    use terminal_psi::ArrayExtent;
+
+    let scalar = scalar_type(1);
+    let reference = reference_type(2, scalar.id, StructuralAccess::SharedBorrow);
+    let array = |id, length| StructuralTypeDeclaration {
+        shape: StructuralTypeShape::FixedArray {
+            element: reference.id,
+            length,
+        },
+        ..scalar_type(id)
+    };
+    let fixed = array(3, ArrayExtent::Literal(17));
+    let symbolic = array(
+        4,
+        ArrayExtent::Parameter {
+            owner: MachineId::new(1).unwrap(),
+            value: ValueId::new(1).unwrap(),
+        },
+    );
+    let opaque = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::TypeParameter,
+        ..scalar_type(5)
+    };
+    // The inventory preserves declaration order. Its sorted index must
+    // still find fields on either side of the middle entry.
+    let field_id = |id| semantic_vocabulary::StructuralFieldId::new(id).unwrap();
+    let record = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::Record {
+            fields: [3, 1, 2]
+                .into_iter()
+                .map(|id| terminal_psi::StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: field_id(id),
+                    identity: terminal_psi::TerminalIdentityIndex(id as u32),
+                    relevance: language_core::BindingRelevance::Relevant,
+                    field_type: terminal_psi::StructuralFieldType::Structural(reference.id),
+                    storage: None,
+                })
+                .collect(),
+            storage: terminal_psi::StructuralRecordStorage::Packed,
+        },
+        ..scalar_type(6)
+    };
+    let types = [scalar, reference, fixed, symbolic, opaque, record];
+    let index = StructuralTypeIndex::new(&types);
+    let root = PlaceId::new(1).unwrap();
+    let kind = DescriptorSlotKind::References;
+    for declaration in &types {
+        let slots = kind.owned_slots_indexed(&index, root, declaration.id);
+        let check = |path: &[DescriptorPathSegment]| {
+            let expected = slots.as_ref().map(|slots| {
+                slots
+                    .iter()
+                    .any(|slot| slot.root == root && slot.path == path)
+            });
+            assert_eq!(
+                kind.contains_owned_slot_indexed(&index, declaration.id, path),
+                expected
+            );
+        };
+        check(&[]);
+        for id in 1..=4 {
+            check(&[DescriptorPathSegment::Field(field_id(id))]);
+        }
+        for position in [0, 8, 16, 17] {
+            let element = DescriptorPathSegment::FixedIndex(position);
+            check(&[element]);
+            check(&[element, DescriptorPathSegment::Referent]);
+        }
+    }
+}
+
+#[test]
 fn retained_debts_follow_symbolic_elements_without_reentering_the_same_carrier() {
     use crate::descriptor_lifetimes::StructuralTypeIndex;
     use terminal_psi::{ArrayExtent, StructuralMultiplicity, StructuralParameterDeclaration};

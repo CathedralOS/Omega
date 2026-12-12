@@ -114,6 +114,17 @@ pub fn provider_invocation(
     )
 }
 
+fn provider_shape_matches(
+    slot_kind: DescriptorSlotKind,
+    declaration: &terminal_psi::BoundaryMachineDeclaration,
+    actuals: &[StructuralArgument],
+    result: Option<&terminal_psi::StructuralOperationResult>,
+) -> bool {
+    slot_kind != DescriptorSlotKind::AccessOrigins
+        && actuals.len() == declaration.structural_parameters.len()
+        && (declaration.result_reference_regions.is_empty() || result.is_some())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_invocation_with_write_effect(
     operation: semantic_vocabulary::OperationId,
@@ -125,9 +136,7 @@ pub(crate) fn provider_invocation_with_write_effect(
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
     write_effect: ProviderWriteEffect,
 ) -> Option<DescriptorInvocation> {
-    if actuals.len() != declaration.structural_parameters.len()
-        || slot_kind == DescriptorSlotKind::AccessOrigins
-    {
+    if !provider_shape_matches(slot_kind, declaration, actuals, result) {
         return None;
     }
     let type_index = StructuralTypeIndex::new(types);
@@ -146,7 +155,7 @@ pub(crate) fn provider_invocation_with_write_effect(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_invocation_with_write_effect_indexed(
     operation: semantic_vocabulary::OperationId,
-    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    types: &StructuralTypeIndex<'_>,
     slot_kind: DescriptorSlotKind,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
     actuals: &[StructuralArgument],
@@ -154,9 +163,7 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
     write_effect: ProviderWriteEffect,
 ) -> Option<DescriptorInvocation> {
-    if actuals.len() != declaration.structural_parameters.len()
-        || slot_kind == DescriptorSlotKind::AccessOrigins
-    {
+    if !provider_shape_matches(slot_kind, declaration, actuals, result) {
         return None;
     }
     let mut arguments = Vec::with_capacity(actuals.len());
@@ -175,26 +182,19 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
             &actual.path,
             None,
         ));
-        if write_effect != ProviderWriteEffect::None {
-            invalidates_contents |=
+        if !invalidates_contents && write_effect != ProviderWriteEffect::None {
+            invalidates_contents =
                 slot_kind.may_write_indirect_contents_indexed(types, root, actual);
         }
     }
     let mut effects = Vec::new();
     for (output_index, output) in declaration.reference_outputs.iter().enumerate() {
-        let (place, root_type) = match output.destination {
-            BoundaryReferenceDestination::Parameter(position) => {
-                let formal = declaration
-                    .structural_parameters
-                    .get(usize::try_from(position).ok()?)?;
-                (formal.place, formal.structural_type)
-            }
-        };
-        let location = types.descriptor_location(place, root_type, &output.path, None)?;
-        if !slot_kind
-            .owned_slots_indexed(types, place, root_type)?
-            .contains(&location)
-        {
+        let BoundaryReferenceDestination::Parameter(position) = output.destination;
+        let parameter = usize::try_from(position).ok()?;
+        let formal = declaration.structural_parameters.get(parameter)?;
+        let location =
+            types.descriptor_location(formal.place, formal.structural_type, &output.path, None)?;
+        if !slot_kind.contains_owned_slot_indexed(types, formal.structural_type, &location.path)? {
             continue;
         }
         let lifetime_dependencies = crate::references::provider_lifetime_debts(
@@ -211,19 +211,15 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
             lifetime_dependencies,
             is_access_view: false,
         })];
-        match output.destination {
-            BoundaryReferenceDestination::Parameter(position) => {
-                effects.push(DescriptorStoredEffect {
-                    parameter: usize::try_from(position).ok()?,
-                    steps: location
-                        .path
-                        .into_iter()
-                        .map(DescriptorContentsStep::Address)
-                        .collect(),
-                    origins,
-                })
-            }
-        }
+        effects.push(DescriptorStoredEffect {
+            parameter,
+            steps: location
+                .path
+                .into_iter()
+                .map(DescriptorContentsStep::Address)
+                .collect(),
+            origins,
+        });
     }
     let results = if !declaration.result_reference_regions.is_empty() {
         super::public_result_slots_indexed(types, slot_kind, declaration, result?.place)?
@@ -232,8 +228,9 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
     } else {
         Vec::new()
     };
-    let result = (!results.is_empty())
-        .then(|| crate::descriptor_lifetimes::DescriptorLocation::whole(result.unwrap().place));
+    let result = result
+        .filter(|_| !results.is_empty())
+        .map(|result| DescriptorLocation::whole(result.place));
     Some(DescriptorInvocation {
         native_address_arguments: Vec::new(),
         scalar_arguments: Vec::new(),
