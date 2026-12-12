@@ -86,7 +86,6 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
         .data_payload_fields
         .iter_from(cohort.resolved_data_payload_fields)
         .map(|(_, field)| (field.symbol, &field.type_reference));
-    let mut rows = Vec::new();
     for (symbol, reference) in parameters
         .chain(results)
         .chain(requirement_results)
@@ -99,16 +98,13 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
         };
         let owner = declaration_of(source, symbol);
         if owner.is_valid() && names_nothing(source, name) {
-            rows.push((owner, name));
+            program.record_deferred_refusal_with_detail(
+                owner,
+                DeferredRequest::UndeclaredTypeName,
+                name.source_span(),
+                format!("`{}`", name.as_str()),
+            );
         }
-    }
-    for (owner, name) in rows {
-        program.record_deferred_refusal_with_detail(
-            owner,
-            DeferredRequest::UndeclaredTypeName,
-            name.source_span(),
-            format!("`{}`", name.as_str()),
-        );
     }
 }
 
@@ -116,29 +112,33 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
 /// to nothing. Generic arguments are not entered.
 fn unresolved_name<'p>(
     source: &'p resolved::SymbolResolvedTrees,
-    reference: &'p TypeReference,
+    mut reference: &'p TypeReference,
 ) -> Option<&'p DiagnosticName> {
-    match reference {
-        TypeReference::Named { symbol, name, .. } => (!symbol.is_valid()).then_some(name),
-        TypeReference::Generic(application) => {
-            (!application.base_symbol.is_valid()).then_some(&application.base_name)
+    loop {
+        match reference {
+            TypeReference::Named { symbol, name, .. } => {
+                return (!symbol.is_valid()).then_some(name);
+            }
+            TypeReference::Generic(application) => {
+                return (!application.base_symbol.is_valid()).then_some(&application.base_name);
+            }
+            TypeReference::Reference(inner) => {
+                reference = source.child_type_reference(inner.referee);
+            }
+            TypeReference::FixedArray(array) => {
+                reference = source.child_type_reference(array.element_type);
+            }
+            TypeReference::Slice(slice) => {
+                reference = source.child_type_reference(slice.element_type);
+            }
+            TypeReference::Constrained(constrained) => {
+                reference = source.child_type_reference(constrained.base_type);
+            }
+            TypeReference::AliasUse { .. }
+            | TypeReference::ConstExpression(_)
+            | TypeReference::Callable { .. }
+            | TypeReference::Unit => return None,
         }
-        TypeReference::Reference(reference) => {
-            unresolved_name(source, source.child_type_reference(reference.referee))
-        }
-        TypeReference::FixedArray(array) => {
-            unresolved_name(source, source.child_type_reference(array.element_type))
-        }
-        TypeReference::Slice(slice) => {
-            unresolved_name(source, source.child_type_reference(slice.element_type))
-        }
-        TypeReference::Constrained(constrained) => {
-            unresolved_name(source, source.child_type_reference(constrained.base_type))
-        }
-        TypeReference::AliasUse { .. }
-        | TypeReference::ConstExpression(_)
-        | TypeReference::Callable { .. }
-        | TypeReference::Unit => None,
     }
 }
 
@@ -161,20 +161,25 @@ fn declaration_of(
     SymbolHandle::invalid()
 }
 
-/// Whether a written plain path selects no top-level declaration of any
-/// kind where it is written.
-fn names_nothing(source: &resolved::SymbolResolvedTrees, name: &DiagnosticName) -> bool {
-    let span = name.source_span();
-    let spelled = name.as_str();
-    let plain_path = !spelled.is_empty()
+fn is_plain_type_path(spelled: &str) -> bool {
+    !spelled.is_empty()
         && spelled.split("::").all(|segment| {
             !segment.is_empty()
                 && segment
                     .chars()
                     .all(|character| character == '_' || character.is_alphanumeric())
-        });
-    span.span.start != span.span.end
-        && plain_path
+        })
+}
+
+/// Whether a written plain path selects no top-level declaration of any
+/// kind where it is written.
+fn names_nothing(source: &resolved::SymbolResolvedTrees, name: &DiagnosticName) -> bool {
+    let span = name.source_span();
+    if span.span.start == span.span.end {
+        return false;
+    }
+    let spelled = name.as_str();
+    is_plain_type_path(spelled)
         && source
             .symbols
             .lookup_top_level_by_name_and_kinds_from_source_matching(
@@ -184,4 +189,21 @@ fn names_nothing(source: &resolved::SymbolResolvedTrees, name: &DiagnosticName) 
                 |_| true,
             )
             == crate::source_symbols::SymbolLookup::NotFound
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plain_type_path;
+
+    #[test]
+    fn plain_type_path_accepts_qualified_identifiers_and_rejects_malformed_spellings() {
+        assert!(is_plain_type_path("Nope"));
+        assert!(is_plain_type_path("Outer::Inner_2"));
+        assert!(!is_plain_type_path(""));
+        assert!(!is_plain_type_path("::Leading"));
+        assert!(!is_plain_type_path("Trailing::"));
+        assert!(!is_plain_type_path("Outer::::Inner"));
+        assert!(!is_plain_type_path("|pkg|::Name"));
+        assert!(!is_plain_type_path("Outer:Inner"));
+    }
 }
