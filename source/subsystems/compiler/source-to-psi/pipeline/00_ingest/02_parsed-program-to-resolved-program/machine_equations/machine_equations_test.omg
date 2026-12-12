@@ -1,0 +1,455 @@
+use argument_closure_and_scan.omg as acs;
+
+public trait MachineEquationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Argument closure lattice distinguishes closed const decls, open type binders, and open const binders.
+public machine test_argument_closure_lattice_and_fixed_array_lengths()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let absent: u32 = |acs|::ME_ABSENT;
+    // Symbols:
+    //   0: closed data u8
+    //   1: const declaration LEN
+    //   2: open TypeParameter T (TypeBinder)
+    //   3: open TypeParameter N (ConstBinder)
+    let symbols: [|acs|::SymbolEntry; 4] = [
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_OTHER,
+            binder_closure: |acs|::CLOSURE_CLOSED,
+            has_structural_equations: false
+        },
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_CONST_DECL,
+            binder_closure: |acs|::CLOSURE_CLOSED,
+            has_structural_equations: false
+        },
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_TYPE_PARAM,
+            binder_closure: |acs|::CLOSURE_TYPE_BINDER,
+            has_structural_equations: false
+        },
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_TYPE_PARAM,
+            binder_closure: |acs|::CLOSURE_CONST_BINDER,
+            has_structural_equations: false
+        }
+    ];
+    // TypeRefs:
+    //   0: Named(u8)
+    //   1: FixedArray([u8; LEN]) -> Closed because LEN is SYM_KIND_CONST_DECL
+    //   2: Named(T) -> TypeBinder
+    //   3: FixedArray([T; LEN]) -> TypeBinder
+    //   4: FixedArray([T; N]) -> ConstBinder
+    let type_refs: [|acs|::ResolvedTypeRefNode; 5] = [
+        |acs|::ResolvedTypeRefNode {
+            kind: |acs|::TREF_NAMED,
+            symbol: 0u32,
+            child_ref: absent,
+            length_kind: 0u32,
+            length_symbol: absent,
+            arg_start: 0u32,
+            arg_count: 0u32
+        },
+        |acs|::ResolvedTypeRefNode {
+            kind: |acs|::TREF_FIXED_ARRAY,
+            symbol: absent,
+            child_ref: 0u32,
+            length_kind: |acs|::LEN_CONST_PARAM,
+            length_symbol: 1u32,
+            arg_start: 0u32,
+            arg_count: 0u32
+        },
+        |acs|::ResolvedTypeRefNode {
+            kind: |acs|::TREF_NAMED,
+            symbol: 2u32,
+            child_ref: absent,
+            length_kind: 0u32,
+            length_symbol: absent,
+            arg_start: 0u32,
+            arg_count: 0u32
+        },
+        |acs|::ResolvedTypeRefNode {
+            kind: |acs|::TREF_FIXED_ARRAY,
+            symbol: absent,
+            child_ref: 2u32,
+            length_kind: |acs|::LEN_CONST_PARAM,
+            length_symbol: 1u32,
+            arg_start: 0u32,
+            arg_count: 0u32
+        },
+        |acs|::ResolvedTypeRefNode {
+            kind: |acs|::TREF_FIXED_ARRAY,
+            symbol: absent,
+            child_ref: 2u32,
+            length_kind: |acs|::LEN_CONST_PARAM,
+            length_symbol: 3u32,
+            arg_start: 0u32,
+            arg_count: 0u32
+        }
+    ];
+    let args: [|acs|::StaticArgNode; 3] = [
+        |acs|::StaticArgNode {
+            symbol: absent,
+            type_ref: 1u32,
+            child_arg_start: 0u32,
+            child_arg_count: 0u32
+        },
+        |acs|::StaticArgNode {
+            symbol: absent,
+            type_ref: 3u32,
+            child_arg_start: 0u32,
+            child_arg_count: 0u32
+        },
+        |acs|::StaticArgNode {
+            symbol: absent,
+            type_ref: 4u32,
+            child_arg_start: 0u32,
+            child_arg_count: 0u32
+        }
+    ];
+    let arg_handles: [u32; 3] = [0u32, 1u32, 2u32];
+    let type_arg_handles: [u32; 1] = [absent];
+    mutable worklist: [|acs|::ClosureWorkItem; 16];
+
+    assert_eq_u32(
+        |acs|::classify_selected_arguments(
+            0u32,
+            1u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            32u64
+        ),
+        |acs|::CLOSURE_CLOSED
+    );
+    assert_eq_u32(
+        |acs|::classify_selected_arguments(
+            1u32,
+            1u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            32u64
+        ),
+        |acs|::CLOSURE_TYPE_BINDER
+    );
+    assert_eq_u32(
+        |acs|::classify_selected_arguments(
+            2u32,
+            1u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            32u64
+        ),
+        |acs|::CLOSURE_CONST_BINDER
+    );
+}
+
+// 2. Single-pass call completion routes closed partial tuples, skips complete TypeBinder tuples, and refuses open ConstBinders and noncall machine args.
+public machine test_decide_call_completion_routing()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let absent: u32 = |acs|::ME_ABSENT;
+    // Symbols:
+    //   0: closed type u32
+    //   1: open TypeBinder T
+    //   2: open ConstBinder N
+    //   3: machine with unsolved structural equations
+    let symbols: [|acs|::SymbolEntry; 4] = [
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_OTHER,
+            binder_closure: |acs|::CLOSURE_CLOSED,
+            has_structural_equations: false
+        },
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_TYPE_PARAM,
+            binder_closure: |acs|::CLOSURE_TYPE_BINDER,
+            has_structural_equations: false
+        },
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_TYPE_PARAM,
+            binder_closure: |acs|::CLOSURE_CONST_BINDER,
+            has_structural_equations: false
+        },
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_MACHINE,
+            binder_closure: |acs|::CLOSURE_CLOSED,
+            has_structural_equations: true
+        }
+    ];
+    let type_refs: [|acs|::ResolvedTypeRefNode; 1] = [|acs|::ResolvedTypeRefNode { kind: |acs|::TREF_UNIT, symbol: absent, child_ref: absent, length_kind: 0u32, length_symbol: absent, arg_start: 0u32, arg_count: 0u32 }];
+    let args: [|acs|::StaticArgNode; 4] = [
+        |acs|::StaticArgNode {
+            symbol: 0u32,
+            type_ref: absent,
+            child_arg_start: 0u32,
+            child_arg_count: 0u32
+        },
+        |acs|::StaticArgNode {
+            symbol: 1u32,
+            type_ref: absent,
+            child_arg_start: 0u32,
+            child_arg_count: 0u32
+        },
+        |acs|::StaticArgNode {
+            symbol: 2u32,
+            type_ref: absent,
+            child_arg_start: 0u32,
+            child_arg_count: 0u32
+        },
+        |acs|::StaticArgNode {
+            symbol: 3u32,
+            type_ref: absent,
+            child_arg_start: 0u32,
+            child_arg_count: 0u32
+        }
+    ];
+    // Slices: [0] closed partial, [1, 0] complete TypeBinder, [2, 0] complete ConstBinder, [1] partial TypeBinder, [3] noncall machine arg
+    let arg_handles: [u32; 7] = [0u32, 1u32, 0u32, 2u32, 0u32, 1u32, 3u32];
+    let type_arg_handles: [u32; 1] = [absent];
+    let callee_params: [|acs|::MachineParamSpec; 2] = [
+        |acs|::MachineParamSpec {
+            kind: |acs|::PARAM_KIND_TYPE,
+            mentioned_in_signature_or_eq: false
+        },
+        |acs|::MachineParamSpec {
+            kind: |acs|::PARAM_KIND_CONST,
+            mentioned_in_signature_or_eq: false
+        }
+    ];
+    mutable worklist: [|acs|::ClosureWorkItem; 16];
+
+    // Closed partial tuple (1 of 2 args) -> COMPLETE
+    assert_eq_u32(
+        |acs|::decide_call_completion(
+            true,
+            2u64,
+            @callee_params[..],
+            0u32,
+            1u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            32u64
+        ),
+        |acs|::CALL_DECISION_COMPLETE
+    );
+    // Complete tuple with open TypeBinder (2 of 2 args) -> SKIP (stays for predicate checker)
+    assert_eq_u32(
+        |acs|::decide_call_completion(
+            true,
+            2u64,
+            @callee_params[..],
+            1u32,
+            2u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            32u64
+        ),
+        |acs|::CALL_DECISION_SKIP
+    );
+    // Complete tuple with open ConstBinder -> ERR_OPEN_BINDER
+    assert_eq_u32(
+        |acs|::decide_call_completion(
+            true,
+            2u64,
+            @callee_params[..],
+            3u32,
+            2u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            32u64
+        ),
+        |acs|::CALL_DECISION_ERR_OPEN_BINDER
+    );
+    // Partial tuple with open TypeBinder -> ERR_OPEN_BINDER
+    assert_eq_u32(
+        |acs|::decide_call_completion(
+            true,
+            2u64,
+            @callee_params[..],
+            5u32,
+            1u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            32u64
+        ),
+        |acs|::CALL_DECISION_ERR_OPEN_BINDER
+    );
+    // Non-requirement static arg selecting structural-equation machine -> ERR_NONCALL_ARG
+    assert_eq_u32(
+        |acs|::decide_call_completion(
+            true,
+            2u64,
+            @callee_params[..],
+            6u32,
+            1u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            32u64
+        ),
+        |acs|::CALL_DECISION_ERR_NONCALL_ARG
+    );
+}
+
+// 3. Completion parameter-position planner detects zero-clone direct path and enforces non-equation parameter rules.
+public machine test_plan_equation_positions()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct_params: [|acs|::MachineParamSpec; 3] = [
+        |acs|::MachineParamSpec {
+            kind: |acs|::PARAM_KIND_TYPE,
+            mentioned_in_signature_or_eq: false
+        },
+        |acs|::MachineParamSpec {
+            kind: |acs|::PARAM_KIND_CONST,
+            mentioned_in_signature_or_eq: false
+        },
+        |acs|::MachineParamSpec {
+            kind: |acs|::PARAM_KIND_VALUE,
+            mentioned_in_signature_or_eq: false
+        }
+    ];
+    mutable positions: [u32; 4];
+    let direct: |acs|::PositionPlanResult = |acs|::plan_equation_positions(@direct_params[..], 2u64, 1u64, @mutable positions[..]);
+    assert_eq_u32(direct.status, |acs|::PLAN_OK);
+    assert_eq_u64(direct.prefix_count, 1u64);
+    assert_eq_u64(direct.equation_param_count, 3u64);
+    assert_eq_bool(direct.all_positions_direct, true);
+
+    // Mixed with explicit Machine param at index 0 (supplied in prefix_count=2)
+    let mixed_params: [|acs|::MachineParamSpec; 3] = [
+        |acs|::MachineParamSpec {
+            kind: |acs|::PARAM_KIND_MACHINE,
+            mentioned_in_signature_or_eq: false
+        },
+        |acs|::MachineParamSpec {
+            kind: |acs|::PARAM_KIND_TYPE,
+            mentioned_in_signature_or_eq: false
+        },
+        |acs|::MachineParamSpec {
+            kind: |acs|::PARAM_KIND_CONST,
+            mentioned_in_signature_or_eq: false
+        }
+    ];
+    let mixed_ok: |acs|::PositionPlanResult = |acs|::plan_equation_positions(@mixed_params[..], 2u64, 0u64, @mutable positions[..]);
+    assert_eq_u32(mixed_ok.status, |acs|::PLAN_OK);
+    assert_eq_u64(mixed_ok.equation_param_count, 2u64);
+    assert_eq_bool(mixed_ok.all_positions_direct, false);
+    assert_eq_u32(positions[0u64], 1u32);
+    assert_eq_u32(positions[1u64], 2u32);
+
+    // Omitting the Machine param at index 0 (prefix_count = 0) rejects with PLAN_ERR_MISSING_NON_EQ_ARG
+    let missing_non_eq: |acs|::PositionPlanResult = |acs|::plan_equation_positions(@mixed_params[..], 0u64, 0u64, @mutable positions[..]);
+    assert_eq_u32(missing_non_eq.status, |acs|::PLAN_ERR_MISSING_NON_EQ_ARG);
+    assert_eq_u32(missing_non_eq.offending_index, 0u32);
+}
+
+// 4. Standalone non-call selection check allows call callees via binary search and refuses bare structural-equation machine reads.
+public machine test_standalone_noncall_machine_selection()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let symbols: [|acs|::SymbolEntry; 2] = [
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_MACHINE,
+            binder_closure: |acs|::CLOSURE_CLOSED,
+            has_structural_equations: false
+        },
+        |acs|::SymbolEntry {
+            kind: |acs|::SYM_KIND_MACHINE,
+            binder_closure: |acs|::CLOSURE_CLOSED,
+            has_structural_equations: true
+        }
+    ];
+    let call_callees: [u64; 3] = [10u64, 42u64, 100u64];
+
+    assert_eq_bool(|acs|::is_standalone_noncall_machine_selection(42u64, 1u32, @call_callees[..], @symbols[..]), false);
+    assert_eq_bool(|acs|::is_standalone_noncall_machine_selection(55u64, 1u32, @call_callees[..], @symbols[..]), true);
+    assert_eq_bool(|acs|::is_standalone_noncall_machine_selection(55u64, 0u32, @call_callees[..], @symbols[..]), false);
+}
