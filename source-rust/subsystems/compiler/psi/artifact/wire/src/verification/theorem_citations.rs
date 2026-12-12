@@ -253,7 +253,9 @@ pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'st
     if logical_callees.is_empty() {
         return Ok(());
     }
-    logical_callees.sort_unstable_by_key(|machine| machine.id);
+    if logical_callees.len() > 1 && !logical_callees.is_sorted_by_key(|machine| machine.id) {
+        logical_callees.sort_unstable_by_key(|machine| machine.id);
+    }
     for owner in &module.machines {
         for operation in owner.blocks.iter().flat_map(|block| &block.operations) {
             let (callee, actuals) = match &operation.kind {
@@ -290,8 +292,9 @@ pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'st
             let rows = &module.proofs.theorem_citations;
             let site = (owner.id, InvocationSite::Operation(operation.id));
             let start = rows.partition_point(|row| (row.machine, row.site) < site);
-            let end = rows.partition_point(|row| (row.machine, row.site) <= site);
-            let citations = &rows[start..end];
+            let tail = &rows[start..];
+            let count = tail.partition_point(|row| (row.machine, row.site) == site);
+            let citations = &tail[..count];
             let logical_positions = callee
                 .contract
                 .erased_proof_formals
@@ -468,6 +471,7 @@ fn validate_parameters_with(
         }
         check_carrier(&parameter.contract, &carrier.carrier_key)?;
     }
+    let parameter_rows = &module.proofs.theorem_parameters;
     for machine in &module.machines {
         let mut logical = 0;
         let mut previous = None;
@@ -483,14 +487,13 @@ fn validate_parameters_with(
                 logical += 1;
             }
         }
-        if module
-            .proofs
-            .theorem_parameters
-            .iter()
-            .filter(|row| row.machine == machine.id)
-            .count()
-            != logical
-        {
+        let recorded = if parameter_rows.is_empty() {
+            0
+        } else {
+            let start = parameter_rows.partition_point(|row| row.machine < machine.id);
+            parameter_rows[start..].partition_point(|row| row.machine == machine.id)
+        };
+        if recorded != logical {
             return Err("logical header lost or added a proof parameter");
         }
     }
@@ -505,11 +508,16 @@ fn validate_parameters_with(
             .ok_or("logical application has no owner")?;
         terminal_semantics::theorems::application(module, owner, row)?;
     }
-    for machine in &module.machines {
-        let rows = &module.proofs.theorem_applications;
-        let start = rows.partition_point(|row| row.machine < machine.id);
-        let end = rows.partition_point(|row| row.machine <= machine.id);
-        validate_application_subjects(machine, &rows[start..end])?;
+    let application_rows = &module.proofs.theorem_applications;
+    if !application_rows.is_empty() {
+        for machine in &module.machines {
+            let start = application_rows.partition_point(|row| row.machine < machine.id);
+            let tail = &application_rows[start..];
+            let count = tail.partition_point(|row| row.machine == machine.id);
+            if count > 0 {
+                validate_application_subjects(machine, &tail[..count])?;
+            }
+        }
     }
     Ok(())
 }
@@ -542,9 +550,13 @@ fn validate_application_subjects(
             Some((value.id, value.scalar_type, block.id))
         }));
     }
-    declarations.sort_unstable_by_key(|(value, ..)| *value);
-    if declarations.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("logical subjects have ambiguous scalar declarations");
+    if declarations.len() > 1 {
+        if !declarations.is_sorted_by_key(|(value, ..)| *value) {
+            declarations.sort_unstable_by_key(|(value, ..)| *value);
+        }
+        if declarations.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("logical subjects have ambiguous scalar declarations");
+        }
     }
     let dominators = terminal_semantics::control_graph::checked_dominators(machine)
         .map_err(|_| "logical application has a malformed control graph")?;
@@ -687,8 +699,11 @@ fn named_supply(
         &supply.derivations,
         budget,
     )?;
-    if crate::theorem_implication_key(&theorem.denotation.arena, &theorem.denotation.proof_evidence)
-        .map_err(|_| "instantiating theorem has no canonical mathematical type")?
+    if crate::theorem_implication_key(
+        &theorem.denotation.arena,
+        &theorem.denotation.proof_evidence,
+    )
+    .map_err(|_| "instantiating theorem has no canonical mathematical type")?
         != key
     {
         return Err("instantiating theorem proves another complete implication");
