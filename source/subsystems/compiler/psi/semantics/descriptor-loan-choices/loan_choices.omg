@@ -162,7 +162,8 @@ public machine normalize_element_loans(
         true -> loans.length,
         _ -> {
             sort_insert(loans, 1u64);
-            dedup_sorted(loans, 1u64, 1u64)
+            let first_loan: u64 = loans[0u64];
+            dedup_sorted(loans, 1u64, 1u64, first_loan)
         }
     }
 
@@ -198,6 +199,7 @@ public machine normalize_element_loans(
         loans: @mutable [u64],
         item_index: u64
     )
+        requires item_index >= 1u64
         requires item_index <= loans.length
         terminates by loans.length - item_index
     {
@@ -206,7 +208,15 @@ public machine normalize_element_loans(
             },
             true -> {
                 let candidate_loan: u64 = loans[item_index];
-                shift_down(loans, item_index, candidate_loan);
+                let previous_loan: u64 = loans[item_index - 1u64];
+                match previous_loan > candidate_loan {
+                    true -> {
+                        loans[item_index] = previous_loan;
+                        shift_down(loans, item_index - 1u64, candidate_loan);
+                    },
+                    _ -> {
+                    }
+                };
                 sort_insert(loans, item_index + 1u64)
             }
         }
@@ -215,7 +225,8 @@ public machine normalize_element_loans(
     machine dedup_sorted(
         loans: @mutable [u64],
         read_index: u64,
-        write_count: u64
+        write_count: u64,
+        last_written_loan: u64
     ) -> u64
         requires write_count >= 1u64
         requires write_count <= read_index
@@ -227,12 +238,17 @@ public machine normalize_element_loans(
             false -> write_count,
             true -> {
                 let current_loan: u64 = loans[read_index];
-                let last_written_loan: u64 = loans[write_count - 1u64];
                 match current_loan == last_written_loan {
-                    true -> dedup_sorted(loans, read_index + 1u64, write_count),
+                    true -> dedup_sorted(loans, read_index + 1u64, write_count, last_written_loan),
                     _ -> {
-                        loans[write_count] = current_loan;
-                        dedup_sorted(loans, read_index + 1u64, write_count + 1u64)
+                        match write_count < read_index {
+                            true -> {
+                                loans[write_count] = current_loan;
+                            },
+                            _ -> {
+                            }
+                        };
+                        dedup_sorted(loans, read_index + 1u64, write_count + 1u64, current_loan)
                     }
                 }
             }
@@ -352,7 +368,11 @@ public machine verify_inductive_grounding(
     let initial_grounded_count: u64 = seed_base_nodes(nodes, grounded, 0u64, 0u64);
     match initial_grounded_count == nodes.length {
         true -> true,
-        _ -> propagate(nodes, arrival_sources, grounded, initial_grounded_count, nodes.length)
+        _ ->
+            match initial_grounded_count == 0u64 {
+                true -> false,
+                _ -> propagate(nodes, arrival_sources, grounded, nodes.length - initial_grounded_count)
+            }
     }
 
     machine seed_base_nodes(
@@ -397,25 +417,28 @@ public machine verify_inductive_grounding(
     {
         transition node_index < nodes.length {
             false -> newly_grounded,
-            true -> {
-                let already_grounded: bool = grounded[node_index];
-                let node: LoanChoiceNode = nodes[node_index];
-                let can_ground: bool = match !already_grounded && node.node_kind == NODE_KIND_ARRIVALS {
-                    false -> false,
-                    _ ->
-                        match node.arrival_start <= arrival_sources.length && node.arrival_count <= arrival_sources.length - node.arrival_start {
-                            true -> any_arrival_source_grounded(@arrival_sources[..], @grounded[..], node.arrival_start, node.arrival_count),
-                            _ -> false
+            true ->
+                match grounded[node_index] {
+                    true -> propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded),
+                    _ -> {
+                        let node: LoanChoiceNode = nodes[node_index];
+                        let can_ground: bool = match node.node_kind == NODE_KIND_ARRIVALS {
+                            false -> false,
+                            _ ->
+                                match node.arrival_start <= arrival_sources.length && node.arrival_count <= arrival_sources.length - node.arrival_start {
+                                    true -> any_arrival_source_grounded(@arrival_sources[..], @grounded[..], node.arrival_start, node.arrival_count),
+                                    _ -> false
+                                }
+                        };
+                        match can_ground {
+                            true -> {
+                                grounded[node_index] = true;
+                                propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded + 1u64)
+                            },
+                            _ -> propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded)
                         }
-                };
-                match can_ground {
-                    true -> {
-                        grounded[node_index] = true;
-                        propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded + 1u64)
-                    },
-                    _ -> propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded)
+                    }
                 }
-            }
         }
     }
 
@@ -423,29 +446,23 @@ public machine verify_inductive_grounding(
         nodes: @[LoanChoiceNode],
         arrival_sources: @[u64],
         grounded: @mutable [bool],
-        grounded_count: u64,
-        remaining_passes: u64
+        ungrounded_remaining: u64
     ) -> bool
         requires nodes.length == grounded.length
-        requires grounded_count <= nodes.length
-        requires remaining_passes <= nodes.length
-        terminates by remaining_passes
+        requires ungrounded_remaining <= nodes.length
+        terminates by ungrounded_remaining
     {
-        transition remaining_passes > 0u64 && grounded_count < nodes.length {
-            false -> {
-                grounded_count == nodes.length
-            },
+        transition ungrounded_remaining > 0u64 {
+            false -> true,
             true -> {
                 let newly_grounded: u64 = propagate_pass(nodes, arrival_sources, grounded, 0u64, 0u64);
                 match newly_grounded == 0u64 {
                     true -> false,
-                    _ -> {
-                        let next_grounded_count: u64 = match newly_grounded <= nodes.length - grounded_count {
-                            true -> grounded_count + newly_grounded,
-                            _ -> nodes.length
-                        };
-                        propagate(nodes, arrival_sources, grounded, next_grounded_count, remaining_passes - 1u64)
-                    }
+                    _ ->
+                        match newly_grounded < ungrounded_remaining {
+                            true -> propagate(nodes, arrival_sources, grounded, ungrounded_remaining - newly_grounded),
+                            _ -> true
+                        }
                 }
             }
         }

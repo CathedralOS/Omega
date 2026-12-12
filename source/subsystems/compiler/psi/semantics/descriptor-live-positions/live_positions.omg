@@ -226,25 +226,30 @@ public machine propagate_observations_backward(
     requires initial_touched_count <= touched_live_positions.length
     ensures result <= touched_live_positions.length
 {
-    let max_additional_steps: u64 = 18446744073709551615u64 - observation_worklist.length;
-    let step_budget: u64 = match predecessor_source.length <= max_additional_steps {
-        true -> observation_worklist.length + predecessor_source.length,
-        _ -> 18446744073709551615u64
-    };
-    drain(
-        occurrence_positions,
-        predecessor_head,
-        predecessor_source,
-        predecessor_next,
-        observed,
-        observation_worklist,
-        initial_worklist_count,
-        live_position_stamp,
-        touched_live_positions,
-        initial_touched_count,
-        stamp,
-        step_budget
-    )
+    match initial_worklist_count == 0u64 {
+        true -> initial_touched_count,
+        _ -> {
+            let max_additional_steps: u64 = 18446744073709551615u64 - observation_worklist.length;
+            let step_budget: u64 = match predecessor_source.length <= max_additional_steps {
+                true -> observation_worklist.length + predecessor_source.length,
+                _ -> 18446744073709551615u64
+            };
+            drain(
+                occurrence_positions,
+                predecessor_head,
+                predecessor_source,
+                predecessor_next,
+                observed,
+                observation_worklist,
+                initial_worklist_count,
+                live_position_stamp,
+                touched_live_positions,
+                initial_touched_count,
+                stamp,
+                step_budget
+            )
+        }
+    }
 
     machine push_predecessors(
         predecessor_source: @[u32],
@@ -366,15 +371,19 @@ public machine propagate_observations_backward(
                                 let stamped: StampOutcome = mark_live_stamped(live_position_stamp, touched_live_positions, touched_count, stamp, position_index);
                                 let next_touched: u64 = stamped.next_touched_count;
                                 let head_edge: u32 = predecessor_head[occurrence_slot];
-                                let next_worklist_count: u64 = push_predecessors(
-                                    predecessor_source,
-                                    predecessor_next,
-                                    @observed[..],
-                                    observation_worklist,
-                                    popped_count,
-                                    head_edge,
-                                    predecessor_source.length
-                                );
+                                let next_worklist_count: u64 = match head_edge != EMPTY_PREDECESSOR_EDGE {
+                                    true ->
+                                        push_predecessors(
+                                            predecessor_source,
+                                            predecessor_next,
+                                            @observed[..],
+                                            observation_worklist,
+                                            popped_count,
+                                            head_edge,
+                                            predecessor_source.length
+                                        ),
+                                    _ -> popped_count
+                                };
                                 drain(
                                     occurrence_positions,
                                     predecessor_head,
@@ -417,28 +426,32 @@ public machine propagate_escapes_forward(
     requires initial_escaped_count <= escaped_worklist.length
     requires initial_touched_count <= touched_live_positions.length
 {
-    let has_escape: bool = initial_escaped_count > 0u64;
-    let max_additional_steps: u64 = 18446744073709551615u64 - escaped_worklist.length;
-    let step_budget: u64 = match successor_targets.length <= max_additional_steps {
-        true -> escaped_worklist.length + successor_targets.length,
-        _ -> 18446744073709551615u64
-    };
-    let final_touched: u64 = drain(
-        successor_starts,
-        successor_counts,
-        successor_targets,
-        escaped_position_stamp,
-        escaped_worklist,
-        initial_escaped_count,
-        live_position_stamp,
-        touched_live_positions,
-        initial_touched_count,
-        stamp,
-        step_budget
-    );
-    EscapePropagationOutcome {
-        has_escape: has_escape,
-        next_touched_live_count: final_touched
+    match initial_escaped_count == 0u64 {
+        true -> EscapePropagationOutcome {
+                has_escape: false,
+                next_touched_live_count: initial_touched_count
+            },
+        _ -> {
+            let max_additional_steps: u64 = 18446744073709551615u64 - escaped_worklist.length;
+            let step_budget: u64 = match successor_targets.length <= max_additional_steps {
+                true -> escaped_worklist.length + successor_targets.length,
+                _ -> 18446744073709551615u64
+            };
+            let final_touched: u64 = drain(
+                successor_starts,
+                successor_counts,
+                successor_targets,
+                escaped_position_stamp,
+                escaped_worklist,
+                initial_escaped_count,
+                live_position_stamp,
+                touched_live_positions,
+                initial_touched_count,
+                stamp,
+                step_budget
+            );
+            EscapePropagationOutcome { has_escape: true, next_touched_live_count: final_touched }
+        }
     }
 
     machine push_successors(
@@ -550,7 +563,7 @@ public machine propagate_escapes_forward(
                                 let next_touched: u64 = stamped.next_touched_count;
                                 let range_start: u64 = successor_starts[position_slot];
                                 let range_count: u64 = successor_counts[position_slot];
-                                let next_worklist_count: u64 = match range_start <= successor_targets.length && range_count <= successor_targets.length - range_start {
+                                let next_worklist_count: u64 = match range_count > 0u64 && range_start <= successor_targets.length && range_count <= successor_targets.length - range_start {
                                     true ->
                                         push_successors(
                                             successor_targets,

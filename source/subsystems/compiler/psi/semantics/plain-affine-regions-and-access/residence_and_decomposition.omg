@@ -174,9 +174,9 @@ machine clamp_path_length(
     }
 }
 
-public machine compare_canonical_path(
-    left: CanonicalPath,
-    right: CanonicalPath
+machine compare_canonical_path_ref(
+    left: @CanonicalPath,
+    right: @CanonicalPath
 ) -> i8
     reaches none
 {
@@ -189,8 +189,8 @@ public machine compare_canonical_path(
     compare_segments(left, right, left_length, right_length, shared_length, 0u64)
 
     machine compare_segments(
-        left: CanonicalPath,
-        right: CanonicalPath,
+        left: @CanonicalPath,
+        right: @CanonicalPath,
         left_length: u64,
         right_length: u64,
         shared_length: u64,
@@ -213,9 +213,18 @@ public machine compare_canonical_path(
     }
 }
 
-public machine path_starts_with(
-    full_path: CanonicalPath,
-    prefix_path: CanonicalPath
+public machine compare_canonical_path(
+    left: CanonicalPath,
+    right: CanonicalPath
+) -> i8
+    reaches none
+{
+    compare_canonical_path_ref(@left, @right)
+}
+
+machine path_starts_with_ref(
+    full_path: @CanonicalPath,
+    prefix_path: @CanonicalPath
 ) -> bool
     reaches none
 {
@@ -227,8 +236,8 @@ public machine path_starts_with(
     }
 
     machine check_prefix_segments(
-        full_path: CanonicalPath,
-        prefix_path: CanonicalPath,
+        full_path: @CanonicalPath,
+        prefix_path: @CanonicalPath,
         prefix_length: u64,
         segment_index: u64
     ) -> bool
@@ -246,6 +255,15 @@ public machine path_starts_with(
             _ -> true
         }
     }
+}
+
+public machine path_starts_with(
+    full_path: CanonicalPath,
+    prefix_path: CanonicalPath
+) -> bool
+    reaches none
+{
+    path_starts_with_ref(@full_path, @prefix_path)
 }
 
 public machine path_prefix(
@@ -275,7 +293,7 @@ public machine decomposition_reset(
 
 machine find_qualified_field_slot(
     entries: @[CanonicalPath],
-    target_path: CanonicalPath,
+    target_path: @CanonicalPath,
     low_index: u64,
     remaining_span: u64
 ) -> u64
@@ -292,7 +310,7 @@ machine find_qualified_field_slot(
             match half_span <= remaining_minus_one && half_span < entries.length - low_index {
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    let order: i8 = compare_canonical_path(entries[middle_index], target_path);
+                    let order: i8 = compare_canonical_path_ref(@entries[middle_index], target_path);
                     transition order < 0i8 {
                         true -> find_qualified_field_slot(entries, target_path, middle_index + 1u64, remaining_minus_one - half_span),
                         _ -> find_qualified_field_slot(entries, target_path, low_index, half_span)
@@ -357,9 +375,9 @@ public machine decomposition_protect(
                                 true -> state.field_count, false -> MAX_QUALIFIED_FIELDS
                             }
                             ;
-                            let insert_index: u64 = find_qualified_field_slot(@state.fields[0u64..count], normalized, 0u64, count);
+                            let insert_index: u64 = find_qualified_field_slot(@state.fields[0u64..count], @normalized, 0u64, count);
                             let already_present: bool = match insert_index < count {
-                                true -> compare_canonical_path(state.fields[insert_index], normalized) == 0i8,
+                                true -> compare_canonical_path_ref(@state.fields[insert_index], @normalized) == 0i8,
                                 false -> false
                             };
                             transition already_present {
@@ -373,7 +391,13 @@ public machine decomposition_protect(
                                             state.field_count = 0u64;
                                         },
                                         _ -> {
-                                            shift_qualified_fields_right(state, insert_index, count);
+                                            match insert_index < count {
+                                                true -> {
+                                                    shift_qualified_fields_right(state, insert_index, count);
+                                                },
+                                                false -> {
+                                                }
+                                            };
                                             state.fields[insert_index] = normalized;
                                             state.field_count = count + 1u64;
                                         }
@@ -404,13 +428,13 @@ public machine decomposition_requires_conservation_at(
                 true -> state.field_count, false -> MAX_QUALIFIED_FIELDS
             }
             ;
-            scan_qualified_fields(state, query_path, count, 0u64)
+            scan_qualified_fields(state, @query_path, count, 0u64)
         }
     }
 
     machine scan_qualified_fields(
         state: @DecompositionState,
-        query_path: CanonicalPath,
+        query_path: @CanonicalPath,
         field_count: u64,
         field_index: u64
     ) -> bool
@@ -420,7 +444,7 @@ public machine decomposition_requires_conservation_at(
     {
         transition field_index < field_count {
             true -> {
-                transition path_starts_with(query_path, state.fields[field_index]) {
+                transition path_starts_with_ref(query_path, @state.fields[field_index]) {
                     true -> true,
                     _ -> scan_qualified_fields(state, query_path, field_count, field_index + 1u64)
                 }
@@ -430,12 +454,14 @@ public machine decomposition_requires_conservation_at(
     }
 }
 
-machine binary_search_sorted_paths(
+machine binary_search_sorted_path_prefix(
     sorted_paths: @[CanonicalPath],
-    target_path: CanonicalPath,
+    target_path: @CanonicalPath,
+    target_length: u64,
     low_index: u64,
     remaining_span: u64
 ) -> bool
+    requires target_length <= MAX_PATH_SEGMENTS
     requires low_index <= sorted_paths.length && remaining_span <= sorted_paths.length - low_index
     reaches none
     terminates by remaining_span
@@ -448,19 +474,55 @@ machine binary_search_sorted_paths(
             match half_span <= remaining_minus_one && half_span < sorted_paths.length - low_index {
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    let order: i8 = compare_canonical_path(sorted_paths[middle_index], target_path);
+                    let left_length: u64 = clamp_path_length(sorted_paths[middle_index].length);
+                    let shared_length: u64 = match left_length <= target_length {
+                        true -> left_length,
+                        false -> target_length
+                    };
+                    let order: i8 = compare_prefix_segments(@sorted_paths[middle_index], target_path, left_length, target_length, shared_length, 0u64);
                     transition order == 0i8 {
                         true -> true,
                         _ -> {
                             transition order < 0i8 {
-                                true -> binary_search_sorted_paths(sorted_paths, target_path, middle_index + 1u64, remaining_minus_one - half_span),
-                                _ -> binary_search_sorted_paths(sorted_paths, target_path, low_index, half_span)
+                                true ->
+                                    binary_search_sorted_path_prefix(
+                                        sorted_paths,
+                                        target_path,
+                                        target_length,
+                                        middle_index + 1u64,
+                                        remaining_minus_one - half_span
+                                    ),
+                                _ -> binary_search_sorted_path_prefix(sorted_paths, target_path, target_length, low_index, half_span)
                             }
                         }
                     }
                 },
                 false -> false
             }
+        }
+    }
+
+    machine compare_prefix_segments(
+        left: @CanonicalPath,
+        right: @CanonicalPath,
+        left_length: u64,
+        right_length: u64,
+        shared_length: u64,
+        segment_index: u64
+    ) -> i8
+        requires shared_length <= MAX_PATH_SEGMENTS && segment_index <= shared_length
+        reaches none
+        terminates by shared_length - segment_index
+    {
+        transition segment_index < shared_length {
+            true -> {
+                let segment_order: i8 = compare_u64(left.segments[segment_index], right.segments[segment_index]);
+                transition segment_order != 0i8 {
+                    true -> segment_order,
+                    _ -> compare_prefix_segments(left, right, left_length, right_length, shared_length, segment_index + 1u64)
+                }
+            },
+            _ -> compare_u64(left_length, right_length)
         }
     }
 }
@@ -477,13 +539,13 @@ public machine delegated_cleanup_covers_field(
         true -> false,
         _ -> {
             let field_length: u64 = clamp_path_length(field_path.length);
-            check_prefix_lengths(delegated_paths, field_path, field_length, 0u64)
+            check_prefix_lengths(delegated_paths, @field_path, field_length, 0u64)
         }
     }
 
     machine check_prefix_lengths(
         delegated_paths: @[CanonicalPath],
-        field_path: CanonicalPath,
+        field_path: @CanonicalPath,
         field_length: u64,
         prefix_length: u64
     ) -> bool
@@ -493,8 +555,7 @@ public machine delegated_cleanup_covers_field(
     {
         transition prefix_length <= field_length {
             true -> {
-                let candidate_prefix: CanonicalPath = path_prefix(field_path, prefix_length);
-                transition binary_search_sorted_paths(delegated_paths, candidate_prefix, 0u64, delegated_paths.length) {
+                transition binary_search_sorted_path_prefix(delegated_paths, field_path, prefix_length, 0u64, delegated_paths.length) {
                     true -> true,
                     _ -> check_prefix_lengths(delegated_paths, field_path, field_length, prefix_length + 1u64)
                 }
@@ -588,7 +649,13 @@ public machine residence_insert_position(
             transition count >= MAX_LIVE_POSITIONS {
                 true -> false,
                 _ -> {
-                    shift_live_positions_right(residence, insert_index, count);
+                    match insert_index < count {
+                        true -> {
+                            shift_live_positions_right(residence, insert_index, count);
+                        },
+                        false -> {
+                        }
+                    };
                     residence.live_positions[insert_index] = position;
                     residence.live_count = count + 1u64;
                     true
@@ -609,10 +676,15 @@ public machine residence_is_live_at(
         true -> residence.live_count,
         false -> MAX_LIVE_POSITIONS
     };
-    let found_index: u64 = find_live_position_slot(@residence.live_positions[0u64..count], query_position, 0u64, count);
-    match found_index < count {
-        true -> compare_descriptor_position(residence.live_positions[found_index], query_position) == 0i8,
-        false -> false
+    transition count == 0u64 {
+        true -> false,
+        _ -> {
+            let found_index: u64 = find_live_position_slot(@residence.live_positions[0u64..count], query_position, 0u64, count);
+            match found_index < count {
+                true -> compare_descriptor_position(residence.live_positions[found_index], query_position) == 0i8,
+                false -> false
+            }
+        }
     }
 }
 
@@ -657,11 +729,10 @@ public machine find_open_window(
     {
         transition residence_index < residences.length {
             true -> {
-                let record: ResidenceRecord = residences[residence_index];
-                transition residence_is_live_at(@record, current_position) && (!record.captured_region_available) {
+                transition (!residences[residence_index].captured_region_available) && residence_is_live_at(@residences[residence_index], current_position) {
                     true -> OpenWindowResult {
                             found: true,
-                            place_id: record.owner_place,
+                            place_id: residences[residence_index].owner_place,
                             initializing_root: false
                         },
                     _ -> scan_residences(residences, current_position, residence_index + 1u64)
@@ -878,7 +949,13 @@ machine insert_unique_place(
             transition count >= MAX_BACKING_PLACES {
                 true -> false,
                 _ -> {
-                    shift_places_right(entry, insert_index, count);
+                    match insert_index < count {
+                        true -> {
+                            shift_places_right(entry, insert_index, count);
+                        },
+                        false -> {
+                        }
+                    };
                     entry.places[insert_index] = place_id;
                     entry.place_count = count + 1u64;
                     true
@@ -906,22 +983,21 @@ public machine reference_backing_record(
         false -> false
     };
     transition found_existing {
-        true -> {
-            mutable updated_entry: ReferenceBackingEntry = table.entries[slot_index];
-            let inserted: bool = insert_unique_place(@mutable updated_entry, place_id);
-            table.entries[slot_index] = updated_entry;
-            inserted
-        },
+        true -> insert_unique_place(@mutable table.entries[slot_index], place_id),
         _ -> {
             transition count >= MAX_BACKING_ENTRIES {
                 true -> false,
                 _ -> {
-                    shift_backing_entries_right(table, slot_index, count);
-                    mutable fresh_entry: ReferenceBackingEntry;
-                    fresh_entry.position = position;
-                    fresh_entry.places[0u64] = place_id;
-                    fresh_entry.place_count = 1u64;
-                    table.entries[slot_index] = fresh_entry;
+                    match slot_index < count {
+                        true -> {
+                            shift_backing_entries_right(table, slot_index, count);
+                        },
+                        false -> {
+                        }
+                    };
+                    table.entries[slot_index].position = position;
+                    table.entries[slot_index].places[0u64] = place_id;
+                    table.entries[slot_index].place_count = 1u64;
                     table.entry_count = count + 1u64;
                     true
                 }
@@ -941,19 +1017,24 @@ public machine reference_backing_lookup(
         true -> table.entry_count,
         false -> MAX_BACKING_ENTRIES
     };
-    let slot_index: u64 = find_backing_entry_slot(@table.entries[0u64..count], position, 0u64, count);
-    transition slot_index < count {
-        true -> {
-            transition compare_descriptor_position(table.entries[slot_index].position, position) == 0i8 {
-                true -> BackingLookupResult {
-                        found: true,
-                        entry_index: slot_index,
-                        place_count: table.entries[slot_index].place_count
-                    },
+    transition count == 0u64 {
+        true -> BackingLookupResult { found: false, entry_index: 0u64, place_count: 0u64 },
+        _ -> {
+            let slot_index: u64 = find_backing_entry_slot(@table.entries[0u64..count], position, 0u64, count);
+            transition slot_index < count {
+                true -> {
+                    transition compare_descriptor_position(table.entries[slot_index].position, position) == 0i8 {
+                        true -> BackingLookupResult {
+                                found: true,
+                                entry_index: slot_index,
+                                place_count: table.entries[slot_index].place_count
+                            },
+                        _ -> BackingLookupResult { found: false, entry_index: 0u64, place_count: 0u64 }
+                    }
+                },
                 _ -> BackingLookupResult { found: false, entry_index: 0u64, place_count: 0u64 }
             }
-        },
-        _ -> BackingLookupResult { found: false, entry_index: 0u64, place_count: 0u64 }
+        }
     }
 }
 
@@ -987,18 +1068,22 @@ public machine find_stable_accessor(
     {
         transition operation_index < operations.length {
             true -> {
-                let row: AccessViewOperationRow = operations[operation_index];
-                let is_stable_access: bool = row.field_access_kind == FIELD_ACCESS_STABLE || row.field_access_kind == FIELD_ACCESS_REGION_STABLE;
-                transition row.boundary_id == boundary_id && is_stable_access {
-                    true ->
-                        StableAccessorMatch {
-                            found: true,
-                            accessor_kind: row.accessor_kind,
-                            carrier_type: row.carrier_type,
-                            schema_type: row.schema_type,
-                            schema_field: row.schema_field
-                        },
-                    _ -> scan_access_view_operations(operations, boundary_id, operation_index + 1u64)
+                transition operations[operation_index].boundary_id == boundary_id {
+                    false -> scan_access_view_operations(operations, boundary_id, operation_index + 1u64),
+                    true -> {
+                        let field_access_kind: u8 = operations[operation_index].field_access_kind;
+                        transition field_access_kind == FIELD_ACCESS_STABLE || field_access_kind == FIELD_ACCESS_REGION_STABLE {
+                            true ->
+                                StableAccessorMatch {
+                                    found: true,
+                                    accessor_kind: operations[operation_index].accessor_kind,
+                                    carrier_type: operations[operation_index].carrier_type,
+                                    schema_type: operations[operation_index].schema_type,
+                                    schema_field: operations[operation_index].schema_field
+                                },
+                            _ -> scan_access_view_operations(operations, boundary_id, operation_index + 1u64)
+                        }
+                    }
                 }
             },
             _ -> StableAccessorMatch {
