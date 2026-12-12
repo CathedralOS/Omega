@@ -229,18 +229,16 @@ pub fn find_logical_callee<'a>(
     callee: semantic_vocabulary::MachineId,
 ) -> Option<&'a terminal_psi::TerminalMachine> {
     let first = *logical_callees.first()?;
-    if callee < first.id {
+    if callee <= first.id {
+        return (callee == first.id).then_some(first);
+    }
+    let last_index = logical_callees.len() - 1;
+    let last = logical_callees[last_index];
+    if callee >= last.id {
+        return (callee == last.id).then_some(last);
+    }
+    if last_index <= 1 {
         return None;
-    }
-    if callee == first.id {
-        return Some(first);
-    }
-    let last = *logical_callees.last()?;
-    if callee > last.id {
-        return None;
-    }
-    if callee == last.id {
-        return Some(last);
     }
     if let Some(slot) = callee
         .get()
@@ -260,48 +258,66 @@ pub fn find_logical_callee<'a>(
     {
         return Some(candidate);
     }
-    logical_callees
+    logical_callees[1..last_index]
         .binary_search_by_key(&callee, |machine| machine.id)
         .ok()
-        .map(|index| logical_callees[index])
+        .map(|index| logical_callees[1 + index])
+}
+
+fn equal_range_by_key<T, K: Ord>(rows: &[T], target: K, key: impl Fn(&T) -> K) -> &[T] {
+    let Some(first) = rows.first() else {
+        return &[];
+    };
+    let first_key = key(first);
+    if target < first_key {
+        return &[];
+    }
+    let last_index = rows.len() - 1;
+    let last_key = key(&rows[last_index]);
+    if target > last_key {
+        return &[];
+    }
+    if target == first_key {
+        if target == last_key {
+            return rows;
+        }
+        if key(&rows[1]) != target {
+            return &rows[..1];
+        }
+        let count = 2 + rows[2..last_index].partition_point(|row| key(row) == target);
+        return &rows[..count];
+    }
+    if last_index <= 1 {
+        return if target == last_key { &rows[1..2] } else { &[] };
+    }
+    let start = 1 + rows[1..last_index].partition_point(|row| key(row) < target);
+    if target == last_key {
+        return &rows[start..];
+    }
+    let tail = &rows[start..];
+    if key(&tail[0]) != target {
+        return &[];
+    }
+    if key(&tail[1]) != target {
+        return &tail[..1];
+    }
+    let count = 2 + tail[2..tail.len() - 1].partition_point(|row| key(row) == target);
+    &tail[..count]
 }
 
 fn citations_for_site(
     rows: &[TheoremCitation],
     site: (semantic_vocabulary::MachineId, InvocationSite),
 ) -> &[TheoremCitation] {
-    let Some(first) = rows.first() else {
-        return &[];
-    };
-    let first_site = (first.machine, first.site);
-    if site < first_site {
-        return &[];
-    }
-    let last = &rows[rows.len() - 1];
-    let last_site = (last.machine, last.site);
-    if site > last_site {
-        return &[];
-    }
-    let start = if site == first_site {
-        0
-    } else {
-        rows.partition_point(|row| (row.machine, row.site) < site)
-    };
-    let tail = &rows[start..];
-    if tail
-        .first()
-        .is_none_or(|row| (row.machine, row.site) != site)
-    {
-        return &[];
-    }
-    if tail
-        .get(1)
-        .is_none_or(|row| (row.machine, row.site) != site)
-    {
-        return &tail[..1];
-    }
-    let count = tail.partition_point(|row| (row.machine, row.site) == site);
-    &tail[..count]
+    equal_range_by_key(rows, site, |row| (row.machine, row.site))
+}
+
+fn rows_for_machine<T>(
+    rows: &[T],
+    machine: semantic_vocabulary::MachineId,
+    key: impl Fn(&T) -> semantic_vocabulary::MachineId,
+) -> &[T] {
+    equal_range_by_key(rows, machine, key)
 }
 
 pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'static str> {
@@ -561,12 +577,7 @@ fn validate_parameters_with(
                 logical += 1;
             }
         }
-        let recorded = if parameter_rows.is_empty() {
-            0
-        } else {
-            let start = parameter_rows.partition_point(|row| row.machine < machine.id);
-            parameter_rows[start..].partition_point(|row| row.machine == machine.id)
-        };
+        let recorded = rows_for_machine(parameter_rows, machine.id, |row| row.machine).len();
         if recorded != logical {
             return Err("logical header lost or added a proof parameter");
         }
@@ -585,15 +596,62 @@ fn validate_parameters_with(
     let application_rows = &module.proofs.theorem_applications;
     if !application_rows.is_empty() {
         for machine in &module.machines {
-            let start = application_rows.partition_point(|row| row.machine < machine.id);
-            let tail = &application_rows[start..];
-            let count = tail.partition_point(|row| row.machine == machine.id);
-            if count > 0 {
-                validate_application_subjects(machine, &tail[..count])?;
+            let machine_applications =
+                rows_for_machine(application_rows, machine.id, |row| row.machine);
+            if !machine_applications.is_empty() {
+                validate_application_subjects(machine, machine_applications)?;
             }
         }
     }
     Ok(())
+}
+
+fn find_scalar_declaration(
+    declarations: &[(
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::ScalarType,
+        semantic_vocabulary::BlockId,
+    )],
+    value: semantic_vocabulary::ValueId,
+) -> Option<(
+    semantic_vocabulary::ValueId,
+    semantic_vocabulary::ScalarType,
+    semantic_vocabulary::BlockId,
+)> {
+    let &first = declarations.first()?;
+    if value <= first.0 {
+        return (value == first.0).then_some(first);
+    }
+    let last_index = declarations.len() - 1;
+    let last = declarations[last_index];
+    if value >= last.0 {
+        return (value == last.0).then_some(last);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    if let Some(slot) = value
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(&candidate) = declarations.get(slot)
+        && candidate.0 == value
+    {
+        return Some(candidate);
+    }
+    if let Some(offset) = value
+        .get()
+        .checked_sub(first.0.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(&candidate) = declarations.get(offset)
+        && candidate.0 == value
+    {
+        return Some(candidate);
+    }
+    declarations[1..last_index]
+        .binary_search_by_key(&value, |(id, ..)| *id)
+        .ok()
+        .map(|index| declarations[1 + index])
 }
 
 /// Logical operands are absent from executable opcodes, so their received IDs
@@ -653,10 +711,7 @@ fn validate_application_subjects(
             else {
                 continue;
             };
-            let row = declarations
-                .binary_search_by_key(value, |(value, ..)| *value)
-                .ok()
-                .map(|position| declarations[position])
+            let row = find_scalar_declaration(&declarations, *value)
                 .ok_or("logical subject has no declared fixed scalar")?;
             if row.1 != *scalar_type || !dominators.dominates(row.2, source.id) {
                 return Err(
