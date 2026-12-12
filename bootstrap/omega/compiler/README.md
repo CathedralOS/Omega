@@ -2136,6 +2136,11 @@ For standalone process entry lowering (`source/application/construction/main.omg
 - resolve the sixteen ordinary Build target values for provider selection.
   The Alpha target, seven native targets, and five WebAssembly targets have
   `ProgramEntry` slots. Entries and providers are distinct per target.
-  Only an executed Alpha choice supplies the standalone process. WebAssembly
-  native import and export locators require separate validation before the
-  constructor can accept a `Build::bind_native` call for a WebAssembly target.
+  Only an executed Alpha choice supplies the standalone process.
+  For the five WebAssembly targets, `Build::bind_native` accepts an inferred
+  `ForeignBinding::DllImport` literal containing a `DllImport::WasmImport`
+  from the core `process/external_binding.omg` file. Both `module` and
+  `name` must be nonempty, NUL-free UTF-8 string literals after escape
+  decoding. The same import cannot bind a desktop, UEFI or Alpha target.
+  This checks an inert Build selection. It supplies no import to Alpha
+  and does not support WebAssembly exports or computed coordinates.

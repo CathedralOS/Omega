@@ -379,8 +379,8 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         }
     }
     machine native_non_alpha(target: i32) {
-        // The existing desktop and UEFI slot checks do not validate Wasm import locators.
-        transition (target > 0) && (target <= 7) {
+        transition (target > 0) && (target <= 12) &&
+            (self.native_locator(source, target, self.parser.call_arguments[call.first_argument + 2]) == 1) {
             true -> native_slot(self.parser.static_machine_arguments[call.first_machine_argument])
             _ -> return 0
         }
@@ -993,6 +993,105 @@ machine OmegaScalarCompiler::service_has_unsafe_parent(@mutable self, source: @[
             true -> return 1
             _ -> scan(index + 1, first, count)
         }
+    }
+}
+
+// Alpha does not install foreign imports. An authored Wasm selection must
+// still name a real requirement and carry both checked binary coordinates.
+machine OmegaScalarCompiler::native_locator(@mutable self, source: @[u8], target: i32, expression: i32) -> i32 {
+    let wasm: i32 = (target >= 8) && (target <= 12);
+    let value: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition value.kind {
+        OmegaExpressionKind::StructLiteral -> binding(wasm, self.parser.struct_literals[value.payload0])
+        _ -> return wasm == 0
+    }
+    machine binding(wasm: i32, row: OmegaStructLiteralSyntax) {
+        transition (row.type_member_count == 2) &&
+            (self.build_spelling(source, self.parser.members[row.first_type_member + 1], "DllImport") == 1) {
+            true -> payload(wasm, row)
+            _ -> return wasm == 0
+        }
+    }
+    machine payload(wasm: i32, row: OmegaStructLiteralSyntax) {
+        transition (row.field_count == 1) && (row.has_omission == 0) {
+            true -> field(wasm, row, self.parser.struct_literal_fields[row.first_field])
+            _ -> return 0
+        }
+    }
+    machine field(wasm: i32, row: OmegaStructLiteralSyntax, item: OmegaStructLiteralFieldSyntax) {
+        transition self.build_spelling(source, item.name, "import") {
+            1 -> locator(wasm, row, self.parser.expressions[item.value])
+            _ -> return 0
+        }
+    }
+    machine locator(wasm: i32, row: OmegaStructLiteralSyntax, value: OmegaExpressionSyntax) {
+        transition value.kind {
+            OmegaExpressionKind::StructLiteral -> variant(wasm, row, self.parser.struct_literals[value.payload0])
+            _ -> return 0
+        }
+    }
+    machine variant(wasm: i32, row: OmegaStructLiteralSyntax, inner: OmegaStructLiteralSyntax) {
+        transition (inner.type_member_count == 2) &&
+            (self.build_spelling(source, self.parser.members[inner.first_type_member + 1], "WasmImport") == 1) {
+            true -> coordinates(wasm, row, inner)
+            _ -> return wasm == 0
+        }
+    }
+    machine coordinates(wasm: i32, row: OmegaStructLiteralSyntax, inner: OmegaStructLiteralSyntax) {
+        transition (wasm == 1) && (inner.field_count == 2) && (inner.has_omission == 0) &&
+            (self.binding_constructor(source, row, "ForeignBinding") == 1) &&
+            (self.binding_constructor(source, inner, "DllImport") == 1) {
+            true -> names(self.parser.struct_literal_fields[inner.first_field],
+                self.parser.struct_literal_fields[inner.first_field + 1])
+            _ -> return 0
+        }
+    }
+    machine names(first: OmegaStructLiteralFieldSyntax, second: OmegaStructLiteralFieldSyntax) {
+        return (((self.build_spelling(source, first.name, "module") == 1) && (self.build_spelling(source, second.name, "name") == 1)) ||
+            ((self.build_spelling(source, first.name, "name") == 1) && (self.build_spelling(source, second.name, "module") == 1))) &&
+            (self.wasm_import_name(source, self.parser.expressions[first.value]) == 1) &&
+            (self.wasm_import_name(source, self.parser.expressions[second.value]) == 1);
+    }
+}
+
+// Use the declaring file identity, including when the Build renamed its import.
+// Only the inferred literal form has no extra static coordinates to validate.
+machine OmegaScalarCompiler::binding_constructor(@mutable self, source: @[u8], row: OmegaStructLiteralSyntax,
+    expected: @[u8]) -> i32 {
+    let owner: OmegaRelativeSpan = self.parser.members[row.first_type_member];
+    transition row.owner_type < 0 {
+        true -> resolved(self.resolve_declaration(source, owner.start, owner.end, OmegaDeclarationKind::Data))
+        _ -> return 0
+    }
+    machine resolved(index: i32) {
+        transition index >= 0 {
+            true -> return self.core_file_name(source, self.parser.data_items[index].name, "process/external_binding.omg", expected)
+            _ -> return 0
+        }
+    }
+}
+
+// Check the decoded bytes, including hex escapes. Borrow the unallocated
+// tail of the constant image without publishing a constant or moving its end.
+machine OmegaScalarCompiler::wasm_import_name(@mutable self, source: @[u8], row: OmegaExpressionSyntax) -> i32 {
+    transition row.kind { OmegaExpressionKind::String -> literal(self.constant_image.length) _ -> return 0 }
+    machine literal(start: i32) {
+        transition (row.payload2 > 0) && (row.payload2 <= 16777212 - start) &&
+            (self.constant_image.decode_quoted(source, row, start) == 1) {
+            true -> bytes(self.constant_image.bytes[start..start + row.payload2])
+            _ -> return 0
+        }
+    }
+    machine bytes(name: @[u8]) {
+        let check: OmegaUtf8Validation = self.parser.scan.utf8;
+        check.validate(name);
+        transition check.valid { 1 -> nonzero(name, 0) _ -> return 0 }
+    }
+    machine nonzero(name: @[u8], index: i32) {
+        transition index < name.len { true -> byte(name, index) _ -> return 1 }
+    }
+    machine byte(name: @[u8], index: i32) {
+        transition name[index] { 0 -> return 0 _ -> nonzero(name, index + 1) }
     }
 }
 
