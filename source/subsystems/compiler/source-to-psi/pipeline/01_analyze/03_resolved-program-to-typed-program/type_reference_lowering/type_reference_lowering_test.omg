@@ -1,5 +1,6 @@
 use arithmetic_and_constraint_subjects.omg;
 use alias_and_operand_unification.omg;
+use const_arguments.omg;
 
 public trait Stage03TypeReferenceLoweringTests {
     machine run()
@@ -245,5 +246,242 @@ public machine test_constrained_domain_matching_and_slot_binding()
     assert_equal_u32(
         |alias_and_operand_unification|::bind_inferred_type_argument(@mutable slots[..], 10u32, 51u32, 999u64),
         |alias_and_operand_unification|::BIND_RESULT_CONFLICTING_TYPE
+    );
+}
+
+// 5. Closed-application work planning checks universe sort arity, skips below-frontier work,
+//    defers missing declarations only on closed demand, and filters domain const arguments.
+public machine test_closed_application_work_and_domain_const_filter()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    mutable kinds: [u32; 2];
+    kinds[0u64] = |const_arguments|::ARG_NODE_NAMED_OTHER_VALID;
+    kinds[1u64] = |const_arguments|::ARG_NODE_OTHER;
+    assert_equal_bool(|const_arguments|::domain_constraint_has_const_argument(@kinds[..]), false);
+    kinds[1u64] = |const_arguments|::ARG_NODE_NAMED_CONST_DECLARATION;
+    assert_equal_bool(|const_arguments|::domain_constraint_has_const_argument(@kinds[..]), true);
+
+    mutable single_arg: [|const_arguments|::ClosedArgumentRow; 1];
+    single_arg[0u64] = |const_arguments|::ClosedArgumentRow {
+        arena_index: 5u32,
+        node_kind: |const_arguments|::ARG_NODE_CONST_EXPRESSION,
+        needs_admission: true,
+        has_lifetime_owner: false
+    };
+    let sort_ok: |const_arguments|::ClosedApplicationWorkPlan = |const_arguments|::classify_closed_application_work(
+        true,
+        0u32,
+        false,
+        0u32,
+        false,
+        @single_arg[..]
+    );
+    assert_equal_u32(sort_ok.verdict, |const_arguments|::APPLICATION_WORK_SORT_ARITY_OK);
+
+    mutable two_args: [|const_arguments|::ClosedArgumentRow; 2];
+    two_args[0u64] = |const_arguments|::ClosedArgumentRow {
+        arena_index: 4u32,
+        node_kind: |const_arguments|::ARG_NODE_NAMED_OTHER_VALID,
+        needs_admission: false,
+        has_lifetime_owner: true
+    };
+    two_args[1u64] = |const_arguments|::ClosedArgumentRow {
+        arena_index: 8u32,
+        node_kind: |const_arguments|::ARG_NODE_CONST_EXPRESSION,
+        needs_admission: true,
+        has_lifetime_owner: false
+    };
+    let sort_bad: |const_arguments|::ClosedApplicationWorkPlan = |const_arguments|::classify_closed_application_work(
+        true,
+        0u32,
+        false,
+        0u32,
+        false,
+        @two_args[..]
+    );
+    assert_equal_u32(sort_bad.verdict, |const_arguments|::APPLICATION_WORK_SORT_ARITY_ERROR);
+
+    // Below frontier: skip entirely without consulting parameter declarations.
+    let skipped: |const_arguments|::ClosedApplicationWorkPlan = |const_arguments|::classify_closed_application_work(
+        false,
+        10u32,
+        false,
+        0u32,
+        true,
+        @two_args[..]
+    );
+    assert_equal_u32(skipped.verdict, |const_arguments|::APPLICATION_WORK_SKIP_NO_FRONTIER_WORK);
+
+    // Past frontier with missing declaration and closed demand -> defer.
+    let deferred: |const_arguments|::ClosedApplicationWorkPlan = |const_arguments|::classify_closed_application_work(
+        false,
+        5u32,
+        false,
+        0u32,
+        true,
+        @two_args[..]
+    );
+    assert_equal_u32(deferred.verdict, |const_arguments|::APPLICATION_WORK_DEFER_UNAVAILABLE_DECLARATION);
+    assert_equal_u32(deferred.demanded_count, 1u32);
+
+    // Past frontier with matching parameter count -> check arguments & record owner.
+    let checked: |const_arguments|::ClosedApplicationWorkPlan = |const_arguments|::classify_closed_application_work(
+        false,
+        5u32,
+        true,
+        2u32,
+        true,
+        @two_args[..]
+    );
+    assert_equal_u32(checked.verdict, |const_arguments|::APPLICATION_WORK_CHECK_ARGUMENTS);
+    assert_equal_u32(checked.arguments_needing_owner, 1u32);
+    assert_equal_u32(checked.demanded_count, 1u32);
+}
+
+// 6. Builtin const carrier resolution follows direct scalar carriers and earlier Type parameters.
+public machine test_builtin_const_carrier_resolution()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    mutable slots: [|const_arguments|::ParameterCarrierSlot; 2];
+    slots[0u64] = |const_arguments|::ParameterCarrierSlot {
+        parameter_symbol: 10u32,
+        parameter_kind: |const_arguments|::PARAM_KIND_TYPE,
+        supplied_is_named_valid: true,
+        supplied_builtin_kind: |const_arguments|::CARRIER_KIND_INTEGER,
+        supplied_fixed_integer_id: 8u32
+    };
+    slots[1u64] = |const_arguments|::ParameterCarrierSlot {
+        parameter_symbol: 11u32,
+        parameter_kind: |const_arguments|::PARAM_KIND_CONST,
+        supplied_is_named_valid: false,
+        supplied_builtin_kind: |const_arguments|::CARRIER_KIND_NONE,
+        supplied_fixed_integer_id: 0u32
+    };
+
+    // `<T, const N: T>` applied at `<u8, 4>` resolves carrier `T` (symbol 10) to `u8` (8).
+    let indirect: |const_arguments|::ResolvedBuiltinCarrier = |const_arguments|::resolve_builtin_const_carrier(
+        true,
+        10u32,
+        |const_arguments|::CARRIER_KIND_NONE,
+        0u32,
+        @slots[..]
+    );
+    assert_equal_u32(indirect.kind, |const_arguments|::CARRIER_KIND_INTEGER);
+    assert_equal_u32(indirect.fixed_integer_id, 8u32);
+
+    // Direct `bool` carrier stays `bool`.
+    let direct_bool: |const_arguments|::ResolvedBuiltinCarrier = |const_arguments|::resolve_builtin_const_carrier(
+        true,
+        99u32,
+        |const_arguments|::CARRIER_KIND_BOOL,
+        0u32,
+        @slots[..]
+    );
+    assert_equal_u32(direct_bool.kind, |const_arguments|::CARRIER_KIND_BOOL);
+
+    // Non-named (e.g. domain-qualified) carrier yields NONE.
+    let qualified: |const_arguments|::ResolvedBuiltinCarrier = |const_arguments|::resolve_builtin_const_carrier(
+        false,
+        0u32,
+        |const_arguments|::CARRIER_KIND_INTEGER,
+        8u32,
+        @slots[..]
+    );
+    assert_equal_u32(qualified.kind, |const_arguments|::CARRIER_KIND_NONE);
+}
+
+// 7. Const argument admission & alias request classification cover literals, calls, named consts, and records.
+public machine test_const_argument_admission_and_alias_requests()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    let fitting_u8: |const_arguments|::ConstArgumentEvidence = |const_arguments|::ConstArgumentEvidence {
+        parameter_kind: |const_arguments|::PARAM_KIND_CONST,
+        argument_node_kind: |const_arguments|::ARG_NODE_CONST_EXPRESSION,
+        needs_admission: true,
+        named_carrier_matches: false,
+        named_has_evaluated_value: false,
+        carrier_kind: |const_arguments|::CARRIER_KIND_INTEGER,
+        carrier_fixed_integer_id: 8u32,
+        expr_kind: |const_arguments|::EXPR_KIND_INTEGER_LITERAL,
+        literal_has_landing: true,
+        literal_landed_integer_id: 8u32,
+        literal_is_exact_domain: true,
+        literal_fits_carrier: true,
+        call_return_carrier_kind: |const_arguments|::CARRIER_KIND_NONE,
+        call_return_fixed_integer_id: 0u32
+    };
+    let ok_verdict: u32 = |const_arguments|::classify_const_argument_admission(fitting_u8);
+    assert_equal_u32(ok_verdict, |const_arguments|::CONST_ARG_CANONICAL);
+    assert_equal_u32(
+        |const_arguments|::classify_alias_const_argument_request(
+            ok_verdict,
+            |const_arguments|::PARAM_KIND_CONST,
+            |const_arguments|::ARG_NODE_CONST_EXPRESSION,
+            true,
+            true
+        ),
+        |const_arguments|::ALIAS_REQUEST_NONE
+    );
+
+    let wrong_call: |const_arguments|::ConstArgumentEvidence = |const_arguments|::ConstArgumentEvidence {
+        parameter_kind: |const_arguments|::PARAM_KIND_CONST,
+        argument_node_kind: |const_arguments|::ARG_NODE_CONST_EXPRESSION,
+        needs_admission: true,
+        named_carrier_matches: false,
+        named_has_evaluated_value: false,
+        carrier_kind: |const_arguments|::CARRIER_KIND_INTEGER,
+        carrier_fixed_integer_id: 64u32,
+        expr_kind: |const_arguments|::EXPR_KIND_CALL,
+        literal_has_landing: false,
+        literal_landed_integer_id: 0u32,
+        literal_is_exact_domain: true,
+        literal_fits_carrier: false,
+        call_return_carrier_kind: |const_arguments|::CARRIER_KIND_BOOL,
+        call_return_fixed_integer_id: 0u32
+    };
+    assert_equal_u32(|const_arguments|::classify_const_argument_admission(wrong_call), |const_arguments|::CONST_ARG_CALL_RETURN_MISMATCH);
+
+    // Closed record/case atom requires typing (NoProductRoute).
+    let closed_record: |const_arguments|::ConstArgumentEvidence = |const_arguments|::ConstArgumentEvidence {
+        parameter_kind: |const_arguments|::PARAM_KIND_VALUE,
+        argument_node_kind: |const_arguments|::ARG_NODE_NAMED_CANONICAL_ATOM,
+        needs_admission: true,
+        named_carrier_matches: false,
+        named_has_evaluated_value: false,
+        carrier_kind: |const_arguments|::CARRIER_KIND_NONE,
+        carrier_fixed_integer_id: 0u32,
+        expr_kind: |const_arguments|::EXPR_KIND_OTHER,
+        literal_has_landing: false,
+        literal_landed_integer_id: 0u32,
+        literal_is_exact_domain: false,
+        literal_fits_carrier: false,
+        call_return_carrier_kind: |const_arguments|::CARRIER_KIND_NONE,
+        call_return_fixed_integer_id: 0u32
+    };
+    assert_equal_u32(|const_arguments|::classify_const_argument_admission(closed_record), |const_arguments|::CONST_ARG_REQUIRES_TYPING);
+
+    // Alias deferred request for unevaluated closed const expression with builtin carrier -> TypeExpressionEvaluation.
+    assert_equal_u32(
+        |const_arguments|::classify_alias_const_argument_request(
+            |const_arguments|::CONST_ARG_UNCHANGED,
+            |const_arguments|::PARAM_KIND_CONST,
+            |const_arguments|::ARG_NODE_CONST_EXPRESSION,
+            true,
+            true
+        ),
+        |const_arguments|::ALIAS_REQUEST_TYPE_EXPRESSION_EVALUATION
+    );
+    assert_equal_u32(
+        |const_arguments|::classify_alias_const_argument_request(
+            |const_arguments|::CONST_ARG_UNCHANGED,
+            |const_arguments|::PARAM_KIND_CONST,
+            |const_arguments|::ARG_NODE_NAMED_OTHER_VALID,
+            false,
+            true
+        ),
+        |const_arguments|::ALIAS_REQUEST_INVALID_CONST_ARGUMENT
     );
 }
