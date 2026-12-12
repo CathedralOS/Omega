@@ -25,7 +25,7 @@ pub(crate) struct StructuralTypeLookup<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct LayoutsDeclarations<'a, 'b> {
+pub(crate) struct LayoutsDeclarations<'a, 'b> {
     layouts: &'b StructuralLayouts<'a>,
     leaf_types: &'b [&'a StructuralTypeDeclaration],
 }
@@ -120,7 +120,7 @@ impl<'a> StructuralTypeLookup<'a> {
         })
     }
 
-    fn declarations(&self) -> LayoutsDeclarations<'a, '_> {
+    pub(crate) fn declarations(&self) -> LayoutsDeclarations<'a, '_> {
         LayoutsDeclarations {
             layouts: &self.layouts,
             leaf_types: &self.leaf_types,

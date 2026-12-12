@@ -1,0 +1,1160 @@
+// Scalar integer operation lowering, constant folding, proof-bearing exact
+// arithmetic preservation, wrapping shift folding, bit-operation folding,
+// and byte-view referent sizing.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/scalar/{shift.rs, integer_binary.rs, integer_operation.rs, byte_views.rs}` 1:1.
+// Error codes (0 = Ok).
+public const SC_OK: u8 = 0u8;
+public const SC_ERR_UNKNOWN_VALUE: u8 = 1u8;
+public const SC_ERR_TYPE_MISMATCH: u8 = 2u8;
+public const SC_ERR_NON_INT_CONST: u8 = 3u8;
+public const SC_ERR_CONST_OUTSIDE_TYPE: u8 = 4u8;
+public const SC_ERR_DUPLICATE_VALUE: u8 = 5u8;
+public const SC_ERR_TABLE_OUT_OF_RANGE: u8 = 6u8;
+public const SC_ERR_NOT_INTEGER_OP: u8 = 7u8;
+
+// Integer signedness.
+public const SIGN_UNSIGNED: u8 = 0u8;
+public const SIGN_SIGNED: u8 = 1u8;
+
+// Scalar value table entry kinds.
+public const VAL_ABSENT: u8 = 0u8;
+public const VAL_BOOL: u8 = 1u8;
+public const VAL_INT_IMM: u8 = 2u8;
+public const VAL_INT_RUNTIME: u8 = 3u8;
+
+// Integer operation tags.
+public const OP_CONST: u8 = 0u8;
+public const OP_ARITH: u8 = 1u8;
+public const OP_BITWISE_NOT: u8 = 2u8;
+public const OP_BIT_OP: u8 = 3u8;
+public const OP_WIDEN: u8 = 4u8;
+public const OP_EXACT_CAST: u8 = 5u8;
+public const OP_BITWISE_AND: u8 = 6u8;
+public const OP_BITWISE_OR: u8 = 7u8;
+public const OP_BITWISE_XOR: u8 = 8u8;
+public const OP_SHIFT: u8 = 9u8;
+public const OP_OTHER: u8 = 255u8;
+
+// Arithmetic overflow policies & operators.
+public const POLICY_EXACT: u8 = 0u8;
+public const POLICY_WRAPPING: u8 = 1u8;
+public const POLICY_SATURATING: u8 = 2u8;
+
+public const ARITH_ADD: u8 = 0u8;
+public const ARITH_SUB: u8 = 1u8;
+public const ARITH_MUL: u8 = 2u8;
+
+// Shift directions & policies.
+public const SHIFT_LEFT: u8 = 0u8;
+public const SHIFT_RIGHT: u8 = 1u8;
+
+public const SHIFT_POLICY_EXACT: u8 = 0u8;
+public const SHIFT_POLICY_WRAPPING: u8 = 1u8;
+
+// ScalarBitOperation kinds.
+public const BIT_OP_TRAILING_ZEROS: u8 = 0u8;
+public const BIT_OP_LEADING_ZEROS: u8 = 1u8;
+public const BIT_OP_SWAP_BYTES: u8 = 2u8;
+
+// ByteSequenceCarrier kinds (for `byte_view_referent_size`).
+public const CARRIER_BORROWED_VIEW: u8 = 0u8;
+public const CARRIER_BOUNDED_VIEW: u8 = 1u8;
+public const CARRIER_BOUNDED_OWNED: u8 = 2u8;
+
+// Lowered runtime expression tags.
+public const EXPR_NONE: u8 = 0u8;
+public const EXPR_ARITH: u8 = 1u8;
+public const EXPR_BITWISE_NOT: u8 = 2u8;
+public const EXPR_BIT_OP: u8 = 3u8;
+public const EXPR_WIDEN: u8 = 4u8;
+public const EXPR_EXACT_CAST: u8 = 5u8;
+public const EXPR_BITWISE_AND: u8 = 6u8;
+public const EXPR_BITWISE_OR: u8 = 7u8;
+public const EXPR_BITWISE_XOR: u8 = 8u8;
+public const EXPR_SHIFT: u8 = 9u8;
+
+// Precomputed low-N-bit masks for widths 0..=64 to avoid shift-overflow proofs.
+const LOW_MASKS: [u64; 65] = [
+    0x0000_0000_0000_0000u64,
+    0x0000_0000_0000_0001u64,
+    0x0000_0000_0000_0003u64,
+    0x0000_0000_0000_0007u64,
+    0x0000_0000_0000_000fu64,
+    0x0000_0000_0000_001fu64,
+    0x0000_0000_0000_003fu64,
+    0x0000_0000_0000_007fu64,
+    0x0000_0000_0000_00ffu64,
+    0x0000_0000_0000_01ffu64,
+    0x0000_0000_0000_03ffu64,
+    0x0000_0000_0000_07ffu64,
+    0x0000_0000_0000_0fffu64,
+    0x0000_0000_0000_1fffu64,
+    0x0000_0000_0000_3fffu64,
+    0x0000_0000_0000_7fffu64,
+    0x0000_0000_0000_ffffu64,
+    0x0000_0000_0001_ffffu64,
+    0x0000_0000_0003_ffffu64,
+    0x0000_0000_0007_ffffu64,
+    0x0000_0000_000f_ffffu64,
+    0x0000_0000_001f_ffffu64,
+    0x0000_0000_003f_ffffu64,
+    0x0000_0000_007f_ffffu64,
+    0x0000_0000_00ff_ffffu64,
+    0x0000_0000_01ff_ffffu64,
+    0x0000_0000_03ff_ffffu64,
+    0x0000_0000_07ff_ffffu64,
+    0x0000_0000_0fff_ffffu64,
+    0x0000_0000_1fff_ffffu64,
+    0x0000_0000_3fff_ffffu64,
+    0x0000_0000_7fff_ffffu64,
+    0x0000_0000_ffff_ffffu64,
+    0x0000_0001_ffff_ffffu64,
+    0x0000_0003_ffff_ffffu64,
+    0x0000_0007_ffff_ffffu64,
+    0x0000_000f_ffff_ffffu64,
+    0x0000_001f_ffff_ffffu64,
+    0x0000_003f_ffff_ffffu64,
+    0x0000_007f_ffff_ffffu64,
+    0x0000_00ff_ffff_ffffu64,
+    0x0000_01ff_ffff_ffffu64,
+    0x0000_03ff_ffff_ffffu64,
+    0x0000_07ff_ffff_ffffu64,
+    0x0000_0fff_ffff_ffffu64,
+    0x0000_1fff_ffff_ffffu64,
+    0x0000_3fff_ffff_ffffu64,
+    0x0000_7fff_ffff_ffffu64,
+    0x0000_ffff_ffff_ffffu64,
+    0x0001_ffff_ffff_ffffu64,
+    0x0003_ffff_ffff_ffffu64,
+    0x0007_ffff_ffff_ffffu64,
+    0x000f_ffff_ffff_ffffu64,
+    0x001f_ffff_ffff_ffffu64,
+    0x003f_ffff_ffff_ffffu64,
+    0x007f_ffff_ffff_ffffu64,
+    0x00ff_ffff_ffff_ffffu64,
+    0x01ff_ffff_ffff_ffffu64,
+    0x03ff_ffff_ffff_ffffu64,
+    0x07ff_ffff_ffff_ffffu64,
+    0x0fff_ffff_ffff_ffffu64,
+    0x1fff_ffff_ffff_ffffu64,
+    0x3fff_ffff_ffff_ffffu64,
+    0x7fff_ffff_ffff_ffffu64,
+    0xffff_ffff_ffff_ffffu64
+];
+
+// Single-bit lookup table for bit positions 0..=63.
+const BIT64: [u64; 64] = [
+    0x0000_0000_0000_0001u64,
+    0x0000_0000_0000_0002u64,
+    0x0000_0000_0000_0004u64,
+    0x0000_0000_0000_0008u64,
+    0x0000_0000_0000_0010u64,
+    0x0000_0000_0000_0020u64,
+    0x0000_0000_0000_0040u64,
+    0x0000_0000_0000_0080u64,
+    0x0000_0000_0000_0100u64,
+    0x0000_0000_0000_0200u64,
+    0x0000_0000_0000_0400u64,
+    0x0000_0000_0000_0800u64,
+    0x0000_0000_0000_1000u64,
+    0x0000_0000_0000_2000u64,
+    0x0000_0000_0000_4000u64,
+    0x0000_0000_0000_8000u64,
+    0x0000_0000_0001_0000u64,
+    0x0000_0000_0002_0000u64,
+    0x0000_0000_0004_0000u64,
+    0x0000_0000_0008_0000u64,
+    0x0000_0000_0010_0000u64,
+    0x0000_0000_0020_0000u64,
+    0x0000_0000_0040_0000u64,
+    0x0000_0000_0080_0000u64,
+    0x0000_0000_0100_0000u64,
+    0x0000_0000_0200_0000u64,
+    0x0000_0000_0400_0000u64,
+    0x0000_0000_0800_0000u64,
+    0x0000_0000_1000_0000u64,
+    0x0000_0000_2000_0000u64,
+    0x0000_0000_4000_0000u64,
+    0x0000_0000_8000_0000u64,
+    0x0000_0001_0000_0000u64,
+    0x0000_0002_0000_0000u64,
+    0x0000_0004_0000_0000u64,
+    0x0000_0008_0000_0000u64,
+    0x0000_0010_0000_0000u64,
+    0x0000_0020_0000_0000u64,
+    0x0000_0040_0000_0000u64,
+    0x0000_0080_0000_0000u64,
+    0x0000_0100_0000_0000u64,
+    0x0000_0200_0000_0000u64,
+    0x0000_0400_0000_0000u64,
+    0x0000_0800_0000_0000u64,
+    0x0000_1000_0000_0000u64,
+    0x0000_2000_0000_0000u64,
+    0x0000_4000_0000_0000u64,
+    0x0000_8000_0000_0000u64,
+    0x0001_0000_0000_0000u64,
+    0x0002_0000_0000_0000u64,
+    0x0004_0000_0000_0000u64,
+    0x0008_0000_0000_0000u64,
+    0x0010_0000_0000_0000u64,
+    0x0020_0000_0000_0000u64,
+    0x0040_0000_0000_0000u64,
+    0x0080_0000_0000_0000u64,
+    0x0100_0000_0000_0000u64,
+    0x0200_0000_0000_0000u64,
+    0x0400_0000_0000_0000u64,
+    0x0800_0000_0000_0000u64,
+    0x1000_0000_0000_0000u64,
+    0x2000_0000_0000_0000u64,
+    0x4000_0000_0000_0000u64,
+    0x8000_0000_0000_0000u64
+];
+
+public data IntType [copy] {
+    sign: u8;
+    bits: u16;
+}
+
+public data IntVal [copy] {
+    is_signed: bool;
+    unsigned_val: u64;
+    signed_val: i64;
+}
+
+public data OptIntVal [copy] {
+    some: bool;
+    val: IntVal;
+}
+
+public data OptU32Val [copy] {
+    some: bool;
+    value: u32;
+}
+
+public data ScalarSlot [copy] {
+    kind: u8;
+    ty: IntType;
+    imm: IntVal;
+    expr_kind: u8;
+    psi_op: u64;
+}
+
+public data IntegerOpSpec [copy] {
+    op_kind: u8;
+    psi_op: u64;
+    result_idx: u64;
+    ty: IntType;
+    aux_ty: IntType;
+    const_is_int: bool;
+    const_val: IntVal;
+    left_idx: u64;
+    right_idx: u64;
+    policy: u8;
+    sub_op: u8;
+    has_obligation: bool;
+}
+
+public data LowerOpResult [copy] {
+    error: u8;
+    handled: bool;
+}
+
+public machine int_type(
+    sign: u8,
+    bits: u16
+) -> IntType {
+    IntType { sign: sign, bits: bits }
+}
+
+public machine int_type_eq(
+    a: IntType,
+    b: IntType
+) -> bool {
+    a.sign == b.sign && a.bits == b.bits
+}
+
+public machine int_val_u(
+    v: u64
+) -> IntVal {
+    IntVal { is_signed: false, unsigned_val: v, signed_val: 0i64 }
+}
+
+public machine int_val_s(
+    v: i64
+) -> IntVal {
+    IntVal { is_signed: true, unsigned_val: 0u64, signed_val: v }
+}
+
+public machine empty_slot(
+) -> ScalarSlot {
+    ScalarSlot {
+        kind: VAL_ABSENT,
+        ty: int_type(SIGN_UNSIGNED, 64u16),
+        imm: int_val_u(0u64),
+        expr_kind: EXPR_NONE,
+        psi_op: 0u64
+    }
+}
+
+public machine int_type_is_computational(
+    ty: IntType
+) -> bool {
+    ty.bits == 8u16 || ty.bits == 16u16 || ty.bits == 32u16 || ty.bits == 64u16
+}
+
+public machine int_type_admits(
+    ty: IntType,
+    v: IntVal
+) -> bool {
+    transition ty.bits >= 1u16 && ty.bits <= 64u16 {
+        true -> {
+            let b: u64 = ty.bits as u64;
+            transition ty.sign == SIGN_UNSIGNED {
+                true -> {
+                    transition !v.is_signed {
+                        true -> {
+                            v.unsigned_val <= LOW_MASKS[b]
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> {
+                    transition v.is_signed {
+                        true -> {
+                            transition b == 64u64 {
+                                true -> true,
+                                _ -> {
+                                    let raw_max: u64 = LOW_MASKS[b - 1u64];
+                                    transition raw_max <= 9223372036854775807u64 {
+                                        true -> {
+                                            let max_pos: i64 = raw_max as i64;
+                                            let min_neg: i64 = (0i64 - max_pos) - 1i64;
+                                            v.signed_val >= min_neg && v.signed_val <= max_pos
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine int_can_widen_to(
+    src: IntType,
+    dst: IntType
+) -> bool {
+    transition src.bits >= 1u16 && src.bits <= 64u16 && dst.bits >= 1u16 && dst.bits <= 64u16 {
+        true -> {
+            transition {
+                src.sign == dst.sign -> {
+                    dst.bits >= src.bits
+                },
+                src.sign == SIGN_UNSIGNED && dst.sign == SIGN_SIGNED -> {
+                    dst.bits > src.bits
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine int_can_exact_cast_to(
+    src: IntType,
+    dst: IntType
+) -> bool {
+    src.bits >= 1u16 && src.bits <= 64u16 && dst.bits >= 1u16 && dst.bits <= 64u16
+}
+
+public machine admits_exact_add_operands(
+    result_ty: IntType,
+    left_ty: IntType,
+    right_ty: IntType
+) -> bool {
+    int_can_widen_to(left_ty, result_ty) && int_can_widen_to(right_ty, result_ty)
+}
+
+public machine admits_exact_subtract_operands(
+    result_ty: IntType,
+    left_ty: IntType,
+    right_ty: IntType
+) -> bool {
+    int_can_widen_to(left_ty, result_ty) && int_can_widen_to(right_ty, result_ty)
+}
+
+public machine widen_int_val(
+    src: IntType,
+    dst: IntType,
+    v: IntVal
+) -> OptIntVal {
+    transition int_can_widen_to(src, dst) && int_type_admits(src, v) {
+        true -> {
+            transition {
+                dst.sign == SIGN_UNSIGNED -> OptIntVal { some: true, val: v },
+                v.is_signed -> OptIntVal { some: true, val: v },
+                v.unsigned_val <= 9223372036854775807u64 -> OptIntVal { some: true, val: int_val_s(v.unsigned_val as i64) },
+                _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+            }
+        },
+        _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+    }
+}
+
+// Reinterpret signed value in `[min..max]` for `bits <= 64` as its low `bits` raw bits.
+machine to_raw_bits(
+    ty: IntType,
+    v: IntVal
+) -> u64 {
+    transition ty.bits >= 1u16 && ty.bits <= 64u16 {
+        true -> {
+            let b: u64 = ty.bits as u64;
+            let mask: u64 = LOW_MASKS[b];
+            transition !v.is_signed {
+                true -> {
+                    v.unsigned_val & mask
+                },
+                _ -> {
+                    transition v.signed_val >= 0i64 {
+                        true -> {
+                            (v.signed_val as u64) & mask
+                        },
+                        _ -> {
+                            // Two's complement: `~((-v) - 1)` = `0 - mag` mod 2^b.
+                            transition v.signed_val == -9223372036854775807i64 - 1i64 {
+                                true -> {
+                                    0x8000_0000_0000_0000u64 & mask
+                                },
+                                _ -> {
+                                    let mag: u64 = (0i64 - v.signed_val) as u64;
+                                    let comp: u64 = (0xffff_ffff_ffff_ffffu64 - mag) + 1u64;
+                                    comp & mask
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+// Convert low `bits` raw bits back to a canonical `IntVal` for `ty`.
+machine from_raw_bits(
+    ty: IntType,
+    raw: u64
+) -> IntVal {
+    transition ty.bits >= 1u16 && ty.bits <= 64u16 {
+        true -> {
+            let b: u64 = ty.bits as u64;
+            let m: u64 = raw & LOW_MASKS[b];
+            transition ty.sign == SIGN_UNSIGNED {
+                true -> int_val_u(m),
+                _ -> {
+                    let sign_bit: u64 = BIT64[b - 1u64];
+                    transition (m & sign_bit) == 0u64 {
+                        true -> {
+                            transition m <= 9223372036854775807u64 {
+                                true -> int_val_s(m as i64),
+                                _ -> int_val_s(0i64)
+                            }
+                        },
+                        _ -> {
+                            let inv: u64 = ((0xffff_ffff_ffff_ffffu64 ^ m) & LOW_MASKS[b]);
+                            transition inv <= 9223372036854775807u64 {
+                                true -> int_val_s((0i64 - (inv as i64)) - 1i64),
+                                _ -> int_val_s(0i64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> int_val_u(0u64)
+    }
+}
+
+public machine fold_bitwise_not(
+    ty: IntType,
+    v: IntVal
+) -> OptIntVal {
+    transition ty.bits >= 1u16 && ty.bits <= 64u16 && int_type_admits(ty, v) {
+        true -> {
+            let raw: u64 = to_raw_bits(ty, v);
+            let res: u64 = (0xffff_ffff_ffff_ffffu64 ^ raw) & LOW_MASKS[ty.bits as u64];
+            OptIntVal { some: true, val: from_raw_bits(ty, res) }
+        },
+        _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+    }
+}
+
+public machine fold_bitwise_binary(
+    op_kind: u8,
+    ty: IntType,
+    left: IntVal,
+    right: IntVal
+) -> OptIntVal {
+    transition ty.bits >= 1u16 && ty.bits <= 64u16 && int_type_admits(ty, left) && int_type_admits(ty, right) {
+        true -> {
+            let l: u64 = to_raw_bits(ty, left);
+            let r: u64 = to_raw_bits(ty, right);
+            let mask: u64 = LOW_MASKS[ty.bits as u64];
+            transition {
+                op_kind == OP_BITWISE_AND -> OptIntVal { some: true, val: from_raw_bits(ty, (l & r) & mask) },
+                op_kind == OP_BITWISE_OR -> OptIntVal { some: true, val: from_raw_bits(ty, (l | r) & mask) },
+                op_kind == OP_BITWISE_XOR -> OptIntVal { some: true, val: from_raw_bits(ty, (l ^ r) & mask) },
+                _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+            }
+        },
+        _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+    }
+}
+
+machine ctz_u64(
+    v: u64,
+    width: u64
+) -> u64
+    requires width <= 64u64
+{
+    scan(v, width, 0u64)
+
+    machine scan(
+        x: u64,
+        w: u64,
+        i: u64
+    ) -> u64
+        requires w <= 64u64 && i <= w
+        terminates by w - i
+    {
+        transition i < w {
+            true -> {
+                transition (x & BIT64[i]) != 0u64 {
+                    true -> i,
+                    _ -> scan(x, w, i + 1u64)
+                }
+            },
+            _ -> w
+        }
+    }
+}
+
+machine clz_u64(
+    v: u64,
+    width: u64
+) -> u64
+    requires width <= 64u64
+{
+    scan(v, width, 0u64)
+
+    machine scan(
+        x: u64,
+        w: u64,
+        i: u64
+    ) -> u64
+        requires w <= 64u64 && i <= w
+        terminates by w - i
+    {
+        transition i < w {
+            true -> {
+                let bit_idx: u64 = (w - 1u64) - i;
+                transition (x & BIT64[bit_idx]) != 0u64 {
+                    true -> i,
+                    _ -> scan(x, w, i + 1u64)
+                }
+            },
+            _ -> w
+        }
+    }
+}
+
+machine bswap_u32(
+    v: u64
+) -> u64 {
+    let b0: u64 = (v & 0xffu64) << 24u64;
+    let b1: u64 = ((v >> 8u64) & 0xffu64) << 16u64;
+    let b2: u64 = ((v >> 16u64) & 0xffu64) << 8u64;
+    let b3: u64 = (v >> 24u64) & 0xffu64;
+    b0 | b1 | b2 | b3
+}
+
+machine bswap_u64(
+    v: u64
+) -> u64 {
+    let lo: u64 = bswap_u32(v & 0xffff_ffffu64) & 0xffff_ffffu64;
+    let hi: u64 = bswap_u32((v >> 32u64) & 0xffff_ffffu64) & 0xffff_ffffu64;
+    (lo << 32u64) | hi
+}
+
+// Mirrors `AbstractOperation::IntegerBitOp` folding in `integer_operation.rs`.
+public machine fold_bit_op(
+    bit_op: u8,
+    ty: IntType,
+    v: IntVal
+) -> OptIntVal {
+    transition int_type_is_computational(ty) && ty.sign == SIGN_UNSIGNED && !v.is_signed && int_type_admits(ty, v) {
+        true -> {
+            let x: u64 = v.unsigned_val;
+            transition {
+                ty.bits == 64u16 && bit_op == BIT_OP_TRAILING_ZEROS -> OptIntVal { some: true, val: int_val_u(ctz_u64(x, 64u64)) },
+                ty.bits == 32u16 && bit_op == BIT_OP_TRAILING_ZEROS -> OptIntVal {
+                        some: true,
+                        val: int_val_u(ctz_u64(x & 0xffff_ffffu64, 32u64))
+                    },
+                ty.bits == 64u16 && bit_op == BIT_OP_LEADING_ZEROS -> OptIntVal { some: true, val: int_val_u(clz_u64(x, 64u64)) },
+                ty.bits == 32u16 && bit_op == BIT_OP_LEADING_ZEROS -> OptIntVal {
+                        some: true,
+                        val: int_val_u(clz_u64(x & 0xffff_ffffu64, 32u64))
+                    },
+                ty.bits == 64u16 && bit_op == BIT_OP_SWAP_BYTES -> OptIntVal { some: true, val: int_val_u(bswap_u64(x)) },
+                ty.bits == 32u16 && bit_op == BIT_OP_SWAP_BYTES -> OptIntVal { some: true, val: int_val_u(bswap_u32(x & 0xffff_ffffu64)) },
+                _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+            }
+        },
+        _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+    }
+}
+
+machine wrap_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let room: u64 = 18446744073709551615u64 - a;
+    transition b <= room {
+        true -> {
+            a + b
+        },
+        _ -> {
+            let excess: u64 = b - room;
+            transition excess >= 1u64 {
+                true -> {
+                    excess - 1u64
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine wrap_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition a >= b {
+        true -> {
+            a - b
+        },
+        _ -> {
+            let diff: u64 = b - a;
+            transition diff >= 1u64 {
+                true -> {
+                    (18446744073709551615u64 - diff) + 1u64
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine wrap_shl_u64(
+    x: u64,
+    n: u64
+) -> u64
+    requires n <= 64u64
+    terminates by n
+{
+    transition n > 0u64 {
+        true -> wrap_shl_u64(wrap_add_u64(x, x), n - 1u64),
+        _ -> x
+    }
+}
+
+// Shift-and-add exact mod-2^64 multiplication (0 overflow obligations).
+machine wrap_mul_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    step(a, b, 0u64, 0u64)
+
+    machine step(
+        x: u64,
+        y: u64,
+        acc: u64,
+        bit: u64
+    ) -> u64
+        requires bit <= 64u64
+        terminates by 64u64 - bit
+    {
+        transition bit < 64u64 {
+            true -> {
+                let next_acc: u64 = match (y & BIT64[bit]) != 0u64 {
+                    true -> wrap_add_u64(acc, x),
+                    _ -> acc
+                };
+                step(wrap_add_u64(x, x), y, next_acc, bit + 1u64)
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors wrapping/exact arithmetic constant folding in `integer_binary.rs`.
+public machine fold_wrapping_arithmetic(
+    op: u8,
+    ty: IntType,
+    left: IntVal,
+    right: IntVal
+) -> OptIntVal {
+    transition ty.bits >= 1u16 && ty.bits <= 64u16 && int_type_admits(ty, left) && int_type_admits(ty, right) {
+        true -> {
+            let l: u64 = to_raw_bits(ty, left);
+            let r: u64 = to_raw_bits(ty, right);
+            let mask: u64 = LOW_MASKS[ty.bits as u64];
+            transition {
+                op == ARITH_ADD -> OptIntVal {
+                        some: true,
+                        val: from_raw_bits(ty, wrap_add_u64(l, r) & mask)
+                    },
+                op == ARITH_SUB -> OptIntVal {
+                        some: true,
+                        val: from_raw_bits(ty, wrap_sub_u64(l, r) & mask)
+                    },
+                op == ARITH_MUL -> OptIntVal {
+                        some: true,
+                        val: from_raw_bits(ty, wrap_mul_u64(l, r) & mask)
+                    },
+                _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+            }
+        },
+        _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+    }
+}
+
+// Mirrors `IntegerShiftPolicy::Wrapping.evaluate` in `shift.rs`.
+public machine fold_wrapping_shift(
+    dir: u8,
+    value_ty: IntType,
+    value: IntVal,
+    count_ty: IntType,
+    count: IntVal
+) -> OptIntVal {
+    transition value_ty.bits >= 1u16 && value_ty.bits <= 64u16 && count_ty.bits >= 1u16 && count_ty.bits <= 64u16 && int_type_admits(value_ty, value)
+            && int_type_admits(count_ty, count) && !count.is_signed {
+        true -> {
+            let w: u64 = value_ty.bits as u64;
+            let raw: u64 = to_raw_bits(value_ty, value);
+            let shift: u64 = count.unsigned_val % w;
+            let mask: u64 = LOW_MASKS[w];
+            transition {
+                dir == SHIFT_LEFT -> {
+                    let sh: u64 = wrap_shl_u64(raw, shift) & mask;
+                    OptIntVal { some: true, val: from_raw_bits(value_ty, sh) }
+                },
+                dir == SHIFT_RIGHT -> {
+                    let logical: u64 = (raw >> shift) & mask;
+                    let sign_bit: u64 = BIT64[w - 1u64];
+                    transition value_ty.sign == SIGN_SIGNED && (raw & sign_bit) != 0u64 && shift > 0u64 {
+                        true -> {
+                            let fill: u64 = mask ^ LOW_MASKS[w - shift];
+                            OptIntVal { some: true, val: from_raw_bits(value_ty, logical | fill) }
+                        },
+                        _ -> OptIntVal { some: true, val: from_raw_bits(value_ty, logical) }
+                    }
+                },
+                _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+            }
+        },
+        _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+    }
+}
+
+// Mirrors `byte_views.rs::byte_view_referent_size`.
+public machine byte_view_referent_size(
+    carrier_kind: u8,
+    capacity: u64
+) -> OptU32Val {
+    transition {
+        carrier_kind == CARRIER_BORROWED_VIEW -> OptU32Val { some: true, value: 16u32 },
+        carrier_kind == CARRIER_BOUNDED_VIEW -> OptU32Val { some: true, value: 8u32 },
+        carrier_kind == CARRIER_BOUNDED_OWNED && capacity <= 4294967287u64 -> OptU32Val { some: true, value: (capacity + 8u64) as u32 },
+        _ -> OptU32Val { some: false, value: 0u32 }
+    }
+}
+
+// Mirrors `try_lower_integer_operation` + `lower_integer_binary` + `lower_shift`
+// over a caller-owned dense `values` slot table.
+public machine lower_integer_operation(
+    op: IntegerOpSpec,
+    values: @mutable [ScalarSlot]
+) -> LowerOpResult {
+    transition op.op_kind == OP_OTHER {
+        true -> LowerOpResult { error: SC_OK, handled: false },
+        _ -> {
+            transition op.result_idx >= values.length {
+                true -> LowerOpResult { error: SC_ERR_TABLE_OUT_OF_RANGE, handled: false },
+                _ -> {
+                    transition values[op.result_idx].kind != VAL_ABSENT {
+                        true -> LowerOpResult { error: SC_ERR_DUPLICATE_VALUE, handled: false },
+                        _ -> dispatch_op(op, values)
+                    }
+                }
+            }
+        }
+    }
+
+    machine ok_write(
+        vs: @mutable [ScalarSlot],
+        idx: u64,
+        slot: ScalarSlot
+    ) -> LowerOpResult
+        requires idx < vs.length
+    {
+        vs[idx] = slot;
+        LowerOpResult { error: SC_OK, handled: true }
+    }
+
+    machine dispatch_op(
+        spec: IntegerOpSpec,
+        vs: @mutable [ScalarSlot]
+    ) -> LowerOpResult
+        requires spec.result_idx < vs.length
+    {
+        transition {
+            spec.op_kind == OP_CONST -> {
+                transition {
+                    !spec.const_is_int -> LowerOpResult { error: SC_ERR_NON_INT_CONST, handled: false },
+                    !int_type_admits(spec.ty, spec.const_val) -> LowerOpResult { error: SC_ERR_CONST_OUTSIDE_TYPE, handled: false },
+                    _ ->
+                        ok_write(
+                            vs,
+                            spec.result_idx,
+                            ScalarSlot {
+                                kind: VAL_INT_IMM,
+                                ty: spec.ty,
+                                imm: spec.const_val,
+                                expr_kind: EXPR_NONE,
+                                psi_op: spec.psi_op
+                            }
+                        )
+                }
+            },
+            spec.op_kind == OP_BITWISE_NOT -> {
+                transition spec.left_idx >= vs.length {
+                    true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                    _ -> {
+                        let s: ScalarSlot = vs[spec.left_idx];
+                        transition {
+                            s.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                            (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.ty) ->
+                                LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
+                            s.kind == VAL_INT_IMM -> {
+                                let folded: OptIntVal = fold_bitwise_not(spec.ty, s.imm);
+                                transition folded.some {
+                                    true ->
+                                        ok_write(
+                                            vs,
+                                            spec.result_idx,
+                                            ScalarSlot {
+                                                kind: VAL_INT_IMM,
+                                                ty: spec.ty,
+                                                imm: folded.val,
+                                                expr_kind: EXPR_NONE,
+                                                psi_op: spec.psi_op
+                                            }
+                                        ),
+                                    _ -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false }
+                                }
+                            },
+                            _ ->
+                                ok_write(
+                                    vs,
+                                    spec.result_idx,
+                                    ScalarSlot {
+                                        kind: VAL_INT_RUNTIME,
+                                        ty: spec.ty,
+                                        imm: int_val_u(0u64),
+                                        expr_kind: EXPR_BITWISE_NOT,
+                                        psi_op: spec.psi_op
+                                    }
+                                )
+                        }
+                    }
+                }
+            },
+            spec.op_kind == OP_BIT_OP -> {
+                transition spec.left_idx >= vs.length {
+                    true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                    _ -> {
+                        let s: ScalarSlot = vs[spec.left_idx];
+                        transition {
+                            s.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                            (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.ty) ->
+                                LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
+                            s.kind == VAL_INT_IMM -> {
+                                let folded: OptIntVal = fold_bit_op(spec.sub_op, spec.ty, s.imm);
+                                transition folded.some {
+                                    true ->
+                                        ok_write(
+                                            vs,
+                                            spec.result_idx,
+                                            ScalarSlot {
+                                                kind: VAL_INT_IMM,
+                                                ty: spec.ty,
+                                                imm: folded.val,
+                                                expr_kind: EXPR_NONE,
+                                                psi_op: spec.psi_op
+                                            }
+                                        ),
+                                    _ -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false }
+                                }
+                            },
+                            _ ->
+                                ok_write(
+                                    vs,
+                                    spec.result_idx,
+                                    ScalarSlot {
+                                        kind: VAL_INT_RUNTIME,
+                                        ty: spec.ty,
+                                        imm: int_val_u(0u64),
+                                        expr_kind: EXPR_BIT_OP,
+                                        psi_op: spec.psi_op
+                                    }
+                                )
+                        }
+                    }
+                }
+            },
+            spec.op_kind == OP_WIDEN -> {
+                transition spec.left_idx >= vs.length {
+                    true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                    _ -> {
+                        let s: ScalarSlot = vs[spec.left_idx];
+                        transition {
+                            s.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                            (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.aux_ty) || !int_can_widen_to(spec.aux_ty, spec.ty) ->
+                                LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
+                            s.kind == VAL_INT_IMM -> {
+                                let w: OptIntVal = widen_int_val(spec.aux_ty, spec.ty, s.imm);
+                                transition w.some {
+                                    true ->
+                                        ok_write(
+                                            vs,
+                                            spec.result_idx,
+                                            ScalarSlot {
+                                                kind: VAL_INT_IMM,
+                                                ty: spec.ty,
+                                                imm: w.val,
+                                                expr_kind: EXPR_NONE,
+                                                psi_op: spec.psi_op
+                                            }
+                                        ),
+                                    _ -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false }
+                                }
+                            },
+                            _ ->
+                                ok_write(
+                                    vs,
+                                    spec.result_idx,
+                                    ScalarSlot {
+                                        kind: VAL_INT_RUNTIME,
+                                        ty: spec.ty,
+                                        imm: int_val_u(0u64),
+                                        expr_kind: EXPR_WIDEN,
+                                        psi_op: spec.psi_op
+                                    }
+                                )
+                        }
+                    }
+                }
+            },
+            spec.op_kind == OP_EXACT_CAST -> {
+                transition spec.left_idx >= vs.length {
+                    true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                    _ -> {
+                        let s: ScalarSlot = vs[spec.left_idx];
+                        transition {
+                            s.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                            (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.aux_ty) || !int_can_exact_cast_to(spec.aux_ty, spec.ty) ->
+                                LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
+                            // Exact casts always preserve their runtime proof obligation.
+                            _ ->
+                                ok_write(
+                                    vs,
+                                    spec.result_idx,
+                                    ScalarSlot {
+                                        kind: VAL_INT_RUNTIME,
+                                        ty: spec.ty,
+                                        imm: int_val_u(0u64),
+                                        expr_kind: EXPR_EXACT_CAST,
+                                        psi_op: spec.psi_op
+                                    }
+                                )
+                        }
+                    }
+                }
+            },
+            spec.op_kind == OP_SHIFT -> lower_shift_op(spec, vs),
+            spec.op_kind == OP_ARITH || spec.op_kind == OP_BITWISE_AND || spec.op_kind == OP_BITWISE_OR || spec.op_kind == OP_BITWISE_XOR ->
+                lower_binary_op(spec, vs),
+            _ -> LowerOpResult { error: SC_ERR_NOT_INTEGER_OP, handled: false }
+        }
+    }
+
+    machine lower_shift_op(
+        spec: IntegerOpSpec,
+        vs: @mutable [ScalarSlot]
+    ) -> LowerOpResult
+        requires spec.result_idx < vs.length
+    {
+        transition spec.left_idx >= vs.length || spec.right_idx >= vs.length {
+            true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+            _ -> {
+                let lv: ScalarSlot = vs[spec.left_idx];
+                let cv: ScalarSlot = vs[spec.right_idx];
+                transition {
+                    lv.kind == VAL_ABSENT || cv.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                    (lv.kind != VAL_INT_IMM && lv.kind != VAL_INT_RUNTIME) || !int_type_eq(lv.ty, spec.ty) ->
+                        LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
+                    (cv.kind != VAL_INT_IMM && cv.kind != VAL_INT_RUNTIME) || !int_type_eq(cv.ty, spec.aux_ty) ->
+                        LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
+                    spec.policy == SHIFT_POLICY_WRAPPING && lv.kind == VAL_INT_IMM && cv.kind == VAL_INT_IMM -> {
+                        let sh: OptIntVal = fold_wrapping_shift(spec.sub_op, spec.ty, lv.imm, spec.aux_ty, cv.imm);
+                        transition sh.some {
+                            true ->
+                                ok_write(
+                                    vs,
+                                    spec.result_idx,
+                                    ScalarSlot {
+                                        kind: VAL_INT_IMM,
+                                        ty: spec.ty,
+                                        imm: sh.val,
+                                        expr_kind: EXPR_NONE,
+                                        psi_op: spec.psi_op
+                                    }
+                                ),
+                            _ -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false }
+                        }
+                    },
+                    _ ->
+                        ok_write(
+                            vs,
+                            spec.result_idx,
+                            ScalarSlot {
+                                kind: VAL_INT_RUNTIME,
+                                ty: spec.ty,
+                                imm: int_val_u(0u64),
+                                expr_kind: EXPR_SHIFT,
+                                psi_op: spec.psi_op
+                            }
+                        )
+                }
+            }
+        }
+    }
+
+    machine binary_expr_kind(
+        op_kind: u8
+    ) -> u8 {
+        transition {
+            op_kind == OP_BITWISE_AND -> EXPR_BITWISE_AND,
+            op_kind == OP_BITWISE_OR -> EXPR_BITWISE_OR,
+            op_kind == OP_BITWISE_XOR -> EXPR_BITWISE_XOR,
+            _ -> EXPR_ARITH
+        }
+    }
+
+    machine lower_binary_op(
+        spec: IntegerOpSpec,
+        vs: @mutable [ScalarSlot]
+    ) -> LowerOpResult
+        requires spec.result_idx < vs.length
+    {
+        transition spec.left_idx >= vs.length || spec.right_idx >= vs.length {
+            true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+            _ -> {
+                let lv: ScalarSlot = vs[spec.left_idx];
+                let rv: ScalarSlot = vs[spec.right_idx];
+                transition {
+                    lv.kind == VAL_ABSENT || rv.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                    (lv.kind != VAL_INT_IMM && lv.kind != VAL_INT_RUNTIME) || (rv.kind != VAL_INT_IMM && rv.kind != VAL_INT_RUNTIME) ->
+                        LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
+                    _ -> {
+                        let is_exact_add: bool = spec.op_kind == OP_ARITH && spec.policy == POLICY_EXACT && spec.sub_op == ARITH_ADD;
+                        let is_exact_sub: bool = spec.op_kind == OP_ARITH && spec.policy == POLICY_EXACT && spec.sub_op == ARITH_SUB;
+                        let types_ok: bool = match is_exact_add {
+                            true -> admits_exact_add_operands(spec.ty, lv.ty, rv.ty),
+                            _ ->
+                                match is_exact_sub {
+                                    true -> admits_exact_subtract_operands(spec.ty, lv.ty, rv.ty),
+                                    _ -> int_type_eq(lv.ty, spec.ty) && int_type_eq(rv.ty, spec.ty)
+                                }
+                        };
+                        transition !types_ok {
+                            true -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
+                            _ -> {
+                                // Proof-bearing arithmetic must never fold away its obligation.
+                                let ekind: u8 = binary_expr_kind(spec.op_kind);
+                                transition spec.op_kind == OP_ARITH && spec.has_obligation {
+                                    true ->
+                                        ok_write(
+                                            vs,
+                                            spec.result_idx,
+                                            ScalarSlot {
+                                                kind: VAL_INT_RUNTIME,
+                                                ty: spec.ty,
+                                                imm: int_val_u(0u64),
+                                                expr_kind: ekind,
+                                                psi_op: spec.psi_op
+                                            }
+                                        ),
+                                    _ -> {
+                                        transition lv.kind == VAL_INT_IMM && rv.kind == VAL_INT_IMM {
+                                            true -> {
+                                                let folded: OptIntVal = match spec.op_kind == OP_ARITH {
+                                                    true -> fold_wrapping_arithmetic(spec.sub_op, spec.ty, lv.imm, rv.imm),
+                                                    _ -> fold_bitwise_binary(spec.op_kind, spec.ty, lv.imm, rv.imm)
+                                                };
+                                                transition folded.some {
+                                                    true ->
+                                                        ok_write(
+                                                            vs,
+                                                            spec.result_idx,
+                                                            ScalarSlot {
+                                                                kind: VAL_INT_IMM,
+                                                                ty: spec.ty,
+                                                                imm: folded.val,
+                                                                expr_kind: EXPR_NONE,
+                                                                psi_op: spec.psi_op
+                                                            }
+                                                        ),
+                                                    _ -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false }
+                                                }
+                                            },
+                                            _ ->
+                                                ok_write(
+                                                    vs,
+                                                    spec.result_idx,
+                                                    ScalarSlot {
+                                                        kind: VAL_INT_RUNTIME,
+                                                        ty: spec.ty,
+                                                        imm: int_val_u(0u64),
+                                                        expr_kind: ekind,
+                                                        psi_op: spec.psi_op
+                                                    }
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

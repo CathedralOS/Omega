@@ -63,7 +63,7 @@ pub(crate) fn is_byte_parameter(
     parameter: &terminal_psi::StructuralParameterDeclaration,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> bool {
-    terminal_semantics::view_descriptor_parameter(parameter, structural_types.values().copied())
+    terminal_semantics::view_descriptor_parameter(parameter, structural_types.declarations())
         && structural_types
             .get(parameter.structural_type)
             .is_some_and(|declaration| declaration.shape.is_borrowed_byte_carrier())
@@ -226,7 +226,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
             .is_some_and(|row| matches!(row.shape, StructuralTypeShape::FixedArray { .. }))
         {
             let length =
-                terminal_semantics::fixed_byte_extent(structural_types.values().copied(), selected)
+                terminal_semantics::fixed_byte_extent(structural_types.declarations(), selected)
                     .ok_or_else(invalid)?;
             insert_value(
                 values,
@@ -386,7 +386,7 @@ pub(crate) fn resolve_byte_view(
                 place,
                 structural_type: result.structural_type,
             },
-            result_access(structural_types.values().copied(), result).ok_or_else(invalid)?,
+            result_access(structural_types.declarations(), result).ok_or_else(invalid)?,
         ));
     }
     if let Some((psi_operation, result)) = owned_byte_result(function, place, structural_types) {
@@ -463,7 +463,7 @@ pub(crate) fn resolve_byte_view(
             }
             terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
             | terminal_psi::ByteSequenceCarrier::BoundedView { .. } => {
-                descriptor_parameter_access(semantic, structural_types.values().copied())
+                descriptor_parameter_access(semantic, structural_types.declarations())
                     .ok_or_else(invalid)?
             }
             _ => return Err(invalid()),
@@ -701,7 +701,7 @@ fn validate_whole_operand(
             || !structural_types.get(selected).is_some_and(|declaration| {
                 matches!(declaration.shape, StructuralTypeShape::ByteSequence(_))
                     || matches!(declaration.shape, StructuralTypeShape::FixedArray { .. })
-                        && fixed_byte_extent(structural_types.values().copied(), selected).is_some()
+                        && fixed_byte_extent(structural_types.declarations(), selected).is_some()
             })
             || !super::descriptor_operands::observes_count(function, values, *length, source, true)
         {

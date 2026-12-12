@@ -316,7 +316,7 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                         });
                 let unchanged_presentation = argument.access != StructuralAccess::Owned
                     && terminal_semantics::borrowed_referent_presentation(
-                        structural_types.values().copied(),
+                        structural_types.declarations(),
                         projected_type,
                         parameter.structural_type,
                     ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged);

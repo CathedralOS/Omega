@@ -92,7 +92,7 @@ pub(crate) fn source(
         .ok_or_else(invalid)?;
     if declared_root != root_structural_type
         || !terminal_semantics::descriptor_source_projection_accessible(
-            structural_types.values().copied(),
+            structural_types.declarations(),
             root_structural_type,
             multiplicity,
             access,
@@ -118,7 +118,7 @@ pub(crate) fn source(
     let collection_shape = collection.shape;
     let source_byte_offset = collection.offset;
     let geometry = terminal_semantics::element_view_shape_region_geometry(
-        structural_types.values().copied(),
+        structural_types.declarations(),
         &collection_shape,
         element,
         region,
@@ -132,7 +132,7 @@ pub(crate) fn source(
         && *original != element
     {
         let relation = terminal_semantics::element_representation_relation(
-            structural_types.values().copied(),
+            structural_types.declarations(),
             *original,
             element,
             source.access,
