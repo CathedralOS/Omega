@@ -20,6 +20,16 @@ scratch; completed inter-stage facts belong to the representation.
 [Choosing when to share an intermediate value](src/aegraph/README.md) explains
 how instruction selection compares plans and what the measurements support.
 
+## Arm64 unsigned fields
+
+When a right shift feeds a low mask or a zero extension, the graph can extract
+the field from the original input in one UBFX instruction. Its first bit must
+be above bit zero and its last bit must be at most 63. That upper limit keeps
+the sign fill of an arithmetic shift out of the result. The graph retains
+the shift for other users and compares both choices under the same placement
+rules. A later peephole can also combine adjacent operations, so an earlier
+saving in a graph trace may leave the emitted code unchanged.
+
 ## How the selector compares encoded sizes
 
 The extractor compares the bytes of competing legal covers before their latency and register-pressure scores. The target encoders use the [same assumed registers as the measurements](src/aegraph/byte_measurements.md). If an alternative has no price, the entire comparison keeps the latency model. No alternative is discarded for lack of a price. The offline solver still chooses its own cover independently.
