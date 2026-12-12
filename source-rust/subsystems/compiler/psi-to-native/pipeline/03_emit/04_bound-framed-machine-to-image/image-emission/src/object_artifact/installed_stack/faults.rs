@@ -110,11 +110,27 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
             .ok_or(Error::Mismatch(
                 "installed function bytes exceed the object text",
             ))?;
+        let framed_function = current
+            .frame_application
+            .fragments
+            .function(function.machine)
+            .ok_or(Error::Mismatch(
+                "installed fault analysis has no framed function",
+            ))?;
+        let unpadded_bytes = strip_verified_alignment_padding(
+            body.target().architecture,
+            framed_function.bytes.len(),
+            function_bytes,
+        )
+        .map_err(|source| Error::InstalledRelativeBranches {
+            machine: function.machine,
+            source: source.to_owned(),
+        })?;
         let relative_branches = body
             .emission_input
             .publication()
             .body()
-            .check_installed_branches(function.machine, function_bytes)
+            .check_installed_branches(function.machine, unpadded_bytes)
             .map_err(|source| Error::InstalledRelativeBranches {
                 machine: function.machine,
                 source,
@@ -250,9 +266,63 @@ fn resolve_instruction_effects<'a>(
     }
 }
 
+const X86_64_FUNCTION_ALIGNMENT: usize = 16;
+
+fn strip_verified_alignment_padding(
+    architecture: target::Architecture,
+    unpadded_len: usize,
+    placed_bytes: &[u8],
+) -> Result<&[u8], &'static str> {
+    let expected_len = match architecture {
+        target::Architecture::X86_64 => {
+            let mask = X86_64_FUNCTION_ALIGNMENT - 1;
+            unpadded_len
+                .checked_add(mask)
+                .map(|rounded| rounded & !mask)
+                .ok_or("installed function padded length overflow")?
+        }
+        target::Architecture::Aarch64 => unpadded_len,
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            return Err("installed handler alignment is unsupported on WebAssembly");
+        }
+    };
+    if placed_bytes.len() != expected_len {
+        return Err("installed function length differs from its checked placement");
+    }
+    let (body_bytes, padding) = placed_bytes.split_at(unpadded_len);
+    if !padding.is_empty() && !is_canonical_x86_64_nop_padding(padding) {
+        return Err("installed function alignment padding differs from canonical x86-64 NOPs");
+    }
+    Ok(body_bytes)
+}
+
+// Matches `encoding-and-layout/src/text_placement/text_placement.rs::append_x86_64_nop_padding`.
+fn is_canonical_x86_64_nop_padding(mut padding: &[u8]) -> bool {
+    const NOPS: [&[u8]; 9] = [
+        &[0x90],
+        &[0x66, 0x90],
+        &[0x0f, 0x1f, 0x00],
+        &[0x0f, 0x1f, 0x40, 0x00],
+        &[0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
+        &[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+        &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    ];
+    while !padding.is_empty() {
+        let step = padding.len().min(NOPS.len());
+        let expected = NOPS[step - 1];
+        let Some(rest) = padding.strip_prefix(expected) else {
+            return false;
+        };
+        padding = rest;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
-    use super::resolve_instruction_effects;
+    use super::{resolve_instruction_effects, strip_verified_alignment_padding};
     use crate::FunctionFragmentObjectArtifactError as Error;
     use machine_code::{
         ResolvedBranchEvidence, ResolvedConditionalBranchEvidence,
@@ -329,5 +399,56 @@ mod tests {
                 "installed instruction has competing encoded and branch effects"
             ))
         ));
+    }
+
+    #[test]
+    fn alignment_padding_accepts_canonical_x86_64_nops_and_rejects_corrupted_or_mismatched() {
+        // 6-byte body padded to 16 bytes with canonical 9-byte + 1-byte NOPs.
+        let mut padded = vec![0xc3; 6];
+        padded.extend_from_slice(&[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90]);
+        let stripped = strip_verified_alignment_padding(target::Architecture::X86_64, 6, &padded)
+            .expect("canonical 10-byte x86-64 alignment padding must pass");
+        assert_eq!(stripped, &[0xc3; 6]);
+
+        // Exact 16-byte multiple requires zero padding.
+        let aligned = vec![0xc3; 16];
+        let stripped_aligned =
+            strip_verified_alignment_padding(target::Architecture::X86_64, 16, &aligned)
+                .expect("16-byte aligned body needs no padding");
+        assert_eq!(stripped_aligned, aligned.as_slice());
+
+        // Corrupted padding byte must fail closed.
+        let mut corrupted = padded.clone();
+        corrupted[6] = 0xcc;
+        assert!(
+            strip_verified_alignment_padding(target::Architecture::X86_64, 6, &corrupted).is_err()
+        );
+
+        // Non-canonical single-byte NOPs must fail closed.
+        let mut non_canonical = vec![0xc3; 6];
+        non_canonical.extend_from_slice(&[0x90; 10]);
+        assert!(
+            strip_verified_alignment_padding(target::Architecture::X86_64, 6, &non_canonical)
+                .is_err()
+        );
+
+        // Unpadded length on x86-64 when alignment padding was expected must fail closed.
+        assert!(
+            strip_verified_alignment_padding(target::Architecture::X86_64, 6, &[0xc3; 6]).is_err()
+        );
+
+        // AArch64 admits exact length and rejects any trailing padding bytes.
+        let arm_body = [0xc0, 0x03, 0x5f, 0xd6];
+        assert_eq!(
+            strip_verified_alignment_padding(target::Architecture::Aarch64, 4, &arm_body)
+                .expect("exact aarch64 body must pass"),
+            &arm_body
+        );
+        let mut arm_padded = arm_body.to_vec();
+        arm_padded.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]);
+        assert!(
+            strip_verified_alignment_padding(target::Architecture::Aarch64, 4, &arm_padded)
+                .is_err()
+        );
     }
 }
