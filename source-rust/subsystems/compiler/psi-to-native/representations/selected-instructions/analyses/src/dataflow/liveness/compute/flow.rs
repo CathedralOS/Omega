@@ -397,41 +397,67 @@ impl FunctionFlow {
                 pred_cursors[target] = (pos + 1) as u32;
             }
         }
-        let mut fallback_unit_uses: Vec<Vec<RegisterUnitId>> = Vec::new();
-        let mut fallback_unit_kills: Vec<Vec<RegisterUnitId>> = Vec::new();
+        let mut fallback_use_offsets: Vec<usize> = Vec::new();
+        let mut fallback_uses: Vec<RegisterUnitId> = Vec::new();
+        let mut fallback_kill_offsets: Vec<usize> = Vec::new();
+        let mut fallback_kills: Vec<RegisterUnitId> = Vec::new();
         if !can_use_unit_masks {
-            fallback_unit_uses = vec![Vec::new(); num_blocks];
-            fallback_unit_kills = vec![Vec::new(); num_blocks];
+            fallback_use_offsets.reserve(num_blocks + 1);
+            fallback_kill_offsets.reserve(num_blocks + 1);
+            fallback_use_offsets.push(0);
+            fallback_kill_offsets.push(0);
             for block_index in 0..num_blocks {
+                let use_start = fallback_uses.len();
+                let kill_start = fallback_kills.len();
                 if let Some((upward_unit_uses, unit_kills)) =
                     function.blocks.block_unit_transfer(block_index)
                 {
-                    let uses_buf = &mut fallback_unit_uses[block_index];
-                    let kills_buf = &mut fallback_unit_kills[block_index];
                     if let Some(filter) = unit_filter {
                         for &unit in upward_unit_uses {
                             if filter.contains(&unit) {
-                                uses_buf.push(unit);
+                                fallback_uses.push(unit);
                             }
                         }
                         for &unit in unit_kills {
                             if filter.contains(&unit) {
-                                kills_buf.push(unit);
+                                fallback_kills.push(unit);
                             }
                         }
                     } else {
-                        uses_buf.extend_from_slice(upward_unit_uses);
-                        kills_buf.extend_from_slice(unit_kills);
+                        fallback_uses.extend_from_slice(upward_unit_uses);
+                        fallback_kills.extend_from_slice(unit_kills);
                     }
-                    if uses_buf.len() > 1 {
-                        uses_buf.sort_unstable();
-                        uses_buf.dedup();
+                    let uses_tail = &mut fallback_uses[use_start..];
+                    if uses_tail.len() > 1 {
+                        if !uses_tail.is_sorted() {
+                            uses_tail.sort_unstable();
+                        }
+                        let mut write_slot = 1usize;
+                        for read_slot in 1..uses_tail.len() {
+                            if uses_tail[read_slot] != uses_tail[write_slot - 1] {
+                                uses_tail[write_slot] = uses_tail[read_slot];
+                                write_slot += 1;
+                            }
+                        }
+                        fallback_uses.truncate(use_start + write_slot);
                     }
-                    if kills_buf.len() > 1 {
-                        kills_buf.sort_unstable();
-                        kills_buf.dedup();
+                    let kills_tail = &mut fallback_kills[kill_start..];
+                    if kills_tail.len() > 1 {
+                        if !kills_tail.is_sorted() {
+                            kills_tail.sort_unstable();
+                        }
+                        let mut write_slot = 1usize;
+                        for read_slot in 1..kills_tail.len() {
+                            if kills_tail[read_slot] != kills_tail[write_slot - 1] {
+                                kills_tail[write_slot] = kills_tail[read_slot];
+                                write_slot += 1;
+                            }
+                        }
+                        fallback_kills.truncate(kill_start + write_slot);
                     }
                 }
+                fallback_use_offsets.push(fallback_uses.len());
+                fallback_kill_offsets.push(fallback_kills.len());
             }
         }
         let mut valid_register_bits = Vec::new();
@@ -469,7 +495,7 @@ impl FunctionFlow {
         };
         if !include_virtual
             && ((can_use_unit_masks && transfers.iter().all(|t| t.unit_uses_mask == 0))
-                || (!can_use_unit_masks && fallback_unit_uses.iter().all(Vec::is_empty)))
+                || (!can_use_unit_masks && fallback_uses.is_empty()))
         {
             return Ok(flow);
         }
@@ -700,8 +726,10 @@ impl FunctionFlow {
                 } else {
                     sorted_unit_union_diff(
                         &scratch_unit_exit,
-                        &fallback_unit_kills[block_index],
-                        &fallback_unit_uses[block_index],
+                        &fallback_kills[fallback_kill_offsets[block_index]
+                            ..fallback_kill_offsets[block_index + 1]],
+                        &fallback_uses[fallback_use_offsets[block_index]
+                            ..fallback_use_offsets[block_index + 1]],
                         &mut scratch_unit_entry,
                     );
                     let unit_changed = unit_entry_sets[block_index] != scratch_unit_entry;
@@ -736,8 +764,10 @@ impl FunctionFlow {
                 }
                 sorted_unit_union_diff(
                     &scratch_unit_exit,
-                    &fallback_unit_kills[block_index],
-                    &fallback_unit_uses[block_index],
+                    &fallback_kills[fallback_kill_offsets[block_index]
+                        ..fallback_kill_offsets[block_index + 1]],
+                    &fallback_uses
+                        [fallback_use_offsets[block_index]..fallback_use_offsets[block_index + 1]],
                     &mut scratch_unit_entry,
                 );
                 let entry_changed = unit_entry_sets[block_index] != scratch_unit_entry;

@@ -1,4 +1,4 @@
-use super::super::affinity_edges;
+use super::super::{AffinityAdjacency, affinity_edges};
 use std::cmp::Reverse;
 
 use register_model::RegisterViewId;
@@ -154,8 +154,8 @@ fn select(
 }
 
 #[inline]
-fn incident_edges(incident: &[Vec<(usize, usize)>], domain_index: usize) -> &[(usize, usize)] {
-    incident.get(domain_index).map_or(&[], Vec::as_slice)
+fn incident_edges(incident: &AffinityAdjacency, domain_index: usize) -> &[(usize, usize)] {
+    incident.incident(domain_index)
 }
 
 #[inline]
@@ -184,7 +184,7 @@ fn preferred_view(
     assigned: &[Option<RegisterViewId>],
     domains: &[Domain],
     conflicts: &Conflicts,
-    incident: &[Vec<(usize, usize)>],
+    incident: &AffinityAdjacency,
     work: &mut Work,
 ) -> Result<Option<RegisterViewId>, FixedPrecoloredSegmentHomeError> {
     let residual = if viable.len() > 1 {
@@ -276,7 +276,7 @@ fn assigned_partner_views(
     domain_index: usize,
     unassigned: &[usize],
     assigned: &[Option<RegisterViewId>],
-    incident: &[Vec<(usize, usize)>],
+    incident: &AffinityAdjacency,
     domains: &[Domain],
     conflicts: &Conflicts,
     work: &mut Work,
@@ -355,7 +355,7 @@ fn partner_outlooks(
     domain_index: usize,
     viables: &[Option<Vec<RegisterViewId>>],
     assigned: &[Option<RegisterViewId>],
-    incident: &[Vec<(usize, usize)>],
+    incident: &AffinityAdjacency,
     domains: &[Domain],
     conflicts: &Conflicts,
     work: &mut Work,

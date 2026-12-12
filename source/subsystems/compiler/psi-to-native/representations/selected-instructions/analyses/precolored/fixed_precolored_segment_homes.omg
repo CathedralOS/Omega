@@ -633,3 +633,147 @@ public machine domain_has_nonempty_candidate(
 ) -> bool {
     |fpsr|::has_nonempty_intersection(left, l_start, l_len, 0u64, right, r_start, r_len)
 }
+
+machine zero_affinity_offsets_loop(
+    buf: @mutable [u64],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= buf.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index >= limit {
+        true -> {
+        },
+        false -> {
+            buf[slot_index] = 0u64;
+            zero_affinity_offsets_loop(buf, limit, slot_index + 1u64)
+        }
+    }
+}
+
+machine count_affinity_degrees_loop(
+    domain_count: u64,
+    edges: @[AffinityEdge],
+    edge_count: u64,
+    domain_offsets: @mutable [u64],
+    edge_index: u64
+)
+    requires edge_count <= edges.length && domain_count < domain_offsets.length && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let edge: AffinityEdge = edges[edge_index];
+            match edge.lower < domain_count && edge.lower + 1u64 < domain_offsets.length {
+                true -> {
+                    domain_offsets[edge.lower + 1u64] = domain_offsets[edge.lower + 1u64] +% 1u64;
+                },
+                false -> {
+                }
+            };
+            match edge.upper < domain_count && edge.upper + 1u64 < domain_offsets.length {
+                true -> {
+                    domain_offsets[edge.upper + 1u64] = domain_offsets[edge.upper + 1u64] +% 1u64;
+                },
+                false -> {
+                }
+            };
+            count_affinity_degrees_loop(domain_count, edges, edge_count, domain_offsets, edge_index + 1u64)
+        }
+    }
+}
+
+machine prefix_sum_affinity_offsets_loop(
+    domain_count: u64,
+    domain_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    domain_index: u64,
+    running_total: u64
+) -> u64
+    requires domain_count < domain_offsets.length && domain_count <= write_cursors.length && domain_index <= domain_count
+    terminates by domain_count - domain_index
+{
+    transition domain_index >= domain_count {
+        true -> running_total,
+        false -> {
+            let next_slot: u64 = domain_index + 1u64;
+            write_cursors[domain_index] = running_total;
+            let next_total: u64 = running_total +% domain_offsets[next_slot];
+            domain_offsets[next_slot] = next_total;
+            prefix_sum_affinity_offsets_loop(domain_count, domain_offsets, write_cursors, next_slot, next_total)
+        }
+    }
+}
+
+machine scatter_affinity_edges_loop(
+    domain_count: u64,
+    edges: @[AffinityEdge],
+    edge_count: u64,
+    write_cursors: @mutable [u64],
+    flat_incident: @mutable [AffinityEdge],
+    edge_index: u64
+)
+    requires edge_count <= edges.length && domain_count <= write_cursors.length && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let edge: AffinityEdge = edges[edge_index];
+            match edge.lower < domain_count && edge.lower < write_cursors.length {
+                true -> {
+                    let lower_cursor: u64 = write_cursors[edge.lower];
+                    match lower_cursor < flat_incident.length {
+                        true -> {
+                            flat_incident[lower_cursor] = edge;
+                            write_cursors[edge.lower] = lower_cursor +% 1u64;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            match edge.upper < domain_count && edge.upper < write_cursors.length {
+                true -> {
+                    let upper_cursor: u64 = write_cursors[edge.upper];
+                    match upper_cursor < flat_incident.length {
+                        true -> {
+                            flat_incident[upper_cursor] = edge;
+                            write_cursors[edge.upper] = upper_cursor +% 1u64;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            scatter_affinity_edges_loop(domain_count, edges, edge_count, write_cursors, flat_incident, edge_index + 1u64)
+        }
+    }
+}
+
+// Mirrors 2-pass undirected flat CSR `AffinityAdjacency` construction in
+// `fixed_precolored_segment_homes.rs::affinity_edges`.
+public machine build_affinity_adjacency_csr(
+    domain_count: u64,
+    edges: @[AffinityEdge],
+    edge_count: u64,
+    domain_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    flat_incident: @mutable [AffinityEdge]
+) -> u64
+    requires domain_count < domain_offsets.length && domain_count <= write_cursors.length && edge_count <= edges.length
+{
+    zero_affinity_offsets_loop(domain_offsets, domain_count + 1u64, 0u64);
+    count_affinity_degrees_loop(domain_count, edges, edge_count, domain_offsets, 0u64);
+    let total_incident: u64 = prefix_sum_affinity_offsets_loop(domain_count, domain_offsets, write_cursors, 0u64, 0u64);
+    scatter_affinity_edges_loop(domain_count, edges, edge_count, write_cursors, flat_incident, 0u64);
+    total_incident
+}

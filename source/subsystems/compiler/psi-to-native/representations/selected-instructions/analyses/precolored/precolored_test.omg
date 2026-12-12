@@ -356,3 +356,49 @@ public machine test_segment_homes_placement_avoids_stranding_and_coalesces(
     );
     require_true(press.status == |fpsh|::HOME_ERR_PRESSURE);
 }
+
+public machine test_flat_csr_affinity_adjacency(
+    bufs: @mutable PrecoloredTestBufs
+)
+    satisfies PrecoloredTests::run
+    crashes? Trap
+{
+    let _touch: u16 = bufs.cand_pool[0u64];
+    // 4 domains; sorted undirected edges (0, 2), (0, 3), (2, 3) -> domain 1 has degree 0,
+    // domains 0, 2, 3 each have degree 2 (total incident = 6).
+    let edges: [|fpsh|::AffinityEdge; 3] = [
+        |fpsh|::AffinityEdge { lower: 0u64, upper: 2u64 },
+        |fpsh|::AffinityEdge { lower: 0u64, upper: 3u64 },
+        |fpsh|::AffinityEdge { lower: 2u64, upper: 3u64 }
+    ];
+    mutable domain_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable flat_incident: [|fpsh|::AffinityEdge; 6] = [
+        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
+        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
+        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
+        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
+        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
+        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 }
+    ];
+    let total_incident: u64 = |fpsh|::build_affinity_adjacency_csr(
+        4u64,
+        @edges[..],
+        3u64,
+        @mutable domain_offsets[..],
+        @mutable write_cursors[..],
+        @mutable flat_incident[..]
+    );
+    require_true(total_incident == 6u64);
+    require_true(domain_offsets[0u64] == 0u64 && domain_offsets[1u64] == 2u64 && domain_offsets[2u64] == 2u64);
+    require_true(domain_offsets[3u64] == 4u64 && domain_offsets[4u64] == 6u64);
+    // Domain 0 incident: (0, 2), (0, 3)
+    require_true(flat_incident[0u64].lower == 0u64 && flat_incident[0u64].upper == 2u64);
+    require_true(flat_incident[1u64].lower == 0u64 && flat_incident[1u64].upper == 3u64);
+    // Domain 2 incident: (0, 2), (2, 3)
+    require_true(flat_incident[2u64].lower == 0u64 && flat_incident[2u64].upper == 2u64);
+    require_true(flat_incident[3u64].lower == 2u64 && flat_incident[3u64].upper == 3u64);
+    // Domain 3 incident: (0, 3), (2, 3)
+    require_true(flat_incident[4u64].lower == 0u64 && flat_incident[4u64].upper == 3u64);
+    require_true(flat_incident[5u64].lower == 2u64 && flat_incident[5u64].upper == 3u64);
+}
