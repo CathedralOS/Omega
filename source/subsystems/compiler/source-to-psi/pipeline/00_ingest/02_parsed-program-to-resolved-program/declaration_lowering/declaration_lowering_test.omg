@@ -1,4 +1,5 @@
 use data_lowering.omg as dl;
+use item_lowering.omg as il;
 
 public trait Stage02DeclarationLoweringTests {
     machine run()
@@ -244,4 +245,87 @@ public machine test_zero_gating_and_field_unit_default()
     assert_equal_bool(|dl|::classify_data_zero_gated(2u32), true);
     assert_equal_bool(|dl|::field_uses_unit_default(false), true);
     assert_equal_bool(|dl|::field_uses_unit_default(true), false);
+}
+
+// 5. Root item callable-scope ownership, declaration-input routing, and expression exposure.
+public machine test_item_dispatch_and_exposure()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let pub_data: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_DATA, true, false, false);
+    assert_equal_u8(pub_data.scope_owner, |il|::SCOPE_OWNER_DATA);
+    assert_equal_u8(pub_data.declaration_input, |il|::DECL_INPUT_NONE);
+    assert_equal_bool(pub_data.records_data_equation_source, true);
+    assert_equal_u8(pub_data.exposure, |il|::ITEM_EXPOSURE_PUBLIC);
+
+    let pub_conf: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_CONFORMANCE, true, false, false);
+    assert_equal_u8(pub_conf.scope_owner, |il|::SCOPE_OWNER_CONFORMANCE);
+    assert_equal_u8(pub_conf.declaration_input, |il|::DECL_INPUT_CONFORMANCE);
+    assert_equal_u8(pub_conf.exposure, |il|::ITEM_EXPOSURE_PUBLIC);
+
+    let priv_trait: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_TRAIT, false, false, false);
+    assert_equal_u8(priv_trait.scope_owner, |il|::SCOPE_OWNER_TRAIT);
+    assert_equal_u8(priv_trait.declaration_input, |il|::DECL_INPUT_TRAIT);
+    assert_equal_u8(priv_trait.exposure, |il|::ITEM_EXPOSURE_PRIVATE);
+
+    // Non-token boundary machine exports public exposure; token-bearing boundary stays private.
+    let boundary_plain: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_MACHINE, false, true, false);
+    assert_equal_u8(boundary_plain.scope_owner, |il|::SCOPE_OWNER_ROOT);
+    assert_equal_u8(boundary_plain.exposure, |il|::ITEM_EXPOSURE_PUBLIC);
+
+    let boundary_token: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_MACHINE, false, true, true);
+    assert_equal_u8(boundary_token.exposure, |il|::ITEM_EXPOSURE_PRIVATE);
+}
+
+// 6. Const declaration evaluation plan covers pending, strict public, best-effort, and normalized initializers.
+public machine test_const_evaluation_plan()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let pending_const: |il|::ConstEvaluationPlan = |il|::classify_const_evaluation_plan(false, true, true, true, true, false, false, true, true);
+    assert_equal_bool(pending_const.is_pending, true);
+    assert_equal_u8(pending_const.eval_action, |il|::CONST_EVAL_SKIP);
+    assert_equal_bool(pending_const.uses_normalized_authored_initializer, true);
+
+    let strict_pub: |il|::ConstEvaluationPlan = |il|::classify_const_evaluation_plan(true, true, true, false, false, false, false, false, true);
+    assert_equal_bool(strict_pub.is_pending, false);
+    assert_equal_u8(strict_pub.eval_action, |il|::CONST_EVAL_STRICT_PUBLIC);
+    assert_equal_bool(strict_pub.uses_normalized_authored_initializer, false);
+
+    let best_effort: |il|::ConstEvaluationPlan = |il|::classify_const_evaluation_plan(true, false, true, false, false, false, false, false, false);
+    assert_equal_u8(best_effort.eval_action, |il|::CONST_EVAL_BEST_EFFORT);
+
+    let skip_dest: |il|::ConstEvaluationPlan = |il|::classify_const_evaluation_plan(true, true, true, false, false, false, true, false, false);
+    assert_equal_u8(skip_dest.eval_action, |il|::CONST_EVAL_SKIP);
+}
+
+// 7. Closed conformance row lowering flags and selection target span merging.
+public machine test_conformance_row_lowering_and_span_merge()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let inline_row: |il|::ConformanceRowPlan = |il|::classify_conformance_row_lowering(|il|::ROW_SOURCE_INLINE);
+    assert_equal_bool(inline_row.lowers_machine, true);
+    assert_equal_bool(inline_row.keeps_machine_satisfies, true);
+    assert_equal_bool(inline_row.records_authored_span, false);
+
+    let default_row: |il|::ConformanceRowPlan = |il|::classify_conformance_row_lowering(|il|::ROW_SOURCE_TRAIT_DEFAULT);
+    assert_equal_bool(default_row.lowers_machine, true);
+    assert_equal_bool(default_row.keeps_machine_satisfies, false);
+
+    let ref_row: |il|::ConformanceRowPlan = |il|::classify_conformance_row_lowering(|il|::ROW_SOURCE_REFERENCE);
+    assert_equal_bool(ref_row.lowers_machine, false);
+    assert_equal_bool(ref_row.records_authored_span, true);
+
+    let merged_ok: |il|::MergedSourceSpan = |il|::merge_selection_path_span(true, 5u32, 10u32, 5u32, 28u32);
+    assert_equal_bool(merged_ok.valid, true);
+    assert_equal_u32(merged_ok.source_id, 5u32);
+    assert_equal_u32(merged_ok.start, 10u32);
+    assert_equal_u32(merged_ok.end, 28u32);
+
+    let merged_cross_file: |il|::MergedSourceSpan = |il|::merge_selection_path_span(true, 5u32, 10u32, 6u32, 28u32);
+    assert_equal_bool(merged_cross_file.valid, false);
 }

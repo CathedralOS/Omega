@@ -129,25 +129,28 @@ fn lower_item_with_exposure(
                 .as_ref()
                 .unwrap_or(&conformance.trait_name)
                 .as_str(syntax_trees);
-            let mut rows = Vec::new();
-            for member in syntax_trees.items.conformance_members(conformance.members) {
+            let conformance_members = syntax_trees.items.conformance_members(conformance.members);
+            let mut rows = Vec::with_capacity(conformance_members.len());
+            for member in conformance_members {
                 match member {
                     syntax::item::ConformanceMember::Machine(machine) => {
+                        let machine_name = machine.name.as_str(syntax_trees);
                         let edge_trait = syntax_items(syntax_trees)
                             .satisfies_clauses(machine.satisfies)
                             .iter()
                             .find(|clause| {
-                                clause.requirement.as_ref().is_some_and(|name| {
-                                    name.as_str(syntax_trees) == machine.name.as_str(syntax_trees)
-                                })
+                                clause
+                                    .requirement
+                                    .as_ref()
+                                    .is_some_and(|name| name.as_str(syntax_trees) == machine_name)
                             })
-                            .map(|clause| clause.trait_name.clone());
+                            .map(|clause| &clause.trait_name);
                         rows.push(lower_closed_machine_row(
                             lowerer,
                             syntax_trees,
                             conformance_name,
                             conformance.is_public,
-                            edge_trait.as_ref(),
+                            edge_trait,
                             None,
                             machine,
                             ConformanceRowSource::Inline,
@@ -268,11 +271,10 @@ fn lower_item_with_exposure(
                     definition,
                     lowerer.constant_selection.as_ref(),
                 );
+            let requires_eval =
+                crate::constants::requires_const_initializer_evaluation(syntax_trees, definition);
             let pending = lowerer.const_resolution_mode != ConstResolutionMode::Complete
-                && crate::constants::requires_const_initializer_evaluation(
-                    syntax_trees,
-                    definition,
-                )
+                && requires_eval
                 && !crate::constants::pending_const_initializer_leaves(
                     syntax_trees,
                     definition,
@@ -301,18 +303,16 @@ fn lower_item_with_exposure(
             }
             let initializer =
                 crate::constants::retain_const_initializer(lowerer, syntax_trees, definition)?;
+            let preparation = definition.preparation();
             let evaluated_value = if pending
                 || !definition.type_reference.is_valid()
-                || definition.preparation().pending_target_observation
+                || preparation.pending_target_observation
                 || needs_destination
             {
                 None
             } else if definition.is_public
                 && lowerer.const_resolution_mode == ConstResolutionMode::Complete
-                && !crate::constants::requires_const_initializer_evaluation(
-                    syntax_trees,
-                    definition,
-                )
+                && !requires_eval
             {
                 Some(
                     crate::constants::evaluated_declaration_value(
@@ -356,12 +356,12 @@ fn lower_item_with_exposure(
                     authored_initializer: lowerer
                         .pending_const_initializers
                         .last()
-                        .filter(|_| definition.preparation().normalization.is_some())
+                        .filter(|_| preparation.normalization.is_some())
                         .map_or(initializer, |record| record.authored),
                     initializer_source_span: syntax_trees
                         .expressions
                         .source_span(definition.value()),
-                    pending_target_observation: definition.preparation().pending_target_observation,
+                    pending_target_observation: preparation.pending_target_observation,
                     evaluated_value,
                 },
             );
@@ -425,19 +425,14 @@ fn lower_closed_machine_row(
     machine: &syntax::item::Machine,
     source: ConformanceRowSource,
 ) -> Result<crate::source_resolved::trait_definition::ConformanceRow, Diagnostic> {
-    let requirement_name = machine.name.clone();
+    let requirement_name = &machine.name;
+    let requirement_name_str = requirement_name.as_str(syntax_trees);
     let realization_name = declaring_trait.map_or_else(
-        || {
-            format!(
-                "{conformance_name}::{}",
-                requirement_name.as_str(syntax_trees)
-            )
-        },
+        || format!("{conformance_name}::{requirement_name_str}"),
         |declaring_trait| {
             format!(
-                "{conformance_name}::{}::{}",
+                "{conformance_name}::{}::{requirement_name_str}",
                 declaring_trait.as_str(syntax_trees),
-                requirement_name.as_str(syntax_trees),
             )
         },
     );
@@ -459,7 +454,7 @@ fn lower_closed_machine_row(
             .map(|name| lower_name(syntax_trees, name))
             .unwrap_or_default(),
         requirement: symbols::SymbolHandle::invalid(),
-        requirement_name: lower_name(syntax_trees, &requirement_name),
+        requirement_name: lower_name(syntax_trees, requirement_name),
         provisional_requirement_ordinal: requirement_ordinal,
         realization_machine: symbols::SymbolHandle::invalid(),
         realization_state: symbols::SymbolHandle::invalid(),
