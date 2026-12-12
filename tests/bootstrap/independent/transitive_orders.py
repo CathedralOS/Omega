@@ -11737,6 +11737,171 @@ machine main() -> u8 {
     )
 
 
+def result_field_lower_pair_bool_match_and_match_step_cases():
+    pos_src = b"""data ScanOut [copy] {
+    next_index: u64;
+    added: u64;
+}
+
+machine scan_members(tokens: @[u32], token_index: u64, added: u64) -> ScanOut
+    requires token_index <= tokens.length
+    requires added <= token_index
+    ensures result.next_index >= token_index
+    ensures result.next_index <= tokens.length
+    ensures result.added <= result.next_index
+    terminates by tokens.length - token_index
+{
+    let n: u64 = tokens.length;
+    transition token_index < n {
+        false -> ScanOut { next_index: token_index, added: added },
+        true -> {
+            match tokens[token_index] == 1u32 {
+                false -> ScanOut { next_index: token_index, added: added },
+                true -> {
+                    let after: u64 = token_index + 1u64;
+                    transition after < n {
+                        false -> ScanOut { next_index: after, added: added + 1u64 },
+                        true -> {
+                            let sep: u32 = tokens[after];
+                            let next_index: u64 = match sep == 2u32 || sep == 3u32 {
+                                true -> after + 1u64,
+                                false -> after
+                            };
+                            scan_members(tokens, next_index, added + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine opt_step(after_kw: u64, has_label: bool, limit: u64) -> u64
+    requires after_kw < limit
+    ensures result >= after_kw
+    ensures result <= limit
+{
+    match has_label {
+        true -> after_kw + 1u64,
+        false -> after_kw
+    }
+}
+
+data DriverOut [copy] {
+    reaches: u64;
+    other: u64;
+}
+
+machine driver(tokens: @[u32], idx: u64, reaches: u64, other: u64) -> DriverOut
+    requires idx <= tokens.length
+    requires reaches <= idx
+    requires other <= idx
+    terminates by tokens.length - idx
+{
+    let n: u64 = tokens.length;
+    transition idx < n {
+        false -> DriverOut { reaches: reaches, other: other },
+        true -> {
+            let tok: u32 = tokens[idx];
+            match tok {
+                10u32 -> {
+                    let after_kw: u64 = idx + 1u64;
+                    let has_q: bool = match after_kw < n {
+                        true -> tokens[after_kw] == 99u32,
+                        false -> false
+                    };
+                    let next_index: u64 = match has_q {
+                        true -> after_kw + 1u64,
+                        false -> after_kw
+                    };
+                    driver(tokens, next_index, reaches, other + 1u64)
+                },
+                20u32 -> {
+                    let after_kw: u64 = idx + 1u64;
+                    transition after_kw < n {
+                        false -> DriverOut { reaches: reaches, other: other },
+                        true -> {
+                            let start: u64 = opt_step(after_kw, tokens[after_kw] == 99u32, n);
+                            let scan: ScanOut = scan_members(tokens, start, reaches);
+                            transition (tokens.length - scan.next_index) < (tokens.length - idx) {
+                                true -> driver(tokens, scan.next_index, scan.added, other),
+                                false -> DriverOut { reaches: reaches, other: other }
+                            }
+                        }
+                    }
+                },
+                _ -> driver(tokens, idx + 1u64, reaches, other)
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let toks: [u32; 7] = [20u32, 99u32, 1u32, 2u32, 1u32, 10u32, 99u32];
+    let out: DriverOut = driver(@toks[0..7], 0u64, 0u64, 0u64);
+    transition out.reaches == 2u64 && out.other == 1u64 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "result-field-lower-unproved-refused",
+            b"data R [copy] { next_index: u64; }\nmachine bad(idx: u64) -> R requires idx >= 1u64 ensures result.next_index >= idx { R { next_index: idx - 1u64 } }\nmachine main() -> u8 { let _r: R = bad(2u64); 42 }\n",
+            2,
+            b"ensures result.next_index >= idx",
+        ),
+        neg_case(
+            "result-field-pair-swapped-refused",
+            b"data R [copy] { next_index: u64; added: u64; }\nmachine bad(idx: u64, added: u64) -> R requires added <= idx && idx < 100u64 ensures result.added <= result.next_index { R { next_index: idx, added: added + 1u64 } }\nmachine main() -> u8 { let _r: R = bad(2u64, 2u64); 42 }\n",
+            2,
+            b"ensures result.added <= result.next_index",
+        ),
+        neg_case(
+            "result-param-upper-plus-one-non-strict-refused",
+            b"machine bad(x: u64, limit: u64) -> u64 requires x <= limit && limit < 100u64 ensures result <= limit { x + 1u64 }\nmachine main() -> u8 { let _r: u64 = bad(5u64, 5u64); 42 }\n",
+            2,
+            b"ensures result <= limit",
+        ),
+        neg_case(
+            "bool-match-guard-mutable-refused",
+            b"machine bad(s: @[u32]) -> u32 {\n    mutable x: u64 = 0u64;\n    let ok: bool = match x < s.length { true -> s[x] == 1u32, false -> false };\n    x = s.length;\n    match ok { true -> s[x], false -> 0u32 }\n}\nmachine main() -> u8 { let a: [u32; 2] = [1u32, 2u32]; let _r: u32 = bad(@a[0..2]); 42 }\n",
+            2,
+            b"s[x], false",
+        ),
+        neg_case(
+            "bool-match-guard-non-false-fallback-refused",
+            b"machine bad(s: @[u32], x: u64, flag: bool) -> u32 {\n    let ok: bool = match x < s.length { true -> s[x] == 1u32, false -> flag };\n    match ok { true -> s[x], false -> 0u32 }\n}\nmachine main() -> u8 { let a: [u32; 2] = [1u32, 2u32]; let _r: u32 = bad(@a[0..2], 2u64, true); 42 }\n",
+            2,
+            b"s[x], false",
+        ),
+        neg_case(
+            "match-rank-non-strict-arm-refused",
+            b"machine bad(s: @[u32], i: u64, flag: bool) -> u64 requires i <= s.length terminates by s.length - i {\n    transition i < s.length {\n        false -> i,\n        true -> {\n            let next: u64 = match flag { true -> i + 1u64, false -> i };\n            bad(s, next, flag)\n        }\n    }\n}\nmachine main() -> u8 { let a: [u32; 2] = [1u32, 2u32]; let _r: u64 = bad(@a[0..2], 0u64, false); 42 }\n",
+            2,
+            b"bad(s, next, flag)",
+        ),
+        neg_case(
+            "result-field-lower-mutable-arg-refused",
+            b"data R [copy] { next_index: u64; }\nmachine adv(s: @[u32], i: u64) -> R requires i <= s.length ensures result.next_index >= i && result.next_index <= s.length { R { next_index: i } }\nmachine need(idx: u64, cnt: u64) -> u64 requires cnt <= idx { cnt }\nmachine bad(s: @[u32]) -> u64 {\n    mutable start: u64 = 0u64;\n    match start <= s.length {\n        true -> { let scan: R = adv(s, start); start = s.length; need(scan.next_index, start) },\n        false -> 0u64\n    }\n}\nmachine main() -> u8 { let a: [u32; 2] = [1u32, 2u32]; let _r: u64 = bad(@a[0..2]); 42 }\n",
+            2,
+            b"need(scan.next_index, start)",
+        ),
+    ]
+
+    return (
+        [("result-field-lower-pair-bool-match-and-match-step", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -11968,6 +12133,9 @@ if __name__ == "__main__":
     rf_pr76_pos, rf_pr76_neg = record_field_orders_sums_modulo_and_ne_floor_cases()
     programs.extend(rf_pr76_pos)
     refusals.extend(rf_pr76_neg)
+    rl_pr77_pos, rl_pr77_neg = result_field_lower_pair_bool_match_and_match_step_cases()
+    programs.extend(rl_pr77_pos)
+    refusals.extend(rl_pr77_neg)
     run_cases(__doc__, programs, refusals)
 
 

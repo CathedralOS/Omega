@@ -85,6 +85,19 @@ machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGo
     return self.predicate_implies_in_scope(goal, expression, truth, expression, truth, 1, 0, stable);
 }
 
+machine OmegaScalarCompiler::is_bool_literal(@mutable self, expression: i32, expected: i32) -> i32 {
+    transition (expression >= 0) && (self.cell_types[49152 + expression] == 1) {
+        true -> kind()
+        _ -> return 0
+    }
+    machine kind() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Literal -> return self.value_payloads[expression] == expected
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::predicate_implies_in_scope(
     @mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32,
     scope: i32, scope_truth: i32, depth: i32, use_active: i32, stable_only: i32
@@ -101,8 +114,47 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
             OmegaCheckedValueKind::SignedComparison -> signed()
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaCheckedValueKind::MatchPatternTest -> match_pattern(self.parser.expressions[expression])
+            OmegaCheckedValueKind::MatchExpr -> match_bool(self.parser.expressions[expression])
             _ -> return 0
         }
+    }
+    // A single-arm boolean match whose arm or fallback is a constant literal
+    // forces both the condition and the surviving branch when the other outcome
+    // is observed.
+    machine match_bool(row: OmegaExpressionSyntax) {
+        transition (row.payload2 < 0) && (row.payload0 >= 0) && (row.payload1 >= 0) {
+            true -> match_bool_arm(row, self.parser.match_arms[row.payload0])
+            _ -> return 0
+        }
+    }
+    machine match_bool_arm(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
+        transition arm.next_arm < 0 {
+            true -> match_bool_dispatch(arm.condition, arm.value, row.payload1)
+            _ -> return 0
+        }
+    }
+    machine match_bool_dispatch(cond: i32, body: i32, fallback: i32) {
+        transition truth {
+            1 -> match_bool_check(cond, body, fallback, 0, 1)
+            _ -> match_bool_check(cond, body, fallback, 1, 0)
+        }
+    }
+    machine match_bool_check(cond: i32, body: i32, fallback: i32, dead_lit: i32, live_truth: i32) {
+        transition self.is_bool_literal(fallback, dead_lit) {
+            1 -> match_bool_pair(cond, 1, body, live_truth)
+            _ -> match_bool_alt(cond, body, fallback, dead_lit, live_truth)
+        }
+    }
+    machine match_bool_alt(cond: i32, body: i32, fallback: i32, dead_lit: i32, live_truth: i32) {
+        transition self.is_bool_literal(body, dead_lit) {
+            1 -> match_bool_pair(cond, 0, fallback, live_truth)
+            _ -> return 0
+        }
+    }
+    machine match_bool_pair(cond: i32, cond_truth: i32, branch: i32, branch_truth: i32) {
+        let cond_stable: i32 = (stable_only == 1) || (self.pure_value(branch) == 0);
+        return (self.predicate_implies_in_scope(goal, cond, cond_truth, cond, cond_truth, depth, use_active, cond_stable) == 1) ||
+            (self.predicate_implies_in_scope(goal, branch, branch_truth, branch, branch_truth, depth, use_active, stable_only) == 1);
     }
     machine match_pattern(expr: OmegaExpressionSyntax) {
         let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[0];
