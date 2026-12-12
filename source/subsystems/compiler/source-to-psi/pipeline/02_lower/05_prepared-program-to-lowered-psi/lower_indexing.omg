@@ -5157,19 +5157,9 @@ public machine lower_idx_expr(
         terminates?
     {
         let is_paren: bool = j < 4092 && |lcor|::tok_kind(ts, j) == |lex|::TOK_LPAREN;
-        let is_fld: bool = j < 4093 && |lcor|::tok_kind(ts, j) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, j + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(
-            ts,
-            j + 2
-        ) == |lex|::TOK_IDENT;
-        let is_int_lit: bool = |lcor|::tok_kind(ts, j) == |lex|::TOK_INT;
-        let expected: u16 = match is_int_lit {
-            true -> |psi|::TY_U64,
-            _ -> |psi|::TY_NONE
-        };
-        let raw: |lcor|::ExprResult = match {
-            is_paren -> lower_idx_paren(src, prog, ts, j + 1, base, ir),
-            is_fld -> lower_idx_field(src, prog, ts, j, base, ir),
-            _ -> lower_runtime_index_leaf(src, prog, ts, j, base, expected, ir)
+        let raw: |lcor|::ExprResult = match is_paren {
+            true -> lower_idx_paren(src, prog, ts, j + 1, base, ir),
+            _ -> index_operand(src, prog, ts, j, base, |psi|::TY_NONE, ir)
         };
         let cast_ok: bool = raw.val_id > 0 && raw.next_tok < 4093 && |lcor|::tok_kind(ts, raw.next_tok) == |lex|::TOK_AS && |lcor|::tok_kind(
             ts,
@@ -5183,6 +5173,33 @@ public machine lower_idx_expr(
             _ -> |lcor|::err_expr_d(ir, 160, |lcor|::tok_abs_start(ts, j, base))
         }
     }
+    machine index_operand(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        j: u64,
+        base: u64,
+        expected: u16,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let kind: u16 = |lcor|::tok_kind(ts, j);
+        let is_fld: bool = j < 4093 && kind == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, j + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, j + 2) == |lex|::TOK_IDENT;
+        let leaf_ty: u16 = match kind == |lex|::TOK_INT && expected == |psi|::TY_NONE {
+            true -> |psi|::TY_U64,
+            _ -> expected
+        };
+        let raw: |lcor|::ExprResult = match is_fld {
+            true -> lower_idx_field(src, prog, ts, j, base, ir),
+            _ -> lower_runtime_index_leaf(src, prog, ts, j, base, leaf_ty, ir)
+        };
+        let i: u64 = raw.next_tok;
+        transition raw.val_id > 0 && raw.val_id < |psi|::MAX_VALS && i < 4089 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AS && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_MINUS {
+            true -> |llfp|::remove_integer_policy(src, prog, @ts.tokens[..], ts.count, raw.val_id, i + 2, expected, ir.decl_id, base, ir),
+            _ -> raw
+        }
+    }
     machine lower_idx_paren(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -5194,23 +5211,7 @@ public machine lower_idx_expr(
         requires j < 4093
         terminates?
     {
-        let is_fld: bool = |lcor|::tok_kind(ts, j) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, j + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, j + 2) == |lex|::TOK_IDENT;
-        let lhs: |lcor|::ExprResult = match is_fld {
-            true -> lower_idx_field(src, prog, ts, j, base, ir),
-            _ ->
-                lower_runtime_index_leaf(
-                    src,
-                    prog,
-                    ts,
-                    j,
-                    base,
-                    match |lcor|::tok_kind(ts, j) == |lex|::TOK_INT {
-                        true -> |psi|::TY_U64,
-                        _ -> |psi|::TY_NONE
-                    },
-                    ir
-                )
-        };
+        let lhs: |lcor|::ExprResult = index_operand(src, prog, ts, j, base, |psi|::TY_NONE, ir);
         let op_k: u16 = match lhs.val_id > 0 && lhs.next_tok < 4094 {
             true -> |lcor|::tok_kind(ts, lhs.next_tok),
             _ -> |lex|::TOK_EOF
@@ -5268,11 +5269,7 @@ public machine lower_idx_expr(
         terminates?
     {
         let r_i: u64 = lhs.next_tok + 1;
-        let is_rfld: bool = |lcor|::tok_kind(ts, r_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, r_i + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, r_i + 2) == |lex|::TOK_IDENT;
-        let rhs: |lcor|::ExprResult = match is_rfld {
-            true -> lower_idx_field(src, prog, ts, r_i, base, ir),
-            _ -> lower_runtime_index_leaf(src, prog, ts, r_i, base, lhs.type_id, ir)
-        };
+        let rhs: |lcor|::ExprResult = index_operand(src, prog, ts, r_i, base, lhs.type_id, ir);
         let pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok, base);
         let vid: u64 = match rhs.val_id > 0 && rhs.type_id == lhs.type_id && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_RPAREN {
             true -> |lcor|::emit_val_inst_local(op, lhs.type_id, lhs.val_id, rhs.val_id, |psi|::ARITH_EXACT, pos, ir),

@@ -28,66 +28,11 @@ machine lower_operand_cast(
     transition |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_MINUS {
         true -> {
             match i < 4089 && lhs.val_id > 0 && lhs.val_id < |psi|::MAX_VALS {
-                true -> remove_policy(src, prog, ts, lhs.val_id, i + 2, expected, owner, base, ir),
+                true -> |llfp|::remove_integer_policy(src, prog, @ts.tokens[..], ts.count, lhs.val_id, i + 2, expected, owner, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 113, |lcor|::ctok_abs_start(ts, i, base))
             }
         },
         _ -> |llfp|::lower_contract_cast(src, prog, ts, lhs, expected, base, ir)
-    }
-
-    machine remove_policy(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ts: @|lex|::SmallTokenStream,
-        value: u64,
-        first: u64,
-        expected: u16,
-        owner: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires first <= 4090, value < |psi|::MAX_VALS
-        terminates?
-    {
-        let a: u16 = |lcor|::ctok_kind(ts, first);
-        let qualified: bool = a == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, first + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, first + 2) == |lex|::TOK_PIPE
-            && |lcor|::ctok_kind(ts, first + 3) == |lex|::TOK_COLON2;
-        let last: u64 = match qualified {
-            true -> first + 4,
-            _ -> first
-        };
-        let start: u64 = |lcor|::ctok_abs_start(ts, first, base);
-        let tail: u64 = |lcor|::ctok_abs_start(ts, last, base);
-        let tail_len: u64 = |lcor|::ctok_len(ts, last);
-        let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
-            true -> prog.decls[owner].file_id,
-            _ -> prog.mods.active_fid
-        };
-        let source_ty: u16 = ir.vals[value].type_id;
-        let carrier: u16 = |psi|::strip_domains(prog, source_ty);
-        let source_mask: u64 = |psi|::type_domain_mask(prog, source_ty);
-        let bit: u8 = match |lcor|::ctok_kind(ts, last) == |lex|::TOK_IDENT && start <= tail && tail <= src.length && tail_len <= src.length - tail {
-            true -> |psi|::lookup_domain_bit_checked(src, prog, carrier, start, tail + tail_len - start, file),
-            _ -> 0
-        };
-        let removed: u64 = match {
-            bit == |arena|::DOM_BIT_WRAPPING -> |arena|::DOM_MASK_WRAPPING,
-            bit == |arena|::DOM_BIT_SATURATING -> |arena|::DOM_MASK_SATURATING,
-            bit == |arena|::DOM_BIT_TRAPPING -> |arena|::DOM_MASK_TRAPPING,
-            _ -> 0
-        };
-        let suffix: u16 = |lcor|::ctok_kind(ts, last + 1);
-        let dst_ty: u16 = |psi|::lookup_qual_type(prog, carrier, source_mask & (~removed));
-        let vid: u64 = match removed != 0 && (source_mask & removed) == removed && |psi|::int_bit_width(carrier) > 0 && carrier != |psi|::TY_BOOL
-                && dst_ty != |psi|::TY_NONE && (expected == |psi|::TY_NONE || |lcor|::domain_expectation_matches(prog, dst_ty, expected)) && suffix != |lex|::TOK_MINUS
-                && suffix != |lex|::TOK_PLUS && suffix != |lex|::TOK_EQ && |psi|::type_cleanup_decl(prog, dst_ty) == |psi|::type_cleanup_decl(prog, source_ty) {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_STRIP_DOMAIN, dst_ty, value, 0, removed, start, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: dst_ty, next_tok: last + 1 },
-            _ -> |lcor|::err_expr_d(ir, 113, start)
-        }
     }
 }
 

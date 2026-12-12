@@ -2063,6 +2063,32 @@ machine lower_qualified_integer_operands(
     require_true(!|chk|::check_machine(program, ir, @mutable checker) && checker.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine lower_index_policy_removal(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i64 in |numeric_policy|::Wrapping) -> u8 requires index >= 0 && index < 4 { values[index as - |numeric_policy|::Wrapping] }";
+    require_true(|index|::scan_file(valid, tokens, program));
+    let valid_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(valid, program, mono, valid_id, tokens, ir) && ir.ok);
+
+    let grouped: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i64 in |numeric_policy|::Wrapping) -> u8 requires index >= 0 && index < 4 { values[(index as - |numeric_policy|::Wrapping)] }";
+    require_true(|index|::scan_file(grouped, tokens, program));
+    let grouped_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(grouped, program, mono, grouped_id, tokens, ir) && ir.ok);
+
+    let wrong: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i64 in |numeric_policy|::Wrapping) -> u8 requires index >= 0 && index < 4 { values[index as - |numeric_policy|::Saturating] }";
+    require_true(|index|::scan_file(wrong, tokens, program));
+    let wrong_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(wrong, program, mono, wrong_id, tokens, ir) && !ir.ok);
+}
+
 machine lower_qualified_case_arguments(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
