@@ -4113,8 +4113,13 @@ public machine emit_x64_with_ready_plan(
         let ins: |psi|::Inst = ir.insts[idx];
         let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 || compile_time_selection_only(prog, ir, plan, ins, idx);
         let is_self_tail: bool = !erased && |ra|::is_self_tail_at(prog, ir, idx, end_idx, plan.arch, sret_save_off > 0);
-        let is_tail: bool = !erased && !is_self_tail && ins.op == |psi|::OP_CALL && idx + 1 < end_idx && idx + 1 < |psi|::MAX_INSTS && ir.insts[idx + 1].op == |psi|::OP_RETURN
-            && (ir.insts[idx + 1].arg0 == ins.dst || ir.ret_type == |psi|::TY_UNIT) && |xpln|::is_tail_eligible(prog, ir, ins, abi, sret_save_off > 0);
+        let is_tail: bool = !erased && !is_self_tail && idx + 1 < end_idx && plan.selected.sibling_tail[idx] && |xpln|::is_tail_eligible(
+            prog,
+            ir,
+            ins,
+            abi,
+            sret_save_off > 0
+        );
         let inst_sret_off: u64 = match call_sret_off > 0 && |xpln|::call_sret_slot_size(prog, ins, erased) > 0 {
             true -> |xpln|::call_sret_off_at(prog, ir, idx, call_sret_off),
             _ -> call_sret_off

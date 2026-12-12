@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use tail_call_test.omg as tail_test;
 use layout_storage_emit_test.omg as ls_test;
 use array_field_write_test.omg as array_test;
 use stream_write_test.omg as stream_test;
@@ -15,6 +16,7 @@ machine build(
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/selected-instructions/operations" }));
     _ = builder.tests.group::<|ls_test|::LayoutStorageEmitTests::run, |ls_test|::with_layout_emit_arenas>();
+    _ = builder.tests.group::<|tail_test|::TailCallTests::run, |ls_test|::with_layout_emit_arenas>();
     _ = builder.tests.group::<|array_test|::ArrayFieldWriteTests::run, |ls_test|::with_layout_emit_arenas>();
     _ = builder.tests.group::<|stream_test|::StreamWriteTests::run, |ls_test|::with_layout_emit_arenas>();
     _ = builder.tests.group::<|zero_test|::AggregateZeroTests::run, |ls_test|::with_layout_emit_arenas>();

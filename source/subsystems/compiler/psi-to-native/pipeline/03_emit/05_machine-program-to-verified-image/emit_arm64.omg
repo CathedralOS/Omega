@@ -2009,7 +2009,7 @@ machine is_sibling_tail_a64(
     idx: u64,
     end_i: u64
 ) -> bool {
-    transition idx < 1023 && idx + 1 < end_i {
+    transition idx < 1023 && idx + 1 < end_i && plan.selected.sibling_tail[idx] {
         true -> chk_pair(prog, ir, plan, idx),
         _ -> false
     }
@@ -2022,15 +2022,10 @@ machine is_sibling_tail_a64(
         requires idx < 1023
     {
         let ins: |psi|::Inst = ir.insts[idx];
-        let nxt: |psi|::Inst = ir.insts[idx + 1];
-        let nxt_er: bool = (ir.inst_flags[idx + 1] & |psi|::INST_ERASED) != 0;
-        let ret_match: bool = (ins.dst > 0 && nxt.arg0 == ins.dst) || (ins.dst == 0 && nxt.arg0 == 0 && (ir.ret_type == |psi|::TY_UNIT || ir.ret_type == |psi|::TY_NONE)
-            && (ins.type_id == |psi|::TY_UNIT || ins.type_id == |psi|::TY_NONE));
         let scalar_ret: bool = plan.plan_sret == 0 && !|psi|::is_data_type(ins.type_id) && !|psi|::is_layout_storage_type(ins.type_id) && ins.type_id != |psi|::TY_ARRAY
             && !|psi|::is_simd_type(ins.type_id) && !|psi|::is_data_type(ir.ret_type) && !|psi|::is_layout_storage_type(ir.ret_type) && ir.ret_type != |psi|::TY_ARRAY
             && !|psi|::is_simd_type(ir.ret_type);
-        let ok_hdr: bool = !nxt_er && ins.op == |psi|::OP_CALL && nxt.op == |psi|::OP_RETURN && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS
-            && ins.arg0 != ir.decl_id && ret_match && scalar_ret && ins.imm <= 8 && ins.arg1 <= 512 && ins.arg1 + ins.imm <= 512 && !has_addr_taken_place(
+        let ok_hdr: bool = ins.arg0 < |arena|::MAX_DECLS && scalar_ret && ins.imm <= 8 && ins.arg1 <= 512 && ins.arg1 + ins.imm <= 512 && !has_addr_taken_place(
             ir,
             plan,
             1
