@@ -430,11 +430,11 @@ def rooted_application_cases():
         ('memory/c_layout.omg', b'public data Storage<T>{ value:T; } public data CLayout<T> = Storage<T>;'),
         ('tables.omg', b'use memory/c_layout.omg; public data Fields { read:address; status:u64; } '
                        b'public data Other { read:address; } public data Table = |c_layout|::CLayout<Fields>;'),
-        ('firmware.omg', b'use tables.omg; public boundary trait Firmware { '
-                         b'machine read(this:@|tables|::Fields,value:u64)->u64 reaches Firmware; '
-                         b'machine next(value:u64,this:@|tables|::Table)->u64 reaches Firmware; '
-                         b'machine consume(this:|tables|::Fields)->u64 reaches Firmware; }'),
     ]
+    firmware = (b'use tables.omg; public boundary trait Firmware { '
+                b'machine read(this:@|tables|::Fields,value:u64)->u64 reaches Firmware; '
+                b'machine next(value:u64,this:@|tables|::Table)->u64 reaches Firmware; '
+                b'machine consume(this:|tables|::Fields)->u64 reaches Firmware; }')
     imports = (b'use {omega}/language/core/firmware.omg; use {omega}/language/core/tables.omg; '
                b'use {omega}/language/core/process/external_binding.omg as native; '
                b'use {omega}/language/core/types/reflect.omg as reflect; ')
@@ -443,13 +443,17 @@ def rooted_application_cases():
     local = (b"let slot:|native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {"
              + formal + b',' + address + b'};')
     issue = b'Build::bind_native::<|firmware|::Firmware::read>(builder,uefi_x86_64,slot);'
-    def table_case(name, body, outcome='root', *, helper=b'', prefix=imports, others=()):
+    def table_case(name, body, outcome='root', *, helper=b'', prefix=imports, others=(), interface=firmware):
         build = prefix + config[:-1].replace(b'build(', b"build<'selection>(") + body + b'}' + helper
-        return trial('build-table-' + name, build, outcome=outcome, core_files=table_files, application_files=others)
+        files = [*table_files, ('firmware.omg', interface)]
+        return trial('build-table-' + name, build, outcome=outcome, core_files=files, application_files=others)
 
     yield table_case('direct', local + issue, 42)
     yield table_case('reordered', local.replace(formal + b',' + address, address + b',' + formal) + issue, 42)
     yield table_case('layout', (local + issue).replace(b'Firmware::read', b'Firmware::next'), 42)
+    yield table_case('mutable', local + issue, 42, interface=firmware.replace(b'this:@', b'this:@mutable '))
+    yield table_case('write-only', local + issue, interface=firmware.replace(b'this:@', b'this:@write '))
+    yield table_case('private-service', local + issue, interface=firmware.replace(b'public boundary', b'boundary'))
     yield table_case('unbound', issue)
     yield table_case('too-late', issue + local)
     yield table_case('wrong-local', b'let slot: Source = Source::Bundled{name:"system"};' + issue)
@@ -469,6 +473,10 @@ def rooted_application_cases():
     yield table_case('alpha', local + issue.replace(b'uefi_x86_64', b'alpha_bootstrap'))
     yield table_case('wasm', local + issue.replace(b'uefi_x86_64', b'wasm32_wasi'))
     helper = b"machine other<'selection>(builder:@mutable BuildPlan){"
+    second = (local + issue).replace(b'Firmware::read', b'Firmware::next').replace(b'slot', b'another')
+    called = helper + local + issue + second + b'}'
+    yield table_case('called-helper', b'other(builder);', 42, helper=called)
+    yield table_case('earlier-slot', b'other(builder);', helper=called.replace(b',another);', b',slot);'))
     yield table_case('unreached-invalid', b'', helper=helper + local.replace(b'Fields::read', b'Other::read') + issue + b'}')
     yield table_case('other-scope', issue, helper=helper + local + b'}')
 
