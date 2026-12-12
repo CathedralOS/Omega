@@ -1,0 +1,5 @@
+use {compiler}/driver.omg;
+
+machine main() -> u8 {
+    |driver|::exercise()
+}

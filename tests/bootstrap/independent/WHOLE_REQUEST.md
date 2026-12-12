@@ -912,14 +912,19 @@ list across cases. For example, the [math-kernel tests](../../fixtures/bootstrap
 read the current kernel modules on every run. Pass `--case kernel-typing` to run
 just the typechecker test.
 
-The [construction code generator](../../fixtures/bootstrap/compiler_cases/construction_codegen/)
-case loads the maintained `alpha_compiler.omg` and `alpha_compiler_core.omg`
-beside a driver in the same package. The driver calls `compile_unit` with
+The [construction code generator suite](../../fixtures/bootstrap/compiler_cases/construction_codegen/)
+loads the maintained `alpha_compiler.omg` and `alpha_compiler_core.omg`
+beside a driver in the same dependency package. The application calls the
+driver so that only the referenced compiler routines are demanded. The driver
+calls `compile_unit` with
 fresh state for each small input. It checks the emitted immediate and return
 instructions for 42 and 43 and requires a typing error for a boolean returned
 as `u8`. A declaration-only Console supplies the types for the compiler's I/O
-methods. The driver operates entirely in memory. This isolates code generation
-from packet ingestion, Build selection, publication and the self-rebuild.
+methods. The driver operates entirely in memory. The second case makes the
+compiler itself part of the application. All its routines now require checking,
+including the console calls. Without a selected provider and an authorized
+process entry the constructor must refuse at the Console boundary and emit
+no tape. Neither case substitutes for the full deployment and self-rebuild.
 
 ```sh
 python3 tests/bootstrap/independent/compiler_cases.py \

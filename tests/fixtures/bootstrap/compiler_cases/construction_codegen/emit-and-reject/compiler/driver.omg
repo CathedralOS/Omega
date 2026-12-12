@@ -2,7 +2,7 @@ use alpha_compiler_core.omg as acor;
 use alpha_compiler.omg as compiler;
 
 // Keep the compiler's input and output in memory. No process effects are needed.
-machine main() -> u8 {
+public machine exercise() -> u8 {
     let first: bool = check("machine main() -> u8 { 42 }", 42, |acor|::ERR_OK);
     let second: bool = check("machine main() -> u8 { 43 }", 43, |acor|::ERR_OK);
     let invalid: bool = check("machine main() -> u8 { true }", 0, |acor|::ERR_TYPING);
