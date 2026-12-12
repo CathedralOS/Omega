@@ -99,6 +99,195 @@ public machine validate_git_pin_updates(
     validate_updates_loop(accepted_pkgs, accepted_len, updates, update_len, 0u64)
 }
 
+data SeenSearch [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine bsearch_sorted_u64(
+    sorted: @[u64],
+    len: u64,
+    target: u64,
+    lo: u64,
+    span: u64
+) -> SeenSearch
+    requires len <= sorted.length
+    requires lo <= len
+    requires span <= len - lo
+    ensures result.index <= len
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> SeenSearch { found: false, index: lo },
+        false -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half < len - lo {
+                false -> SeenSearch { found: false, index: lo },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let value: u64 = sorted[mid];
+                    match value == target {
+                        true -> SeenSearch { found: true, index: mid },
+                        false ->
+                            match value < target {
+                                true -> {
+                                    let next_lo: u64 = mid + 1u64;
+                                    let rem_plus_one: u64 = span - half;
+                                    transition rem_plus_one >= 1u64 && next_lo <= len && rem_plus_one - 1u64 <= len - next_lo {
+                                        true -> bsearch_sorted_u64(sorted, len, target, next_lo, rem_plus_one - 1u64),
+                                        false -> SeenSearch { found: false, index: lo }
+                                    }
+                                },
+                                false -> bsearch_sorted_u64(sorted, len, target, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    buf: @mutable [u64],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor && cursor < buf.length
+    terminates by cursor - insert_at
+{
+    transition cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            buf[cursor] = buf[prev];
+            shift_u64_right(buf, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+machine copy_prefix_u64(
+    src: @[u64],
+    dst: @mutable [u64],
+    limit: u64,
+    index: u64
+)
+    requires index <= limit && limit <= src.length && limit <= dst.length
+    terminates by limit - index
+{
+    transition index < limit {
+        true -> {
+            dst[index] = src[index];
+            copy_prefix_u64(src, dst, limit, index + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine slice_contains_prefix_u64(
+    items: @[u64],
+    limit: u64,
+    target: u64,
+    index: u64
+) -> bool
+    requires index <= limit && limit <= items.length
+    terminates by limit - index
+{
+    transition index < limit {
+        false -> false,
+        true ->
+            match items[index] == target {
+                true -> true,
+                false -> slice_contains_prefix_u64(items, limit, target, index + 1u64)
+            }
+    }
+}
+
+// Mirrors `is_duplicate_package` in `dependencies/graph/git_pins.rs`:
+// returns the first duplicate index in `updates`, or `updates.length` when unique.
+// Uses a strictly-ascending zero-work fast path, linear prefix scan for <= 16 items,
+// and a flat sorted `seen_scratch` buffer with binary search for larger unsorted slices.
+public machine first_duplicate_update_slice(
+    updates: @[u64],
+    seen_scratch: @mutable [u64]
+) -> u64
+    requires seen_scratch.length >= updates.length
+    ensures result <= updates.length
+{
+    scan(updates, seen_scratch, 0u64, true, false, 0u64)
+
+    machine scan(
+        updates: @[u64],
+        seen_scratch: @mutable [u64],
+        index: u64,
+        strictly_ascending: bool,
+        seen_ready: bool,
+        seen_len: u64
+    ) -> u64
+        requires seen_scratch.length >= updates.length
+        requires index <= updates.length
+        requires seen_len <= seen_scratch.length
+        ensures result <= updates.length
+        terminates by updates.length - index
+    {
+        transition index < updates.length {
+            false -> updates.length,
+            true -> {
+                transition index == 0u64 {
+                    true -> scan(updates, seen_scratch, 1u64, true, false, 0u64),
+                    false -> {
+                        let prev: u64 = updates[index - 1u64];
+                        let current: u64 = updates[index];
+                        transition strictly_ascending && prev < current {
+                            true -> scan(updates, seen_scratch, index + 1u64, true, false, 0u64),
+                            false -> {
+                                transition prev == current {
+                                    true -> index,
+                                    false -> {
+                                        transition updates.length > 16u64 {
+                                            false -> {
+                                                match slice_contains_prefix_u64(updates, index, current, 0u64) {
+                                                    true -> index,
+                                                    false -> scan(updates, seen_scratch, index + 1u64, false, false, 0u64)
+                                                }
+                                            },
+                                            true -> {
+                                                let cur_len: u64 = match seen_ready {
+                                                    true -> seen_len,
+                                                    false -> {
+                                                        // Since `strictly_ascending` held for 0..index, the prefix is already sorted.
+                                                        copy_prefix_u64(updates, seen_scratch, index, 0u64);
+                                                        index
+                                                    }
+                                                };
+                                                let sr: SeenSearch = bsearch_sorted_u64(seen_scratch, cur_len, current, 0u64, cur_len);
+                                                match sr.found {
+                                                    true -> index,
+                                                    false -> {
+                                                        transition cur_len < seen_scratch.length && sr.index <= cur_len {
+                                                            true -> {
+                                                                shift_u64_right(seen_scratch, sr.index, cur_len);
+                                                                seen_scratch[sr.index] = current;
+                                                                scan(updates, seen_scratch, index + 1u64, false, true, cur_len + 1u64)
+                                                            },
+                                                            false -> index
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 data Consensus [copy] {
     disagreed: bool;
     found: bool;
