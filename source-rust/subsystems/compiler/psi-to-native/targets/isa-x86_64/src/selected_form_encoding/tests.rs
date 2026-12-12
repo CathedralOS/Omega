@@ -24,6 +24,44 @@ fn views(p: &ValidatedPhysicalRegisterModel, names: &[&str]) -> Vec<RegisterView
 }
 
 #[test]
+fn sign_extended_moves_match_assembler_and_preserve_all_immediate_bits() {
+    // Each line gives the signed input and the .text bytes assembled by ml64
+    // for MOV RAX, value and MOV R8, value, one row per distinct catalog gap.
+    let corpus =
+        include_str!("../../tests/fixtures/materialize_i64/positive/sign_extended/mov.txt");
+    let physical = phys();
+    let key = Key {
+        family: Family::MaterializeI64,
+        variant: 0,
+    };
+    assert_eq!(corpus.lines().count(), 53);
+    for line in corpus.lines() {
+        let mut fields = line.split_ascii_whitespace();
+        let signed: i64 = fields.next().unwrap().parse().unwrap();
+        for register in ["rax", "r8"] {
+            let operands = views(physical, &[register]);
+            let expected: [u8; 7] =
+                std::array::from_fn(|_| u8::from_str_radix(fields.next().unwrap(), 16).unwrap());
+            let immediate = i32::from_le_bytes(expected[3..].try_into().unwrap());
+            assert_eq!(i64::from(immediate), signed);
+            for value in [
+                IntegerValue::Signed(i128::from(signed)),
+                IntegerValue::Unsigned(u128::from(signed as u64)),
+            ] {
+                let kind = Kind::MaterializeI64 { value };
+                let encoding = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+                assert_eq!(encoding.bytes(), expected, "{kind:?} {register}");
+                assert_every_bit_flip_rejected(&expected, |mutated| {
+                    validate_x86_64_selected_form_encoding(physical, kind, key, &operands, mutated)
+                        .is_err()
+                });
+            }
+        }
+        assert!(fields.next().is_none());
+    }
+}
+
+#[test]
 fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement() {
     let physical = phys();
     for (kind, family, base, displacement, expected) in [
@@ -239,7 +277,25 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::MaterializeI64,
             0,
             &["r12"],
-            &[0x49, 0xbc, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+            &[0x49, 0xc7, 0xc4, 0xff, 0xff, 0xff, 0xff],
+        ),
+        (
+            Kind::MaterializeI64 {
+                value: IntegerValue::Signed(-2_147_483_649),
+            },
+            Family::MaterializeI64,
+            0,
+            &["r12"],
+            &[0x49, 0xbc, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xff],
+        ),
+        (
+            Kind::MaterializeI64 {
+                value: IntegerValue::Unsigned(0x8000_0000),
+            },
+            Family::MaterializeI64,
+            0,
+            &["r12"],
+            &[0x41, 0xbc, 0, 0, 0, 0x80],
         ),
         (
             Kind::ImageAddress {

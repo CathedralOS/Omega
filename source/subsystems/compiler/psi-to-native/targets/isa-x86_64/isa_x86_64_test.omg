@@ -530,7 +530,7 @@ machine test_scalar_integer_forms(
     satisfies IsaX86Tests::run
     crashes? Trap
 {
-    // MaterializeI64: self-clear zero (2B), u32 imm (5B low / 6B high), full 64-bit movabs (10B), bad self-clear reject.
+    // Self-clear zero (2B), u32 (5B low / 6B high), negative i32 (7B) and movabs (10B).
     let m0: |sfe|::AppendResult = |sff|::encode_materialize_i64(0u8, 0u64, true, @mutable bufs.sel_buf[..]);
     assert_true(m0.ok && m0.next_len == 2u64 && bufs.sel_buf[0u64] == 49u8 && bufs.sel_buf[1u64] == 192u8);
     assert_true(!|sff|::encode_materialize_i64(0u8, 1u64, true, @mutable bufs.sel_buf[..]).ok);
@@ -538,6 +538,17 @@ machine test_scalar_integer_forms(
     assert_true(m32.ok && m32.next_len == 6u64 && bufs.sel_buf[0u64] == 65u8 && bufs.sel_buf[1u64] == 185u8 && bufs.sel_buf[2u64] == 42u8);
     let m64: |sfe|::AppendResult = |sff|::encode_materialize_i64(0u8, 4294967296u64, false, @mutable bufs.sel_buf[..]);
     assert_true(m64.ok && m64.next_len == 10u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 184u8 && bufs.sel_buf[6u64] == 1u8);
+    let positive: |sfe|::AppendResult = |sff|::encode_materialize_i64(0u8, 2147483648u64, false, @mutable bufs.sel_buf[..]);
+    assert_true(positive.ok && positive.next_len == 5u64 && bufs.sel_buf[0u64] == 184u8 && bufs.sel_buf[4u64] == 128u8);
+    let minimum: |sfe|::AppendResult = |sff|::encode_materialize_i64(0u8, 18446744071562067968u64, false, @mutable bufs.sel_buf[0u64..7u64]);
+    assert_true(minimum.ok && minimum.next_len == 7u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 199u8 && bufs.sel_buf[2u64] == 192u8
+        && bufs.sel_buf[3u64] == 0u8 && bufs.sel_buf[6u64] == 128u8);
+    let negative: |sfe|::AppendResult = |sff|::encode_materialize_i64(12u8, 18446744073709551615u64, false, @mutable bufs.sel_buf[..]);
+    assert_true(negative.ok && negative.next_len == 7u64 && bufs.sel_buf[0u64] == 73u8 && bufs.sel_buf[1u64] == 199u8 && bufs.sel_buf[2u64] == 196u8
+        && bufs.sel_buf[3u64] == 255u8 && bufs.sel_buf[6u64] == 255u8);
+    let below_minimum: |sfe|::AppendResult = |sff|::encode_materialize_i64(0u8, 18446744071562067967u64, false, @mutable bufs.sel_buf[..]);
+    assert_true(below_minimum.ok && below_minimum.next_len == 10u64 && bufs.sel_buf[1u64] == 184u8 && bufs.sel_buf[5u64] == 127u8 && bufs.sel_buf[6u64] == 255u8);
+    assert_true(!|sff|::encode_materialize_i64(0u8, 18446744073709551615u64, false, @mutable bufs.sel_buf[0u64..6u64]).ok);
 
     // Extensions & CopyI64 elision.
     let z8: |sfe|::AppendResult = |sff|::encode_extend_scalar(|sff|::EXT_ZEXT_U8, 6u8, 0u8, @mutable bufs.sel_buf[..]);
