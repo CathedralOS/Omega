@@ -87,6 +87,52 @@ machine bsearch_pkg_loop(
     }
 }
 
+machine bsearch_pkg(
+    pkgs: @[LockedPackageRow; 16],
+    pkg_len: u64,
+    key_id: u64
+) -> u64
+    requires pkg_len <= 16u64
+{
+    match pkg_len == 0u64 {
+        true -> NO_IDX,
+        false -> {
+            let first_key: u64 = pkgs[0u64].key_id;
+            transition (first_key == key_id) {
+                true -> 0u64,
+                false -> {
+                    transition (first_key > key_id) {
+                        true -> NO_IDX,
+                        false -> {
+                            let last_index: u64 = pkg_len - 1u64;
+                            match last_index == 0u64 {
+                                true -> NO_IDX,
+                                false -> {
+                                    let last_key: u64 = pkgs[last_index].key_id;
+                                    transition (last_key == key_id) {
+                                        true -> last_index,
+                                        false -> {
+                                            transition (last_key < key_id) {
+                                                true -> NO_IDX,
+                                                false -> {
+                                                    match last_index == 1u64 {
+                                                        true -> NO_IDX,
+                                                        false -> bsearch_pkg_loop(pkgs, key_id, 1u64, last_index - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine cmp_edge_key(
     e: LockedEdgeRow,
     req_key: u64,
@@ -165,6 +211,54 @@ machine bsearch_edge_loop(
     }
 }
 
+machine bsearch_edge(
+    edges: @[LockedEdgeRow; 32],
+    edge_len: u64,
+    req_key: u64,
+    purpose: u64,
+    ordinal: u64
+) -> u64
+    requires edge_len <= 32u64
+{
+    match edge_len == 0u64 {
+        true -> NO_IDX,
+        false -> {
+            let first_cmp: u64 = cmp_edge_key(edges[0u64], req_key, purpose, ordinal);
+            transition (first_cmp == 1u64) {
+                true -> 0u64,
+                false -> {
+                    transition (first_cmp == 2u64) {
+                        true -> NO_IDX,
+                        false -> {
+                            let last_index: u64 = edge_len - 1u64;
+                            match last_index == 0u64 {
+                                true -> NO_IDX,
+                                false -> {
+                                    let last_cmp: u64 = cmp_edge_key(edges[last_index], req_key, purpose, ordinal);
+                                    transition (last_cmp == 1u64) {
+                                        true -> last_index,
+                                        false -> {
+                                            transition (last_cmp == 0u64) {
+                                                true -> NO_IDX,
+                                                false -> {
+                                                    match last_index == 1u64 {
+                                                        true -> NO_IDX,
+                                                        false -> bsearch_edge_loop(edges, req_key, purpose, ordinal, 1u64, last_index - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine check_locked_request(
     edges: @[LockedEdgeRow; 32],
     edge_len: u64,
@@ -176,7 +270,7 @@ machine check_locked_request(
     transition (edge_len <= 32u64) {
         false -> ADM_ERR_OCCURRENCE_ABSENT,
         true -> {
-            let eidx: u64 = bsearch_edge_loop(edges, req_key, purpose, ordinal, 0u64, edge_len);
+            let eidx: u64 = bsearch_edge(edges, edge_len, req_key, purpose, ordinal);
             transition (eidx < 32u64) {
                 false -> ADM_ERR_OCCURRENCE_ABSENT,
                 true -> {
@@ -208,7 +302,7 @@ public machine admit_locked_source_request(
     transition (pkg_len <= 16u64) {
         false -> ADM_ERR_REQUESTER_ABSENT,
         true -> {
-            let pidx: u64 = bsearch_pkg_loop(pkgs, actual_key, 0u64, pkg_len);
+            let pidx: u64 = bsearch_pkg(pkgs, pkg_len, actual_key);
             transition (pidx < 16u64) {
                 false -> ADM_ERR_REQUESTER_ABSENT,
                 true -> {

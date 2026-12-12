@@ -178,10 +178,28 @@ impl ResolvedPackageSourceClosure {
     }
 
     pub fn custody(&self, key: &PackageKey) -> Option<&PackageSourceCustody> {
-        self.custodies
+        let first = self.custodies.first()?;
+        match first.key().cmp(key) {
+            std::cmp::Ordering::Equal => return Some(first),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.custodies.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        match self.custodies[last_index].key().cmp(key) {
+            std::cmp::Ordering::Equal => return Some(&self.custodies[last_index]),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 1 {
+            return None;
+        }
+        self.custodies[1..last_index]
             .binary_search_by(|custody| custody.key().cmp(key))
             .ok()
-            .map(|index| &self.custodies[index])
+            .map(|offset| &self.custodies[offset + 1])
     }
 
     pub fn source_root(&self, key: &PackageKey) -> Option<&Path> {
