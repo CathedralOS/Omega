@@ -1,0 +1,1703 @@
+// Core cohort & `UnitFlowAdapter` adaptation mirroring
+// `descriptor_results/descriptor_results.rs`:
+// - cohort `MachineId` uniqueness validation & `BorrowAt` native-address scan,
+// - structural place declaration lookup (sorted fast path + insertion-sort fallback
+//   + left/right neighbor duplicate-ID rejection),
+// - 5-pass structural place registration & sorting,
+// - `finish_index_literals` sorting and duplicate-`ValueId` rejection,
+// - full `adapt_function_unit` and `adapt_cohort_units` orchestration.
+
+use storage_and_access.omg as storage_access;
+use unit_flow_operations_and_calls.omg as flow_ops;
+
+public data UnitAdapterScratch {
+    sorted_machine_ids: [u64; 16];
+    sorted_place_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 64];
+}
+
+public data PlaceDeclarationLookupResult [copy] {
+    found: bool;
+    duplicate_detected: bool;
+    declaration: |flow_ops|::StructuralPlaceDeclarationRow;
+}
+
+public data CohortFunctionSliceRow [copy] {
+    structural_place_offset: u64;
+    structural_place_count: u64;
+    structural_parameter_offset: u64;
+    structural_parameter_count: u64;
+    block_offset: u64;
+    block_count: u64;
+}
+
+// ============================================================================
+// Cohort MachineId uniqueness & native-address scan (`descriptor_results.rs:218-232`)
+// ============================================================================
+
+machine check_cohort_machine_ids_strictly_ascending_loop(
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    scan_index: u64
+) -> bool
+    requires scan_index <= cohort_functions.length
+    terminates by cohort_functions.length - scan_index
+{
+    transition scan_index < cohort_functions.length {
+        true ->
+            match scan_index > 0u64 {
+                true ->
+                    match cohort_functions[scan_index - 1u64].machine_id < cohort_functions[scan_index].machine_id {
+                        true -> check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, scan_index + 1u64),
+                        _ -> false
+                    },
+                _ -> check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, scan_index + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine copy_cohort_machine_ids_loop(
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    scratch: @mutable UnitAdapterScratch,
+    scan_index: u64
+)
+    requires cohort_functions.length <= |flow_ops|::MAX_COHORT_FUNCTIONS
+    requires scan_index <= cohort_functions.length
+    terminates by cohort_functions.length - scan_index
+{
+    transition scan_index < cohort_functions.length {
+        true -> {
+            scratch.sorted_machine_ids[scan_index] = cohort_functions[scan_index].machine_id;
+            copy_cohort_machine_ids_loop(cohort_functions, scratch, scan_index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine shift_machine_ids_loop(
+    scratch: @mutable UnitAdapterScratch,
+    key_machine_id: u64,
+    shift_index: u64
+) -> u64
+    requires shift_index < |flow_ops|::MAX_COHORT_FUNCTIONS
+    ensures result <= shift_index
+    terminates by shift_index
+{
+    transition shift_index > 0u64 {
+        true ->
+            match scratch.sorted_machine_ids[shift_index - 1u64] > key_machine_id {
+                true -> {
+                    scratch.sorted_machine_ids[shift_index] = scratch.sorted_machine_ids[shift_index - 1u64];
+                    shift_machine_ids_loop(scratch, key_machine_id, shift_index - 1u64)
+                },
+                _ -> shift_index
+            },
+        _ -> 0u64
+    }
+}
+
+machine sort_machine_ids_insertion_loop(
+    scratch: @mutable UnitAdapterScratch,
+    current_index: u64,
+    machine_count: u64
+)
+    requires machine_count <= |flow_ops|::MAX_COHORT_FUNCTIONS
+    requires current_index <= machine_count
+    terminates by machine_count - current_index
+{
+    transition current_index < machine_count {
+        true -> {
+            let key_machine_id: u64 = scratch.sorted_machine_ids[current_index];
+            let insert_index: u64 = shift_machine_ids_loop(scratch, key_machine_id, current_index);
+            scratch.sorted_machine_ids[insert_index] = key_machine_id;
+            sort_machine_ids_insertion_loop(scratch, current_index + 1u64, machine_count)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine check_sorted_machine_ids_unique_loop(
+    scratch: @UnitAdapterScratch,
+    scan_index: u64,
+    machine_count: u64
+) -> bool
+    requires machine_count <= |flow_ops|::MAX_COHORT_FUNCTIONS
+    requires scan_index <= machine_count
+    terminates by machine_count - scan_index
+{
+    transition scan_index < machine_count {
+        true ->
+            match scan_index > 0u64 {
+                true ->
+                    match scratch.sorted_machine_ids[scan_index - 1u64] == scratch.sorted_machine_ids[scan_index] {
+                        true -> false,
+                        _ -> check_sorted_machine_ids_unique_loop(scratch, scan_index + 1u64, machine_count)
+                    },
+                _ -> check_sorted_machine_ids_unique_loop(scratch, scan_index + 1u64, machine_count)
+            },
+        _ -> true
+    }
+}
+
+public machine validate_cohort_machine_ids(
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    scratch: @mutable UnitAdapterScratch
+) -> u8 {
+    match cohort_functions.length > |flow_ops|::MAX_COHORT_FUNCTIONS {
+        true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
+        _ ->
+            match check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, 0u64) {
+                true -> |flow_ops|::ADAPT_STATUS_OK,
+                _ -> {
+                    copy_cohort_machine_ids_loop(cohort_functions, scratch, 0u64);
+                    match cohort_functions.length > 1u64 {
+                        true -> {
+                            sort_machine_ids_insertion_loop(scratch, 1u64, cohort_functions.length);
+                        },
+                        _ -> {
+                        }
+                    };
+                    match check_sorted_machine_ids_unique_loop(scratch, 0u64, cohort_functions.length) {
+                        true -> |flow_ops|::ADAPT_STATUS_OK,
+                        _ -> |flow_ops|::ADAPT_STATUS_DUPLICATE_MACHINE_ID
+                    }
+                }
+            }
+    }
+}
+
+machine cohort_has_borrow_at_loop(
+    cohort_nodes: @[|flow_ops|::UnitNodeInputRow],
+    scan_index: u64
+) -> bool
+    requires scan_index <= cohort_nodes.length
+    terminates by cohort_nodes.length - scan_index
+{
+    transition scan_index < cohort_nodes.length {
+        true ->
+            match cohort_nodes[scan_index].operation_kind == |flow_ops|::OPERATION_BORROW_AT {
+                true -> true,
+                _ -> cohort_has_borrow_at_loop(cohort_nodes, scan_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+public machine cohort_tracks_native_address_effects(
+    cohort_nodes: @[|flow_ops|::UnitNodeInputRow]
+) -> bool {
+    cohort_has_borrow_at_loop(cohort_nodes, 0u64)
+}
+
+// ============================================================================
+// Structural place declaration lookup (`descriptor_results.rs:393-431`)
+// ============================================================================
+
+machine are_place_declarations_non_decreasing_loop(
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    offset: u64,
+    declaration_count: u64,
+    scan_index: u64
+) -> bool
+    requires offset <= declarations.length
+    requires declaration_count <= declarations.length - offset
+    requires scan_index <= declaration_count
+    terminates by declaration_count - scan_index
+{
+    transition scan_index < declaration_count {
+        true ->
+            match scan_index > 0u64 {
+                true ->
+                    match declarations[offset + scan_index - 1u64].place_id <= declarations[offset + scan_index].place_id {
+                        true -> are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, scan_index + 1u64),
+                        _ -> false
+                    },
+                _ -> are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, scan_index + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine copy_place_declarations_loop(
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    offset: u64,
+    declaration_count: u64,
+    scratch: @mutable UnitAdapterScratch,
+    scan_index: u64
+)
+    requires offset <= declarations.length
+    requires declaration_count <= declarations.length - offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires scan_index <= declaration_count
+    terminates by declaration_count - scan_index
+{
+    transition scan_index < declaration_count {
+        true -> {
+            scratch.sorted_place_declarations[scan_index] = declarations[offset + scan_index];
+            copy_place_declarations_loop(declarations, offset, declaration_count, scratch, scan_index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine shift_place_declarations_loop(
+    scratch: @mutable UnitAdapterScratch,
+    key_row: |flow_ops|::StructuralPlaceDeclarationRow,
+    shift_index: u64
+) -> u64
+    requires shift_index < |flow_ops|::MAX_UNIT_PLACES
+    ensures result <= shift_index
+    terminates by shift_index
+{
+    transition shift_index > 0u64 {
+        true ->
+            match scratch.sorted_place_declarations[shift_index - 1u64].place_id > key_row.place_id {
+                true -> {
+                    scratch.sorted_place_declarations[shift_index] = scratch.sorted_place_declarations[shift_index - 1u64];
+                    shift_place_declarations_loop(scratch, key_row, shift_index - 1u64)
+                },
+                _ -> shift_index
+            },
+        _ -> 0u64
+    }
+}
+
+machine sort_place_declarations_insertion_loop(
+    scratch: @mutable UnitAdapterScratch,
+    current_index: u64,
+    declaration_count: u64
+)
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires current_index <= declaration_count
+    terminates by declaration_count - current_index
+{
+    transition current_index < declaration_count {
+        true -> {
+            let key_row: |flow_ops|::StructuralPlaceDeclarationRow = scratch.sorted_place_declarations[current_index];
+            let insert_index: u64 = shift_place_declarations_loop(scratch, key_row, current_index);
+            scratch.sorted_place_declarations[insert_index] = key_row;
+            sort_place_declarations_insertion_loop(scratch, current_index + 1u64, declaration_count)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine prepare_place_declarations_lookup(
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    offset: u64,
+    declaration_count: u64,
+    scratch: @mutable UnitAdapterScratch
+) -> bool
+    requires offset <= declarations.length
+    requires declaration_count <= declarations.length - offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+{
+    match are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, 0u64) {
+        true -> false,
+        _ -> {
+            copy_place_declarations_loop(declarations, offset, declaration_count, scratch, 0u64);
+            match declaration_count > 1u64 {
+                true -> {
+                    sort_place_declarations_insertion_loop(scratch, 1u64, declaration_count);
+                },
+                _ -> {
+                }
+            };
+            true
+        }
+    }
+}
+
+machine empty_place_declaration(
+) -> |flow_ops|::StructuralPlaceDeclarationRow {
+    |flow_ops|::StructuralPlaceDeclarationRow {
+        place_id: 0u64,
+        kind: 0u8,
+        block_id: 0u64,
+        position: 0u32,
+        producer_operation_id: 0u64,
+        structural_type_id: 0u64
+    }
+}
+
+machine read_declaration_entry(
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    offset: u64,
+    declaration_count: u64,
+    scratch: @UnitAdapterScratch,
+    use_sorted_scratch: bool,
+    entry_index: u64
+) -> |flow_ops|::StructuralPlaceDeclarationRow
+    requires offset <= declarations.length
+    requires declaration_count <= declarations.length - offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires entry_index < declaration_count
+{
+    match use_sorted_scratch {
+        true -> scratch.sorted_place_declarations[entry_index],
+        _ -> declarations[offset + entry_index]
+    }
+}
+
+machine lookup_unique_place_declaration_binary_loop(
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    offset: u64,
+    declaration_count: u64,
+    scratch: @UnitAdapterScratch,
+    use_sorted_scratch: bool,
+    target_place_id: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> PlaceDeclarationLookupResult
+    requires offset <= declarations.length
+    requires declaration_count <= declarations.length - offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires low_index <= high_index
+    requires high_index <= declaration_count
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 && low_index < high_index {
+        true -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let middle_row: |flow_ops|::StructuralPlaceDeclarationRow = read_declaration_entry(
+                declarations,
+                offset,
+                declaration_count,
+                scratch,
+                use_sorted_scratch,
+                middle_index
+            );
+            match middle_row.place_id == target_place_id {
+                true -> {
+                    let has_previous_duplicate: bool = match middle_index > 0u64 {
+                        true ->
+                            read_declaration_entry(declarations, offset, declaration_count, scratch, use_sorted_scratch, middle_index - 1u64).place_id == target_place_id,
+                        _ -> false
+                    };
+                    let has_next_duplicate: bool = match middle_index + 1u64 < declaration_count {
+                        true ->
+                            read_declaration_entry(declarations, offset, declaration_count, scratch, use_sorted_scratch, middle_index + 1u64).place_id == target_place_id,
+                        _ -> false
+                    };
+                    match has_previous_duplicate || has_next_duplicate {
+                        true -> PlaceDeclarationLookupResult {
+                                found: false,
+                                duplicate_detected: true,
+                                declaration: empty_place_declaration()
+                            },
+                        _ -> PlaceDeclarationLookupResult {
+                                found: true,
+                                duplicate_detected: false,
+                                declaration: middle_row
+                            }
+                    }
+                },
+                _ ->
+                    match middle_row.place_id < target_place_id {
+                        true ->
+                            lookup_unique_place_declaration_binary_loop(
+                                declarations,
+                                offset,
+                                declaration_count,
+                                scratch,
+                                use_sorted_scratch,
+                                target_place_id,
+                                middle_index + 1u64,
+                                high_index,
+                                remaining_steps - 1u64
+                            ),
+                        _ ->
+                            lookup_unique_place_declaration_binary_loop(
+                                declarations,
+                                offset,
+                                declaration_count,
+                                scratch,
+                                use_sorted_scratch,
+                                target_place_id,
+                                low_index,
+                                middle_index,
+                                remaining_steps - 1u64
+                            )
+                    }
+            }
+        },
+        _ -> PlaceDeclarationLookupResult {
+                found: false,
+                duplicate_detected: false,
+                declaration: empty_place_declaration()
+            }
+    }
+}
+
+public machine lookup_unique_place_declaration(
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    offset: u64,
+    declaration_count: u64,
+    scratch: @UnitAdapterScratch,
+    use_sorted_scratch: bool,
+    target_place_id: u64
+) -> PlaceDeclarationLookupResult
+    requires offset <= declarations.length
+    requires declaration_count <= declarations.length - offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+{
+    lookup_unique_place_declaration_binary_loop(
+        declarations,
+        offset,
+        declaration_count,
+        scratch,
+        use_sorted_scratch,
+        target_place_id,
+        0u64,
+        declaration_count,
+        |flow_ops|::BINARY_SEARCH_STEP_BUDGET
+    )
+}
+
+// ============================================================================
+// 5-pass structural place registration & sorting (`descriptor_results.rs:432-551`)
+// ============================================================================
+
+machine has_registered_place_linear_loop(
+    output: @|flow_ops|::UnitGraphOutput,
+    target_place_id: u64,
+    scan_index: u64
+) -> bool
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires scan_index <= output.place_count
+    terminates by output.place_count - scan_index
+{
+    transition scan_index < output.place_count {
+        true ->
+            match output.places[scan_index].place_id == target_place_id {
+                true -> true,
+                _ -> has_registered_place_linear_loop(output, target_place_id, scan_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine append_registered_place(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    place_id: u64,
+    structural_type_id: u64,
+    definition_kind: u8,
+    parameter_position: u32,
+    access: u8
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+{
+    match has_registered_place_linear_loop(output, place_id, 0u64) {
+        true -> |flow_ops|::ADAPT_STATUS_DUPLICATE_PLACE_REGISTRATION,
+        _ ->
+            match output.place_count < |flow_ops|::MAX_UNIT_PLACES {
+                true -> {
+                    let write_index: u64 = output.place_count;
+                    output.places[write_index] = |flow_ops|::DescriptorPlaceRow {
+                        place_id: place_id,
+                        structural_type_id: structural_type_id,
+                        has_producer: false,
+                        producer_block_id: 0u64,
+                        producer_node_index: 0u32,
+                        definition_kind: definition_kind,
+                        parameter_position: parameter_position,
+                        access: access
+                    };
+                    output.place_count = write_index + 1u64;
+                    |flow_ops|::ADAPT_STATUS_OK
+                },
+                _ -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
+            }
+    }
+}
+
+machine lookup_failure_status(
+    lookup: PlaceDeclarationLookupResult
+) -> u8 {
+    match lookup.duplicate_detected {
+        true -> |flow_ops|::ADAPT_STATUS_DUPLICATE_PLACE_DECLARATION,
+        _ -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION
+    }
+}
+
+// Pass 1: Function structural parameters.
+machine register_function_parameters_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    declaration_offset: u64,
+    declaration_count: u64,
+    scratch: @UnitAdapterScratch,
+    use_sorted_scratch: bool,
+    function_parameters: @[|flow_ops|::StructuralParameterRow],
+    parameter_offset: u64,
+    parameter_count: u64,
+    scan_index: u64
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_offset <= declarations.length
+    requires declaration_count <= declarations.length - declaration_offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires parameter_offset <= function_parameters.length
+    requires parameter_count <= function_parameters.length - parameter_offset
+    requires scan_index <= parameter_count
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    terminates by parameter_count - scan_index
+{
+    transition scan_index < parameter_count {
+        true -> {
+            let parameter: |flow_ops|::StructuralParameterRow = function_parameters[parameter_offset + scan_index];
+            let lookup: PlaceDeclarationLookupResult = lookup_unique_place_declaration(
+                declarations,
+                declaration_offset,
+                declaration_count,
+                scratch,
+                use_sorted_scratch,
+                parameter.place_id
+            );
+            match !lookup.found {
+                true -> lookup_failure_status(lookup),
+                _ ->
+                    match lookup.declaration.kind != |flow_ops|::PLACE_KIND_PARAMETER || lookup.declaration.position != parameter.position {
+                        true -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
+                        _ ->
+                            match scan_index <= 4294967295u64 {
+                                true -> {
+                                    let append_status: u8 = append_registered_place(
+                                        output,
+                                        parameter.place_id,
+                                        parameter.structural_type_id,
+                                        |flow_ops|::DESCRIPTOR_DEFINITION_PARAMETER,
+                                        scan_index as u32,
+                                        parameter.access
+                                    );
+                                    match append_status != |flow_ops|::ADAPT_STATUS_OK {
+                                        true -> append_status,
+                                        _ ->
+                                            register_function_parameters_loop(
+                                                output,
+                                                declarations,
+                                                declaration_offset,
+                                                declaration_count,
+                                                scratch,
+                                                use_sorted_scratch,
+                                                function_parameters,
+                                                parameter_offset,
+                                                parameter_count,
+                                                scan_index + 1u64
+                                            )
+                                    }
+                                },
+                                _ -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
+                            }
+                    }
+            }
+        },
+        _ -> |flow_ops|::ADAPT_STATUS_OK
+    }
+}
+
+// Pass 2: Block structural parameters for a single block.
+machine register_single_block_parameters_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    declaration_offset: u64,
+    declaration_count: u64,
+    scratch: @UnitAdapterScratch,
+    use_sorted_scratch: bool,
+    block_id: u64,
+    block_parameters: @[|flow_ops|::StructuralParameterRow],
+    parameter_offset: u64,
+    parameter_count: u64,
+    scan_index: u64
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_offset <= declarations.length
+    requires declaration_count <= declarations.length - declaration_offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires parameter_offset <= block_parameters.length
+    requires parameter_count <= block_parameters.length - parameter_offset
+    requires scan_index <= parameter_count
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    terminates by parameter_count - scan_index
+{
+    transition scan_index < parameter_count {
+        true -> {
+            let parameter: |flow_ops|::StructuralParameterRow = block_parameters[parameter_offset + scan_index];
+            let lookup: PlaceDeclarationLookupResult = lookup_unique_place_declaration(
+                declarations,
+                declaration_offset,
+                declaration_count,
+                scratch,
+                use_sorted_scratch,
+                parameter.place_id
+            );
+            match !lookup.found {
+                true -> lookup_failure_status(lookup),
+                _ ->
+                    match scan_index > 4294967295u64 {
+                        true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
+                        _ ->
+                            match lookup.declaration.kind != |flow_ops|::PLACE_KIND_BLOCK_PARAMETER || lookup.declaration.block_id != block_id
+                                    || lookup.declaration.position != (scan_index as u32) {
+                                true -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
+                                _ -> {
+                                    let append_status: u8 = append_registered_place(
+                                        output,
+                                        parameter.place_id,
+                                        parameter.structural_type_id,
+                                        |flow_ops|::DESCRIPTOR_DEFINITION_ARRIVAL,
+                                        0u32,
+                                        parameter.access
+                                    );
+                                    match append_status != |flow_ops|::ADAPT_STATUS_OK {
+                                        true -> append_status,
+                                        _ ->
+                                            register_single_block_parameters_loop(
+                                                output,
+                                                declarations,
+                                                declaration_offset,
+                                                declaration_count,
+                                                scratch,
+                                                use_sorted_scratch,
+                                                block_id,
+                                                block_parameters,
+                                                parameter_offset,
+                                                parameter_count,
+                                                scan_index + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        _ -> |flow_ops|::ADAPT_STATUS_OK
+    }
+}
+
+// Pass 3 & Pass 4: Single node place registration helper (no mutable join).
+machine register_single_node_place(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    declaration_offset: u64,
+    declaration_count: u64,
+    scratch: @UnitAdapterScratch,
+    use_sorted_scratch: bool,
+    node: |flow_ops|::UnitNodeInputRow
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_offset <= declarations.length
+    requires declaration_count <= declarations.length - declaration_offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+{
+    let is_byte_literal: bool = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL;
+    let is_trivial_local: bool = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_TRIVIAL_AFFINE_LOCAL;
+    match is_byte_literal || is_trivial_local {
+        true -> {
+            let lookup: PlaceDeclarationLookupResult = lookup_unique_place_declaration(
+                declarations,
+                declaration_offset,
+                declaration_count,
+                scratch,
+                use_sorted_scratch,
+                node.result_place_id
+            );
+            match !lookup.found {
+                true -> lookup_failure_status(lookup),
+                _ -> {
+                    let expected_kind: u8 = match is_byte_literal {
+                        true -> |flow_ops|::PLACE_KIND_BYTE_SEQUENCE_LITERAL,
+                        _ -> |flow_ops|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL
+                    };
+                    let exact_declaration_matches: bool = lookup.declaration.kind == expected_kind && lookup.declaration.structural_type_id == node.result_type_id
+                        && lookup.declaration.block_id == node.declared_place_block_id && lookup.declaration.position == node.declared_place_position
+                        && lookup.declaration.producer_operation_id == node.declared_place_producer_id;
+                    match !exact_declaration_matches {
+                        true -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
+                        _ -> {
+                            let definition_kind: u8 = match is_byte_literal {
+                                true -> |flow_ops|::DESCRIPTOR_DEFINITION_LITERAL,
+                                _ -> |flow_ops|::DESCRIPTOR_DEFINITION_LOCAL
+                            };
+                            append_registered_place(output, node.result_place_id, node.result_type_id, definition_kind, 0u32, |storage_access|::ACCESS_OWNED)
+                        }
+                    }
+                }
+            }
+        },
+        _ ->
+            match node.has_structural_result {
+                true -> {
+                    let lookup: PlaceDeclarationLookupResult = lookup_unique_place_declaration(
+                        declarations,
+                        declaration_offset,
+                        declaration_count,
+                        scratch,
+                        use_sorted_scratch,
+                        node.result_place_id
+                    );
+                    match !lookup.found {
+                        true -> lookup_failure_status(lookup),
+                        _ ->
+                            match lookup.declaration.kind != |flow_ops|::PLACE_KIND_OPERATION_RESULT || lookup.declaration.producer_operation_id != node.psi_operation_id
+                                    || lookup.declaration.structural_type_id != node.result_type_id {
+                                true -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
+                                _ ->
+                                    append_registered_place(
+                                        output,
+                                        node.result_place_id,
+                                        node.result_type_id,
+                                        |flow_ops|::DESCRIPTOR_DEFINITION_LOCAL,
+                                        0u32,
+                                        |storage_access|::ACCESS_OWNED
+                                    )
+                            }
+                    }
+                },
+                _ -> |flow_ops|::ADAPT_STATUS_OK
+            }
+    }
+}
+
+machine register_single_block_node_places_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    declaration_offset: u64,
+    declaration_count: u64,
+    scratch: @UnitAdapterScratch,
+    use_sorted_scratch: bool,
+    nodes: @[|flow_ops|::UnitNodeInputRow],
+    node_offset: u64,
+    node_count: u64,
+    scan_index: u64
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_offset <= declarations.length
+    requires declaration_count <= declarations.length - declaration_offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires node_offset <= nodes.length
+    requires node_count <= nodes.length - node_offset
+    requires scan_index <= node_count
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    terminates by node_count - scan_index
+{
+    transition scan_index < node_count {
+        true -> {
+            let node: |flow_ops|::UnitNodeInputRow = nodes[node_offset + scan_index];
+            let node_status: u8 = register_single_node_place(output, declarations, declaration_offset, declaration_count, scratch, use_sorted_scratch, node);
+            match node_status != |flow_ops|::ADAPT_STATUS_OK {
+                true -> node_status,
+                _ ->
+                    register_single_block_node_places_loop(
+                        output,
+                        declarations,
+                        declaration_offset,
+                        declaration_count,
+                        scratch,
+                        use_sorted_scratch,
+                        nodes,
+                        node_offset,
+                        node_count,
+                        scan_index + 1u64
+                    )
+            }
+        },
+        _ -> |flow_ops|::ADAPT_STATUS_OK
+    }
+}
+
+machine register_blocks_places_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    declaration_offset: u64,
+    declaration_count: u64,
+    scratch: @UnitAdapterScratch,
+    use_sorted_scratch: bool,
+    blocks: @[|flow_ops|::BlockSummaryInputRow],
+    block_offset: u64,
+    block_count: u64,
+    block_parameters: @[|flow_ops|::StructuralParameterRow],
+    nodes: @[|flow_ops|::UnitNodeInputRow],
+    scan_index: u64
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_offset <= declarations.length
+    requires declaration_count <= declarations.length - declaration_offset
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires block_offset <=
+    blocks.length
+    requires block_count <=
+    blocks.length - block_offset
+    requires scan_index <= block_count
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    terminates by block_count - scan_index
+{
+    transition scan_index < block_count {
+        true -> {
+            let block_row: |flow_ops|::BlockSummaryInputRow = blocks[block_offset + scan_index];
+            match block_row.structural_parameter_offset <= block_parameters.length && block_row.structural_parameter_count <= block_parameters.length - block_row.structural_parameter_offset
+                    && block_row.node_offset <= nodes.length && block_row.node_count <= nodes.length - block_row.node_offset {
+                true -> {
+                    let param_status: u8 = register_single_block_parameters_loop(
+                        output,
+                        declarations,
+                        declaration_offset,
+                        declaration_count,
+                        scratch,
+                        use_sorted_scratch,
+                        block_row.block_id,
+                        block_parameters,
+                        block_row.structural_parameter_offset,
+                        block_row.structural_parameter_count,
+                        0u64
+                    );
+                    match param_status != |flow_ops|::ADAPT_STATUS_OK {
+                        true -> param_status,
+                        _ -> {
+                            let node_status: u8 = register_single_block_node_places_loop(
+                                output,
+                                declarations,
+                                declaration_offset,
+                                declaration_count,
+                                scratch,
+                                use_sorted_scratch,
+                                nodes,
+                                block_row.node_offset,
+                                block_row.node_count,
+                                0u64
+                            );
+                            match node_status != |flow_ops|::ADAPT_STATUS_OK {
+                                true -> node_status,
+                                _ ->
+                                    register_blocks_places_loop(
+                                        output,
+                                        declarations,
+                                        declaration_offset,
+                                        declaration_count,
+                                        scratch,
+                                        use_sorted_scratch,
+                                        blocks,
+                                        block_offset,
+                                        block_count,
+                                        block_parameters,
+                                        nodes,
+                                        scan_index + 1u64
+                                    )
+                            }
+                        }
+                    }
+                },
+                _ -> |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+            }
+        },
+        _ -> |flow_ops|::ADAPT_STATUS_OK
+    }
+}
+
+// Pass 5: Remaining `TrivialAffineLocal` declarations in `structural_places`.
+machine register_remaining_trivial_affine_locals_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    declaration_offset: u64,
+    declaration_count: u64,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    scan_index: u64
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_offset <= declarations.length
+    requires declaration_count <= declarations.length - declaration_offset
+    requires scan_index <= declaration_count
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    terminates by declaration_count - scan_index
+{
+    transition scan_index < declaration_count {
+        true -> {
+            let declaration: |flow_ops|::StructuralPlaceDeclarationRow = declarations[declaration_offset + scan_index];
+            match has_registered_place_linear_loop(output, declaration.place_id, 0u64) {
+                true -> register_remaining_trivial_affine_locals_loop(output, declarations, declaration_offset, declaration_count, types, scan_index + 1u64),
+                _ ->
+                    match declaration.kind == |flow_ops|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL {
+                        true -> {
+                            let type_lookup: |flow_ops|::TypeLookupResult = |flow_ops|::find_structural_type_index(types, declaration.structural_type_id);
+                            match !type_lookup.found {
+                                true -> |flow_ops|::ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
+                                _ -> {
+                                    let append_status: u8 = append_registered_place(
+                                        output,
+                                        declaration.place_id,
+                                        declaration.structural_type_id,
+                                        |flow_ops|::DESCRIPTOR_DEFINITION_LOCAL,
+                                        0u32,
+                                        |storage_access|::ACCESS_OWNED
+                                    );
+                                    match append_status != |flow_ops|::ADAPT_STATUS_OK {
+                                        true -> append_status,
+                                        _ ->
+                                            register_remaining_trivial_affine_locals_loop(
+                                                output,
+                                                declarations,
+                                                declaration_offset,
+                                                declaration_count,
+                                                types,
+                                                scan_index + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        _ ->
+                            register_remaining_trivial_affine_locals_loop(output, declarations, declaration_offset, declaration_count, types, scan_index + 1u64)
+                    }
+            }
+        },
+        _ -> |flow_ops|::ADAPT_STATUS_OK
+    }
+}
+
+machine are_registered_places_sorted_loop(
+    output: @|flow_ops|::UnitGraphOutput,
+    scan_index: u64
+) -> bool
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires scan_index <= output.place_count
+    terminates by output.place_count - scan_index
+{
+    transition scan_index < output.place_count {
+        true ->
+            match scan_index > 0u64 {
+                true ->
+                    match output.places[scan_index - 1u64].place_id <= output.places[scan_index].place_id {
+                        true -> are_registered_places_sorted_loop(output, scan_index + 1u64),
+                        _ -> false
+                    },
+                _ -> are_registered_places_sorted_loop(output, scan_index + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine shift_registered_places_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    key_place: |flow_ops|::DescriptorPlaceRow,
+    shift_index: u64
+) -> u64
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires shift_index < output.place_count
+    ensures result <= shift_index
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    terminates by shift_index
+{
+    transition shift_index > 0u64 {
+        true ->
+            match output.places[shift_index - 1u64].place_id > key_place.place_id {
+                true -> {
+                    output.places[shift_index] = output.places[shift_index - 1u64];
+                    shift_registered_places_loop(output, key_place, shift_index - 1u64)
+                },
+                _ -> shift_index
+            },
+        _ -> 0u64
+    }
+}
+
+machine sort_registered_places_insertion_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    current_index: u64
+)
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires current_index <= output.place_count
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    terminates by output.place_count - current_index
+{
+    transition current_index < output.place_count {
+        true -> {
+            let key_place: |flow_ops|::DescriptorPlaceRow = output.places[current_index];
+            let insert_index: u64 = shift_registered_places_loop(output, key_place, current_index);
+            output.places[insert_index] = key_place;
+            sort_registered_places_insertion_loop(output, current_index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine register_unit_structural_places(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    scratch: @mutable UnitAdapterScratch,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    declaration_offset: u64,
+    declaration_count: u64,
+    function_parameters: @[|flow_ops|::StructuralParameterRow],
+    parameter_offset: u64,
+    parameter_count: u64,
+    blocks: @[|flow_ops|::BlockSummaryInputRow],
+    block_offset: u64,
+    block_count: u64,
+    block_parameters: @[|flow_ops|::StructuralParameterRow],
+    nodes: @[|flow_ops|::UnitNodeInputRow]
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+{
+    match declaration_count > |flow_ops|::MAX_UNIT_PLACES || declaration_offset > declarations.length || declaration_count > declarations.length - declaration_offset
+            || parameter_offset > function_parameters.length || parameter_count > function_parameters.length - parameter_offset || block_offset > blocks.length
+            || block_count > blocks.length - block_offset {
+        true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
+        _ -> {
+            let use_sorted_scratch: bool = prepare_place_declarations_lookup(declarations, declaration_offset, declaration_count, scratch);
+            let pass1_status: u8 = register_function_parameters_loop(
+                output,
+                declarations,
+                declaration_offset,
+                declaration_count,
+                scratch,
+                use_sorted_scratch,
+                function_parameters,
+                parameter_offset,
+                parameter_count,
+                0u64
+            );
+            match pass1_status != |flow_ops|::ADAPT_STATUS_OK {
+                true -> pass1_status,
+                _ -> {
+                    let pass2_to_4_status: u8 = register_blocks_places_loop(
+                        output,
+                        declarations,
+                        declaration_offset,
+                        declaration_count,
+                        scratch,
+                        use_sorted_scratch,
+                        blocks,
+                        block_offset,
+                        block_count,
+                        block_parameters,
+                        nodes,
+                        0u64
+                    );
+                    match pass2_to_4_status != |flow_ops|::ADAPT_STATUS_OK {
+                        true -> pass2_to_4_status,
+                        _ -> {
+                            let pass5_status: u8 = register_remaining_trivial_affine_locals_loop(
+                                output,
+                                declarations,
+                                declaration_offset,
+                                declaration_count,
+                                types,
+                                0u64
+                            );
+                            match pass5_status != |flow_ops|::ADAPT_STATUS_OK {
+                                true -> pass5_status,
+                                _ -> {
+                                    match output.place_count > 1u64 && !are_registered_places_sorted_loop(output, 0u64) {
+                                        true -> {
+                                            sort_registered_places_insertion_loop(output, 1u64);
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                    |flow_ops|::ADAPT_STATUS_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Index literal sorting & duplicate ValueId rejection (`descriptor_results.rs:606-616`)
+// ============================================================================
+
+machine are_index_literals_sorted_loop(
+    output: @|flow_ops|::UnitGraphOutput,
+    scan_index: u64
+) -> bool
+    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires scan_index <= output.index_literal_count
+    terminates by output.index_literal_count - scan_index
+{
+    transition scan_index < output.index_literal_count {
+        true ->
+            match scan_index > 0u64 {
+                true ->
+                    match output.index_literals[scan_index - 1u64].value_id <= output.index_literals[scan_index].value_id {
+                        true -> are_index_literals_sorted_loop(output, scan_index + 1u64),
+                        _ -> false
+                    },
+                _ -> are_index_literals_sorted_loop(output, scan_index + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine shift_index_literals_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    key_literal: |flow_ops|::UnsignedIndexLiteralRow,
+    shift_index: u64
+) -> u64
+    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires shift_index < output.index_literal_count
+    ensures result <= shift_index
+    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    terminates by shift_index
+{
+    transition shift_index > 0u64 {
+        true ->
+            match output.index_literals[shift_index - 1u64].value_id > key_literal.value_id {
+                true -> {
+                    output.index_literals[shift_index] = output.index_literals[shift_index - 1u64];
+                    shift_index_literals_loop(output, key_literal, shift_index - 1u64)
+                },
+                _ -> shift_index
+            },
+        _ -> 0u64
+    }
+}
+
+machine sort_index_literals_insertion_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    current_index: u64
+)
+    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires current_index <= output.index_literal_count
+    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    terminates by output.index_literal_count - current_index
+{
+    transition current_index < output.index_literal_count {
+        true -> {
+            let key_literal: |flow_ops|::UnsignedIndexLiteralRow = output.index_literals[current_index];
+            let insert_index: u64 = shift_index_literals_loop(output, key_literal, current_index);
+            output.index_literals[insert_index] = key_literal;
+            sort_index_literals_insertion_loop(output, current_index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine check_sorted_index_literals_unique_loop(
+    output: @|flow_ops|::UnitGraphOutput,
+    scan_index: u64
+) -> bool
+    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires scan_index <= output.index_literal_count
+    terminates by output.index_literal_count - scan_index
+{
+    transition scan_index < output.index_literal_count {
+        true ->
+            match scan_index > 0u64 {
+                true ->
+                    match output.index_literals[scan_index - 1u64].value_id == output.index_literals[scan_index].value_id {
+                        true -> false,
+                        _ -> check_sorted_index_literals_unique_loop(output, scan_index + 1u64)
+                    },
+                _ -> check_sorted_index_literals_unique_loop(output, scan_index + 1u64)
+            },
+        _ -> true
+    }
+}
+
+public machine finish_index_literals(
+    output: @mutable |flow_ops|::UnitGraphOutput
+) -> u8
+    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+{
+    match output.index_literal_count > 1u64 && !are_index_literals_sorted_loop(output, 0u64) {
+        true -> {
+            sort_index_literals_insertion_loop(output, 1u64);
+        },
+        _ -> {
+        }
+    };
+    match check_sorted_index_literals_unique_loop(output, 0u64) {
+        true -> |flow_ops|::ADAPT_STATUS_OK,
+        _ -> |flow_ops|::ADAPT_STATUS_DUPLICATE_INDEX_LITERAL
+    }
+}
+
+// ============================================================================
+// Function & cohort orchestration (`descriptor_results.rs::adapt`, `catalog_graph`)
+// ============================================================================
+
+machine adapt_single_block_nodes_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    zeroed_case_templates: @[|flow_ops|::ZeroedCaseTemplateRow],
+    sum_case_slots: @[|flow_ops|::SumCaseSlotRow],
+    boundaries: @[|flow_ops|::BoundaryDeclarationRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    formal_scalar_parameters: @[|flow_ops|::ScalarParameterTypeRow],
+    actual_scalar_arguments: @[|flow_ops|::ScalarArgumentInputRow],
+    function_structural_parameters: @[|flow_ops|::StructuralParameterRow],
+    function_blocks: @[|flow_ops|::BlockSummaryInputRow],
+    block_structural_parameters: @[|flow_ops|::StructuralParameterRow],
+    current_function: |flow_ops|::FunctionSummaryInputRow,
+    current_block: |flow_ops|::BlockSummaryInputRow,
+    slot_kind: u8,
+    nodes: @[|flow_ops|::UnitNodeInputRow],
+    node_offset: u64,
+    node_count: u64,
+    call_arguments: @[|flow_ops|::CallArgumentInputRow],
+    successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
+    structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    case_successors: @[|flow_ops|::CaseSuccessorInputRow],
+    cleanup_actions: @[|flow_ops|::CleanupActionInputRow],
+    scan_index: u64
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.flow_step_count <= |flow_ops|::MAX_FLOW_STEPS
+    requires output.flow_edge_count <= |flow_ops|::MAX_FLOW_EDGES
+    requires output.case_constructor_count <= |flow_ops|::MAX_CASE_CONSTRUCTORS
+    requires output.case_successor_count <= |flow_ops|::MAX_CASE_SUCCESSORS
+    requires output.call_count <= |flow_ops|::MAX_CALL_ENTRIES
+    requires output.origination_count <= |flow_ops|::MAX_ORIGINATIONS
+    requires output.normal_exit_count <= |flow_ops|::MAX_NORMAL_EXITS
+    requires output.return_count <= |flow_ops|::MAX_RETURN_ROWS
+    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires output.storage_derivation_count <= |flow_ops|::MAX_STORAGE_DERIVATIONS
+    requires output.unresolved_contents_write_count <= |flow_ops|::MAX_UNRESOLVED_WRITES
+    requires node_offset <= nodes.length
+    requires node_count <= nodes.length - node_offset
+    requires scan_index <= node_count
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.flow_step_count <= |flow_ops|::MAX_FLOW_STEPS
+    ensures output.flow_edge_count <= |flow_ops|::MAX_FLOW_EDGES
+    ensures output.case_constructor_count <= |flow_ops|::MAX_CASE_CONSTRUCTORS
+    ensures output.case_successor_count <= |flow_ops|::MAX_CASE_SUCCESSORS
+    ensures output.call_count <= |flow_ops|::MAX_CALL_ENTRIES
+    ensures output.origination_count <= |flow_ops|::MAX_ORIGINATIONS
+    ensures output.normal_exit_count <= |flow_ops|::MAX_NORMAL_EXITS
+    ensures output.return_count <= |flow_ops|::MAX_RETURN_ROWS
+    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    ensures output.storage_derivation_count <= |flow_ops|::MAX_STORAGE_DERIVATIONS
+    ensures output.unresolved_contents_write_count <= |flow_ops|::MAX_UNRESOLVED_WRITES
+    terminates by node_count - scan_index
+{
+    transition scan_index < node_count {
+        true -> {
+            let node: |flow_ops|::UnitNodeInputRow = nodes[node_offset + scan_index];
+            let step_status: u8 = |flow_ops|::adapt_operation_flow_step(
+                output,
+                types,
+                zeroed_case_templates,
+                sum_case_slots,
+                boundaries,
+                cohort_functions,
+                formal_scalar_parameters,
+                actual_scalar_arguments,
+                function_structural_parameters,
+                function_blocks,
+                block_structural_parameters,
+                current_function,
+                current_block,
+                slot_kind,
+                node,
+                call_arguments,
+                successor_edges,
+                structural_bindings,
+                case_successors,
+                cleanup_actions
+            );
+            match step_status != |flow_ops|::ADAPT_STATUS_OK {
+                true -> step_status,
+                _ ->
+                    adapt_single_block_nodes_loop(
+                        output,
+                        types,
+                        zeroed_case_templates,
+                        sum_case_slots,
+                        boundaries,
+                        cohort_functions,
+                        formal_scalar_parameters,
+                        actual_scalar_arguments,
+                        function_structural_parameters,
+                        function_blocks,
+                        block_structural_parameters,
+                        current_function,
+                        current_block,
+                        slot_kind,
+                        nodes,
+                        node_offset,
+                        node_count,
+                        call_arguments,
+                        successor_edges,
+                        structural_bindings,
+                        case_successors,
+                        cleanup_actions,
+                        scan_index + 1u64
+                    )
+            }
+        },
+        _ -> |flow_ops|::ADAPT_STATUS_OK
+    }
+}
+
+machine adapt_function_blocks_loop(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    zeroed_case_templates: @[|flow_ops|::ZeroedCaseTemplateRow],
+    sum_case_slots: @[|flow_ops|::SumCaseSlotRow],
+    boundaries: @[|flow_ops|::BoundaryDeclarationRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    formal_scalar_parameters: @[|flow_ops|::ScalarParameterTypeRow],
+    actual_scalar_arguments: @[|flow_ops|::ScalarArgumentInputRow],
+    function_structural_parameters: @[|flow_ops|::StructuralParameterRow],
+    function_blocks: @[|flow_ops|::BlockSummaryInputRow],
+    block_structural_parameters: @[|flow_ops|::StructuralParameterRow],
+    current_function: |flow_ops|::FunctionSummaryInputRow,
+    slot_kind: u8,
+    nodes: @[|flow_ops|::UnitNodeInputRow],
+    call_arguments: @[|flow_ops|::CallArgumentInputRow],
+    successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
+    structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    case_successors: @[|flow_ops|::CaseSuccessorInputRow],
+    cleanup_actions: @[|flow_ops|::CleanupActionInputRow],
+    scan_index: u64
+) -> u8
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.flow_step_count <= |flow_ops|::MAX_FLOW_STEPS
+    requires output.flow_edge_count <= |flow_ops|::MAX_FLOW_EDGES
+    requires output.case_constructor_count <= |flow_ops|::MAX_CASE_CONSTRUCTORS
+    requires output.case_successor_count <= |flow_ops|::MAX_CASE_SUCCESSORS
+    requires output.call_count <= |flow_ops|::MAX_CALL_ENTRIES
+    requires output.origination_count <= |flow_ops|::MAX_ORIGINATIONS
+    requires output.normal_exit_count <= |flow_ops|::MAX_NORMAL_EXITS
+    requires output.return_count <= |flow_ops|::MAX_RETURN_ROWS
+    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires output.storage_derivation_count <= |flow_ops|::MAX_STORAGE_DERIVATIONS
+    requires output.unresolved_contents_write_count <= |flow_ops|::MAX_UNRESOLVED_WRITES
+    requires scan_index <= function_blocks.length
+    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    terminates by function_blocks.length - scan_index
+{
+    transition scan_index < function_blocks.length {
+        true -> {
+            let block_row: |flow_ops|::BlockSummaryInputRow = function_blocks[scan_index];
+            match block_row.node_offset <= nodes.length && block_row.node_count <= nodes.length - block_row.node_offset {
+                true -> {
+                    let block_status: u8 = adapt_single_block_nodes_loop(
+                        output,
+                        types,
+                        zeroed_case_templates,
+                        sum_case_slots,
+                        boundaries,
+                        cohort_functions,
+                        formal_scalar_parameters,
+                        actual_scalar_arguments,
+                        function_structural_parameters,
+                        function_blocks,
+                        block_structural_parameters,
+                        current_function,
+                        block_row,
+                        slot_kind,
+                        nodes,
+                        block_row.node_offset,
+                        block_row.node_count,
+                        call_arguments,
+                        successor_edges,
+                        structural_bindings,
+                        case_successors,
+                        cleanup_actions,
+                        0u64
+                    );
+                    match block_status != |flow_ops|::ADAPT_STATUS_OK {
+                        true -> block_status,
+                        _ ->
+                            adapt_function_blocks_loop(
+                                output,
+                                types,
+                                zeroed_case_templates,
+                                sum_case_slots,
+                                boundaries,
+                                cohort_functions,
+                                formal_scalar_parameters,
+                                actual_scalar_arguments,
+                                function_structural_parameters,
+                                function_blocks,
+                                block_structural_parameters,
+                                current_function,
+                                slot_kind,
+                                nodes,
+                                call_arguments,
+                                successor_edges,
+                                structural_bindings,
+                                case_successors,
+                                cleanup_actions,
+                                scan_index + 1u64
+                            )
+                    }
+                },
+                _ -> |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+            }
+        },
+        _ -> |flow_ops|::ADAPT_STATUS_OK
+    }
+}
+
+public machine adapt_function_unit(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    scratch: @mutable UnitAdapterScratch,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    zeroed_case_templates: @[|flow_ops|::ZeroedCaseTemplateRow],
+    sum_case_slots: @[|flow_ops|::SumCaseSlotRow],
+    boundaries: @[|flow_ops|::BoundaryDeclarationRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    formal_scalar_parameters: @[|flow_ops|::ScalarParameterTypeRow],
+    actual_scalar_arguments: @[|flow_ops|::ScalarArgumentInputRow],
+    current_function: |flow_ops|::FunctionSummaryInputRow,
+    slot_kind: u8,
+    track_native_address_effects: bool,
+    place_declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    function_structural_parameters: @[|flow_ops|::StructuralParameterRow],
+    function_blocks: @[|flow_ops|::BlockSummaryInputRow],
+    block_structural_parameters: @[|flow_ops|::StructuralParameterRow],
+    nodes: @[|flow_ops|::UnitNodeInputRow],
+    call_arguments: @[|flow_ops|::CallArgumentInputRow],
+    successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
+    structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    case_successors: @[|flow_ops|::CaseSuccessorInputRow],
+    cleanup_actions: @[|flow_ops|::CleanupActionInputRow]
+) -> u8 {
+    let tracks_returns: bool = match current_function.has_structural_result {
+        true -> {
+            let return_type_lookup: |flow_ops|::TypeLookupResult = |flow_ops|::find_structural_type_index(types, current_function.return_structural_type_id);
+            match return_type_lookup.found {
+                true -> |flow_ops|::slot_kind_tracks_returned_value(slot_kind, types[return_type_lookup.type_index]),
+                _ -> false
+            }
+        },
+        _ -> false
+    };
+    |flow_ops|::reset_unit_graph_output(output, current_function.machine_id, current_function.entry_block_id, tracks_returns, track_native_address_effects);
+    let place_status: u8 = register_unit_structural_places(
+        output,
+        scratch,
+        types,
+        place_declarations,
+        0u64,
+        place_declarations.length,
+        function_structural_parameters,
+        0u64,
+        function_structural_parameters.length,
+        function_blocks,
+        0u64,
+        function_blocks.length,
+        block_structural_parameters,
+        nodes
+    );
+    match place_status != |flow_ops|::ADAPT_STATUS_OK {
+        true -> {
+            output.status = place_status;
+            place_status
+        },
+        _ -> {
+            |flow_ops|::reset_unit_graph_flow_tables(output);
+            let flow_status: u8 = adapt_function_blocks_loop(
+                output,
+                types,
+                zeroed_case_templates,
+                sum_case_slots,
+                boundaries,
+                cohort_functions,
+                formal_scalar_parameters,
+                actual_scalar_arguments,
+                function_structural_parameters,
+                function_blocks,
+                block_structural_parameters,
+                current_function,
+                slot_kind,
+                nodes,
+                call_arguments,
+                successor_edges,
+                structural_bindings,
+                case_successors,
+                cleanup_actions,
+                0u64
+            );
+            match flow_status != |flow_ops|::ADAPT_STATUS_OK {
+                true -> {
+                    output.status = flow_status;
+                    flow_status
+                },
+                _ -> {
+                    let literal_status: u8 = finish_index_literals(output);
+                    output.status = literal_status;
+                    literal_status
+                }
+            }
+        }
+    }
+}
+
+machine adapt_cohort_units_loop(
+    outputs: @mutable [|flow_ops|::UnitGraphOutput],
+    scratch: @mutable UnitAdapterScratch,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    zeroed_case_templates: @[|flow_ops|::ZeroedCaseTemplateRow],
+    sum_case_slots: @[|flow_ops|::SumCaseSlotRow],
+    boundaries: @[|flow_ops|::BoundaryDeclarationRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    function_slices: @[CohortFunctionSliceRow],
+    formal_scalar_parameters: @[|flow_ops|::ScalarParameterTypeRow],
+    actual_scalar_arguments: @[|flow_ops|::ScalarArgumentInputRow],
+    slot_kind: u8,
+    track_native_address_effects: bool,
+    all_place_declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    all_function_parameters: @[|flow_ops|::StructuralParameterRow],
+    all_blocks: @[|flow_ops|::BlockSummaryInputRow],
+    block_structural_parameters: @[|flow_ops|::StructuralParameterRow],
+    all_nodes: @[|flow_ops|::UnitNodeInputRow],
+    call_arguments: @[|flow_ops|::CallArgumentInputRow],
+    successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
+    structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    case_successors: @[|flow_ops|::CaseSuccessorInputRow],
+    cleanup_actions: @[|flow_ops|::CleanupActionInputRow],
+    scan_index: u64
+) -> u8
+    requires cohort_functions.length == function_slices.length
+    requires cohort_functions.length <= outputs.length
+    requires scan_index <= cohort_functions.length
+    terminates by cohort_functions.length - scan_index
+{
+    transition scan_index < cohort_functions.length {
+        true -> {
+            let slice_row: CohortFunctionSliceRow = function_slices[scan_index];
+            match slice_row.structural_place_offset <= all_place_declarations.length && slice_row.structural_place_count <= all_place_declarations.length - slice_row.structural_place_offset
+                    && slice_row.structural_parameter_offset <= all_function_parameters.length && slice_row.structural_parameter_count <= all_function_parameters.length - slice_row.structural_parameter_offset
+                    && slice_row.block_offset <= all_blocks.length && slice_row.block_count <= all_blocks.length - slice_row.block_offset {
+                true -> {
+                    let place_end: u64 = slice_row.structural_place_offset + slice_row.structural_place_count;
+                    let param_end: u64 = slice_row.structural_parameter_offset + slice_row.structural_parameter_count;
+                    let block_end: u64 = slice_row.block_offset + slice_row.block_count;
+                    let unit_status: u8 = adapt_function_unit(
+                        @mutable outputs[scan_index],
+                        scratch,
+                        types,
+                        zeroed_case_templates,
+                        sum_case_slots,
+                        boundaries,
+                        cohort_functions,
+                        formal_scalar_parameters,
+                        actual_scalar_arguments,
+                        cohort_functions[scan_index],
+                        slot_kind,
+                        track_native_address_effects,
+                        all_place_declarations[slice_row.structural_place_offset..place_end],
+                        all_function_parameters[slice_row.structural_parameter_offset..param_end],
+                        all_blocks[slice_row.block_offset..block_end],
+                        block_structural_parameters,
+                        all_nodes,
+                        call_arguments,
+                        successor_edges,
+                        structural_bindings,
+                        case_successors,
+                        cleanup_actions
+                    );
+                    match unit_status != |flow_ops|::ADAPT_STATUS_OK {
+                        true -> unit_status,
+                        _ ->
+                            adapt_cohort_units_loop(
+                                outputs,
+                                scratch,
+                                types,
+                                zeroed_case_templates,
+                                sum_case_slots,
+                                boundaries,
+                                cohort_functions,
+                                function_slices,
+                                formal_scalar_parameters,
+                                actual_scalar_arguments,
+                                slot_kind,
+                                track_native_address_effects,
+                                all_place_declarations,
+                                all_function_parameters,
+                                all_blocks,
+                                block_structural_parameters,
+                                all_nodes,
+                                call_arguments,
+                                successor_edges,
+                                structural_bindings,
+                                case_successors,
+                                cleanup_actions,
+                                scan_index + 1u64
+                            )
+                    }
+                },
+                _ -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
+            }
+        },
+        _ -> |flow_ops|::ADAPT_STATUS_OK
+    }
+}
+
+public machine adapt_cohort_units(
+    outputs: @mutable [|flow_ops|::UnitGraphOutput],
+    scratch: @mutable UnitAdapterScratch,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    zeroed_case_templates: @[|flow_ops|::ZeroedCaseTemplateRow],
+    sum_case_slots: @[|flow_ops|::SumCaseSlotRow],
+    boundaries: @[|flow_ops|::BoundaryDeclarationRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    function_slices: @[CohortFunctionSliceRow],
+    formal_scalar_parameters: @[|flow_ops|::ScalarParameterTypeRow],
+    actual_scalar_arguments: @[|flow_ops|::ScalarArgumentInputRow],
+    slot_kind: u8,
+    all_place_declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    all_function_parameters: @[|flow_ops|::StructuralParameterRow],
+    all_blocks: @[|flow_ops|::BlockSummaryInputRow],
+    block_structural_parameters: @[|flow_ops|::StructuralParameterRow],
+    all_nodes: @[|flow_ops|::UnitNodeInputRow],
+    call_arguments: @[|flow_ops|::CallArgumentInputRow],
+    successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
+    structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    case_successors: @[|flow_ops|::CaseSuccessorInputRow],
+    cleanup_actions: @[|flow_ops|::CleanupActionInputRow]
+) -> u8 {
+    match cohort_functions.length != function_slices.length || cohort_functions.length > outputs.length {
+        true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
+        _ -> {
+            let cohort_status: u8 = validate_cohort_machine_ids(cohort_functions, scratch);
+            match cohort_status != |flow_ops|::ADAPT_STATUS_OK {
+                true -> cohort_status,
+                _ -> {
+                    let track_native_address_effects: bool = cohort_tracks_native_address_effects(all_nodes);
+                    adapt_cohort_units_loop(
+                        outputs,
+                        scratch,
+                        types,
+                        zeroed_case_templates,
+                        sum_case_slots,
+                        boundaries,
+                        cohort_functions,
+                        function_slices,
+                        formal_scalar_parameters,
+                        actual_scalar_arguments,
+                        slot_kind,
+                        track_native_address_effects,
+                        all_place_declarations,
+                        all_function_parameters,
+                        all_blocks,
+                        block_structural_parameters,
+                        all_nodes,
+                        call_arguments,
+                        successor_edges,
+                        structural_bindings,
+                        case_successors,
+                        cleanup_actions,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+}
