@@ -2011,7 +2011,7 @@ public machine os_handle_emit_psi_loaded(
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let ok0: bool = |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(
+    let ok0: bool = |cli|::cli_emit_loaded_prog_canonical_psiart_v4(
         src,
         entry_fid,
         entry_name_s,

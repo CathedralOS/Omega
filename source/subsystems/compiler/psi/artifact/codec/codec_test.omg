@@ -9,6 +9,7 @@ use inspection_records.omg as records;
 use scalar_inspection.omg as si;
 use envelope.omg as env;
 use entry_receipt.omg as er;
+use canonical_publish.omg as canon;
 
 public data CodecTestBufs {
     buf_a: [u8; 512];
@@ -422,7 +423,7 @@ public machine test_inspection_reads_independent_records(
 {
     // Contains the module header and empty interned identity only. A record
     // reader can advance to the first theorem table without closing a module.
-    let semantic: [u8; 21] = "PSITERM\0B\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    let semantic: [u8; 21] = "PSITERM\0C\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
     |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @semantic[..]);
     let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
@@ -510,7 +511,7 @@ public machine test_scalar_inspection_refusals(
             _ -> false
         }
     );
-    let semantic: [u8; 21] = "PSITERM\0B\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    let semantic: [u8; 21] = "PSITERM\0C\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
     |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @semantic[..]);
     let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
@@ -544,4 +545,213 @@ public machine test_scalar_inspection_refusals(
             _ -> false
         }
     );
+}
+
+public data PublishTestBufs {
+    input: |canon|::CanonicalPublishInput;
+    scratch: |canon|::CanonicalPublishScratch;
+    artifact: [u8; 8192];
+    parameters: [|scalar|::ScalarValue; 16];
+    operations: [|scalar|::ScalarOperation; 16];
+    arguments: [u64; 16];
+}
+
+public data PublishTestFn = machine(bufs: @mutable PublishTestBufs) crashes? Trap;
+
+public machine with_publish_bufs<const Test: PublishTestFn>()
+    crashes? Trap
+{
+    mutable bufs: PublishTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait PublishTests {
+    machine run(
+        bufs: @mutable PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_canonical_publish_roundtrip(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    // Build a 2-machine canonical program: caller(x: u32) -> u32 { leaf(x) }, leaf(y: u32) -> u32 { y +% 1u32 }.
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.input.package_key = sample_digest(17u8);
+    let caller_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::caller");
+    let leaf_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::leaf");
+    bufs.input.params[0u64] = |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(32u16) };
+    bufs.input.params[1u64] = |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(32u16) };
+    bufs.input.param_count = 2u64;
+    bufs.input.args[0u64] = 1u64;
+    bufs.input.arg_count = 1u64;
+    bufs.input.ops[0u64] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) },
+        kind: |scalar|::SCALAR_CALL,
+        constant: 0u64,
+        callee: 2u64,
+        argument_count: 1u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.input.ops[1u64] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 1u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.input.ops[2u64] = |scalar|::ScalarOperation {
+        id: 2u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(32u16) },
+        kind: |scalar|::WRAPPING_INTEGER_ADD,
+        constant: 0u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 1u64,
+        right: 2u64
+    };
+    bufs.input.op_count = 3u64;
+    bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+        id: 1u64,
+        name_start: caller_name,
+        name_len: 11u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        entry_block: 1u64,
+        return_edge: 1u64,
+        return_value: 2u64,
+        result_type: |scalar|::unsigned_type(32u16)
+    };
+    bufs.input.machines[1u64] = |canon|::PublishedMachineSpec {
+        id: 2u64,
+        name_start: leaf_name,
+        name_len: 9u64,
+        first_param: 1u64,
+        param_count: 1u64,
+        first_op: 1u64,
+        op_count: 2u64,
+        entry_block: 1u64,
+        return_edge: 1u64,
+        return_value: 3u64,
+        result_type: |scalar|::unsigned_type(32u16)
+    };
+    bufs.input.machine_count = 2u64;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(pub_res.ok && pub_res.written > 35u64 && pub_res.written <= 8192u64);
+    let art_len: u64 = match pub_res.written <= 8192u64 {
+        true -> pub_res.written,
+        _ -> 0u64
+    };
+    // Verify PSIART v4 magic and format marker 4.
+    require_ok(bufs.artifact[0u64] == 80u8 && bufs.artifact[1u64] == 83u8 && bufs.artifact[8u64] == 4u8 && bufs.artifact[9u64] == 0u8);
+    // Round-trip through hosted scalar_inspection.
+    let inspected: |si|::Inspection = |si|::read_with_arguments(
+        @bufs.artifact[0u64..art_len],
+        |cm|::default_load_limits(),
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..]
+    );
+    require_ok(
+        match inspected {
+            |si|::Inspection::Program { summary, fingerprint } ->
+                (summary.count == 2u64 && summary.machines[0u64].id == 1u64 && summary.machines[1u64].id == 2u64 && summary.machines[0u64].body.operation_count == 1u64
+                    && summary.machines[1u64].body.operation_count == 2u64 && fingerprint[0u64] == pub_res.fingerprint[0u64]),
+            _ -> false
+        }
+    );
+
+    // Negative: tampered byte inside the published semantic section must be refused by inspection.
+    bufs.artifact[40u64] = bufs.artifact[40u64] ^ 1u8;
+    require_ok(
+        match |si|::read_with_arguments(
+                @bufs.artifact[0u64..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..]
+            ) {
+            |si|::Inspection::Program { summary as _, fingerprint as _ } -> false,
+            _ -> true
+        }
+    );
+    bufs.artifact[40u64] = bufs.artifact[40u64] ^ 1u8;
+
+    // Negative: truncated artifact must be refused.
+    let trunc_len: u64 = match art_len > 0u64 {
+        true -> art_len - 1u64,
+        _ -> 0u64
+    };
+    require_ok(
+        match |si|::read_with_arguments(
+                @bufs.artifact[0u64..trunc_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..]
+            ) {
+            |si|::Inspection::RecordRefusal { reason as _ } -> true,
+            _ -> false
+        }
+    );
+
+    // Positive: unit-return entry machine (floor shape) round-trips cleanly.
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        entry_block: 1u64,
+        return_edge: 1u64,
+        return_value: 0u64,
+        result_type: |scalar|::unit_result_type()
+    };
+    bufs.input.machine_count = 1u64;
+    let unit_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(unit_res.ok && unit_res.written > 35u64 && unit_res.written <= 8192u64);
+    let unit_len: u64 = match unit_res.written <= 8192u64 {
+        true -> unit_res.written,
+        _ -> 0u64
+    };
+    require_ok(
+        match |si|::read_with_arguments(
+                @bufs.artifact[0u64..unit_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..]
+            ) {
+            |si|::Inspection::Program { summary, fingerprint as _ } -> (summary.count == 1u64 && summary.machines[0u64].body.return_value == 0u64),
+            _ -> false
+        }
+    );
+
+    // Negative: buffer too small must fail closed.
+    let too_small: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @bufs.input,
+        @mutable bufs.scratch,
+        @mutable bufs.artifact[0u64..16u64]
+    );
+    require_ok(!too_small.ok);
 }

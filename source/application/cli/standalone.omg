@@ -10,6 +10,8 @@ use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-ps
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use {compiler_source_to_psi}/pipeline/03_check/08_checked-psi-to-published-psi/canonical_module.omg as pub_canon;
+use {psi_artifact_codec}/canonical_publish.omg as codec_canon;
 use {compiler_source_to_psi}/driver/driver.omg;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
@@ -3049,6 +3051,167 @@ machine has_code_layout_query(
         _ -> has_code_layout_query(body, instruction + 1)
     }
 }
+public machine cli_emit_loaded_prog_canonical_psiart_v4(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    disable_opt_mask: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer
+) -> bool
+    terminates?
+{
+    let ok_base: bool = cli_emit_loaded_prog_psi_mask_prov_excl(
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        disable_opt_mask,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs,
+        psi_mod,
+        psi_buf
+    );
+    transition !ok_base {
+        true -> false,
+        _ -> try_publish_canonical(src, disable_opt_mask, ts, prog, prov, ef, ir, cs, psi_mod, psi_buf)
+    }
+
+    machine try_publish_canonical(
+        src: @[u8],
+        disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        psi_mod: @|pw_cod|::PsiModule,
+        psi_buf: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
+        mutable canonical_mod: |pub_canon|::CanonicalStage03Module;
+        |pub_canon|::canonical_stage03_init(@mutable canonical_mod);
+        register_emitted(psi_mod, @mutable canonical_mod, 1u64);
+        mutable mt: |mcor|::MonoTable;
+        |mono|::reset_mono(@mutable mt);
+        cs.ret_sum_dcount = |arena|::MAX_DECLS;
+        let populated: bool = append_emitted(src, disable_opt_mask, ts, prog, prov, ef, @mutable mt, psi_mod, ir, cs, @mutable canonical_mod, 1u64);
+        transition !populated {
+            true -> true,
+            _ -> {
+                mutable scratch: |codec_canon|::CanonicalPublishScratch;
+                mutable out_buf: [u8; 131072];
+                let res: |codec_canon|::CanonicalPublishResult = |pub_canon|::canonical_stage03_encode_psiart_v4(
+                    @mutable canonical_mod,
+                    psi_mod.entry_machine_id,
+                    @mutable scratch,
+                    @mutable out_buf[..]
+                );
+                transition res.ok && res.written <= |pw_cod|::PSI_MAX_BYTES {
+                    true -> {
+                        copy_encoded(@mutable psi_buf.bytes[..], @out_buf[..], res.written, 0u64);
+                        psi_buf.len = res.written;
+                        psi_buf.pos = 0u64;
+                        psi_buf.ok = true;
+                        true
+                    },
+                    _ -> true
+                }
+            }
+        }
+    }
+
+    machine register_emitted(
+        psi_mod: @|pw_cod|::PsiModule,
+        canonical_mod: @mutable |pub_canon|::CanonicalStage03Module,
+        slot_index: u64
+    )
+        requires slot_index <= |pw_cod|::PSI_MAX_MACHINES
+        terminates by |pw_cod|::PSI_MAX_MACHINES - slot_index
+    {
+        transition slot_index <= psi_mod.machine_count && slot_index < |pw_cod|::PSI_MAX_MACHINES {
+            true -> {
+                _ = |pub_canon|::canonical_stage03_register_decl(canonical_mod, psi_mod.machine_ids[slot_index]);
+                register_emitted(psi_mod, canonical_mod, slot_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine append_emitted(
+        src: @[u8],
+        disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts,
+        mt: @mutable |mcor|::MonoTable,
+        psi_mod: @|pw_cod|::PsiModule,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        canonical_mod: @mutable |pub_canon|::CanonicalStage03Module,
+        slot_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition slot_index <= psi_mod.machine_count && slot_index < |pw_cod|::PSI_MAX_MACHINES {
+            true -> {
+                let decl_id: u64 = psi_mod.machine_ids[slot_index];
+                let ok_one: bool = decl_id > 0u64 && decl_id < |arena|::MAX_DECLS && optimize_body_with_mask_prov_excl(
+                    src,
+                    prog,
+                    mt,
+                    prov,
+                    ef,
+                    decl_id,
+                    ts,
+                    ir,
+                    cs,
+                    disable_opt_mask
+                ) && |pub_canon|::canonical_stage03_append_checked(canonical_mod, src, prog, prov, ir, cs);
+                transition ok_one {
+                    true -> append_emitted(src, disable_opt_mask, ts, prog, prov, ef, mt, psi_mod, ir, cs, canonical_mod, slot_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> (psi_mod.machine_count > 0u64)
+        }
+    }
+
+    machine copy_encoded(
+        dest: @mutable [u8],
+        src_buf: @[u8],
+        count: u64,
+        byte_index: u64
+    )
+        requires byte_index <= count, count <= dest.length, count <= src_buf.length
+        terminates by count - byte_index
+    {
+        transition byte_index < count {
+            true -> {
+                dest[byte_index] = src_buf[byte_index];
+                copy_encoded(dest, src_buf, count, byte_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
 public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     src: @[u8],
     entry_fid: u64,
