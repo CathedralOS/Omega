@@ -51,9 +51,7 @@ public data CheckingHeaderResult [copy] {
 machine is_boundary_established(
     row: MembershipRow,
     result_place: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     row.is_current && (row.root_place == result_place) && row.authorizes_boundary
 }
 
@@ -61,7 +59,8 @@ machine any_boundary_established_loop(
     spec: @CapturedHeaderSpec,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < spec.membership_count) && (idx < 4u64) {
         false -> false,
@@ -83,7 +82,8 @@ machine count_kept_memberships_loop(
     idx: u64,
     kept: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < spec.membership_count) && (idx < 4u64) {
         false -> kept,
@@ -106,7 +106,8 @@ machine verify_selected_tail_loop(
     ordinary: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < spec.captured_count) && (idx < 4u64) {
         false -> true,
@@ -134,7 +135,8 @@ machine mint_captured_ids_loop(
     idx: u64,
     out: @mutable [u64; 4]
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < captured_count) && (idx < 4u64) {
         false -> 0u64,
@@ -155,9 +157,7 @@ machine mint_captured_ids_loop(
 
 public machine checking_header(
     spec: @CapturedHeaderSpec
-) -> CheckingHeaderResult
-    terminates?
-{
+) -> CheckingHeaderResult {
     let zero_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let has_established: bool = spec.has_provider_boundary && (spec.result_place != 0u64) && any_boundary_established_loop(spec, 0u64);
     match (spec.captured_count == 0u64) && !has_established {

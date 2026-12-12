@@ -6,8 +6,7 @@ use leaves.omg as lf;
 
 public trait StorageTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -29,7 +28,6 @@ machine assert_true(
 public machine test_resolve_lineage_and_cycle_rejection()
     satisfies StorageTests::run
     crashes? Trap
-    terminates?
 {
     let places: [|lin|::PlaceOrigin; 5] = [
         |lin|::PlaceOrigin {
@@ -82,7 +80,6 @@ public machine test_resolve_lineage_and_cycle_rejection()
 public machine test_overlap_single_and_family_partitioning()
     satisfies StorageTests::run
     crashes? Trap
-    terminates?
 {
     let empty_fields: |lin|::OverlappingFields = |lin|::OverlappingFields { field_count: 0u64, edge_count: 0u64 };
     let empty_f_off: [u64; 1] = [0u64];
@@ -297,7 +294,6 @@ public machine test_overlap_single_and_family_partitioning()
 public machine test_storage_boundaries_csr_and_order_checks()
     satisfies StorageTests::run
     crashes? Trap
-    terminates?
 {
     let origins: [|lin|::BoundaryOrigin; 7] = [
         |lin|::BoundaryOrigin {
@@ -433,7 +429,6 @@ public machine test_storage_boundaries_csr_and_order_checks()
 public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
     satisfies StorageTests::run
     crashes? Trap
-    terminates?
 {
     let fields: [|lf|::FieldDecl; 7] = [
         |lf|::FieldDecl {

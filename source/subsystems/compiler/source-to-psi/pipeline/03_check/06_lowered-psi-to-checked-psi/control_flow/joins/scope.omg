@@ -161,7 +161,7 @@ machine predicate_row_step(
     idx: u64
 ) -> u64
     requires idx <= inv_blocks.length
-    terminates?
+    terminates by inv_blocks.length - idx
 {
     match idx < inv_blocks.length {
         false -> INVALID_ID,
@@ -177,9 +177,7 @@ machine predicate_row_step(
 public machine predicate_row(
     inv_blocks: @[u64],
     block: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     predicate_row_step(inv_blocks, block, 0u64)
 }
 
@@ -281,7 +279,7 @@ machine contains_u64(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates?
+    terminates by arr.length - idx
 {
     match idx < arr.length {
         false -> false,
@@ -301,9 +299,7 @@ machine value_in_scope(
     block: u64,
     entry_reads: @[u64],
     val_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match val_id == INVALID_ID {
         true -> true,
         false ->
@@ -322,9 +318,7 @@ machine scalar_leaf_in_scope(
     block: u64,
     entry_reads: @[u64],
     node: PropNode
-) -> bool
-    terminates?
-{
+) -> bool {
     let v0_ok: bool = value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val0);
     let v1_ok: bool = match v0_ok {
         false -> false,
@@ -350,7 +344,7 @@ machine push_children_to_stack(
     requires at <= end && end <= children.length
     requires sp <= stack.length
     ensures result <= stack.length
-    terminates?
+    terminates by end - at
 {
     match at < end && sp < stack.length {
         false -> sp,
@@ -371,40 +365,36 @@ machine in_scope_stack_step(
     nodes: @[PropNode],
     children: @[u64],
     stack: @mutable [u64],
-    sp: u64
+    sp: u64,
+    steps_remaining: u64
 ) -> bool
     requires sp <= stack.length
-    terminates?
+    terminates by steps_remaining
 {
     match sp == 0u64 {
         true -> true,
-        false -> {
-            let top: u64 = sp - 1u64;
-            let nid: u64 = stack[top];
-            match nid < nodes.length {
-                false -> false,
-                true -> {
-                    let node: PropNode = nodes[nid];
-                    match node.kind == PROP_TRUTH || node.kind == PROP_FALSEHOOD {
-                        true -> in_scope_stack_step(places, values, doms, has_doms, block, entry_reads, nodes, children, stack, top),
-                        false ->
-                            match node.kind == PROP_STRUCTURAL_DISALLOWED {
-                                true -> false,
+        false ->
+            match steps_remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let nid: u64 = stack[top];
+                    match nid < nodes.length {
+                        false -> false,
+                        true -> {
+                            let node: PropNode = nodes[nid];
+                            match node.kind == PROP_TRUTH || node.kind == PROP_FALSEHOOD {
+                                true ->
+                                    in_scope_stack_step(places, values, doms, has_doms, block, entry_reads, nodes, children, stack, top, steps_remaining - 1u64),
                                 false ->
-                                    match node.kind == PROP_SCALAR_FACT {
-                                        true ->
-                                            match scalar_leaf_in_scope(places, values, doms, has_doms, block, entry_reads, node) {
-                                                false -> false,
-                                                true -> in_scope_stack_step(places, values, doms, has_doms, block, entry_reads, nodes, children, stack, top)
-                                            },
+                                    match node.kind == PROP_STRUCTURAL_DISALLOWED {
+                                        true -> false,
                                         false ->
-                                            match node.child_start <= node.child_end && node.child_end <= children.length {
-                                                false -> false,
+                                            match node.kind == PROP_SCALAR_FACT {
                                                 true ->
-                                                    match node.child_end - node.child_start <= stack.length - top {
+                                                    match scalar_leaf_in_scope(places, values, doms, has_doms, block, entry_reads, node) {
                                                         false -> false,
-                                                        true -> {
-                                                            let next_sp: u64 = push_children_to_stack(children, node.child_start, node.child_end, stack, top);
+                                                        true ->
                                                             in_scope_stack_step(
                                                                 places,
                                                                 values,
@@ -415,17 +405,47 @@ machine in_scope_stack_step(
                                                                 nodes,
                                                                 children,
                                                                 stack,
-                                                                next_sp
+                                                                top,
+                                                                steps_remaining - 1u64
                                                             )
-                                                        }
+                                                    },
+                                                false ->
+                                                    match node.child_start <= node.child_end && node.child_end <= children.length {
+                                                        false -> false,
+                                                        true ->
+                                                            match node.child_end - node.child_start <= stack.length - top {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let next_sp: u64 = push_children_to_stack(
+                                                                        children,
+                                                                        node.child_start,
+                                                                        node.child_end,
+                                                                        stack,
+                                                                        top
+                                                                    );
+                                                                    in_scope_stack_step(
+                                                                        places,
+                                                                        values,
+                                                                        doms,
+                                                                        has_doms,
+                                                                        block,
+                                                                        entry_reads,
+                                                                        nodes,
+                                                                        children,
+                                                                        stack,
+                                                                        next_sp,
+                                                                        steps_remaining - 1u64
+                                                                    )
+                                                                }
+                                                            }
                                                     }
                                             }
                                     }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -440,9 +460,7 @@ public machine in_scope(
     nodes: @[PropNode],
     children: @[u64],
     root_node: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match root_node < nodes.length {
         false -> false,
         true -> {
@@ -458,7 +476,19 @@ public machine in_scope(
                                 false -> {
                                     mutable stack: [u64; 64];
                                     stack[0u64] = root_node;
-                                    in_scope_stack_step(places, values, doms, has_doms, block, entry_reads, nodes, children, @mutable stack[..], 1u64)
+                                    in_scope_stack_step(
+                                        places,
+                                        values,
+                                        doms,
+                                        has_doms,
+                                        block,
+                                        entry_reads,
+                                        nodes,
+                                        children,
+                                        @mutable stack[..],
+                                        1u64,
+                                        1048576u64
+                                    )
                                 }
                             }
                     }
@@ -473,7 +503,7 @@ machine insert_u64_asc(
     val: u64
 )
     requires pos < arr.length
-    terminates?
+    terminates by pos
 {
     match pos == 0u64 {
         true -> {
@@ -500,7 +530,7 @@ machine sort_u64_asc(
     count: u64
 )
     requires idx <= count && count <= arr.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> {
@@ -521,7 +551,7 @@ machine dedup_u64_sorted(
 ) -> u64
     requires read_at <= count && write_at <= read_at && count <= arr.length
     ensures result <= count
-    terminates?
+    terminates by count - read_at
 {
     match read_at < count {
         false -> write_at,
@@ -552,13 +582,14 @@ machine flatten_connective_step(
     stack: @mutable [u64],
     sp: u64,
     flat: @mutable [u64],
-    f_len: u64
+    f_len: u64,
+    steps_remaining: u64
 ) -> ConnectiveResult
     requires sp <= stack.length && f_len <= flat.length
     ensures result.child_count <= flat.length
-    terminates?
+    terminates by steps_remaining
 {
-    match sp == 0u64 {
+    match sp == 0u64 || steps_remaining == 0u64 {
         true -> {
             match f_len > 1u64 {
                 true -> {
@@ -588,19 +619,44 @@ machine flatten_connective_step(
             let top: u64 = sp - 1u64;
             let nid: u64 = stack[top];
             match nid < nodes.length {
-                false -> flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, stack, top, flat, f_len),
+                false -> flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, stack, top, flat, f_len, steps_remaining - 1u64),
                 true -> {
                     let node: PropNode = nodes[nid];
                     match node.kind == zero_kind {
                         true -> ConnectiveResult { kind: zero_kind, single_node: nid, child_count: 0u64 },
                         false ->
                             match node.kind == unit_kind {
-                                true -> flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, stack, top, flat, f_len),
+                                true ->
+                                    flatten_connective_step(
+                                        nodes,
+                                        children,
+                                        conjunction,
+                                        unit_kind,
+                                        zero_kind,
+                                        same_kind,
+                                        stack,
+                                        top,
+                                        flat,
+                                        f_len,
+                                        steps_remaining - 1u64
+                                    ),
                                 false ->
                                     match node.kind == same_kind && node.child_start <= node.child_end && node.child_end <= children.length {
                                         true -> {
                                             let next_sp: u64 = push_children_to_stack(children, node.child_start, node.child_end, stack, top);
-                                            flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, stack, next_sp, flat, f_len)
+                                            flatten_connective_step(
+                                                nodes,
+                                                children,
+                                                conjunction,
+                                                unit_kind,
+                                                zero_kind,
+                                                same_kind,
+                                                stack,
+                                                next_sp,
+                                                flat,
+                                                f_len,
+                                                steps_remaining - 1u64
+                                            )
                                         },
                                         false ->
                                             match f_len < flat.length {
@@ -615,7 +671,8 @@ machine flatten_connective_step(
                                                         stack,
                                                         top,
                                                         flat,
-                                                        f_len
+                                                        f_len,
+                                                        steps_remaining - 1u64
                                                     ),
                                                 true -> {
                                                     flat[f_len] = nid;
@@ -629,7 +686,8 @@ machine flatten_connective_step(
                                                         stack,
                                                         top,
                                                         flat,
-                                                        f_len + 1u64
+                                                        f_len + 1u64,
+                                                        steps_remaining - 1u64
                                                     )
                                                 }
                                             }
@@ -652,7 +710,6 @@ public machine normalize_connective(
     flat_out: @mutable [u64]
 ) -> ConnectiveResult
     ensures result.child_count <= flat_out.length
-    terminates?
 {
     let unit_kind: u8 = match conjunction {
         true -> PROP_TRUTH,
@@ -668,7 +725,7 @@ public machine normalize_connective(
     };
     mutable stack: [u64; 64];
     let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, @mutable stack[..], 0u64);
-    flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, @mutable stack[..], sp, flat_out, 0u64)
+    flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, @mutable stack[..], sp, flat_out, 0u64, 1048576u64)
 }
 
 // Two-pointer O(S + L) sorted intersection: retains elements in `shared[0..s_len]`
@@ -680,14 +737,15 @@ machine intersect_sorted_step(
     s_len: u64,
     leaves: @[u64],
     l_read: u64,
-    l_len: u64
+    l_len: u64,
+    steps_remaining: u64
 ) -> u64
     requires s_read <= s_len && s_write <= s_read && s_len <= shared.length
     requires l_read <= l_len && l_len <= leaves.length
     ensures result <= s_len
-    terminates?
+    terminates by steps_remaining
 {
-    match s_read < s_len && l_read < l_len {
+    match s_read < s_len && l_read < l_len && steps_remaining > 0u64 {
         false -> s_write,
         true -> {
             let sv: u64 = shared[s_read];
@@ -695,12 +753,12 @@ machine intersect_sorted_step(
             match sv == lv {
                 true -> {
                     shared[s_write] = sv;
-                    intersect_sorted_step(shared, s_read + 1u64, s_write + 1u64, s_len, leaves, l_read + 1u64, l_len)
+                    intersect_sorted_step(shared, s_read + 1u64, s_write + 1u64, s_len, leaves, l_read + 1u64, l_len, steps_remaining - 1u64)
                 },
                 false ->
                     match sv < lv {
-                        true -> intersect_sorted_step(shared, s_read + 1u64, s_write, s_len, leaves, l_read, l_len),
-                        false -> intersect_sorted_step(shared, s_read, s_write, s_len, leaves, l_read + 1u64, l_len)
+                        true -> intersect_sorted_step(shared, s_read + 1u64, s_write, s_len, leaves, l_read, l_len, steps_remaining - 1u64),
+                        false -> intersect_sorted_step(shared, s_read, s_write, s_len, leaves, l_read + 1u64, l_len, steps_remaining - 1u64)
                     }
             }
         }
@@ -713,32 +771,33 @@ machine collect_arm_conjuncts_step(
     stack: @mutable [u64],
     sp: u64,
     out: @mutable [u64],
-    o_len: u64
+    o_len: u64,
+    steps_remaining: u64
 ) -> u64
     requires sp <= stack.length && o_len <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by steps_remaining
 {
-    match sp == 0u64 {
+    match sp == 0u64 || steps_remaining == 0u64 {
         true -> o_len,
         false -> {
             let top: u64 = sp - 1u64;
             let nid: u64 = stack[top];
             match nid < nodes.length {
-                false -> collect_arm_conjuncts_step(nodes, children, stack, top, out, o_len),
+                false -> collect_arm_conjuncts_step(nodes, children, stack, top, out, o_len, steps_remaining - 1u64),
                 true -> {
                     let node: PropNode = nodes[nid];
                     match node.kind == PROP_CONJUNCTION && node.child_start <= node.child_end && node.child_end <= children.length {
                         true -> {
                             let next_sp: u64 = push_children_to_stack(children, node.child_start, node.child_end, stack, top);
-                            collect_arm_conjuncts_step(nodes, children, stack, next_sp, out, o_len)
+                            collect_arm_conjuncts_step(nodes, children, stack, next_sp, out, o_len, steps_remaining - 1u64)
                         },
                         false ->
                             match o_len < out.length {
-                                false -> collect_arm_conjuncts_step(nodes, children, stack, top, out, o_len),
+                                false -> collect_arm_conjuncts_step(nodes, children, stack, top, out, o_len, steps_remaining - 1u64),
                                 true -> {
                                     out[o_len] = nid;
-                                    collect_arm_conjuncts_step(nodes, children, stack, top, out, o_len + 1u64)
+                                    collect_arm_conjuncts_step(nodes, children, stack, top, out, o_len + 1u64, steps_remaining - 1u64)
                                 }
                             }
                     }
@@ -755,11 +814,10 @@ machine collect_sorted_conjuncts(
     out: @mutable [u64]
 ) -> u64
     ensures result <= out.length
-    terminates?
 {
     mutable stack: [u64; 64];
     stack[0u64] = arm_node;
-    let raw: u64 = collect_arm_conjuncts_step(nodes, children, @mutable stack[..], 1u64, out, 0u64);
+    let raw: u64 = collect_arm_conjuncts_step(nodes, children, @mutable stack[..], 1u64, out, 0u64, 1048576u64);
     match raw > 1u64 {
         true -> {
             sort_u64_asc(out, 1u64, raw);
@@ -781,14 +839,18 @@ machine intersect_all_arms_step(
     requires arm_idx <= arm_count && arm_count <= arms.length
     requires s_len <= shared.length
     ensures result <= shared.length
-    terminates?
+    terminates by arm_count - arm_idx
 {
     match arm_idx < arm_count && s_len > 0u64 {
         false -> s_len,
         true -> {
             mutable leaves: [u64; 64];
             let l_len: u64 = collect_sorted_conjuncts(nodes, children, arms[arm_idx], @mutable leaves[..]);
-            let next_s: u64 = intersect_sorted_step(shared, 0u64, 0u64, s_len, @leaves[..], 0u64, l_len);
+            let merge_budget: u64 = match s_len <= 4611686018427387903u64 && l_len <= 4611686018427387903u64 {
+                true -> s_len + l_len,
+                false -> 1048576u64
+            };
+            let next_s: u64 = intersect_sorted_step(shared, 0u64, 0u64, s_len, @leaves[..], 0u64, l_len, merge_budget);
             intersect_all_arms_step(nodes, children, arms, arm_idx + 1u64, arm_count, shared, next_s)
         }
     }
@@ -806,7 +868,6 @@ public machine factor_joined_predicate(
 ) -> JoinedPredicateResult
     ensures result.arm_count <= arms_out.length
     ensures result.common_count <= common_out.length
-    terminates?
 {
     let disj: ConnectiveResult = normalize_connective(nodes, children, arrivals, false, arms_out);
     match disj.kind == PROP_DISJUNCTION && disj.child_count >= 2u64 {
@@ -843,7 +904,7 @@ machine find_rename_target(
     idx: u64
 ) -> u64
     requires idx <= renaming.length
-    terminates?
+    terminates by renaming.length - idx
 {
     match idx < renaming.length {
         false -> val_id,
@@ -865,9 +926,7 @@ public data RenameLeafResult [copy] {
 public machine rename_leaf_if_changed(
     node: PropNode,
     renaming: @[RenamePair]
-) -> RenameLeafResult
-    terminates?
-{
+) -> RenameLeafResult {
     match renaming.length == 0u64 || node.kind != PROP_SCALAR_FACT {
         true -> RenameLeafResult { changed: false, node: node },
         false -> {

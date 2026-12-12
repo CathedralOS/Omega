@@ -45,9 +45,7 @@ public data WitnessCheckOutcome [copy] {
 }
 
 public machine empty_witness(
-) -> ArrivalWitnessSpec
-    terminates?
-{
+) -> ArrivalWitnessSpec {
     let np: NominalPremiseRow = NominalPremiseRow {
         path_root: 0u64,
         occ_symbol: 0u64,
@@ -78,7 +76,8 @@ machine verify_nominals_loop(
     w: @ArrivalWitnessSpec,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < w.nominal_count) && (idx < 4u64) {
         false -> true,
@@ -102,7 +101,8 @@ machine aggregate_machines_loop(
     idx: u64,
     acc_unproved: u64
 ) -> WitnessCheckOutcome
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < w.machine_count) && (idx < 4u64) {
         false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved },
@@ -147,9 +147,7 @@ machine aggregate_machines_loop(
 
 public machine check_witness(
     w: @ArrivalWitnessSpec
-) -> WitnessCheckOutcome
-    terminates?
-{
+) -> WitnessCheckOutcome {
     match w.input_err {
         true -> WitnessCheckOutcome { status: 1u64, unproved_total: 0u64 },
         false ->
@@ -171,7 +169,8 @@ machine check_all_loop(
     acc_unproved: u64,
     first_err: u64
 ) -> WitnessCheckOutcome
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < count) && (idx < 4u64) {
         false ->
@@ -205,9 +204,7 @@ machine check_all_loop(
 public machine check_all_witnesses(
     witnesses: @[ArrivalWitnessSpec; 4],
     count: u64
-) -> WitnessCheckOutcome
-    terminates?
-{
+) -> WitnessCheckOutcome {
     match count == 0u64 {
         true -> WitnessCheckOutcome { status: 0u64, unproved_total: 0u64 },
         false -> check_all_loop(witnesses, count, 0u64, 0u64, 0u64)

@@ -4,8 +4,7 @@ use rankings.omg as r;
 
 public trait ControlFlowTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -55,7 +54,6 @@ machine assert_true(
 public machine test_graph_topology_and_dominance()
     satisfies ControlFlowTests::run
     crashes? Trap
-    terminates?
 {
     // 6-block graph:
     // Reachable from entry (block 1 / slot 0):
@@ -225,7 +223,6 @@ public machine test_graph_topology_and_dominance()
 public machine test_block_invariant_arrivals()
     satisfies ControlFlowTests::run
     crashes? Trap
-    terminates?
 {
     let origins: [|a|::ValueOriginRow; 4] = [
         |a|::ValueOriginRow { kind: |a|::ORIGIN_MACHINE_PARAM, owner_block: 0u64 },
@@ -375,7 +372,6 @@ public machine test_block_invariant_arrivals()
 public machine test_rankings_acyclic_and_settle()
     satisfies ControlFlowTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|r|::BindingRow; 3] = [
         |r|::BindingRow {
@@ -523,7 +519,6 @@ public machine test_rankings_acyclic_and_settle()
 public machine test_rankings_lexicographic_goal()
     satisfies ControlFlowTests::run
     crashes? Trap
-    terminates?
 {
     let after: [u64; 3] = [101u64, 102u64, 103u64];
     let before: [u64; 3] = [201u64, 202u64, 203u64];
