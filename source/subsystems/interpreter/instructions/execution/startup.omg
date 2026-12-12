@@ -1,0 +1,106 @@
+use psi_wire_codec.omg as wire;
+use psi_wire_eval.omg as frames;
+use psi_wire_progress.omg as progress;
+
+// The caller chooses the entry supply. A source-bound Build invocation can
+// only be stepped by its host, without an entry RAM or a BuildPlan token.
+public data Entry [copy] {
+    case Application;
+    case Host;
+    case EntryRam(slot: u64, position: u64, value: u64);
+    case BuildPlanToken(ticket: u64);
+}
+
+public data Start [copy] {
+    case Ready;
+    case InvalidEntry;
+    case UnprovedProgress;
+}
+
+// Like TerminalExecution::start_with_program, start a new execution over
+// an immutable program. Resuming a paused execution never comes through here.
+public machine start_with_program(
+    program: @|wire|::PsiModule,
+    entry: Entry,
+    budget: u64,
+    state: @mutable |wire|::PsiExecState
+) -> Start {
+    state.frame_depth = 0;
+    |wire|::reset_shapes(state, 0);
+    |wire|::reset_act_pool(@mutable state.act_pool);
+    state.work_budget = budget;
+    state.steps = 0;
+    state.pending_native_provider_step = 0;
+    state.retained_provider_home_count = 0;
+    let admitted: bool = match entry {
+        Entry::Host -> true,
+        Entry::BuildPlanToken { ticket } -> !program.build_invocation && ticket != 0,
+        _ -> !program.build_invocation
+    };
+    transition {
+        !program.ok || program.entry_machine_id == 0 || !admitted -> Start::InvalidEntry,
+        !|progress|::observations_bounded(program) -> Start::UnprovedProgress,
+        _ -> {
+            let slot: u64 = |wire|::find_machine_slot(program, program.entry_machine_id);
+            transition slot > 0 && slot < |wire|::PSI_MAX_MACHINES {
+                true -> start_frame(program, entry, slot, state),
+                _ -> Start::InvalidEntry
+            }
+        }
+    }
+    machine start_frame(
+        program: @|wire|::PsiModule,
+        entry: Entry,
+        slot: u64,
+        state: @mutable |wire|::PsiExecState
+    ) -> Start
+        requires slot < |wire|::PSI_MAX_MACHINES
+    {
+        let first: u64 = program.machine_first_blk[slot];
+        transition {
+            program.machine_blk_count[slot] == 0 || first >= |wire|::PSI_MAX_BLKS -> Start::InvalidEntry,
+            !|frames|::reserve_frame(program, state, slot, 0) -> Start::InvalidEntry,
+            _ -> {
+                state.frame_mid[0] = slot;
+                state.frame_blk[0] = first;
+                state.frame_pc[0] = 0;
+                state.frame_ret_dst[0] = 0;
+                supply_entry(entry, program.machine_param_count[slot], state);
+                state.frame_depth = 1;
+                Start::Ready
+            }
+        }
+    }
+    machine supply_entry(
+        entry: Entry,
+        parameters: u64,
+        state: @mutable |wire|::PsiExecState
+    ) {
+        transition entry {
+            Entry::BuildPlanToken { ticket } -> bind_first(state, ticket),
+            Entry::EntryRam { slot, position, value } -> {
+                match position < |wire|::PSI_MAX_MEM {
+                    true -> {
+                        state.mem[position] = (value & 255) as u8;
+                    },
+                    _ -> {
+                    }
+                };
+                transition slot > 0 && parameters > 0 {
+                    true -> bind_first(state, slot),
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+    machine bind_first(
+        state: @mutable |wire|::PsiExecState,
+        argument: u64
+    ) {
+        |frames|::set_place(state, 0, 1, argument);
+        |wire|::set_val(state, 0, 1, argument);
+    }
+}
