@@ -186,100 +186,97 @@ public data StorageAlternativesSummary [copy] {
     first_origin: u64;
 }
 
-machine insert_sorted_unique_origin_shift(
-    buf: @mutable [u64],
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < buf.length
-    terminates by cur - pos
-{
-    match cur == pos {
-        true -> {
-        },
-        false -> {
-            let prev: u64 = cur - 1u64;
-            buf[cur] = buf[prev];
-            insert_sorted_unique_origin_shift(buf, pos, prev)
-        }
-    }
-}
-
-machine origin_lower_bound(
-    buf: @[u64],
-    lo: u64,
-    span: u64,
-    target: u64
-) -> u64
-    requires lo <= buf.length && span <= buf.length - lo
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < buf.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match buf[mid] < target {
-                        true -> origin_lower_bound(buf, mid + 1u64, span_m1 - half, target),
-                        false -> origin_lower_bound(buf, lo, half, target)
-                    }
-                },
-                false -> lo
-            }
-        }
-    }
-}
-
-machine dedup_origins_loop(
-    raw: @[u64],
-    idx: u64,
-    out: @mutable [u64],
-    out_len: u64
-) -> u64
-    requires idx <= raw.length
-    requires out_len <= out.length
-    terminates by raw.length - idx
-{
-    match idx >= raw.length {
-        true -> out_len,
-        false -> {
-            let val: u64 = raw[idx];
-            let pos: u64 = origin_lower_bound(out, 0u64, out_len, val);
-            let exists: bool = match pos < out_len && pos < out.length {
-                true -> out[pos] == val,
-                false -> false
-            };
-            match exists {
-                true -> dedup_origins_loop(raw, idx + 1u64, out, out_len),
-                false ->
-                    match out_len < out.length && pos <= out_len {
-                        false -> dedup_origins_loop(raw, idx + 1u64, out, out_len),
-                        true -> {
-                            insert_sorted_unique_origin_shift(out, pos, out_len);
-                            out[pos] = val;
-                            dedup_origins_loop(raw, idx + 1u64, out, out_len + 1u64)
-                        }
-                    }
-            }
-        }
-    }
-}
-
-// Mirrors Rust `DescriptorDataflow::storage_alternatives`: collects raw origin IDs into a
-// flat sorted deduplicated buffer and collapses into the exact resolution kind.
+// The unique prefix never extends past the origin just read. This leaves room
+// for every distinct origin even when there are no duplicates.
 public machine dedup_storage_alternatives(
-    raw: @[u64],
-    has_unavailable_reason: bool,
-    out: @mutable [u64]
-) -> StorageAlternativesSummary {
-    let unique_count: u64 = dedup_origins_loop(raw, 0u64, out, 0u64);
-    let kind: u64 = collapse_storage_alternatives(unique_count, has_unavailable_reason);
-    let first: u64 = match unique_count > 0u64 && out.length > 0u64 {
-        true -> out[0u64],
+    origins: @mutable [u64],
+    has_unavailable_reason: bool
+) -> StorageAlternativesSummary
+    ensures result.unique_count <= origins.length
+{
+    let count: u64 = compact_origins(origins, 0u64, 0u64);
+    let kind: u64 = collapse_storage_alternatives(count, has_unavailable_reason);
+    let first: u64 = match count > 0u64 {
+        true -> origins[0u64],
         false -> 0u64
     };
-    StorageAlternativesSummary { kind: kind, unique_count: unique_count, first_origin: first }
+    StorageAlternativesSummary { kind: kind, unique_count: count, first_origin: first }
+
+    machine compact_origins(
+        origins: @mutable [u64],
+        index: u64,
+        count: u64
+    ) -> u64
+        requires count <= index && index <= origins.length
+        ensures result <= origins.length
+        terminates by origins.length - index
+    {
+        transition index < origins.length {
+            false -> count,
+            true -> {
+                let origin: u64 = origins[index];
+                let position: u64 = match count == 0u64 || origins[count - 1u64] < origin {
+                    true -> count,
+                    false -> origin_lower_bound(@origins[..count], 0u64, count, origin)
+                };
+                transition position < count && origins[position] == origin {
+                    true -> compact_origins(origins, index + 1u64, count),
+                    false -> {
+                        insert_origin(origins, position, count, origin);
+                        compact_origins(origins, index + 1u64, count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_origin(
+        origins: @mutable [u64],
+        position: u64,
+        cursor: u64,
+        origin: u64
+    )
+        requires position <= cursor && cursor < origins.length
+        terminates by cursor - position
+    {
+        transition cursor == position {
+            true -> {
+                origins[position] = origin;
+            },
+            false -> {
+                let previous: u64 = cursor - 1u64;
+                origins[cursor] = origins[previous];
+                insert_origin(origins, position, previous, origin)
+            }
+        }
+    }
+
+    machine origin_lower_bound(
+        origins: @[u64],
+        start: u64,
+        span: u64,
+        target: u64
+    ) -> u64
+        requires start <= origins.length && span <= origins.length - start
+        ensures result <= origins.length
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> start,
+            false -> {
+                let remaining: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= remaining && half < origins.length - start {
+                    true -> {
+                        let middle: u64 = start + half;
+                        match origins[middle] < target {
+                            true -> origin_lower_bound(origins, middle + 1u64, remaining - half, target),
+                            false -> origin_lower_bound(origins, start, half, target)
+                        }
+                    },
+                    false -> start
+                }
+            }
+        }
+    }
 }
