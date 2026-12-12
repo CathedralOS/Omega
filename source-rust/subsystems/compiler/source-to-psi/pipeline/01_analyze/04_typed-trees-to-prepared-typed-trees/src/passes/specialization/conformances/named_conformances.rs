@@ -491,8 +491,15 @@ fn prepare_conformance_capture_bodies(
             missing.push(row.realization_machine);
         }
     }
-    missing.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-    missing.dedup();
+    if missing.len() > 1
+        && !missing.windows(2).all(|pair| {
+            (pair[0].arena_index(), pair[0].generation())
+                < (pair[1].arena_index(), pair[1].generation())
+        })
+    {
+        missing.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+        missing.dedup();
+    }
     for member in missing {
         let declarations = copy_member(program, member, &parameters, binding)?;
         program

@@ -9,8 +9,40 @@ use diagnostics::{Diagnostic, PreparationRefusalKind};
 use symbols::SymbolHandle;
 use typed_trees::static_operand_binding::Stop;
 
+use std::cmp::Ordering;
+
+type ProviderRow = (SymbolHandle, SymbolHandle, SymbolHandle);
+type ProviderOrder = ((u32, u32), (u32, u32), (u32, u32));
+type PreparedOrder = ((u32, u32), (u32, u32));
+
+#[inline]
+fn provider_order(&(requirement, provider, member): &ProviderRow) -> ProviderOrder {
+    (
+        symbol_order(requirement),
+        symbol_order(provider),
+        symbol_order(member),
+    )
+}
+
+#[inline]
+fn prepared_order(&(member, signature): &(SymbolHandle, SymbolHandle)) -> PreparedOrder {
+    (symbol_order(member), symbol_order(signature))
+}
+
+fn sort_and_dedup_providers(providers: &mut Vec<ProviderRow>) {
+    if providers.len() <= 1
+        || providers
+            .windows(2)
+            .all(|pair| provider_order(&pair[0]) < provider_order(&pair[1]))
+    {
+        return;
+    }
+    providers.sort_unstable_by_key(provider_order);
+    providers.dedup();
+}
+
 pub(super) struct SelectedMethods {
-    providers: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>,
+    providers: Vec<ProviderRow>,
     scanned_conformances: usize,
     prepared: Vec<(SymbolHandle, SymbolHandle)>,
 }
@@ -38,8 +70,14 @@ impl SelectedMethods {
                 })
                 .map(|conformance| program.implementation_value_head(conformance.symbol)),
         );
-        selected.sort_unstable_by_key(|symbol| symbol_order(*symbol));
-        selected.dedup();
+        if selected.len() > 1
+            && !selected
+                .windows(2)
+                .all(|pair| symbol_order(pair[0]) < symbol_order(pair[1]))
+        {
+            selected.sort_unstable_by_key(|symbol| symbol_order(*symbol));
+            selected.dedup();
+        }
         for symbol in selected {
             let Some(provider) = program.conformance_by_symbol(symbol) else {
                 continue;
@@ -56,14 +94,7 @@ impl SelectedMethods {
                 }
             }
         }
-        providers.sort_unstable_by_key(|&(requirement, provider, member)| {
-            (
-                symbol_order(requirement),
-                symbol_order(provider),
-                symbol_order(member),
-            )
-        });
-        providers.dedup();
+        sort_and_dedup_providers(&mut providers);
         Self {
             providers,
             scanned_conformances: program.conformances().len(),
@@ -76,7 +107,7 @@ impl SelectedMethods {
         if total <= self.scanned_conformances {
             return;
         }
-        let mut added = false;
+        let prev_len = self.providers.len();
         for conformance in program
             .conformances()
             .iter()
@@ -104,20 +135,16 @@ impl SelectedMethods {
                 {
                     self.providers
                         .push((row.requirement, symbol, row.realization_machine));
-                    added = true;
                 }
             }
         }
         self.scanned_conformances = total;
-        if added {
-            self.providers
-                .sort_unstable_by_key(|&(requirement, provider, member)| {
-                    (
-                        symbol_order(requirement),
-                        symbol_order(provider),
-                        symbol_order(member),
-                    )
-                });
+        if self.providers.len() > prev_len
+            && !self.providers[prev_len.saturating_sub(1)..]
+                .windows(2)
+                .all(|pair| provider_order(&pair[0]) < provider_order(&pair[1]))
+        {
+            self.providers.sort_unstable_by_key(provider_order);
             self.providers.dedup();
         }
     }
@@ -137,18 +164,30 @@ impl SelectedMethods {
             let start = self
                 .providers
                 .partition_point(|&(requirement, _, _)| symbol_order(requirement) < key);
+            if start == self.providers.len() || self.providers[start].0 != closed.template {
+                continue;
+            }
             for &(_, provider, member) in self.providers[start..]
                 .iter()
                 .take_while(|row| row.0 == closed.template)
             {
-                let prepared_key = (symbol_order(member), symbol_order(closed.signature.symbol));
-                let Err(slot) = self
-                    .prepared
-                    .binary_search_by_key(&prepared_key, |&(a, b)| {
-                        (symbol_order(a), symbol_order(b))
-                    })
-                else {
-                    continue;
+                let pair = (member, closed.signature.symbol);
+                let prepared_key = prepared_order(&pair);
+                let slot = match self.prepared.last() {
+                    None => 0,
+                    Some(last) => match prepared_order(last).cmp(&prepared_key) {
+                        Ordering::Equal => continue,
+                        Ordering::Less => self.prepared.len(),
+                        Ordering::Greater => {
+                            let Err(slot) = self
+                                .prepared
+                                .binary_search_by_key(&prepared_key, prepared_order)
+                            else {
+                                continue;
+                            };
+                            slot
+                        }
+                    },
                 };
                 let scope = program
                     .conformance_by_symbol(provider)
@@ -160,8 +199,11 @@ impl SelectedMethods {
                         &scope,
                     )
                 }) {
-                    self.prepared
-                        .insert(slot, (member, closed.signature.symbol));
+                    if slot == self.prepared.len() {
+                        self.prepared.push(pair);
+                    } else {
+                        self.prepared.insert(slot, pair);
+                    }
                     pending.push((closed.signature.symbol, closed.application, member));
                 }
             }

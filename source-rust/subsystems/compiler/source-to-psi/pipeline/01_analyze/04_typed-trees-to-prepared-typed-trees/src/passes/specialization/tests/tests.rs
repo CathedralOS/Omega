@@ -1509,7 +1509,7 @@ fn an_unserved_child_telescope_leaves_the_whole_specialization_unwritten() {
         .unwrap();
     let wide_type = named(&mut program, wide, "u64");
     let child = program.machine_by_symbol(nested.machine).unwrap();
-    let own = child.type_parameters.handles().last().unwrap();
+    let own = child.type_parameters.handles().next_back().unwrap();
     let child_state = child.states.start();
     program
         .data_type_parameters

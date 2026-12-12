@@ -36,9 +36,14 @@ pub(crate) fn prepare(
     if reads.is_empty() {
         return Ok(());
     }
-    reads.sort_unstable_by_key(|read| {
-        (read.member.machine.arena_index(), read.binder.arena_index())
-    });
+    if reads.len() > 1
+        && !reads
+            .is_sorted_by_key(|read| (read.member.machine.arena_index(), read.binder.arena_index()))
+    {
+        reads.sort_unstable_by_key(|read| {
+            (read.member.machine.arena_index(), read.binder.arena_index())
+        });
+    }
     for member in reads.chunk_by(|left, right| left.member == right.member) {
         bind_member(program, member)?;
     }
@@ -107,7 +112,17 @@ fn reads(program: &TypedTrees, mut declarations: Vec<SymbolHandle>) -> Result<Ve
             });
         }
     }
-    if reads.len() > 1 {
+    if reads.len() > 1
+        && !reads.windows(2).all(|pair| {
+            (
+                pair[0].expression.arena_index(),
+                pair[0].expression.generation(),
+            ) < (
+                pair[1].expression.arena_index(),
+                pair[1].expression.generation(),
+            )
+        })
+    {
         reads.sort_unstable_by_key(|read| {
             (read.expression.arena_index(), read.expression.generation())
         });
