@@ -1,3 +1,4 @@
+use closure_precheck_and_handles.omg as cph;
 use trait_defaults.omg as td;
 
 public trait TraitDefaultsTests {
@@ -211,4 +212,140 @@ public machine test_refinement_selection_and_equality_synthesis()
         |td|::TypeParamRoleKind::ImplementationParam
     ];
     assert_true(|td|::needs_implementation_param_filter(@impl_roles[..]));
+}
+
+public machine test_trait_closure_defaults_precheck_with_cycle_and_arity()
+    satisfies TraitDefaultsTests::run
+    crashes? Trap
+{
+    // Graph: 0 -> (1, 3 [bad arity]); 1 -> (0 [cycle], 2 [has default])
+    // Separate component: 4 -> (4 [cycle], no defaults)
+    let nodes: [|cph|::TraitDefaultMeta; 5] = [
+        |cph|::TraitDefaultMeta {
+            has_own_default: false,
+            parent_start: 0u64,
+            parent_count: 2u64,
+            param_count: 1u64
+        },
+        |cph|::TraitDefaultMeta {
+            has_own_default: false,
+            parent_start: 2u64,
+            parent_count: 2u64,
+            param_count: 1u64
+        },
+        |cph|::TraitDefaultMeta {
+            has_own_default: true,
+            parent_start: 0u64,
+            parent_count: 0u64,
+            param_count: 0u64
+        },
+        |cph|::TraitDefaultMeta {
+            has_own_default: true,
+            parent_start: 0u64,
+            parent_count: 0u64,
+            param_count: 2u64
+        },
+        |cph|::TraitDefaultMeta {
+            has_own_default: false,
+            parent_start: 4u64,
+            parent_count: 1u64,
+            param_count: 0u64
+        }
+    ];
+    let edges: [|td|::ParentEdge; 5] = [
+        |td|::ParentEdge { parent_trait_idx: 1u64, supplied_arg_count: 1u64 },
+        |td|::ParentEdge { parent_trait_idx: 3u64, supplied_arg_count: 1u64 },
+        |td|::ParentEdge { parent_trait_idx: 0u64, supplied_arg_count: 1u64 },
+        |td|::ParentEdge { parent_trait_idx: 2u64, supplied_arg_count: 0u64 },
+        |td|::ParentEdge { parent_trait_idx: 4u64, supplied_arg_count: 0u64 }
+    ];
+    mutable stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable visited: [bool; 5] = [false, false, false, false, false];
+
+    // Root 0 reaches trait 2's default despite cycle 0 <-> 1.
+    assert_true(|cph|::trait_closure_has_defaults(@nodes[..], @edges[..], 0u64, @mutable stack[..], @mutable visited[..]));
+    // Root 4 has only a self-cycle and no defaults -> returns false cleanly.
+    assert_true(!|cph|::trait_closure_has_defaults(@nodes[..], @edges[..], 4u64, @mutable stack[..], @mutable visited[..]));
+
+    // Edge to node 3 alone has arity mismatch (supplied 1 vs expected 2), so if
+    // node 0 only had edge 1 it would not reach node 3's default.
+    let single_bad_edge: [|cph|::TraitDefaultMeta; 4] = [
+        |cph|::TraitDefaultMeta {
+            has_own_default: false,
+            parent_start: 1u64,
+            parent_count: 1u64,
+            param_count: 1u64
+        },
+        nodes[1u64],
+        nodes[2u64],
+        nodes[3u64]
+    ];
+    mutable visited4: [bool; 4] = [false, false, false, false];
+    assert_true(!|cph|::trait_closure_has_defaults(@single_bad_edge[..], @edges[..], 0u64, @mutable stack[..], @mutable visited4[..]));
+}
+
+public machine test_conformance_synthesis_plan_and_alias_owner_modes()
+    satisfies TraitDefaultsTests::run
+    crashes? Trap
+{
+    assert_true(
+        match |cph|::plan_conformance_synthesis(false, |td|::SealedIntrinsicKind::None) {
+            |cph|::ConformanceSynthesisPlan::SkipClosure -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |cph|::plan_conformance_synthesis(true, |td|::SealedIntrinsicKind::None) {
+            |cph|::ConformanceSynthesisPlan::CollectDefaultsOnly -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |cph|::plan_conformance_synthesis(false, |td|::SealedIntrinsicKind::EqualityProtocol) {
+            |cph|::ConformanceSynthesisPlan::CollectAllForSealedEquality -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |cph|::plan_conformance_synthesis(true, |td|::SealedIntrinsicKind::EqualityEvidence) {
+            |cph|::ConformanceSynthesisPlan::CollectAllForSealedEquality -> true,
+            _ -> false
+        }
+    );
+
+    assert_true(
+        match |cph|::plan_supplied_alias_owner_updates(0u64) {
+            |cph|::AliasOwnerUpdateMode::InlineZero -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |cph|::plan_supplied_alias_owner_updates(1u64) {
+            |cph|::AliasOwnerUpdateMode::InlineOne -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |cph|::plan_supplied_alias_owner_updates(3u64) {
+            |cph|::AliasOwnerUpdateMode::HeapCollect -> true,
+            _ -> false
+        }
+    );
 }

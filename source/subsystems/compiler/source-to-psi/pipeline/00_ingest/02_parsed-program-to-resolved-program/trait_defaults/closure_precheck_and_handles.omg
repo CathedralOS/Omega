@@ -1,0 +1,198 @@
+/*
+    Stage 02 trait-default closure precheck, default-only collection gating,
+    and inline alias-owner update fast paths (`declarations/trait_defaults.rs`).
+*/
+
+use trait_defaults.omg as td;
+
+public data TraitDefaultMeta [copy] {
+    has_own_default: bool;
+    parent_start: u64;
+    parent_count: u64;
+    param_count: u64;
+}
+
+public data ConformanceSynthesisPlan [copy] {
+    case SkipClosure;
+    case CollectDefaultsOnly;
+    case CollectAllForSealedEquality;
+}
+
+public data AliasOwnerUpdateMode [copy] {
+    case InlineZero;
+    case InlineOne;
+    case HeapCollect;
+}
+
+machine clear_visited_step(
+    visited: @mutable [bool],
+    idx: u64
+) -> u64
+    requires idx <= visited.length
+    terminates by visited.length - idx
+{
+    match idx >= visited.length {
+        true -> idx,
+        false -> {
+            visited[idx] = false;
+            clear_visited_step(visited, idx + 1u64)
+        }
+    }
+}
+
+machine push_matching_parents_step(
+    nodes: @[TraitDefaultMeta],
+    edges: @[|td|::ParentEdge],
+    edge_idx: u64,
+    edge_end: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires edge_idx <= edge_end && edge_end <= edges.length && sp <= stack.length
+    ensures result <= stack.length
+    terminates by edge_end - edge_idx
+{
+    match edge_idx >= edge_end {
+        true -> sp,
+        false -> {
+            let edge: |td|::ParentEdge = edges[edge_idx];
+            let next_sp: u64 = match edge.parent_trait_idx < nodes.length {
+                false -> sp,
+                true -> {
+                    let target: TraitDefaultMeta = nodes[edge.parent_trait_idx];
+                    match edge.supplied_arg_count == target.param_count && sp < stack.length {
+                        true -> {
+                            stack[sp] = edge.parent_trait_idx;
+                            sp + 1u64
+                        },
+                        false -> sp
+                    }
+                }
+            };
+            push_matching_parents_step(nodes, edges, edge_idx + 1u64, edge_end, stack, next_sp)
+        }
+    }
+}
+
+machine closure_has_defaults_dfs_step(
+    nodes: @[TraitDefaultMeta],
+    edges: @[|td|::ParentEdge],
+    stack: @mutable [u64],
+    visited: @mutable [bool],
+    sp: u64,
+    budget: u64
+) -> bool
+    requires sp <= stack.length
+    terminates by budget
+{
+    match budget == 0u64 || sp == 0u64 {
+        true -> false,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let node_idx: u64 = stack[top_idx];
+            match node_idx < nodes.length && node_idx < visited.length {
+                false -> closure_has_defaults_dfs_step(nodes, edges, stack, visited, top_idx, budget - 1u64),
+                true ->
+                    match visited[node_idx] {
+                        true -> closure_has_defaults_dfs_step(nodes, edges, stack, visited, top_idx, budget - 1u64),
+                        false -> {
+                            visited[node_idx] = true;
+                            let node: TraitDefaultMeta = nodes[node_idx];
+                            match node.has_own_default {
+                                true -> true,
+                                false -> {
+                                    let next_sp: u64 = match node.parent_start <= edges.length {
+                                        false -> top_idx,
+                                        true ->
+                                            match node.parent_count <= edges.length - node.parent_start {
+                                                false -> top_idx,
+                                                true ->
+                                                    push_matching_parents_step(
+                                                        nodes,
+                                                        edges,
+                                                        node.parent_start,
+                                                        node.parent_start + node.parent_count,
+                                                        stack,
+                                                        top_idx
+                                                    )
+                                            }
+                                    };
+                                    closure_has_defaults_dfs_step(nodes, edges, stack, visited, next_sp, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/*
+    Cycle-safe zero-allocation precheck over a trait's inheritance closure
+    returning whether any reachable trait declares a default machine body.
+*/
+public machine trait_closure_has_defaults(
+    nodes: @[TraitDefaultMeta],
+    edges: @[|td|::ParentEdge],
+    root_idx: u64,
+    stack: @mutable [u64],
+    visited: @mutable [bool]
+) -> bool {
+    _ = clear_visited_step(visited, 0u64);
+    match root_idx < nodes.length && stack.length > 0u64 {
+        false -> false,
+        true -> {
+            stack[0u64] = root_idx;
+            let budget: u64 = match nodes.length <= 1000000u64 {
+                false -> 1000000u64,
+                true ->
+                    match edges.length <= 1000000u64 {
+                        false -> 1000000u64,
+                        true -> nodes.length + edges.length + 1u64
+                    }
+            };
+            closure_has_defaults_dfs_step(nodes, edges, stack, visited, 1u64, budget)
+        }
+    }
+}
+
+/*
+    Decides whether a conformance can skip closure expansion entirely, collect
+    only default-body requirements (avoiding substitution clones for bodyless
+    methods), or collect all requirements for sealed equality synthesis.
+*/
+public machine plan_conformance_synthesis(
+    has_closure_defaults: bool,
+    sealed_kind: |td|::SealedIntrinsicKind
+) -> ConformanceSynthesisPlan {
+    let is_sealed_equality: bool = match sealed_kind {
+        |td|::SealedIntrinsicKind::EqualityProtocol -> true,
+        |td|::SealedIntrinsicKind::EqualityEvidence -> true,
+        |td|::SealedIntrinsicKind::None -> false
+    };
+    match is_sealed_equality {
+        true -> ConformanceSynthesisPlan::CollectAllForSealedEquality,
+        false ->
+            match has_closure_defaults {
+                true -> ConformanceSynthesisPlan::CollectDefaultsOnly,
+                false -> ConformanceSynthesisPlan::SkipClosure
+            }
+    }
+}
+
+/*
+    Selects inline zero-allocation handling vs heap collection for supplied
+    operand owner updates on copied type-alias applications.
+*/
+public machine plan_supplied_alias_owner_updates(
+    alias_application_count: u64
+) -> AliasOwnerUpdateMode {
+    match alias_application_count == 0u64 {
+        true -> AliasOwnerUpdateMode::InlineZero,
+        false ->
+            match alias_application_count == 1u64 {
+                true -> AliasOwnerUpdateMode::InlineOne,
+                false -> AliasOwnerUpdateMode::HeapCollect
+            }
+    }
+}
