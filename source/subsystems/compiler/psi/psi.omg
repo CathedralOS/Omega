@@ -1886,6 +1886,7 @@ public const OP_IRQ_LOCK_USE: u8 = 175; // arg0 = lock_id (1..=15), arg1 = is_ir
 public const OP_LOCK_TRY: u8 = 176; // dst = bool ValId (or 0), arg0 = lock_id (1..=15), arg1 = irq_masked (0/1), imm = (rank_val << 8) | worker_id
 public const OP_BYTE_OBS: u8 = 177; // dst = ValId (TY_BOOL), arg0 = slice ValId (ptr to 16B hdr), imm = 1(no_nul)|2(valid_utf8)|4(ascii_only)|8(non_empty)
 public const OP_MATH_APP: u8 = 178; // INST_ERASED: dst = ValId (TY_BOOL), arg0 = DECL_MATH_DEF DeclId, arg1 = first_call_arg, imm = arg_count
+public const OP_FSQRT: u8 = 180; // same-width binary32/binary64 square root, nearest-even
 public const OP_INT_BIT_OP: u8 = 179; // dst = ValId (TY_U64|TY_U32), arg0 = ValId (same width), imm = BITOP_* (0=ctz, 1=clz, 2=bswap)
 
 // Scalar integer bit-count / byte-order / rotate opcodes for OP_INT_BIT_OP (matches wire tag 155):

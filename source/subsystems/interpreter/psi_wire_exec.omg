@@ -1,5 +1,7 @@
 // Psi wire machine execution loop and call-frame dispatch.
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/float/float.omg;
+use {omega}/language/core/float/float_operations.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_psi}/psi.omg;
 use psi_wire_codec.omg as pw_cod;
@@ -515,6 +517,26 @@ public machine eval_simple_op(
                 do_set_ptr(st, f, dst, pv, pf)
             },
             99 -> do_fpol(st, f, dst, rty, v0, v1, imm),
+            188 -> {
+                // Keep binary32 arithmetic at its own width. Convert only
+                // the wire carrier, preserving signed zero and subnormals.
+                transition {
+                    rty == |psi|::TY_F32 -> {
+                        let bits: u32 = (v0 & 4294967295u64) as u32;
+                        let operand: f32 = |float|::from_bits(bits);
+                        let root: f32 = |float_operations|::F32::square_root(operand);
+                        let result: u32 = |float|::to_bits(root);
+                        do_set(st, f, dst, result as u64)
+                    },
+                    rty == |psi|::TY_F64 -> {
+                        let operand: f64 = |float|::from_bits(v0);
+                        let root: f64 = |float_operations|::F64::square_root(operand);
+                        let result: u64 = |float|::to_bits(root);
+                        do_set(st, f, dst, result)
+                    },
+                    _ -> false
+                }
+            },
             101 -> do_fcvt_or_class(st, f, dst, rty, v0, imm),
             142 -> do_simd_bin(st, f, dst, rty, a0, a1, v0, v1, imm),
             143 -> do_simd_un(st, f, dst, rty, a0, v0, imm),

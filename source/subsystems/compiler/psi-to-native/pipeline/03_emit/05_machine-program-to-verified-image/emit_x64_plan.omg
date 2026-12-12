@@ -3284,6 +3284,39 @@ public machine emit_const_float_plan(
     }
 }
 
+// SQRTSS / SQRTSD can read a spilled operand directly. Use reserved
+// xmm5 only when the destination itself has no assigned register.
+public machine emit_fsqrt_plan(
+    plan: @|ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer,
+    vb: u64,
+    ins: |psi|::Inst,
+    carrier: u16
+) -> bool {
+    let source: u8 = |ra|::get_val_reg(plan, ins.arg0);
+    let destination: u8 = |ra|::get_val_reg(plan, ins.dst);
+    let target: u8 = match destination == |ra|::REG_NONE {
+        true -> 5,
+        _ -> destination
+    };
+    let prefix: u8 = match carrier == |psi|::TY_F64 {
+        true -> 242,
+        _ -> 243
+    };
+    let emitted: bool = match {
+        !|psi|::is_float_type(carrier) -> false,
+        source != |ra|::REG_NONE ->
+            |xops|::push_u8(out, prefix) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 81) && |xops|::push_u8(out, |xops|::x64_modrm_rr(target, source)),
+        vb <= 16777216 && ins.arg0 > 0 && ins.arg0 <= |psi|::MAX_VALS -> |xops|::x64_sse_rbp_reg(out, prefix, 81, target, |xops|::val_off(plan, vb, ins.arg0)),
+        _ -> false
+    };
+    emitted && match {
+        destination != |ra|::REG_NONE -> true,
+        vb <= 16777216 && ins.dst > 0 && ins.dst <= |psi|::MAX_VALS -> |xops|::x64_sse_rbp_reg(out, prefix, 17, target, |xops|::val_off(plan, vb, ins.dst)),
+        _ -> false
+    }
+}
+
 // Register-aware OP_FNEG (93): IEEE sign-bit XOR preserving NaN payload (rcx clobber declared in regalloc_plan).
 public machine emit_fneg_plan(
     plan: @|ra|::RegAllocPlan,

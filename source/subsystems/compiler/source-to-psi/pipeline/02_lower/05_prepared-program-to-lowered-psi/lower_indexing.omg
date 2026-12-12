@@ -7954,6 +7954,8 @@ machine finish_float_extremum(
 // either no operands or one already lowered operand.
 public data ExtremumStack {
     comparisons: [u64; 16];
+    unary: [u8; 16];
+    formats: [u16; 16];
     positions: [u64; 16];
     first: [|lcor|::ExprResult; 16];
     count: u64;
@@ -7968,6 +7970,7 @@ public machine begin_extremum(
     transition frame < 16 && (comparison == |psi|::FCMP_LT || comparison == |psi|::FCMP_GT) {
         true -> {
             stack.comparisons[frame] = comparison;
+            stack.unary[frame] = 0;
             stack.positions[frame] = position;
             stack.first[frame] = |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 };
             stack.count = frame + 1;
@@ -7995,6 +7998,22 @@ public machine accept_extremum_operand(
             let first: |lcor|::ExprResult = stack.first[frame];
             transition {
                 value.val_id == 0 || value.next_tok >= |lex|::TOK_LAST -> |lcor|::err_expr_d(ir, 156, position),
+                stack.unary[frame] != 0 -> {
+                    let result: u64 = match delimiter == |lex|::TOK_RPAREN && value.type_id == stack.formats[frame] && value.val_id < |psi|::MAX_VALS
+                            && ir.vals[value.val_id].type_id == value.type_id {
+                        true -> |lcor|::emit_val_inst_local(stack.unary[frame], value.type_id, value.val_id, 0, 0, position, ir),
+                        _ -> 0
+                    };
+                    stack.count = frame;
+                    match result > 0 {
+                        true -> |lcor|::ExprResult {
+                                val_id: result,
+                                type_id: value.type_id,
+                                next_tok: value.next_tok + 1
+                            },
+                        _ -> |lcor|::err_expr_d(ir, 156, position)
+                    }
+                },
                 first.val_id == 0 && delimiter == |lex|::TOK_COMMA -> {
                     stack.first[frame] = value;
                     |lcor|::ExprResult {
@@ -8011,6 +8030,63 @@ public machine accept_extremum_operand(
             }
         },
         _ -> |lcor|::err_expr(ir, 0)
+    }
+}
+
+// Resolve the format witness in the declaring module before accepting a
+// unary proof term. The projected argument must have exactly that format.
+machine begin_unary_meaning(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::SmallTokenStream,
+    token: u64,
+    base: u64,
+    scope_file: u64,
+    position: u64,
+    stack: @mutable ExtremumStack
+) -> bool
+    terminates?
+{
+    let frame: u64 = stack.count;
+    transition token > 1 && token < 120 && frame < 16 && |lcor|::ctok_kind(ts, token) == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, token + 1) == |lex|::TOK_IDENT
+            && |lcor|::ctok_kind(ts, token + 2) == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, token + 3) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, token + 4) == |lex|::TOK_IDENT
+            && |lcor|::ctok_kind(ts, token + 5) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, token + 6) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, token + 7) == |lex|::TOK_COMMA
+            && is_bundled_core_import(
+            src,
+            prog,
+            scope_file,
+            |lcor|::ctok_abs_start(ts, token + 1, base),
+            |lcor|::ctok_len(ts, token + 1),
+            "language/core/float/float_format.omg",
+            "float/float_format.omg"
+        ) && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, token + 4, base), |lcor|::ctok_len(ts, token + 4), "FloatFormat") {
+        true -> {
+            let name_start: u64 = |lcor|::ctok_abs_start(ts, token - 2, base);
+            let name_length: u64 = |lcor|::ctok_len(ts, token - 2);
+            let format_start: u64 = |lcor|::ctok_abs_start(ts, token + 6, base);
+            let format_length: u64 = |lcor|::ctok_len(ts, token + 6);
+            let operation: u8 = match {
+                |lcor|::span_eq(src, name_start, name_length, "negate") -> |psi|::OP_FNEG,
+                |lcor|::span_eq(src, name_start, name_length, "square_root") -> |psi|::OP_FSQRT,
+                _ -> 0
+            };
+            let carrier: u16 = match {
+                |lcor|::span_eq(src, format_start, format_length, "BINARY32") -> |psi|::TY_F32,
+                |lcor|::span_eq(src, format_start, format_length, "BINARY64") -> |psi|::TY_F64,
+                _ -> |psi|::TY_NONE
+            };
+            transition operation != 0 && carrier != |psi|::TY_NONE {
+                true -> {
+                    stack.unary[frame] = operation;
+                    stack.formats[frame] = carrier;
+                    stack.positions[frame] = position;
+                    stack.count = frame + 1;
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> false
     }
 }
 
@@ -8098,6 +8174,8 @@ machine lower_float_meaning(
                             _ -> |lcor|::err_expr(ir, position)
                         }
                     },
+                    token < 112 && |lcor|::span_eq(src, owner_start, owner_length, "FloatSemantics") && begin_unary_meaning(src, prog, ts, token + 8, base, scope_file, position, stack) ->
+                        |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: token + 16 },
                     |lcor|::span_eq(src, owner_start, owner_length, "FloatSemantics") && begin_extremum(stack, comparison, position) ->
                         |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: token + 8 },
                     _ -> |lcor|::err_expr(ir, position)

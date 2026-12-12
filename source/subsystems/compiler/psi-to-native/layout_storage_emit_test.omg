@@ -583,6 +583,73 @@ machine has_arm64_immediate(
     }
 }
 
+machine emit_scalar_square_roots(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    mutable plan: |ra|::RegAllocPlan;
+    // Ignore register fields but pin both the operation and scalar width.
+    require_true(check_root(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_F32, 0x00510FF3u32));
+    require_true(check_root(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_F64, 0x00510FF2u32));
+    require_true(check_root(prog, ir, cs, @mutable plan, out, 2, |psi|::TY_F32, 0x1E21C000u32));
+    require_true(check_root(prog, ir, cs, @mutable plan, out, 2, |psi|::TY_F64, 0x1E61C000u32));
+    machine check_root(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        plan: @mutable |ra|::RegAllocPlan,
+        out: @mutable |obuf|::OutputBuffer,
+        target: u8,
+        carrier: u16,
+        expected: u32
+    ) -> bool {
+        |psi|::reset_terminal_machine(ir);
+        |psi|::set_machine_address_bytes(ir, 8);
+        |obuf|::reset_output(out);
+        ir.decl_id = 10;
+        ir.ret_type = carrier;
+        ir.ok = true;
+        let source: u64 = read_operand(ir, carrier, 1);
+        let root: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: carrier, def_inst: 2, src_tok: 0 }, 0);
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FSQRT, type_id: carrier, dst: root, arg0: source, arg1: 0, imm: 0, src_tok: 0 }, 0);
+        let terminal: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: carrier, dst: 0, arg0: root, arg1: 0, imm: 0, src_tok: 0 }, 0);
+        _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+        |native|::emit_body_with_plan(target, prog, ir, cs, plan, out) && has_root(out, 0, target, expected)
+    }
+    machine has_root(
+        out: @|obuf|::OutputBuffer,
+        offset: u64,
+        target: u8,
+        expected: u32
+    ) -> bool
+        requires offset <= 65536u64
+        terminates by 65536u64 - offset
+    {
+        transition offset <= 65532 && offset + 4 <= out.len {
+            true -> {
+                let word: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+                transition {
+                    target == 2 && (word & 0xFFFFFC00u32) == expected -> true,
+                    target == 2 -> has_root(out, offset + 4, target, expected),
+                    (word & 0x00FFFFFFu32) == expected -> true,
+                    _ -> has_root(out, offset + 1, target, expected)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 // Decode an IMUL with a signed byte (0x6B) or signed 32-bit immediate (0x69).
 // Zero denotes a case that must keep the factor materialized.
 machine product_immediate_x64_emit(
@@ -716,7 +783,7 @@ machine read_operand(
     carrier: u16,
     position: u64
 ) -> u64 {
-    let width: u64 = match carrier == |psi|::TY_U32 {
+    let width: u64 = match carrier == |psi|::TY_U32 || carrier == |psi|::TY_F32 {
         true -> 4,
         _ -> 8
     };

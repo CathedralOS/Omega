@@ -274,7 +274,15 @@ machine lower_named_float_operations(
     let mismatch: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f32) -> f64 { |fp|::F64::maximum(left, right) }";
     require_true(|index|::scan_file(mismatch, ts, prog) && !lower_plain(mismatch, prog, mono, 1, ts, ir));
     let square_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::square_root(value) }";
-    require_true(|index|::scan_file(square_root, ts, prog) && !lower_plain(square_root, prog, mono, 1, ts, ir));
+    require_true(|index|::scan_file(square_root, ts, prog) && lower_plain(square_root, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FSQRT
+        && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].type_id == |psi|::TY_F64);
+    let narrow_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> f32 { |fp|::F32::square_root(value) }";
+    require_true(|index|::scan_file(narrow_root, ts, prog) && lower_plain(narrow_root, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FSQRT
+        && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].type_id == |psi|::TY_F32);
+    let wrong_width: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f32 { |fp|::F32::square_root(value) }";
+    require_true(|index|::scan_file(wrong_width, ts, prog) && !lower_plain(wrong_width, prog, mono, 1, ts, ir));
+    let second_argument: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> f32 { |fp|::F32::square_root(value, value) }";
+    require_true(|index|::scan_file(second_argument, ts, prog) && !lower_plain(second_argument, prog, mono, 1, ts, ir));
     let directed: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::fused_multiply_add_toward_zero(value, value, value) }";
     require_true(|index|::scan_file(directed, ts, prog) && !lower_plain(directed, prog, mono, 1, ts, ir));
 }

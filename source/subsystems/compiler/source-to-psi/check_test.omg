@@ -5989,6 +5989,156 @@ public trait FloatMeaningTests {
         terminates?;
 }
 
+machine float_root_binary64(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 457] = "use {omega}/language/core/float/float_operations.omg as fp; use {omega}/language/core/float/float_meaning.omg as fm; use {omega}/language/core/float/float_format.omg as fmt; use {omega}/language/core/proof/foundation.omg as p; machine main(value: f64) -> f64 ensures |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::FloatSemantics::square_root(|fmt|::FloatFormat::BINARY64, |fp|::F64::meaning(value))) { |fp|::F64::square_root(value) }";
+    require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine float_root_binary32(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 457] = "use {omega}/language/core/float/float_operations.omg as fp; use {omega}/language/core/float/float_meaning.omg as fm; use {omega}/language/core/float/float_format.omg as fmt; use {omega}/language/core/proof/foundation.omg as p; machine main(value: f32) -> f32 ensures |p|::Identity::<|fm|::FloatMeaning>( |fp|::F32::meaning(result), |fp|::FloatSemantics::square_root(|fmt|::FloatFormat::BINARY32, |fp|::F32::meaning(value))) { |fp|::F32::square_root(value) }";
+    require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine float_root_is_not_negation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 452] = "use {omega}/language/core/float/float_operations.omg as fp; use {omega}/language/core/float/float_meaning.omg as fm; use {omega}/language/core/float/float_format.omg as fmt; use {omega}/language/core/proof/foundation.omg as p; machine main(value: f64) -> f64 ensures |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::FloatSemantics::square_root(|fmt|::FloatFormat::BINARY64, |fp|::F64::meaning(value))) { |fp|::F64::negate(value) }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
+machine float_root_requires_declared_format(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 457] = "use {omega}/language/core/float/float_operations.omg as fp; use {omega}/language/core/float/float_meaning.omg as fm; use {omega}/language/core/float/float_format.omg as fmt; use {omega}/language/core/proof/foundation.omg as p; machine main(value: f64) -> f64 ensures |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::FloatSemantics::square_root(|fmt|::FloatFormat::BINARY32, |fp|::F64::meaning(value))) { |fp|::F64::square_root(value) }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine float_root_requires_format_module(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 458] = "use {omega}/language/core/float/float_operations.omg as fp; use {omega}/language/core/float/float_meaning.omg as fm; use {omega}/language/core/float/float_meaning.omg as fmt; use {omega}/language/core/proof/foundation.omg as p; machine main(value: f64) -> f64 ensures |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::FloatSemantics::square_root(|fmt|::FloatFormat::BINARY64, |fp|::F64::meaning(value))) { |fp|::F64::square_root(value) }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine float_absolute_identity(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 775] = "use {omega}/language/core/float/float_operations.omg as fp; use {omega}/language/core/float/float_meaning.omg as fm; use {omega}/language/core/float/float_format.omg as fmt; use {omega}/language/core/proof/foundation.omg as p; machine main(value: f64) -> f64 ensures (value == 0.0 && |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::F64::meaning(0.0))) || (value < 0.0 && |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::FloatSemantics::negate(|fmt|::FloatFormat::BINARY64, |fp|::F64::meaning(value)))) || (value != 0.0 && !(value < 0.0) && |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::F64::meaning(value))) { transition { value == 0.0 -> (0.0), value < 0.0 -> (|fp|::F64::negate(value)), _ -> (value) } }";
+    require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine float_absolute_must_negate_negative_values(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 756] = "use {omega}/language/core/float/float_operations.omg as fp; use {omega}/language/core/float/float_meaning.omg as fm; use {omega}/language/core/float/float_format.omg as fmt; use {omega}/language/core/proof/foundation.omg as p; machine main(value: f64) -> f64 ensures (value == 0.0 && |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::F64::meaning(0.0))) || (value < 0.0 && |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::FloatSemantics::negate(|fmt|::FloatFormat::BINARY64, |fp|::F64::meaning(value)))) || (value != 0.0 && !(value < 0.0) && |p|::Identity::<|fm|::FloatMeaning>( |fp|::F64::meaning(result), |fp|::F64::meaning(value))) { transition { value == 0.0 -> (0.0), value < 0.0 -> (value), _ -> (value) } }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
+machine ordered_float_guard_retains_false(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 150] = "machine main(value: f64) -> bool ensures (value < 0.0 && result) || (!(value < 0.0) && !result) { transition { value < 0.0 -> (true), _ -> (false) } }";
+    require_true(compile_and_check_mono(@source[..], ts, prog, mono, ir, cs));
+}
+
+machine unordered_float_is_not_greater(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 148] = "machine main(value: f64) -> bool ensures (value < 0.0 && result) || (value >= 0.0 && !result) { transition { value < 0.0 -> (true), _ -> (false) } }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
+machine ordered_float_guard_requires_same_value(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies FloatMeaningTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 162] = "machine main(value: f64, other: f64) -> bool ensures (other < 0.0 && result) || (!(other < 0.0) && !result) { transition { value < 0.0 -> (true), _ -> (false) } }";
+    require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine float_minimum_identity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

@@ -1892,6 +1892,7 @@ public const P_OP_FIXED_ARR_LEN: u8 = |pw_cod|::P_OP_FIXED_ARR_LEN;
 public const P_OP_FLOAT_CMP: u8 = |pw_cod|::P_OP_FLOAT_CMP;
 public const P_OP_FLOAT_CONST: u8 = |pw_cod|::P_OP_FLOAT_CONST;
 public const P_OP_FLOAT_FMA: u8 = |pw_cod|::P_OP_FLOAT_FMA;
+public const P_OP_FSQRT: u8 = |pw_cod|::P_OP_FSQRT;
 public const P_OP_FLOAT_POLICY: u8 = |pw_cod|::P_OP_FLOAT_POLICY;
 public const P_OP_FOREIGN_CALL: u8 = |pw_cod|::P_OP_FOREIGN_CALL;
 public const P_OP_GDT: u8 = |pw_cod|::P_OP_GDT;
