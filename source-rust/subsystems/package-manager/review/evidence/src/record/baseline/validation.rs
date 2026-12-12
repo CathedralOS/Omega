@@ -149,15 +149,15 @@ impl PackagePolicyBaseline {
             authority.service.validate_resolved()?;
             if authority.class == crate::record::PackageReviewDangerousAuthorityClass::ConsumerAudit
             {
-                let Ok(offset) =
-                    self.service_audits[audit_cursor..].binary_search(&authority.service)
+                let Some(offset) =
+                    super::lookup_sorted(&self.service_audits[audit_cursor..], &authority.service)
                 else {
                     return Err("consumer audit finding has no retained root policy registration");
                 };
                 audit_cursor += offset + 1;
             }
             let is_exposed = if let Some(services) = &exposed_services {
-                services.binary_search(&&authority.service).is_ok()
+                super::lookup_sorted(services, &&authority.service).is_some()
             } else {
                 self.callables
                     .callables
@@ -194,11 +194,13 @@ impl PackagePolicyBaseline {
             };
             if !callable
                 .declared_service_reach()
-                .is_some_and(|ceiling| ceiling.binary_search(&slack.service).is_ok())
+                .is_some_and(|ceiling| super::lookup_sorted(ceiling, &slack.service).is_some())
                 || !callable
                     .checked_service_reach()
                     .realized()
-                    .is_some_and(|realized| realized.binary_search(&slack.service).is_err())
+                    .is_some_and(|realized| {
+                        super::lookup_sorted(realized, &slack.service).is_none()
+                    })
             {
                 return Err(
                     "internal compiler error: authority slack does not match the recorded limit and actual reach",
@@ -209,18 +211,24 @@ impl PackagePolicyBaseline {
                 _ => {
                     let remaining = &self.dangerous_capabilities[class_cursor..];
                     let start = class_cursor
-                        + remaining.partition_point(|authority| authority.class < slack.class);
+                        + super::first_sorted_index_by(remaining, |authority| {
+                            authority.class < slack.class
+                        });
                     let end = start
-                        + self.dangerous_capabilities[start..]
-                            .partition_point(|authority| authority.class == slack.class);
+                        + super::first_sorted_index_by(
+                            &self.dangerous_capabilities[start..],
+                            |authority| authority.class == slack.class,
+                        );
                     class_cursor = end;
                     active_class_range = Some((slack.class, start, end));
                     (start, end)
                 }
             };
-            if self.dangerous_capabilities[class_start..class_end]
-                .binary_search_by(|authority| authority.service.cmp(&slack.service))
-                .is_err()
+            if super::lookup_sorted_by(
+                &self.dangerous_capabilities[class_start..class_end],
+                |authority| authority.service.cmp(&slack.service),
+            )
+            .is_none()
             {
                 return Err("authority slack has no matching dangerous capability");
             }
@@ -294,11 +302,11 @@ impl PackagePolicyBaseline {
                     PackagePolicySemanticDependencyConsumer::Callable(identity) => {
                         if last_callable != Some(identity) {
                             if callables_sorted {
-                                let offset = self.callables.callables[callable_cursor..]
-                                    .binary_search_by(|callable| callable.identity.cmp(identity))
-                                    .map_err(
-                                        |_| "package policy relation refers to an absent callable",
-                                    )?;
+                                let offset = super::lookup_sorted_by(
+                                    &self.callables.callables[callable_cursor..],
+                                    |callable| callable.identity.cmp(identity),
+                                )
+                                .ok_or("package policy relation refers to an absent callable")?;
                                 callable_cursor += offset + 1;
                             } else if !self
                                 .callables
@@ -353,11 +361,10 @@ impl PackagePolicyBaseline {
         &self,
         identity: &PackageReviewNominalIdentity,
     ) -> Option<&PackagePolicyCallable> {
-        self.callables
-            .callables
-            .binary_search_by(|callable| callable.identity.cmp(identity))
-            .ok()
-            .map(|index| &self.callables.callables[index])
+        super::lookup_sorted_by(&self.callables.callables, |callable| {
+            callable.identity.cmp(identity)
+        })
+        .map(|index| &self.callables.callables[index])
     }
 
     fn symbolic_demands(&self) -> Result<(), &'static str> {
@@ -427,19 +434,19 @@ fn exposes_sorted(
 ) -> bool {
     callable
         .published_service_reach()
-        .is_some_and(|services| services.binary_search(service).is_ok())
+        .is_some_and(|services| super::lookup_sorted(services, service).is_some())
         || callable
             .checked_service_reach()
             .realized()
-            .is_some_and(|services| services.binary_search(service).is_ok())
+            .is_some_and(|services| super::lookup_sorted(services, service).is_some())
         || callable
             .checked_service_reach()
             .concrete()
-            .is_some_and(|services| services.binary_search(service).is_ok())
+            .is_some_and(|services| super::lookup_sorted(services, service).is_some())
         || callable
             .unresolved_installation_reaches()
             .iter()
-            .any(|row| row.upper_bound().binary_search(service).is_ok())
+            .any(|row| super::lookup_sorted(row.upper_bound(), service).is_some())
         || callable
             .declared_synchronous_invocations()
             .into_iter()

@@ -518,8 +518,9 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
         };
         let mut count = 0usize;
         if let Some(indexed) = &materializations_by_destination {
-            let start =
-                indexed.partition_point(|(destination, _)| *destination < &demand.destination);
+            let start = first_sorted_index_by(indexed, |(destination, _)| {
+                *destination < &demand.destination
+            });
             for (destination, row_index) in &indexed[start..] {
                 if *destination != &demand.destination {
                     break;
@@ -875,6 +876,26 @@ impl<'a> Iterator for TopLevelArgs<'a> {
         self.position = self.input.len();
         Some(&self.input[start..])
     }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
 }
 
 #[cfg(test)]
