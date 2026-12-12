@@ -51,9 +51,9 @@ impl TerminalBuildBindingHost {
         {
             return Err(refuse());
         }
-        let disabled = fields
-            .binary_search_by(|field| field.path().cmp(&shape.disabled_path()))
-            .map_err(|_| refuse())?;
+        let disabled_path = shape.disabled_path();
+        let disabled = lookup_sorted_by(fields, |field| field.path().cmp(&disabled_path))
+            .ok_or_else(refuse)?;
         let disabled_backing = fields[disabled].backing().ok_or_else(refuse)?;
         let state = lock_state(&self.state).map_err(TerminalEffectRejection::new)?;
         let group = state
@@ -106,5 +106,33 @@ impl BindingState {
             return Err(TerminalEffectRejection::new(ISSUED_GROUP));
         };
         registration.select_provider(selection)
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }

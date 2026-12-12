@@ -171,6 +171,73 @@ public machine test_original_test_group_loan_authentication()
     );
     require_true(unsorted.status == |group_providers|::GROUP_LOAN_UNSORTED_FIELDS);
 
+    let sorted_keys4: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let ok_head: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
+        true,
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        @sorted_keys4[..],
+        4u64,
+        10u64
+    );
+    require_true(ok_head.status == |group_providers|::GROUP_LOAN_OK && ok_head.disabled_field_index == 0u64);
+    let ok_mid: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
+        true,
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        @sorted_keys4[..],
+        4u64,
+        30u64
+    );
+    require_true(ok_mid.status == |group_providers|::GROUP_LOAN_OK && ok_mid.disabled_field_index == 2u64);
+    let ok_tail: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
+        true,
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        @sorted_keys4[..],
+        4u64,
+        40u64
+    );
+    require_true(ok_tail.status == |group_providers|::GROUP_LOAN_OK && ok_tail.disabled_field_index == 3u64);
+    let missing_below: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
+        true,
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        @sorted_keys4[..],
+        4u64,
+        5u64
+    );
+    require_true(missing_below.status == |group_providers|::GROUP_LOAN_MISSING_DISABLED_FIELD);
+    let missing_gap: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
+        true,
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        @sorted_keys4[..],
+        4u64,
+        25u64
+    );
+    require_true(missing_gap.status == |group_providers|::GROUP_LOAN_MISSING_DISABLED_FIELD);
+
     let missing_disabled: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
         true,
         true,
@@ -179,8 +246,8 @@ public machine test_original_test_group_loan_authentication()
         true,
         true,
         true,
-        @sorted_keys[..],
-        3u64,
+        @sorted_keys4[..],
+        4u64,
         99u64
     );
     require_true(missing_disabled.status == |group_providers|::GROUP_LOAN_MISSING_DISABLED_FIELD);
