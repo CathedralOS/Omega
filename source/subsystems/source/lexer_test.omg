@@ -257,6 +257,22 @@ machine lex_file_qualifier(
         && small.tokens[8].kind == |lex|::TOK_BLOCKS && small.tokens[12].kind == |lex|::TOK_MATCH);
 }
 
+machine lex_compact_budget(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    mutable small: |lex|::SmallTokenStream = |lex|::SmallTokenStream { .. };
+    let full: [u8; 128] = ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;";
+    require_true(|lex|::lex_slice(@full[..], ts) && ts.count == 128);
+    require_true(!|lex|::lex_slice_small(@full[..], @mutable small) && !small.ok && small.count == 127 && small.err_pos == 127);
+    require_true(|lex|::lex_slice_small(@full[0..127], @mutable small) && small.ok && small.count == 127 && small.err_pos == 0);
+    let malformed: @[u8] = "1 /* unclosed";
+    require_true(!|lex|::lex_slice(malformed, ts) && !|lex|::lex_slice_small(malformed, @mutable small));
+    require_true(ts.err_pos == 2 && small.err_pos == ts.err_pos && ts.count == 1 && small.count == ts.count);
+}
+
 machine lex_empty(
     ts: @mutable |lex|::TokenStream
 )

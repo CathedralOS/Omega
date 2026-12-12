@@ -1886,74 +1886,77 @@ machine resolve_file_qualifier(
     };
 }
 
+data ScanResult [copy] {
+    count: u64;
+    err_pos: u64;
+    ok: bool;
+}
+
 public machine lex_slice(
     src: @[u8],
     ts: @mutable TokenStream
 ) -> bool {
-    reset_tokens(ts);
-    next_tok(src, 0, ts)
+    let result: ScanResult = scan(src, @mutable ts.tokens[..]);
+    ts.count = result.count;
+    ts.err_pos = result.err_pos;
+    ts.ok = result.ok;
+    result.ok
+}
+
+public machine lex_slice_small(
+    src: @[u8],
+    ts: @mutable SmallTokenStream
+) -> bool {
+    let result: ScanResult = scan(src, @mutable ts.tokens[..]);
+    ts.count = result.count;
+    ts.err_pos = result.err_pos;
+    ts.ok = result.ok;
+    result.ok
+}
+
+// A contract span has a smaller token budget and the same grammar. Slot
+// zero is reserved in both buffers. Fail at the first token that won't fit
+// and expose the successfully scanned prefix for diagnostics.
+machine scan(
+    src: @[u8],
+    tokens: @mutable [Token]
+) -> ScanResult {
+    next_tok(src, 0, tokens, 0)
 
     machine next_tok(
         src: @[u8],
         idx: u64,
-        ts: @mutable TokenStream
-    ) -> bool
+        tokens: @mutable [Token],
+        count: u64
+    ) -> ScanResult
         requires idx <= src.length
         terminates by src.length - idx
     {
         transition idx < src.length {
             true -> {
-                let st: LexStep = scan_one(src, idx, ts);
+                let st: LexStep = scan_one(src, idx, tokens, count);
                 let end_pos: u64 = st.end;
-                transition st.status {
-                    0u8 -> {
-                        let count: u64 = ts.count;
-                        transition count < 4095 && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx {
+                transition {
+                    st.status == STEP_SKIP && end_pos <= src.length && src.length - end_pos < src.length - idx -> next_tok(src, end_pos, tokens, count),
+                    st.status == STEP_EMIT && count < TOK_LAST && count + 1 < tokens.length && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx -> {
+                        let next: u64 = count + 1;
+                        tokens[next].kind = st.kind;
+                        tokens[next].start = st.start;
+                        tokens[next].len = end_pos - st.start;
+                        match st.kind == TOK_COLON2 {
                             true -> {
-                                let next: u64 = count + 1;
-                                ts.tokens[next].kind = st.kind;
-                                ts.tokens[next].start = st.start;
-                                ts.tokens[next].len = end_pos - st.start;
-                                match st.kind == TOK_COLON2 {
-                                    true -> {
-                                        resolve_file_qualifier(src, @mutable ts.tokens[..], next);
-                                    },
-                                    _ -> {
-                                    }
-                                };
-                                ts.count = next;
-                                next_tok(src, end_pos, ts)
+                                resolve_file_qualifier(src, tokens, next);
                             },
-                            _ -> fail_at(ts, st.start)
-                        }
+                            _ -> {
+                            }
+                        };
+                        next_tok(src, end_pos, tokens, next)
                     },
-                    1u8 -> {
-                        transition end_pos <= src.length && src.length - end_pos < src.length - idx {
-                            true -> next_tok(src, end_pos, ts),
-                            _ -> finish_ok(ts)
-                        }
-                    },
-                    _ -> fail_at(ts, st.start)
+                    _ -> ScanResult { count: count, err_pos: st.start, ok: false }
                 }
             },
-            _ -> finish_ok(ts)
+            _ -> ScanResult { count: count, err_pos: 0, ok: true }
         }
-    }
-
-    machine finish_ok(
-        ts: @mutable TokenStream
-    ) -> bool {
-        ts.ok = true;
-        true
-    }
-
-    machine fail_at(
-        ts: @mutable TokenStream,
-        pos: u64
-    ) -> bool {
-        ts.ok = false;
-        ts.err_pos = pos;
-        false
     }
 
     machine emit_step(
@@ -1979,7 +1982,8 @@ public machine lex_slice(
     machine scan_one(
         src: @[u8],
         idx: u64,
-        ts: @mutable TokenStream
+        tokens: @[Token],
+        count: u64
     ) -> LexStep
         requires idx < src.length
     {
@@ -1990,7 +1994,7 @@ public machine lex_slice(
             cls == 0 -> emit_ident_step(src, idx, ident_end(src, idx + 1)),
             cls >= 40 -> emit_step(idx, idx + 1, cls as u16),
             cls == 7 -> scan_multi_punct(src, idx),
-            cls == 1 -> start_int(src, idx, ts),
+            cls == 1 -> start_int(src, idx, tokens, count),
             cls == 6 -> check_slash(src, idx),
             cls == 4 -> scan_string(src, idx, idx + 1),
             cls == 5 -> scan_tick_start(src, idx, idx + 1),
@@ -2211,35 +2215,35 @@ public machine lex_slice(
     }
 
     machine is_in_use_path(
-        ts: @mutable TokenStream
+        tokens: @[Token],
+        n: u64
     ) -> bool {
-        let n: u64 = ts.count;
-        transition n > 0 && n < 4096 {
+        transition n > 0 && n < tokens.length {
             true -> {
-                let k: u16 = ts.tokens[n].kind;
+                let k: u16 = tokens[n].kind;
                 transition {
                     k == TOK_USE -> true,
-                    k == TOK_SLASH || k == TOK_MINUS -> walk(ts, n - 1),
+                    k == TOK_SLASH || k == TOK_MINUS -> walk(tokens, n - 1),
                     _ -> false
                 }
             },
             _ -> false
         }
         machine walk(
-            ts: @mutable TokenStream,
+            tokens: @[Token],
             i: u64
         ) -> bool
-            requires i < 4096
+            requires i < tokens.length
             terminates by i
         {
             transition i > 0 {
                 true -> {
-                    let k: u16 = ts.tokens[i].kind;
+                    let k: u16 = tokens[i].kind;
                     let is_path_tok: bool = k == TOK_IDENT || k == TOK_INT || (k >= 10 && k <= 39 && k != TOK_AS) || k == TOK_SLASH || k == TOK_MINUS
                         || k == TOK_DOT || k == TOK_LBRACE || k == TOK_RBRACE;
                     transition {
                         k == TOK_USE -> true,
-                        is_path_tok -> walk(ts, i - 1),
+                        is_path_tok -> walk(tokens, i - 1),
                         _ -> false
                     }
                 },
@@ -2251,11 +2255,12 @@ public machine lex_slice(
     machine start_int(
         src: @[u8],
         idx: u64,
-        ts: @mutable TokenStream
+        tokens: @[Token],
+        count: u64
     ) -> LexStep
         requires idx < src.length
     {
-        let in_use: bool = is_in_use_path(ts);
+        let in_use: bool = is_in_use_path(tokens, count);
         transition {
             in_use -> emit_ident_step(src, idx, ident_end(src, idx + 1)),
             idx + 1 < src.length -> check_int(src, idx, idx + 1),
@@ -2806,341 +2811,6 @@ public machine lex_slice(
         }
     }
 
-    machine check_dot(
-        src: @[u8],
-        idx: u64
-    ) -> LexStep
-        requires idx < src.length
-    {
-        transition idx + 1 < src.length {
-            true -> {
-                transition src[idx + 1] == 46 {
-                    true -> {
-                        transition idx + 2 < src.length && src[idx + 2] == 61 {
-                            true -> emit_step(idx, idx + 3, TOK_DOT2EQ),
-                            _ -> emit_step(idx, idx + 2, TOK_DOT2)
-                        }
-                    },
-                    _ -> emit_step(idx, idx + 1, TOK_DOT)
-                }
-            },
-            _ -> emit_step(idx, idx + 1, TOK_DOT)
-        }
-    }
-}
-
-// Compact 1-pointer lexer for short contract/domain/rank spans (3 KiB SmallTokenStream vs 98 KiB TokenStream).
-public machine lex_slice_small(
-    src: @[u8],
-    ts: @mutable SmallTokenStream
-) -> bool {
-    ts.count = 0;
-    ts.err_pos = 0;
-    ts.ok = false;
-    next_tok(src, 0, ts)
-
-    machine next_tok(
-        src: @[u8],
-        idx: u64,
-        ts: @mutable SmallTokenStream
-    ) -> bool
-        requires idx <= src.length
-        terminates by src.length - idx
-    {
-        transition idx < src.length {
-            true -> {
-                let st: LexStep = scan_one(src, idx);
-                let end_pos: u64 = st.end;
-                transition st.status {
-                    0u8 -> {
-                        transition ts.count < 127 && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx {
-                            true -> {
-                                let next: u64 = ts.count + 1;
-                                ts.tokens[next].kind = st.kind;
-                                ts.tokens[next].start = st.start;
-                                ts.tokens[next].len = end_pos - st.start;
-                                match st.kind == TOK_COLON2 {
-                                    true -> {
-                                        resolve_file_qualifier(src, @mutable ts.tokens[..], next);
-                                    },
-                                    _ -> {
-                                    }
-                                };
-                                ts.count = next;
-                                next_tok(src, end_pos, ts)
-                            },
-                            _ -> fail_at(ts, st.start)
-                        }
-                    },
-                    1u8 -> {
-                        transition end_pos <= src.length && src.length - end_pos < src.length - idx {
-                            true -> next_tok(src, end_pos, ts),
-                            _ -> finish_ok(ts)
-                        }
-                    },
-                    _ -> fail_at(ts, st.start)
-                }
-            },
-            _ -> finish_ok(ts)
-        }
-    }
-    machine finish_ok(
-        ts: @mutable SmallTokenStream
-    ) -> bool {
-        ts.ok = true;
-        true
-    }
-    machine fail_at(
-        ts: @mutable SmallTokenStream,
-        pos: u64
-    ) -> bool {
-        ts.ok = false;
-        ts.err_pos = pos;
-        false
-    }
-    machine emit_step(
-        start: u64,
-        end: u64,
-        kind: u16
-    ) -> LexStep {
-        LexStep { status: STEP_EMIT, kind: kind, start: start, end: end }
-    }
-    machine skip_step(
-        end: u64
-    ) -> LexStep {
-        LexStep { status: STEP_SKIP, kind: 0, start: 0, end: end }
-    }
-    machine fail_step(
-        pos: u64
-    ) -> LexStep {
-        LexStep { status: STEP_FAIL, kind: 0, start: pos, end: pos }
-    }
-    machine scan_one(
-        src: @[u8],
-        idx: u64
-    ) -> LexStep
-        requires idx < src.length
-    {
-        let b: u8 = src[idx];
-        transition {
-            b == 32 || b == 9 || b == 10 || b == 13 -> skip_step(idx + 1),
-            b >= 97 && b <= 122 && idx + 1 < src.length -> emit_ident(src, idx, check_ident_end(src, idx + 1)),
-            b >= 48 && b <= 57 && idx + 1 < src.length -> check_int(src, idx, idx + 1),
-            ((b >= 65 && b <= 90) || b == 95) && idx + 1 < src.length -> emit_ident(src, idx, check_ident_end(src, idx + 1)),
-            b == 47 -> check_slash(src, idx),
-            _ -> scan_punct(src, idx, b)
-        }
-    }
-    machine check_ident_end(
-        src: @[u8],
-        idx: u64
-    ) -> u64
-        requires idx <= src.length
-        ensures result >= idx && result <= src.length
-        terminates by src.length - idx
-    {
-        transition idx < src.length {
-            true -> {
-                let c: u8 = src[idx];
-                let ok: bool = (c >= 97 && c <= 122) || c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90);
-                transition ok {
-                    true -> check_ident_end(src, idx + 1),
-                    _ -> idx
-                }
-            },
-            _ -> idx
-        }
-    }
-    machine emit_ident(
-        src: @[u8],
-        start: u64,
-        end: u64
-    ) -> LexStep
-        requires start < end, end <= src.length
-    {
-        let len: u64 = end - start;
-        let b0: u8 = src[start];
-        let kind: u16 = match len >= 2 && len <= 10 && b0 >= 97 && b0 <= 122 && start < 1000000000 && start + 2 <= src.length && start + len <= src.length {
-            true -> classify_keyword(src, start, len),
-            _ -> TOK_IDENT
-        };
-        emit_step(start, end, kind)
-    }
-    machine check_int(
-        src: @[u8],
-        start: u64,
-        idx: u64
-    ) -> LexStep
-        requires start <= idx, idx < src.length
-        terminates by src.length - idx
-    {
-        let c: u8 = src[idx];
-        let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
-        let non_dec: bool = is_non_decimal_prefix(src, start, idx);
-        let dot_digit: bool = c == 46 && !non_dec && idx + 1 < src.length && is_digit(src[idx + 1]);
-        transition {
-            dot_digit -> emit_flt(src, start, check_float_end(src, idx + 1)),
-            is_ic && idx + 1 < src.length -> check_int(src, start, idx + 1),
-            is_ic -> emit_int(src, start, idx + 1),
-            _ -> emit_int(src, start, idx)
-        }
-    }
-    machine check_float_end(
-        src: @[u8],
-        idx: u64
-    ) -> u64
-        requires idx <= src.length
-        ensures result >= idx && result <= src.length
-        terminates by src.length - idx
-    {
-        transition idx < src.length {
-            true -> {
-                let c: u8 = src[idx];
-                let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
-                transition is_ic {
-                    true -> check_float_end(src, idx + 1),
-                    _ -> idx
-                }
-            },
-            _ -> idx
-        }
-    }
-    machine emit_flt(
-        src: @[u8],
-        start: u64,
-        end: u64
-    ) -> LexStep
-        requires start <= end, end <= src.length
-    {
-        transition validate_float_token(src, start, end - start) {
-            true -> emit_step(start, end, TOK_FLOAT),
-            _ -> fail_step(start)
-        }
-    }
-    machine emit_int(
-        src: @[u8],
-        start: u64,
-        end: u64
-    ) -> LexStep
-        requires start <= end, end <= src.length
-    {
-        let len: u64 = end - start;
-        transition {
-            len == 1 || validate_int_token(src, start, len) -> emit_step(start, end, TOK_INT),
-            !is_non_decimal_prefix(src, start, end) && validate_float_token(src, start, len) -> emit_step(start, end, TOK_FLOAT),
-            _ -> fail_step(start)
-        }
-    }
-    machine check_slash(
-        src: @[u8],
-        idx: u64
-    ) -> LexStep
-        requires idx < src.length
-    {
-        transition idx + 1 < src.length {
-            true -> {
-                let n: u8 = src[idx + 1];
-                transition {
-                    n == 37 -> emit_step(idx, idx + 2, TOK_SLASH_PCT),
-                    n == 124 -> emit_step(idx, idx + 2, TOK_SLASH_PIPE),
-                    n == 33 -> emit_step(idx, idx + 2, TOK_SLASH_BANG),
-                    _ -> emit_step(idx, idx + 1, TOK_SLASH)
-                }
-            },
-            _ -> emit_step(idx, idx + 1, TOK_SLASH)
-        }
-    }
-    machine scan_punct(
-        src: @[u8],
-        idx: u64,
-        b: u8
-    ) -> LexStep
-        requires idx < src.length
-    {
-        transition b {
-            123 -> emit_step(idx, idx + 1, TOK_LBRACE),
-            125 -> emit_step(idx, idx + 1, TOK_RBRACE),
-            40 -> emit_step(idx, idx + 1, TOK_LPAREN),
-            41 -> emit_step(idx, idx + 1, TOK_RPAREN),
-            91 -> emit_step(idx, idx + 1, TOK_LBRACKET),
-            93 -> emit_step(idx, idx + 1, TOK_RBRACKET),
-            59 -> emit_step(idx, idx + 1, TOK_SEMI),
-            44 -> emit_step(idx, idx + 1, TOK_COMMA),
-            64 -> emit_step(idx, idx + 1, TOK_AT),
-            43 -> emit_step(idx, idx + 1, TOK_PLUS),
-            42 -> emit_step(idx, idx + 1, TOK_STAR),
-            37 -> emit_step(idx, idx + 1, TOK_PERCENT),
-            126 -> emit_step(idx, idx + 1, TOK_TILDE),
-            94 -> emit_step(idx, idx + 1, TOK_CARET),
-            36 -> emit_step(idx, idx + 1, TOK_DOLLAR),
-            35 -> emit_step(idx, idx + 1, TOK_HASH),
-            63 -> emit_step(idx, idx + 1, TOK_QUESTION),
-            45 -> check_two(src, idx, 62, TOK_ARROW, TOK_MINUS),
-            58 -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON),
-            61 -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ),
-            33 -> check_two(src, idx, 61, TOK_NEQ, TOK_BANG),
-            60 -> check_cmp_shift(src, idx, 60, TOK_LE, TOK_SHL, TOK_LT),
-            62 -> check_cmp_shift(src, idx, 62, TOK_GE, TOK_SHR, TOK_GT),
-            38 -> check_two(src, idx, 38, TOK_AMP2, TOK_AMP),
-            124 -> check_two(src, idx, 124, TOK_PIPE2, TOK_PIPE),
-            46 -> check_dot(src, idx),
-            _ -> scan_eof_single(src, idx, b)
-        }
-    }
-    machine scan_eof_single(
-        src: @[u8],
-        idx: u64,
-        b: u8
-    ) -> LexStep
-        requires idx < src.length
-    {
-        transition {
-            (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95 -> emit_step(idx, idx + 1, TOK_IDENT),
-            b >= 48 && b <= 57 -> emit_step(idx, idx + 1, TOK_INT),
-            _ -> fail_step(idx)
-        }
-    }
-    machine check_two(
-        src: @[u8],
-        idx: u64,
-        second: u8,
-        kind2: u16,
-        kind1: u16
-    ) -> LexStep
-        requires idx < src.length
-    {
-        transition idx + 1 < src.length {
-            true -> {
-                transition src[idx + 1] == second {
-                    true -> emit_step(idx, idx + 2, kind2),
-                    _ -> emit_step(idx, idx + 1, kind1)
-                }
-            },
-            _ -> emit_step(idx, idx + 1, kind1)
-        }
-    }
-    machine check_cmp_shift(
-        src: @[u8],
-        idx: u64,
-        s2: u8,
-        k_eq: u16,
-        k_sh: u16,
-        k0: u16
-    ) -> LexStep
-        requires idx < src.length
-    {
-        transition idx + 1 < src.length {
-            true -> {
-                let nb: u8 = src[idx + 1];
-                transition {
-                    nb == 61 -> emit_step(idx, idx + 2, k_eq),
-                    nb == s2 -> emit_step(idx, idx + 2, k_sh),
-                    _ -> emit_step(idx, idx + 1, k0)
-                }
-            },
-            _ -> emit_step(idx, idx + 1, k0)
-        }
-    }
     machine check_dot(
         src: @[u8],
         idx: u64
