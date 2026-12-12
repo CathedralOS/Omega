@@ -311,7 +311,10 @@ pub(crate) mod lexical_context {
         } else {
             target
         };
-        let bindings: Vec<_> = if let Some(machine) = source.machine(declaration) {
+        let bindings: Vec<_> = if declaration.is_valid()
+            && source.symbols.get(declaration).kind == SymbolKind::Machine
+            && let Some(machine) = source.machine(declaration)
+        {
             if written.len() != machine.lifetime_parameters.len() {
                 return Err(error(
                     "explicit lifetime argument count differs from the selected declaration",
@@ -467,9 +470,10 @@ pub(crate) mod lexical_context {
         let Some(program) = program.filter(|_| callee.is_valid()) else {
             return Vec::new();
         };
-        let owner = match program.symbols.get(callee).kind {
+        let callee_symbol = program.symbols.get(callee);
+        let owner = match callee_symbol.kind {
             SymbolKind::Machine => callee,
-            SymbolKind::State => program.symbols.get(callee).parent,
+            SymbolKind::State => callee_symbol.parent,
             _ => return Vec::new(),
         };
         if !owner.is_valid() {
@@ -482,6 +486,35 @@ pub(crate) mod lexical_context {
         let Some(machine) = program.machine(owner) else {
             return Vec::new();
         };
+        if !machine.lexical_parent.is_valid() {
+            return Vec::new();
+        }
+        let first_ancestor = program.machines.get(machine.lexical_parent);
+        if !first_ancestor.lexical_parent.is_valid() {
+            let type_params = program.machine_type_parameters(first_ancestor);
+            let total = type_params.len() + first_ancestor.conformance_bounds.len();
+            if total == 0 {
+                return Vec::new();
+            }
+            let mut captured = Vec::with_capacity(total);
+            for parameter in type_params {
+                captured.push(typed::expression::StaticMachineArgument {
+                    symbol: parameter.symbol,
+                    path: vec![crate::lowerer::name::lower_name(&parameter.name)]
+                        .into_boxed_slice(),
+                    ..Default::default()
+                });
+            }
+            for bound in &first_ancestor.conformance_bounds {
+                captured.push(typed::expression::StaticMachineArgument {
+                    symbol: bound.binder,
+                    path: vec![crate::lowerer::name::lower_name(&bound.binder_name)]
+                        .into_boxed_slice(),
+                    ..Default::default()
+                });
+            }
+            return captured;
+        }
         let mut owners = Vec::new();
         let mut parent = machine.lexical_parent;
         let mut total = 0usize;

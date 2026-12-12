@@ -218,3 +218,42 @@ public machine should_rescan_trait_roots(
 ) -> bool {
     added_types
 }
+
+machine any_trait_has_refinement_clauses_loop(
+    trait_refinement_clause_counts: @[u64],
+    trait_index: u64
+) -> bool
+    requires trait_index <= trait_refinement_clause_counts.length
+    terminates by (trait_refinement_clause_counts.length - trait_index)
+{
+    transition trait_index < trait_refinement_clause_counts.length {
+        false -> false,
+        true ->
+            match trait_refinement_clause_counts[trait_index] > 0u64 {
+                true -> true,
+                false -> any_trait_has_refinement_clauses_loop(trait_refinement_clause_counts, trait_index + 1u64)
+            }
+    }
+}
+
+// Mirrors the program-wide early exit in `refinement_invocation_scopes` when
+// no trait in the program declares refinement clauses.
+public machine program_has_refinement_clauses(
+    trait_refinement_clause_counts: @[u64]
+) -> bool {
+    any_trait_has_refinement_clauses_loop(trait_refinement_clause_counts, 0u64)
+}
+
+public machine should_scan_refinement_invocations(
+    invocation_count: u64,
+    trait_refinement_clause_counts: @[u64]
+) -> bool {
+    invocation_count > 0u64 && program_has_refinement_clauses(trait_refinement_clause_counts)
+}
+
+// Mirrors the empty-roots short-circuit in `prepare`.
+public machine should_apply_callable_signature_requests(
+    root_count: u64
+) -> bool {
+    root_count > 0u64
+}
