@@ -1622,6 +1622,64 @@ public machine emit_array_field_read(
     }
 }
 
+// Contract and index operands use the same file-scoped policy lookup.
+// Strip only a policy actually present on the source value.
+public machine remove_integer_policy(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    tokens: @[|lex|::Token],
+    count: u64,
+    value: u64,
+    first: u64,
+    expected: u16,
+    owner: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires first <= 4090, value < |psi|::MAX_VALS
+    terminates?
+{
+    let a: u16 = |lcor|::stok_kind(tokens, count, first);
+    let qualified: bool = a == |lex|::TOK_PIPE && |lcor|::stok_kind(tokens, count, first + 1) == |lex|::TOK_IDENT && |lcor|::stok_kind(tokens, count, first + 2) == |lex|::TOK_PIPE
+        && |lcor|::stok_kind(tokens, count, first + 3) == |lex|::TOK_COLON2;
+    let last: u64 = match qualified {
+        true -> first + 4,
+        _ -> first
+    };
+    let start: u64 = |lcor|::stok_abs_start(tokens, count, first, base);
+    let tail: u64 = |lcor|::stok_abs_start(tokens, count, last, base);
+    let tail_len: u64 = |lcor|::stok_len(tokens, count, last);
+    let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
+        true -> prog.decls[owner].file_id,
+        _ -> prog.mods.active_fid
+    };
+    let source_ty: u16 = ir.vals[value].type_id;
+    let carrier: u16 = |psi|::strip_domains(prog, source_ty);
+    let source_mask: u64 = |psi|::type_domain_mask(prog, source_ty);
+    let bit: u8 = match |lcor|::stok_kind(tokens, count, last) == |lex|::TOK_IDENT && start <= tail && tail <= src.length && tail_len <= src.length - tail {
+        true -> |psi|::lookup_domain_bit_checked(src, prog, carrier, start, tail + tail_len - start, file),
+        _ -> 0
+    };
+    let removed: u64 = match {
+        bit == |arena|::DOM_BIT_WRAPPING -> |arena|::DOM_MASK_WRAPPING,
+        bit == |arena|::DOM_BIT_SATURATING -> |arena|::DOM_MASK_SATURATING,
+        bit == |arena|::DOM_BIT_TRAPPING -> |arena|::DOM_MASK_TRAPPING,
+        _ -> 0
+    };
+    let suffix: u16 = |lcor|::stok_kind(tokens, count, last + 1);
+    let dst_ty: u16 = |psi|::lookup_qual_type(prog, carrier, source_mask & (~removed));
+    let vid: u64 = match removed != 0 && (source_mask & removed) == removed && |psi|::int_bit_width(carrier) > 0 && carrier != |psi|::TY_BOOL
+            && dst_ty != |psi|::TY_NONE && (expected == |psi|::TY_NONE || |lcor|::domain_expectation_matches(prog, dst_ty, expected)) && suffix != |lex|::TOK_MINUS
+            && suffix != |lex|::TOK_PLUS && suffix != |lex|::TOK_EQ && |psi|::type_cleanup_decl(prog, dst_ty) == |psi|::type_cleanup_decl(prog, source_ty) {
+        true -> |lcor|::emit_val_inst_local(|psi|::OP_STRIP_DOMAIN, dst_ty, value, 0, removed, start, ir),
+        _ -> 0
+    };
+    transition vid > 0 {
+        true -> |lcor|::ExprResult { val_id: vid, type_id: dst_ty, next_tok: last + 1 },
+        _ -> |lcor|::err_expr_d(ir, 113, start)
+    }
+}
+
 public machine lower_contract_cast(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2337,44 +2395,11 @@ public machine lower_leaf_slice(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        transition ir.inst_count < |psi|::MAX_INSTS - 1 && ir.val_count < |psi|::MAX_VALS - 1 {
-            true -> write_fc(next_i, pos, bits, ty, ir),
+        let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_FLOAT, ty, 0, 0, bits, pos, ir);
+        transition value > 0 {
+            true -> |lcor|::ExprResult { val_id: value, type_id: ty, next_tok: next_i },
             _ -> |lcor|::err_expr_d(ir, 123, pos)
         }
-    }
-    machine write_fc(
-        next_i: u64,
-        pos: u64,
-        bits: u64,
-        ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires ir.inst_count < |psi|::MAX_INSTS - 1, ir.val_count < |psi|::MAX_VALS - 1
-        terminates?
-    {
-        let ni: u64 = ir.inst_count + 1;
-        let nv: u64 = ir.val_count + 1;
-        ir.vals[nv] = |psi|::Val {
-            kind: |psi|::VAL_OP_RESULT,
-            type_id: ty,
-            def_inst: ni,
-            src_tok: pos
-        };
-        ir.val_count = nv;
-        ir.insts[ni] = |psi|::Inst {
-            op: |psi|::OP_CONST_FLOAT,
-            type_id: ty,
-            dst: nv,
-            arg0: 0,
-            arg1: 0,
-            imm: bits,
-            src_tok: pos
-        };
-        ir.inst_flags[ni] = ir.erased_mode;
-        ir.inst_contract[ni] = 0;
-        ir.inst_invoke_bit[ni] = 0;
-        ir.inst_count = ni;
-        |lcor|::ExprResult { val_id: nv, type_id: ty, next_tok: next_i }
     }
 
     machine lower_int_lit(
@@ -2499,9 +2524,12 @@ public machine lower_leaf_slice(
             true -> find_erased_constant(ir, ir.inst_count, imm, neg_flag, ty, 32),
             _ -> 0
         };
-        transition {
-            reusable > 0 -> |lcor|::ExprResult { val_id: reusable, type_id: ty, next_tok: next_i },
-            ir.inst_count < |psi|::MAX_INSTS - 1 && ir.val_count < |psi|::MAX_VALS - 1 -> write_c(next_i, pos, imm, neg_flag, ty, ir),
+        let value: u64 = match reusable > 0 {
+            true -> reusable,
+            _ -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, ty, neg_flag, 0, imm, pos, ir)
+        };
+        transition value > 0 {
+            true -> |lcor|::ExprResult { val_id: value, type_id: ty, next_tok: next_i },
             _ -> |lcor|::err_expr_d(ir, 216, pos)
         }
     }
@@ -2526,41 +2554,6 @@ public machine lower_leaf_slice(
             },
             _ -> 0
         }
-    }
-    machine write_c(
-        next_i: u64,
-        pos: u64,
-        imm: u64,
-        neg_flag: u64,
-        ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires ir.inst_count < |psi|::MAX_INSTS - 1, ir.val_count < |psi|::MAX_VALS - 1
-        terminates?
-    {
-        let ni: u64 = ir.inst_count + 1;
-        let nv: u64 = ir.val_count + 1;
-        ir.vals[nv] = |psi|::Val {
-            kind: |psi|::VAL_CONST_INT,
-            type_id: ty,
-            def_inst: ni,
-            src_tok: pos
-        };
-        ir.val_count = nv;
-        ir.insts[ni] = |psi|::Inst {
-            op: |psi|::OP_CONST_INT,
-            type_id: ty,
-            dst: nv,
-            arg0: neg_flag,
-            arg1: 0,
-            imm: imm,
-            src_tok: pos
-        };
-        ir.inst_flags[ni] = ir.erased_mode;
-        ir.inst_contract[ni] = 0;
-        ir.inst_invoke_bit[ni] = 0;
-        ir.inst_count = ni;
-        |lcor|::ExprResult { val_id: nv, type_id: ty, next_tok: next_i }
     }
 
     machine lower_ident_read(

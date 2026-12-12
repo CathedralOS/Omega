@@ -470,9 +470,51 @@ machine load_and_index_queued_files(
             && !|pl_pool|::is_emittable_bundled_rel(@pool.buf[..], rel_s, rel_l);
         let is_omega_skip: bool = pkg_id == |arena|::PKG_OMEGA && !|pl_pool|::is_scannable_omega_rel(@pool.buf[..], rel_s, rel_l);
         transition {
+            is_bund_sys && |pl_pool|::buf_span_eq_lit(@pool.buf[..], rel_s, rel_l, "console.omg") && src_s <= |pl_pool|::POOL_CAP && avail_l <= |pl_pool|::POOL_CAP - src_s -> {
+                // Keep the library's result declaration and its invariant, without
+                // pulling every target-specific implementation into the project.
+                let end: u64 = src_s + avail_l;
+                let start: u64 = console_result_start(@pool.buf[0..end], src_s);
+                let stop: u64 = match start < end {
+                    true -> |index|::find_top_item_end_exact(@pool.buf[0..end], start, end),
+                    _ -> 0
+                };
+                transition stop > start && stop <= end {
+                    true -> {
+                        pool.file_src_start[cur] = start;
+                        pool.file_src_len[cur] = stop - start;
+                        pool.file_scanned[cur] = 3;
+                        transition {
+                            _ -> blocks? read_loop(pool, cur + 1, ts, prog)
+                        }
+                    },
+                    _ -> blocks? mark_bund_index_and_next(pool, cur, ts, prog)
+                }
+            },
             is_bund_sys -> blocks? mark_bund_index_and_next(pool, cur, ts, prog),
             is_omega_skip -> blocks? mark_skip_and_next(pool, cur, ts, prog),
             _ -> blocks? discover_uses(pool, cur, pkg_id, src_s, avail_l, ts, prog)
+        }
+    }
+
+    machine console_result_start(
+        source: @[u8],
+        offset: u64
+    ) -> u64
+        terminates?
+    {
+        let item: u64 = |index|::skip_stream_ws_and_comments(source, offset, source.length, false).next;
+        transition {
+            item >= source.length -> source.length,
+            |pl_pool|::buf_span_eq_lit(source, item, 20, "public data ByteRead") -> item,
+            |pl_pool|::buf_span_eq_lit(source, item, 4, "use ") -> {
+                let next: u64 = |index|::find_top_item_end_exact(source, item, source.length);
+                transition next > item && next < source.length {
+                    true -> console_result_start(source, next),
+                    _ -> source.length
+                }
+            },
+            _ -> source.length
         }
     }
 

@@ -914,6 +914,9 @@ public machine tok_kind(
         terminates?
     {
         transition {
+            // Declaration scanning owns the data keyword. A machine body
+            // can bind, borrow and project a local named data.
+            kind == |lex|::TOK_DATA -> (|lex|::TOK_IDENT),
             kind != |lex|::TOK_MUTABLE -> (kind),
             i > 0 && (ts.tokens[i - 1].kind == |lex|::TOK_AT || ts.tokens[i - 1].kind == |lex|::TOK_TICK_IDENT) -> (kind),
             i < ts.count && i < |lex|::TOK_LAST && local_name_token(ts.tokens[i + 1].kind) -> (kind),
@@ -4981,7 +4984,7 @@ public machine local_name_token(
 ) -> bool
     terminates?
 {
-    k == |lex|::TOK_IDENT || k == |lex|::TOK_WRITE || k == |lex|::TOK_MUTABLE || k == |lex|::TOK_BLOCKS
+    k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA || k == |lex|::TOK_WRITE || k == |lex|::TOK_MUTABLE || k == |lex|::TOK_BLOCKS
 }
 
 // An assignment names the binding. Only a projection or an explicit dereference writes through it.

@@ -2541,6 +2541,8 @@ public const IO_FS_METADATA: u64 = 19; // Filesystem::metadata(file: File) / met
 public const IO_ERROR_WRITE: u64 = 20; // ErrorConsole::write(slice: @[u8]) -> Unit
 public const IO_ERROR_WRITE_LINE: u64 = 21; // ErrorConsole::write_line(slice: @[u8]) -> Unit
 
+public const IO_CONSOLE_READ_BYTE: u64 = 22; // Console::read_byte() -> ByteRead
+
 public machine is_stream_write(
     kind: u64
 ) -> bool {

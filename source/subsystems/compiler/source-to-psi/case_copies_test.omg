@@ -837,6 +837,55 @@ machine check_atomic_retry_verdict(
     require_true(!|checker|::check_machine_prov(prog, @providers, ir, cs) && cs.err_kind == |cst|::CHK_PRIVATE_PROGRESS_UNPROVED && cs.err_inst == 2);
 }
 
+// A branch the entry did not visit can still finish through a direct
+// call to a retained unit return. No other callee earns that conclusion.
+machine check_unvisited_reader_unit_return(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable providers: |ptab|::ProviderTable;
+    mutable bodies: |progress|::Bodies;
+    |arena|::reset_providers(@mutable providers, 1);
+    require_true(run_backedge_ir(prog, ir, cs, |psi|::JUMP_ASM_BACKEDGE, true, true));
+    prog.decl_count = 2;
+    prog.decls[1] = |ptab|::Decl { kind: |arena|::DECL_MACHINE, .. };
+    prog.decls[2] = |ptab|::Decl { kind: |arena|::DECL_MACHINE, .. };
+    ir.decl_id = 1;
+    ir.insts[2].op = |psi|::OP_ATOMIC_LOAD;
+    ir.vals[1].kind = |psi|::VAL_OP_RESULT;
+    ir.insts[4].arg0 = 4;
+    ir.insts[4].imm = |psi|::JUMP_NORMAL;
+    ir.insts[5] = |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, arg0: 2, .. };
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    ir.blocks[4].inst_count = 2;
+    ir.blocks[4].term_inst = 6;
+    prog.term.dirty = 1;
+    require_true(!|checker|::check_machine_prov(prog, @providers, ir, cs) && cs.err_kind == |cst|::CHK_PRIVATE_PROGRESS_UNPROVED);
+    require_true(|checker|::check_and_retain_machine(prog, ir, @mutable bodies, cs) && bodies.needed);
+    mutable helper: |psi|::TerminalMachine;
+    |psi|::reset_terminal_machine(@mutable helper);
+    helper.decl_id = 2;
+    helper.ret_type = |psi|::TY_UNIT;
+    instruction(@mutable helper, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    block(@mutable helper, 1, 1);
+    helper.ok = true;
+    require_true(|checker|::check_and_retain_machine(prog, @helper, @mutable bodies, cs) && !bodies.incomplete);
+    require_true(|checker|::check_closed_progress_prov(prog, @bodies, 2, @providers, cs));
+    prog.private_progress_checked = true;
+    require_true(!|progress|::covers_reader(@prog.private_scope, 1));
+    require_true(|checker|::check_machine_prov(prog, @providers, ir, cs) && |publication|::publish_checked_body(prog, ir, cs).ok);
+    prog.private_image.insts[7].op = |psi|::OP_PARK;
+    require_true(!|checker|::check_machine_prov(prog, @providers, ir, cs) && cs.err_kind == |cst|::CHK_PRIVATE_PROGRESS_UNPROVED);
+    prog.private_image.insts[7].op = |psi|::OP_RETURN;
+    prog.private_image.insts[7].owner = 1;
+    require_true(!|checker|::check_machine_prov(prog, @providers, ir, cs) && cs.err_kind == |cst|::CHK_PRIVATE_PROGRESS_UNPROVED);
+}
+
 // Only executed reads contribute evidence, including at word boundaries.
 // Reusing the same arena for a different entry replaces the entire scope.
 machine check_private_progress_scope(

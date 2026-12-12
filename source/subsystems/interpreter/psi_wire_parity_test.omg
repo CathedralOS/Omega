@@ -10,6 +10,7 @@ use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
+use psi_wire_eval.omg as pw_evl;
 use psi_memory.omg as pmem;
 use psi_host.omg as phost;
 use native_provider_abi.omg as provider_abi;
@@ -447,6 +448,61 @@ machine signed_integer_float_conversion(
     }
 }
 
+machine console_byte_reads_preserve_budget_and_capability(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
+    m.entry_machine_id = 1;
+    prog.decls[1].kind = |arena|::DECL_DATA;
+    prog.decls[1].byte_size = 8;
+    prog.decls[1].align = 4;
+    m.decl_byte_sizes[1] = 8;
+    let ty: u16 = |psi|::TY_DATA_BASE + 1;
+    let first: u64 = add_v(ir, |psi|::VAL_OP_RESULT, ty);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IO_CALL, type_id: ty, dst: first, imm: |psi|::IO_CONSOLE_READ_BYTE,.. }, 0);
+    let second: u64 = add_v(ir, |psi|::VAL_OP_RESULT, ty);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IO_CALL, type_id: ty, dst: second, imm: |psi|::IO_CONSOLE_READ_BYTE,.. }, 0);
+    let zero: u64 = add_c(ir, |psi|::TY_U64, 0);
+    let ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, arg0: zero,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    mutable mem: |pmem|::PsiMemArena;
+    mutable env: |phost|::PsiHostEnv;
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    |phost|::reset_psi_host_env(@mutable env, 0);
+    let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(10000);
+    let denied: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    require_true(denied.host_err == |phost|::CHK_HOST_DENIED && !|phost|::input_pending(@env));
+
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_STDIN);
+    let bytes: [u8; 1] = [255];
+    require_true(|phost|::host_console_seed_stdin(@mutable env, @bytes[..]) == |phost|::CHK_HOST_OK);
+    let batch: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    require_true(batch.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && batch.host_calls == 2 && env.stdin_pos == 1);
+
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_STDIN);
+    env.stream_input = true;
+    let one: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    require_true(|phost|::input_pending(@env) && one.host_calls == 1);
+    let slot: u64 = env.pending_byte_result;
+    let two: |phost|::PsiHostRunResult = |phost|::psi_resume_after_byte(m, one, st, @mutable mem, @mutable env, 1, 255);
+    require_true(|phost|::input_pending(@env) && two.host_calls == 2 && env.pending_byte_result != slot);
+    require_true(|pw_cod|::mem_read_le(st, slot, 8) == 1095216660481u64);
+    let replay: |phost|::PsiHostRunResult = |phost|::psi_resume_after_byte(m, one, st, @mutable mem, @mutable env, 2, 0);
+    require_true(replay.host_err == |phost|::CHK_HOST_DENIED && |phost|::input_pending(@env));
+    let done: |phost|::PsiHostRunResult = |phost|::psi_resume_after_byte(m, two, st, @mutable mem, @mutable env, 0, 0);
+    require_true(done.outcome == batch.outcome && done.host_calls == batch.host_calls && done.steps_used == batch.steps_used && !|phost|::input_pending(@env));
+}
+
 machine run_host_io_check(
     m: @|pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState,
@@ -700,6 +756,50 @@ machine g3_projected_move_and_snapshot(
     let ok_a: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     let res: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 1000, st);
     require_true(ok_a && res.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && res.exit_code == 42);
+}
+
+machine reused_frame_clears_aggregate_and_vector_storage(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    |pw_cod|::reset_shapes(st, 0);
+    m.machine_param_count[1] = 0;
+    m.machine_param_count[2] = 2;
+    m.big_place_count = 1;
+    m.big_place_mslot[0] = 2;
+    m.big_place_pid[0] = 1;
+    m.big_place_size[0] = 56;
+    require_true(|pw_evl|::reserve_frame(m, st, 1, 0));
+    require_true(|pw_evl|::reserve_frame(m, st, 2, 1));
+    let start: u64 = st.frame_mem_end[0] as u64;
+    let end: u64 = st.frame_mem_end[1] as u64;
+    let record: u64 = |pw_cod|::place_addr(st, 1, 1);
+    let vector: u64 = |pw_cod|::slot(st.frame_places[1], 2, |pw_cod|::PSI_MAX_SLOTS);
+    match start > 0 && start < |pw_cod|::PSI_MAX_MEM && record < |pw_cod|::PSI_MAX_MEM - 56 && end > 0 && end < |pw_cod|::PSI_MAX_MEM && vector < |pw_cod|::PSI_MAX_SLOTS {
+        true -> {
+            require_true(start <= record && record + 56 <= end);
+            st.mem[start - 1] = 11;
+            st.mem[record + 8] = 22;
+            st.mem[record + 55] = 33;
+            st.mem[end - 1] = 44;
+            st.mem[end] = 55;
+            st.places_hi[vector] = 66;
+            require_true(|pw_evl|::reserve_frame(m, st, 2, 1));
+            require_true(st.mem[record + 8] == 0 && st.mem[record + 55] == 0 && st.mem[end - 1] == 0);
+            require_true(st.places_hi[vector] == 0);
+            require_true(st.mem[start - 1] == 11 && st.mem[end] == 55);
+        },
+        _ -> {
+            require_true(false);
+        }
+    };
 }
 
 // G4: OP_STORAGE_ADDR namespace/offset + tail-call frame reuse past PSI_MAX_FRAMES (1024).

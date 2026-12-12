@@ -1030,7 +1030,7 @@ public machine lower_inline_record_lit_by_did(
             |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> emit_read(src, prog, mono, cur + 1, pid, did, ty, ck, w_ty, pos, ir),
             cur < 4094 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE ->
                 emit_read(src, prog, mono, cur + 2, pid, did, ty, ck, w_ty, pos, ir),
-            cur < 4092 && (|lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, cur) == |lex|::TOK_DATA || |lcor|::tok_kind(ts, cur) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
+            cur < 4092 && (|lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, cur) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
                 step_f(src, prog, mono, prov, ts, cur, pid, did, ty, ck, w_ty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         }
@@ -2552,7 +2552,7 @@ machine lower_nested_inline_sum_case_by_did(
     {
         let m_slot: u64 = |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
         let k_cur: u16 = |lcor|::tok_kind(ts, cur);
-        let is_lbl: bool = k_cur == |lex|::TOK_IDENT || k_cur == |lex|::TOK_DATA || k_cur == |lex|::TOK_WRITE;
+        let is_lbl: bool = k_cur == |lex|::TOK_IDENT || k_cur == |lex|::TOK_WRITE;
         transition is_lbl && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && m_slot > 0 && m_slot < |arena|::MAX_MEMBERS {
             true -> eval_ib(src, prog, mono, prov, ts, cur + 2, pid, ck, ty, vi, k, m_slot, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 138, pos)
@@ -3268,7 +3268,7 @@ public machine lower_inline_sum_case_by_did(
     {
         let m_slot: u64 = |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
         let k_cur: u16 = |lcor|::tok_kind(ts, cur);
-        let is_lbl: bool = k_cur == |lex|::TOK_IDENT || k_cur == |lex|::TOK_DATA || k_cur == |lex|::TOK_WRITE;
+        let is_lbl: bool = k_cur == |lex|::TOK_IDENT || k_cur == |lex|::TOK_WRITE;
         transition is_lbl && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && m_slot > 0 && m_slot < |arena|::MAX_MEMBERS {
             true -> eval_ib(src, prog, mono, prov, ts, cur + 2, pid, ck, ty, vi, k, m_slot, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 138, pos)
@@ -3897,11 +3897,10 @@ public machine lower_one_simple_arg(
         ts,
         i + 2
     ) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_IDENT;
-    let is_fld_only: bool = i < 4093 && (|lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, i) == |lex|::TOK_DATA) && |lcor|::tok_kind(
+    let is_fld_only: bool = i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(
         ts,
-        i + 1
-    ) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && (|lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COMMA || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_RPAREN
-        || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_AS);
+        i + 2
+    ) == |lex|::TOK_IDENT && (|lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COMMA || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_RPAREN || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_AS);
     let is_cast_arg: bool = i < 4093 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_AS;
     let is_match_arg: bool = i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_MATCH;
     let is_blk_call: bool = i < 4090 && (|lcor|::tok_kind(ts, i) == |lex|::TOK_BLOCKS || |lcor|::tok_kind(ts, i) == |lex|::TOK_BLOCK) && (|lcor|::tok_kind(

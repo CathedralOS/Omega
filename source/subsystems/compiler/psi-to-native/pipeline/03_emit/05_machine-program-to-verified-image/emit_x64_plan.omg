@@ -1604,8 +1604,18 @@ public machine spill_one_param(
                     reg_k: reg_k,
                     stk_k: stk_k + 1
                 },
-            // SysV64 9..=16B aggregate: 2 regs if 2 fit, else 2 stack qwords.
-            sz <= 16 && off > 8 && reg_k + 2 <= reg_cnt ->
+            // SysV rounds the argument up to two words, but the local place
+            // owns only sz bytes. Keep the ABI padding out of its neighbor.
+            sz > 8 && sz < 16 && off >= sz && reg_k + 2 <= reg_cnt -> {
+                let tail_reg: u8 = |ra|::abi_arg_reg(arch, reg_k + 1);
+                |xops|::ArgCursor {
+                    ok: tail_reg != |ra|::REG_NONE && |xops|::emit_param_spill_typed(out, off, abi, reg_k, |psi|::TY_U64) && x64_mov_rr(out, 0, tail_reg)
+                        && emit_rax_store_exact(out, off - 8, sz - 8),
+                    reg_k: reg_k + 2,
+                    stk_k: stk_k
+                }
+            },
+            sz == 16 && off >= sz && reg_k + 2 <= reg_cnt ->
                 |xops|::ArgCursor {
                     ok: |xops|::emit_param_spill_typed(out, off, abi, reg_k, |psi|::TY_U64) && |xops|::emit_param_spill_typed(
                         out,
@@ -1617,17 +1627,17 @@ public machine spill_one_param(
                     reg_k: reg_k + 2,
                     stk_k: stk_k
                 },
-            sz <= 16 && off > 8 && stk_k <= |xops|::X64_STACK_WORDS - 2 ->
+            sz > 8 && sz <= 16 && off >= sz && stk_k <= |xops|::X64_STACK_WORDS - 2 ->
                 |xops|::ArgCursor {
                     ok: |xops|::emit_rbp_pos_load(out, 16 + shadow + stk_k * 8) && |xops|::emit_rbp_byte(out, 137, off) && |xops|::emit_rbp_pos_load(
                         out,
                         16 + shadow + (stk_k + 1) * 8
-                    ) && |xops|::emit_rbp_byte(out, 137, off - 8),
+                    ) && emit_rax_store_exact(out, off - 8, sz - 8),
                     reg_k: reg_k,
                     stk_k: stk_k + 2
                 },
             // SysV64 >16B aggregate: passed directly on stack in nw qwords.
-            nw > 0 && nw <= |xops|::X64_STACK_WORDS - stk_k ->
+            sz > 16 && off >= sz && nw > 0 && nw <= |xops|::X64_STACK_WORDS - stk_k ->
                 |xops|::ArgCursor {
                     ok: |xops|::emit_rbp_pos_lea_r10(out, 16 + shadow + stk_k * 8) && |xops|::emit_rbp_rex_byte(out, 76, 141, 157, off) && |xops|::emit_mem_copy(
                         out,
@@ -3951,6 +3961,32 @@ machine emit_fcvt(
     }
 }
 
+// Shift away the sign in the source width. In unsigned order finite
+// magnitudes precede infinity and all NaN payloads follow it. No floating
+// operation runs on the input, including signaling NaNs.
+public machine classify_xmm(
+    out: @mutable |obuf|::OutputBuffer,
+    reg: u8,
+    wide: bool,
+    kind: u64
+) -> bool {
+    let condition: u8 = match kind {
+        |psi|::FCLASS_IS_NAN -> 151, // seta
+        |psi|::FCLASS_IS_FINITE -> 146, // setb
+        |psi|::FCLASS_IS_INF -> 148, // sete
+        _ -> 0
+    };
+    condition != 0 && x64_movq_gpr_xmm(out, 0, reg) && (
+        match wide {
+            true ->
+                |xops|::push_u8(out, 72) && |xops|::push_u8(out, 209) && |xops|::push_u8(out, 224) && x64_mov_reg_imm64(out, 11, 0xffe0000000000000u64)
+                    && |xops|::push_u8(out, 76) && |xops|::push_u8(out, 57) && |xops|::push_u8(out, 216), // cmp rax, r11
+            _ -> |xops|::push_u8(out, 209) && |xops|::push_u8(out, 224) && |xops|::push_u8(out, 61) && |xops|::push_u32_le(out, 0xff000000u32)
+        }
+    ) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, condition) && |xops|::push_u8(out, 192) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182)
+        && |xops|::push_u8(out, 192)
+}
+
 // OP_FCLASS (97): is_nan / is_finite / is_inf
 machine emit_fclass(
     prog: @|pops|::ProgramArena,
@@ -3979,21 +4015,11 @@ machine emit_fclass(
             true -> 242,
             _ -> 243
         };
-        |xops|::emit_sse_rbp(out, pfx, 16, |xops|::val_off(plan, vb, ins.arg0)) && (
-            match is_f64 {
-                true -> |xops|::push_u8(out, 102),
-                _ -> true
-            }
-        ) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 46) && |xops|::push_u8(out, 192) // ucomiss/sd xmm0, xmm0
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(
+        |xops|::emit_sse_rbp(out, pfx, 16, |xops|::val_off(plan, vb, ins.arg0)) && classify_xmm(out, 0, is_f64, ins.imm) && |xops|::emit_rbp_byte(
             out,
-            match ins.imm == 0 {
-                true -> 154,
-                _ -> 155
-            }
-        ) && |xops|::push_u8(out, 192) // setp / setnp al
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx eax, al
-            && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst))
+            137,
+            |xops|::val_off(plan, vb, ins.dst)
+        )
     }
 }
 

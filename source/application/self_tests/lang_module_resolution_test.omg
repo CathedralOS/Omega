@@ -1061,6 +1061,23 @@ machine file_dependencies_span_the_project_pool()
     |fix|::require_true(|pl_pool|::file_deps_ready(@pool, last, empty) && !|pl_pool|::file_deps_ready(@pool, 0, empty));
 }
 
+machine imports_with_keyword_path_components(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "use domain/model.omg; use data/packet.omg as packet; use some/other.omg; machine use(x: u64) -> u64 { x }";
+    mutable uses: |pl_pool|::ParsedUseList;
+    |fix|::require_true(|lex|::lex_slice(src, ts));
+    |pl_pool|::extract_uses_from_tokens(src, ts, @mutable uses);
+    |fix|::require_true(uses.count == 3);
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(src, uses.rel_s[0], uses.rel_l[0], "domain/model.omg"));
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(src, uses.rel_s[1], uses.rel_l[1], "data/packet.omg"));
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(src, uses.rel_s[2], uses.rel_l[2], "some/other.omg"));
+}
+
 machine bundled_index_releases_only_the_trailing_source(
     ts: @mutable |lex|::TokenStream
 )
