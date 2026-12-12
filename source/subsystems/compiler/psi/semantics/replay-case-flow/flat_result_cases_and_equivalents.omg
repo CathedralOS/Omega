@@ -245,31 +245,45 @@ public machine flat_result_cases_insert_fact(
     }
 }
 
+// Both inputs are sorted by path. Each match consumes one row from each
+// input, so the output always fits and is already in path order.
 machine join_facts_loop(
-    left: @FlatResultCases,
-    right: @FlatResultCases,
-    out: @mutable FlatResultCases,
-    idx: u64,
-    limit: u64
-)
-    requires idx <= limit && limit <= RC_MAX_FACTS
+    left: @[ResultFactEntry],
+    right: @[ResultFactEntry],
+    joined: @mutable [ResultFactEntry],
+    left_index: u64,
+    right_index: u64,
+    written: u64
+) -> u64
+    requires left.length <= RC_MAX_FACTS && right.length <= RC_MAX_FACTS
+    requires left.length <= joined.length
+    requires left_index <= left.length && right_index <= right.length
+    requires written <= left_index
+    ensures result <= left.length
     reaches none
-    terminates by limit - idx
+    terminates by RC_MAX_FACTS * 2u64 - left_index - right_index
 {
-    transition idx < limit {
+    transition left_index < left.length && right_index < right.length {
+        false -> written,
         true -> {
-            let entry: ResultFactEntry = left.facts[idx];
-            let r: FactLookup = flat_result_cases_get_fact(right, entry.path);
-            match r.found {
-                true -> {
-                    _ = flat_result_cases_insert_fact(out, entry.path, entry.case_mask | r.case_mask);
-                },
+            let first: ResultFactEntry = left[left_index];
+            let second: ResultFactEntry = right[right_index];
+            let ordering: i8 = compact_path_cmp(first.path, second.path);
+            transition ordering < 0i8 {
+                true -> join_facts_loop(left, right, joined, left_index + 1u64, right_index, written),
                 false -> {
+                    transition ordering > 0i8 {
+                        true -> join_facts_loop(left, right, joined, left_index, right_index + 1u64, written),
+                        false -> {
+                            joined[written] = ResultFactEntry {
+                                path: first.path,
+                                case_mask: first.case_mask | second.case_mask
+                            };
+                            join_facts_loop(left, right, joined, left_index + 1u64, right_index + 1u64, written + 1u64)
+                        }
+                    }
                 }
-            };
-            join_facts_loop(left, right, out, idx + 1u64, limit)
-        },
-        _ -> {
+            }
         }
     }
 }
@@ -277,24 +291,27 @@ machine join_facts_loop(
 public machine flat_result_cases_join(
     left: @FlatResultCases,
     right: @FlatResultCases,
-    out: @mutable FlatResultCases
+    joined: @mutable FlatResultCases
 )
     reaches none
 {
-    out.len = 0u64;
+    joined.len = 0u64;
     transition left.has_root_type && right.has_root_type && left.root_type == right.root_type {
         false -> {
-            out.has_root_type = false;
-            out.root_type = 0u64;
+            joined.has_root_type = false;
+            joined.root_type = 0u64;
         },
         true -> {
-            out.has_root_type = true;
-            out.root_type = left.root_type;
-            let l_len: u64 = left.len;
-            let r_len: u64 = right.len;
-            transition l_len > 0u64 && r_len > 0u64 && l_len <= RC_MAX_FACTS && r_len <= RC_MAX_FACTS {
-                true -> join_facts_loop(left, right, out, 0u64, l_len),
-                _ -> {
+            joined.has_root_type = true;
+            joined.root_type = left.root_type;
+            let left_count: u64 = left.len;
+            let right_count: u64 = right.len;
+            transition left_count <= RC_MAX_FACTS && right_count <= RC_MAX_FACTS {
+                true -> {
+                    let count: u64 = join_facts_loop(@left.facts[..left_count], @right.facts[..right_count], @mutable joined.facts[..], 0u64, 0u64, 0u64);
+                    joined.len = count;
+                },
+                false -> {
                 }
             }
         }
