@@ -1,0 +1,504 @@
+// Stage 05 logical clause inputs, arithmetic policy validation, address
+// representation context, and mathematical formal checking. Mirrors `read/clauses/logical.rs`.
+
+public machine access_none(
+) -> u64 {
+    0u64
+}
+
+public machine access_shared(
+) -> u64 {
+    1u64
+}
+
+public machine access_mutable(
+) -> u64 {
+    2u64
+}
+
+public machine access_write_only(
+) -> u64 {
+    3u64
+}
+
+public machine merge_reference_access(
+    outer: u64,
+    inner: u64
+) -> u64 {
+    match (outer == access_mutable()) || (inner == access_mutable()) {
+        true -> access_mutable(),
+        false -> inner
+    }
+}
+
+public machine is_mutable_reference(
+    access: u64
+) -> bool {
+    (access == access_mutable()) || (access == access_write_only())
+}
+
+public machine policy_none(
+) -> u64 {
+    0u64
+}
+
+public machine policy_exact(
+) -> u64 {
+    1u64
+}
+
+public machine policy_wrapping(
+) -> u64 {
+    2u64
+}
+
+public machine policy_saturating(
+) -> u64 {
+    3u64
+}
+
+public machine policy_trapping(
+) -> u64 {
+    4u64
+}
+
+public machine tnode_constrained(
+) -> u64 {
+    1u64
+}
+
+public machine tnode_layout_storage(
+) -> u64 {
+    2u64
+}
+
+public machine tnode_builtin_fixed_int(
+) -> u64 {
+    3u64
+}
+
+public machine tnode_builtin_unbounded_int(
+) -> u64 {
+    4u64
+}
+
+public machine tnode_builtin_other(
+) -> u64 {
+    5u64
+}
+
+public machine tnode_type_alias(
+) -> u64 {
+    6u64
+}
+
+public machine tnode_invalid(
+) -> u64 {
+    7u64
+}
+
+public machine policy_ok(
+) -> u64 {
+    0u64
+}
+
+public machine policy_err_invalid_handle(
+) -> u64 {
+    1u64
+}
+
+public machine policy_err_alias_cycle(
+) -> u64 {
+    2u64
+}
+
+public machine policy_err_multiple(
+) -> u64 {
+    3u64
+}
+
+public machine policy_err_unbounded(
+) -> u64 {
+    4u64
+}
+
+public machine policy_err_non_integer(
+) -> u64 {
+    5u64
+}
+
+public data LogicalTypeNode [copy] {
+    kind: u64;
+    symbol_id: u64;
+    next_type: u64;
+    extra_non_exact: u64;
+}
+
+machine count_non_exact_loop(
+    policies: @[u64; 8],
+    count: u64,
+    pos: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match (pos < count) && (pos < 8u64) && (acc < 1000u64) {
+        false -> acc,
+        true -> {
+            let p: u64 = policies[pos];
+            let add: u64 = match (p == policy_wrapping()) || (p == policy_saturating()) || (p == policy_trapping()) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_non_exact_loop(policies, count, pos + 1u64, acc + add)
+        }
+    }
+}
+
+machine expanding_contains(
+    expanding: @[u64; 16],
+    len: u64,
+    sym: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos < len) && (pos < 16u64) {
+        false -> false,
+        true ->
+            match expanding[pos] == sym {
+                true -> true,
+                false -> expanding_contains(expanding, len, sym, pos + 1u64)
+            }
+    }
+}
+
+public data UnwrapCarrierResult [copy] {
+    status: u64;
+    atom_kind: u64;
+    total_non_exact: u64;
+}
+
+machine unwrap_carrier_loop(
+    nodes: @[LogicalTypeNode; 16],
+    node_count: u64,
+    current: u64,
+    non_exact: u64,
+    expanding: @mutable [u64; 16],
+    exp_len: u64,
+    fuel: u64
+) -> UnwrapCarrierResult
+    terminates?
+{
+    match (fuel > 0u64) && (current < node_count) && (current < 16u64) {
+        false -> UnwrapCarrierResult {
+                status: policy_err_invalid_handle(),
+                atom_kind: 0u64,
+                total_non_exact: non_exact
+            },
+        true -> {
+            let node: LogicalTypeNode = nodes[current];
+            match node.kind {
+                1u64 -> {
+                    let next_non_exact: u64 = match (non_exact < 1000u64) && (node.extra_non_exact <= (1000u64 - non_exact)) {
+                        true -> non_exact + node.extra_non_exact,
+                        false -> 1000u64
+                    };
+                    unwrap_carrier_loop(nodes, node_count, node.next_type, next_non_exact, expanding, exp_len, fuel - 1u64)
+                },
+                2u64 -> unwrap_carrier_loop(nodes, node_count, node.next_type, non_exact, expanding, exp_len, fuel - 1u64),
+                3u64 -> UnwrapCarrierResult {
+                        status: policy_ok(),
+                        atom_kind: tnode_builtin_fixed_int(),
+                        total_non_exact: non_exact
+                    },
+                4u64 -> UnwrapCarrierResult {
+                        status: policy_ok(),
+                        atom_kind: tnode_builtin_unbounded_int(),
+                        total_non_exact: non_exact
+                    },
+                5u64 -> UnwrapCarrierResult {
+                        status: policy_ok(),
+                        atom_kind: tnode_builtin_other(),
+                        total_non_exact: non_exact
+                    },
+                6u64 ->
+                    match expanding_contains(@$expanding, exp_len, node.symbol_id, 0u64) {
+                        true -> UnwrapCarrierResult {
+                                status: policy_err_alias_cycle(),
+                                atom_kind: 0u64,
+                                total_non_exact: non_exact
+                            },
+                        false ->
+                            match exp_len < 16u64 {
+                                true -> {
+                                    expanding[exp_len] = node.symbol_id;
+                                    unwrap_carrier_loop(nodes, node_count, node.next_type, non_exact, expanding, exp_len + 1u64, fuel - 1u64)
+                                },
+                                false -> UnwrapCarrierResult {
+                                        status: policy_err_alias_cycle(),
+                                        atom_kind: 0u64,
+                                        total_non_exact: non_exact
+                                    }
+                            }
+                    },
+                _ -> UnwrapCarrierResult {
+                        status: policy_err_invalid_handle(),
+                        atom_kind: 0u64,
+                        total_non_exact: non_exact
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_arithmetic_policies(
+    policies: @[u64; 8],
+    policy_count: u64,
+    nodes: @[LogicalTypeNode; 16],
+    node_count: u64,
+    base_type: u64
+) -> u64
+    terminates?
+{
+    let non_exact: u64 = count_non_exact_loop(policies, policy_count, 0u64, 0u64);
+    match non_exact == 0u64 {
+        true -> policy_ok(),
+        false -> {
+            mutable expanding: [u64; 16];
+            let unwrapped: UnwrapCarrierResult = unwrap_carrier_loop(nodes, node_count, base_type, non_exact, @mutable expanding, 0u64, 16u64);
+            match unwrapped.status != policy_ok() {
+                true -> unwrapped.status,
+                false ->
+                    match unwrapped.total_non_exact > 1u64 {
+                        true -> policy_err_multiple(),
+                        false ->
+                            match unwrapped.atom_kind {
+                                3u64 -> policy_ok(),
+                                4u64 -> policy_err_unbounded(),
+                                _ -> policy_err_non_integer()
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine addr_ctx_ordinary(
+) -> u64 {
+    0u64
+}
+
+public machine addr_ctx_target(
+) -> u64 {
+    1u64
+}
+
+public machine addr_ctx_binding(
+) -> u64 {
+    2u64
+}
+
+public machine addr_ok(
+) -> u64 {
+    0u64
+}
+
+public machine addr_err_identity(
+) -> u64 {
+    1u64
+}
+
+public machine addr_err_unserved(
+) -> u64 {
+    2u64
+}
+
+public data AddressCarrierResult [copy] {
+    status: u64;
+    carrier_bits: u64;
+}
+
+public machine resolve_address_carrier(
+    ctx_kind: u64,
+    target_bits: u64,
+    has_binding_model: bool,
+    binding_is_mathematical: bool,
+    binding_bits: u64
+) -> AddressCarrierResult {
+    match ctx_kind {
+        0u64 -> AddressCarrierResult { status: addr_ok(), carrier_bits: 64u64 },
+        1u64 -> AddressCarrierResult { status: addr_ok(), carrier_bits: target_bits },
+        _ ->
+            match has_binding_model {
+                false -> AddressCarrierResult { status: addr_err_unserved(), carrier_bits: 0u64 },
+                true ->
+                    match binding_is_mathematical {
+                        true -> AddressCarrierResult { status: addr_ok(), carrier_bits: binding_bits },
+                        false -> AddressCarrierResult { status: addr_err_identity(), carrier_bits: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine obs_entry(
+) -> u64 {
+    0u64
+}
+
+public machine obs_current(
+) -> u64 {
+    1u64
+}
+
+public machine input_found(
+) -> u64 {
+    0u64
+}
+
+public machine input_absent(
+) -> u64 {
+    1u64
+}
+
+public machine input_refuse_mutable_poststate(
+) -> u64 {
+    2u64
+}
+
+public data LogicalLeaf [copy] {
+    root_sym: u64;
+    field_sym: u64;
+    scalar_type: u64;
+    mutable_reference: bool;
+}
+
+public data LogicalInputLookup [copy] {
+    status: u64;
+    value_id: u64;
+    scalar_type: u64;
+}
+
+machine find_leaf_loop(
+    leaves: @[LogicalLeaf; 16],
+    leaf_count: u64,
+    root_sym: u64,
+    field_sym: u64,
+    pos: u64
+) -> u64
+    terminates?
+{
+    match (pos < leaf_count) && (pos < 16u64) {
+        false -> 16u64,
+        true -> {
+            let leaf: LogicalLeaf = leaves[pos];
+            match (leaf.root_sym == root_sym) && (leaf.field_sym == field_sym) {
+                true -> pos,
+                false -> find_leaf_loop(leaves, leaf_count, root_sym, field_sym, pos + 1u64)
+            }
+        }
+    }
+}
+
+public machine resolve_logical_input(
+    leaves: @[LogicalLeaf; 16],
+    leaf_count: u64,
+    observation: u64,
+    explicit_old: bool,
+    root_sym: u64,
+    field_sym: u64
+) -> LogicalInputLookup
+    terminates?
+{
+    let idx: u64 = find_leaf_loop(leaves, leaf_count, root_sym, field_sym, 0u64);
+    match idx < 16u64 {
+        false -> LogicalInputLookup { status: input_absent(), value_id: 0u64, scalar_type: 0u64 },
+        true -> {
+            let leaf: LogicalLeaf = leaves[idx];
+            match !explicit_old && (observation == obs_current()) && leaf.mutable_reference {
+                true -> LogicalInputLookup {
+                        status: input_refuse_mutable_poststate(),
+                        value_id: 0u64,
+                        scalar_type: 0u64
+                    },
+                false -> LogicalInputLookup {
+                        status: input_found(),
+                        value_id: idx + 1u64,
+                        scalar_type: leaf.scalar_type
+                    }
+            }
+        }
+    }
+}
+
+machine has_dup_in_slice_loop(
+    items: @[u64; 16],
+    len: u64,
+    target: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos < len) && (pos < 16u64) {
+        false -> false,
+        true ->
+            match items[pos] == target {
+                true -> true,
+                false -> has_dup_in_slice_loop(items, len, target, pos + 1u64)
+            }
+    }
+}
+
+machine check_pairwise_dups_loop(
+    items: @[u64; 16],
+    len: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos < len) && (pos < 16u64) {
+        false -> false,
+        true ->
+            match has_dup_in_slice_loop(items, pos, items[pos], 0u64) {
+                true -> true,
+                false -> check_pairwise_dups_loop(items, len, pos + 1u64)
+            }
+    }
+}
+
+machine check_cross_dups_loop(
+    left: @[u64; 16],
+    left_len: u64,
+    right: @[u64; 16],
+    right_len: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos < left_len) && (pos < 16u64) {
+        false -> false,
+        true ->
+            match has_dup_in_slice_loop(right, right_len, left[pos], 0u64) {
+                true -> true,
+                false -> check_cross_dups_loop(left, left_len, right, right_len, pos + 1u64)
+            }
+    }
+}
+
+public machine formals_have_duplicate(
+    type_args: @[u64; 16],
+    type_len: u64,
+    abstract_vals: @[u64; 16],
+    abstract_len: u64,
+    leaf_roots: @[u64; 16],
+    leaf_len: u64
+) -> bool
+    terminates?
+{
+    check_pairwise_dups_loop(type_args, type_len, 0u64) || check_pairwise_dups_loop(abstract_vals, abstract_len, 0u64) || check_pairwise_dups_loop(
+        leaf_roots,
+        leaf_len,
+        0u64
+    ) || check_cross_dups_loop(type_args, type_len, abstract_vals, abstract_len, 0u64) || check_cross_dups_loop(type_args, type_len, leaf_roots, leaf_len, 0u64)
+        || check_cross_dups_loop(abstract_vals, abstract_len, leaf_roots, leaf_len, 0u64)
+}

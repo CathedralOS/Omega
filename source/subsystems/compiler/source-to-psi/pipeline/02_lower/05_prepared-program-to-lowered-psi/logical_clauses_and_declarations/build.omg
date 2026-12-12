@@ -1,0 +1,8 @@
+use logical_clauses_and_declarations_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_logical_clauses_and_declarations" };
+    _ = builder.tests.group::<|tests|::Stage05LogicalClausesAndDeclarationsTests::run>();
+}
