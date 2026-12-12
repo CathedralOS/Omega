@@ -1273,31 +1273,45 @@ fn conventional_sum_layout_from_parts(
     if cases.is_empty() {
         return Err(TerminalLayoutError::EmptyStructuralType(structural_type));
     }
-    let common = common_fields
+    let mut complete = true;
+    let mut common = Vec::with_capacity(common_fields.len());
+    for field in common_fields
         .iter()
         .filter(|field| !field.relevance.is_erased())
-        .map(|field| field_shape(&field.field_type))
-        .collect::<Result<Vec<_>, _>>()?;
-    let payloads = cases
-        .iter()
-        .map(|case| {
-            case.fields
-                .iter()
-                .filter(|field| !field.relevance.is_erased())
-                .map(|field| field_shape(&field.field_type))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let Some(common) = common.into_iter().collect::<Option<Vec<_>>>() else {
+    {
+        match field_shape(&field.field_type)? {
+            Some(shape) => {
+                if complete {
+                    common.push(shape);
+                }
+            }
+            None => complete = false,
+        }
+    }
+    let mut payloads = Vec::with_capacity(if complete { cases.len() } else { 0 });
+    for case in cases {
+        let mut case_shapes = Vec::with_capacity(if complete { case.fields.len() } else { 0 });
+        for field in case
+            .fields
+            .iter()
+            .filter(|field| !field.relevance.is_erased())
+        {
+            match field_shape(&field.field_type)? {
+                Some(shape) => {
+                    if complete {
+                        case_shapes.push(shape);
+                    }
+                }
+                None => complete = false,
+            }
+        }
+        if complete {
+            payloads.push(case_shapes);
+        }
+    }
+    if !complete {
         return Ok(None);
-    };
-    let Some(payloads) = payloads
-        .into_iter()
-        .map(|fields| fields.into_iter().collect::<Option<Vec<_>>>())
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
+    }
     if let StructuralTypeShape::TargetSum { storage, .. } = &declaration.shape {
         let terminal_psi::StructuralSumStorage::Resolved(geometry) = storage else {
             return Err(TerminalLayoutError::UnsupportedStructuralSum(
@@ -1312,7 +1326,7 @@ fn conventional_sum_layout_from_parts(
         && payloads.len() == 2
         && payloads[0].is_empty()
         && payloads[1].len() == 1
-        && terminal_psi::sum_uses_zero_sentinel(declarations.values().copied(), declaration);
+        && terminal_psi::sum_uses_zero_sentinel_by(|id| declarations.get(id).copied(), declaration);
     if use_zero_sentinel {
         crate::evaluate_zero_sentinel_sum_layout(payloads[1][0])
     } else {
@@ -1417,6 +1431,10 @@ pub fn byte_sequence_shape(
 pub fn checked_align_up_u32(value: u32, alignment: u32) -> Option<u32> {
     if alignment == 0 {
         return None;
+    }
+    if alignment.is_power_of_two() {
+        let mask = alignment - 1;
+        return value.checked_add(mask).map(|v| v & !mask);
     }
     let remainder = value % alignment;
     if remainder == 0 {

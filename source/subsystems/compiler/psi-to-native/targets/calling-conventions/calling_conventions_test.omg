@@ -15,6 +15,8 @@ use callback_materializations.omg as cm;
 use call_plan_evaluation.omg as cpe;
 use plans.omg as pl;
 use boundary_values.omg as bv;
+use terminal_layout.omg as tl;
+use borrowed_storage.omg as bs;
 
 public data CallingConvBufs {
     hasher: |pi|::PlanHasher;
@@ -1132,4 +1134,237 @@ machine test_direct_only_system_v_and_aapcs64_plans(
     assert_true(|voc|::reg_eq(bufs.locs_out[9u64].register, |na|::reg_aarch64_x(10u8)));
     assert_true(|cpe|::plan_uses_extended_aarch64_inputs(arm_direct.policy, @bufs.params_out[0u64..10u64], @bufs.locs_out[0u64..11u64]));
     assert_true(|cpe|::plan_uses_direct_only_inputs(arm_direct.policy, @bufs.params_out[0u64..10u64], @bufs.locs_out[0u64..11u64]));
+}
+
+machine test_terminal_layout_and_borrowed_storage(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    // 1. Align-up power-of-two fast path, non-power-of-two fallback, and overflow checks.
+    let a1: |voc|::OptU32 = |tl|::checked_align_up_u32(13u32, 8u32);
+    let a2: |voc|::OptU32 = |tl|::checked_align_up_u32(16u32, 8u32);
+    let a3: |voc|::OptU32 = |tl|::checked_align_up_u32(13u32, 6u32);
+    let a4: |voc|::OptU32 = |tl|::checked_align_up_u32(4294967292u32, 8u32);
+    let a5: |voc|::OptU32 = |tl|::checked_align_up_u32(5u32, 0u32);
+    assert_true(a1.some && a1.value == 16u32);
+    assert_true(a2.some && a2.value == 16u32);
+    assert_true(a3.some && a3.value == 18u32);
+    assert_true(!a4.some && !a5.some);
+
+    // 2. Scalar & field shapes: unclosed refusal, u13 standalone (2,2), u24 field (3,4).
+    assert_true(|tl|::scalar_shape(|tl|::scalar_spec_none()).error == |tl|::LAYOUT_ERR_UNCLOSED_SCALAR);
+    let s_u13: |tl|::ShapeResult = |tl|::scalar_shape(|tl|::scalar_spec_int(13u16, false));
+    assert_true(s_u13.error == |tl|::LAYOUT_OK && |voc|::shape_eq(s_u13.shape, |voc|::shape_integer(2u32, 2u16)));
+
+    mutable f_u24: |tl|::StructuralFieldDecl = |tl|::empty_field(1u64, |tl|::FIELD_KIND_SCALAR);
+    f_u24.scalar = |tl|::scalar_spec_int(24u16, false);
+    let s_f24: |tl|::ShapeResult = |tl|::scalar_field_shape(f_u24, 1u64);
+    assert_true(s_f24.error == |tl|::LAYOUT_OK && |voc|::shape_eq(s_f24.shape, |voc|::shape_integer(3u32, 4u16)));
+
+    // 3. Resolve a catalog covering execution owners, owned sequences, vector128, nested arrays, sums, and cycles.
+    // Indices:
+    //  0: u32 primitive scalar
+    //  1: [u32; 4] fixed array (16B, align 4, vector128!)
+    //  2: [u32] owned ElementView (capacity 4 -> offset 8, stride 4, size 24, align 8)
+    //  3: ExecutionOwner BorrowingOpaque (linear + claim + lifetime_count=1 -> 8B, align 8)
+    //  4: Unowned BorrowingOpaque -> LAYOUT_ERR_UNCLOSED_OPAQUE
+    //  5: Tagged Sum { case 10: (), case 20: (u32) } -> tag 1B + pad 3B + u32 4B = 8B align 4
+    //  6: Zero-sentinel Sum { case 10: (), case 20: (u32) } -> 4B align 4
+    //  7: Record { f100: u32 (encoded u16 @0), f101: [u32; 4] (strided 8 @8), f102: byte_seq_view (@40), f103: Sum#5 (@56) } authored 64B align 8
+    //  8: Self-recursive record -> LAYOUT_ERR_RECURSIVE
+    //  9: [[u32; 4]; 2] nested fixed array -> 32B align 4
+    mutable decls: [|tl|::StructuralDecl; 10] = [
+        |tl|::empty_decl(10u64, |tl|::SHAPE_PRIMITIVE_SCALAR),
+        |tl|::empty_decl(20u64, |tl|::SHAPE_FIXED_ARRAY),
+        |tl|::empty_decl(30u64, |tl|::SHAPE_ELEMENT_VIEW),
+        |tl|::empty_decl(40u64, |tl|::SHAPE_BORROWING_OPAQUE),
+        |tl|::empty_decl(50u64, |tl|::SHAPE_BORROWING_OPAQUE),
+        |tl|::empty_decl(60u64, |tl|::SHAPE_SUM),
+        |tl|::empty_decl(70u64, |tl|::SHAPE_SUM),
+        |tl|::empty_decl(80u64, |tl|::SHAPE_RECORD),
+        |tl|::empty_decl(90u64, |tl|::SHAPE_RECORD),
+        |tl|::empty_decl(100u64, |tl|::SHAPE_FIXED_ARRAY)
+    ];
+    decls[0u64].scalar = |tl|::scalar_spec_int(32u16, false);
+
+    decls[1u64].referent_idx = 0u64;
+    decls[1u64].array_len = 4u64;
+
+    decls[2u64].referent_idx = 0u64;
+    decls[2u64].view_has_access = false;
+
+    decls[3u64].owns_linear_claim = true;
+    decls[3u64].multiplicity = |tl|::MULT_LINEAR;
+    decls[3u64].lifetime_count = 1u32;
+
+    decls[4u64].owns_linear_claim = true;
+    decls[4u64].multiplicity = |tl|::MULT_LINEAR;
+    decls[4u64].lifetime_count = 1u32;
+
+    decls[5u64].case_start = 0u64;
+    decls[5u64].case_len = 2u64;
+    decls[5u64].zero_sentinel_eligible = false;
+
+    decls[6u64].case_start = 0u64;
+    decls[6u64].case_len = 2u64;
+    decls[6u64].zero_sentinel_eligible = true;
+
+    decls[7u64].record_storage = |tl|::RECORD_STORAGE_AUTHORED;
+    decls[7u64].authored_byte_size = 64u64;
+    decls[7u64].authored_alignment = 8u64;
+    decls[7u64].field_start = 1u64;
+    decls[7u64].field_len = 4u64;
+
+    decls[8u64].field_start = 5u64;
+    decls[8u64].field_len = 1u64;
+
+    decls[9u64].referent_idx = 1u64;
+    decls[9u64].array_len = 2u64;
+
+    mutable fields: [|tl|::StructuralFieldDecl; 6] = [
+        |tl|::empty_field(1u64, |tl|::FIELD_KIND_SCALAR),
+        |tl|::empty_field(100u64, |tl|::FIELD_KIND_SCALAR),
+        |tl|::empty_field(101u64, |tl|::FIELD_KIND_STRUCTURAL),
+        |tl|::empty_field(102u64, |tl|::FIELD_KIND_BYTE_SEQ),
+        |tl|::empty_field(103u64, |tl|::FIELD_KIND_STRUCTURAL),
+        |tl|::empty_field(999u64, |tl|::FIELD_KIND_STRUCTURAL)
+    ];
+    // Field 0: sum case 20 payload u32
+    fields[0u64].scalar = |tl|::scalar_spec_int(32u16, false);
+
+    // Field 1: u32 stored as encoded u16 at offset 0
+    fields[1u64].scalar = |tl|::scalar_spec_int(32u16, false);
+    fields[1u64].storage_kind = |tl|::FIELD_STORAGE_ENCODED_SCALAR;
+    fields[1u64].byte_offset = 0u64;
+    fields[1u64].stored_scalar = |tl|::scalar_spec_int(16u16, false);
+
+    // Field 2: [u32; 4] strided at 8 bytes per element at offset 8 (32 bytes total: 8..40)
+    fields[2u64].nested_type_idx = 1u64;
+    fields[2u64].storage_kind = |tl|::FIELD_STORAGE_STRIDED_ARRAY;
+    fields[2u64].byte_offset = 8u64;
+    fields[2u64].element_stride = 8u64;
+
+    // Field 3: borrowed byte sequence view (16B) at offset 40 (40..56)
+    fields[3u64].byte_seq_kind = |tl|::BYTE_SEQ_BORROWED_VIEW;
+    fields[3u64].storage_kind = |tl|::FIELD_STORAGE_DIRECT;
+    fields[3u64].byte_offset = 40u64;
+
+    // Field 4: tagged sum #5 (8B) at offset 56 (56..64)
+    fields[4u64].nested_type_idx = 5u64;
+    fields[4u64].storage_kind = |tl|::FIELD_STORAGE_DIRECT;
+    fields[4u64].byte_offset = 56u64;
+
+    // Field 5: self-recursive link for decl 8
+    fields[5u64].nested_type_idx = 8u64;
+
+    let cases: [|tl|::StructuralCaseDecl; 2] = [
+        |tl|::StructuralCaseDecl { case_id: 10u64, field_start: 0u64, field_len: 0u64 },
+        |tl|::StructuralCaseDecl { case_id: 20u64, field_start: 0u64, field_len: 1u64 }
+    ];
+    let seq_bounds: [|tl|::OwnedSeqBound; 1] = [|tl|::OwnedSeqBound { type_id: 30u64, capacity: 4u64 }];
+    let exec_owners: [|tl|::ExecutionOwnerHome; 1] = [|tl|::ExecutionOwnerHome { type_idx: 3u64, bytes: 8u32, alignment: 8u16 }];
+    let no_witnesses: [u64; 0] = [];
+
+    mutable states: [u8; 10];
+    mutable shapes: [|tl|::ShapeResult; 10];
+    |tl|::resolve_all_structural_shapes(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        @seq_bounds[..],
+        @exec_owners[..],
+        @no_witnesses[..],
+        @mutable states[..],
+        @mutable shapes[..]
+    );
+    assert_true(shapes[0u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[0u64].shape, |voc|::shape_integer(4u32, 4u16)));
+    assert_true(shapes[1u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[1u64].shape, |voc|::shape_integer(16u32, 4u16)));
+    assert_true(shapes[2u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[2u64].shape, |voc|::shape_integer(24u32, 8u16)));
+    assert_true(shapes[3u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[3u64].shape, |voc|::shape_integer(8u32, 8u16)));
+    assert_true(shapes[4u64].error == |tl|::LAYOUT_ERR_UNCLOSED_OPAQUE);
+    assert_true(shapes[5u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[5u64].shape, |voc|::shape_integer(8u32, 4u16)));
+    assert_true(shapes[6u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[6u64].shape, |voc|::shape_integer(4u32, 4u16)));
+    assert_true(shapes[7u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[7u64].shape, |voc|::shape_integer(64u32, 8u16)));
+    assert_true(shapes[8u64].error == |tl|::LAYOUT_ERR_RECURSIVE);
+    assert_true(shapes[9u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[9u64].shape, |voc|::shape_integer(32u32, 4u16)));
+
+    // 4. Vector128, scalar array storage, borrowed slice descriptor, and parameter shapes.
+    assert_true(|tl|::is_internal_vector128_type(@decls[..], @fields[..], 1u64, shapes[1u64].shape));
+    let v128_a64: |voc|::ValueShape = |tl|::internal_owned_value_shape(|voc|::POLICY_AAPCS64, shapes[1u64].shape, true, true);
+    let v128_sv_off: |voc|::ValueShape = |tl|::internal_owned_value_shape(|voc|::POLICY_SYSTEM_V_AMD64, shapes[1u64].shape, true, true);
+    assert_true(|voc|::shape_eq(v128_a64, |voc|::shape_vector128(4u16)));
+    assert_true(|voc|::shape_eq(v128_sv_off, shapes[1u64].shape));
+
+    let sas: |tl|::ScalarArrayStorage = |tl|::scalar_array_storage(@decls[..], @shapes[..], 9u64);
+    assert_true(sas.valid && sas.count == 8u64 && sas.stride == 4u32 && sas.element_bytes == 4u32);
+
+    let fs_borrowed_seq: |tl|::ShapeResult = |tl|::formal_storage_shape(@decls[..], @shapes[..], 2u64, |tl|::ACCESS_SHARED_BORROW);
+    assert_true(fs_borrowed_seq.error == |tl|::LAYOUT_OK && |voc|::shape_eq(fs_borrowed_seq.shape, |voc|::shape_integer(16u32, 8u16)));
+    assert_true(|tl|::element_view_length_at(decls[2u64], false, |tl|::ACCESS_OWNED).value == 0u32);
+    assert_true(|tl|::element_view_length_at(decls[2u64], true, |tl|::ACCESS_SHARED_BORROW).value == 8u32);
+    assert_true(|tl|::is_native_view_descriptor_at(decls[2u64], true, |tl|::ACCESS_SHARED_BORROW));
+    assert_true(!|tl|::is_native_view_descriptor(decls[2u64]));
+
+    let bidx: |tl|::BorrowedElementResult = |tl|::borrowed_element_index(shapes[0u64].shape, |tl|::PATH_SEG_FIXED_INDEX, 3u64, 0u64, 0u64);
+    assert_true(bidx.some && !bidx.has_selector && bidx.fixed_offset == 12u32);
+
+    let p_opq: |voc|::OptValueShape = |tl|::structural_parameter_shape(@decls[..], @shapes[..], 4u64, |tl|::ACCESS_SHARED_BORROW, |tl|::MULT_AFFINE);
+    assert_true(p_opq.some && |voc|::shape_eq(p_opq.shape, |voc|::shape_integer(8u32, 8u16)));
+
+    // 5. Borrowed storage recipe collection on Record #7 (encoded scalar + strided array + byte_seq + tagged sum).
+    mutable active: [bool; 10];
+    mutable out_f: [|bs|::BorrowedFieldRecipe; 8];
+    mutable out_d: [|bs|::BorrowedDiscriminatorRecipe; 4];
+    mutable out_t: [|bs|::BorrowedCaseTag; 8];
+    mutable out_o: [|bs|::BorrowedOpaqueRecipe; 4];
+    mutable out_p: [|bs|::StoragePathSegment; 32];
+    mutable out_r: [|bs|::StorageRepetition; 8];
+    let bs_res: |bs|::BorrowedStorageSummary = |bs|::collect_borrowed_storage(
+        @decls[..],
+        @shapes[..],
+        @fields[..],
+        @cases[..],
+        7u64,
+        @mutable active[..],
+        @mutable out_f[..],
+        @mutable out_d[..],
+        @mutable out_t[..],
+        @mutable out_o[..],
+        @mutable out_p[..],
+        @mutable out_r[..]
+    );
+    assert_true(bs_res.ok && bs_res.root_type_id == 80u64 && bs_res.byte_size == 64u32 && bs_res.alignment == 8u16);
+    assert_true(bs_res.field_count == 3u64 && bs_res.discriminator_count == 1u64 && bs_res.case_tag_count == 2u64 && bs_res.opaque_count == 1u64);
+    // Field 0: f100 logical u32, stored u16 at offset 0
+    assert_true(out_f[0u64].byte_offset == 0u32 && out_f[0u64].logical_scalar.bits == 32u16 && out_f[0u64].stored_scalar.bits == 16u16);
+    // Field 1: f101[0] u32 at offset 8 with 1 repetition (len=4, stride=8!)
+    assert_true(out_f[1u64].byte_offset == 8u32 && out_f[1u64].rep_len == 1u64 && out_f[1u64].rep_start == 0u64 && out_r[0u64].byte_stride == 8u32
+        && out_r[0u64].length == 4u64);
+    // Opaque 0: f102 byte sequence at offset 40, size 16
+    assert_true(out_o[0u64].byte_offset == 40u32 && out_o[0u64].byte_size == 16u32);
+    // Discriminator 0: f103 tagged sum at offset 56, tag size 4, cases 10->0 and 20->1
+    assert_true(out_d[0u64].tag_byte_offset == 56u32 && out_d[0u64].tag_byte_size == 4u8 && out_d[0u64].tag_len == 2u64);
+    assert_true(out_t[0u64].case_id == 10u64 && out_t[0u64].native_tag == 0u64 && out_t[1u64].case_id == 20u64 && out_t[1u64].native_tag == 1u64);
+    // Field 2: f103::case20.f1 u32 at offset 56 + 4 = 60
+    assert_true(out_f[2u64].byte_offset == 60u32 && out_f[2u64].path_len == 3u64);
+
+    // Zero-sentinel sum #6 has no tagged discriminator recipe -> rejected.
+    let zs_res: |bs|::BorrowedStorageSummary = |bs|::collect_borrowed_storage(
+        @decls[..],
+        @shapes[..],
+        @fields[..],
+        @cases[..],
+        6u64,
+        @mutable active[..],
+        @mutable out_f[..],
+        @mutable out_d[..],
+        @mutable out_t[..],
+        @mutable out_o[..],
+        @mutable out_p[..],
+        @mutable out_r[..]
+    );
+    assert_true(!zs_res.ok);
+    assert_true(bufs.clobbers.length == 48u64);
 }
