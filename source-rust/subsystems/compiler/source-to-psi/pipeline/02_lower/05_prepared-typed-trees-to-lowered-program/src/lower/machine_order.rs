@@ -389,25 +389,39 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
     for (slot, machine) in module.machines.iter().enumerate() {
         slot_by_id[machine.id.get() as usize] = Some(slot);
     }
-    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut callee_offsets = Vec::with_capacity(count + 1);
+    let mut callee_values = Vec::new();
+    callee_offsets.push(0);
     for (slot, machine) in module.machines.iter().enumerate() {
-        let mut deps: Vec<usize> = machine
-            .module_invocations()
-            .filter_map(|call| {
-                slot_by_id
-                    .get(call.inputs.callee.get() as usize)
-                    .copied()
-                    .flatten()
-            })
-            .filter(|&callee_slot| callee_slot != slot)
-            .collect();
-        if deps.len() > 1 {
-            if !deps.is_sorted() {
-                deps.sort_unstable();
+        let row_start = callee_values.len();
+        for call in machine.module_invocations() {
+            if let Some(callee_slot) = slot_by_id
+                .get(call.inputs.callee.get() as usize)
+                .copied()
+                .flatten()
+                && callee_slot != slot
+            {
+                callee_values.push(callee_slot);
             }
-            deps.dedup();
         }
-        callees[slot] = deps;
+        if callee_values.len() - row_start > 1 {
+            let row = &mut callee_values[row_start..];
+            if !row.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !row.is_sorted() {
+                    row.sort_unstable();
+                }
+                let mut write_cursor = row_start + 1;
+                for read_cursor in (row_start + 1)..callee_values.len() {
+                    let candidate = callee_values[read_cursor];
+                    if candidate != callee_values[write_cursor - 1] {
+                        callee_values[write_cursor] = candidate;
+                        write_cursor += 1;
+                    }
+                }
+                callee_values.truncate(write_cursor);
+            }
+        }
+        callee_offsets.push(callee_values.len());
     }
 
     // Condense the direct call graph into Tarjan SCCs so mutually-recursive
@@ -419,7 +433,9 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
     let mut tarjan_stack = Vec::new();
     let mut call_stack: Vec<(usize, usize)> = Vec::new();
     let mut scc_of = vec![usize::MAX; count];
-    let mut sccs: Vec<Vec<usize>> = Vec::new();
+    let mut scc_offsets = Vec::with_capacity(count + 1);
+    let mut scc_values = Vec::with_capacity(count);
+    scc_offsets.push(0);
     let mut next_index = 0u32;
     for start in 0..count {
         if index_of[start] != u32::MAX {
@@ -433,8 +449,9 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
         call_stack.push((start, 0));
         while let Some((v, edge_pos)) = call_stack.last_mut() {
             let v = *v;
-            if *edge_pos < callees[v].len() {
-                let w = callees[v][*edge_pos];
+            let row_callees = &callee_values[callee_offsets[v]..callee_offsets[v + 1]];
+            if *edge_pos < row_callees.len() {
+                let w = row_callees[*edge_pos];
                 *edge_pos += 1;
                 if index_of[w] == u32::MAX {
                     index_of[w] = next_index;
@@ -452,33 +469,35 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
                     lowlink[parent] = lowlink[parent].min(lowlink[v]);
                 }
                 if lowlink[v] == index_of[v] {
-                    let scc_id = sccs.len();
-                    let mut members = Vec::new();
+                    let scc_id = scc_offsets.len() - 1;
+                    let member_start = scc_values.len();
                     while let Some(member) = tarjan_stack.pop() {
                         on_stack[member] = false;
                         scc_of[member] = scc_id;
-                        members.push(member);
+                        scc_values.push(member);
                         if member == v {
                             break;
                         }
                     }
+                    let members = &mut scc_values[member_start..];
                     if members.len() > 1 && !members.is_sorted() {
                         members.sort_unstable();
                     }
-                    sccs.push(members);
+                    scc_offsets.push(scc_values.len());
                 }
             }
         }
     }
 
-    let scc_count = sccs.len();
-    let mut scc_callers: Vec<Vec<usize>> = vec![Vec::new(); scc_count];
+    let scc_count = scc_offsets.len() - 1;
+    let mut caller_counts = vec![0usize; scc_count];
+    let mut scc_dep_edges: Vec<(usize, usize)> = Vec::new();
     let mut remaining_callees = vec![0usize; scc_count];
     let mut deps = Vec::new();
-    for (scc_id, members) in sccs.iter().enumerate() {
+    for scc_id in 0..scc_count {
         deps.clear();
-        for &slot in members {
-            for &callee_slot in &callees[slot] {
+        for &slot in &scc_values[scc_offsets[scc_id]..scc_offsets[scc_id + 1]] {
+            for &callee_slot in &callee_values[callee_offsets[slot]..callee_offsets[slot + 1]] {
                 let dep_scc = scc_of[callee_slot];
                 if dep_scc != scc_id {
                     deps.push(dep_scc);
@@ -493,32 +512,57 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
         }
         remaining_callees[scc_id] = deps.len();
         for &dep_scc in &deps {
-            scc_callers[dep_scc].push(scc_id);
+            caller_counts[dep_scc] += 1;
+            scc_dep_edges.push((dep_scc, scc_id));
         }
     }
+    let mut scc_caller_offsets = Vec::with_capacity(scc_count + 1);
+    let mut total_scc_edges = 0usize;
+    scc_caller_offsets.push(0);
+    for &caller_count in &caller_counts {
+        total_scc_edges += caller_count;
+        scc_caller_offsets.push(total_scc_edges);
+    }
+    let mut scc_caller_values = vec![0usize; total_scc_edges];
+    // Reuse `caller_counts` as per-SCC write cursors.
+    caller_counts.copy_from_slice(&scc_caller_offsets[..scc_count]);
+    for (dep_scc, caller_scc) in scc_dep_edges {
+        let cursor = caller_counts[dep_scc];
+        scc_caller_values[cursor] = caller_scc;
+        caller_counts[dep_scc] = cursor + 1;
+    }
+
     let mut frontier: Vec<usize> = (0..scc_count)
         .filter(|&scc_id| remaining_callees[scc_id] == 0)
         .collect();
     let mut next = Vec::new();
-    let mut waves: Vec<Vec<usize>> = Vec::new();
+    let mut wave_offsets = Vec::new();
+    let mut wave_values = Vec::with_capacity(count);
+    wave_offsets.push(0);
     while !frontier.is_empty() {
         next.clear();
-        let mut wave_slots = Vec::new();
+        let wave_start = wave_values.len();
         for &scc_id in &frontier {
-            wave_slots.extend_from_slice(&sccs[scc_id]);
-            for &caller_scc in &scc_callers[scc_id] {
+            for &slot in &scc_values[scc_offsets[scc_id]..scc_offsets[scc_id + 1]] {
+                if is_active[slot] {
+                    wave_values.push(slot);
+                }
+            }
+            for &caller_scc in
+                &scc_caller_values[scc_caller_offsets[scc_id]..scc_caller_offsets[scc_id + 1]]
+            {
                 remaining_callees[caller_scc] -= 1;
                 if remaining_callees[caller_scc] == 0 {
                     next.push(caller_scc);
                 }
             }
         }
-        wave_slots.retain(|&slot| is_active[slot]);
-        if !wave_slots.is_empty() {
-            if wave_slots.len() > 1 && !wave_slots.is_sorted() {
-                wave_slots.sort_unstable();
+        if wave_values.len() > wave_start {
+            let wave_slice = &mut wave_values[wave_start..];
+            if wave_slice.len() > 1 && !wave_slice.is_sorted() {
+                wave_slice.sort_unstable();
             }
-            waves.push(wave_slots);
+            wave_offsets.push(wave_values.len());
         }
         std::mem::swap(&mut frontier, &mut next);
     }
@@ -534,14 +578,15 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
     let mut dirty_slots: Vec<usize> = initial_dirty.to_vec();
     let mut deferred: Vec<(usize, Option<Plan>)> = Vec::new();
 
-    for wave in waves {
+    for wave_index in 0..wave_offsets.len().saturating_sub(1) {
+        let wave = &wave_values[wave_offsets[wave_index]..wave_offsets[wave_index + 1]];
         let (planned_wave, next_carried): (Vec<(usize, Plan)>, Option<ReusableModuleAnalyses>) = {
             let module = &*module;
             let walks =
                 ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty_slots);
             let planned = if wave.len() >= 2 {
                 use worker_budget::prelude::*;
-                let mut jobs: Vec<(usize, usize)> = wave.into_iter().enumerate().collect();
+                let mut jobs: Vec<(usize, usize)> = wave.iter().copied().enumerate().collect();
                 jobs.sort_unstable_by(|&(a_ord, a_idx), &(b_ord, b_idx)| {
                     (module.machines[b_idx].blocks.len(), a_ord)
                         .cmp(&(module.machines[a_idx].blocks.len(), b_ord))
@@ -558,7 +603,8 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
                     .map(|(_, index, planned)| (index, planned))
                     .collect()
             } else {
-                wave.into_iter()
+                wave.iter()
+                    .copied()
                     .map(|index| (index, plan(&walks, &module.machines[index])))
                     .collect()
             };
