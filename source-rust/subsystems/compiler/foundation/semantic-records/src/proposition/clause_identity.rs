@@ -248,32 +248,34 @@ impl ClauseIdentity {
                 .validate_float_meaning()
                 .map_err(crate::PropositionError::InvalidFloatMeaningClause);
         }
+        let left = self.values.get(self.left as usize).ok_or_else(invalid)?;
+        let right = self.values.get(self.right as usize).ok_or_else(invalid)?;
+        if left.carrier != right.carrier {
+            return Err(invalid());
+        }
         if self.values.iter().any(|value| {
             matches!(value.carrier, ClauseCarrier::FloatMeaning(_))
                 || matches!(value.operand, ClauseOperand::FloatMeaning(_))
         }) {
             return Err(invalid());
         }
-        let left = self.values.get(self.left as usize).ok_or_else(invalid)?;
-        let right = self.values.get(self.right as usize).ok_or_else(invalid)?;
-        if left.carrier != right.carrier {
-            return Err(invalid());
-        }
         for (position, value) in self.values.iter().enumerate() {
             match &value.operand {
                 ClauseOperand::ProjectedInput(subject) => {
-                    if !matches!(value.carrier, ClauseCarrier::Structural(_))
-                        || !subject
-                            .path
-                            .iter()
-                            .any(|step| matches!(step, ScalarReadProjection::Index(_)))
-                        || subject.path.iter().any(|step| {
-                            matches!(
-                                step,
-                                ScalarReadProjection::Extent | ScalarReadProjection::Alignment
-                            )
-                        })
-                    {
+                    if !matches!(value.carrier, ClauseCarrier::Structural(_)) {
+                        return Err(invalid());
+                    }
+                    let mut has_index = false;
+                    for step in &subject.path {
+                        match step {
+                            ScalarReadProjection::Index(_) => has_index = true,
+                            ScalarReadProjection::Extent | ScalarReadProjection::Alignment => {
+                                return Err(invalid());
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !has_index {
                         return Err(invalid());
                     }
                     for index in subject.indices() {

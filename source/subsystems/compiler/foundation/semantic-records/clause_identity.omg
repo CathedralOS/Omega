@@ -10,6 +10,7 @@ public const CARRIER_SCALAR_INT: u8 = 2u8;
 public const CARRIER_SCALAR_FLOAT: u8 = 3u8;
 public const CARRIER_STRUCTURAL: u8 = 4u8;
 public const CARRIER_FLOAT_MEANING: u8 = 5u8;
+public const CARRIER_SCALAR_ADDRESS: u8 = 6u8;
 
 public const DECL_SOURCE_ABSTRACT: u8 = 0u8;
 public const DECL_SOURCE_SUPPLIED: u8 = 1u8;
@@ -123,7 +124,7 @@ public machine clause_declaration_selected_digest(
 machine is_scalar_carrier(
     kind: u8
 ) -> bool {
-    kind == CARRIER_SCALAR_BOOL || kind == CARRIER_SCALAR_INT || kind == CARRIER_SCALAR_FLOAT
+    kind == CARRIER_SCALAR_BOOL || kind == CARRIER_SCALAR_INT || kind == CARRIER_SCALAR_FLOAT || kind == CARRIER_SCALAR_ADDRESS
 }
 
 machine value_is_portable(
@@ -195,6 +196,28 @@ public machine clause_is_portable(
     match count <= values.length {
         true -> portable_loop(values, count, 0u64),
         false -> false
+    }
+}
+
+// Mirrors `ClauseIdentity::integer_subjects`: checks whether both sides are matching
+// non-address integer scalar terms in a portable identity clause.
+public machine clause_has_integer_subjects(
+    values: @[ClauseValueEntry],
+    count: u64,
+    left_index: u32,
+    right_index: u32
+) -> bool {
+    let left_slot: u64 = left_index as u64;
+    let right_slot: u64 = right_index as u64;
+    match count <= values.length && left_slot < count && right_slot < count {
+        false -> false,
+        true -> {
+            let left_entry: ClauseValueEntry = values[left_slot];
+            let right_entry: ClauseValueEntry = values[right_slot];
+            let left_ok: bool = left_entry.carrier.kind == CARRIER_SCALAR_INT && left_entry.operand_kind == OPERAND_SCALAR && left_entry.scalar_matches_carrier;
+            let right_ok: bool = right_entry.carrier.kind == CARRIER_SCALAR_INT && right_entry.operand_kind == OPERAND_SCALAR && right_entry.scalar_matches_carrier;
+            left_ok && right_ok && left_entry.carrier.id_or_format == right_entry.carrier.id_or_format && clause_is_portable(values, count)
+        }
     }
 }
 
