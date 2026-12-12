@@ -39,6 +39,7 @@ public trait CodecTests {
 machine require_ok(
     cond: bool
 )
+    ensures cond
     crashes? Trap
 {
     match cond {
@@ -570,6 +571,92 @@ public trait PublishTests {
         bufs: @mutable PublishTestBufs
     )
         crashes? Trap;
+}
+
+public machine test_scalar_leaf_program(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    // A signed shift count, widened result, and Boolean return exercise every
+    // operand layout across a sealed public envelope.
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::check");
+    let word: |scalar|::ScalarType = |scalar|::unsigned_type(13);
+    let wide: |scalar|::ScalarType = |scalar|::unsigned_type(32);
+    let flag: |scalar|::ScalarType = |scalar|::boolean_type();
+    bufs.input.params[0] = |scalar|::ScalarValue { id: 1, scalar_type: word };
+    bufs.input.params[1] = |scalar|::ScalarValue { id: 2, scalar_type: |scalar|::signed_type(64) };
+    bufs.input.param_count = 2;
+    bufs.input.ops[0] = operation(1, |scalar|::WRAPPING_INTEGER_SHIFT_LEFT, word, 1, 2);
+    bufs.input.ops[1] = operation(2, |scalar|::INTEGER_BITWISE_NOT, word, 3, 0);
+    bufs.input.ops[2] = operation(3, |scalar|::SATURATING_INTEGER_MULTIPLY, word, 4, 1);
+    bufs.input.ops[3] = operation(4, |scalar|::INTEGER_WIDEN, wide, 5, 0);
+    bufs.input.ops[4] = operation(5, |scalar|::INTEGER_LESS_OR_EQUAL, flag, 6, 1);
+    bufs.input.ops[5] = operation(6, |scalar|::BOOLEAN_CONSTANT, flag, 0, 0);
+    bufs.input.ops[5].constant = 1;
+    bufs.input.ops[6] = operation(7, |scalar|::BOOLEAN_EQUAL, flag, 7, 8);
+    bufs.input.ops[7] = operation(8, |scalar|::BOOLEAN_NOT, flag, 9, 0);
+    bufs.input.op_count = 8;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        id: 1,
+        name_start: name,
+        name_len: 11,
+        first_param: 0,
+        param_count: 2,
+        block: |scalar|::ScalarBlock {
+            id: 1,
+            first_op: 0,
+            op_count: 8,
+            return_edge: 1,
+            return_value: 10
+        },
+        result_type: flag
+    };
+    bufs.input.machine_count = 1;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let used: u64 = published.written;
+    require_ok(published.ok && used <= 8192);
+    let inspected: |si|::Inspection = |si|::read(
+        @bufs.artifact[0..used],
+        |cm|::default_load_limits(),
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..]
+    );
+    require_ok(
+        match inspected {
+            |si|::Inspection::Program { summary, fingerprint as _ } ->
+                (summary.count == 1 && summary.machines[0].body.operation_count == 8 && summary.machines[0].body.return_value == 10),
+            _ -> false
+        }
+    );
+    require_ok(bufs.operations[0].right == 2 && bufs.operations[3].left == 5 && bufs.operations[5].constant == 1 && bufs.operations[7].left == 9);
+    bufs.input.ops[5].constant = 2;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    machine operation(
+        id: u64,
+        kind: u8,
+        result: |scalar|::ScalarType,
+        left: u64,
+        right: u64
+    ) -> |scalar|::ScalarOperation
+        requires id <= 8
+    {
+        |scalar|::ScalarOperation {
+            id: id,
+            kind: kind,
+            result: |scalar|::ScalarValue { id: id + 2, scalar_type: result },
+            left: left,
+            right: right,
+            constant: 0,
+            argument_count: 0,
+            argument_start: 0,
+            callee: 0
+        }
+    }
 }
 
 public machine test_canonical_publish_roundtrip(

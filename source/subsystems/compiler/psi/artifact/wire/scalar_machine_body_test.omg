@@ -109,6 +109,43 @@ public machine test_unit_result_matches_the_terminator()
     require_true(!decode(@unit_bytes[..]).ok);
 }
 
+public machine test_scalar_operand_types()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::unsigned_type(13);
+    let signed: |body|::ScalarType = |body|::signed_type(64);
+    let flag: |body|::ScalarType = |body|::boolean_type();
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 1,
+        kind: |body|::WRAPPING_INTEGER_SHIFT_RIGHT,
+        result: |body|::ScalarValue { id: 3, scalar_type: word },
+        left: 1,
+        right: 2,
+        constant: 0,
+        callee: 0,
+        argument_start: 0,
+        argument_count: 0
+    };
+    require_true(|body|::valid_leaf(@op, word, signed));
+    require_true(!|body|::valid_leaf(@op, word, flag));
+    op.kind = |body|::SATURATING_INTEGER_SUBTRACT;
+    require_true(!|body|::valid_leaf(@op, word, signed));
+    require_true(|body|::valid_leaf(@op, word, word));
+    op.kind = |body|::INTEGER_WIDEN;
+    op.right = 0;
+    require_true(!|body|::valid_leaf(@op, signed, |body|::unknown_type()));
+    require_true(!|body|::valid_leaf(@op, |body|::signed_type(8), |body|::unknown_type()));
+    require_true(|body|::valid_leaf(@op, |body|::unsigned_type(8), |body|::unknown_type()));
+    op.kind = |body|::BOOLEAN_NOT;
+    require_true(!|body|::valid_leaf(@op, flag, |body|::unknown_type()));
+    op.result.scalar_type = flag;
+    require_true(|body|::valid_leaf(@op, flag, |body|::unknown_type()));
+    // The next operation tag requires proof data.
+    op.kind = 21;
+    require_true(!|body|::valid_leaf(@op, word, word));
+}
+
 public machine test_checked_rust_machine()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
