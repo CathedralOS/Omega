@@ -26,6 +26,9 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
         );
         roots
     };
+    if roots.is_empty() {
+        return Ok(());
+    }
     let pending = program.applied_callable_signature_requests(roots);
     pending.apply(program)
 }
@@ -36,6 +39,13 @@ fn refinement_invocation_scopes(
     occurrences: &ProgramApplicationOccurrences,
 ) -> Result<(Vec<TraitApplicationEnvironment>, bool), &'static str> {
     use crate::source_state::static_applications::StaticMachineBindingValue;
+    if !program
+        .traits()
+        .iter()
+        .any(|declaration| !declaration.refinement_clauses.is_empty())
+    {
+        return Ok((Vec::new(), false));
+    }
     let mut scopes = Vec::new();
     let mut arguments = Vec::new();
     let mut changed = false;
@@ -46,6 +56,11 @@ fn refinement_invocation_scopes(
                 .static_machine_application(invocation);
             (record.binding_declaration, record.lexical_owner)
         };
+        if !binding_declaration.is_valid()
+            || program.symbols.get(binding_declaration).kind != symbols::SymbolKind::Machine
+        {
+            continue;
+        }
         let has_refined_bounds =
             program
                 .machine_by_symbol(binding_declaration)

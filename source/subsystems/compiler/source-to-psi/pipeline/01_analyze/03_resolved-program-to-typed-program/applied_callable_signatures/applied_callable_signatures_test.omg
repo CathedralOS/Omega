@@ -139,3 +139,21 @@ public machine test_refinement_invocation_refusal_paths()
     );
     assert_true(runtime_plan.status == |acs|::PREP_STATUS_UNRESOLVED_RUNTIME_VALUE);
 }
+
+public machine test_program_refinement_clause_and_empty_roots_gating()
+    satisfies Stage03AppliedCallableSignaturesTests::run
+    crashes? Trap
+{
+    let no_refinements: [u64; 3] = [0u64, 0u64, 0u64];
+    let with_refinements: [u64; 3] = [0u64, 2u64, 0u64];
+
+    assert_true(!|acs|::program_has_refinement_clauses(@no_refinements[..]));
+    assert_true(|acs|::program_has_refinement_clauses(@with_refinements[..]));
+
+    assert_true(!|acs|::should_scan_refinement_invocations(0u64, @with_refinements[..]));
+    assert_true(!|acs|::should_scan_refinement_invocations(5u64, @no_refinements[..]));
+    assert_true(|acs|::should_scan_refinement_invocations(5u64, @with_refinements[..]));
+
+    assert_true(!|acs|::should_apply_callable_signature_requests(0u64));
+    assert_true(|acs|::should_apply_callable_signature_requests(3u64));
+}
