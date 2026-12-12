@@ -202,28 +202,67 @@ fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
     }
 }
 
-fn build_predecessors(machine: &TerminalMachine) -> Vec<Vec<usize>> {
-    let mut block_indices: Vec<(semantic_vocabulary::BlockId, usize)> = machine
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(block_index, block)| (block.id, block_index))
-        .collect();
-    if block_indices.len() > 1 {
-        block_indices.sort_unstable_by_key(|&(id, _)| id);
-    }
-    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); machine.blocks.len()];
-    for (predecessor_index, predecessor) in machine.blocks.iter().enumerate() {
-        for successor in predecessor.terminator.successor_targets() {
-            if let Ok(position) = block_indices.binary_search_by_key(&successor, |&(id, _)| id) {
-                let successor_index = block_indices[position].1;
-                if predecessors[successor_index].last() != Some(&predecessor_index) {
-                    predecessors[successor_index].push(predecessor_index);
+struct PredecessorGraph {
+    offsets: Vec<usize>,
+    predecessors: Vec<usize>,
+}
+
+impl PredecessorGraph {
+    fn build(machine: &TerminalMachine) -> Self {
+        let block_count = machine.blocks.len();
+        let mut block_indices: Vec<(semantic_vocabulary::BlockId, usize)> = machine
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(block_index, block)| (block.id, block_index))
+            .collect();
+        if block_indices.len() > 1 && !block_indices.is_sorted_by_key(|&(id, _)| id) {
+            block_indices.sort_unstable_by_key(|&(id, _)| id);
+        }
+
+        let mut dedup_edges: Vec<(usize, usize)> = Vec::new();
+        let mut counts = vec![0usize; block_count];
+        let mut last_predecessor = vec![usize::MAX; block_count];
+        for (predecessor_index, predecessor) in machine.blocks.iter().enumerate() {
+            for successor in predecessor.terminator.successor_targets() {
+                if let Ok(position) = block_indices.binary_search_by_key(&successor, |&(id, _)| id)
+                {
+                    let successor_index = block_indices[position].1;
+                    if last_predecessor[successor_index] != predecessor_index {
+                        last_predecessor[successor_index] = predecessor_index;
+                        counts[successor_index] += 1;
+                        dedup_edges.push((successor_index, predecessor_index));
+                    }
                 }
             }
         }
+
+        let mut offsets = Vec::with_capacity(block_count + 1);
+        let mut cursor = 0usize;
+        for &count in &counts {
+            offsets.push(cursor);
+            cursor += count;
+        }
+        offsets.push(cursor);
+
+        let mut predecessors = vec![0usize; cursor];
+        let mut write_cursors = offsets[..block_count].to_vec();
+        for (successor_index, predecessor_index) in dedup_edges {
+            let dst = write_cursors[successor_index];
+            predecessors[dst] = predecessor_index;
+            write_cursors[successor_index] = dst + 1;
+        }
+
+        Self {
+            offsets,
+            predecessors,
+        }
     }
-    predecessors
+
+    #[inline]
+    fn predecessors_of(&self, block_index: usize) -> &[usize] {
+        &self.predecessors[self.offsets[block_index]..self.offsets[block_index + 1]]
+    }
 }
 
 fn reaching_fact(
@@ -258,7 +297,7 @@ fn reaching_fact(
         })
         .flatten()
         .ok_or_else(unsupported)?;
-    let mut predecessors: Option<Vec<Vec<usize>>> = None;
+    let mut predecessors: Option<PredecessorGraph> = None;
     let mut reached = Vec::new();
     let mut visited = Vec::new();
     let mut pending = vec![(
@@ -303,8 +342,15 @@ fn reaching_fact(
                 },
             );
         }
-        let predecessor_table = predecessors.get_or_insert_with(|| build_predecessors(machine));
-        let block_predecessors = &predecessor_table[block_index];
+        if block == machine.entry
+            && machine.blocks.len() == 1
+            && machine.blocks[0].terminator.successor_targets().is_empty()
+        {
+            continue;
+        }
+        let predecessor_table =
+            predecessors.get_or_insert_with(|| PredecessorGraph::build(machine));
+        let block_predecessors = predecessor_table.predecessors_of(block_index);
         if block != machine.entry && block_predecessors.is_empty() {
             insert_unique_sorted(&mut reached, Reaching::Unknown);
             continue;
