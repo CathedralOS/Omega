@@ -30,36 +30,32 @@ pub(crate) fn prepare(
     target: NativeTarget,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<PreparedCallSignature, LoweringError> {
-    let scalar_types = (0..declaration.scalar_parameter_count())
-        .map(|position| {
-            declaration
-                .scalar_parameter(position)
-                .ok_or(LoweringError::AbiParameterCountMismatch {
-                    expected: declaration.scalar_parameter_count(),
-                    actual: position,
-                })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let scalar_shapes = scalar_types
-        .iter()
-        .map(|scalar_type| {
-            ValueShape::for_internal_scalar(*scalar_type)
-                .ok_or_else(|| LoweringError::unsupported_control_flow(machine))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let formals = (0..declaration.structural_parameter_count())
-        .map(|position| {
-            declaration
-                .structural_parameter(position)
-                .map(|parameter: StructuralCallFormal<'_>| {
-                    (parameter.structural_type, parameter.access)
-                })
-                .ok_or(LoweringError::AbiParameterCountMismatch {
-                    expected: declaration.structural_parameter_count(),
-                    actual: position,
-                })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let scalar_count = declaration.scalar_parameter_count();
+    let mut scalar_types = Vec::with_capacity(scalar_count);
+    let mut scalar_shapes = Vec::with_capacity(scalar_count);
+    for position in 0..scalar_count {
+        let scalar_type = declaration.scalar_parameter(position).ok_or(
+            LoweringError::AbiParameterCountMismatch {
+                expected: scalar_count,
+                actual: position,
+            },
+        )?;
+        let shape = ValueShape::for_internal_scalar(scalar_type)
+            .ok_or_else(|| LoweringError::unsupported_control_flow(machine))?;
+        scalar_types.push(scalar_type);
+        scalar_shapes.push(shape);
+    }
+    let structural_count = declaration.structural_parameter_count();
+    let mut formals = Vec::with_capacity(structural_count);
+    for position in 0..structural_count {
+        let parameter: StructuralCallFormal<'_> = declaration
+            .structural_parameter(position)
+            .ok_or(LoweringError::AbiParameterCountMismatch {
+                expected: structural_count,
+                actual: position,
+            })?;
+        formals.push((parameter.structural_type, parameter.access));
+    }
     let policy = calling_conventions::CallingPolicy::native_for_target(target);
     let result = if let Some(result) = declaration.structural_result() {
         let storage =
@@ -87,10 +83,11 @@ pub(crate) fn prepare(
         }
         (AbstractCallSignature::Callable(_), _) => signature.plan(target, false)?,
     };
-    let shapes = [scalar_shapes.as_slice(), signature.structural_shapes()].concat();
-    if call_plan.parameters.len() != shapes.len() {
+    let structural_shapes = signature.structural_shapes();
+    let total_parameters = scalar_shapes.len() + structural_shapes.len();
+    if call_plan.parameters.len() != total_parameters {
         return Err(LoweringError::AbiParameterCountMismatch {
-            expected: shapes.len(),
+            expected: total_parameters,
             actual: call_plan.parameters.len(),
         });
     }
@@ -102,10 +99,10 @@ pub(crate) fn prepare(
             placement: placement.clone(),
         })
         .collect();
-    let parameters = shapes
-        .into_iter()
-        .zip(&call_plan.parameters)
-        .skip(declaration.scalar_parameter_count())
+    let parameters = structural_shapes
+        .iter()
+        .copied()
+        .zip(&call_plan.parameters[scalar_count..])
         .map(|(shape, placement)| PreparedStructuralCallFormal {
             shape,
             placement: placement.clone(),

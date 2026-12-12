@@ -36,7 +36,7 @@ pub(crate) fn argument(
         prepared.call_plan.policy,
         expected_storage_shape,
     );
-    if !is_owned_parameter(declaration, types)
+    if declaration.access != StructuralAccess::Owned
         || argument.access != StructuralAccess::Owned
         || destination.shape != expected_shape
     {

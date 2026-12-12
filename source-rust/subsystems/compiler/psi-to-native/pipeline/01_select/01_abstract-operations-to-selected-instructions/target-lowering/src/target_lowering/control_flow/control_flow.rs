@@ -408,13 +408,25 @@ pub(crate) fn lower(
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
+    for position in 1..entries.len() {
+        if entries[position - 1].block >= entries[position].block {
+            return Err(LoweringError::unsupported_control_flow(function.machine));
+        }
+    }
     let mut incoming = vec![Vec::new(); entries.len()];
     let mut outgoing = vec![Vec::new(); entries.len()];
     let mut entry_position = None;
-    for (position, entry) in entries.iter().enumerate() {
-        if position > 0 && entries[position - 1].block >= entry.block {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
+    let mut add_edge = |position: usize, target_block| -> Result<(), LoweringError> {
+        let target_position = entries
+            .binary_search_by_key(&target_block, |candidate| candidate.block)
+            .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?;
+        if !outgoing[position].contains(&target_position) {
+            outgoing[position].push(target_position);
+            incoming[target_position].push(position);
         }
+        Ok(())
+    };
+    for (position, entry) in entries.iter().enumerate() {
         if entry.block == function.entry {
             entry_position = Some(position);
         }
@@ -422,13 +434,13 @@ pub(crate) fn lower(
             .operations
             .last()
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-        let targets = match terminator {
+        match terminator {
             AbstractOperation::ReturnStructural { .. }
             | AbstractOperation::InvokeNoNormal { .. }
             | AbstractOperation::ExternalCompletion { .. }
             | AbstractOperation::EliminateEmpty { .. }
             | AbstractOperation::Crash { .. }
-            | AbstractOperation::PrivilegeExit { .. } => Vec::new(),
+            | AbstractOperation::PrivilegeExit { .. } => {}
             abstract_operations::return_or_return_unit_pattern!(cleanup_actions, ..)
                 if cleanup_actions.iter().all(|action| {
                     matches!(
@@ -438,34 +450,24 @@ pub(crate) fn lower(
                             | TerminalAffineCleanupAction::DiscardResidual(_)
                             | TerminalAffineCleanupAction::InvokeOwned(_)
                     )
-                }) =>
-            {
-                Vec::new()
-            }
+                }) => {}
             AbstractOperation::Jump { target, .. } => {
-                vec![*target]
+                add_edge(position, *target)?;
             }
             AbstractOperation::Conditional {
                 when_true,
                 when_false,
                 ..
             } => {
-                vec![when_true.target, when_false.target]
+                add_edge(position, when_true.target)?;
+                add_edge(position, when_false.target)?;
             }
             AbstractOperation::StructuralCase { cases, .. } => {
-                cases.iter().map(|case| case.target).collect()
+                for case in cases {
+                    add_edge(position, case.target)?;
+                }
             }
             _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
-        };
-        for target_block in targets {
-            let target_position = entries
-                .iter()
-                .position(|candidate| candidate.block == target_block)
-                .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-            if !outgoing[position].contains(&target_position) {
-                outgoing[position].push(target_position);
-                incoming[target_position].push(position);
-            }
         }
     }
     let entry_position =
@@ -612,52 +614,39 @@ pub(crate) fn lower(
             drained_entries[position] = Some(live.retired_reference_roots.clone());
             if position != entry_position {
                 transfers::enter(&entries[position], &mut live);
-                for parameter in
-                    entries[position]
-                        .structural_parameters
-                        .iter()
-                        .filter(|parameter| {
-                            matches!(
-                                parameter.access,
-                                StructuralAccess::SharedBorrow
-                                    | StructuralAccess::MutableBorrow
-                                    | StructuralAccess::WriteOnlyBorrow
-                            )
-                        })
-                {
-                    if transfers::is_address_join(parameter, structural_types) {
-                        live.address_joins.insert(parameter.place);
-                    } else {
-                        live.block_views.insert(parameter.place);
+                for parameter in &entries[position].structural_parameters {
+                    match parameter.access {
+                        StructuralAccess::SharedBorrow
+                        | StructuralAccess::MutableBorrow
+                        | StructuralAccess::WriteOnlyBorrow => {
+                            if transfers::is_address_join(parameter, structural_types) {
+                                live.address_joins.insert(parameter.place);
+                            } else {
+                                live.block_views.insert(parameter.place);
+                            }
+                        }
+                        StructuralAccess::Owned => {
+                            let home =
+                                block_home(entries[position].block, parameter, structural_types)?;
+                            if live
+                                .structural_homes
+                                .insert(parameter.place, home)
+                                .is_some()
+                            {
+                                return Err(LoweringError::unsupported_control_flow(
+                                    function.machine,
+                                ));
+                            }
+                            live.owned_arrivals.insert(parameter.place);
+                        }
                     }
-                }
-                for parameter in entries[position]
-                    .structural_parameters
-                    .iter()
-                    .filter(|parameter| parameter.access == StructuralAccess::Owned)
-                {
-                    let home = block_home(entries[position].block, parameter, structural_types)?;
-                    if live
-                        .structural_homes
-                        .insert(parameter.place, home)
-                        .is_some()
-                    {
-                        return Err(LoweringError::unsupported_control_flow(function.machine));
-                    }
-                }
-                for parameter in entries[position]
-                    .structural_parameters
-                    .iter()
-                    .filter(|parameter| parameter.access == StructuralAccess::Owned)
-                {
-                    live.owned_arrivals.insert(parameter.place);
                 }
             }
             let (terminal, body) = entries[position]
                 .operations
                 .split_last()
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-            let mut operations = Vec::new();
+            let mut operations = Vec::with_capacity(body.len());
             block_provenance[position] = TerminalPsiProvenance::default();
             let provenance = &mut block_provenance[position];
             for (operation_index, operation) in body.iter().enumerate() {
@@ -853,7 +842,15 @@ pub(crate) fn lower(
             },
         });
     }
-    let mut provenance = TerminalPsiProvenance::default();
+    let mut provenance = TerminalPsiProvenance {
+        operations: Vec::with_capacity(
+            block_provenance
+                .iter()
+                .map(|block| block.operations.len())
+                .sum(),
+        ),
+        edges: Vec::with_capacity(block_provenance.iter().map(|block| block.edges.len()).sum()),
+    };
     for block in block_provenance {
         provenance.operations.extend(block.operations);
         provenance.edges.extend(block.edges);

@@ -1,0 +1,8 @@
+use control_flow_and_calls_test.omg as cfctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "target_lowering_control_flow_and_calls" };
+    _ = builder.tests.group::<|cfctest|::ControlFlowAndCallsTests::run>();
+}

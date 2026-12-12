@@ -246,6 +246,7 @@ pub(crate) fn lower_call(
         }
     };
     if callee_function.is_none()
+        && !types.catalog().access_views().is_empty()
         && (0..declaration.structural_parameter_count()).any(|position| {
             declaration
                 .structural_parameter(position)
@@ -691,15 +692,35 @@ fn result_qualifications_match(
     qualifications: &[semantic_vocabulary::StructuralDomainId],
     result: &terminal_psi::StructuralOperationResult,
 ) -> bool {
+    if result.qualification_establishments.is_empty() {
+        if qualifications.is_empty() {
+            return result.qualifications.is_empty();
+        }
+        if qualifications == result.qualifications.as_slice()
+            && result
+                .qualifications
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            return true;
+        }
+    }
     let minted = result
         .qualification_establishments
         .iter()
         .map(|establishment| establishment.domain);
-    let mut expected: Vec<_> = qualifications.iter().copied().chain(minted).collect();
-    expected.sort_unstable();
+    let mut expected =
+        Vec::with_capacity(qualifications.len() + result.qualification_establishments.len());
+    expected.extend_from_slice(qualifications);
+    expected.extend(minted);
+    if !expected.is_sorted() {
+        expected.sort_unstable();
+    }
     expected.dedup();
     let mut actual: Vec<_> = result.qualifications.to_vec();
-    actual.sort_unstable();
+    if !actual.is_sorted() {
+        actual.sort_unstable();
+    }
     actual.dedup();
     actual.len() == result.qualifications.len() && actual == expected
 }
@@ -773,7 +794,7 @@ pub(crate) fn structural_argument(
     if types
         .get(declaration.structural_type)
         .is_some_and(|ty| ty.shape.is_view_descriptor())
-        && (prepared.parameter(argument.place).is_some()
+        && (parameters_by_place.contains_key(&argument.place)
             || live.structural_homes.contains_key(&argument.place)
             || live.block_views.contains(argument.place)
             || live.address_joins.contains(argument.place))
@@ -864,9 +885,10 @@ pub(crate) fn structural_argument(
         && !types
             .get(declaration.structural_type)
             .is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::ByteSequence(_)))
-        && (prepared.parameters.iter().any(|parameter| {
-            parameter.place == argument.place && parameter.access != StructuralAccess::Owned
-        }) || live.block_views.contains(argument.place));
+        && (parameters_by_place
+            .get(&argument.place)
+            .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
+            || live.block_views.contains(argument.place));
     // A projection through an incoming borrow uses its occurrence's storage
     // geometry even when the selected field is itself a typed view.
     if (invocation_projection || !view && live.address_joins.contains(argument.place))
@@ -1002,15 +1024,14 @@ pub(crate) fn lower_cleanup_calls(
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
             let signature = prepare_function_signature(callee, target, types, None)?;
-            let mut arguments = Vec::new();
+            let mut arguments = Vec::with_capacity(callee.structural_parameters.len());
             for (parameter, destination) in callee
                 .structural_parameters
                 .iter()
                 .zip(&signature.parameters)
             {
-                let argument = cleanup.subject.clone();
                 arguments.push(super::owned_arguments::argument(
-                    &argument,
+                    &cleanup.subject,
                     parameter,
                     destination,
                     function,
