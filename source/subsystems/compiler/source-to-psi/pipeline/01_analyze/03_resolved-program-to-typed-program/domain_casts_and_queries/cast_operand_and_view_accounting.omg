@@ -1,0 +1,203 @@
+// Port of Stage 03 domain-cast operand walk, constrained base-type peeling,
+// borrowed/slice view unwrapping, and competing-policy / Keep fast paths from Rust:
+//   - types/domain_cast_accounting.rs
+
+public const CAST_NODE_OTHER: u8 = 0u8;
+public const CAST_NODE_PLAIN_CAST: u8 = 1u8;
+public const CAST_NODE_DOMAIN_ENTRY: u8 = 2u8;
+
+public data CastChainNode [copy] {
+    kind: u8;
+    value_expr: u32;
+    is_first: bool;
+}
+
+public data CastOperandResult [copy] {
+    found: bool;
+    operand_expr: u32;
+}
+
+machine walk_cast_operand_step(
+    nodes: @[CastChainNode],
+    cursor: u32,
+    seen_any: bool,
+    last_value: u32,
+    remaining: u64
+) -> CastOperandResult
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> CastOperandResult { found: seen_any, operand_expr: last_value },
+        false -> {
+            let idx: u64 = cursor as u64;
+            match idx < nodes.length {
+                false -> CastOperandResult { found: seen_any, operand_expr: last_value },
+                true -> {
+                    let node: CastChainNode = nodes[idx];
+                    match node.kind == CAST_NODE_DOMAIN_ENTRY {
+                        false -> CastOperandResult { found: seen_any, operand_expr: last_value },
+                        true ->
+                            match node.is_first {
+                                true -> CastOperandResult { found: true, operand_expr: node.value_expr },
+                                false -> walk_cast_operand_step(nodes, node.value_expr, true, node.value_expr, remaining - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine walk_domain_cast_operand(
+    nodes: @[CastChainNode],
+    outermost: u32
+) -> CastOperandResult {
+    walk_cast_operand_step(nodes, outermost, false, 0u32, nodes.length)
+}
+
+public const TNODE_PLAIN: u8 = 0u8;
+public const TNODE_CONSTRAINED: u8 = 1u8;
+public const TNODE_REFERENCE: u8 = 2u8;
+public const TNODE_SLICE: u8 = 3u8;
+
+public data CastTypeNode [copy] {
+    kind: u8;
+    inner: u32;
+}
+
+machine peel_constrained_step(
+    nodes: @[CastTypeNode],
+    current: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> current,
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> current,
+                true ->
+                    match nodes[idx].kind == TNODE_CONSTRAINED {
+                        true -> peel_constrained_step(nodes, nodes[idx].inner, remaining - 1u64),
+                        false -> current
+                    }
+            }
+        }
+    }
+}
+
+public machine peel_constrained_base_type(
+    nodes: @[CastTypeNode],
+    root: u32
+) -> u32 {
+    peel_constrained_step(nodes, root, nodes.length)
+}
+
+public const VIEW_ACCOUNT_DIRECT: u8 = 0u8;
+public const VIEW_ACCOUNT_REFEREE: u8 = 1u8;
+public const VIEW_ACCOUNT_SLICE_ELEMENT: u8 = 2u8;
+public const VIEW_ACCOUNT_ERR_NOT_BORROWED_SLICE: u8 = 3u8;
+
+public data ViewUnwrapOutcome [copy] {
+    status: u8;
+    accounted_type: u32;
+}
+
+public machine unwrap_domain_cast_view(
+    nodes: @[CastTypeNode],
+    operand_type: u32,
+    slice_element: bool
+) -> ViewUnwrapOutcome {
+    let outer: u32 = match slice_element {
+        true -> peel_constrained_base_type(nodes, operand_type),
+        false -> operand_type
+    };
+    let outer_idx: u64 = outer as u64;
+    match outer_idx < nodes.length {
+        false ->
+            match slice_element {
+                true -> ViewUnwrapOutcome {
+                        status: VIEW_ACCOUNT_ERR_NOT_BORROWED_SLICE,
+                        accounted_type: 0u32
+                    },
+                false -> ViewUnwrapOutcome { status: VIEW_ACCOUNT_DIRECT, accounted_type: operand_type }
+            },
+        true ->
+            match nodes[outer_idx].kind == TNODE_REFERENCE {
+                true -> {
+                    let referee: u32 = nodes[outer_idx].inner;
+                    match slice_element {
+                        false -> ViewUnwrapOutcome { status: VIEW_ACCOUNT_REFEREE, accounted_type: referee },
+                        true -> {
+                            let slice_base: u32 = peel_constrained_base_type(nodes, referee);
+                            let slice_idx: u64 = slice_base as u64;
+                            match slice_idx < nodes.length && nodes[slice_idx].kind == TNODE_SLICE {
+                                true -> ViewUnwrapOutcome {
+                                        status: VIEW_ACCOUNT_SLICE_ELEMENT,
+                                        accounted_type: nodes[slice_idx].inner
+                                    },
+                                false -> ViewUnwrapOutcome {
+                                        status: VIEW_ACCOUNT_ERR_NOT_BORROWED_SLICE,
+                                        accounted_type: 0u32
+                                    }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match slice_element {
+                        true -> ViewUnwrapOutcome {
+                                status: VIEW_ACCOUNT_ERR_NOT_BORROWED_SLICE,
+                                accounted_type: 0u32
+                            },
+                        false -> ViewUnwrapOutcome { status: VIEW_ACCOUNT_DIRECT, accounted_type: operand_type }
+                    }
+            }
+    }
+}
+
+public const ENTRY_KIND_KEEP: u8 = 0u8;
+public const ENTRY_KIND_REMOVE: u8 = 1u8;
+public const ENTRY_KIND_ADD: u8 = 2u8;
+
+public machine entry_reuses_before_type(
+    entry_kind: u8
+) -> bool {
+    entry_kind == ENTRY_KIND_KEEP
+}
+
+machine count_surviving_policies_step(
+    entry_kinds: @[u8],
+    is_policy: @[bool],
+    cursor: u64,
+    remaining: u64,
+    count: u32
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> count,
+        false ->
+            match cursor < entry_kinds.length && cursor < is_policy.length {
+                false -> count,
+                true ->
+                    match entry_kinds[cursor] != ENTRY_KIND_REMOVE && is_policy[cursor] {
+                        true ->
+                            match count == 0u32 {
+                                true -> count_surviving_policies_step(entry_kinds, is_policy, cursor + 1u64, remaining - 1u64, 1u32),
+                                false -> 2u32
+                            },
+                        false -> count_surviving_policies_step(entry_kinds, is_policy, cursor + 1u64, remaining - 1u64, count)
+                    }
+            }
+    }
+}
+
+public machine has_competing_arithmetic_policies(
+    entry_kinds: @[u8],
+    is_policy: @[bool]
+) -> bool {
+    count_surviving_policies_step(entry_kinds, is_policy, 0u64, entry_kinds.length, 0u32) > 1u32
+}
