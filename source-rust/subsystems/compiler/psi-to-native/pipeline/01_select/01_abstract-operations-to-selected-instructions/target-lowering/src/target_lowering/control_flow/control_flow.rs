@@ -539,26 +539,40 @@ pub(crate) fn lower(
         retired_reference_roots: DenseIdSet::new(),
         reference_edge_exits: Vec::new(),
     };
+    let mut pass_index = 0usize;
+    let mut single_pass_complete = false;
     loop {
         let mut changed = false;
         let mut deferred = false;
+        let mut all_predecessors_ready = pass_index == 0 && schedule.len() == entries.len();
         'blocks: for &(position, dominator) in &schedule {
-            let mut live = match dominator {
-                None => initial.clone(),
-                Some(dominator) => match live_exits[dominator].as_ref() {
-                    Some(exit) => exit.clone(),
-                    None => {
-                        deferred = true;
-                        continue;
-                    }
-                },
-            };
-            if position != entry_position {
+            if position == entry_position {
+                if reference_entries[position].is_some() {
+                    continue;
+                }
+            } else {
+                if let Some(dominator) = dominator
+                    && live_exits[dominator].is_none()
+                {
+                    deferred = true;
+                    all_predecessors_ready = false;
+                    continue;
+                }
+                if all_predecessors_ready
+                    && incoming[position]
+                        .iter()
+                        .any(|predecessor| live_exits[*predecessor].is_none())
+                {
+                    all_predecessors_ready = false;
+                }
+            }
+            let arrival = if position != entry_position {
                 let mut predecessors = incoming[position]
                     .iter()
                     .filter_map(|predecessor| live_exits[*predecessor].as_ref());
                 let Some(predecessor) = predecessors.next() else {
                     deferred = true;
+                    all_predecessors_ready = false;
                     continue;
                 };
                 let mut arrival = match predecessor.reference_arrival(
@@ -569,6 +583,7 @@ pub(crate) fn lower(
                     Ok(arrival) => arrival,
                     Err(_) => {
                         deferred = true;
+                        all_predecessors_ready = false;
                         continue;
                     }
                 };
@@ -581,12 +596,14 @@ pub(crate) fn lower(
                         Ok(arrival) => arrival,
                         Err(_) => {
                             deferred = true;
+                            all_predecessors_ready = false;
                             continue 'blocks;
                         }
                     };
                     if merge_arrivals(function, &mut arrival.references, &other.references).is_err()
                     {
                         deferred = true;
+                        all_predecessors_ready = false;
                         continue 'blocks;
                     }
                     references::merge_borrowed_arrivals(
@@ -597,17 +614,33 @@ pub(crate) fn lower(
                         .retired_reference_roots
                         .intersect_with(&other.retired_reference_roots);
                 }
+                if reference_entries[position].as_ref() == Some(&arrival.references)
+                    && borrowed_entries[position].as_ref() == Some(&arrival.borrowed_sources)
+                    && drained_entries[position].as_ref() == Some(&arrival.retired_reference_roots)
+                {
+                    continue;
+                }
+                Some(arrival)
+            } else {
+                None
+            };
+            let mut live = match dominator {
+                None => initial.clone(),
+                Some(dominator) => match live_exits[dominator].as_ref() {
+                    Some(exit) => exit.clone(),
+                    None => {
+                        deferred = true;
+                        all_predecessors_ready = false;
+                        continue;
+                    }
+                },
+            };
+            if let Some(arrival) = arrival {
                 live.references = arrival.references;
                 live.borrowed_reference_sources = arrival.borrowed_sources;
                 live.retired_reference_roots = arrival.retired_reference_roots;
             }
             live.reference_edge_exits.clear();
-            if reference_entries[position].as_ref() == Some(&live.references)
-                && borrowed_entries[position].as_ref() == Some(&live.borrowed_reference_sources)
-                && drained_entries[position].as_ref() == Some(&live.retired_reference_roots)
-            {
-                continue;
-            }
             changed = true;
             reference_entries[position] = Some(live.references.clone());
             borrowed_entries[position] = Some(live.borrowed_reference_sources.clone());
@@ -738,37 +771,44 @@ pub(crate) fn lower(
             });
             live_exits[position] = Some(live);
         }
+        if pass_index == 0 && !deferred && all_predecessors_ready {
+            single_pass_complete = true;
+            break;
+        }
         if !changed {
             if deferred {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
             break;
         }
+        pass_index += 1;
     }
-    for (position, predecessors) in incoming.iter().enumerate() {
-        let mut arrivals = predecessors.iter().map(|predecessor| {
-            live_exits[*predecessor]
-                .as_ref()
-                .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
-                .reference_arrival(
-                    entries[position].block,
-                    function,
-                    &reference_storage[position],
-                )
-        });
-        let Some(first) = arrivals.next() else {
-            continue;
-        };
-        let mut arrival = first?;
-        for other in arrivals {
-            let other = other?;
-            references::merge_arrivals(function, &mut arrival.references, &other.references)?;
-            merge_borrowed_arrivals(&mut arrival.borrowed_sources, &other.borrowed_sources);
-        }
-        if reference_entries[position].as_ref() != Some(&arrival.references)
-            || borrowed_entries[position].as_ref() != Some(&arrival.borrowed_sources)
-        {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
+    if !single_pass_complete {
+        for (position, predecessors) in incoming.iter().enumerate() {
+            let mut arrivals = predecessors.iter().map(|predecessor| {
+                live_exits[*predecessor]
+                    .as_ref()
+                    .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
+                    .reference_arrival(
+                        entries[position].block,
+                        function,
+                        &reference_storage[position],
+                    )
+            });
+            let Some(first) = arrivals.next() else {
+                continue;
+            };
+            let mut arrival = first?;
+            for other in arrivals {
+                let other = other?;
+                references::merge_arrivals(function, &mut arrival.references, &other.references)?;
+                merge_borrowed_arrivals(&mut arrival.borrowed_sources, &other.borrowed_sources);
+            }
+            if reference_entries[position].as_ref() != Some(&arrival.references)
+                || borrowed_entries[position].as_ref() != Some(&arrival.borrowed_sources)
+            {
+                return Err(LoweringError::unsupported_control_flow(function.machine));
+            }
         }
     }
     let mut blocks = Vec::with_capacity(lowered.len());
