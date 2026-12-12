@@ -1,0 +1,918 @@
+// Stage 02 declaration type-equation classification, cycle detection, and
+// fixed-point solver with disjunctive constructor-head refutation.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/declarations/type_equations/type_equations.rs.
+
+use type_structure_matching.omg as tsm;
+
+public const SIDE_TYPE_BINDER: u32 = 0u32;
+public const SIDE_VALUE_BINDER: u32 = 1u32;
+public const SIDE_TYPE_STRUCTURE: u32 = 2u32;
+public const SIDE_CLOSED_NAME: u32 = 3u32;
+public const SIDE_OTHER_VALUE: u32 = 4u32;
+
+public const FACT_OP_EQUAL: u32 = 0u32;
+public const FACT_OP_NOT_EQUAL: u32 = 1u32;
+public const FACT_OP_AND: u32 = 2u32;
+public const FACT_OP_OR: u32 = 3u32;
+public const FACT_OP_NOT: u32 = 4u32;
+public const FACT_OP_OTHER: u32 = 5u32;
+
+public const EQ_KIND_NON_TYPE: u32 = 0u32;
+public const EQ_KIND_STRUCTURAL: u32 = 1u32;
+public const EQ_KIND_BOOL_AND: u32 = 2u32;
+public const EQ_KIND_BOOL_OR: u32 = 3u32;
+public const EQ_KIND_BOOL_NOT: u32 = 4u32;
+public const EQ_KIND_MISMATCH: u32 = 5u32;
+
+public const SOLVE_OK: u32 = 0u32;
+public const SOLVE_ERR_CYCLE: u32 = 1u32;
+public const SOLVE_ERR_UNDETERMINED: u32 = 2u32;
+public const SOLVE_ERR_UNDECIDED: u32 = 3u32;
+public const SOLVE_ERR_CONFLICT: u32 = 4u32;
+public const SOLVE_ERR_MISMATCH: u32 = 5u32;
+
+public const APPLY_SETTLED: u32 = 0u32;
+public const APPLY_DEFERRED: u32 = 1u32;
+public const APPLY_CONFLICT: u32 = 2u32;
+public const APPLY_MISMATCH: u32 = 3u32;
+
+public data ClassifiedFact [copy] {
+    kind: u32;
+    binder_index: u32;
+    structure_type: u32;
+    negated: bool;
+}
+
+public data TypeEquationRow [copy] {
+    kind: u32;
+    binder_index: u32;
+    structure_type: u32;
+    left_eq: u32;
+    right_eq: u32;
+}
+
+public data DepEdge [copy] {
+    from_binder: u32;
+    to_binder: u32;
+}
+
+public data SolveReport [copy] {
+    status: u32;
+    rounds: u64;
+    offending_index: u32;
+}
+
+data RoundResult [copy] {
+    status: u32;
+    progressed: bool;
+    next_out_len: u64;
+    offending: u32;
+}
+
+data PushNeighborsResult [copy] {
+    hit_cycle: bool;
+    next_len: u64;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Classify one binary equality/inequality fact against template side kinds.
+public machine classify_equality_fact(
+    op: u32,
+    left_side: u32,
+    left_binder_or_type: u32,
+    right_side: u32,
+    right_binder_or_type: u32
+) -> ClassifiedFact {
+    let absent: u32 = |tsm|::TE_ABSENT;
+    let is_eq: bool = op == FACT_OP_EQUAL || op == FACT_OP_NOT_EQUAL;
+    let negated: bool = op == FACT_OP_NOT_EQUAL;
+    match is_eq {
+        false -> ClassifiedFact {
+                kind: EQ_KIND_NON_TYPE,
+                binder_index: absent,
+                structure_type: absent,
+                negated: false
+            },
+        true ->
+            match left_side == SIDE_TYPE_BINDER {
+                true -> classify_binder_vs_other(left_binder_or_type, right_side, right_binder_or_type, negated),
+                false ->
+                    match right_side == SIDE_TYPE_BINDER {
+                        true -> classify_binder_vs_other(right_binder_or_type, left_side, left_binder_or_type, negated),
+                        false ->
+                            match left_side == SIDE_TYPE_STRUCTURE || right_side == SIDE_TYPE_STRUCTURE {
+                                true -> ClassifiedFact {
+                                        kind: EQ_KIND_MISMATCH,
+                                        binder_index: absent,
+                                        structure_type: absent,
+                                        negated: negated
+                                    },
+                                false -> ClassifiedFact {
+                                        kind: EQ_KIND_NON_TYPE,
+                                        binder_index: absent,
+                                        structure_type: absent,
+                                        negated: false
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine classify_binder_vs_other(
+        binder_idx: u32,
+        other_side: u32,
+        other_handle: u32,
+        negated: bool
+    ) -> ClassifiedFact {
+        match other_side {
+            0u32 -> ClassifiedFact {
+                    kind: EQ_KIND_STRUCTURAL,
+                    binder_index: binder_idx,
+                    structure_type: other_handle,
+                    negated: negated
+                },
+            2u32 -> ClassifiedFact {
+                    kind: EQ_KIND_STRUCTURAL,
+                    binder_index: binder_idx,
+                    structure_type: other_handle,
+                    negated: negated
+                },
+            3u32 -> ClassifiedFact {
+                    kind: EQ_KIND_STRUCTURAL,
+                    binder_index: binder_idx,
+                    structure_type: other_handle,
+                    negated: negated
+                },
+            _ -> ClassifiedFact {
+                    kind: EQ_KIND_MISMATCH,
+                    binder_index: binder_idx,
+                    structure_type: |tsm|::TE_ABSENT,
+                    negated: negated
+                }
+        }
+    }
+}
+
+// Iterative DFS over binder dependency edges: returns true iff `start` reaches
+// itself through `binder == structure` edges (zero heap allocation).
+public machine defined_through_cycle(
+    start: u32,
+    edges: @[DepEdge],
+    visited: @mutable [bool],
+    stack: @mutable [u32],
+    step_budget: u64
+) -> bool {
+    let cleared: u64 = clear_visited(visited, 0u64);
+    let _unused: u64 = cleared;
+    let seeded: u64 = match stack.length > 0u64 {
+        true -> {
+            stack[0u64] = start;
+            1u64
+        },
+        false -> 0u64
+    };
+    dfs(start, edges, visited, stack, seeded, step_budget)
+
+    machine clear_visited(
+        visited: @mutable [bool],
+        idx: u64
+    ) -> u64
+        requires idx <= visited.length
+        terminates by visited.length - idx
+    {
+        match idx == visited.length {
+            true -> idx,
+            false -> {
+                visited[idx] = false;
+                clear_visited(visited, idx + 1u64)
+            }
+        }
+    }
+
+    machine push_neighbors(
+        start: u32,
+        node: u32,
+        edges: @[DepEdge],
+        edge_idx: u64,
+        visited: @mutable [bool],
+        stack: @mutable [u32],
+        stack_len: u64
+    ) -> PushNeighborsResult
+        requires edge_idx <= edges.length && stack_len <= stack.length
+        ensures result.next_len <= stack.length
+        terminates by edges.length - edge_idx
+    {
+        match edge_idx == edges.length {
+            true -> PushNeighborsResult { hit_cycle: false, next_len: stack_len },
+            false -> {
+                let edge: DepEdge = edges[edge_idx];
+                match edge.from_binder == node {
+                    false -> push_neighbors(start, node, edges, edge_idx + 1u64, visited, stack, stack_len),
+                    true ->
+                        match edge.to_binder == start {
+                            true -> PushNeighborsResult { hit_cycle: true, next_len: stack_len },
+                            false -> {
+                                let target: u64 = edge.to_binder as u64;
+                                let next_len: u64 = match target < visited.length && stack_len < stack.length {
+                                    true ->
+                                        match visited[target] {
+                                            true -> stack_len,
+                                            false -> {
+                                                visited[target] = true;
+                                                stack[stack_len] = edge.to_binder;
+                                                stack_len + 1u64
+                                            }
+                                        },
+                                    false -> stack_len
+                                };
+                                push_neighbors(start, node, edges, edge_idx + 1u64, visited, stack, next_len)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine dfs(
+        start: u32,
+        edges: @[DepEdge],
+        visited: @mutable [bool],
+        stack: @mutable [u32],
+        stack_len: u64,
+        budget: u64
+    ) -> bool
+        requires stack_len <= stack.length
+        terminates by budget
+    {
+        match stack_len == 0u64 || budget == 0u64 {
+            true -> false,
+            false -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let node: u32 = stack[top_idx];
+                let res: PushNeighborsResult = push_neighbors(start, node, edges, 0u64, visited, stack, top_idx);
+                match res.hit_cycle {
+                    true -> true,
+                    false -> dfs(start, edges, visited, stack, res.next_len, budget - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine branch_refuted_by_constructor(
+    eq_idx: u32,
+    equations: @[TypeEquationRow],
+    types: @[|tsm|::TypeNode],
+    bindings: @[|tsm|::BindingSlot]
+) -> bool {
+    let idx: u64 = eq_idx as u64;
+    match idx >= equations.length {
+        true -> false,
+        false -> {
+            let eq: TypeEquationRow = equations[idx];
+            match eq.kind == EQ_KIND_STRUCTURAL {
+                false -> false,
+                true -> {
+                    let b_idx: u64 = eq.binder_index as u64;
+                    match b_idx < bindings.length {
+                        false -> false,
+                        true -> {
+                            let slot: |tsm|::BindingSlot = bindings[b_idx];
+                            match slot.tag == |tsm|::BINDING_TYPE {
+                                false -> false,
+                                true -> |tsm|::distinct_constructors(slot.type_handle, eq.structure_type, types)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_structural_equation(
+    eq: TypeEquationRow,
+    types: @[|tsm|::TypeNode],
+    arg_handles: @[u32],
+    param_specs: @[|tsm|::ConstructorParamSpec],
+    params: @[|tsm|::TemplateParam],
+    invocation_lifetimes: @[u64],
+    bindings: @mutable [|tsm|::BindingSlot],
+    out_types: @mutable [|tsm|::TypeNode],
+    out_len: u64,
+    match_work: @mutable [|tsm|::MatchWorkItem],
+    construct_steps: @mutable [|tsm|::ConstructStep],
+    construct_vals: @mutable [u32],
+    step_budget: u64
+) -> |tsm|::ConstructResult
+    requires params.length <= bindings.length && out_len <= out_types.length
+    ensures result.next_arena_len <= out_types.length
+{
+    let b_idx: u64 = eq.binder_index as u64;
+    match b_idx >= params.length {
+        true -> |tsm|::ConstructResult {
+                status: APPLY_MISMATCH,
+                handle: 0u32,
+                next_arena_len: out_len
+            },
+        false -> {
+            let slot: |tsm|::BindingSlot = bindings[b_idx];
+            match slot.tag {
+                0u32 -> {
+                    // Unbound binder: attempt to reconstruct from solved bindings
+                    let built: |tsm|::ConstructResult = |tsm|::construct_type_structure(
+                        eq.structure_type,
+                        types,
+                        params,
+                        invocation_lifetimes,
+                        bindings,
+                        out_types,
+                        out_len,
+                        construct_steps,
+                        construct_vals,
+                        step_budget
+                    );
+                    match built.status {
+                        0u32 -> {
+                            bindings[b_idx] = |tsm|::BindingSlot {
+                                tag: |tsm|::BINDING_TYPE,
+                                type_handle: built.handle,
+                                int_value: 0i64,
+                                bool_value: false
+                            };
+                            |tsm|::ConstructResult {
+                                status: APPLY_SETTLED,
+                                handle: built.handle,
+                                next_arena_len: built.next_arena_len
+                            }
+                        },
+                        1u32 -> |tsm|::ConstructResult {
+                                status: APPLY_DEFERRED,
+                                handle: 0u32,
+                                next_arena_len: built.next_arena_len
+                            },
+                        _ -> |tsm|::ConstructResult {
+                                status: APPLY_CONFLICT,
+                                handle: 0u32,
+                                next_arena_len: built.next_arena_len
+                            }
+                    }
+                },
+                1u32 -> {
+                    // Bound type binder: match structure against actual handle
+                    let mstatus: u32 = |tsm|::match_type_structure(
+                        eq.structure_type,
+                        slot.type_handle,
+                        types,
+                        arg_handles,
+                        param_specs,
+                        params,
+                        invocation_lifetimes,
+                        bindings,
+                        match_work,
+                        step_budget
+                    );
+                    match mstatus == |tsm|::MATCH_OK {
+                        true -> |tsm|::ConstructResult {
+                                status: APPLY_SETTLED,
+                                handle: slot.type_handle,
+                                next_arena_len: out_len
+                            },
+                        false ->
+                            match mstatus == |tsm|::MATCH_ERR_KIND_MISMATCH {
+                                true -> |tsm|::ConstructResult {
+                                        status: APPLY_MISMATCH,
+                                        handle: 0u32,
+                                        next_arena_len: out_len
+                                    },
+                                false -> |tsm|::ConstructResult {
+                                        status: APPLY_CONFLICT,
+                                        handle: 0u32,
+                                        next_arena_len: out_len
+                                    }
+                            }
+                    }
+                },
+                _ -> |tsm|::ConstructResult {
+                        status: APPLY_MISMATCH,
+                        handle: 0u32,
+                        next_arena_len: out_len
+                    }
+            }
+        }
+    }
+}
+
+machine apply_top_equation(
+    eq_idx: u64,
+    equations: @[TypeEquationRow],
+    types: @[|tsm|::TypeNode],
+    arg_handles: @[u32],
+    param_specs: @[|tsm|::ConstructorParamSpec],
+    params: @[|tsm|::TemplateParam],
+    invocation_lifetimes: @[u64],
+    bindings: @mutable [|tsm|::BindingSlot],
+    out_types: @mutable [|tsm|::TypeNode],
+    out_len: u64,
+    match_work: @mutable [|tsm|::MatchWorkItem],
+    construct_steps: @mutable [|tsm|::ConstructStep],
+    construct_vals: @mutable [u32],
+    step_budget: u64
+) -> |tsm|::ConstructResult
+    requires eq_idx < equations.length && params.length <= bindings.length && out_len <= out_types.length
+    ensures result.next_arena_len <= out_types.length
+{
+    let eq: TypeEquationRow = equations[eq_idx];
+    match eq.kind {
+        1u32 ->
+            apply_structural_equation(
+                eq,
+                types,
+                arg_handles,
+                param_specs,
+                params,
+                invocation_lifetimes,
+                bindings,
+                out_types,
+                out_len,
+                match_work,
+                construct_steps,
+                construct_vals,
+                step_budget
+            ),
+        3u32 -> {
+            // Disjunctive OR: if exactly one branch is refuted by a disjoint constructor head,
+            // apply the surviving branch to recover omitted binders!
+            let left_refuted: bool = branch_refuted_by_constructor(eq.left_eq, equations, types, bindings);
+            let right_refuted: bool = branch_refuted_by_constructor(eq.right_eq, equations, types, bindings);
+            match left_refuted && right_refuted {
+                true -> |tsm|::ConstructResult {
+                        status: APPLY_CONFLICT,
+                        handle: 0u32,
+                        next_arena_len: out_len
+                    },
+                false ->
+                    match !left_refuted && right_refuted {
+                        true -> {
+                            let li: u64 = eq.left_eq as u64;
+                            match li < equations.length {
+                                true ->
+                                    apply_structural_equation(
+                                        equations[li],
+                                        types,
+                                        arg_handles,
+                                        param_specs,
+                                        params,
+                                        invocation_lifetimes,
+                                        bindings,
+                                        out_types,
+                                        out_len,
+                                        match_work,
+                                        construct_steps,
+                                        construct_vals,
+                                        step_budget
+                                    ),
+                                false -> |tsm|::ConstructResult {
+                                        status: APPLY_CONFLICT,
+                                        handle: 0u32,
+                                        next_arena_len: out_len
+                                    }
+                            }
+                        },
+                        false ->
+                            match left_refuted && !right_refuted {
+                                true -> {
+                                    let ri: u64 = eq.right_eq as u64;
+                                    match ri < equations.length {
+                                        true ->
+                                            apply_structural_equation(
+                                                equations[ri],
+                                                types,
+                                                arg_handles,
+                                                param_specs,
+                                                params,
+                                                invocation_lifetimes,
+                                                bindings,
+                                                out_types,
+                                                out_len,
+                                                match_work,
+                                                construct_steps,
+                                                construct_vals,
+                                                step_budget
+                                            ),
+                                        false -> |tsm|::ConstructResult {
+                                                status: APPLY_CONFLICT,
+                                                handle: 0u32,
+                                                next_arena_len: out_len
+                                            }
+                                    }
+                                },
+                                false -> |tsm|::ConstructResult {
+                                        status: APPLY_DEFERRED,
+                                        handle: 0u32,
+                                        next_arena_len: out_len
+                                    }
+                            }
+                    }
+            }
+        },
+        4u32 -> {
+            // Negation: holds when inner structural branch is provably refuted by a disjoint constructor head
+            let refuted: bool = branch_refuted_by_constructor(eq.left_eq, equations, types, bindings);
+            match refuted {
+                true -> |tsm|::ConstructResult { status: APPLY_SETTLED, handle: 0u32, next_arena_len: out_len },
+                false -> |tsm|::ConstructResult {
+                        status: APPLY_DEFERRED,
+                        handle: 0u32,
+                        next_arena_len: out_len
+                    }
+            }
+        },
+        5u32 -> |tsm|::ConstructResult {
+                status: APPLY_MISMATCH,
+                handle: 0u32,
+                next_arena_len: out_len
+            },
+        _ -> |tsm|::ConstructResult { status: APPLY_SETTLED, handle: 0u32, next_arena_len: out_len }
+    }
+}
+
+// Fixed-point equation solver over `top_count` top-level equations (indices 0..top_count).
+// Sub-equations referenced by OR/NOT live at indices top_count..equations.length.
+public machine solve_type_equations(
+    top_count: u64,
+    equations: @[TypeEquationRow],
+    dep_edges: @[DepEdge],
+    types: @[|tsm|::TypeNode],
+    arg_handles: @[u32],
+    param_specs: @[|tsm|::ConstructorParamSpec],
+    params: @[|tsm|::TemplateParam],
+    invocation_lifetimes: @[u64],
+    bindings: @mutable [|tsm|::BindingSlot],
+    settled: @mutable [bool],
+    out_types: @mutable [|tsm|::TypeNode],
+    match_work: @mutable [|tsm|::MatchWorkItem],
+    construct_steps: @mutable [|tsm|::ConstructStep],
+    construct_vals: @mutable [u32],
+    cycle_visited: @mutable [bool],
+    cycle_stack: @mutable [u32],
+    max_rounds: u64,
+    step_budget: u64
+) -> SolveReport
+    requires top_count <= equations.length && top_count <= settled.length && params.length <= bindings.length
+{
+    let _c: u64 = init_settled(settled, top_count, 0u64);
+    run_rounds(
+        top_count,
+        equations,
+        dep_edges,
+        types,
+        arg_handles,
+        param_specs,
+        params,
+        invocation_lifetimes,
+        bindings,
+        settled,
+        out_types,
+        0u64,
+        match_work,
+        construct_steps,
+        construct_vals,
+        cycle_visited,
+        cycle_stack,
+        0u64,
+        max_rounds,
+        step_budget
+    )
+
+    machine init_settled(
+        settled: @mutable [bool],
+        top_count: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= top_count && top_count <= settled.length
+        terminates by top_count - idx
+    {
+        match idx == top_count {
+            true -> idx,
+            false -> {
+                settled[idx] = false;
+                init_settled(settled, top_count, idx + 1u64)
+            }
+        }
+    }
+
+    machine find_unbound_binder(
+        bindings: @[|tsm|::BindingSlot],
+        param_count: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= param_count && param_count <= bindings.length
+        terminates by param_count - idx
+    {
+        match idx == param_count {
+            true -> param_count,
+            false ->
+                match bindings[idx].tag == |tsm|::BINDING_UNBOUND {
+                    true -> idx,
+                    false -> find_unbound_binder(bindings, param_count, idx + 1u64)
+                }
+        }
+    }
+
+    machine find_unsettled_eq(
+        settled: @[bool],
+        top_count: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= top_count && top_count <= settled.length
+        terminates by top_count - idx
+    {
+        match idx == top_count {
+            true -> top_count,
+            false ->
+                match !settled[idx] {
+                    true -> idx,
+                    false -> find_unsettled_eq(settled, top_count, idx + 1u64)
+                }
+        }
+    }
+
+    machine run_one_round(
+        top_count: u64,
+        idx: u64,
+        progressed: bool,
+        equations: @[TypeEquationRow],
+        types: @[|tsm|::TypeNode],
+        arg_handles: @[u32],
+        param_specs: @[|tsm|::ConstructorParamSpec],
+        params: @[|tsm|::TemplateParam],
+        invocation_lifetimes: @[u64],
+        bindings: @mutable [|tsm|::BindingSlot],
+        settled: @mutable [bool],
+        out_types: @mutable [|tsm|::TypeNode],
+        out_len: u64,
+        match_work: @mutable [|tsm|::MatchWorkItem],
+        construct_steps: @mutable [|tsm|::ConstructStep],
+        construct_vals: @mutable [u32],
+        step_budget: u64
+    ) -> RoundResult
+        requires idx <= top_count
+            && top_count <= equations.length
+            && top_count <= settled.length
+            && params.length <= bindings.length
+            && out_len <= out_types.length
+        ensures result.next_out_len <= out_types.length
+        terminates by top_count - idx
+    {
+        match idx == top_count {
+            true -> RoundResult {
+                    status: SOLVE_OK,
+                    progressed: progressed,
+                    next_out_len: out_len,
+                    offending: |tsm|::TE_ABSENT
+                },
+            false ->
+                match settled[idx] {
+                    true ->
+                        run_one_round(
+                            top_count,
+                            idx + 1u64,
+                            progressed,
+                            equations,
+                            types,
+                            arg_handles,
+                            param_specs,
+                            params,
+                            invocation_lifetimes,
+                            bindings,
+                            settled,
+                            out_types,
+                            out_len,
+                            match_work,
+                            construct_steps,
+                            construct_vals,
+                            step_budget
+                        ),
+                    false -> {
+                        let res: |tsm|::ConstructResult = apply_top_equation(
+                            idx,
+                            equations,
+                            types,
+                            arg_handles,
+                            param_specs,
+                            params,
+                            invocation_lifetimes,
+                            bindings,
+                            out_types,
+                            out_len,
+                            match_work,
+                            construct_steps,
+                            construct_vals,
+                            step_budget
+                        );
+                        match res.status {
+                            0u32 -> {
+                                settled[idx] = true;
+                                run_one_round(
+                                    top_count,
+                                    idx + 1u64,
+                                    true,
+                                    equations,
+                                    types,
+                                    arg_handles,
+                                    param_specs,
+                                    params,
+                                    invocation_lifetimes,
+                                    bindings,
+                                    settled,
+                                    out_types,
+                                    res.next_arena_len,
+                                    match_work,
+                                    construct_steps,
+                                    construct_vals,
+                                    step_budget
+                                )
+                            },
+                            1u32 ->
+                                run_one_round(
+                                    top_count,
+                                    idx + 1u64,
+                                    progressed,
+                                    equations,
+                                    types,
+                                    arg_handles,
+                                    param_specs,
+                                    params,
+                                    invocation_lifetimes,
+                                    bindings,
+                                    settled,
+                                    out_types,
+                                    res.next_arena_len,
+                                    match_work,
+                                    construct_steps,
+                                    construct_vals,
+                                    step_budget
+                                ),
+                            3u32 ->
+                                RoundResult {
+                                    status: SOLVE_ERR_MISMATCH,
+                                    progressed: progressed,
+                                    next_out_len: res.next_arena_len,
+                                    offending: clamp_u64_to_u32(idx)
+                                },
+                            _ ->
+                                RoundResult {
+                                    status: SOLVE_ERR_CONFLICT,
+                                    progressed: progressed,
+                                    next_out_len: res.next_arena_len,
+                                    offending: clamp_u64_to_u32(idx)
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine run_rounds(
+        top_count: u64,
+        equations: @[TypeEquationRow],
+        dep_edges: @[DepEdge],
+        types: @[|tsm|::TypeNode],
+        arg_handles: @[u32],
+        param_specs: @[|tsm|::ConstructorParamSpec],
+        params: @[|tsm|::TemplateParam],
+        invocation_lifetimes: @[u64],
+        bindings: @mutable [|tsm|::BindingSlot],
+        settled: @mutable [bool],
+        out_types: @mutable [|tsm|::TypeNode],
+        out_len: u64,
+        match_work: @mutable [|tsm|::MatchWorkItem],
+        construct_steps: @mutable [|tsm|::ConstructStep],
+        construct_vals: @mutable [u32],
+        cycle_visited: @mutable [bool],
+        cycle_stack: @mutable [u32],
+        rounds_done: u64,
+        rounds_left: u64,
+        step_budget: u64
+    ) -> SolveReport
+        requires top_count <= equations.length && top_count <= settled.length && params.length <= bindings.length && out_len <= out_types.length
+        terminates by rounds_left
+    {
+        match rounds_left == 0u64 {
+            true -> finish_solve(top_count, dep_edges, params, bindings, settled, cycle_visited, cycle_stack, rounds_done, step_budget),
+            false -> {
+                let rr: RoundResult = run_one_round(
+                    top_count,
+                    0u64,
+                    false,
+                    equations,
+                    types,
+                    arg_handles,
+                    param_specs,
+                    params,
+                    invocation_lifetimes,
+                    bindings,
+                    settled,
+                    out_types,
+                    out_len,
+                    match_work,
+                    construct_steps,
+                    construct_vals,
+                    step_budget
+                );
+                match rr.status != SOLVE_OK {
+                    true -> SolveReport {
+                            status: rr.status,
+                            rounds: rounds_done +% 1u64,
+                            offending_index: rr.offending
+                        },
+                    false ->
+                        match rr.progressed {
+                            true ->
+                                run_rounds(
+                                    top_count,
+                                    equations,
+                                    dep_edges,
+                                    types,
+                                    arg_handles,
+                                    param_specs,
+                                    params,
+                                    invocation_lifetimes,
+                                    bindings,
+                                    settled,
+                                    out_types,
+                                    rr.next_out_len,
+                                    match_work,
+                                    construct_steps,
+                                    construct_vals,
+                                    cycle_visited,
+                                    cycle_stack,
+                                    rounds_done +% 1u64,
+                                    rounds_left - 1u64,
+                                    step_budget
+                                ),
+                            false -> finish_solve(top_count, dep_edges, params, bindings, settled, cycle_visited, cycle_stack, rounds_done +% 1u64, step_budget)
+                        }
+                }
+            }
+        }
+    }
+
+    machine finish_solve(
+        top_count: u64,
+        dep_edges: @[DepEdge],
+        params: @[|tsm|::TemplateParam],
+        bindings: @[|tsm|::BindingSlot],
+        settled: @[bool],
+        cycle_visited: @mutable [bool],
+        cycle_stack: @mutable [u32],
+        rounds_done: u64,
+        step_budget: u64
+    ) -> SolveReport
+        requires top_count <= settled.length && params.length <= bindings.length
+    {
+        let unbound: u64 = find_unbound_binder(bindings, params.length, 0u64);
+        match unbound < params.length {
+            true -> {
+                let binder_u32: u32 = clamp_u64_to_u32(unbound);
+                let is_cycle: bool = defined_through_cycle(binder_u32, dep_edges, cycle_visited, cycle_stack, step_budget);
+                match is_cycle {
+                    true -> SolveReport {
+                            status: SOLVE_ERR_CYCLE,
+                            rounds: rounds_done,
+                            offending_index: binder_u32
+                        },
+                    false -> SolveReport {
+                            status: SOLVE_ERR_UNDETERMINED,
+                            rounds: rounds_done,
+                            offending_index: binder_u32
+                        }
+                }
+            },
+            false -> {
+                let unsettled: u64 = find_unsettled_eq(settled, top_count, 0u64);
+                match unsettled < top_count {
+                    true -> SolveReport {
+                            status: SOLVE_ERR_UNDECIDED,
+                            rounds: rounds_done,
+                            offending_index: clamp_u64_to_u32(unsettled)
+                        },
+                    false -> SolveReport {
+                            status: SOLVE_OK,
+                            rounds: rounds_done,
+                            offending_index: |tsm|::TE_ABSENT
+                        }
+                }
+            }
+        }
+    }
+}

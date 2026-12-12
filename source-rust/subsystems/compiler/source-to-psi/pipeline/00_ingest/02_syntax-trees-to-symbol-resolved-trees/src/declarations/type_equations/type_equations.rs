@@ -450,22 +450,30 @@ enum Structure {
 }
 
 impl Structure {
-    fn binder_mentions(&self, syntax: &SyntaxTrees, parameters: &[String]) -> Vec<usize> {
-        let mut mentions = Vec::new();
+    fn collect_binder_mentions(
+        &self,
+        syntax: &SyntaxTrees,
+        parameters: &[String],
+        mentions: &mut Vec<usize>,
+    ) {
         match self {
             Structure::TypeOperand(expression) => {
-                collect_expression_binder_mentions(syntax, *expression, parameters, &mut mentions);
+                collect_expression_binder_mentions(syntax, *expression, parameters, mentions);
             }
             Structure::TypeReference(reference) => {
-                collect_binder_mentions(syntax, *reference, parameters, &mut mentions);
+                collect_binder_mentions(syntax, *reference, parameters, mentions);
             }
-
             Structure::Name { name, binder } => mentions.extend(binder.or_else(|| {
                 parameters
                     .iter()
                     .position(|parameter| parameter == name.as_str(syntax))
             })),
         }
+    }
+
+    fn binder_mentions(&self, syntax: &SyntaxTrees, parameters: &[String]) -> Vec<usize> {
+        let mut mentions = Vec::new();
+        self.collect_binder_mentions(syntax, parameters, &mut mentions);
         mentions
     }
 }
@@ -504,74 +512,71 @@ pub(crate) fn classify_machine_equations(
     lifetimes: &[Identifier],
     requirements: &[ProofFact],
 ) -> Vec<TypeEquation> {
+    if parameters.is_empty() || requirements.is_empty() {
+        return Vec::new();
+    }
+    let equations = classify_type_equations(syntax, parameters, requirements);
+    if equations.is_empty() {
+        return equations;
+    }
     let binders = parameters
         .iter()
         .map(|parameter| &parameter.name)
         .chain(lifetimes)
         .map(|name| name.as_str(syntax).to_owned())
         .collect::<Vec<_>>();
-    classify_type_equations(syntax, parameters, requirements)
+    equations
         .into_iter()
         .filter(|equation| equation.defines_structure(syntax, &binders))
         .collect()
 }
 
-pub(crate) fn classify_type_equations(
+fn classify_type_equation_expression(
     syntax: &SyntaxTrees,
     parameters: &[TypeParameter],
-    requires_facts: &[ProofFact],
-) -> Vec<TypeEquation> {
-    requires_facts
-        .iter()
-        .enumerate()
-        .filter_map(|(fact_offset, fact)| {
-            let ProofFact::Expression(expression) = fact else {
-                return None;
+    fact_offset: usize,
+    expression: ExpressionHandle,
+) -> Option<TypeEquation> {
+    let span = syntax.expressions.source_span(expression);
+    match syntax.expressions.expression(expression) {
+        ExpressionNode::Binary(binary)
+            if matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or) =>
+        {
+            let operator = if binary.operator == BinaryOperator::And {
+                TypeBooleanOperator::And
+            } else {
+                TypeBooleanOperator::Or
             };
-            let nested = |expression| {
-                classify_type_equations(syntax, parameters, &[ProofFact::Expression(expression)])
-                    .into_iter()
-                    .next()
-            };
-            let span = syntax.expressions.source_span(*expression);
-            let boolean = match syntax.expressions.expression(*expression) {
-                ExpressionNode::Binary(binary)
-                    if matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or) =>
-                {
-                    Some((
-                        if binary.operator == BinaryOperator::And {
-                            TypeBooleanOperator::And
-                        } else {
-                            TypeBooleanOperator::Or
-                        },
-                        vec![nested(binary.left)?, nested(binary.right)?],
-                    ))
-                }
-                ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
-                    Some((TypeBooleanOperator::Not, vec![nested(unary.operand)?]))
-                }
-                _ => None,
-            };
-            if let Some((operator, operands)) = boolean {
-                return Some(TypeEquation {
-                    fact_offset,
-                    definition: *expression,
-                    shape: EquationShape::Boolean {
-                        operator,
-                        operands,
-                        span,
-                    },
-                });
-            }
-            let ExpressionNode::Binary(binary) = syntax.expressions.expression(*expression) else {
-                return None;
-            };
-            if !matches!(
+            let left = classify_type_equation_expression(syntax, parameters, 0, binary.left)?;
+            let right = classify_type_equation_expression(syntax, parameters, 0, binary.right)?;
+            Some(TypeEquation {
+                fact_offset,
+                definition: expression,
+                shape: EquationShape::Boolean {
+                    operator,
+                    operands: vec![left, right],
+                    span,
+                },
+            })
+        }
+        ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
+            let operand = classify_type_equation_expression(syntax, parameters, 0, unary.operand)?;
+            Some(TypeEquation {
+                fact_offset,
+                definition: expression,
+                shape: EquationShape::Boolean {
+                    operator: TypeBooleanOperator::Not,
+                    operands: vec![operand],
+                    span,
+                },
+            })
+        }
+        ExpressionNode::Binary(binary)
+            if matches!(
                 binary.operator,
                 BinaryOperator::Equal | BinaryOperator::NotEqual
-            ) {
-                return None;
-            }
+            ) =>
+        {
             let left = classify_side(syntax, parameters, binary.left);
             let right = classify_side(syntax, parameters, binary.right);
             let definition = if matches!(left, Side::TypeBinder(_)) {
@@ -583,7 +588,6 @@ pub(crate) fn classify_type_equations(
                 (Side::TypeBinder(binder), other) | (other, Side::TypeBinder(binder)) => {
                     equation_shape(syntax, parameters, binder, other, span)
                 }
-
                 (Side::TypeStructure(_), other) | (other, Side::TypeStructure(_)) => {
                     EquationShape::KindMismatch {
                         span,
@@ -603,7 +607,7 @@ pub(crate) fn classify_type_equations(
             Some(if binary.operator == BinaryOperator::NotEqual {
                 TypeEquation {
                     fact_offset,
-                    definition: *expression,
+                    definition: expression,
                     shape: EquationShape::Boolean {
                         operator: TypeBooleanOperator::Not,
                         operands: vec![equation],
@@ -613,6 +617,27 @@ pub(crate) fn classify_type_equations(
             } else {
                 equation
             })
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn classify_type_equations(
+    syntax: &SyntaxTrees,
+    parameters: &[TypeParameter],
+    requires_facts: &[ProofFact],
+) -> Vec<TypeEquation> {
+    if parameters.is_empty() || requires_facts.is_empty() {
+        return Vec::new();
+    }
+    requires_facts
+        .iter()
+        .enumerate()
+        .filter_map(|(fact_offset, fact)| {
+            let ProofFact::Expression(expression) = fact else {
+                return None;
+            };
+            classify_type_equation_expression(syntax, parameters, fact_offset, *expression)
         })
         .collect()
 }
@@ -624,13 +649,26 @@ pub(super) fn normalize_applied_operands(syntax: &mut SyntaxTrees) -> Result<(),
     let mut items = syntax.root_item_handles().to_vec();
     let mut operands = Vec::new();
     let mut memberships = Vec::new();
+    let mut pending = Vec::new();
     while let Some(handle) = items.pop() {
         let item = syntax.items.item(handle);
-        let (parameters, facts) = match item {
-            syntax_trees::item::Item::Data(data) if !data.type_parameters.is_empty() => (
-                data.type_parameters,
-                syntax.items.proof_facts(data.requires_facts).to_vec(),
-            ),
+        pending.clear();
+        let parameters = match item {
+            syntax_trees::item::Item::Data(data)
+                if !data.type_parameters.is_empty() && !data.requires_facts.is_empty() =>
+            {
+                pending.extend(
+                    syntax
+                        .items
+                        .proof_facts(data.requires_facts)
+                        .iter()
+                        .filter_map(|fact| match fact {
+                            ProofFact::Expression(expression) => Some(*expression),
+                            _ => None,
+                        }),
+                );
+                data.type_parameters
+            }
             syntax_trees::item::Item::Machine(machine) => {
                 items.extend(
                     (0..machine.nested_machines.count())
@@ -639,21 +677,24 @@ pub(super) fn normalize_applied_operands(syntax: &mut SyntaxTrees) -> Result<(),
                 if machine.type_parameters.is_empty() {
                     continue;
                 }
-                (
-                    machine.type_parameters,
-                    syntax.items.requirement_facts(machine.contracts),
-                )
+                pending.extend(
+                    syntax
+                        .items
+                        .requirement_facts(machine.contracts)
+                        .into_iter()
+                        .filter_map(|fact| match fact {
+                            ProofFact::Expression(expression) => Some(expression),
+                            _ => None,
+                        }),
+                );
+                machine.type_parameters
             }
             _ => continue,
         };
+        if pending.is_empty() {
+            continue;
+        }
         let parameters = syntax.items.type_parameters(parameters);
-        let mut pending: Vec<_> = facts
-            .iter()
-            .filter_map(|fact| match fact {
-                ProofFact::Expression(expression) => Some(*expression),
-                _ => None,
-            })
-            .collect();
         while let Some(expression) = pending.pop() {
             match syntax.expressions.expression(expression) {
                 ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
@@ -1061,8 +1102,9 @@ pub(crate) fn complete_equation_arguments_with_types(
 ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
     let bindings = {
         let mut solver = Solver::new(&mut *syntax, base_info, base_name, supplied, selection);
+        let mut mentions = Vec::new();
         for &(formal, actual) in ordinary_types {
-            let mut mentions = Vec::new();
+            mentions.clear();
             collect_binder_mentions(
                 solver.syntax,
                 formal,
@@ -1076,7 +1118,8 @@ pub(crate) fn complete_equation_arguments_with_types(
         solver.solve()?;
         solver.bindings
     };
-    let mut tuple = supplied.to_vec();
+    let mut tuple = Vec::with_capacity(bindings.len());
+    tuple.extend_from_slice(supplied);
     for binding in bindings.into_iter().skip(supplied.len()) {
         let node = match binding {
             Some(Binding::Type(handle)) => {
@@ -1223,8 +1266,8 @@ impl<'a, 's> Solver<'a, 's> {
                 if self.settled[index] {
                     continue;
                 }
-                let equation = self.base_info.type_equations[index].clone();
-                if let Outcome::Settled = self.apply(&equation)? {
+                let equation = &self.base_info.type_equations[index];
+                if let Outcome::Settled = self.apply(equation)? {
                     self.settled[index] = true;
                     progress = true;
                 }
@@ -1290,11 +1333,16 @@ impl<'a, 's> Solver<'a, 's> {
     fn defined_through_cycle(&self, start: usize) -> bool {
         let mut stack = vec![start];
         let mut visited = Vec::new();
+        let mut mentions = Vec::new();
         while let Some(node) = stack.pop() {
             for structure in self.equations_defining(node) {
-                for mention in
-                    structure.binder_mentions(self.syntax, self.base_info.parameter_names)
-                {
+                mentions.clear();
+                structure.collect_binder_mentions(
+                    self.syntax,
+                    self.base_info.parameter_names,
+                    &mut mentions,
+                );
+                for &mention in &mentions {
                     if mention == start {
                         return true;
                     }
@@ -1383,8 +1431,9 @@ impl<'a, 's> Solver<'a, 's> {
                         ))
                         .with_source_span(*span));
                 }
-                match self.bindings[*binder].clone() {
+                match &self.bindings[*binder] {
                     Some(Binding::Type(handle)) => {
+                        let handle = *handle;
                         self.match_structure(*binder, handle, structure, *span)
                     }
                     Some(Binding::NamedType(name)) => {
@@ -1400,7 +1449,7 @@ impl<'a, 's> Solver<'a, 's> {
                                 ))
                                 .with_source_span(*span));
                         };
-                        let expected = closed_name_identity(self.syntax, self.selection, &name);
+                        let expected = closed_name_identity(self.syntax, self.selection, name);
                         self.match_name(*binder, expected, other, *other_binder, *span)
                     }
                     Some(Binding::Integer(_) | Binding::Boolean(_) | Binding::Constant(_)) => Err(self
@@ -1460,18 +1509,33 @@ impl<'a, 's> Solver<'a, 's> {
         match &equation.shape {
             EquationShape::Boolean {
                 operator, operands, ..
-            } => {
-                let values = operands
-                    .iter()
-                    .map(|operand| self.predicate_value(operand))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(match (*operator, values.as_slice()) {
-                    (TypeBooleanOperator::Not, [Some(value)]) => Some(!value),
-                    (TypeBooleanOperator::And, [Some(left), Some(right)]) => Some(*left && *right),
-                    (TypeBooleanOperator::Or, [Some(left), Some(right)]) => Some(*left || *right),
-                    _ => None,
-                })
-            }
+            } => match (*operator, operands.as_slice()) {
+                (TypeBooleanOperator::Not, [operand]) => {
+                    Ok(self.predicate_value(operand)?.map(|value| !value))
+                }
+                (TypeBooleanOperator::And, [left, right]) => {
+                    let left = self.predicate_value(left)?;
+                    let right = self.predicate_value(right)?;
+                    Ok(match (left, right) {
+                        (Some(left), Some(right)) => Some(left && right),
+                        _ => None,
+                    })
+                }
+                (TypeBooleanOperator::Or, [left, right]) => {
+                    let left = self.predicate_value(left)?;
+                    let right = self.predicate_value(right)?;
+                    Ok(match (left, right) {
+                        (Some(left), Some(right)) => Some(left || right),
+                        _ => None,
+                    })
+                }
+                _ => {
+                    for operand in operands {
+                        self.predicate_value(operand)?;
+                    }
+                    Ok(None)
+                }
+            },
             EquationShape::Structural {
                 binder,
                 structure,
@@ -1479,8 +1543,7 @@ impl<'a, 's> Solver<'a, 's> {
             } => {
                 let actual = self.bindings[*binder].clone();
                 let formed = self.recover_binder(*binder, structure, *span);
-                let expected = self.bindings[*binder].clone();
-                self.bindings[*binder] = actual.clone();
+                let expected = std::mem::replace(&mut self.bindings[*binder], actual);
                 let formed = formed?;
                 if self.has_distinct_constructors(equation)? {
                     return Ok(Some(false));
@@ -1488,7 +1551,9 @@ impl<'a, 's> Solver<'a, 's> {
                 if matches!(formed, Outcome::Deferred) {
                     return Ok(None);
                 }
-                let Some(actual) = self.predicate_binding_identity(actual.as_ref(), *span)? else {
+                let Some(actual) =
+                    self.predicate_binding_identity(self.bindings[*binder].as_ref(), *span)?
+                else {
                     return Ok(None);
                 };
                 let Some(expected) = self.predicate_binding_identity(expected.as_ref(), *span)?
@@ -1566,8 +1631,9 @@ impl<'a, 's> Solver<'a, 's> {
         };
         let binding = match other {
             None => Binding::NamedType(name.clone()),
-            Some(other) => match self.bindings[*other].clone() {
-                Some(binding @ (Binding::Type(_) | Binding::NamedType(_))) => binding,
+            Some(other) => match &self.bindings[*other] {
+                Some(Binding::Type(handle)) => Binding::Type(*handle),
+                Some(Binding::NamedType(name)) => Binding::NamedType(name.clone()),
                 Some(Binding::Integer(_) | Binding::Boolean(_) | Binding::Constant(_)) => {
                     unreachable!("a type binder holds a type binding")
                 }
@@ -1614,10 +1680,9 @@ impl<'a, 's> Solver<'a, 's> {
         other: Option<usize>,
         span: SourceSpan,
     ) -> Result<Outcome, Diagnostic> {
-        let binder_name = self.binder_name(binder).to_owned();
         let expected = match other {
             None => closed_name_identity(self.syntax, self.selection, name),
-            Some(index) => match self.bindings[index].clone() {
+            Some(index) => match &self.bindings[index] {
                 None => {
                     self.bindings[index] = Some(match self.bindings[binder].clone() {
                         Some(binding) => binding,
@@ -1626,11 +1691,12 @@ impl<'a, 's> Solver<'a, 's> {
                     return Ok(Outcome::Settled);
                 }
                 Some(Binding::Type(bound)) => {
+                    let bound = *bound;
                     self.require_lifetime_free_argument(bound, span)?;
                     closed_argument_identity(self.syntax, self.selection, bound, false)
                 }
                 Some(Binding::NamedType(bound)) => {
-                    closed_name_identity(self.syntax, self.selection, &bound)
+                    closed_name_identity(self.syntax, self.selection, bound)
                 }
                 Some(Binding::Integer(_) | Binding::Boolean(_) | Binding::Constant(_)) => {
                     unreachable!("a type binder holds a type binding")
@@ -1639,48 +1705,61 @@ impl<'a, 's> Solver<'a, 's> {
         };
         match (expected, actual) {
             (Some(expected), Some(actual)) if expected == actual => Ok(Outcome::Settled),
-            (Some(_), Some(_)) => Err(self
-                .reject(format!(
-                    "requires equation on `{binder_name}` does not hold: the supplied `{binder_name}` argument is not `{}`",
-                    name.as_str(self.syntax)
-                ))
-                .with_source_span(span)),
-            _ => Err(self
-                .reject(format!(
-                    "requires equation on `{binder_name}` cannot be decided: `{}` or the supplied `{binder_name}` argument does not name a closed type",
-                    name.as_str(self.syntax)
-                ))
-                .with_source_span(span)),
+            (Some(_), Some(_)) => {
+                let binder_name = self.binder_name(binder);
+                Err(self
+                    .reject(format!(
+                        "requires equation on `{binder_name}` does not hold: the supplied `{binder_name}` argument is not `{}`",
+                        name.as_str(self.syntax)
+                    ))
+                    .with_source_span(span))
+            }
+            _ => {
+                let binder_name = self.binder_name(binder);
+                Err(self
+                    .reject(format!(
+                        "requires equation on `{binder_name}` cannot be decided: `{}` or the supplied `{binder_name}` argument does not name a closed type",
+                        name.as_str(self.syntax)
+                    ))
+                    .with_source_span(span))
+            }
         }
     }
+
     fn bind_integer(
         &mut self,
         index: usize,
         value: BigInt,
         span: SourceSpan,
     ) -> Result<(), Diagnostic> {
-        let name = self.binder_name(index).to_owned();
         match &self.bindings[index] {
             Some(Binding::Integer(existing)) if *existing == value => Ok(()),
-            Some(Binding::Integer(existing)) => Err(self
-                .reject(if index < self.supplied_count {
-                    format!(
-                        "requires equation binds `{name}` to {value} but its explicit argument is {existing}"
-                    )
-                } else {
-                    format!("requires equations bind `{name}` to both {existing} and {value}")
-                })
-                .with_source_span(span)),
-            Some(Binding::Boolean(_) | Binding::Constant(_)) => Err(self
-                .reject(format!(
-                    "requires equation mixes type and value kinds: const binder `{name}` holds a non-integer argument"
-                ))
-                .with_source_span(span)),
+            Some(Binding::Integer(existing)) => {
+                let name = self.binder_name(index);
+                Err(self
+                    .reject(if index < self.supplied_count {
+                        format!(
+                            "requires equation binds `{name}` to {value} but its explicit argument is {existing}"
+                        )
+                    } else {
+                        format!("requires equations bind `{name}` to both {existing} and {value}")
+                    })
+                    .with_source_span(span))
+            }
+            Some(Binding::Boolean(_) | Binding::Constant(_)) => {
+                let name = self.binder_name(index);
+                Err(self
+                    .reject(format!(
+                        "requires equation mixes type and value kinds: const binder `{name}` holds a non-integer argument"
+                    ))
+                    .with_source_span(span))
+            }
             Some(Binding::Type(_) | Binding::NamedType(_)) => {
                 unreachable!("classification admits only value binders as endpoints")
             }
             None => {
                 let Some(parameter_type) = self.base_info.const_parameter_types[index] else {
+                    let name = self.binder_name(index);
                     return Err(self
                         .reject(format!(
                             "requires equation cannot recover `{name}` statically: it is a runtime-capable value binder, not a `const` binder"
@@ -1691,14 +1770,19 @@ impl<'a, 's> Solver<'a, 's> {
                     .syntax
                     .tables
                     .type_references
-                    .type_reference(parameter_type).as_named() else {
+                    .type_reference(parameter_type)
+                    .as_named()
+                else {
+                    let name = self.binder_name(index);
                     return Err(self
                         .reject(format!(
                             "requires equation mixes type and value kinds: const binder `{name}` is not a builtin integer"
                         ))
                         .with_source_span(span));
                 };
-                let Some((minimum, maximum)) = const_binder_envelope(type_name.as_str(self.syntax)) else {
+                let Some((minimum, maximum)) = const_binder_envelope(type_name.as_str(self.syntax))
+                else {
+                    let name = self.binder_name(index);
                     return Err(self
                         .reject(format!(
                             "requires equation mixes type and value kinds: const binder `{name}` of type `{}` cannot hold a range endpoint",
@@ -1707,6 +1791,7 @@ impl<'a, 's> Solver<'a, 's> {
                         .with_source_span(span));
                 };
                 if value < minimum || value > maximum {
+                    let name = self.binder_name(index);
                     return Err(self
                         .reject(format!(
                             "requires equation binds `{name}` to {value}, outside its declared `{}`",
