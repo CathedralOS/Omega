@@ -390,14 +390,10 @@ pub(crate) fn verify(
     if let Some(vector_class) = premises.vector_class {
         return packed::verify(vector_class, witness, width, observation);
     }
-    // A retained isolated select observes the same incoming condition
-    // flags for both expressions. No flag-producing row may intervene.
-    let flags = if *mode == "keep" && width == 1 {
-        premises.flags
-    } else {
-        None
-    };
-    let original = rows(incoming, class, live, flags)?;
+    // Each select must read the incoming flag unit. The row parser
+    // rejects implicit definitions and every clobber of a live unit,
+    // so no intervening row in either sequence may change that input.
+    let original = rows(incoming, class, live, premises.flags)?;
     if original.len() != width {
         return Err(Invalid("span length"));
     }
@@ -481,7 +477,7 @@ pub(crate) fn verify(
     let retained = match (*mode, *emitted) {
         ("keep", "=") if before == after => reference.clone(),
         ("rewrite", text) => {
-            let rewritten = rows(text, class, live, None)?;
+            let rewritten = rows(text, class, live, premises.flags)?;
             // An input whose final read preceded the original result may
             // share its home. A same-row read happens before its write.
             for &(register, _) in &inputs {

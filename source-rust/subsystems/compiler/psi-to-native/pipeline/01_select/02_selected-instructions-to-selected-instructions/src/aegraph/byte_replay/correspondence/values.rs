@@ -316,8 +316,15 @@ impl Algebra {
                             | "U64LessThan"
                             | "I64GreaterOrEqual"
                             | "I64LessThan"
+                            | "I64LessOrEqual"
+                            | "U64LessOrEqual"
+                            | "I64GreaterThan"
+                            | "U64GreaterThan"
                     ) {
                         return Err(Unsupported);
+                    }
+                    if left == right {
+                        return Ok(left.clone());
                     }
                     return Ok(self.intern(Symbol::Select(
                         condition.to_owned(),
@@ -434,8 +441,13 @@ impl Algebra {
         }
     }
 
-    // A sum can carry beyond either operand. Combine support masks only
-    // when every shifted term occupies disjoint bits.
+    // Below the first overlapping bit no carry is possible. At that
+    // bit and above, conservatively allow every bit of the sum.
+    pub(super) fn sum_support(left: u64, right: u64) -> u64 {
+        let overlap = left & right;
+        left | right | overlap.isolate_lowest_one().wrapping_neg()
+    }
+
     fn possible_bits(&self, value: &Value) -> u64 {
         if let Some(bits) = value.constant() {
             return bits;
@@ -444,10 +456,7 @@ impl Algebra {
             let mut union = 0;
             for term in &value.0 {
                 let support = self.possible_bits(&Value(vec![term.clone()]));
-                if support & union != 0 {
-                    return u64::MAX;
-                }
-                union |= support;
+                union = Self::sum_support(union, support);
             }
             return union;
         }
@@ -456,17 +465,14 @@ impl Algebra {
         {
             // Reduction may combine two shifts of the same symbol into
             // one coefficient. Expand its set bits without distributing
-            // through the symbol. Reject the first possible carry.
+            // through the symbol. A carry can affect all higher bits.
             if !coefficient.is_power_of_two() {
                 let unit = self.possible_bits(&Value(vec![(symbols.clone(), 1)]));
                 let mut remaining = *coefficient;
                 let mut union = 0;
                 while remaining != 0 {
                     let shifted = unit << remaining.trailing_zeros();
-                    if shifted & union != 0 {
-                        return u64::MAX;
-                    }
-                    union |= shifted;
+                    union = Self::sum_support(union, shifted);
                     remaining &= remaining - 1;
                 }
                 return union;
@@ -491,6 +497,17 @@ impl Algebra {
     }
 
     fn unary(&mut self, operation: &'static str, amount: u8, value: &Value) -> Check<Value> {
+        // The sign fill of an arithmetic shift affects only the high
+        // count bits. A low field ending before them reads identical bits.
+        if operation == "mask"
+            && let [(symbols, 1)] = value.0.as_slice()
+            && let [index] = symbols.as_slice()
+            && let Symbol::Unary("arithmetic", count, inner) = &self.0[*index]
+            && amount + count <= 64
+        {
+            let shifted = self.unary("logical", *count, &inner.clone())?;
+            return self.unary(operation, amount, &shifted);
+        }
         if operation == "logical"
             && let [(symbols, 1)] = value.0.as_slice()
             && let [index] = symbols.as_slice()

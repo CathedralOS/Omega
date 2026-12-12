@@ -2,6 +2,8 @@
 //! costs. Never infer the population from the number of price observations.
 mod bindings;
 
+type Audit<'line> = (&'line str, &'line str, Result<(), String>);
+
 #[derive(Default)]
 pub(super) struct Coverage {
     pending: Vec<bindings::Input>,
@@ -235,12 +237,23 @@ impl Coverage {
     }
 
     pub(super) fn read<'line>(&mut self, line: &'line str) -> Option<(&'line str, &'line str)> {
+        let (arch, payload, verdict) = self.audit(line)?;
+        if let Err(reason) = verdict {
+            panic!("{reason}");
+        }
+        Some((arch, payload))
+    }
+
+    // Keep the cost problem even for a rejected expression. The aggregate
+    // verifier must report and fail every such verdict after the census.
+    pub(super) fn audit<'line>(&mut self, line: &'line str) -> Option<Audit<'line>> {
         if let Some(row) = line
             .strip_prefix("DAGBYTES1 ")
             .or_else(|| line.strip_prefix("DAGBYTES2 "))
         {
             self.legacy = true;
-            return Some(row.split_once(' ').unwrap());
+            let (arch, payload) = row.split_once(' ').unwrap();
+            return Some((arch, payload, Ok(())));
         }
         if let Some(row) = line
             .strip_prefix("DAGBYTES3 ")
@@ -255,6 +268,7 @@ impl Coverage {
                 start: fields.next().unwrap().parse().unwrap(),
                 width: fields.next().unwrap().parse().unwrap(),
             };
+            let mut verdict = Ok(());
             let observation = fields.next().unwrap();
             let observation = if line.starts_with("DAGBYTES4 ") {
                 use super::byte_replay::correspondence::{Failure, Premises, verify};
@@ -297,7 +311,9 @@ impl Coverage {
                         self.conditional += 1;
                         self.correspondence[1] += 1;
                     }
-                    Err(Failure::Invalid(reason)) => panic!("{span:?} {reason}: {observation}"),
+                    Err(Failure::Invalid(reason)) => {
+                        verdict = Err(format!("{span:?} {reason}: {observation}"));
+                    }
                 }
                 region
             } else {
@@ -307,7 +323,7 @@ impl Coverage {
                 self.emptied.push(span.clone());
             }
             self.observed.push(span);
-            return Some((arch, observation));
+            return Some((arch, observation, verdict));
         }
         if let Some(row) = line.strip_prefix("DAGSTAGE1 ") {
             let mut fields = row.split(' ');
