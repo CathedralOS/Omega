@@ -2266,8 +2266,12 @@ machine run_vm(
     {
         let first: u64 = pool.fn_first_val[function_slot] as u64;
         let count: u64 = pool.fn_val_cnt[function_slot] as u64;
-        transition first < 1024 && count <= 1024 - first && value_id > 0 && value_id <= count {
-            true -> |psi|::strip_domains(program, pool.vals[first + (value_id - 1)].type_id),
+        let slot: u64 = match first < 1024 && count <= 1024 - first && value_id > 0 && value_id <= count {
+            true -> first + (value_id - 1),
+            _ -> 1024
+        };
+        transition slot < 1024 {
+            true -> |psi|::strip_domains(program, pool.vals[slot].type_id),
             _ -> |psi|::TY_NONE
         }
     }
