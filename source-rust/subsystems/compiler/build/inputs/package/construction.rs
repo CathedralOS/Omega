@@ -15,7 +15,6 @@ use crate::BuildDeclarationKind;
 use crate::build_declarations::DependencyPurpose;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,7 +29,8 @@ impl PackageCompilationInputs {
         if root_role == BuildDeclarationKind::Workspace {
             errors.push(PackageCompilationInputError::InvalidRootRole { role: root_role });
         }
-        let mut canonical_packages = BTreeMap::new();
+        let mut canonical_packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)> =
+            Vec::with_capacity(packages.len());
         let mut roots: Vec<(PathBuf, PackageKeyIdentity)> = Vec::with_capacity(packages.len());
 
         for package in packages {
@@ -88,28 +88,36 @@ impl PackageCompilationInputs {
                 });
                 continue;
             }
+            let record = PackageCompilationSourceRecord {
+                build_entries: package.build_entries,
+                source_root: canonical_root.clone(),
+                local_lineage: package.local_lineage,
+                preparing_source: package.preparing_source,
+                canonical_name: package.canonical_name,
+                resolution: package.resolution,
+                canonical_source_metadata,
+                captured_source: package.captured_source,
+                captured_build_source: package.captured_build_source,
+                dependencies: Vec::new(),
+                build_dependencies: Vec::new(),
+            };
             if canonical_packages
-                .insert(
-                    package.identity,
-                    PackageCompilationSourceRecord {
-                        build_entries: package.build_entries,
-                        source_root: canonical_root.clone(),
-                        local_lineage: package.local_lineage,
-                        preparing_source: package.preparing_source,
-                        canonical_name: package.canonical_name,
-                        resolution: package.resolution,
-                        canonical_source_metadata,
-                        captured_source: package.captured_source,
-                        captured_build_source: package.captured_build_source,
-                        dependencies: BTreeMap::new(),
-                        build_dependencies: BTreeMap::new(),
-                    },
-                )
-                .is_some()
+                .last()
+                .is_none_or(|(last, _)| *last < package.identity)
             {
-                errors.push(PackageCompilationInputError::DuplicatePackageIdentity {
-                    identity: package.identity,
-                });
+                canonical_packages.push((package.identity, record));
+            } else {
+                match canonical_packages
+                    .binary_search_by_key(&package.identity, |(existing, _)| *existing)
+                {
+                    Ok(index) => {
+                        canonical_packages[index].1 = record;
+                        errors.push(PackageCompilationInputError::DuplicatePackageIdentity {
+                            identity: package.identity,
+                        });
+                    }
+                    Err(index) => canonical_packages.insert(index, (package.identity, record)),
+                }
             }
             let normalized_root = normalize_root_for_comparison(&canonical_root);
             if roots
@@ -138,7 +146,10 @@ impl PackageCompilationInputs {
         let mut acquired_roots: Vec<(PathBuf, PackageKeyIdentity)> =
             Vec::with_capacity(roots.len());
         for (_, identity) in &roots {
-            let acquired = canonical_packages[identity].acquired_root();
+            let pkg_index = canonical_packages
+                .binary_search_by_key(identity, |(existing, _)| *existing)
+                .expect("package root recorded from canonical_packages");
+            let acquired = canonical_packages[pkg_index].1.acquired_root();
             let normalized_acquired = normalize_root_for_comparison(acquired);
             if acquired_roots
                 .last()
@@ -164,7 +175,10 @@ impl PackageCompilationInputs {
         }
         append_overlapping_source_roots(&acquired_roots, &canonical_packages, &mut errors);
 
-        if !canonical_packages.contains_key(&root) {
+        let root_index = canonical_packages
+            .binary_search_by_key(&root, |(existing, _)| *existing)
+            .ok();
+        if root_index.is_none() {
             errors.push(PackageCompilationInputError::MissingRootPackage { root });
         }
 
@@ -176,13 +190,18 @@ impl PackageCompilationInputs {
                 });
                 continue;
             }
-            if !canonical_packages.contains_key(&dependency.requester) {
+            let Ok(requester_index) = canonical_packages
+                .binary_search_by_key(&dependency.requester, |(existing, _)| *existing)
+            else {
                 errors.push(PackageCompilationInputError::MissingRequester {
                     requester: dependency.requester,
                 });
                 continue;
-            }
-            if !canonical_packages.contains_key(&dependency.target) {
+            };
+            if canonical_packages
+                .binary_search_by_key(&dependency.target, |(existing, _)| *existing)
+                .is_err()
+            {
                 errors.push(PackageCompilationInputError::MissingTarget {
                     requester: dependency.requester,
                     alias: dependency.alias,
@@ -191,9 +210,7 @@ impl PackageCompilationInputs {
                 continue;
             }
 
-            let Some(requester) = canonical_packages.get_mut(&dependency.requester) else {
-                continue;
-            };
+            let requester = &mut canonical_packages[requester_index].1;
             let aliases = match dependency.purpose {
                 DependencyPurpose::Product => &mut requester.dependencies,
                 DependencyPurpose::Build => {
@@ -207,48 +224,44 @@ impl PackageCompilationInputs {
                     &mut requester.build_dependencies
                 }
             };
-            if aliases
-                .insert(
-                    dependency.alias.clone(),
-                    super::PackageUse {
-                        target: dependency.target,
-                        max_reach: dependency.max_reach,
-                    },
-                )
-                .is_some()
-            {
-                errors.push(PackageCompilationInputError::DuplicateAlias {
-                    requester: dependency.requester,
-                    alias: dependency.alias,
-                });
+            let entry = super::PackageUse {
+                target: dependency.target,
+                max_reach: dependency.max_reach,
+            };
+            match aliases.binary_search_by(|(existing, _)| existing.cmp(&dependency.alias)) {
+                Ok(index) => {
+                    aliases[index].1 = entry;
+                    errors.push(PackageCompilationInputError::DuplicateAlias {
+                        requester: dependency.requester,
+                        alias: dependency.alias,
+                    });
+                }
+                Err(index) => aliases.insert(index, (dependency.alias, entry)),
             }
         }
 
-        let package_identities: Vec<PackageKeyIdentity> =
-            canonical_packages.keys().copied().collect();
-        if let Ok(root_index) = package_identities.binary_search(&root) {
-            let mut reachable = vec![false; package_identities.len()];
-            let mut pending_indices = Vec::with_capacity(package_identities.len());
+        if let Some(root_index) = root_index {
+            let mut reachable = vec![false; canonical_packages.len()];
+            let mut pending_indices = Vec::with_capacity(canonical_packages.len());
             pending_indices.push(root_index);
             while let Some(package_index) = pending_indices.pop() {
                 if reachable[package_index] {
                     continue;
                 }
                 reachable[package_index] = true;
-                let identity = package_identities[package_index];
-                let Some(record) = canonical_packages.get(&identity) else {
-                    continue;
-                };
-                for edge in record.dependencies.values() {
-                    if let Ok(target_index) = package_identities.binary_search(&edge.target)
+                let (identity, record) = &canonical_packages[package_index];
+                for (_, edge) in &record.dependencies {
+                    if let Ok(target_index) = canonical_packages
+                        .binary_search_by_key(&edge.target, |(existing, _)| *existing)
                         && !reachable[target_index]
                     {
                         pending_indices.push(target_index);
                     }
                 }
-                if identity == root {
-                    for edge in record.build_dependencies.values() {
-                        if let Ok(target_index) = package_identities.binary_search(&edge.target)
+                if *identity == root {
+                    for (_, edge) in &record.build_dependencies {
+                        if let Ok(target_index) = canonical_packages
+                            .binary_search_by_key(&edge.target, |(existing, _)| *existing)
                             && !reachable[target_index]
                         {
                             pending_indices.push(target_index);
@@ -256,9 +269,11 @@ impl PackageCompilationInputs {
                     }
                 }
             }
-            for (package_index, &identity) in package_identities.iter().enumerate() {
+            for (package_index, (identity, _)) in canonical_packages.iter().enumerate() {
                 if !reachable[package_index] {
-                    errors.push(PackageCompilationInputError::UnreachablePackage { identity });
+                    errors.push(PackageCompilationInputError::UnreachablePackage {
+                        identity: *identity,
+                    });
                 }
             }
         }
@@ -424,7 +439,7 @@ fn normalize_root_for_comparison(path: &Path) -> PathBuf {
 
 pub(super) fn append_overlapping_source_roots(
     roots: &[(PathBuf, PackageKeyIdentity)],
-    packages: &BTreeMap<PackageKeyIdentity, PackageCompilationSourceRecord>,
+    packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
     errors: &mut Vec<PackageCompilationInputError>,
 ) {
     let mut overlaps = Vec::new();
@@ -436,9 +451,17 @@ pub(super) fn append_overlapping_source_roots(
                 continue;
             };
             let (ancestor_root, ancestor_identity) = &roots[ancestor_index];
+            let ancestor_pkg = packages
+                .binary_search_by_key(ancestor_identity, |(existing, _)| *existing)
+                .ok()
+                .map(|index| &packages[index].1);
+            let child_pkg = packages
+                .binary_search_by_key(identity, |(existing, _)| *existing)
+                .ok()
+                .map(|index| &packages[index].1);
             if let (Some(parent), Some(child)) = (
-                acquired_tree(&packages[ancestor_identity]),
-                acquired_tree(&packages[identity]),
+                ancestor_pkg.and_then(acquired_tree),
+                child_pkg.and_then(acquired_tree),
             ) {
                 let relative = root
                     .strip_prefix(ancestor_root)
@@ -663,7 +686,12 @@ mod tests {
         )));
         let accepted = graph(kit.with_preparing_source(Some(original))).unwrap();
         assert_eq!(
-            accepted.source.packages[&kit_id].captured_source.as_deref(),
+            accepted
+                .source
+                .package(kit_id)
+                .expect("kit package present")
+                .captured_source
+                .as_deref(),
             Some(selected.tree().as_ref())
         );
     }

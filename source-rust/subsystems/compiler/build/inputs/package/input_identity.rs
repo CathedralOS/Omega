@@ -24,7 +24,7 @@ impl PackageCompilationInputs {
         let mut digest = DomainDigestEncoder::new(INPUTS_DIGEST_DOMAIN);
         digest.raw(&self.root().digest());
         digest.byte(self.root_role().canonical_tag());
-        for (&identity, record) in &self.source.packages {
+        for &(identity, ref record) in &self.source.packages {
             digest.raw(&identity.digest());
             record.build_entries.hash_into(&mut digest);
             digest.bytes(record.canonical_name.as_bytes());
@@ -48,25 +48,12 @@ impl PackageCompilationInputs {
             let edge_count: usize = self
                 .source
                 .packages
-                .values()
-                .map(|record| match purpose {
-                    crate::build_declarations::DependencyPurpose::Build => {
-                        record.build_dependencies.len()
-                    }
-                    crate::build_declarations::DependencyPurpose::Product => {
-                        record.dependencies.len()
-                    }
-                })
+                .iter()
+                .map(|(_, record)| record.edges(purpose).len())
                 .sum();
             digest.u64(edge_count as u64);
-            for (&requester, record) in &self.source.packages {
-                let edges = match purpose {
-                    crate::build_declarations::DependencyPurpose::Build => {
-                        &record.build_dependencies
-                    }
-                    crate::build_declarations::DependencyPurpose::Product => &record.dependencies,
-                };
-                for (alias, edge) in edges {
+            for &(requester, ref record) in &self.source.packages {
+                for (alias, edge) in record.edges(purpose) {
                     hash_edge_parts(
                         &mut digest,
                         requester,

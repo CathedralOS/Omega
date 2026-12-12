@@ -272,12 +272,12 @@ impl PackageCompilationInputs {
                     Err(index) => instances.insert(index, key),
                 }
             }
-            if let Some(record) = self.source.packages.get(&package) {
+            if let Some(record) = self.source.package(package) {
                 pending.extend(
                     record
                         .dependencies
-                        .values()
-                        .map(|dependency| (dependency.target, scope)),
+                        .iter()
+                        .map(|(_, dependency)| (dependency.target, scope)),
                 );
             }
         }
@@ -358,7 +358,7 @@ impl PackageCompilationInputs {
                 .source
                 .packages
                 .iter()
-                .map(|(&package, record)| (package, record.canonical_name.clone()))
+                .map(|(package, record)| (*package, record.canonical_name.clone()))
                 .collect(),
             edges,
             enabled_unsafe: purpose_handoffs
@@ -413,7 +413,7 @@ impl PackageCompilationInputs {
                 errors.push(PackageCompilationInputError::RootBuildHandoff { package });
                 continue;
             }
-            if !self.source.packages.contains_key(&package) {
+            if !self.source.contains_package(package) {
                 errors.push(PackageCompilationInputError::ForeignBuildHandoff { package });
                 continue;
             }

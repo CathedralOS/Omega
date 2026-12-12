@@ -59,8 +59,8 @@ pub use errors::PackageCompilationInputError;
 use crate::build_declarations::DependencyPurpose;
 use crate::{AcceptedSemanticBinding, AcceptedSemanticBindingRole, BuildDeclarationKind};
 use build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex;
+use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use semantic_vocabulary::PackageKeyIdentity;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -89,13 +89,79 @@ impl Default for PackageCompilationTargetInputs {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageCompilationSourceInputs {
     filesystem: build_consent::source_acquisition::capture::SourceFileSystem,
     root: PackageKeyIdentity,
     root_role: BuildDeclarationKind,
-    packages: BTreeMap<PackageKeyIdentity, PackageCompilationSourceRecord>,
+    packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)>,
     dependency_acquisitions: Vec<PackageDependencyAcquisition>,
+}
+
+impl PackageCompilationSourceInputs {
+    fn package_index(&self, identity: PackageKeyIdentity) -> Option<usize> {
+        self.packages
+            .binary_search_by_key(&identity, |(existing, _)| *existing)
+            .ok()
+    }
+
+    fn package(&self, identity: PackageKeyIdentity) -> Option<&PackageCompilationSourceRecord> {
+        self.package_index(identity)
+            .map(|index| &self.packages[index].1)
+    }
+
+    fn contains_package(&self, identity: PackageKeyIdentity) -> bool {
+        self.package_index(identity).is_some()
+    }
+}
+
+impl Record for PackageCompilationSourceInputs {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.record(|output| {
+            self.filesystem.write(output)?;
+            self.root.write(output)?;
+            self.root_role.write(output)?;
+            output.sequence(self.packages.len())?;
+            for (identity, record) in &self.packages {
+                identity.write(output)?;
+                record.write(output)?;
+            }
+            self.dependency_acquisitions.write(output)
+        })
+    }
+
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        input.record(|input| {
+            let filesystem =
+                build_consent::source_acquisition::capture::SourceFileSystem::read(input)?;
+            let root = PackageKeyIdentity::read(input)?;
+            let root_role = BuildDeclarationKind::read(input)?;
+            let package_count =
+                input.sequence::<(PackageKeyIdentity, PackageCompilationSourceRecord)>()?;
+            let mut packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)> =
+                Vec::with_capacity(package_count);
+            for _ in 0..package_count {
+                let identity = PackageKeyIdentity::read(input)?;
+                let record = PackageCompilationSourceRecord::read(input)?;
+                if packages.last().is_none_or(|(last, _)| *last < identity) {
+                    packages.push((identity, record));
+                } else {
+                    match packages.binary_search_by_key(&identity, |(existing, _)| *existing) {
+                        Ok(_) => return Err(input.error("duplicate map key")),
+                        Err(index) => packages.insert(index, (identity, record)),
+                    }
+                }
+            }
+            let dependency_acquisitions = Vec::<PackageDependencyAcquisition>::read(input)?;
+            Ok(Self {
+                filesystem,
+                root,
+                root_role,
+                packages,
+                dependency_acquisitions,
+            })
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -116,7 +182,7 @@ impl std::borrow::Borrow<PackageKeyIdentity> for PackageUse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageCompilationSourceRecord {
     pub(crate) build_entries: PackageBuildEntries,
     resolution: Option<[u8; 32]>,
@@ -127,8 +193,8 @@ pub(crate) struct PackageCompilationSourceRecord {
     canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>,
     captured_source: Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>,
-    dependencies: BTreeMap<String, PackageUse>,
-    build_dependencies: BTreeMap<String, PackageUse>, // Only the compilation root may hold build-scope edges.
+    dependencies: Vec<(String, PackageUse)>,
+    build_dependencies: Vec<(String, PackageUse)>, // Only the compilation root may hold build-scope edges.
 }
 
 impl PackageCompilationSourceRecord {
@@ -136,6 +202,105 @@ impl PackageCompilationSourceRecord {
         self.preparing_source
             .as_ref()
             .map_or(&self.source_root, |source| source.canonical_live_root())
+    }
+
+    fn edges(&self, purpose: DependencyPurpose) -> &[(String, PackageUse)] {
+        match purpose {
+            DependencyPurpose::Build => &self.build_dependencies,
+            DependencyPurpose::Product => &self.dependencies,
+        }
+    }
+
+    fn dependency(&self, purpose: DependencyPurpose, alias: &str) -> Option<&PackageUse> {
+        let edges = self.edges(purpose);
+        edges
+            .binary_search_by(|(existing, _)| existing.as_str().cmp(alias))
+            .ok()
+            .map(|index| &edges[index].1)
+    }
+}
+
+fn write_sorted_edges(
+    edges: &[(String, PackageUse)],
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.sequence(edges.len())?;
+    for (alias, edge) in edges {
+        alias.write(output)?;
+        edge.write(output)?;
+    }
+    Ok(())
+}
+
+fn read_sorted_edges<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<Vec<(String, PackageUse)>, RecordError> {
+    let length = input.sequence::<(String, PackageUse)>()?;
+    let mut edges: Vec<(String, PackageUse)> = Vec::with_capacity(length);
+    for _ in 0..length {
+        let alias = String::read(input)?;
+        let edge = PackageUse::read(input)?;
+        if edges.last().is_none_or(|(last, _)| *last < alias) {
+            edges.push((alias, edge));
+        } else {
+            match edges.binary_search_by(|(existing, _)| existing.cmp(&alias)) {
+                Ok(_) => return Err(input.error("duplicate map key")),
+                Err(index) => edges.insert(index, (alias, edge)),
+            }
+        }
+    }
+    Ok(edges)
+}
+
+impl Record for PackageCompilationSourceRecord {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.record(|output| {
+            self.build_entries.write(output)?;
+            self.resolution.write(output)?;
+            self.source_root.write(output)?;
+            self.local_lineage.write(output)?;
+            self.preparing_source.write(output)?;
+            self.canonical_name.write(output)?;
+            self.canonical_source_metadata.write(output)?;
+            self.captured_source.write(output)?;
+            self.captured_build_source.write(output)?;
+            write_sorted_edges(&self.dependencies, output)?;
+            write_sorted_edges(&self.build_dependencies, output)
+        })
+    }
+
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        input.record(|input| {
+            let build_entries = PackageBuildEntries::read(input)?;
+            let resolution = Option::<[u8; 32]>::read(input)?;
+            let source_root = PathBuf::read(input)?;
+            let local_lineage =
+                Option::<build_consent::source_acquisition::ExternalLocalLineage>::read(input)?;
+            let preparing_source = Option::<crate::CapturedLocalSource>::read(input)?;
+            let canonical_name = String::read(input)?;
+            let canonical_source_metadata =
+                Option::<CanonicalFilesystemMetadataIndex>::read(input)?;
+            let captured_source = Option::<
+                Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+            >::read(input)?;
+            let captured_build_source =
+                Option::<build_consent::build_output::CapturedBuildSourceInput>::read(input)?;
+            let dependencies = read_sorted_edges(input)?;
+            let build_dependencies = read_sorted_edges(input)?;
+            Ok(Self {
+                build_entries,
+                resolution,
+                source_root,
+                local_lineage,
+                preparing_source,
+                canonical_name,
+                canonical_source_metadata,
+                captured_source,
+                captured_build_source,
+                dependencies,
+                build_dependencies,
+            })
+        })
     }
 }
 
@@ -145,7 +310,9 @@ impl PackageCompilationInputs {
         package: PackageKeyIdentity,
         digest: &mut crate::digest_encoder::DomainDigestEncoder,
     ) {
-        self.source.packages[&package]
+        self.source
+            .package(package)
+            .expect("package identity present in compilation inputs")
             .build_entries
             .hash_into(digest);
     }
@@ -153,7 +320,10 @@ impl PackageCompilationInputs {
     pub(crate) fn source_owners(
         &self,
     ) -> impl Iterator<Item = (&PackageKeyIdentity, &PackageCompilationSourceRecord)> {
-        self.source.packages.iter()
+        self.source
+            .packages
+            .iter()
+            .map(|(identity, record)| (identity, record))
     }
 
     pub(crate) fn dependency_build_file(
@@ -161,7 +331,7 @@ impl PackageCompilationInputs {
         package: PackageKeyIdentity,
         path: &std::path::Path,
     ) -> bool {
-        self.source.packages.get(&package).is_some_and(|owner| {
+        self.source.package(package).is_some_and(|owner| {
             path.strip_prefix(&owner.source_root)
                 .is_ok_and(|file| owner.build_entries.contains(file))
         })
@@ -169,7 +339,7 @@ impl PackageCompilationInputs {
 
     pub(crate) fn require_same_shared_product_sources(&self, other: &Self) -> Result<(), String> {
         for (identity, record) in &self.source.packages {
-            if let Some(previous) = other.source.packages.get(identity)
+            if let Some(previous) = other.source.package(*identity)
                 && (record.source_root != previous.source_root
                     || record.local_lineage != previous.local_lineage
                     || record.preparing_source != previous.preparing_source
@@ -292,8 +462,7 @@ impl PackageCompilationInputs {
     ) -> Result<(), String> {
         let record = self
             .source
-            .packages
-            .get(&self.source.root)
+            .package(self.source.root)
             .ok_or("joined package inputs lost their root")?;
         if record.source_root != root || record.captured_source.as_deref() != Some(capture) {
             return Err("joined package source differs from the original Build capture".into());
@@ -312,8 +481,7 @@ impl PackageCompilationInputs {
         identity: PackageKeyIdentity,
     ) -> Option<&build_consent::build_output::CapturedBuildSourceInput> {
         self.source
-            .packages
-            .get(&identity)?
+            .package(identity)?
             .captured_build_source
             .as_ref()
     }
@@ -327,19 +495,17 @@ impl PackageCompilationInputs {
 
     pub fn package_root(&self, identity: PackageKeyIdentity) -> Option<&Path> {
         self.source
-            .packages
-            .get(&identity)
+            .package(identity)
             .map(|record| record.source_root.as_path())
     }
 
     pub(crate) fn resolution(&self, identity: PackageKeyIdentity) -> Option<[u8; 32]> {
-        self.source.packages.get(&identity)?.resolution
+        self.source.package(identity)?.resolution
     }
 
     pub fn package_name(&self, identity: PackageKeyIdentity) -> Option<&str> {
         self.source
-            .packages
-            .get(&identity)
+            .package(identity)
             .map(|record| record.canonical_name.as_str())
     }
 
@@ -348,8 +514,7 @@ impl PackageCompilationInputs {
         identity: PackageKeyIdentity,
     ) -> Option<&CanonicalFilesystemMetadataIndex> {
         self.source
-            .packages
-            .get(&identity)?
+            .package(identity)?
             .canonical_source_metadata
             .as_ref()
     }
@@ -467,7 +632,7 @@ impl PackageCompilationInputs {
         for binding in bindings {
             let role = binding.role();
             let package = binding.package();
-            if !self.source.packages.contains_key(&package) {
+            if !self.source.contains_package(package) {
                 errors.push(
                     PackageCompilationInputError::ForeignSemanticBindingPackage { role, package },
                 );
@@ -530,7 +695,7 @@ impl PackageCompilationInputs {
                 );
                 continue;
             }
-            if !self.source.packages.contains_key(&package) {
+            if !self.source.contains_package(package) {
                 errors.push(
                     PackageCompilationInputError::ForeignIndependentComponentDescription {
                         package,
