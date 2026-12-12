@@ -33,7 +33,9 @@ pub(crate) fn validate_boundary_origins(
             let key = (call.caller, call.invocation_site, call.boundary);
             installed_calls.push((key, call));
         }
-        installed_calls.sort_by_key(|(key, _)| *key);
+        if !installed_calls.is_sorted_by_key(|(key, _)| *key) {
+            installed_calls.sort_unstable_by_key(|(key, _)| *key);
+        }
         if installed_calls
             .windows(2)
             .any(|pair| pair[0].0 == pair[1].0)
@@ -199,15 +201,38 @@ pub(crate) fn validate_qualified_numeric_executions(
             _ => None,
         })
         .collect();
-    consumed.sort_unstable();
-    consumed.dedup();
+    if consumed.is_empty() {
+        return Ok(());
+    }
+    if consumed.len() > 1 {
+        if !consumed.is_sorted() {
+            consumed.sort_unstable();
+        }
+        consumed.dedup();
+    }
     let mut retained: Vec<_> = declarations.iter().collect();
-    retained.sort_unstable_by_key(|row| row.id);
-    let mut canonical: Vec<_> = module
-        .into_iter()
-        .flat_map(|module| &module.interfaces.boundary_machines)
-        .collect();
-    canonical.sort_unstable_by_key(|row| row.id);
+    if !retained.is_sorted_by_key(|row| row.id) {
+        retained.sort_unstable_by_key(|row| row.id);
+    }
+    let declarations_alias_module = module.is_some_and(|module| {
+        std::ptr::eq(
+            declarations.as_ptr(),
+            module.interfaces.boundary_machines.as_ptr(),
+        ) && declarations.len() == module.interfaces.boundary_machines.len()
+    });
+    let mut canonical_owned = Vec::new();
+    let canonical_slice: &[&terminal_psi::BoundaryMachineDeclaration] = if declarations_alias_module
+    {
+        &retained
+    } else if let Some(module) = module {
+        canonical_owned.extend(module.interfaces.boundary_machines.iter());
+        if !canonical_owned.is_sorted_by_key(|row| row.id) {
+            canonical_owned.sort_unstable_by_key(|row| row.id);
+        }
+        &canonical_owned
+    } else {
+        &[]
+    };
     fn unique<'a>(
         rows: &[&'a terminal_psi::BoundaryMachineDeclaration],
         id: BoundaryMachineId,
@@ -227,7 +252,7 @@ pub(crate) fn validate_qualified_numeric_executions(
     let mut executions = Vec::new();
     for id in consumed {
         let declaration = unique(&retained, id)?;
-        let canonical_declaration = module.map(|_| unique(&canonical, id)).transpose()?;
+        let canonical_declaration = module.map(|_| unique(canonical_slice, id)).transpose()?;
         let is_qualified = |row: &terminal_psi::BoundaryMachineDeclaration| matches!(row.result, terminal_psi::BoundaryMachineResult::Scalar(result) if !result.qualifications.is_empty());
         if !is_qualified(declaration) && !canonical_declaration.is_some_and(is_qualified) {
             continue;
@@ -239,6 +264,9 @@ pub(crate) fn validate_qualified_numeric_executions(
         let execution = provider_admission::numeric_boundary_execution(module, declaration)
             .map_err(|cause| LegalizationError::custody_with_cause(cause))?;
         executions.push((id, execution));
+    }
+    if executions.is_empty() {
+        return Ok(());
     }
     for operation in native
         .functions

@@ -51,13 +51,8 @@ pub(crate) fn authorize_target(
             "interrupt helper cohort belongs to another Terminal program",
         ));
     }
-    let helpers = PreparedInstalledInterruptHelpers::new(target.psi, module, cohort);
-    let scopes = Rows::new(
-        cohort
-            .scopes()
-            .iter()
-            .map(|scope| ((scope.machine(), scope.operation()), scope)),
-    );
+    let mut helpers = None;
+    let mut scopes = None;
     for (machine, row) in target.functions.iter().flat_map(|function| {
         function
             .graph
@@ -70,6 +65,9 @@ pub(crate) fn authorize_target(
                 operation,
                 ..
             } => helpers
+                .get_or_insert_with(|| {
+                    PreparedInstalledInterruptHelpers::new(target.psi, module, cohort)
+                })
                 .verify((machine, *psi_operation), *operation)
                 .map_err(|reason| fail(Some(*psi_operation), reason))?,
             TargetUnitOperation::InstallStaticInterrupt {
@@ -79,6 +77,14 @@ pub(crate) fn authorize_target(
                 calls,
                 ..
             } => {
+                let scopes = scopes.get_or_insert_with(|| {
+                    Rows::new(
+                        cohort
+                            .scopes()
+                            .iter()
+                            .map(|scope| ((scope.machine(), scope.operation()), scope)),
+                    )
+                });
                 let [scope] = scopes.get((machine, *psi_operation)) else {
                     return Err(fail(
                         Some(*psi_operation),
@@ -122,6 +128,18 @@ pub(crate) fn validate_target(
     abstract_plan: &abstract_operations::AbstractOperationPlan,
 ) -> Result<(), crate::preparation::LegalizationError> {
     authorize_target(target, module, cohort)?;
+    let has_interrupt_ops = target.functions.iter().any(|function| {
+        function.graph.operations().any(|row| {
+            matches!(
+                row,
+                target_operations::TargetUnitOperation::StaticInterrupt { .. }
+                    | target_operations::TargetUnitOperation::InstallStaticInterrupt { .. }
+            )
+        })
+    });
+    if !has_interrupt_ops {
+        return Ok(());
+    }
     let fail = |operation, reason| {
         crate::preparation::LegalizationError::InstalledInterruptAssociation { operation, reason }
     };
