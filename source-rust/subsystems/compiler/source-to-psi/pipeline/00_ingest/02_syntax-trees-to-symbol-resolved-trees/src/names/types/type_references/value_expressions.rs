@@ -18,6 +18,17 @@ use crate::names::scopes::MachineScope;
 use crate::source_resolved::data::DataMember;
 use crate::source_resolved::name::DiagnosticName;
 
+fn type_reference_needs_value_resolution(type_reference: &TypeReference) -> bool {
+    match type_reference {
+        TypeReference::Named {
+            supplied_operand_owner,
+            ..
+        } => supplied_operand_owner.is_valid(),
+        TypeReference::Callable { .. } | TypeReference::Unit => false,
+        _ => true,
+    }
+}
+
 /*
     Constant and field types contain the same value expressions as parameter types.
     Resolve them after declaration and type identities exist, before typing can
@@ -154,6 +165,12 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
         .roots
         .const_declarations
         .for_each_mut(|declaration| {
+            let Some(declared_type) = &mut declaration.declared_type else {
+                return;
+            };
+            if !type_reference_needs_value_resolution(declared_type) {
+                return;
+            }
             let scope = MachineScope {
                 symbol: declaration.symbol,
                 lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
@@ -175,19 +192,28 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
                 data_payload_fields: &declarations.data_payload_fields,
                 type_constraints: &program.tables.types.constraints,
             };
-            if let Some(declared_type) = &mut declaration.declared_type {
-                assign_type_value_expression_symbols(
-                    symbols,
-                    &scope,
-                    &[],
-                    SymbolHandle::invalid(),
-                    &mut program.tables.bodies.expressions,
-                    &mut declarations.child_type_references,
-                    declared_type,
-                );
-            }
+            assign_type_value_expression_symbols(
+                symbols,
+                &scope,
+                &[],
+                SymbolHandle::invalid(),
+                &mut program.tables.bodies.expressions,
+                &mut declarations.child_type_references,
+                declared_type,
+            );
         });
+    let mut alias_expansions = Vec::with_capacity(program.roots.type_aliases.len());
+    program.roots.type_aliases.for_each_mut(|alias| {
+        alias_expansions.push((
+            alias.symbol,
+            alias.type_parameters,
+            std::mem::take(&mut alias.expansion),
+        ));
+    });
     let mut resolve_declaration_type = |owner, formals, reference: &mut TypeReference| {
+        if !type_reference_needs_value_resolution(reference) {
+            return;
+        }
         let parameters = declarations.data_type_parameters.span_or_empty(formals);
         let scope = MachineScope {
             symbol: owner,
@@ -220,11 +246,8 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             reference,
         );
     };
-    let mut alias_expansions = Vec::new();
-    for alias in program.roots.type_aliases.iter() {
-        let mut expansion = alias.expansion.clone();
-        resolve_declaration_type(alias.symbol, alias.type_parameters, &mut expansion);
-        alias_expansions.push(expansion);
+    for (symbol, type_parameters, expansion) in &mut alias_expansions {
+        resolve_declaration_type(*symbol, *type_parameters, expansion);
     }
     program.roots.domain_definitions.for_each_mut(|domain| {
         resolve_declaration_type(
@@ -235,7 +258,7 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
     });
     let mut alias_expansions = alias_expansions.into_iter();
     program.roots.type_aliases.for_each_mut(|alias| {
-        alias.expansion = alias_expansions.next().expect("unchanged alias roster");
+        alias.expansion = alias_expansions.next().expect("unchanged alias roster").2;
     });
     let mut field_updates = Vec::new();
     let mut payload_updates = Vec::new();
@@ -281,6 +304,9 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
                 }
             };
             for (field_offset, field) in fields.iter().enumerate() {
+                if !type_reference_needs_value_resolution(&field.type_reference) {
+                    continue;
+                }
                 let mut reference = field.type_reference.clone();
                 assign_type_value_expression_symbols(
                     symbols,
@@ -328,7 +354,10 @@ pub(in crate::names) fn assign_type_argument_value_expression_symbols(
     arguments: arena::HandleSpan<TypeReference>,
 ) {
     for argument in arguments.handles() {
-        let mut reference = child_types.get(argument).clone();
+        if !type_reference_needs_value_resolution(child_types.get(argument)) {
+            continue;
+        }
+        let mut reference = std::mem::take(child_types.get_mut(argument));
         assign_type_value_expression_symbols(
             symbols,
             scope,
@@ -411,7 +440,10 @@ pub(in crate::names) fn bind_binder_value_arguments(
         );
     }
     for handle in generic.arguments.handles() {
-        let nested = child_types.get(handle).clone();
+        if !matches!(child_types.get(handle), TypeReference::Generic(_)) {
+            continue;
+        }
+        let nested = std::mem::take(child_types.get_mut(handle));
         bind_binder_value_arguments(
             symbols,
             expressions,
@@ -420,6 +452,7 @@ pub(in crate::names) fn bind_binder_value_arguments(
             binders,
             &nested,
         );
+        *child_types.get_mut(handle) = nested;
     }
 }
 
@@ -515,14 +548,9 @@ pub(in crate::names) fn resolve_non_value_slot_argument(
 ) -> SymbolHandle {
     use crate::names::scopes::BinderRole;
     use crate::source_resolved::data::TypeParameterKind;
-    let members = name
-        .as_str()
-        .split("::")
-        .map(|member| DiagnosticName::from_str(member, name.source_span()))
-        .collect::<Vec<_>>();
-    if let [single] = members.as_slice()
-        && let Some(binder) = local_type_parameters.iter().rev().find(|parameter| {
-            parameter.name.as_str() == single.as_str()
+    if !name.as_str().contains("::") {
+        if let Some(binder) = local_type_parameters.iter().rev().find(|parameter| {
+            parameter.name.as_str() == name.as_str()
                 && match role {
                     BinderRole::Callable => matches!(
                         parameter.kind,
@@ -534,10 +562,21 @@ pub(in crate::names) fn resolve_non_value_slot_argument(
                     ),
                     _ => false,
                 }
-        })
-    {
-        return binder.symbol;
+        }) {
+            return binder.symbol;
+        }
+        return crate::names::targets::resolve_static_machine_argument_symbol(
+            symbols,
+            scope_symbol,
+            std::slice::from_ref(name),
+            role,
+        );
     }
+    let members = name
+        .as_str()
+        .split("::")
+        .map(|member| DiagnosticName::from_str(member, name.source_span()))
+        .collect::<Vec<_>>();
     crate::names::targets::resolve_static_machine_argument_symbol(
         symbols,
         scope_symbol,
@@ -612,7 +651,10 @@ fn assign_type_value_expressions_with_declarations(
         return;
     }
     let mut child = |handle: Handle<TypeReference>| {
-        let mut reference = child_types.get(handle).clone();
+        if !type_reference_needs_value_resolution(child_types.get(handle)) {
+            return;
+        }
+        let mut reference = std::mem::take(child_types.get_mut(handle));
         assign_type_value_expressions_with_declarations(
             symbols,
             machine,
@@ -722,7 +764,10 @@ fn assign_type_value_expressions_with_declarations(
                 match constraint {
                     TypeConstraint::Domain(domain) => {
                         for handle in domain.arguments.handles() {
-                            let mut reference = child_types.get(handle).clone();
+                            if !type_reference_needs_value_resolution(child_types.get(handle)) {
+                                continue;
+                            }
+                            let mut reference = std::mem::take(child_types.get_mut(handle));
                             assign_type_value_expressions_with_declarations(
                                 symbols,
                                 machine,
@@ -781,18 +826,45 @@ fn assign_type_value_expressions_with_declarations(
                 application,
                 declaration_references,
             );
-            let mut references = declaration_references.to_vec();
-            references.extend_from_slice(&provenance.definition_references);
-            assign_type_value_expressions_with_declarations(
-                symbols,
-                machine,
-                parameters,
-                state_symbol,
-                expressions,
-                child_types,
-                expansion,
-                &references,
-            );
+            if provenance.definition_references.is_empty() {
+                assign_type_value_expressions_with_declarations(
+                    symbols,
+                    machine,
+                    parameters,
+                    state_symbol,
+                    expressions,
+                    child_types,
+                    expansion,
+                    declaration_references,
+                );
+            } else if declaration_references.is_empty() {
+                assign_type_value_expressions_with_declarations(
+                    symbols,
+                    machine,
+                    parameters,
+                    state_symbol,
+                    expressions,
+                    child_types,
+                    expansion,
+                    &provenance.definition_references,
+                );
+            } else {
+                let mut references = Vec::with_capacity(
+                    declaration_references.len() + provenance.definition_references.len(),
+                );
+                references.extend_from_slice(declaration_references);
+                references.extend_from_slice(&provenance.definition_references);
+                assign_type_value_expressions_with_declarations(
+                    symbols,
+                    machine,
+                    parameters,
+                    state_symbol,
+                    expressions,
+                    child_types,
+                    expansion,
+                    &references,
+                );
+            }
         }
         TypeReference::Named { .. } | TypeReference::Callable { .. } | TypeReference::Unit => {}
     }
@@ -812,7 +884,7 @@ pub(in crate::names) fn reassign_type_reference_symbols_and_values(
     child_types: &mut crate::source_resolved::types::TypeReferenceArena,
     handle: Handle<TypeReference>,
 ) {
-    let mut type_reference = child_types.get(handle).clone();
+    let mut type_reference = std::mem::take(child_types.get_mut(handle));
     crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
         symbols,
         child_types,
@@ -833,7 +905,7 @@ pub(in crate::names) fn reassign_type_reference_symbols_and_values(
 }
 
 /*
-    Re-assign symbols on a cloned child type reference, then write it back —
+    Re-assign symbols on a moved child type reference, then write it back —
     the tail every symbol-only reassign site repeats.
 */
 pub(in crate::names) fn reassign_type_reference_symbols(
@@ -843,7 +915,7 @@ pub(in crate::names) fn reassign_type_reference_symbols(
     local_type_parameters: &[crate::source_resolved::data::TypeParameter],
     handle: Handle<TypeReference>,
 ) {
-    let mut type_reference = child_types.get(handle).clone();
+    let mut type_reference = std::mem::take(child_types.get_mut(handle));
     crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
         symbols,
         child_types,
@@ -970,6 +1042,39 @@ fn resolve_index_subject(
     parameters: &[StateParameter],
     name: &DiagnosticName,
 ) -> Option<SymbolHandle> {
+    if !name.as_str().contains("::") {
+        let (_, declared) = crate::names::paths::resolve_state_scoped_members(
+            symbols,
+            machine.symbol,
+            SymbolHandle::invalid(),
+            std::slice::from_ref(name),
+            None,
+        );
+        let payload_subject = symbols.get(machine.symbol).kind == SymbolKind::Variant
+            && declared.is_valid()
+            && symbols.get(declared).kind == SymbolKind::Field
+            && symbols.get(declared).parent == machine.symbol;
+        let lexical = if payload_subject {
+            declared
+        } else {
+            let frontier = lexical_value_head(machine, parameters, name.as_str(), false);
+            if frontier.is_valid() {
+                frontier
+            } else {
+                machine
+                    .type_parameters
+                    .iter()
+                    .find(|parameter| parameter.name.as_str() == name.as_str())
+                    .map(|parameter| parameter.symbol)
+                    .unwrap_or_else(SymbolHandle::invalid)
+            }
+        };
+        return Some(if lexical.is_valid() {
+            lexical
+        } else {
+            declared
+        });
+    }
     let members = name
         .as_str()
         .split("::")

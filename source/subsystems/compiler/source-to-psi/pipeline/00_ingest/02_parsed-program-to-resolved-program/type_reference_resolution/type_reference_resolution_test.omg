@@ -1,5 +1,6 @@
 use trait_slot_classification.omg;
 use type_reference_queries.omg;
+use value_expression_and_slot_binding.omg as vesb;
 
 public trait Stage02TypeReferenceResolutionTests {
     machine run()
@@ -202,4 +203,211 @@ public machine test_cleanup_entry_binary_search_and_alias_reference_merge_modes(
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 0u32), |trait_slot_classification|::ALIAS_REFS_USE_OUTER);
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(0u32, 2u32), |trait_slot_classification|::ALIAS_REFS_USE_PROVENANCE);
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 2u32), |trait_slot_classification|::ALIAS_REFS_MERGE_BOTH);
+}
+
+// 5. Fast-path predicate skips plain Named/Unit/Callable unless supplied_operand_owner is valid.
+public machine test_type_reference_needs_value_resolution_fast_path()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_NAMED, |vesb|::SYM_INVALID), false);
+    assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_UNIT, |vesb|::SYM_INVALID), false);
+    assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_CALLABLE, |vesb|::SYM_INVALID), false);
+    assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_NAMED, 42u32), true);
+    assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_GENERIC, |vesb|::SYM_INVALID), true);
+    assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_FIXED_ARRAY, |vesb|::SYM_INVALID), true);
+    assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_CONST_EXPR, |vesb|::SYM_INVALID), true);
+}
+
+// 6. Named-slot binding for Value, Callable (with RequirementIdentity distinction), and Implementation.
+public machine test_named_slot_binding_and_machine_declaration_remapping()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Machine entry state remaps to parent Machine; trait requirement state stays untouched.
+    assert_equal_u32(|vesb|::machine_declaration_for_type_slot(200u32, |vesb|::SYM_KIND_STATE, 100u32, |vesb|::SYM_KIND_MACHINE), 100u32);
+    assert_equal_u32(|vesb|::machine_declaration_for_type_slot(201u32, |vesb|::SYM_KIND_STATE, 101u32, |vesb|::SYM_KIND_TRAIT), 201u32);
+
+    mutable local_binders: [|vesb|::LocalBinderRow; 2];
+    local_binders[0u64] = |vesb|::LocalBinderRow {
+        symbol: 500u32,
+        name_hash: 11u64,
+        kind: |vesb|::PARAM_KIND_MACHINE
+    };
+    local_binders[1u64] = |vesb|::LocalBinderRow {
+        symbol: 501u32,
+        name_hash: 22u64,
+        kind: |vesb|::PARAM_KIND_IMPLEMENTATION
+    };
+
+    mutable formals: [|vesb|::FormalSlotRow; 4];
+    formals[0u64] = |vesb|::FormalSlotRow {
+        role: |vesb|::BINDER_ROLE_VALUE,
+        is_requirement_identity: false
+    };
+    formals[1u64] = |vesb|::FormalSlotRow {
+        role: |vesb|::BINDER_ROLE_CALLABLE,
+        is_requirement_identity: false
+    };
+    formals[2u64] = |vesb|::FormalSlotRow {
+        role: |vesb|::BINDER_ROLE_CALLABLE,
+        is_requirement_identity: true
+    };
+    formals[3u64] = |vesb|::FormalSlotRow {
+        role: |vesb|::BINDER_ROLE_IMPLEMENTATION,
+        is_requirement_identity: false
+    };
+
+    mutable actuals: [|vesb|::ActualArgRow; 4];
+    // Slot 0 (Value): binds via value_lookup_sym (700)
+    actuals[0u64] = |vesb|::ActualArgRow {
+        node_kind: |vesb|::TYPE_REF_NAMED,
+        symbol: |vesb|::SYM_INVALID,
+        name_hash: 99u64,
+        has_qualifier: false,
+        is_source_backed: true,
+        is_declaration_ref: false,
+        supplied_owner: |vesb|::SYM_INVALID,
+        value_lookup_sym: 700u32,
+        static_arg_sym: |vesb|::SYM_INVALID,
+        static_arg_kind: |vesb|::SYM_KIND_OTHER,
+        static_arg_parent: |vesb|::SYM_INVALID,
+        static_arg_parent_kind: |vesb|::SYM_KIND_OTHER
+    };
+    // Slot 1 (Callable, non-RequirementIdentity): static entry state 200 remaps to Machine 100
+    actuals[1u64] = |vesb|::ActualArgRow {
+        node_kind: |vesb|::TYPE_REF_NAMED,
+        symbol: |vesb|::SYM_INVALID,
+        name_hash: 88u64,
+        has_qualifier: false,
+        is_source_backed: true,
+        is_declaration_ref: false,
+        supplied_owner: |vesb|::SYM_INVALID,
+        value_lookup_sym: |vesb|::SYM_INVALID,
+        static_arg_sym: 200u32,
+        static_arg_kind: |vesb|::SYM_KIND_STATE,
+        static_arg_parent: 100u32,
+        static_arg_parent_kind: |vesb|::SYM_KIND_MACHINE
+    };
+    // Slot 2 (Callable, RequirementIdentity): keeps entry state 200 without remapping
+    actuals[2u64] = |vesb|::ActualArgRow {
+        node_kind: |vesb|::TYPE_REF_NAMED,
+        symbol: |vesb|::SYM_INVALID,
+        name_hash: 88u64,
+        has_qualifier: false,
+        is_source_backed: true,
+        is_declaration_ref: false,
+        supplied_owner: |vesb|::SYM_INVALID,
+        value_lookup_sym: |vesb|::SYM_INVALID,
+        static_arg_sym: 200u32,
+        static_arg_kind: |vesb|::SYM_KIND_STATE,
+        static_arg_parent: 100u32,
+        static_arg_parent_kind: |vesb|::SYM_KIND_MACHINE
+    };
+    // Slot 3 (Implementation on Generic): resolves local impl binder 501 without path splitting
+    actuals[3u64] = |vesb|::ActualArgRow {
+        node_kind: |vesb|::TYPE_REF_GENERIC,
+        symbol: |vesb|::SYM_INVALID,
+        name_hash: 22u64,
+        has_qualifier: false,
+        is_source_backed: true,
+        is_declaration_ref: false,
+        supplied_owner: |vesb|::SYM_INVALID,
+        value_lookup_sym: |vesb|::SYM_INVALID,
+        static_arg_sym: 999u32,
+        static_arg_kind: |vesb|::SYM_KIND_OTHER,
+        static_arg_parent: |vesb|::SYM_INVALID,
+        static_arg_parent_kind: |vesb|::SYM_KIND_OTHER
+    };
+
+    let bound_count: u64 = |vesb|::bind_named_slot_arguments(@local_binders[..], @formals[..], @mutable actuals[..]);
+    assert_equal_bool(bound_count == 4u64, true);
+    assert_equal_u32(actuals[0u64].symbol, 700u32);
+    assert_equal_u32(actuals[1u64].symbol, 100u32);
+    assert_equal_u32(actuals[2u64].symbol, 200u32);
+    assert_equal_u32(actuals[3u64].symbol, 501u32);
+}
+
+// 7. Index subject resolution: variant payload > lexical frontier > type parameter > declared/static const.
+public machine test_index_subject_precedence_and_single_segment_fast_path()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable type_params: [|vesb|::LocalBinderRow; 1];
+    type_params[0u64] = |vesb|::LocalBinderRow {
+        symbol: 300u32,
+        name_hash: 77u64,
+        kind: |vesb|::PARAM_KIND_CONST
+    };
+
+    // Variant payload field beats frontier and type_params.
+    let payload_case: |vesb|::IndexSubjectInput = |vesb|::IndexSubjectInput {
+        scope_symbol: 10u32,
+        scope_kind: |vesb|::SYM_KIND_VARIANT,
+        head_name_hash: 77u64,
+        has_suffix: false,
+        declared_sym: 11u32,
+        declared_kind: |vesb|::SYM_KIND_FIELD,
+        declared_parent: 10u32,
+        frontier_sym: 200u32,
+        path_tail_from_lexical: 999u32,
+        path_tail_from_declared: 998u32,
+        static_value_sym: 800u32,
+        static_value_kind: |vesb|::SYM_KIND_CONST
+    };
+    assert_equal_u32(|vesb|::resolve_index_subject(@type_params[..], payload_case), 11u32);
+
+    // Single-segment type parameter resolves directly without path traversal.
+    let param_case: |vesb|::IndexSubjectInput = |vesb|::IndexSubjectInput {
+        scope_symbol: 20u32,
+        scope_kind: |vesb|::SYM_KIND_MACHINE,
+        head_name_hash: 77u64,
+        has_suffix: false,
+        declared_sym: 12u32,
+        declared_kind: |vesb|::SYM_KIND_CONST,
+        declared_parent: 1u32,
+        frontier_sym: |vesb|::SYM_INVALID,
+        path_tail_from_lexical: 999u32,
+        path_tail_from_declared: 998u32,
+        static_value_sym: 800u32,
+        static_value_kind: |vesb|::SYM_KIND_CONST
+    };
+    assert_equal_u32(|vesb|::resolve_index_subject(@type_params[..], param_case), 300u32);
+
+    // Multi-segment namespace-headed path (Module::LIMIT) selects static Const symbol (800).
+    let ns_const_case: |vesb|::IndexSubjectInput = |vesb|::IndexSubjectInput {
+        scope_symbol: 20u32,
+        scope_kind: |vesb|::SYM_KIND_MACHINE,
+        head_name_hash: 55u64,
+        has_suffix: true,
+        declared_sym: 40u32,
+        declared_kind: |vesb|::SYM_KIND_MODULE,
+        declared_parent: 0u32,
+        frontier_sym: |vesb|::SYM_INVALID,
+        path_tail_from_lexical: 999u32,
+        path_tail_from_declared: 998u32,
+        static_value_sym: 800u32,
+        static_value_kind: |vesb|::SYM_KIND_CONST
+    };
+    assert_equal_u32(|vesb|::resolve_index_subject(@type_params[..], ns_const_case), 800u32);
+
+    // Multi-segment namespace-headed path selecting a non-Const/non-Variant returns SYM_INVALID.
+    let ns_non_const: |vesb|::IndexSubjectInput = |vesb|::IndexSubjectInput {
+        scope_symbol: 20u32,
+        scope_kind: |vesb|::SYM_KIND_MACHINE,
+        head_name_hash: 55u64,
+        has_suffix: true,
+        declared_sym: 40u32,
+        declared_kind: |vesb|::SYM_KIND_MODULE,
+        declared_parent: 0u32,
+        frontier_sym: |vesb|::SYM_INVALID,
+        path_tail_from_lexical: 999u32,
+        path_tail_from_declared: 998u32,
+        static_value_sym: 801u32,
+        static_value_kind: |vesb|::SYM_KIND_DATA
+    };
+    assert_equal_u32(|vesb|::resolve_index_subject(@type_params[..], ns_non_const), |vesb|::SYM_INVALID);
 }
