@@ -632,60 +632,59 @@ impl<'a> DescriptorDataflow<'a> {
     /// Formation and forwarding interpret the same captured values.
     /// Each alternative keeps its own expansion history and entry account.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn captured_value_storage(
+    pub(crate) fn captured_value_storage<'origin>(
         &self,
         machine: &DescriptorMachine,
         state: &State,
         current: &DescriptorLocation,
-        origins: &OriginSet,
+        origins: impl IntoIterator<Item = &'origin Origin>,
         depth: &DescriptorReadDepth<'_>,
         captured_entry: Option<DescriptorLocation>,
         expansions: Vec<(DescriptorLocation, usize)>,
         unavailable: Option<&'static str>,
     ) -> Option<StorageResolution> {
+        let mut active = origins
+            .into_iter()
+            .filter(|origin| !matches!(origin, Origin::Backing(DescriptorCallOrigin::Empty)));
+        let first = active.next()?;
         let suffix_path = machine.location_path_indexed(&self.type_index, current, None)?;
         let suffix = Projection::new(&suffix_path);
-        let mut resolutions = Vec::with_capacity(origins.len());
-        for origin in origins {
+        let resolve = |origin: &Origin| {
             let (source, prefix) = match origin {
                 Origin::CapturedStorage(account) => {
-                    resolutions.push(self.append_storage_capture(
+                    return self.append_storage_capture(
                         machine,
                         state,
                         account,
                         &suffix_path,
                         depth,
                         expansions.clone(),
-                    )?);
-                    continue;
+                    );
                 }
                 Origin::Storage(backing) => {
                     let target =
                         self.project_storage_origin(machine, state, current, backing, depth)?;
-                    resolutions.push(self.resolve_storage_branch(
+                    return self.resolve_storage_branch(
                         machine,
                         state,
                         target,
                         depth,
                         captured_entry.clone(),
                         expansions.clone(),
-                    )?);
-                    continue;
+                    );
                 }
-                Origin::Backing(DescriptorCallOrigin::Empty) => continue,
                 Origin::Backing(
                     origin @ (DescriptorCallOrigin::NativeAddress { .. }
                     | DescriptorCallOrigin::AccessFormation { .. }),
                 ) => {
-                    resolutions.push(self.append_storage_capture(
+                    return self.append_storage_capture(
                         machine,
                         state,
                         &StorageResolution::Projected(origin.clone()),
                         &suffix_path,
                         depth,
                         expansions.clone(),
-                    )?);
-                    continue;
+                    );
                 }
                 Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
                     (*source, projection.clone())
@@ -693,15 +692,14 @@ impl<'a> DescriptorDataflow<'a> {
                 Origin::Incoming(incoming) => {
                     let mut target = incoming.clone();
                     target.path.extend(current.path.iter().copied());
-                    resolutions.push(self.resolve_storage_branch(
+                    return self.resolve_storage_branch(
                         machine,
                         state,
                         target,
                         depth,
                         Some(incoming.clone()),
                         expansions.clone(),
-                    )?);
-                    continue;
+                    );
                 }
                 Origin::IncomingContents(query, projection) => {
                     let location = query.exact_location()?;
@@ -715,11 +713,10 @@ impl<'a> DescriptorDataflow<'a> {
                     (source, prefix.then(projection))
                 }
                 Origin::Provider(_) => {
-                    resolutions.push(StorageResolution::OpaqueLocation(
+                    return Some(StorageResolution::OpaqueLocation(
                         current.clone(),
                         "reference descriptor has no supported captured address account",
                     ));
-                    continue;
                 }
                 _ => return None,
             };
@@ -734,16 +731,18 @@ impl<'a> DescriptorDataflow<'a> {
                 }
                 Err(reason) => Some(reason),
             });
-            resolutions.push(match reason {
+            Some(match reason {
                 Some(reason) => StorageResolution::OpaqueProjection(origin, reason),
                 None => StorageResolution::Projected(origin),
-            });
-        }
-        if resolutions.len() == 1 {
-            resolutions.pop()
-        } else {
-            self.storage_alternatives(machine, resolutions.into_iter().map(Some))
-        }
+            })
+        };
+
+        // Preserve a sole resolution's exact location and entry account.
+        let Some(second) = active.next() else {
+            return resolve(first);
+        };
+        let branches = [first, second].into_iter().chain(active);
+        self.storage_alternatives(machine, branches.map(resolve))
     }
 
     /// Resolve the backing storage lent by a view descriptor held at `location`.
@@ -762,20 +761,21 @@ impl<'a> DescriptorDataflow<'a> {
         origins: &OriginSet,
         depth: &DescriptorReadDepth<'_>,
     ) -> Option<StorageResolution> {
-        let mut captured = OriginSet::new();
-        let mut has_external = false;
-        for origin in origins {
-            match origin {
-                Origin::Backing(DescriptorCallOrigin::Empty) => continue,
-                Origin::OwnerBacking(_) | Origin::ProducedContents(_) | Origin::Provider(_) => {
-                    has_external = true;
-                }
-                _ => {
-                    captured.insert(origin.clone());
-                }
-            }
-        }
-        if captured.is_empty() {
+        let external_origin = |origin: &Origin| {
+            matches!(
+                origin,
+                Origin::OwnerBacking(_) | Origin::ProducedContents(_) | Origin::Provider(_)
+            )
+        };
+        let has_external = origins.iter().any(external_origin);
+        let mut captured = origins
+            .iter()
+            .filter(|origin| {
+                !external_origin(origin)
+                    && !matches!(origin, Origin::Backing(DescriptorCallOrigin::Empty))
+            })
+            .peekable();
+        if captured.peek().is_none() {
             return if has_external {
                 self.resolve_storage_with_depth(machine, state, location, depth)
             } else {
@@ -786,7 +786,7 @@ impl<'a> DescriptorDataflow<'a> {
             machine,
             state,
             &DescriptorLocation::whole(location.root),
-            &captured,
+            captured,
             depth,
             None,
             Vec::new(),

@@ -4608,6 +4608,37 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
         }]
     );
 
+    // A mixed view retains both local sources and the displayed external slot.
+    let mut mixed = captured_bytes
+        .union_with(&incoming_origin)
+        .into_union(owner_backing);
+    mixed.insert(Origin::Backing(DescriptorCallOrigin::Empty));
+    let resolution = dataflow
+        .descriptor_backing_storage(machine, &state, &holder_view_loc, &mixed, &depth)
+        .expect("mixed descriptor backing must resolve");
+    let mixed_family = dataflow
+        .checked_storage_family(machine, &state, resolution)
+        .expect("all three backing coordinates must validate");
+    assert_eq!(
+        mixed_family,
+        vec![
+            DescriptorCallOrigin::Argument {
+                source: bytes_loc.root,
+                projection: Projection::new(&[]),
+            },
+            DescriptorCallOrigin::Argument {
+                source: holder_loc.root,
+                projection: Projection::new(&[StructuralPathSegment::Field(
+                    TerminalIdentityIndex(10)
+                )]),
+            },
+            DescriptorCallOrigin::Argument {
+                source: incoming_view_loc.root,
+                projection: Projection::new(&[]),
+            },
+        ]
+    );
+
     // Recast formation captures the backing range before appending the viewed type.
     for (source, start, end, valid) in [
         (bytes_loc.root, 1, 4, true),
