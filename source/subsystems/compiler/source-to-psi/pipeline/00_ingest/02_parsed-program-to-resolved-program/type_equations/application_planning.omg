@@ -1,0 +1,196 @@
+/*
+    Stage 02 type-equation application planning, parameter-kind compaction, and
+    constructor const-binder carrier validation
+    (`declarations/type_equations/type_structure/applications.rs`).
+*/
+
+public const APP_MODE_INSPECT: u32 = 0u32;
+public const APP_MODE_MATCH: u32 = 1u32;
+public const APP_MODE_CONSTRUCT: u32 = 2u32;
+
+public const APP_KIND_NOMINAL_GENERIC: u32 = 0u32;
+public const APP_KIND_INTEGER_FAMILY: u32 = 1u32;
+public const APP_KIND_NAMED_INTEGER: u32 = 2u32;
+public const APP_KIND_DOMAIN_HEAD: u32 = 3u32;
+public const APP_KIND_CONSTRAINED_DOMAIN: u32 = 4u32;
+
+public const RAW_PARAM_TYPE: u32 = 0u32;
+public const RAW_PARAM_CONST: u32 = 1u32;
+public const RAW_PARAM_LIFETIME: u32 = 2u32;
+
+public const COMPACT_OK: u32 = 0u32;
+public const COMPACT_ARITY_MISMATCH: u32 = 1u32;
+public const COMPACT_UNSUPPORTED_PARAM: u32 = 2u32;
+public const COMPACT_OUT_TOO_SMALL: u32 = 3u32;
+
+public const CARRIER_OK: u32 = 0u32;
+public const CARRIER_KIND_MIX: u32 = 1u32;
+public const CARRIER_MISMATCH: u32 = 2u32;
+
+public const NO_CARRIER_ID: u32 = 4294967295u32;
+
+public data NameMaterializationPlan [copy] {
+    clone_base_name: bool;
+    clone_declared_domain_name: bool;
+    move_domain_carrier: bool;
+}
+
+public data ParameterCompactionReport [copy] {
+    status: u32;
+    written: u64;
+    type_param_count: u64;
+    const_param_count: u64;
+}
+
+public data BinderCarrierArg [copy] {
+    is_binder: bool;
+    binder_is_type: bool;
+    binder_carrier_id: u32;
+    selected_carrier_id: u32;
+}
+
+/*
+    Only `construct_application` materializes cloned head names, and even then
+    only for nominal generics (`base_name`) or declared domains (`declared_name`),
+    never for integer families, named integers, or inspect/match/equality calls.
+*/
+public machine classify_application_name_need(
+    mode: u32,
+    app_kind: u32
+) -> NameMaterializationPlan {
+    let is_construct: bool = mode == APP_MODE_CONSTRUCT;
+    let is_domain: bool = app_kind == APP_KIND_DOMAIN_HEAD || app_kind == APP_KIND_CONSTRAINED_DOMAIN;
+    let clone_base_name: bool = is_construct && app_kind == APP_KIND_NOMINAL_GENERIC;
+    let clone_declared_domain_name: bool = is_construct && is_domain;
+    NameMaterializationPlan {
+        clone_base_name: clone_base_name,
+        clone_declared_domain_name: clone_declared_domain_name,
+        move_domain_carrier: is_domain
+    }
+}
+
+machine compact_parameter_step(
+    raw_kinds: @[u32],
+    out_kinds: @mutable [u32],
+    index: u64,
+    type_count: u64,
+    const_count: u64
+) -> ParameterCompactionReport
+    requires raw_kinds.length <= out_kinds.length
+    requires index <= raw_kinds.length
+    requires type_count <= index
+    requires const_count <= index
+    terminates by raw_kinds.length - index
+{
+    match index >= raw_kinds.length {
+        true -> ParameterCompactionReport {
+                status: COMPACT_OK,
+                written: raw_kinds.length,
+                type_param_count: type_count,
+                const_param_count: const_count
+            },
+        false -> {
+            let kind: u32 = raw_kinds[index];
+            match kind == RAW_PARAM_TYPE {
+                true -> {
+                    out_kinds[index] = RAW_PARAM_TYPE;
+                    compact_parameter_step(raw_kinds, out_kinds, index + 1u64, type_count + 1u64, const_count)
+                },
+                false ->
+                    match kind == RAW_PARAM_CONST {
+                        true -> {
+                            out_kinds[index] = RAW_PARAM_CONST;
+                            compact_parameter_step(raw_kinds, out_kinds, index + 1u64, type_count, const_count + 1u64)
+                        },
+                        false -> ParameterCompactionReport {
+                                status: COMPACT_UNSUPPORTED_PARAM,
+                                written: 0u64,
+                                type_param_count: 0u64,
+                                const_param_count: 0u64
+                            }
+                    }
+            }
+        }
+    }
+}
+
+/*
+    Checks arity upfront and compacts constructor parameter telescopes into
+    copy-only `Type` / `Const` slots before argument handle spans are copied.
+*/
+public machine validate_and_compact_parameter_kinds(
+    raw_kinds: @[u32],
+    expected_arity: u64,
+    out_kinds: @mutable [u32]
+) -> ParameterCompactionReport {
+    match raw_kinds.length == expected_arity {
+        false -> ParameterCompactionReport {
+                status: COMPACT_ARITY_MISMATCH,
+                written: 0u64,
+                type_param_count: 0u64,
+                const_param_count: 0u64
+            },
+        true ->
+            match raw_kinds.length <= out_kinds.length {
+                false -> ParameterCompactionReport {
+                        status: COMPACT_OUT_TOO_SMALL,
+                        written: 0u64,
+                        type_param_count: 0u64,
+                        const_param_count: 0u64
+                    },
+                true -> compact_parameter_step(raw_kinds, out_kinds, 0u64, 0u64, 0u64)
+            }
+    }
+}
+
+machine check_carrier_step(
+    param_kinds: @[u32],
+    args: @[BinderCarrierArg],
+    limit: u64,
+    index: u64
+) -> u32
+    requires limit <= param_kinds.length
+    requires limit <= args.length
+    requires index <= limit
+    terminates by limit - index
+{
+    match index >= limit {
+        true -> CARRIER_OK,
+        false -> {
+            let kind: u32 = param_kinds[index];
+            match kind == RAW_PARAM_CONST {
+                false -> check_carrier_step(param_kinds, args, limit, index + 1u64),
+                true -> {
+                    let arg: BinderCarrierArg = args[index];
+                    match arg.is_binder {
+                        false -> check_carrier_step(param_kinds, args, limit, index + 1u64),
+                        true ->
+                            match arg.binder_is_type || arg.binder_carrier_id == NO_CARRIER_ID {
+                                true -> CARRIER_KIND_MIX,
+                                false ->
+                                    match arg.selected_carrier_id == NO_CARRIER_ID || arg.selected_carrier_id != arg.binder_carrier_id {
+                                        true -> CARRIER_MISMATCH,
+                                        false -> check_carrier_step(param_kinds, args, limit, index + 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_constructor_const_binder_carriers(
+    param_kinds: @[u32],
+    args: @[BinderCarrierArg],
+    const_param_count: u64
+) -> u32 {
+    match const_param_count == 0u64 {
+        true -> CARRIER_OK,
+        false ->
+            match param_kinds.length <= args.length {
+                true -> check_carrier_step(param_kinds, args, param_kinds.length, 0u64),
+                false -> check_carrier_step(param_kinds, args, args.length, 0u64)
+            }
+    }
+}
