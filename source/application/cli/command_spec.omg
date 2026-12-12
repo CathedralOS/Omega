@@ -426,44 +426,6 @@ public machine count_target_mask(
     b1 + b2 + b3 + b4 + b5 + b6
 }
 
-machine arg_looks_like_source_or_psi(
-    av: @CliArgv,
-    idx: u64
-) -> bool
-    requires idx < 32
-{
-    let s: u64 = av.arg_start[idx] as u64;
-    let l: u64 = av.arg_len[idx] as u64;
-    transition l >= 4 && s <= 2048 && l <= 2048 - s {
-        true -> calc_ext(av, s, l),
-        _ -> false
-    }
-    machine calc_ext(
-        av: @CliArgv,
-        s: u64,
-        l: u64
-    ) -> bool
-        requires l >= 4, s <= 2048, l <= 2048 - s
-    {
-        let e: u64 = s + (l - 4);
-        transition e <= 2044 {
-            true -> chk_ext(av, e),
-            _ -> false
-        }
-    }
-    machine chk_ext(
-        av: @CliArgv,
-        e: u64
-    ) -> bool
-        requires e <= 2044
-    {
-        let is_dot: bool = av.buf[e] == 46;
-        let is_omg: bool = is_dot && av.buf[e + 1] == 111 && av.buf[e + 2] == 109 && av.buf[e + 3] == 103;
-        let is_psi: bool = is_dot && av.buf[e + 1] == 112 && av.buf[e + 2] == 115 && av.buf[e + 3] == 105;
-        is_omg || is_psi
-    }
-}
-
 machine arg_span_is_psi(
     av: @CliArgv,
     s: u64,
@@ -669,12 +631,7 @@ machine try_compile_flag(
         terminates?
     {
         transition ni >= av.argc || ni >= 32 || arg_starts_with_dash(av, ni) {
-            true -> {
-                p.disable_optimization = true;
-                p.explicit_disable_opt = true;
-                p.disable_opt_mask = |popt|::OPT_ALL_MASK;
-                1
-            },
+            true -> 255,
             _ -> do_dopt(av, ni, p)
         }
     }
@@ -688,16 +645,10 @@ machine try_compile_flag(
     {
         let bit: u64 = |popt|::psi_opt_pass_bit_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
         transition {
-            bit != 0 -> {
+            bit != 0 && (p.disable_opt_mask & bit) == 0 -> {
                 p.explicit_disable_opt = true;
                 p.disable_opt_mask = p.disable_opt_mask | bit;
                 2
-            },
-            arg_looks_like_source_or_psi(av, ni) -> {
-                p.disable_optimization = true;
-                p.explicit_disable_opt = true;
-                p.disable_opt_mask = |popt|::OPT_ALL_MASK;
-                1
             },
             _ -> 255
         }
@@ -1634,7 +1585,16 @@ machine validate_plan_constraints(
     let bad_rev: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_rev_len > 0 && p.pkg_kind == PKG_KIND_NONE;
     let bad_rw: bool = p.cmd == SCMD_SOURCE_REWRITE;
     let bad_multi_out: bool = count_target_mask(p.target_mask) > 1 && p.output_len > 0;
-    let bad_opt_conflict: bool = p.no_opt && p.explicit_disable_opt;
+    let psi_mask: u64 = (|popt|::OPT_ALL_CORE | |popt|::OPT_STATE_SPECIALIZATION | |popt|::OPT_REPR_SPECIALIZATION | |popt|::OPT_LICM) as u64;
+    let bad_opt_conflict: bool = (p.no_opt && p.explicit_disable_opt) || (p.cmd == SCMD_CHECK && (p.no_opt || p.explicit_disable_opt)) || (p.emit_psi
+        && p.explicit_disable_opt && (p.disable_opt_mask & psi_mask) != p.disable_opt_mask);
+    match p.emit_psi && p.no_opt {
+        true -> {
+            p.disable_opt_mask = psi_mask;
+        },
+        _ -> {
+        }
+    };
     let saved_psi: bool = (p.cmd == SCMD_BUILD || p.cmd == SCMD_CHECK) && arg_span_is_psi(av, p.input_start as u64, p.input_len as u64);
     let bad_saved_psi: bool = saved_psi && saved_psi_has_disallowed_flag(p);
     let test_mode: bool = p.run_tests || p.compare_tests;

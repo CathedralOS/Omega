@@ -22,3 +22,38 @@ checked Product. Alias contracts follow the declaration's source scope. The
 original checked behavior supplies instruction-service reach, including effects
 optimization removed, and every service-bearing instruction needs a reviewed
 body.
+
+## Optimization policy
+
+Only the root Build selects optional rewrites. The [generated prelude](inputs/declarations/prelude/optimizations.rs) and the [rollback parser](settings/optimizations/rollback/request.rs) share one [ordered catalog](../foundation/optimization-selections/optimization_selections.rs). The empty set runs no optional passes. Mandatory lowering, legalization, allocation, proof checks and requested validators retain their usual obligations.
+
+```omega
+Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+Optimizations::emit_report(@mutable builder.optimizations);
+```
+
+A project can read its own options from a [captured file](../../../../wiki/spec/build/command_line.md) and use ordinary Build control flow to select exact rules. Include the file and every required source in an explicit `--build-input` inventory. Use `--optional-build-input` when absence has defined meaning. Snapshot bytes and presence are inputs. Program arguments after `omega run` belong to the program. No generic Build argument channel, host CPU probe or environment variable is needed for project choices.
+
+[Rollback](../../../../wiki/spec/build/optimizations.md#release-rollback-and-promotion) subtracts exact names. Check-only requests reject rollback. A Psi export accepts only Psi names. The existing `--no-opt` shorthand expands within the product's scope. A native build can disable both Psi and native rules. Known inactive rules produce a visible no-op receipt. An empty request produces none.
+
+[ProductStage](planning/product/product.rs) carries the effective set to the root and to independently compiled suppliers. The source compiler receives its Psi projection. The [native proposal](../psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/published_application/published_application.rs) binds the complete effective identity and projects post-publication rules. The [Psi record](../psi/artifact/wire/encoding.md#optimization-execution) binds executed passes and semantic identities. Keep those distinctions when reusing artifacts. A rollback receipt, reporting choice or elapsed time cannot substitute for the effective identity. Fixed catalog and cost-policy code belongs to [compiler identity](../foundation/compiler-identity/build.rs). Any future variable policy affecting output must also enter the affected artifact and reuse keys before reuse is enabled.
+
+### Effort and evidence
+
+`--stats` or the Build report request shows the recorded Psi passes, whether the semantic identity changed and the optimization record size. A native report lists selected native rules separately. A selected rule may have zero eligible candidates. Neither an unchanged identity nor a rule count proves an optimum.
+
+The [native driver](../psi-to-native/driver/request.rs) supplies fixed per-pass ceilings. [Work accounting](../psi-to-native/representations/optimization-records/src/budget.rs) scales them deterministically by input extent. Selected lowering and pre-allocation budget errors report exceeded axes, demand and limits. These are separate from the [production extraction limits](../psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/noltis/README.md#production-extraction). The extractor limits extra minimization to 128 classes, 1,024 tiles, 4,096 conditional rows and 65,536 work units. The existing legal alternatives remain available. The audit switch only observes decisions.
+
+[PR #14779](https://github.com/CathedralOS/Omega/pull/14779) reports 46,080,576 independently enumerated assignments at `45d2c7bbff64`. Production reached the additive byte minimum on the generated cases without fallback. This result covers the measured catalog and cost model before copies and placement. It says nothing about optimal final image size or the cost of changing those limits. The [earlier 32-pair timing run](../psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/noltis/README.md#historical-opt-in-qualification-on-windows-x86-64) measured an opt-in candidate. Neither experiment justifies exposing a project budget.
+
+### Proposed selector handoff
+
+Keep the existing phase projection as the request. Its complete effective identity and the compiler's fixed policy identify the requested effort. The selector can add one observation to its own execution evidence per attempted region.
+
+| Observation | Meaning |
+| --- | --- |
+| Usage | Logical demand on each measured axis, independent of host speed and available memory. |
+| Outcome | No choice, certified minimum for the named cost model and scope, validated fallback with reason, or refusal. |
+| Exhaustion | When known, the exhausted axis, its limit and the first demand that exceeded it. Preserve this even if an authorized fallback succeeds. |
+
+Keep placement and validation receipts separate. Refuse when required realization or validation cannot complete. Zac and Jarod would need to authorize any new Build fields or fallback semantics after measurement. No public budget or automatic promotion follows from these experiments.

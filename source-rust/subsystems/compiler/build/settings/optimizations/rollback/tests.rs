@@ -1,8 +1,39 @@
 // Unit tests for exact-name rollback parsing, duplicate/alias rejection, and
 // subtractive receipt settlement.
 
-use super::{OptimizationRollback, OptimizationRollbackInputError};
+use super::{OptimizationRollback, OptimizationRollbackInputError, RollbackScope};
 use crate::optimization_requests::{Optimization, OptimizationSelections};
+
+#[test]
+fn rollback_scope_tracks_every_rule_in_the_catalog() {
+    let all_psi = OptimizationRollback::disable_all_psi();
+    for scope in [
+        RollbackScope::Check,
+        RollbackScope::Psi,
+        RollbackScope::Native,
+    ] {
+        scope.validate(&OptimizationRollback::default()).unwrap();
+    }
+    for rule in Optimization::ALL {
+        let request = OptimizationRollback::from_exact_names([rule.build_case_name()]).unwrap();
+        let portable = rule.optimization().is_some();
+        assert_eq!(all_psi.requested_disabled().contains(rule), portable);
+        assert_eq!(RollbackScope::Psi.validate(&request).is_ok(), portable);
+        assert!(RollbackScope::Check.validate(&request).is_err());
+        RollbackScope::Native.validate(&request).unwrap();
+    }
+    assert!(
+        RollbackScope::Psi
+            .validate(
+                &OptimizationRollback::from_exact_names([
+                    "ControlFlowCleanup",
+                    "SelectedAddressOffsetFold"
+                ])
+                .unwrap()
+            )
+            .is_err()
+    );
+}
 
 #[test]
 fn exact_names_reject_aliases_and_duplicates() {

@@ -1,0 +1,25 @@
+use {omega}/build/filesystem.omg as fs;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
+    builder.product = BuildProduct::Application { name: "options" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Optimizations::emit_report(@mutable builder.optimizations);
+    let opened: |fs|::OpenResult = blocks? |fs|::open("enable-cleanup");
+    transition opened {
+        |fs|::OpenResult::Ok { file } -> blocks? select(builder, file),
+        |fs|::OpenResult::Error { kind } -> absent(kind)
+    }
+    machine select(builder: @mutable BuildPlan, file: |fs|::File) blocks? {
+        _ = blocks? |fs|::close(file);
+        Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    }
+    machine absent(kind: |fs|::ErrorKind) crashes? Trap {
+        transition kind {
+            |fs|::ErrorKind::NotFound -> finish(),
+            _ -> failed()
+        }
+    }
+    machine finish() {}
+    machine failed() crashes Trap { crash Trap; }
+}

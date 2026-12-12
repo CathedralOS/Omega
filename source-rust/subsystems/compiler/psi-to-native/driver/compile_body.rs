@@ -78,7 +78,7 @@ impl std::fmt::Display for OptimizedVerifiedPhysicalPipelineError {
         formatter.write_str("common physical staging failed: ")?;
         match self {
             Self::SelectedOptimization(error) => {
-                write!(formatter, "SelectedOptimization({error:?})")
+                write!(formatter, "SelectedOptimization({error})")
             }
             Self::RegisterEnvironment(error) => write!(formatter, "RegisterEnvironment({error:?})"),
             Self::Selection(error) => write!(formatter, "Selection({error:?})"),

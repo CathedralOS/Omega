@@ -686,7 +686,7 @@ machine run_project(
             @pool.ledger,
             load_us,
             total_us,
-            plan.disable_optimization || plan.floor_only
+            plan.disable_optimization
         );
         let kib_s: u64 = |pir|::pipeline_stats_throughput_kib_s(stats.source_bytes, stats.total_us);
         |stderr_svc|::ErrorConsole::write("stats: files=");
@@ -739,7 +739,7 @@ machine run_project(
             true -> sidx.count,
             _ -> prog.decl_count
         };
-        let opt_off: bool = plan.disable_optimization || plan.floor_only;
+        let opt_off: bool = plan.disable_optimization;
         dump_fe(plan.dump_mask, pool.file_count, decls, prog);
         dump_be(plan.dump_mask, decls, opt_off);
 
@@ -1144,7 +1144,7 @@ machine run_project(
             true -> ms + ml,
             _ -> 0
         };
-        let eff_dmask: u64 = |lr_hlp|::eff_disable_opt_mask(plan);
+        let eff_dmask: u64 = plan.disable_opt_mask;
         let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
         let eff_tgt: u8 = match plan.target == |cli|::TGT_NONE {
             true -> |cli|::TGT_WINDOWS_X86_64,
@@ -1417,7 +1417,7 @@ public machine run_os_argv(
         |console|::Console::write_line("  --outputs <dir>            Write results.tsv and termination.tsv to <dir>");
         |console|::Console::write_line("  --psi-work-budget <N>      Maximum Psi interpreter step budget");
         |console|::Console::write_line("  --floor-only               Disable optimizations beyond proof floor");
-        |console|::Console::write_line("  --disable-optimization [P] Disable all passes or one named pass (repeatable)");
+        |console|::Console::write_line("  --disable-optimization <ExactName> Disable one rule (repeatable, distinct names)");
         |console|::Console::write_line("  --validator <name>         Run backend validator on emitted image (repeatable)");
         |console|::Console::write_line("  --every-validator          Run all backend validators on emitted image");
         |console|::Console::write_line("  --verify                   Run post-build verification check");

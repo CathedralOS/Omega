@@ -10,7 +10,7 @@ mod receipt;
 mod request;
 
 pub use receipt::OptimizationRollbackReceipt;
-pub use request::OptimizationRollbackInputError;
+pub use request::{OptimizationRollbackInputError, RollbackScope};
 
 use crate::optimization_requests::OptimizationSelections;
 

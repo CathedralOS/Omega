@@ -15,7 +15,7 @@ use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
 use package_compilation::build_declarations::BuildDeclaration;
 use package_compilation::optimization_requests::{
-    OptimizationRollback, OptimizationRollbackReceipt,
+    OptimizationRollback, OptimizationRollbackReceipt, OptimizationSelections,
 };
 use retained_product_selections::RetainedProviderSelection;
 use semantic_vocabulary::source_selections::ProductTarget;
@@ -33,7 +33,7 @@ use target::TargetProfile;
 /// The receiving declarations and deployment choices for one completed project Build.
 pub struct ProductStage<'a> {
     pub(super) product: &'a PlannedProduct,
-    rollback: Option<OptimizationRollbackReceipt>,
+    optimizations: OptimizationSelections,
     targets: Vec<SourceTarget>,
     entries: Cow<'a, [ProductEntryBinding]>,
     deployments: Vec<&'static str>,
@@ -246,7 +246,7 @@ impl PlannedProduct {
         Ok(ProductStage {
             product: self,
             entries,
-            rollback: None,
+            optimizations: configuration.config.settings.optimizations.clone(),
             targets,
             deployments: deployments
                 .iter()
@@ -358,17 +358,21 @@ impl<'a> ProductStage<'a> {
     ) -> Result<Program<'_>, Vec<Diagnostic>> {
         Ok(Program::CheckedSource {
             publication,
-            suppliers: self.product,
+            suppliers: self,
             runtime_consent: self.runtime_consent(profile)?,
             target: self.native_target(profile, assumptions)?,
         })
+    }
+
+    pub fn optimizations(&self) -> &OptimizationSelections {
+        &self.optimizations
     }
 
     pub fn apply_rollback(
         &mut self,
         request: &OptimizationRollback,
     ) -> Option<OptimizationRollbackReceipt> {
-        self.rollback = request.reconcile(
+        let settlement = request.settle(
             &self
                 .product
                 .evaluated()
@@ -377,7 +381,8 @@ impl<'a> ProductStage<'a> {
                 .settings
                 .optimizations,
         );
-        self.rollback.clone()
+        self.optimizations = settlement.effective().clone();
+        settlement.into_receipt()
     }
 
     pub fn set_automatic_discharge(&mut self, mode: source_compiler::AutomaticDischargeMode) {
@@ -455,15 +460,7 @@ impl<'a> ProductStage<'a> {
                     evaluation: build.config.native_binding_evaluation.as_ref(),
                     packages: &self.native,
                 },
-                optimizations: self
-                    .rollback
-                    .as_ref()
-                    .map_or(&build.config.settings.optimizations, |receipt| {
-                        receipt.effective()
-                    })
-                    .project_psi()
-                    .selections()
-                    .clone(),
+                optimizations: self.optimizations.project_psi().selections().clone(),
                 proof_index_expansion_terms: self.proof_index_expansion_terms,
                 automatic_discharge: self.automatic_discharge,
             },
@@ -478,7 +475,7 @@ impl<'a> ProductStage<'a> {
     ) -> Result<Program<'_>, Vec<Diagnostic>> {
         Ok(Program::Source {
             source: self.source(),
-            suppliers: self.product,
+            suppliers: self,
             runtime_consent: self.runtime_consent(profile)?,
             target: self.native_target(profile, installation_assumptions)?,
         })
@@ -632,10 +629,7 @@ impl<'a> ProductStage<'a> {
                     elf_interpreter: settings.elf_interpreters.effective(profile),
                     foreign_shared_library,
                 },
-                optimizations: self
-                    .rollback
-                    .as_ref()
-                    .map_or(&settings.optimizations, |receipt| receipt.effective()),
+                optimizations: &self.optimizations,
                 x86_features,
                 x86_scalar_fma_provider: settings
                     .x86_deployment_claim
@@ -659,29 +653,41 @@ impl<'a> ProductStage<'a> {
     }
 }
 
+// Embedders can request a supplier directly, without a rollback overlay.
+// Route them through the same receiving stage as normal native publication.
 impl compiler::ComponentSuppliers for PlannedProduct {
     fn publish(
         &self,
         package: semantic_vocabulary::PackageKeyIdentity,
         profile: TargetProfile,
     ) -> Result<compiler::ComponentSourcePublication, Vec<Diagnostic>> {
-        let supplier = lookup_supplier_index(&self.suppliers, package)
-            .map(|index| &self.suppliers[index].1)
+        let stage = self.product_stage(&[profile])?;
+        compiler::ComponentSuppliers::publish(&stage, package, profile)
+    }
+}
+
+impl compiler::ComponentSuppliers for ProductStage<'_> {
+    fn publish(
+        &self,
+        package: semantic_vocabulary::PackageKeyIdentity,
+        profile: TargetProfile,
+    ) -> Result<compiler::ComponentSourcePublication, Vec<Diagnostic>> {
+        let supplier = lookup_supplier_index(&self.product.suppliers, package)
+            .map(|index| &self.product.suppliers[index].1)
             .ok_or_else(|| {
                 vec![Diagnostic::error(
                     "independent provider is outside the receiving Product's captured package graph",
                 ).with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)]
             })?;
         let mut stage = supplier.product_stage(&[profile])?;
+        // The consuming root owns optional rewrites, including rollback, for
+        // both the supplier's Psi publication and its native realization.
+        stage.optimizations.clone_from(&self.optimizations);
         // Dependencies cannot increase the root Build's proof-work grant
         // (wiki/spec/build/configuration.md#proof-work-policy).
-        let root_limit = self
-            .evaluated()
-            .configuration
-            .config
-            .settings
-            .proof_index_expansion_terms;
-        stage.proof_index_expansion_terms = stage.proof_index_expansion_terms.min(root_limit);
+        stage.proof_index_expansion_terms = stage
+            .proof_index_expansion_terms
+            .min(self.proof_index_expansion_terms);
         let published =
             source_compiler::compile_for_target(stage.source(), profile.target_name(), None)?;
         if published.subject() != Some(package) {
