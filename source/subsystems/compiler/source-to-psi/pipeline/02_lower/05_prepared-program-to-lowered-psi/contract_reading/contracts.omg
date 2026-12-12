@@ -334,7 +334,7 @@ machine count_places_loop(
     requires idx <= limit
     requires acc <= idx
     ensures result <= limit
-    terminates?
+    terminates by limit - idx
 {
     match idx < limit {
         false -> acc,
@@ -354,7 +354,6 @@ public machine formal_place(
     slot_index: u64
 ) -> PlaceLookupResult
     requires slots.length <= 1024u64
-    terminates?
 {
     match slot_index > slots.length {
         true -> PlaceLookupResult { status: STATUS_FOREIGN, place_id: 0u64 },

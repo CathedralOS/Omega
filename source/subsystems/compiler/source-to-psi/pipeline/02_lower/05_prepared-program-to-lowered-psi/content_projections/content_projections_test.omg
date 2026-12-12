@@ -3,8 +3,7 @@ use naturals.omg as nat;
 
 public trait Stage05ContentProjectionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -119,7 +118,6 @@ machine valid_body_input(
 public machine test_projection_header_and_contract_projection_classification()
     satisfies Stage05ContentProjectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable empty_lts: [u64; 1];
     let base: |cp|::ProjectionHeaderInput = valid_header_input();
@@ -186,7 +184,6 @@ public machine test_projection_header_and_contract_projection_classification()
 public machine test_closed_projection_body_admission_and_interval_collapse()
     satisfies Stage05ContentProjectionsTests::run
     crashes? Trap
-    terminates?
 {
     let qty_hdr: |cp|::ProjectionHeaderResult = |cp|::ProjectionHeaderResult {
         status: |cp|::CP_OK,
@@ -274,7 +271,6 @@ public machine test_closed_projection_body_admission_and_interval_collapse()
 public machine test_content_natural_peano_and_cast_embed_validation()
     satisfies Stage05ContentProjectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable exprs: [|nat|::NatExprNode; 12];
     // 0: Nat::Zero
@@ -416,7 +412,6 @@ public machine test_content_natural_peano_and_cast_embed_validation()
 public machine test_nonnegative_content_term_lowering_and_refusals()
     satisfies Stage05ContentProjectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable carrier_fields: [|nat|::CarrierFieldRow; 2];
     // Record 1 field 1 -> nested Record 2 ("inner")

@@ -92,7 +92,7 @@ machine all_const_unbound_loop(
     idx: u64
 ) -> bool
     requires idx <= binders.length
-    terminates?
+    terminates by binders.length - idx
 {
     match idx >= binders.length {
         true -> true,
@@ -112,7 +112,7 @@ machine scan_bound_facts_loop(
     any_reads_binder: bool
 ) -> u64
     requires idx <= facts.length
-    terminates?
+    terminates by facts.length - idx
 {
     // Returns 0 if invalid fact kind, 1 if valid and no binder read, 2 if valid and binder read.
     match idx >= facts.length {
@@ -137,9 +137,7 @@ public machine has_bound_scalar_predicate(
     header: DomainHeaderRow,
     binders: @[DomainBinderRow],
     facts: @[DomainFactRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     match binders.length == 0u64 || facts.length == 0u64 || !header_is_plain_predicate(header) {
         true -> false,
         false -> {
@@ -163,7 +161,7 @@ machine all_expression_facts_loop(
     idx: u64
 ) -> bool
     requires idx <= facts.length
-    terminates?
+    terminates by facts.length - idx
 {
     match idx >= facts.length {
         true -> true,
@@ -182,9 +180,7 @@ public machine classify_admitted_carrier_families(
     binders: @[DomainBinderRow],
     facts: @[DomainFactRow],
     has_admitted_integer_families: bool
-) -> CarrierAdmissionResult
-    terminates?
-{
+) -> CarrierAdmissionResult {
     match !header_is_plain_predicate(header) || binders.length != 1u64 || facts.length == 0u64 || header.carrier_binding != CARRIER_BINDING_GENERIC_TYPE
             || header.index_param_count > 0u64 || !header.has_direct_index_telescope {
         true -> CarrierAdmissionResult { admitted: false, use_integer_families: false },
@@ -210,7 +206,7 @@ machine flatten_and_stack_loop(
     requires sp <= stack.length && stack.length <= 64u64
     requires out_count <= out_conjuncts.length
     ensures result.count <= out_conjuncts.length
-    terminates?
+    terminates by steps_left
 {
     match sp == 0u64 {
         true -> FlattenResult { status: STATUS_OK, count: out_count, used_stack: true },
@@ -258,7 +254,6 @@ public machine flatten_and_conjuncts(
     out_conjuncts: @mutable [u64]
 ) -> FlattenResult
     ensures result.count <= out_conjuncts.length
-    terminates?
 {
     match root_idx >= nodes.length {
         true -> FlattenResult { status: STATUS_OK, count: 0u64, used_stack: false },
@@ -306,7 +301,7 @@ machine contains_param_symbol_loop(
     sym: u64
 ) -> bool
     requires idx <= count && count <= out_params.length
-    terminates?
+    terminates by count - idx
 {
     match idx >= count {
         true -> false,
@@ -328,7 +323,7 @@ machine register_binders_loop(
     requires idx <= binders.length
     requires count <= out_params.length
     ensures result.count <= out_params.length
-    terminates?
+    terminates by binders.length - idx
 {
     match idx >= binders.length {
         true -> RegisterInputsResult { status: STATUS_OK, count: count },
@@ -360,7 +355,6 @@ public machine register_domain_predicate_inputs(
     out_params: @mutable [PredicateParamOut]
 ) -> RegisterInputsResult
     ensures result.count <= out_params.length
-    terminates?
 {
     match subject_symbol == 0u64 || subject_parent != domain_symbol || out_params.length == 0u64 {
         true -> RegisterInputsResult { status: STATUS_FOREIGN, count: 0u64 },

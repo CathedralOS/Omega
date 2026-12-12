@@ -112,7 +112,7 @@ machine peel_embed_member_loop(
     steps: u64
 ) -> u64
     requires steps <= 64u64
-    terminates?
+    terminates by 64u64 - steps
 {
     match steps == 64u64 || expr_id >= exprs.length {
         true -> |cp|::CP_ERR_FOREIGN_IDENTITY,
@@ -146,7 +146,7 @@ machine validate_cast_expr_loop(
 ) -> u64
     requires pending_len <= pending.length
     requires steps <= 128u64
-    terminates?
+    terminates by 128u64 - steps
 {
     match steps == 128u64 || current >= exprs.length {
         true -> |cp|::CP_ERR_FOREIGN_IDENTITY,
@@ -200,9 +200,7 @@ public machine validate_cast_value_expr(
     exprs: @[NatExprNode],
     subject_symbol: u64,
     root_expr: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable pending: [u64; 32];
     validate_cast_expr_loop(exprs, subject_symbol, root_expr, @mutable pending[..], 0u64, 0u64)
 }
@@ -215,7 +213,7 @@ machine peel_peano_nat_loop(
     succ_depth: u64
 ) -> ContentNaturalResult
     requires succ_depth <= 64u64
-    terminates?
+    terminates by 64u64 - succ_depth
 {
     match succ_depth == 64u64 || expr_id >= exprs.length {
         true -> ContentNaturalResult {
@@ -378,9 +376,7 @@ public machine lower_content_natural(
     cast_flags: CastHeaderFlags,
     subject_symbol: u64,
     root_expr: u64
-) -> ContentNaturalResult
-    terminates?
-{
+) -> ContentNaturalResult {
     peel_peano_nat_loop(exprs, cast_flags, subject_symbol, root_expr, 0u64)
 }
 
@@ -391,7 +387,7 @@ machine find_carrier_field_loop(
     idx: u64
 ) -> u64
     requires idx <= carrier_fields.length
-    terminates?
+    terminates by carrier_fields.length - idx
 {
     match idx < carrier_fields.length {
         false -> carrier_fields.length,
@@ -417,7 +413,7 @@ machine walk_embed_path_loop(
     name_hash: u64
 ) -> NonnegTermResult
     requires idx <= len
-    terminates?
+    terminates by len - idx
 {
     match idx < len {
         false ->
@@ -501,7 +497,7 @@ machine lower_math_arena_loop(
     requires limit <= terms.length
     requires limit <= results.length
     requires idx <= limit
-    terminates?
+    terminates by limit - idx
 {
     match idx < limit {
         false ->
@@ -624,9 +620,7 @@ public machine lower_nonnegative_content_term(
     carrier_fields: @[CarrierFieldRow],
     carrier_record_id: u64,
     subject_place: u64
-) -> NonnegTermResult
-    terminates?
-{
+) -> NonnegTermResult {
     mutable results: [NonnegTermResult; 64];
     match term_count > 0u64 && term_count <= terms.length && term_count <= results.length {
         false -> NonnegTermResult {

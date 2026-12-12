@@ -41,6 +41,15 @@ public data NumericValidationResult [copy] {
     skipped_empty_routes_canon: bool;
 }
 
+data NumericScanResult [copy] {
+    status: u64;
+    requires_count: u64;
+    requires_hash: u64;
+    ensures_checked: u64;
+    routes_count: u64;
+    routes_hash: u64;
+}
+
 machine scan_numeric_contracts_loop(
     contracts: @[NumericContractRow],
     idx: u64,
@@ -49,34 +58,34 @@ machine scan_numeric_contracts_loop(
     ens_count: u64,
     route_count: u64,
     route_hash: u64
-) -> NumericValidationResult
+) -> NumericScanResult
     requires idx <= contracts.length
     requires req_count <= 1000000u64
     requires ens_count <= 1000000u64
     requires route_count <= 1000000u64
-    terminates?
+    terminates by contracts.length - idx
 {
     match idx >= contracts.length {
         true ->
-            NumericValidationResult {
+            NumericScanResult {
                 status: |dpf|::STATUS_OK,
                 requires_count: req_count,
+                requires_hash: req_hash,
                 ensures_checked: ens_count,
                 routes_count: route_count,
-                skipped_empty_requires_canon: false,
-                skipped_empty_routes_canon: false
+                routes_hash: route_hash
             },
         false -> {
             let c: NumericContractRow = contracts[idx];
             match c.has_binding || !c.facts_span_valid {
                 true ->
-                    NumericValidationResult {
+                    NumericScanResult {
                         status: |dpf|::STATUS_FOREIGN,
                         requires_count: 0u64,
+                        requires_hash: 0u64,
                         ensures_checked: 0u64,
                         routes_count: 0u64,
-                        skipped_empty_requires_canon: false,
-                        skipped_empty_routes_canon: false
+                        routes_hash: 0u64
                     },
                 false ->
                     match c.kind == CONTRACT_REQUIRES {
@@ -119,13 +128,13 @@ machine scan_numeric_contracts_loop(
                                             )
                                         },
                                         false ->
-                                            NumericValidationResult {
+                                            NumericScanResult {
                                                 status: |dpf|::STATUS_FOREIGN,
                                                 requires_count: 0u64,
+                                                requires_hash: 0u64,
                                                 ensures_checked: 0u64,
                                                 routes_count: 0u64,
-                                                skipped_empty_requires_canon: false,
-                                                skipped_empty_routes_canon: false
+                                                routes_hash: 0u64
                                             }
                                     }
                             }
@@ -135,44 +144,13 @@ machine scan_numeric_contracts_loop(
     }
 }
 
-machine accum_hashes_loop(
-    contracts: @[NumericContractRow],
-    idx: u64,
-    for_routes: bool,
-    acc: u64
-) -> u64
-    requires idx <= contracts.length
-    terminates?
-{
-    match idx >= contracts.length {
-        true -> acc,
-        false -> {
-            let c: NumericContractRow = contracts[idx];
-            match for_routes {
-                true ->
-                    match c.kind == CONTRACT_CRASHES {
-                        true -> accum_hashes_loop(contracts, idx + 1u64, true, acc ^ c.clauses_hash ^ c.cause_id),
-                        false -> accum_hashes_loop(contracts, idx + 1u64, true, acc)
-                    },
-                false ->
-                    match c.kind == CONTRACT_REQUIRES {
-                        true -> accum_hashes_loop(contracts, idx + 1u64, false, acc ^ c.clauses_hash),
-                        false -> accum_hashes_loop(contracts, idx + 1u64, false, acc)
-                    }
-            }
-        }
-    }
-}
-
 // Mirrors Program::numeric_contract_sources: validates scalar result and
 // contract roster upfront, then compares requires and crash routes with
-// zero-work fast paths when both sides are empty.
+// zero-work fast paths when both sides are empty in a single scan pass.
 public machine validate_numeric_contract_sources(
     input: NumericSourceInput,
     contracts: @[NumericContractRow]
-) -> NumericValidationResult
-    terminates?
-{
+) -> NumericValidationResult {
     match !input.has_scalar_result || !input.has_contract_roster {
         true ->
             NumericValidationResult {
@@ -184,15 +162,22 @@ public machine validate_numeric_contract_sources(
                 skipped_empty_routes_canon: false
             },
         false -> {
-            let scanned: NumericValidationResult = scan_numeric_contracts_loop(contracts, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let scanned: NumericScanResult = scan_numeric_contracts_loop(contracts, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
             match scanned.status != |dpf|::STATUS_OK {
-                true -> scanned,
+                true ->
+                    NumericValidationResult {
+                        status: scanned.status,
+                        requires_count: scanned.requires_count,
+                        ensures_checked: scanned.ensures_checked,
+                        routes_count: scanned.routes_count,
+                        skipped_empty_requires_canon: false,
+                        skipped_empty_routes_canon: false
+                    },
                 false -> {
                     let both_req_empty: bool = scanned.requires_count == 0u64 && input.catalog_requires_count == 0u64;
                     let req_ok: bool = match both_req_empty {
                         true -> true,
-                        false ->
-                            scanned.requires_count == input.catalog_requires_count && accum_hashes_loop(contracts, 0u64, false, 0u64) == input.catalog_requires_hash
+                        false -> scanned.requires_count == input.catalog_requires_count && scanned.requires_hash == input.catalog_requires_hash
                     };
                     match !req_ok {
                         true ->
@@ -223,8 +208,7 @@ public machine validate_numeric_contract_sources(
                                     let both_routes_empty: bool = scanned.routes_count == 0u64 && expected_routes_count == 0u64;
                                     let routes_ok: bool = match both_routes_empty {
                                         true -> true,
-                                        false ->
-                                            scanned.routes_count == expected_routes_count && accum_hashes_loop(contracts, 0u64, true, 0u64) == input.catalog_routes_hash
+                                        false -> scanned.routes_count == expected_routes_count && scanned.routes_hash == input.catalog_routes_hash
                                     };
                                     match !routes_ok {
                                         true ->
