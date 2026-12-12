@@ -207,12 +207,9 @@ fn derive_import_contents(
         });
     }
 
-    let symbol_names = ordered
-        .iter()
-        .map(|import| import.symbol)
-        .collect::<Vec<_>>();
-    let sysv_hash = build_sysv_hash(&symbol_names)?;
-    let gnu_hash = build_gnu_hash(&symbol_names)?;
+    let sysv_hash =
+        build_sysv_hash_iter(ordered.len(), ordered.iter().map(|import| import.symbol))?;
+    let gnu_hash = build_gnu_hash_iter(ordered.len(), ordered.iter().map(|import| import.symbol))?;
     let objects = canonical_objects(ordered);
     let needed = objects
         .iter()
@@ -470,20 +467,36 @@ fn ordered_import_requests(imports: &[ElfImportRequest]) -> Vec<OrderedImport<'_
             },
         })
         .collect::<Vec<_>>();
-    ordered.sort_by(|left, right| {
-        (
-            left.symbol,
-            left.object,
-            left.version,
-            left.compatibility_report_identity,
-        )
-            .cmp(&(
+    if ordered.len() > 1
+        && !ordered.is_sorted_by(|left, right| {
+            (
+                left.symbol,
+                left.object,
+                left.version,
+                left.compatibility_report_identity,
+            ) <= (
                 right.symbol,
                 right.object,
                 right.version,
                 right.compatibility_report_identity,
-            ))
-    });
+            )
+        })
+    {
+        ordered.sort_by(|left, right| {
+            (
+                left.symbol,
+                left.object,
+                left.version,
+                left.compatibility_report_identity,
+            )
+                .cmp(&(
+                    right.symbol,
+                    right.object,
+                    right.version,
+                    right.compatibility_report_identity,
+                ))
+        });
+    }
     ordered
 }
 
@@ -496,8 +509,12 @@ fn canonical_strings<'a>(ordered: &[OrderedImport<'a>]) -> Vec<&'a [u8]> {
             }
         }
     }
-    strings.sort_unstable();
-    strings.dedup();
+    if strings.len() > 1 {
+        if !strings.is_sorted() {
+            strings.sort_unstable();
+        }
+        strings.dedup();
+    }
     strings
 }
 
@@ -506,8 +523,12 @@ fn canonical_objects<'a>(ordered: &[OrderedImport<'a>]) -> Vec<&'a [u8]> {
         .iter()
         .map(|import| import.object)
         .collect::<Vec<_>>();
-    objects.sort_unstable();
-    objects.dedup();
+    if objects.len() > 1 {
+        if !objects.is_sorted() {
+            objects.sort_unstable();
+        }
+        objects.dedup();
+    }
     objects
 }
 
@@ -517,8 +538,12 @@ fn canonical_version_pairs<'a>(ordered: &[OrderedImport<'a>]) -> Vec<(&'a [u8], 
         .filter(|import| !import.version.is_empty())
         .map(|import| (import.object, import.version))
         .collect::<Vec<_>>();
-    pairs.sort_unstable();
-    pairs.dedup();
+    if pairs.len() > 1 {
+        if !pairs.is_sorted() {
+            pairs.sort_unstable();
+        }
+        pairs.dedup();
+    }
     pairs
 }
 
@@ -571,6 +596,16 @@ fn version_index(
     if version.is_empty() {
         return Ok(1);
     }
+    if let &[single] = pairs {
+        return if single == (object, version) {
+            Ok(FIRST_REQUIRED_VERSION)
+        } else {
+            Err(
+                Diagnostic::error("ELF import lacks a canonical required-version index")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed),
+            )
+        };
+    }
     pairs
         .binary_search(&(object, version))
         .map(|index| FIRST_REQUIRED_VERSION + index as u16)
@@ -582,22 +617,28 @@ fn version_index(
 
 /// Build the System V ELF `.hash` table over ordered symbol names.
 pub(crate) fn build_sysv_hash(symbol_names: &[&[u8]]) -> Result<ElfSysvHash, Diagnostic> {
-    let bucket_count = checked_u32(symbol_names.len().max(1), "System V hash bucket count")?;
-    let chain_count = checked_u32(symbol_names.len() + 1, "System V hash chain count")?;
+    build_sysv_hash_iter(symbol_names.len(), symbol_names.iter().copied())
+}
+
+fn build_sysv_hash_iter<'a>(
+    symbol_count: usize,
+    symbol_names: impl Iterator<Item = &'a [u8]>,
+) -> Result<ElfSysvHash, Diagnostic> {
+    let bucket_count = checked_u32(symbol_count.max(1), "System V hash bucket count")?;
+    let chain_count = checked_u32(symbol_count + 1, "System V hash chain count")?;
     let mut buckets = vec![0; bucket_count as usize];
+    let mut bucket_tails = vec![0u32; bucket_count as usize];
     let mut chains = vec![0; chain_count as usize];
-    for (zero_based_index, name) in symbol_names.iter().enumerate() {
+    for (zero_based_index, name) in symbol_names.enumerate() {
         let symbol_index = checked_u32(zero_based_index + 1, "System V hash symbol index")?;
         let bucket_index = (elf_hash(name) % bucket_count) as usize;
-        if buckets[bucket_index] == 0 {
+        let tail = bucket_tails[bucket_index];
+        if tail == 0 {
             buckets[bucket_index] = symbol_index;
-            continue;
+        } else {
+            chains[tail as usize] = symbol_index;
         }
-        let mut chain_index = buckets[bucket_index] as usize;
-        while chains[chain_index] != 0 {
-            chain_index = chains[chain_index] as usize;
-        }
-        chains[chain_index] = symbol_index;
+        bucket_tails[bucket_index] = symbol_index;
     }
     Ok(ElfSysvHash {
         bucket_count,
@@ -607,9 +648,12 @@ pub(crate) fn build_sysv_hash(symbol_names: &[&[u8]]) -> Result<ElfSysvHash, Dia
     })
 }
 
-fn build_gnu_hash(symbol_names: &[&[u8]]) -> Result<ElfGnuHash, Diagnostic> {
+fn build_gnu_hash_iter<'a>(
+    symbol_count: usize,
+    symbol_names: impl Iterator<Item = &'a [u8]>,
+) -> Result<ElfGnuHash, Diagnostic> {
     let mut bloom = vec![0u64; GNU_HASH_BLOOM_COUNT as usize];
-    let mut chains = Vec::with_capacity(symbol_names.len());
+    let mut chains = Vec::with_capacity(symbol_count);
     for name in symbol_names {
         let hash = gnu_hash(name);
         let first_bit = hash % GNU_HASH_WORD_BITS;
@@ -626,7 +670,7 @@ fn build_gnu_hash(symbol_names: &[&[u8]]) -> Result<ElfGnuHash, Diagnostic> {
         bloom_count: GNU_HASH_BLOOM_COUNT,
         bloom_shift: GNU_HASH_BLOOM_SHIFT,
         bloom,
-        buckets: vec![if symbol_names.is_empty() {
+        buckets: vec![if symbol_count == 0 {
             0
         } else {
             GNU_HASH_SYMBOL_OFFSET
