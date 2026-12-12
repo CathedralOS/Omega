@@ -391,8 +391,13 @@ machine emit_borrow_plain(
     requires vi < |acor|::MAX_VARS, fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 12
 {
-    emit_borrow_var(st, vi);
     let record: u64 = st.v_dtype[vi];
+    match record < |acor|::MAX_DATAS && st.v_access[vi] != |acor|::OWNED {
+        true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
+        _ -> {
+        }
+    };
+    emit_borrow_var(st, vi);
     set_operand(st, record, exclusive);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
@@ -837,7 +842,7 @@ machine set_operand(
 machine operand_record(
     compiler: @|acor|::CompilerState
 ) -> u64 {
-    transition compiler.last_expr_kind == |acor|::EXPR_RECORD || compiler.last_expr_kind == |acor|::EXPR_EXCLUSIVE_RECORD {
+    transition compiler.last_expr_kind == |acor|::EXPR_RECORD || compiler.last_expr_kind == |acor|::EXPR_EXCLUSIVE_RECORD || compiler.last_expr_kind == |acor|::EXPR_IMPLICIT_RECORD {
         true -> compiler.last_record,
         _ -> |acor|::MAX_DATAS
     }
@@ -867,6 +872,7 @@ machine expr_var_access(
         // An owned record occupies its frame slot. A reader needs the
         // slot address, while a forwarded reference already contains it.
         kind == 2 && st.tok_kind != |acor|::TK_DOT -> {
+            st.last_expr_kind = |acor|::EXPR_IMPLICIT_RECORD;
             |acor|::emit_slot_addr(st, 0, off);
             expr_have_val(st, base, fuel - 1)
         },
@@ -1102,11 +1108,31 @@ machine expr_have_val_go(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 22
 {
+    match st.last_expr_kind == |acor|::EXPR_IMPLICIT_RECORD {
+        true -> check_record_argument(st, base),
+        _ -> {
+        }
+    };
     |acor|::compile_cast_tail(st);
     let bop: u64 = |acor|::tok_to_binop(st.tok_kind);
     transition bop != 0 {
         true -> expr_push_binop(st, base, bop, fuel),
         _ -> expr_close_frame(st, base, fuel)
+    }
+}
+
+// Taking the address of an owned record is an argument conversion.
+// Recheck after each grouping parenthesis. The address must reach a
+// call directly, never a scalar operation, initializer or return.
+machine check_record_argument(
+    compiler: @mutable |acor|::CompilerState,
+    base: u64
+) {
+    let frame: u64 = |acor|::op_top_k(compiler);
+    transition compiler.op_sp > base && (frame == |acor|::OPK_CALL || frame == |acor|::OPK_LPAREN) && (compiler.tok_kind == |acor|::TK_COMMA || compiler.tok_kind == |acor|::TK_RPAREN) {
+        true -> {
+        },
+        _ -> |acor|::set_err(compiler, |acor|::ERR_TYPING)
     }
 }
 

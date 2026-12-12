@@ -36,6 +36,7 @@ public const EXPR_BOOL: u64 = 1;
 public const EXPR_EXCLUSIVE: u64 = 2;
 public const EXPR_RECORD: u64 = 3;
 public const EXPR_EXCLUSIVE_RECORD: u64 = 4;
+public const EXPR_IMPLICIT_RECORD: u64 = 5;
 
 // Token kinds.
 public const TK_EOF: u64 = 0;
@@ -2123,7 +2124,7 @@ machine op_push_ok(
     st.op_sp = sp + 1;
 }
 
-machine op_top_k(
+public machine op_top_k(
     st: @CompilerState
 ) -> u64 {
     transition st.op_sp > 0 && st.op_sp <= MAX_OPS {

@@ -44,3 +44,9 @@ field-is-scalar	refuse	1
 typed-forward	refuse	2
 record-is-not-scalar	refuse	2
 bad-local-record	refuse	2
+init-implicit	refuse	2
+implicit-wrapper	exit	42
+wrong-return	refuse	1
+explicit-on-carrier	refuse	2
+bad-arithmetic	refuse	2
+through-reference	exit	42
