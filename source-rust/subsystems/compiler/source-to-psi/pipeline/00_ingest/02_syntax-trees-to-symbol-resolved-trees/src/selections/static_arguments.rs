@@ -37,11 +37,14 @@ struct Members {
 
 impl Members {
     fn collect(program: &SymbolResolvedTrees) -> Self {
-        let total_rows = program
+        let total_rows: usize = program
             .conformances
             .iter()
             .map(|implementation| implementation.rows.len())
             .sum();
+        if total_rows == 0 {
+            return Self { rows: Vec::new() };
+        }
         let mut rows = Vec::with_capacity(total_rows);
         for implementation in program.conformances.iter() {
             let owner = (
@@ -162,6 +165,42 @@ pub(super) struct ResolvedStaticOperand {
     pub(super) entry: SymbolHandle,
 }
 
+fn argument_may_need_member_lookup(
+    argument: &StaticMachineArgument,
+    table: &ExpressionTable,
+    active: &mut Vec<arena::Handle<StaticMachineArgument>>,
+) -> bool {
+    if argument.type_reference.is_valid()
+        || argument.const_literal.is_some()
+        || argument.evidence_projection.is_some()
+    {
+        return false;
+    }
+    if !argument.symbol.is_valid() && !argument.path.is_empty() {
+        return true;
+    }
+    let Some(application) = &argument.application else {
+        return false;
+    };
+    for nested in &application.arguments {
+        if argument_may_need_member_lookup(nested, table, active) {
+            return true;
+        }
+    }
+    if application.member.is_valid()
+        && !active.contains(&application.member)
+        && let Some(member) = table.static_member(application.member)
+    {
+        active.push(application.member);
+        let needed = argument_may_need_member_lookup(member, table, active);
+        active.pop();
+        if needed {
+            return true;
+        }
+    }
+    false
+}
+
 /*
     Rejoin all declaration-owned static operand graphs after row normalization.
     The receiving telescope continues to check operand categories and contracts.
@@ -239,16 +278,74 @@ pub(super) fn bind(
     {
         return Ok(());
     }
-    let members = Members::collect(program);
-    let mut resolved = Vec::new();
     let mut active = Vec::new();
+    let needs_member_index = !references.is_empty()
+        || (!program.conformances.is_empty() && {
+            let table = &program.tables.bodies.expressions;
+            name_static_applications.iter().any(|(_, static_app)| {
+                table.static_member(*static_app).is_some_and(|argument| {
+                    active.clear();
+                    argument_may_need_member_lookup(argument, table, &mut active)
+                })
+            }) || expressions.iter().any(|&expression| {
+                matches!(table.expression(expression), ExpressionNode::Call(call)
+                if call.machine_arguments.iter().any(|argument| {
+                    active.clear();
+                    argument_may_need_member_lookup(argument, table, &mut active)
+                }))
+            }) || statements.iter().any(|&statement| {
+                matches!(
+                    program.tables.declarations.state_statements.get(statement),
+                    Statement::Call(call)
+                        if call.machine_arguments.iter().any(|argument| {
+                            active.clear();
+                            argument_may_need_member_lookup(argument, table, &mut active)
+                        })
+                )
+            }) || (has_new_data_cleanups
+                && program
+                    .roots
+                    .data_definitions
+                    .iter()
+                    .skip(first_roots.data_definitions)
+                    .any(|data| {
+                        data.cleanup_selection.as_ref().is_some_and(|argument| {
+                            active.clear();
+                            argument_may_need_member_lookup(argument, table, &mut active)
+                        })
+                    }))
+                || (has_new_domain_selections
+                    && program
+                        .roots
+                        .domain_definitions
+                        .iter()
+                        .skip(first_roots.domain_definitions)
+                        .any(|domain| {
+                            domain
+                                .cleanup_selection
+                                .iter()
+                                .chain(domain.access_policy.iter())
+                                .any(|argument| {
+                                    active.clear();
+                                    argument_may_need_member_lookup(argument, table, &mut active)
+                                })
+                        }))
+        });
+    let members = if needs_member_index {
+        Members::collect(program)
+    } else {
+        Members { rows: Vec::new() }
+    };
+    let mut resolved = Vec::new();
+    let mut occurrences = Vec::new();
+    let mut requirement_path_scratch = Vec::new();
     for (expression, static_application) in name_static_applications {
         let Some(mut argument) = program
             .tables
             .bodies
             .expressions
-            .static_member(static_application)
-            .cloned()
+            .static_member_mut(static_application)
+            .map(std::mem::take)
         else {
             continue;
         };
@@ -274,9 +371,8 @@ pub(super) fn bind(
         result?;
         if !resolved.is_empty() {
             let table = &program.tables.bodies.expressions;
-            let occurrences = table
-                .authored_selection_occurrences(expression)
-                .collect::<Vec<_>>();
+            occurrences.clear();
+            occurrences.extend(table.authored_selection_occurrences(expression));
             let exposure = table.authored_expression_exposure(expression);
             let partition = table.compiler_selection_partition(expression);
             super::authored_selections::finalize_normalized_static_operands(
@@ -305,7 +401,7 @@ pub(super) fn bind(
             &mut active,
         );
         if result.is_ok() {
-            prepare_requirement_selections(program, &mut arguments)?;
+            prepare_requirement_selections(program, &mut arguments, &mut requirement_path_scratch)?;
         }
         if let ExpressionNode::Call(call) =
             program.tables.bodies.expressions.expression_mut(expression)
@@ -315,9 +411,8 @@ pub(super) fn bind(
         result?;
         if !resolved.is_empty() {
             let table = &program.tables.bodies.expressions;
-            let occurrences = table
-                .authored_selection_occurrences(expression)
-                .collect::<Vec<_>>();
+            occurrences.clear();
+            occurrences.extend(table.authored_selection_occurrences(expression));
             let exposure = table.authored_expression_exposure(expression);
             let partition = table.compiler_selection_partition(expression);
             super::authored_selections::finalize_normalized_static_operands(
@@ -349,9 +444,9 @@ pub(super) fn bind(
             &mut active,
         );
         if result.is_ok() {
-            prepare_requirement_selections(program, &mut arguments)?;
+            prepare_requirement_selections(program, &mut arguments, &mut requirement_path_scratch)?;
         }
-        let mut occurrences = Vec::new();
+        occurrences.clear();
         if let Statement::Call(call) = program
             .tables
             .declarations
@@ -360,7 +455,7 @@ pub(super) fn bind(
         {
             call.machine_arguments = arguments;
             if result.is_ok() && !resolved.is_empty() {
-                occurrences = call.authored_static_argument_selections.to_vec();
+                occurrences.extend_from_slice(&call.authored_static_argument_selections);
             }
         }
         result?;
@@ -549,15 +644,13 @@ fn bind_argument(
                 return Err(Diagnostic::error("cyclic static member operand graph")
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
             }
-            let mut member = table
-                .static_member(application.member)
-                .ok_or_else(|| {
+            let mut member =
+                std::mem::take(table.static_member_mut(application.member).ok_or_else(|| {
                     Diagnostic::error("static member lost its receiving expression table")
                         .with_refusal_kind(
                             diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
                         )
-                })?
-                .clone();
+                })?);
             active.push(application.member);
             let result = bind_argument(
                 &mut member,
@@ -585,8 +678,11 @@ fn bind_argument(
 fn prepare_requirement_selections(
     program: &SymbolResolvedTrees,
     arguments: &mut [StaticMachineArgument],
+    path_scratch: &mut Vec<crate::source_resolved::name::DiagnosticName>,
 ) -> Result<(), Diagnostic> {
-    use crate::source_resolved::expression::ResolvedSignatureFreeRequirement;
+    use crate::source_resolved::expression::{
+        ResolvedSignatureFreeRequirement, SignatureFreeRequirementResolutionError,
+    };
     for argument in arguments {
         if argument.signature_free_requirement.is_some() {
             continue;
@@ -594,14 +690,13 @@ fn prepare_requirement_selections(
         let eligible = argument.const_literal.is_none()
             && argument.evidence_projection.is_none()
             && !argument.type_reference.is_valid()
-            && (!argument.symbol.is_valid()
-                || program.symbols.get(argument.symbol).kind == SymbolKind::Trait
-                || {
-                    let symbol = program.symbols.get(argument.symbol);
-                    symbol.kind == SymbolKind::State
+            && (!argument.symbol.is_valid() || {
+                let symbol = program.symbols.get(argument.symbol);
+                symbol.kind == SymbolKind::Trait
+                    || (symbol.kind == SymbolKind::State
                         && symbol.parent.is_valid()
-                        && program.symbols.get(symbol.parent).kind == SymbolKind::Trait
-                });
+                        && program.symbols.get(symbol.parent).kind == SymbolKind::Trait)
+            });
         if !eligible {
             argument.signature_free_requirement = None;
             continue;
@@ -611,12 +706,17 @@ fn prepare_requirement_selections(
             .as_ref()
             .is_some_and(|application| application.member.is_valid());
         let resolved_requirement = if !has_chained_member {
-            super::signature_free_requirements::resolve_signature_free_requirement(
-                program,
-                &argument.path,
-            )
+            if argument.path.len() < 2 {
+                Err(SignatureFreeRequirementResolutionError::InvalidPath)
+            } else {
+                super::signature_free_requirements::resolve_signature_free_requirement(
+                    program,
+                    &argument.path,
+                )
+            }
         } else {
-            let mut path = argument.path.to_vec();
+            path_scratch.clear();
+            path_scratch.extend_from_slice(&argument.path);
             let mut current = &*argument;
             while let Some(application) = &current.application
                 && application.member.is_valid()
@@ -632,9 +732,12 @@ fn prepare_requirement_selections(
                                 diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
                             )
                     })?;
-                path.extend_from_slice(&current.path);
+                path_scratch.extend_from_slice(&current.path);
             }
-            super::signature_free_requirements::resolve_signature_free_requirement(program, &path)
+            super::signature_free_requirements::resolve_signature_free_requirement(
+                program,
+                path_scratch,
+            )
         };
         argument.signature_free_requirement =
             Some(
@@ -645,7 +748,7 @@ fn prepare_requirement_selections(
                 }),
             );
         if let Some(application) = &mut argument.application {
-            prepare_requirement_selections(program, &mut application.arguments)?;
+            prepare_requirement_selections(program, &mut application.arguments, path_scratch)?;
         }
     }
     Ok(())
@@ -714,7 +817,8 @@ mod requirement_handoff_tests {
                 .collect(),
             ..Default::default()
         }];
-        prepare_requirement_selections(&program, &mut arguments).unwrap();
+        let mut path_scratch = Vec::new();
+        prepare_requirement_selections(&program, &mut arguments, &mut path_scratch).unwrap();
         assert_eq!(arguments[0].signature_free_requirement,
             Some(Err(crate::source_resolved::expression::SignatureFreeRequirementResolutionError::RequirementNotUnique)));
     }
