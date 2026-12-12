@@ -283,7 +283,9 @@ fn require_invocation_selections(
         if !edge.provider && !edge.static_delegation {
             let source = declaration(scope, edge.source.machine())?;
             let target = declaration(scope, edge.target.machine())?;
-            if let Some(ordinal) = edge.call_ordinal {
+            if let Some(ordinal) = edge.call_ordinal
+                && !selected.is_empty()
+            {
                 let key = (edge.source.machine(), ordinal);
                 if let Ok(position) = selected
                     .binary_search_by_key(&key, |(caller, ordinal, _, _)| (*caller, *ordinal))
@@ -308,11 +310,13 @@ fn require_invocation_selections(
                             owner: body,
                         },
                     ] {
-                        if requests
-                            .binary_search_by_key(&(request.requester, request.owner), |request| {
-                                (request.requester, request.owner)
-                            })
-                            .is_err()
+                        if requests.is_empty()
+                            || requests
+                                .binary_search_by_key(
+                                    &(request.requester, request.owner),
+                                    |request| (request.requester, request.owner),
+                                )
+                                .is_err()
                         {
                             return Err("selected invocation lost its supplier's admitted source-selection requests".into());
                         }
@@ -355,15 +359,21 @@ fn build_calls(
             _ => None,
         })
         .collect::<Vec<_>>();
-    callables.sort_unstable_by_key(|&(declaration, _)| declaration);
+    if callables.len() > 1 && !callables.is_sorted_by_key(|&(declaration, _)| declaration) {
+        callables.sort_unstable_by_key(|&(declaration, _)| declaration);
+    }
     let callable = |id| {
         let first = callables.partition_point(|&(declaration, _)| declaration < id);
         let &(declaration, callable) = callables.get(first)?;
         (declaration == id && callables.get(first + 1).is_none_or(|row| row.0 != id))
             .then_some(callable)
     };
-    requests.sort_unstable();
-    requests.dedup();
+    if requests.len() > 1 {
+        if !requests.is_sorted() {
+            requests.sort_unstable();
+        }
+        requests.dedup();
+    }
     let mut result = Vec::with_capacity(requests.len());
     for group in requests.chunk_by(|a, b| a.0 == b.0) {
         let Some(TargetMachineCallable::Machine(caller)) = callable(group[0].0) else {
@@ -492,21 +502,25 @@ fn selected_call_request_sources(
             _ => None,
         })
         .collect::<Vec<_>>();
-    if !declarations.is_sorted() {
-        declarations.sort_unstable();
-    }
-    if declarations.windows(2).any(|rows| rows[0].0 == rows[1].0) {
-        return Err("selected invocation has ambiguous emitted declaration custody".into());
+    if declarations.len() > 1 {
+        if !declarations.is_sorted() {
+            declarations.sort_unstable();
+        }
+        if declarations.windows(2).any(|rows| rows[0].0 == rows[1].0) {
+            return Err("selected invocation has ambiguous emitted declaration custody".into());
+        }
     }
     let mut bodies = declarations
         .iter()
         .map(|(machine, declaration)| (*declaration, *machine))
         .collect::<Vec<_>>();
-    if !bodies.is_sorted() {
-        bodies.sort_unstable();
-    }
-    if bodies.windows(2).any(|rows| rows[0].0 == rows[1].0) {
-        return Err("selected invocation has competing body associations".into());
+    if bodies.len() > 1 {
+        if !bodies.is_sorted() {
+            bodies.sort_unstable();
+        }
+        if bodies.windows(2).any(|rows| rows[0].0 == rows[1].0) {
+            return Err("selected invocation has competing body associations".into());
+        }
     }
     let mut custodies = closure
         .machines
@@ -515,7 +529,7 @@ fn selected_call_request_sources(
             declaration(scope, declaration_id).map(|facts| (declaration_id, facts.custody))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if !custodies.is_sorted_by_key(|(declaration, _)| *declaration) {
+    if custodies.len() > 1 && !custodies.is_sorted_by_key(|(declaration, _)| *declaration) {
         custodies.sort_unstable_by_key(|(declaration, _)| *declaration);
     }
     let custody = |declaration| {
@@ -585,8 +599,12 @@ fn selected_call_request_sources(
         .iter()
         .map(|(_, _, _, _, _, identity)| *identity)
         .collect::<Vec<_>>();
-    identities.sort_unstable();
-    identities.dedup();
+    if identities.len() > 1 {
+        if !identities.is_sorted() {
+            identities.sort_unstable();
+        }
+        identities.dedup();
+    }
     let packages = identities
         .into_iter()
         .map(|identity| {
@@ -607,7 +625,9 @@ fn selected_call_request_sources(
             requests.push((caller, ordinal, target, package));
         }
     }
-    requests.sort_unstable();
+    if requests.len() > 1 && !requests.is_sorted() {
+        requests.sort_unstable();
+    }
     Ok(requests)
 }
 
