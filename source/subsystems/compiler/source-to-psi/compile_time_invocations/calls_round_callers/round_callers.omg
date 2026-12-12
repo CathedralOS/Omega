@@ -1,0 +1,729 @@
+// Round caller batching, deployment/publication partitioning, deduplication,
+// single-replay refusal isolation, shared layout policy lookup, and demand taking.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/round_callers.rs` 1:1.
+
+public const PUB_NONE: u8 = 0u8;
+public const PUB_INVOCATION: u8 = 1u8;
+public const PUB_LAYOUT_POLICY_INVOCATION: u8 = 2u8;
+
+public const PROG_NONE: u8 = 0u8;
+public const PROG_FROZEN: u8 = 1u8;
+public const PROG_CHECKED: u8 = 2u8;
+
+public data PlannedCallRow [copy] {
+    requester: u64;
+    callee_is_requirement: bool;
+    callee_symbol: u64;
+    args_hash: u64;
+    has_selected: bool;
+    selected_symbol: u64;
+    has_target: bool;
+    target_id: u64;
+    publication: u8;
+    will_refuse: bool;
+    has_schema_type: bool;
+}
+
+public data SharedPolicyRow [copy] {
+    requester: u64;
+    callee_is_requirement: bool;
+    callee_symbol: u64;
+    has_selected: bool;
+    selected_symbol: u64;
+    caller_id: u64;
+}
+
+public data SharedPolicyBuildResult [copy] {
+    ok: bool;
+    count: u64;
+    add_invocations: u64;
+}
+
+public data FrozenCallerRow [copy] {
+    group_index: u64;
+    plan: PlannedCallRow;
+    remaining: u64;
+}
+
+public data FrozenGroupRow [copy] {
+    has_target: bool;
+    target_id: u64;
+    publication: u8;
+    checked: bool;
+    caller_start: u64;
+    caller_len: u64;
+}
+
+public data FreezeRoundResult [copy] {
+    group_count: u64;
+    caller_count: u64;
+    add_invocations: u64;
+}
+
+public data TakeResult [copy] {
+    found: bool;
+    program_kind: u8;
+    caller_index: u64;
+}
+
+// --- Plan identity predicates ---
+
+public machine shared_policy_key_eq(
+    a: PlannedCallRow,
+    b: PlannedCallRow
+) -> bool {
+    a.requester == b.requester && a.callee_is_requirement == b.callee_is_requirement && a.callee_symbol == b.callee_symbol && a.has_selected == b.has_selected
+        && (!a.has_selected || a.selected_symbol == b.selected_symbol)
+}
+
+public machine planned_call_eq(
+    a: PlannedCallRow,
+    b: PlannedCallRow
+) -> bool {
+    shared_policy_key_eq(a, b) && a.args_hash == b.args_hash && a.has_target == b.has_target && (!a.has_target || a.target_id == b.target_id)
+}
+
+machine target_eq(
+    a_has: bool,
+    a_id: u64,
+    b_has: bool,
+    b_id: u64
+) -> bool {
+    a_has == b_has && (!a_has || a_id == b_id)
+}
+
+// --- SharedLayoutPolicies (`SharedLayoutPolicies::build`, `covers`, `lookup`) ---
+
+machine contains_policy_plan_loop(
+    unique: @[PlannedCallRow],
+    len: u64,
+    plan: PlannedCallRow,
+    idx: u64
+) -> bool
+    requires len <= unique.length && idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match shared_policy_key_eq(unique[idx], plan) {
+                true -> true,
+                false -> contains_policy_plan_loop(unique, len, plan, idx + 1u64)
+            }
+    }
+}
+
+machine dedup_policy_plans_loop(
+    plans: @[PlannedCallRow],
+    idx: u64,
+    unique: @mutable [PlannedCallRow],
+    ulen: u64
+) -> u64
+    requires idx <= plans.length && ulen <= unique.length
+    ensures result <= unique.length
+    terminates by plans.length - idx
+{
+    match idx < plans.length {
+        false -> ulen,
+        true -> {
+            let p: PlannedCallRow = plans[idx];
+            match contains_policy_plan_loop(@unique[..], ulen, p, 0u64) {
+                true -> dedup_policy_plans_loop(plans, idx + 1u64, unique, ulen),
+                false ->
+                    match ulen < unique.length {
+                        false -> ulen,
+                        true -> {
+                            unique[ulen] = p;
+                            dedup_policy_plans_loop(plans, idx + 1u64, unique, ulen + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data FilterPolicyResult [copy] {
+    valid_count: u64;
+    had_refusal: bool;
+}
+
+machine filter_valid_policy_loop(
+    unique: @[PlannedCallRow],
+    ulen: u64,
+    idx: u64,
+    out: @mutable [SharedPolicyRow],
+    vlen: u64,
+    had_refusal: bool
+) -> FilterPolicyResult
+    requires ulen <= unique.length && idx <= ulen && vlen <= out.length
+    ensures result.valid_count <= out.length
+    terminates by ulen - idx
+{
+    match idx < ulen {
+        false -> FilterPolicyResult { valid_count: vlen, had_refusal: had_refusal },
+        true -> {
+            let p: PlannedCallRow = unique[idx];
+            match p.will_refuse || !p.has_schema_type {
+                true -> filter_valid_policy_loop(unique, ulen, idx + 1u64, out, vlen, true),
+                false ->
+                    match vlen < out.length {
+                        false -> FilterPolicyResult { valid_count: vlen, had_refusal: true },
+                        true -> {
+                            out[vlen] = SharedPolicyRow {
+                                requester: p.requester,
+                                callee_is_requirement: p.callee_is_requirement,
+                                callee_symbol: p.callee_symbol,
+                                has_selected: p.has_selected,
+                                selected_symbol: p.selected_symbol,
+                                caller_id: p.requester
+                            };
+                            filter_valid_policy_loop(unique, ulen, idx + 1u64, out, vlen + 1u64, had_refusal)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine build_shared_layout_policies(
+    plans: @[PlannedCallRow],
+    out: @mutable [SharedPolicyRow]
+) -> SharedPolicyBuildResult
+    ensures result.count <= out.length
+{
+    match plans.length == 0u64 || plans.length > 32u64 {
+        true -> SharedPolicyBuildResult { ok: false, count: 0u64, add_invocations: 0u64 },
+        false -> {
+            mutable unique: [PlannedCallRow; 32];
+            let ulen: u64 = dedup_policy_plans_loop(plans, 0u64, @mutable unique[..], 0u64);
+            match ulen == 0u64 {
+                true -> SharedPolicyBuildResult { ok: false, count: 0u64, add_invocations: 0u64 },
+                false -> {
+                    let fr: FilterPolicyResult = filter_valid_policy_loop(@unique[..], ulen, 0u64, out, 0u64, false);
+                    match fr.valid_count == 0u64 {
+                        true -> SharedPolicyBuildResult { ok: false, count: 0u64, add_invocations: ulen },
+                        false -> {
+                            let replay_adds: u64 = match fr.had_refusal {
+                                true -> fr.valid_count,
+                                false -> 0u64
+                            };
+                            SharedPolicyBuildResult {
+                                ok: true,
+                                count: fr.valid_count,
+                                add_invocations: ulen +% replay_adds
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_shared_policy_loop(
+    callers: @[SharedPolicyRow],
+    len: u64,
+    plan: PlannedCallRow,
+    idx: u64
+) -> u64
+    requires len <= callers.length && idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> len,
+        true -> {
+            let c: SharedPolicyRow = callers[idx];
+            let eq: bool = c.requester == plan.requester && c.callee_is_requirement == plan.callee_is_requirement && c.callee_symbol == plan.callee_symbol
+                && c.has_selected == plan.has_selected && (!c.has_selected || c.selected_symbol == plan.selected_symbol);
+            match eq {
+                true -> idx,
+                false -> lookup_shared_policy_loop(callers, len, plan, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine covers_shared_policy(
+    callers: @[SharedPolicyRow],
+    len: u64,
+    plan: PlannedCallRow
+) -> bool
+    requires len <= callers.length
+{
+    lookup_shared_policy_loop(callers, len, plan, 0u64) < len
+}
+
+// --- RoundCallers partitioning, deduplication & single clean replay (`RoundCallers::freeze`) ---
+
+data PartitionMeta [copy] {
+    has_target: bool;
+    target_id: u64;
+    publication: u8;
+    total_count: u64;
+}
+
+data MemberBucket [copy] {
+    part_idx: u64;
+    plan: PlannedCallRow;
+    count: u64;
+}
+
+machine find_partition_loop(
+    parts: @[PartitionMeta],
+    plen: u64,
+    has_target: bool,
+    target_id: u64,
+    publication: u8,
+    idx: u64
+) -> u64
+    requires plen <= parts.length && idx <= plen
+    terminates by plen - idx
+{
+    match idx < plen {
+        false -> plen,
+        true -> {
+            let pm: PartitionMeta = parts[idx];
+            match target_eq(pm.has_target, pm.target_id, has_target, target_id) && pm.publication == publication {
+                true -> idx,
+                false -> find_partition_loop(parts, plen, has_target, target_id, publication, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_member_loop(
+    members: @[MemberBucket],
+    mlen: u64,
+    part_idx: u64,
+    plan: PlannedCallRow,
+    idx: u64
+) -> u64
+    requires mlen <= members.length && idx <= mlen
+    terminates by mlen - idx
+{
+    match idx < mlen {
+        false -> mlen,
+        true -> {
+            let mb: MemberBucket = members[idx];
+            match mb.part_idx == part_idx && planned_call_eq(mb.plan, plan) {
+                true -> idx,
+                false -> find_member_loop(members, mlen, part_idx, plan, idx + 1u64)
+            }
+        }
+    }
+}
+
+data PartitionAccum [copy] {
+    part_count: u64;
+    member_count: u64;
+}
+
+machine partition_plans_loop(
+    plans: @[PlannedCallRow],
+    idx: u64,
+    parts: @mutable [PartitionMeta],
+    plen: u64,
+    members: @mutable [MemberBucket],
+    mlen: u64
+) -> PartitionAccum
+    requires idx <= plans.length && plen <= parts.length && mlen <= members.length
+    ensures result.part_count <= parts.length && result.member_count <= members.length
+    terminates by plans.length - idx
+{
+    match idx < plans.length {
+        false -> PartitionAccum { part_count: plen, member_count: mlen },
+        true -> {
+            let p: PlannedCallRow = plans[idx];
+            let pidx: u64 = find_partition_loop(@parts[..], plen, p.has_target, p.target_id, p.publication, 0u64);
+            match pidx < plen {
+                true -> {
+                    let old_pm: PartitionMeta = parts[pidx];
+                    parts[pidx] = PartitionMeta {
+                        has_target: old_pm.has_target,
+                        target_id: old_pm.target_id,
+                        publication: old_pm.publication,
+                        total_count: old_pm.total_count +% 1u64
+                    };
+                    let midx: u64 = find_member_loop(@members[..], mlen, pidx, p, 0u64);
+                    match midx < mlen {
+                        true -> {
+                            let old_m: MemberBucket = members[midx];
+                            members[midx] = MemberBucket {
+                                part_idx: old_m.part_idx,
+                                plan: old_m.plan,
+                                count: old_m.count +% 1u64
+                            };
+                            partition_plans_loop(plans, idx + 1u64, parts, plen, members, mlen)
+                        },
+                        false ->
+                            match mlen < members.length {
+                                false -> partition_plans_loop(plans, idx + 1u64, parts, plen, members, mlen),
+                                true -> {
+                                    members[mlen] = MemberBucket { part_idx: pidx, plan: p, count: 1u64 };
+                                    partition_plans_loop(plans, idx + 1u64, parts, plen, members, mlen + 1u64)
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match plen < parts.length && mlen < members.length {
+                        false -> partition_plans_loop(plans, idx + 1u64, parts, plen, members, mlen),
+                        true -> {
+                            parts[plen] = PartitionMeta {
+                                has_target: p.has_target,
+                                target_id: p.target_id,
+                                publication: p.publication,
+                                total_count: 1u64
+                            };
+                            members[mlen] = MemberBucket { part_idx: plen, plan: p, count: 1u64 };
+                            partition_plans_loop(plans, idx + 1u64, parts, plen + 1u64, members, mlen + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data ProbePartitionResult [copy] {
+    valid_unique: u64;
+    valid_total: u64;
+    probed_unique: u64;
+    had_refusal: bool;
+}
+
+machine probe_partition_members_loop(
+    members: @[MemberBucket],
+    mlen: u64,
+    pidx: u64,
+    group_idx: u64,
+    idx: u64,
+    out_callers: @mutable [FrozenCallerRow],
+    out_cursor: u64,
+    valid_unique: u64,
+    valid_total: u64,
+    probed_unique: u64,
+    had_refusal: bool
+) -> ProbePartitionResult
+    requires mlen <= members.length && idx <= mlen && out_cursor <= out_callers.length
+    terminates by mlen - idx
+{
+    match idx < mlen {
+        false -> ProbePartitionResult {
+                valid_unique: valid_unique,
+                valid_total: valid_total,
+                probed_unique: probed_unique,
+                had_refusal: had_refusal
+            },
+        true -> {
+            let mb: MemberBucket = members[idx];
+            match mb.part_idx != pidx {
+                true ->
+                    probe_partition_members_loop(
+                        members,
+                        mlen,
+                        pidx,
+                        group_idx,
+                        idx + 1u64,
+                        out_callers,
+                        out_cursor,
+                        valid_unique,
+                        valid_total,
+                        probed_unique,
+                        had_refusal
+                    ),
+                false -> {
+                    let next_probed: u64 = probed_unique +% 1u64;
+                    match mb.plan.will_refuse {
+                        true ->
+                            probe_partition_members_loop(
+                                members,
+                                mlen,
+                                pidx,
+                                group_idx,
+                                idx + 1u64,
+                                out_callers,
+                                out_cursor,
+                                valid_unique,
+                                valid_total,
+                                next_probed,
+                                true
+                            ),
+                        false ->
+                            match out_cursor < out_callers.length {
+                                false ->
+                                    probe_partition_members_loop(
+                                        members,
+                                        mlen,
+                                        pidx,
+                                        group_idx,
+                                        idx + 1u64,
+                                        out_callers,
+                                        out_cursor,
+                                        valid_unique,
+                                        valid_total,
+                                        next_probed,
+                                        true
+                                    ),
+                                true -> {
+                                    out_callers[out_cursor] = FrozenCallerRow { group_index: group_idx, plan: mb.plan, remaining: mb.count };
+                                    probe_partition_members_loop(
+                                        members,
+                                        mlen,
+                                        pidx,
+                                        group_idx,
+                                        idx + 1u64,
+                                        out_callers,
+                                        out_cursor + 1u64,
+                                        valid_unique +% 1u64,
+                                        valid_total +% mb.count,
+                                        next_probed,
+                                        had_refusal
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine materialize_partitions_loop(
+    parts: @[PartitionMeta],
+    plen: u64,
+    members: @[MemberBucket],
+    mlen: u64,
+    pidx: u64,
+    out_groups: @mutable [FrozenGroupRow],
+    glen: u64,
+    out_callers: @mutable [FrozenCallerRow],
+    clen: u64,
+    add_invocations: u64
+) -> FreezeRoundResult
+    requires plen <= parts.length && pidx <= plen && mlen <= members.length
+    requires glen <= out_groups.length && clen <= out_callers.length
+    ensures result.group_count <= out_groups.length && result.caller_count <= out_callers.length
+    terminates by plen - pidx
+{
+    match pidx < plen {
+        false -> FreezeRoundResult {
+                group_count: glen,
+                caller_count: clen,
+                add_invocations: add_invocations
+            },
+        true -> {
+            let pm: PartitionMeta = parts[pidx];
+            match pm.total_count <= 1u64 || glen >= out_groups.length {
+                true -> materialize_partitions_loop(parts, plen, members, mlen, pidx + 1u64, out_groups, glen, out_callers, clen, add_invocations),
+                false -> {
+                    let pr: ProbePartitionResult = probe_partition_members_loop(members, mlen, pidx, glen, 0u64, out_callers, clen, 0u64, 0u64, 0u64, false);
+                    let adds_after_probe: u64 = add_invocations +% pr.probed_unique;
+                    match pr.valid_total <= 1u64 || pr.valid_unique > out_callers.length - clen {
+                        true -> materialize_partitions_loop(parts, plen, members, mlen, pidx + 1u64, out_groups, glen, out_callers, clen, adds_after_probe),
+                        false -> {
+                            let replay_adds: u64 = match pr.had_refusal {
+                                true -> pr.valid_unique,
+                                false -> 0u64
+                            };
+                            out_groups[glen] = FrozenGroupRow {
+                                has_target: pm.has_target,
+                                target_id: pm.target_id,
+                                publication: pm.publication,
+                                checked: false,
+                                caller_start: clen,
+                                caller_len: pr.valid_unique
+                            };
+                            materialize_partitions_loop(
+                                parts,
+                                plen,
+                                members,
+                                mlen,
+                                pidx + 1u64,
+                                out_groups,
+                                glen + 1u64,
+                                out_callers,
+                                clen + pr.valid_unique,
+                                adds_after_probe +% replay_adds
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RoundCallers::freeze`.
+public machine partition_and_freeze_round_callers(
+    plans: @[PlannedCallRow],
+    out_groups: @mutable [FrozenGroupRow],
+    out_callers: @mutable [FrozenCallerRow]
+) -> FreezeRoundResult
+    ensures result.group_count <= out_groups.length && result.caller_count <= out_callers.length
+{
+    match plans.length <= 1u64 || plans.length > 32u64 {
+        true -> FreezeRoundResult { group_count: 0u64, caller_count: 0u64, add_invocations: 0u64 },
+        false -> {
+            mutable parts: [PartitionMeta; 32];
+            mutable members: [MemberBucket; 32];
+            let acc: PartitionAccum = partition_plans_loop(plans, 0u64, @mutable parts[..], 0u64, @mutable members[..], 0u64);
+            materialize_partitions_loop(@parts[..], acc.part_count, @members[..], acc.member_count, 0u64, out_groups, 0u64, out_callers, 0u64, 0u64)
+        }
+    }
+}
+
+// --- Judge policies & demand taking (`RoundCallers::judge_policies`, `RoundCallers::take`) ---
+
+machine sum_group_demands_loop(
+    callers: @[FrozenCallerRow],
+    start: u64,
+    len: u64,
+    rel: u64,
+    acc: u64
+) -> u64
+    requires rel <= len
+    terminates by len - rel
+{
+    match rel < len {
+        false -> acc,
+        true -> {
+            let idx: u64 = start +% rel;
+            match idx < callers.length {
+                false -> acc,
+                true -> sum_group_demands_loop(callers, start, len, rel + 1u64, acc +% callers[idx].remaining)
+            }
+        }
+    }
+}
+
+machine judge_policy_groups_loop(
+    groups: @mutable [FrozenGroupRow],
+    glen: u64,
+    callers: @[FrozenCallerRow],
+    idx: u64
+)
+    requires glen <= groups.length && idx <= glen
+    terminates by glen - idx
+{
+    match idx < glen {
+        false -> {
+        },
+        true -> {
+            let g: FrozenGroupRow = groups[idx];
+            match g.publication != PUB_NONE {
+                true -> {
+                    let total_demands: u64 = sum_group_demands_loop(callers, g.caller_start, g.caller_len, 0u64, 0u64);
+                    match total_demands > 1u64 {
+                        true -> {
+                            groups[idx] = FrozenGroupRow {
+                                has_target: g.has_target,
+                                target_id: g.target_id,
+                                publication: g.publication,
+                                checked: true,
+                                caller_start: g.caller_start,
+                                caller_len: g.caller_len
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            judge_policy_groups_loop(groups, glen, callers, idx + 1u64)
+        }
+    }
+}
+
+public machine judge_policy_groups(
+    groups: @mutable [FrozenGroupRow],
+    glen: u64,
+    callers: @[FrozenCallerRow]
+)
+    requires glen <= groups.length
+{
+    judge_policy_groups_loop(groups, glen, callers, 0u64)
+}
+
+machine take_in_group_loop(
+    callers: @mutable [FrozenCallerRow],
+    start: u64,
+    len: u64,
+    rel: u64,
+    plan: PlannedCallRow
+) -> u64
+    requires rel <= len
+    terminates by len - rel
+{
+    match rel < len {
+        false -> callers.length,
+        true -> {
+            let idx: u64 = start +% rel;
+            match idx < callers.length {
+                false -> callers.length,
+                true -> {
+                    let c: FrozenCallerRow = callers[idx];
+                    match c.remaining > 0u64 && planned_call_eq(c.plan, plan) {
+                        true -> {
+                            callers[idx] = FrozenCallerRow {
+                                group_index: c.group_index,
+                                plan: c.plan,
+                                remaining: c.remaining - 1u64
+                            };
+                            idx
+                        },
+                        false -> take_in_group_loop(callers, start, len, rel + 1u64, plan)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine take_round_caller_loop(
+    groups: @[FrozenGroupRow],
+    glen: u64,
+    callers: @mutable [FrozenCallerRow],
+    plan: PlannedCallRow,
+    publication: u8,
+    gidx: u64
+) -> TakeResult
+    requires glen <= groups.length && gidx <= glen
+    terminates by glen - gidx
+{
+    match gidx < glen {
+        false -> TakeResult { found: false, program_kind: PROG_NONE, caller_index: 0u64 },
+        true -> {
+            let g: FrozenGroupRow = groups[gidx];
+            match target_eq(g.has_target, g.target_id, plan.has_target, plan.target_id) {
+                false -> take_round_caller_loop(groups, glen, callers, plan, publication, gidx + 1u64),
+                true -> {
+                    let cidx: u64 = take_in_group_loop(callers, g.caller_start, g.caller_len, 0u64, plan);
+                    match cidx < callers.length {
+                        false -> take_round_caller_loop(groups, glen, callers, plan, publication, gidx + 1u64),
+                        true -> {
+                            let kind: u8 = match g.checked && g.publication == publication {
+                                true -> PROG_CHECKED,
+                                false -> PROG_FROZEN
+                            };
+                            TakeResult { found: true, program_kind: kind, caller_index: cidx }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine take_round_caller(
+    groups: @[FrozenGroupRow],
+    glen: u64,
+    callers: @mutable [FrozenCallerRow],
+    plan: PlannedCallRow,
+    publication: u8
+) -> TakeResult
+    requires glen <= groups.length
+{
+    take_round_caller_loop(groups, glen, callers, plan, publication, 0u64)
+}

@@ -30,12 +30,21 @@ pub(super) fn tight_scope_for_probe(
     caller_roots: &[SymbolHandle],
     plans: &[PlannedCall],
 ) -> Option<DeclarationSelection> {
+    tight_scope_for_plans(probe, context, caller_roots, plans.iter())
+}
+
+fn tight_scope_for_plans<'a>(
+    probe: &TypedTrees,
+    context: &CallScopeContext<'_>,
+    caller_roots: &[SymbolHandle],
+    plans: impl ExactSizeIterator<Item = &'a PlannedCall>,
+) -> Option<DeclarationSelection> {
     let Some(dependencies) = context.source_dependencies else {
         return context.fallback_demanded.cloned();
     };
     let extra_machines = (context.base_machine_count..probe.machines().len())
         .filter_map(|index| probe.machines().get(index));
-    let mut roots = Vec::with_capacity(caller_roots.len() + plans.len() * 3);
+    let mut roots = Vec::with_capacity(caller_roots.len() + plans.len() * 2);
     roots.extend_from_slice(caller_roots);
     for plan in plans {
         match plan.callee {
@@ -152,7 +161,7 @@ impl SharedLayoutPolicies {
         mut add: impl FnMut(&mut TypedTrees, &PlannedCall) -> Result<TypedCall, Vec<Diagnostic>>,
         mut judge: impl FnMut(PreparedTypedTrees, &[SymbolHandle]) -> Option<PolicyProgram>,
     ) -> Option<Self> {
-        let mut unique: Vec<PlannedCall> = Vec::new();
+        let mut unique: Vec<PlannedCall> = Vec::with_capacity(plans.len());
         for plan in plans {
             if !unique.iter().any(|existing| {
                 existing.requester == plan.requester
@@ -279,18 +288,23 @@ impl RoundCallers {
         plans: Vec<PlannedCall>,
         mut add: impl FnMut(&mut TypedTrees, &PlannedCall) -> Result<TypedCall, Vec<Diagnostic>>,
     ) -> Self {
+        if plans.len() <= 1 {
+            return Self { groups: Vec::new() };
+        }
         let mut partitions = Vec::<(
             Option<layout_plans::LayoutTargetFacts>,
             Option<terminal_codec::TerminalPublication>,
             Vec<(PlannedCall, usize)>,
+            usize,
         )>::new();
         for plan in plans {
             let publication = plan.policy_publication(source);
             match partitions
                 .iter_mut()
-                .find(|(target, mode, _)| *target == plan.target && *mode == publication)
+                .find(|(target, mode, _, _)| *target == plan.target && *mode == publication)
             {
-                Some((_, _, members)) => {
+                Some((_, _, members, total_count)) => {
+                    *total_count += 1;
                     if let Some((_, count)) =
                         members.iter_mut().find(|(existing, _)| *existing == plan)
                     {
@@ -299,22 +313,23 @@ impl RoundCallers {
                         members.push((plan, 1));
                     }
                 }
-                None => partitions.push((plan.target.clone(), publication, vec![(plan, 1)])),
+                None => partitions.push((plan.target.clone(), publication, vec![(plan, 1)], 1)),
             }
         }
         let mut groups = Vec::with_capacity(partitions.len());
-        for (target, publication, members) in partitions {
-            let total_count: usize = members.iter().map(|(_, count)| *count).sum();
+        for (target, publication, members, total_count) in partitions {
             if total_count <= 1 {
                 continue;
             }
             let mut probe = source.clone();
             let mut valid_members = Vec::with_capacity(members.len());
             let mut typed = Vec::with_capacity(members.len());
+            let mut valid_count = 0usize;
             let mut had_refusal = false;
             for (plan, count) in members {
                 match add(&mut probe, &plan) {
                     Ok(caller) => {
+                        valid_count += count;
                         valid_members.push((plan, count));
                         typed.push(caller);
                     }
@@ -323,7 +338,6 @@ impl RoundCallers {
                     }
                 }
             }
-            let valid_count: usize = valid_members.iter().map(|(_, count)| *count).sum();
             if valid_count <= 1 {
                 continue;
             }
@@ -347,8 +361,12 @@ impl RoundCallers {
             // A copy that does not freeze leaves every call to be judged
             // alone, where each one reports its own preparation refusal.
             let caller_roots: Vec<_> = typed.iter().map(|caller| caller.caller).collect();
-            let valid_plans: Vec<_> = valid_members.iter().map(|(plan, _)| plan.clone()).collect();
-            let scoped = tight_scope_for_probe(&probe, scope, &caller_roots, &valid_plans);
+            let scoped = tight_scope_for_plans(
+                &probe,
+                scope,
+                &caller_roots,
+                valid_members.iter().map(|(plan, _)| plan),
+            );
             if let Ok(frozen) =
                 SettledSource::materialized_call_in_scope(probe, scoped.as_ref(), &caller_roots)
                     .freeze()
@@ -387,17 +405,17 @@ impl RoundCallers {
             let Some(publication) = group.publication else {
                 continue;
             };
-            let entries: Vec<_> = group
-                .callers
-                .iter()
-                .map(|caller| caller.typed.caller)
-                .collect();
             let total_demands: usize = group
                 .callers
                 .iter()
                 .map(|caller| caller.remaining.load(Ordering::Relaxed))
                 .sum();
             if total_demands > 1 {
+                let entries: Vec<_> = group
+                    .callers
+                    .iter()
+                    .map(|caller| caller.typed.caller)
+                    .collect();
                 group.checked = judge(group.frozen.clone(), &entries, publication);
             }
         }

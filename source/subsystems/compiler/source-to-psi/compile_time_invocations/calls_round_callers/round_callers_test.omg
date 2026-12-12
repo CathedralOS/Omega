@@ -1,0 +1,114 @@
+use round_callers.omg as rc;
+
+public trait CompileTimeCallsRoundCallersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_plan(
+    requester: u64,
+    callee: u64,
+    args_hash: u64,
+    has_target: bool,
+    target_id: u64,
+    pub_kind: u8,
+    will_refuse: bool,
+    has_schema: bool
+) -> |rc|::PlannedCallRow {
+    |rc|::PlannedCallRow {
+        requester: requester,
+        callee_is_requirement: pub_kind != |rc|::PUB_NONE,
+        callee_symbol: callee,
+        args_hash: args_hash,
+        has_selected: pub_kind != |rc|::PUB_NONE,
+        selected_symbol: callee,
+        has_target: has_target,
+        target_id: target_id,
+        publication: pub_kind,
+        will_refuse: will_refuse,
+        has_schema_type: has_schema
+    }
+}
+
+public machine test_round_callers_dedup_singleton_bypass_replay_and_take()
+    satisfies CompileTimeCallsRoundCallersTests::run
+    crashes? Trap
+{
+    let p1: |rc|::PlannedCallRow = make_plan(1u64, 1u64, 101u64, false, 0u64, |rc|::PUB_NONE, false, false);
+    let p2: |rc|::PlannedCallRow = make_plan(2u64, 2u64, 202u64, false, 0u64, |rc|::PUB_NONE, false, false);
+    let p_bad: |rc|::PlannedCallRow = make_plan(3u64, 3u64, 303u64, false, 0u64, |rc|::PUB_NONE, true, false);
+
+    mutable groups: [|rc|::FrozenGroupRow; 8];
+    mutable callers: [|rc|::FrozenCallerRow; 16];
+
+    // Singleton bypasses freeze completely with 0 add invocations.
+    let one: [|rc|::PlannedCallRow; 1] = [p1];
+    let r_one: |rc|::FreezeRoundResult = |rc|::partition_and_freeze_round_callers(@one[..], @mutable groups[..], @mutable callers[..]);
+    require_true(r_one.group_count == 0u64 && r_one.add_invocations == 0u64);
+
+    // Duplicate identical plans (`count == 2`) collapse to 1 frozen caller serving 2 demands.
+    let dup: [|rc|::PlannedCallRow; 2] = [p1, p1];
+    let r_dup: |rc|::FreezeRoundResult = |rc|::partition_and_freeze_round_callers(@dup[..], @mutable groups[..], @mutable callers[..]);
+    require_true(r_dup.group_count == 1u64 && r_dup.caller_count == 1u64 && r_dup.add_invocations == 1u64);
+    let t1: |rc|::TakeResult = |rc|::take_round_caller(@groups[..], r_dup.group_count, @mutable callers[..], p1, |rc|::PUB_INVOCATION);
+    let t2: |rc|::TakeResult = |rc|::take_round_caller(@groups[..], r_dup.group_count, @mutable callers[..], p1, |rc|::PUB_INVOCATION);
+    let t3: |rc|::TakeResult = |rc|::take_round_caller(@groups[..], r_dup.group_count, @mutable callers[..], p1, |rc|::PUB_INVOCATION);
+    require_true(t1.found && t1.program_kind == |rc|::PROG_FROZEN && t2.found && !t3.found);
+
+    // Refused member triggers at most 1 clean replay (3 initial probes + 2 valid replays = 5 adds),
+    // matching Rust test `round_callers_deduplicates_bypasses_singleton_and_replays_once_on_refusal`.
+    let mixed: [|rc|::PlannedCallRow; 4] = [p1, p_bad, p1, p2];
+    let r_mix: |rc|::FreezeRoundResult = |rc|::partition_and_freeze_round_callers(@mixed[..], @mutable groups[..], @mutable callers[..]);
+    require_true(r_mix.group_count == 1u64 && r_mix.caller_count == 2u64 && r_mix.add_invocations == 5u64);
+    require_true(!|rc|::take_round_caller(@groups[..], r_mix.group_count, @mutable callers[..], p_bad, |rc|::PUB_INVOCATION).found);
+    require_true(|rc|::take_round_caller(@groups[..], r_mix.group_count, @mutable callers[..], p1, |rc|::PUB_INVOCATION).found);
+    require_true(|rc|::take_round_caller(@groups[..], r_mix.group_count, @mutable callers[..], p1, |rc|::PUB_INVOCATION).found);
+    require_true(!|rc|::take_round_caller(@groups[..], r_mix.group_count, @mutable callers[..], p1, |rc|::PUB_INVOCATION).found);
+    require_true(|rc|::take_round_caller(@groups[..], r_mix.group_count, @mutable callers[..], p2, |rc|::PUB_INVOCATION).found);
+    require_true(!|rc|::take_round_caller(@groups[..], r_mix.group_count, @mutable callers[..], p2, |rc|::PUB_INVOCATION).found);
+}
+
+public machine test_policy_judging_and_shared_layout_policies()
+    satisfies CompileTimeCallsRoundCallersTests::run
+    crashes? Trap
+{
+    let pol_a: |rc|::PlannedCallRow = make_plan(10u64, 100u64, 1u64, true, 7u64, |rc|::PUB_LAYOUT_POLICY_INVOCATION, false, true);
+    let pol_b: |rc|::PlannedCallRow = make_plan(11u64, 100u64, 2u64, true, 7u64, |rc|::PUB_LAYOUT_POLICY_INVOCATION, false, true);
+    let pol_noschema: |rc|::PlannedCallRow = make_plan(12u64, 100u64, 3u64, true, 7u64, |rc|::PUB_LAYOUT_POLICY_INVOCATION, false, false);
+
+    // Policy group gets marked checked by `judge_policy_groups` and returns PROG_CHECKED on matching publication.
+    mutable groups: [|rc|::FrozenGroupRow; 4];
+    mutable callers: [|rc|::FrozenCallerRow; 8];
+    let batch: [|rc|::PlannedCallRow; 2] = [pol_a, pol_b];
+    let fr: |rc|::FreezeRoundResult = |rc|::partition_and_freeze_round_callers(@batch[..], @mutable groups[..], @mutable callers[..]);
+    require_true(fr.group_count == 1u64 && fr.caller_count == 2u64);
+    |rc|::judge_policy_groups(@mutable groups[..], fr.group_count, @callers[..]);
+    let tk_match: |rc|::TakeResult = |rc|::take_round_caller(@groups[..], fr.group_count, @mutable callers[..], pol_a, |rc|::PUB_LAYOUT_POLICY_INVOCATION);
+    let tk_other_pub: |rc|::TakeResult = |rc|::take_round_caller(@groups[..], fr.group_count, @mutable callers[..], pol_b, |rc|::PUB_INVOCATION);
+    require_true(tk_match.found && tk_match.program_kind == |rc|::PROG_CHECKED);
+    require_true(tk_other_pub.found && tk_other_pub.program_kind == |rc|::PROG_FROZEN);
+
+    // SharedLayoutPolicies deduplicates by (requester, callee, selected), drops missing schema_type, and replays once.
+    mutable shared_out: [|rc|::SharedPolicyRow; 4];
+    let sp_in: [|rc|::PlannedCallRow; 4] = [pol_a, pol_a, pol_noschema, pol_b];
+    let sp_res: |rc|::SharedPolicyBuildResult = |rc|::build_shared_layout_policies(@sp_in[..], @mutable shared_out[..]);
+    require_true(sp_res.ok && sp_res.count == 2u64 && sp_res.add_invocations == 5u64);
+    require_true(|rc|::covers_shared_policy(@shared_out[..], sp_res.count, pol_a));
+    require_true(|rc|::covers_shared_policy(@shared_out[..], sp_res.count, pol_b));
+    require_true(!|rc|::covers_shared_policy(@shared_out[..], sp_res.count, pol_noschema));
+}
