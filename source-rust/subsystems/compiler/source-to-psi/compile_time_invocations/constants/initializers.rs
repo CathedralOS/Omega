@@ -5,6 +5,7 @@
 //! structural discharge, publication and hermetic invocation admission.
 
 use prepared_source::{PreparedValue, TargetInputs, ValueInputs};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::source_state::TypedTrees;
@@ -18,7 +19,7 @@ use crate::compile_time_invocations::{
 };
 
 use super::super::demanded_values::{DemandedValues, JudgedCall, RoundDemand, RoundProgram};
-use super::{References, decoded, family_position, key};
+use super::{References, decoded, key};
 
 /// Keeps the machine that computes each unevaluated constant among the
 /// program's machines, where the declarations it reaches can be read.
@@ -143,7 +144,8 @@ impl<'scope> Initializers<'scope> {
         let mut declarations = Vec::new();
         let mut decls_sorted = true;
         let mut prev_key = None;
-        for decl in program.const_declarations() {
+        for handle in program.roots.const_declarations.handles() {
+            let decl = program.tables.const_declarations.get(handle);
             if !selected.contains(decl.symbol) {
                 continue;
             }
@@ -152,7 +154,7 @@ impl<'scope> Initializers<'scope> {
                 decls_sorted = false;
             }
             prev_key = Some(cur_key);
-            declarations.push(decl);
+            declarations.push((handle, decl));
         }
         if declarations.is_empty() {
             return Ok(Self {
@@ -162,23 +164,29 @@ impl<'scope> Initializers<'scope> {
             });
         }
         if !decls_sorted {
-            declarations.sort_unstable_by_key(|decl| key(decl.symbol));
-        }
-        let mut demanded = Vec::with_capacity(declarations.len());
-        for decl in &declarations {
-            if demanded.last().copied() != Some(decl.symbol) {
-                demanded.push(decl.symbol);
-            }
+            declarations.sort_unstable_by_key(|(_, decl)| key(decl.symbol));
         }
         let mut values = Vec::with_capacity(declarations.len());
-        for declaration in declarations {
+        let mut found = Vec::new();
+        let mut unique_index = 0usize;
+        let mut prev_symbol: Option<SymbolHandle> = None;
+        for &(handle, declaration) in &declarations {
+            let inputs_index = if prev_symbol == Some(declaration.symbol) {
+                unique_index - 1
+            } else {
+                prev_symbol = Some(declaration.symbol);
+                let idx = unique_index;
+                unique_index += 1;
+                idx
+            };
+            let entry_valid = program
+                .tables
+                .machines
+                .is_valid(declaration.evaluation_entry);
             let inputs = if program
                 .expression_table
                 .expression_is_valid(declaration.authored_initializer)
-                && !program
-                    .tables
-                    .machines
-                    .is_valid(declaration.evaluation_entry)
+                && !entry_valid
             {
                 super::request_references(program, declaration.authored_initializer)
                     .symbols
@@ -201,29 +209,19 @@ impl<'scope> Initializers<'scope> {
                     TargetInputs::None
                 },
             ));
+            if declaration.evaluated_value.is_none() && entry_valid {
+                found.push((
+                    handle,
+                    declaration.symbol,
+                    program
+                        .tables
+                        .machines
+                        .get(declaration.evaluation_entry)
+                        .symbol,
+                    inputs_index,
+                ));
+            }
         }
-        let found = program
-            .roots
-            .const_declarations
-            .handles()
-            .filter_map(|handle| {
-                let constant = program.tables.const_declarations.get(handle);
-                (constant.evaluated_value.is_none()
-                    && program.tables.machines.is_valid(constant.evaluation_entry)
-                    && family_position(&demanded, constant.symbol).is_some())
-                .then(|| {
-                    (
-                        handle,
-                        constant.symbol,
-                        program
-                            .tables
-                            .machines
-                            .get(constant.evaluation_entry)
-                            .symbol,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
         if found.is_empty() {
             return Ok(Self {
                 jobs: Vec::new(),
@@ -231,23 +229,9 @@ impl<'scope> Initializers<'scope> {
                 values,
             });
         }
-        let mut constants = Vec::with_capacity(program.const_declarations().len());
-        let mut constants_sorted = true;
-        let mut prev_const_key = None;
-        for constant in program.const_declarations() {
-            let cur_key = key(constant.symbol);
-            if prev_const_key.is_some_and(|prev| prev > cur_key) {
-                constants_sorted = false;
-            }
-            prev_const_key = Some(cur_key);
-            constants.push(constant.symbol);
-        }
-        if !constants_sorted {
-            constants.sort_unstable_by_key(|symbol| key(*symbol));
-        }
         let symbols = found
             .iter()
-            .map(|(_, symbol, _)| *symbol)
+            .map(|(_, symbol, _, _)| *symbol)
             .collect::<Vec<_>>();
         let deployments =
             deployment_targets(program, scopes, dependencies, &symbols).map_err(|reason| {
@@ -257,15 +241,14 @@ impl<'scope> Initializers<'scope> {
                 ]
             })?;
         let mut jobs = Vec::with_capacity(found.len());
-        for ((handle, symbol, entry), deployments) in found.into_iter().zip(deployments) {
-            let inputs = family_position(&demanded, symbol).expect("constant job was demanded");
+        for ((handle, symbol, entry, inputs), deployments) in found.into_iter().zip(deployments) {
             let references = References {
                 calls: vec![entry],
                 ..Default::default()
             }
             .follow_calls(program);
             for dependency in references.symbols {
-                if family_position(&constants, dependency).is_some() {
+                if program.const_declaration_by_symbol(dependency).is_some() {
                     values[inputs].constants.push(dependency);
                 }
             }
@@ -324,12 +307,16 @@ impl<'scope> Initializers<'scope> {
             Ok(invocation) => invocation,
             Err(initial_err) => {
                 if !self.providers.build.is_empty() || !self.providers.defaults.is_empty() {
-                    let all_defaults: Vec<_> = self
-                        .providers
-                        .defaults
-                        .iter()
-                        .flat_map(|wrapper| wrapper.selections.iter().cloned())
-                        .collect();
+                    let all_defaults: Cow<'_, [provider_choice_inputs::ProviderSelection]> =
+                        match self.providers.defaults {
+                            [] => Cow::Borrowed(&[]),
+                            [single] => Cow::Borrowed(&single.selections),
+                            many => Cow::Owned(
+                                many.iter()
+                                    .flat_map(|wrapper| wrapper.selections.iter().cloned())
+                                    .collect(),
+                            ),
+                        };
                     let (overrides, defaults) =
                         references.reached_providers(program, self.providers.build, &all_defaults);
                     if overrides.is_empty() && defaults.is_empty() {
@@ -352,12 +339,17 @@ impl<'scope> Initializers<'scope> {
             }
         };
         use crate::compile_time_invocations::PreparedBuildMachineEntry;
-        let dispatch = super::providers::bind(
-            &format!("constant `{}`", program.symbols.name(symbol)),
-            round.calls(),
-            &mut invocation,
-            self.providers,
-        )?;
+        let dispatch =
+            if PreparedBuildMachineEntry::needs_selected_provider(invocation.accepted().module()) {
+                super::providers::bind(
+                    program.symbols.name(symbol),
+                    round.calls(),
+                    &mut invocation,
+                    self.providers,
+                )?
+            } else {
+                super::providers::Dispatch::Independent
+            };
         let module = invocation.accepted().module();
         let applications = module.scalars.scalar_applications.declarations();
         // A scalar produced with target layout inputs belongs to that deployment.
