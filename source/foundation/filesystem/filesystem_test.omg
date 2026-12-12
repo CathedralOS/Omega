@@ -9,6 +9,7 @@ use temporary_directory.omg as td;
 use bound_directory.omg as bd;
 use lock_file.omg as lf;
 use capability_and_custody.omg as cap;
+use windows_capability.omg as wcap;
 
 public trait FilesystemTests {
     machine run()
@@ -367,4 +368,79 @@ public machine test_capability_path_open_canonicalize_and_acl_custody()
     require_true(|cap|::inspect_extended_acl_entry_tags(@deny_only[..]) == |cap|::ACL_RESULT_NO_ALLOW);
     require_true(|cap|::inspect_extended_acl_entry_tags(@has_allow[..]) == |cap|::ACL_RESULT_HAS_ALLOW);
     require_true(|cap|::inspect_extended_acl_entry_tags(@unknown_tag[..]) == |cap|::ACL_RESULT_INVALID_TAG);
+}
+
+public machine test_windows_capability_open_filetime_and_reparse_decoding()
+    satisfies FilesystemTests::run
+    crashes? Trap
+{
+    // 1. UTF-16 component validation rejects empty, NUL, '/', and '\\'.
+    let good_name: [u16; 4] = [97u16, 46u16, 114u16, 115u16];
+    let slash_name: [u16; 3] = [97u16, 47u16, 98u16];
+    let backslash_name: [u16; 3] = [97u16, 92u16, 98u16];
+    let nul_name: [u16; 2] = [97u16, 0u16];
+    require_true(|wcap|::validate_windows_wide_component(@good_name[..]));
+    require_true(!|wcap|::validate_windows_wide_component(@good_name[0u64..0u64]));
+    require_true(!|wcap|::validate_windows_wide_component(@slash_name[..]));
+    require_true(!|wcap|::validate_windows_wide_component(@backslash_name[..]));
+    require_true(!|wcap|::validate_windows_wide_component(@nul_name[..]));
+
+    // 2. Attribute classification & readonly mutation (clearing last bit restores FILE_ATTRIBUTE_NORMAL).
+    require_true(|wcap|::classify_windows_attributes_file_type(|wcap|::FILE_ATTRIBUTE_DIRECTORY | |wcap|::FILE_ATTRIBUTE_REPARSE_POINT) == |cap|::FILE_TYPE_SYMLINK);
+    require_true(|wcap|::classify_windows_attributes_file_type(|wcap|::FILE_ATTRIBUTE_DIRECTORY) == |cap|::FILE_TYPE_DIRECTORY);
+    require_true(|wcap|::classify_windows_attributes_file_type(|wcap|::FILE_ATTRIBUTE_NORMAL) == |cap|::FILE_TYPE_REGULAR);
+    require_true(|wcap|::update_windows_readonly_attribute(|wcap|::FILE_ATTRIBUTE_READONLY, false) == |wcap|::FILE_ATTRIBUTE_NORMAL);
+    require_true(|wcap|::update_windows_readonly_attribute(|wcap|::FILE_ATTRIBUTE_NORMAL, true) == (|wcap|::FILE_ATTRIBUTE_NORMAL | |wcap|::FILE_ATTRIBUTE_READONLY));
+
+    // 3. FILETIME to Unix epoch offset (Unix epoch = 11644473600 * 10^7 = 0x019DB1DE_D53E8000).
+    let unix_epoch_ft: |wcap|::WindowsFileTimeUnixResult = |wcap|::windows_filetime_to_unix_offset(3577643008u32, 27111902u32);
+    require_true(!unix_epoch_ft.is_before_unix_epoch && unix_epoch_ft.seconds == 0u64 && unix_epoch_ft.nanoseconds == 0u32);
+    let pre_epoch_ft: |wcap|::WindowsFileTimeUnixResult = |wcap|::windows_filetime_to_unix_offset(3577643007u32, 27111902u32);
+    require_true(pre_epoch_ft.is_before_unix_epoch && pre_epoch_ft.seconds == 0u64 && pre_epoch_ft.nanoseconds == 100u32);
+
+    // 4. NtCreateFile open plan defers truncate when follow_symlinks == false.
+    mutable opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    require_true(|wcap|::plan_windows_capability_open(true, @opts).status == |wcap|::WIN_OPEN_ERR_IS_DIRECTORY);
+    require_true(|wcap|::plan_windows_capability_open(false, @opts).status == |wcap|::WIN_OPEN_ERR_NO_ACCESS_MODE);
+
+    opts.write = true;
+    opts.create = true;
+    opts.truncate = true;
+    opts.follow_symlinks = false;
+    opts.sync_writes = true;
+    let nofollow_trunc: |wcap|::WindowsOpenPlan = |wcap|::plan_windows_capability_open(false, @opts);
+    require_true(nofollow_trunc.status == |wcap|::WIN_OPEN_OK && nofollow_trunc.create_disposition == |wcap|::NT_FILE_OPEN_IF && nofollow_trunc.defer_truncate
+        && nofollow_trunc.reject_reparse_after_open && (nofollow_trunc.create_options & |wcap|::NT_FILE_OPEN_REPARSE_POINT) != 0u32 && (nofollow_trunc.create_options & |wcap|::NT_FILE_WRITE_THROUGH) != 0u32);
+
+    opts.follow_symlinks = true;
+    let follow_trunc: |wcap|::WindowsOpenPlan = |wcap|::plan_windows_capability_open(false, @opts);
+    require_true(follow_trunc.status == |wcap|::WIN_OPEN_OK && follow_trunc.create_disposition == |wcap|::NT_FILE_OVERWRITE_IF && !follow_trunc.defer_truncate
+        && !follow_trunc.reject_reparse_after_open);
+
+    // 5. Reparse point decoding (`IO_REPARSE_TAG_SYMLINK` with `\??\` prefix stripping).
+    mutable reparse_buf: [u8; 32];
+    // Tag = 0xA000_000C (little-endian: 0C 00 00 A0)
+    reparse_buf[0u64] = 12u8;
+    reparse_buf[1u64] = 0u8;
+    reparse_buf[2u64] = 0u8;
+    reparse_buf[3u64] = 160u8;
+    // SubstituteNameOffset = 0, SubstituteNameLength = 12 bytes (`\??\C:` in UTF-16LE)
+    reparse_buf[8u64] = 0u8;
+    reparse_buf[9u64] = 0u8;
+    reparse_buf[10u64] = 12u8;
+    reparse_buf[11u64] = 0u8;
+    // PathBuffer at offset 20: `\`, `?`, `?`, `\`, `C`, `:`
+    reparse_buf[20u64] = 92u8;
+    reparse_buf[22u64] = 63u8;
+    reparse_buf[24u64] = 63u8;
+    reparse_buf[26u64] = 92u8;
+    reparse_buf[28u64] = 67u8;
+    reparse_buf[30u64] = 58u8;
+    let sym_res: |wcap|::ReparseTargetSlice = |wcap|::decode_windows_reparse_target(@reparse_buf[..]);
+    require_true(sym_res.status == |wcap|::REPARSE_OK && sym_res.strips_nt_prefix && sym_res.start_byte_offset == 28u64 && sym_res.byte_length == 4u64);
+
+    // Truncated buffer and odd UTF-16 byte length rejected.
+    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[0u64..15u64]).status == |wcap|::REPARSE_ERR_TRUNCATED);
+    reparse_buf[10u64] = 11u8;
+    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[..]).status == |wcap|::REPARSE_ERR_INVALID_BOUNDS);
 }
