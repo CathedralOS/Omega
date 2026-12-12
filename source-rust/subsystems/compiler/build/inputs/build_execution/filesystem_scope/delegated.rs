@@ -35,15 +35,11 @@ impl MemoryFilesystemTree {
     }
 
     fn contains_dir(&self, path: &[u8]) -> bool {
-        self.directories
-            .binary_search_by(|existing| existing.as_slice().cmp(path))
-            .is_ok()
+        lookup_sorted_by(&self.directories, |existing| existing.as_slice().cmp(path)).is_some()
     }
 
     fn contains_file(&self, path: &[u8]) -> bool {
-        self.files
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
-            .is_ok()
+        lookup_sorted_by(&self.files, |(existing, _)| existing.as_slice().cmp(path)).is_some()
     }
 
     fn insert_dir(&mut self, path: &[u8]) {
@@ -56,11 +52,14 @@ impl MemoryFilesystemTree {
                 std::cmp::Ordering::Equal => return,
                 std::cmp::Ordering::Greater => {}
             }
+        } else {
+            self.directories.push(path.to_vec());
+            return;
         }
-        if let Err(index) = self
-            .directories
-            .binary_search_by(|existing| existing.as_slice().cmp(path))
-        {
+        let last_index = self.directories.len() - 1;
+        if let Err(index) = search_sorted_by(&self.directories[..last_index], |existing| {
+            existing.as_slice().cmp(path)
+        }) {
             self.directories.insert(index, path.to_vec());
         }
     }
@@ -100,11 +99,14 @@ impl MemoryFilesystemTree {
                 }
                 std::cmp::Ordering::Greater => {}
             }
+        } else {
+            self.files.push((path.to_vec(), content));
+            return Ok(());
         }
-        match self
-            .files
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
-        {
+        let last_index = self.files.len() - 1;
+        match search_sorted_by(&self.files[..last_index], |(existing, _)| {
+            existing.as_slice().cmp(path)
+        }) {
             Ok(index) => self.files[index].1 = content,
             Err(index) => self.files.insert(index, (path.to_vec(), content)),
         }
@@ -137,11 +139,68 @@ impl MemoryFilesystemTree {
         if self.contains_dir(path) {
             return Err(ErrorKind::IsADirectory);
         }
-        self.files
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
-            .ok()
+        lookup_sorted_by(&self.files, |(existing, _)| existing.as_slice().cmp(path))
             .map(|index| Arc::clone(&self.files[index].1))
             .ok_or(ErrorKind::NotFound)
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn search_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search_by(compare) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        }
     }
 }
 

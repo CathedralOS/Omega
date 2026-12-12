@@ -466,6 +466,65 @@ machine bsearch_grants(
     }
 }
 
+machine lookup_grant(
+    rows: @[LaunchGrantRow],
+    pool: @[u8],
+    count: u64,
+    path: @[u8]
+) -> TableLookup
+    requires count <= rows.length
+{
+    transition (count == 0u64) {
+        true -> TableLookup { found: false, index: 0u64 },
+        false -> {
+            let first: LaunchGrantRow = rows[0u64];
+            transition (first.path_start <= first.path_end && first.path_end <= pool.length) {
+                false -> TableLookup { found: false, index: 0u64 },
+                true -> {
+                    let first_ord: i32 = cmp_bytes(@pool[first.path_start..first.path_end], path, 0u64);
+                    transition (first_ord == 0i32) {
+                        true -> TableLookup { found: true, index: 0u64 },
+                        false -> {
+                            transition (first_ord > 0i32) {
+                                true -> TableLookup { found: false, index: 0u64 },
+                                false -> {
+                                    let last_idx: u64 = count - 1u64;
+                                    transition (last_idx == 0u64) {
+                                        true -> TableLookup { found: false, index: 1u64 },
+                                        false -> {
+                                            let last: LaunchGrantRow = rows[last_idx];
+                                            transition (last.path_start <= last.path_end && last.path_end <= pool.length) {
+                                                false -> TableLookup { found: false, index: last_idx },
+                                                true -> {
+                                                    let last_ord: i32 = cmp_bytes(@pool[last.path_start..last.path_end], path, 0u64);
+                                                    transition (last_ord == 0i32) {
+                                                        true -> TableLookup { found: true, index: last_idx },
+                                                        false -> {
+                                                            transition (last_ord < 0i32) {
+                                                                true -> TableLookup { found: false, index: count },
+                                                                false -> {
+                                                                    transition (last_idx == 1u64) {
+                                                                        true -> TableLookup { found: false, index: 1u64 },
+                                                                        false -> bsearch_grants(rows, pool, 1u64, last_idx, path)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine shift_grants_right(
     rows: @mutable [LaunchGrantRow],
     dst_index: u64,
@@ -504,7 +563,7 @@ public machine insert_launch_grant(
                 new_pool_used: pool_used
             },
         true -> {
-            let lookup: TableLookup = bsearch_grants(@rows[..], @pool[..], 0u64, count, path);
+            let lookup: TableLookup = lookup_grant(@rows[..], @pool[..], count, path);
             transition (lookup.found) {
                 true -> TableMutation {
                         status: LAUNCH_ERR_DUPLICATE,
@@ -604,7 +663,7 @@ public machine upsert_fixture_file(
     requires count <= rows.length && pool_used <= pool.length
     ensures result.new_count <= rows.length && result.new_pool_used <= pool.length
 {
-    let lookup: TableLookup = bsearch_grants(@rows[..], @pool[..], 0u64, count, path);
+    let lookup: TableLookup = lookup_grant(@rows[..], @pool[..], count, path);
     transition (lookup.found) {
         true -> {
             let grant_index: u64 = lookup.index;

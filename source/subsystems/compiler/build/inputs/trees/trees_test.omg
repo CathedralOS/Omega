@@ -623,7 +623,11 @@ public machine test_memfs_create_dir_and_tail_fastpaths()
     let r_dir: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 3u64, p_c_sub);
     require_true(r_dir.status == |nmt|::MEMFS_ERR_IS_A_DIR);
 
-    // 3. Negative twins: create_dir rejects existing file and file ancestor.
+    // 3. Negative twins: create_dir rejects existing file and file ancestor, and missing/interior file reads agree.
+    let r_mid: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 3u64, p_a_one);
+    require_true(r_mid.status == |nmt|::MEMFS_OK && r_mid.content_id == 10u32);
+    let r_miss: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 3u64, p_under_file);
+    require_true(r_miss.status == |nmt|::MEMFS_ERR_NOT_FOUND);
     let d_exists: |nmt|::MemFsResult = |nmt|::memfs_create_dir(@pool[..], @files[..], 3u64, @mutable dirs[..], 3u64, p_a_one);
     require_true(d_exists.status == |nmt|::MEMFS_ERR_ALREADY_EXISTS);
     let d_ancestor: |nmt|::MemFsResult = |nmt|::memfs_create_dir(@pool[..], @files[..], 3u64, @mutable dirs[..], 3u64, p_under_file);

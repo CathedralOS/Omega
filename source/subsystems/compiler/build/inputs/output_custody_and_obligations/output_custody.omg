@@ -267,7 +267,7 @@ public machine take_expected_entry(
 ) -> ExpectedEntryTakeResult
     requires count <= entries.length
 {
-    let found_idx: u64 = search(entries, count, 0u64, count, target_key);
+    let found_idx: u64 = lookup(entries, count, target_key);
     transition found_idx < count {
         false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
         true -> {
@@ -286,6 +286,50 @@ public machine take_expected_entry(
                         kind: slot.kind,
                         expected_len: slot.expected_len
                     }
+                }
+            }
+        }
+    }
+
+    machine lookup(
+        entries: @[ExpectedEntrySlot],
+        cap: u64,
+        target: u64
+    ) -> u64
+        requires cap <= entries.length
+    {
+        transition cap == 0u64 {
+            true -> cap,
+            false -> {
+                let first_key: u64 = entries[0u64].path_key;
+                match first_key == target {
+                    true -> 0u64,
+                    false ->
+                        match first_key > target {
+                            true -> cap,
+                            false -> {
+                                let last_idx: u64 = cap - 1u64;
+                                transition last_idx == 0u64 {
+                                    true -> cap,
+                                    false -> {
+                                        let last_key: u64 = entries[last_idx].path_key;
+                                        match last_key == target {
+                                            true -> last_idx,
+                                            false ->
+                                                match last_key < target {
+                                                    true -> cap,
+                                                    false -> {
+                                                        transition last_idx > 1u64 {
+                                                            true -> search(entries, cap, 1u64, last_idx - 1u64, target),
+                                                            false -> cap
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                 }
             }
         }
