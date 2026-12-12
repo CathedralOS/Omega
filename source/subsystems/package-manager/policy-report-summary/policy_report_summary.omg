@@ -156,9 +156,35 @@ public machine is_accepted_restricted_domain(
     domain_digest: Digest32,
     accepted_restricted_digests: @[Digest32]
 ) -> bool {
-    transition accepted_restricted_digests.length == 0 {
+    match accepted_restricted_digests.length == 0 {
         true -> false,
-        false -> binary_search_digest(domain_digest, accepted_restricted_digests, 0, accepted_restricted_digests.length)
+        false -> {
+            let first_cmp: i8 = compare_digest32(accepted_restricted_digests[0], domain_digest, 0);
+            match first_cmp == 0 {
+                true -> true,
+                false ->
+                    match first_cmp > 0 {
+                        true -> false,
+                        false -> {
+                            let last_index: u64 = accepted_restricted_digests.length - 1;
+                            match last_index == 0 {
+                                true -> false,
+                                false -> {
+                                    let last_cmp: i8 = compare_digest32(accepted_restricted_digests[last_index], domain_digest, 0);
+                                    match last_cmp == 0 {
+                                        true -> true,
+                                        false ->
+                                            match last_cmp < 0 || last_index <= 1 {
+                                                true -> false,
+                                                false -> binary_search_digest(domain_digest, accepted_restricted_digests, 1, last_index - 1)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -233,6 +259,45 @@ machine u64_binary_search(
     }
 }
 
+machine u64_contains_sorted(
+    items: @[u64],
+    count: u64,
+    target: u64
+) -> bool
+    requires count <= items.length
+{
+    match count == 0 {
+        true -> false,
+        false -> {
+            let first: u64 = items[0];
+            match first == target {
+                true -> true,
+                false ->
+                    match first > target {
+                        true -> false,
+                        false -> {
+                            let last_index: u64 = count - 1;
+                            match last_index == 0 {
+                                true -> false,
+                                false -> {
+                                    let last: u64 = items[last_index];
+                                    match last == target {
+                                        true -> true,
+                                        false ->
+                                            match last < target || last_index <= 1 {
+                                                true -> false,
+                                                false -> u64_binary_search(items, count, target, 1, last_index - 1)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine insert_sorted_unique_u64_shift(
     out: @mutable [u64],
     val: u64,
@@ -275,7 +340,7 @@ machine collect_unique_sorted_services_loop(
     transition idx < raw_services.length {
         true -> {
             let svc: u64 = raw_services[idx];
-            let present: bool = u64_binary_search(out, out_len, svc, 0, out_len);
+            let present: bool = u64_contains_sorted(out, out_len, svc);
             match present {
                 true -> collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len),
                 false -> {
@@ -344,6 +409,45 @@ machine pair_binary_search(
     }
 }
 
+machine pair_contains_sorted(
+    items: @[DangerousExposurePair],
+    count: u64,
+    target: DangerousExposurePair
+) -> bool
+    requires count <= items.length
+{
+    match count == 0 {
+        true -> false,
+        false -> {
+            let first: DangerousExposurePair = items[0];
+            match pair_eq(first, target) {
+                true -> true,
+                false ->
+                    match pair_less(target, first) {
+                        true -> false,
+                        false -> {
+                            let last_index: u64 = count - 1;
+                            match last_index == 0 {
+                                true -> false,
+                                false -> {
+                                    let last: DangerousExposurePair = items[last_index];
+                                    match pair_eq(last, target) {
+                                        true -> true,
+                                        false ->
+                                            match pair_less(last, target) || last_index <= 1 {
+                                                true -> false,
+                                                false -> pair_binary_search(items, count, target, 1, last_index - 1)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine insert_sorted_pair_shift(
     out: @mutable [DangerousExposurePair],
     val: DangerousExposurePair,
@@ -387,11 +491,11 @@ machine map_dangerous_exposures_loop(
     transition idx < exposures.length {
         true -> {
             let ex: CallableServiceExposure = exposures[idx];
-            let is_danger: bool = u64_binary_search(sorted_danger_services, danger_count, ex.service_id, 0, danger_count);
+            let is_danger: bool = u64_contains_sorted(sorted_danger_services, danger_count, ex.service_id);
             match is_danger {
                 true -> {
                     let pair: DangerousExposurePair = DangerousExposurePair { service_id: ex.service_id, callable_id: ex.callable_id };
-                    let dup: bool = pair_binary_search(out_pairs, out_len, pair, 0, out_len);
+                    let dup: bool = pair_contains_sorted(out_pairs, out_len, pair);
                     match dup {
                         true -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len),
                         false -> {
