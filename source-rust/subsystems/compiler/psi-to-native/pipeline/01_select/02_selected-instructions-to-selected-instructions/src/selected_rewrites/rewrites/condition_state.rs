@@ -3,8 +3,8 @@ use std::collections::VecDeque;
 use crate::selected_rewrites::rewrites::block_edges::{block_instructions, terminator_successors};
 use register_model::{RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::{
-    SelectedBlockId, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
-    VirtualRegisterId, terminator_instruction,
+    SelectedFunction, SelectedInstruction, SelectedInstructionKind, VirtualRegisterId,
+    terminator_instruction,
 };
 use semantic_vocabulary::IntegerValue;
 
@@ -194,37 +194,84 @@ pub(crate) fn instruction_at(function: &SelectedFunction, site: EventSite) -> &S
     }
 }
 
-pub(crate) fn adjacency(function: &SelectedFunction) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
-    let block_index = |id: SelectedBlockId| function.block_index(id);
-    let successors: Vec<Vec<usize>> = function
-        .blocks
-        .iter()
-        .map(|block| {
-            terminator_successors(&block.terminator)
-                .iter()
-                .filter_map(|successor| block_index(successor.block))
-                .collect()
-        })
-        .collect();
-    let mut predecessors = vec![Vec::new(); function.blocks.len()];
-    for (source, targets) in successors.iter().enumerate() {
-        for &target in targets {
-            predecessors[target].push(source);
+/// Flat CSR successor and predecessor graph for a `SelectedFunction`,
+/// mirroring the CSR layout in `address-fold-and-state/condition_state.omg`.
+pub(crate) struct BlockAdjacency {
+    succ_offsets: Vec<usize>,
+    succ_targets: Vec<usize>,
+    pred_offsets: Vec<usize>,
+    pred_targets: Vec<usize>,
+}
+
+impl BlockAdjacency {
+    pub(crate) fn block_count(&self) -> usize {
+        self.succ_offsets.len().saturating_sub(1)
+    }
+
+    #[inline]
+    pub(crate) fn succs(&self, block_index: usize) -> &[usize] {
+        &self.succ_targets[self.succ_offsets[block_index]..self.succ_offsets[block_index + 1]]
+    }
+
+    #[inline]
+    pub(crate) fn preds(&self, block_index: usize) -> &[usize] {
+        &self.pred_targets[self.pred_offsets[block_index]..self.pred_offsets[block_index + 1]]
+    }
+}
+
+pub(crate) fn adjacency(function: &SelectedFunction) -> BlockAdjacency {
+    let block_count = function.blocks.len();
+    let mut succ_offsets = Vec::with_capacity(block_count + 1);
+    let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
+    let mut pred_counts = vec![0usize; block_count];
+
+    for block in &function.blocks {
+        succ_offsets.push(succ_targets.len());
+        for successor in terminator_successors(&block.terminator) {
+            if let Some(target_idx) = function.block_index(successor.block) {
+                succ_targets.push(target_idx);
+                pred_counts[target_idx] += 1;
+            }
         }
     }
-    (successors, predecessors)
+    succ_offsets.push(succ_targets.len());
+
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    let mut pred_cursor = 0usize;
+    for &count in &pred_counts {
+        pred_offsets.push(pred_cursor);
+        pred_cursor += count;
+    }
+    pred_offsets.push(pred_cursor);
+
+    let mut pred_targets = vec![0usize; pred_cursor];
+    let mut write_cursors = pred_offsets[..block_count].to_vec();
+    for source_idx in 0..block_count {
+        for &target_idx in &succ_targets[succ_offsets[source_idx]..succ_offsets[source_idx + 1]] {
+            let slot = write_cursors[target_idx];
+            pred_targets[slot] = source_idx;
+            write_cursors[target_idx] = slot + 1;
+        }
+    }
+
+    BlockAdjacency {
+        succ_offsets,
+        succ_targets,
+        pred_offsets,
+        pred_targets,
+    }
 }
 
 pub(crate) fn entry_index(function: &SelectedFunction) -> Option<usize> {
     function.block_index(function.entry_block)
 }
 
-pub(crate) fn backward_cone(predecessors: &[Vec<usize>], target: usize) -> Vec<bool> {
-    let mut cone = vec![false; predecessors.len()];
+pub(crate) fn backward_cone(graph: &BlockAdjacency, target: usize) -> Vec<bool> {
+    let mut cone = vec![false; graph.block_count()];
     cone[target] = true;
     let mut frontier = vec![target];
     while let Some(current) = frontier.pop() {
-        for &predecessor in &predecessors[current] {
+        for &predecessor in graph.preds(current) {
             if !cone[predecessor] {
                 cone[predecessor] = true;
                 frontier.push(predecessor);
@@ -234,18 +281,20 @@ pub(crate) fn backward_cone(predecessors: &[Vec<usize>], target: usize) -> Vec<b
     cone
 }
 
-fn insert_sorted_event(events: &mut Vec<ReachingEvent>, event: ReachingEvent) -> bool {
-    match events.binary_search(&event) {
-        Ok(_) => false,
-        Err(position) => {
-            events.insert(position, event);
-            true
-        }
-    }
-}
-
 fn instruction_writes_unit(instruction: &SelectedInstruction, unit: RegisterUnitId) -> bool {
     instruction.implicit_defs.contains(&unit) || instruction.clobbers.contains(&unit)
+}
+
+pub(crate) fn same_block_reaching_event(
+    function: &SelectedFunction,
+    block_index: usize,
+    read_position: usize,
+    unit: RegisterUnitId,
+) -> Option<EventSite> {
+    function.blocks[block_index].instructions[..read_position]
+        .iter()
+        .rposition(|instruction| instruction_writes_unit(instruction, unit))
+        .map(|position| (block_index, position))
 }
 
 fn block_last_unit_write(
@@ -266,17 +315,14 @@ fn block_last_unit_write(
 pub(crate) fn reaching_event(
     function: &SelectedFunction,
     entry: usize,
-    successors: &[Vec<usize>],
+    graph: &BlockAdjacency,
     cone: &[bool],
     block_index: usize,
     read_position: usize,
     unit: RegisterUnitId,
 ) -> Result<EventSite, ConditionStateError> {
-    if let Some(position) = function.blocks[block_index].instructions[..read_position]
-        .iter()
-        .rposition(|instruction| instruction_writes_unit(instruction, unit))
-    {
-        return Ok((block_index, position));
+    if let Some(site) = same_block_reaching_event(function, block_index, read_position, unit) {
+        return Ok(site);
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -328,7 +374,7 @@ pub(crate) fn reaching_event(
         if contribution == LatticeEvent::Unset {
             continue;
         }
-        for &successor in &successors[current] {
+        for &successor in graph.succs(current) {
             if cone[successor] && entry_events[successor].join(contribution) && !in_queue[successor]
             {
                 in_queue[successor] = true;
@@ -347,21 +393,19 @@ pub(crate) fn reaching_event(
 pub(crate) fn reaching_events(
     function: &SelectedFunction,
     entry: usize,
-    successors: &[Vec<usize>],
+    graph: &BlockAdjacency,
     cone: &[bool],
     block_index: usize,
     read_position: usize,
     unit: RegisterUnitId,
 ) -> Result<Vec<EventSite>, ConditionStateError> {
-    let block = &function.blocks[block_index];
-    if let Some(position) = block.instructions[..read_position]
-        .iter()
-        .rposition(|instruction| instruction_writes_unit(instruction, unit))
-    {
-        return Ok(vec![(block_index, position)]);
+    if let Some(site) = same_block_reaching_event(function, block_index, read_position, unit) {
+        return Ok(vec![site]);
     }
     let block_count = function.blocks.len();
-    let mut last_event: Vec<Option<EventSite>> = Vec::with_capacity(block_count);
+    // Bit 0 represents `Unknown`; bit `1 + writer_slot` represents `writer_sites[writer_slot]`.
+    let mut writer_sites: Vec<EventSite> = Vec::new();
+    let mut block_writer_bit = vec![0u32; block_count];
     let mut in_queue = vec![false; block_count];
     let mut pending = VecDeque::new();
     for (index, block) in function.blocks.iter().enumerate() {
@@ -370,48 +414,66 @@ pub(crate) fn reaching_events(
         } else {
             None
         };
-        last_event.push(site);
+        if let Some(site) = site {
+            writer_sites.push(site);
+            block_writer_bit[index] = writer_sites.len() as u32;
+        }
         if cone[index] && (index == entry || site.is_some()) {
             in_queue[index] = true;
             pending.push_back(index);
         }
     }
-    let mut entry_events: Vec<Vec<ReachingEvent>> = vec![Vec::new(); block_count];
-    entry_events[entry].push(ReachingEvent::Unknown);
+    if writer_sites.is_empty() {
+        return Err(ConditionStateError::Use);
+    }
+
+    let word_count = (writer_sites.len() + 1).div_ceil(64);
+    let mut entry_bits = vec![0u64; block_count * word_count];
+    entry_bits[entry * word_count] |= 1u64;
+
     while let Some(current) = pending.pop_front() {
         in_queue[current] = false;
-        if let Some(site) = last_event[current] {
-            let event = ReachingEvent::At(site);
-            for &successor in &successors[current] {
+        let writer_bit = block_writer_bit[current];
+        if writer_bit != 0 {
+            let word = (writer_bit as usize) >> 6;
+            let mask = 1u64 << ((writer_bit as usize) & 63);
+            for &successor in graph.succs(current) {
                 if !cone[successor] {
                     continue;
                 }
-                if insert_sorted_event(&mut entry_events[successor], event) && !in_queue[successor]
-                {
-                    in_queue[successor] = true;
-                    pending.push_back(successor);
+                let dst_word = &mut entry_bits[successor * word_count + word];
+                if (*dst_word & mask) == 0 {
+                    *dst_word |= mask;
+                    if !in_queue[successor] {
+                        in_queue[successor] = true;
+                        pending.push_back(successor);
+                    }
                 }
             }
             continue;
         }
-        if entry_events[current].is_empty() {
+        let src_row = current * word_count;
+        if entry_bits[src_row..src_row + word_count]
+            .iter()
+            .all(|&word| word == 0)
+        {
             continue;
         }
-        for &successor in &successors[current] {
+        for &successor in graph.succs(current) {
             if !cone[successor] || successor == current {
                 continue;
             }
-            let (src, dst) = if current < successor {
-                let (left, right) = entry_events.split_at_mut(successor);
-                (&left[current], &mut right[0])
-            } else {
-                let (left, right) = entry_events.split_at_mut(current);
-                (&right[0], &mut left[successor])
-            };
+            let dst_row = successor * word_count;
             let mut changed = false;
-            for &event in src {
-                if insert_sorted_event(dst, event) {
-                    changed = true;
+            for word in 0..word_count {
+                let src_bits = entry_bits[src_row + word];
+                if src_bits != 0 {
+                    let dst_word = &mut entry_bits[dst_row + word];
+                    let merged = *dst_word | src_bits;
+                    if merged != *dst_word {
+                        *dst_word = merged;
+                        changed = true;
+                    }
                 }
             }
             if changed && !in_queue[successor] {
@@ -420,15 +482,25 @@ pub(crate) fn reaching_events(
             }
         }
     }
-    let arriving = &entry_events[block_index];
-    if arriving.is_empty() || arriving.binary_search(&ReachingEvent::Unknown).is_ok() {
+
+    let target_row = block_index * word_count;
+    if (entry_bits[target_row] & 1u64) != 0 {
         return Err(ConditionStateError::Use);
     }
-    Ok(arriving
-        .iter()
-        .map(|event| match event {
-            ReachingEvent::At(site) => *site,
-            ReachingEvent::Unknown => unreachable!(),
-        })
-        .collect())
+    let mut arriving = Vec::new();
+    for word in 0..word_count {
+        let mut bits = entry_bits[target_row + word];
+        while bits != 0 {
+            let bit_in_word = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let bit_index = (word << 6) + bit_in_word;
+            if bit_index > 0 {
+                arriving.push(writer_sites[bit_index - 1]);
+            }
+        }
+    }
+    if arriving.is_empty() {
+        return Err(ConditionStateError::Use);
+    }
+    Ok(arriving)
 }

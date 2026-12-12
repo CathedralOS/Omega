@@ -133,25 +133,31 @@ pub struct ConePropagation {
 
 pub fn cone_propagation<E>(
     function: &SelectedFunction,
-    successors: &[Vec<usize>],
     overflow: impl Fn() -> E,
 ) -> Result<ConePropagation, E> {
+    use crate::rewriting::block_edges::terminator_successors;
+
     let function_scan = function_scan(function).ok_or_else(&overflow)?;
-    let edge_count = successors
-        .iter()
-        .try_fold(0usize, |total, targets| total.checked_add(targets.len()))
-        .ok_or_else(&overflow)?;
+    let mut edge_count = 0usize;
+    let mut widest_out = 0usize;
+    for block in &function.blocks {
+        let mut out_degree = 0usize;
+        for successor in terminator_successors(&block.terminator) {
+            if function.block_index(successor.block).is_some() {
+                out_degree += 1;
+            }
+        }
+        edge_count = edge_count.checked_add(out_degree).ok_or_else(&overflow)?;
+        if out_degree > widest_out {
+            widest_out = out_degree;
+        }
+    }
     let block_count = function.blocks.len();
     // Each block contributes at most one `last_event` site plus `Unknown`.
     let elements = block_count.checked_add(1).ok_or_else(&overflow)?;
     let pops = block_count
         .checked_mul(elements.checked_add(1).ok_or_else(&overflow)?)
         .ok_or_else(&overflow)?;
-    let widest_out = successors
-        .iter()
-        .map(|targets| targets.len())
-        .max()
-        .unwrap_or(0);
     let per_unit_base = function_scan
         .checked_add(block_count)
         .and_then(|total| total.checked_add(pops))
@@ -339,14 +345,13 @@ pub fn shifted_boundary_settlements<E>(
 pub fn constant_fold_steps<E>(
     plan: &selected_instructions::SelectedInstructionPlan,
     function: &selected_instructions::SelectedFunction,
-    successors: &[Vec<usize>],
     implicit_uses: usize,
     flag_universe: usize,
     surface: usize,
     defs: usize,
     overflow: impl Fn() -> E + Copy,
 ) -> Result<usize, E> {
-    let cone = crate::rewriting::cone_propagation(function, successors, overflow)?;
+    let cone = crate::rewriting::cone_propagation(function, overflow)?;
     let per_unit = Some(cone.per_unit_base)
         .and_then(|total| total.checked_add(flag_universe.checked_add(surface)?.checked_add(defs)?))
         .ok_or_else(overflow)?;

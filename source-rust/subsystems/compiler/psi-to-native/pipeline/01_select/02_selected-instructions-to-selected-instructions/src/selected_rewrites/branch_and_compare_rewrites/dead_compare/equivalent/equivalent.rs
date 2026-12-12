@@ -33,13 +33,11 @@ pub(crate) fn remove_equivalent_compare(
 pub(crate) fn measured_steps(
     plan: &SelectedInstructionPlan,
     function: &SelectedFunction,
-    successors: &[Vec<usize>],
     units: usize,
 ) -> Result<u64, EquivalentCompareError> {
     let steps = compare_removal_steps(
         plan,
         function,
-        successors,
         units,
         |cone| {
             cone.per_unit_base

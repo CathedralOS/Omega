@@ -355,3 +355,254 @@ public machine compute_backward_cone(
         }
     }
 }
+
+public const LATTICE_UNSET: u8 = 0u8;
+public const LATTICE_UNKNOWN: u8 = 1u8;
+public const LATTICE_SITE: u8 = 2u8;
+public const LATTICE_MULTIPLE: u8 = 3u8;
+
+public data LatticeEvent [copy] {
+    tag: u8;
+    block_index: u32;
+    position: u32;
+}
+
+public machine join_lattice_event(
+    current: LatticeEvent,
+    incoming: LatticeEvent
+) -> LatticeEvent {
+    match current.tag == LATTICE_MULTIPLE || incoming.tag == LATTICE_UNSET {
+        true -> current,
+        false ->
+            match current.tag == LATTICE_UNSET {
+                true -> incoming,
+                false ->
+                    match incoming.tag == LATTICE_MULTIPLE {
+                        true -> LatticeEvent { tag: LATTICE_MULTIPLE, block_index: 0u32, position: 0u32 },
+                        false -> {
+                            let same_value: bool = current.tag == incoming.tag && (current.tag == LATTICE_UNKNOWN || (current.block_index == incoming.block_index
+                                && current.position == incoming.position));
+                            match same_value {
+                                true -> current,
+                                false -> LatticeEvent { tag: LATTICE_MULTIPLE, block_index: 0u32, position: 0u32 }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine lattice_event_equal(
+    left: LatticeEvent,
+    right: LatticeEvent
+) -> bool {
+    left.tag == right.tag && left.block_index == right.block_index && left.position == right.position
+}
+
+machine init_entry_events(
+    entry_events: @mutable [LatticeEvent],
+    block_index: u64
+)
+    requires block_index <= entry_events.length
+    terminates by entry_events.length - block_index
+{
+    transition block_index >= entry_events.length {
+        true -> {
+        },
+        false -> {
+            entry_events[block_index] = LatticeEvent { tag: LATTICE_UNSET, block_index: 0u32, position: 0u32 };
+            init_entry_events(entry_events, block_index + 1u64)
+        }
+    }
+}
+
+machine propagate_to_successors(
+    succs: @[u32],
+    succ_index: u64,
+    succ_end: u64,
+    cone: @[bool],
+    contribution: LatticeEvent,
+    entry_events: @mutable [LatticeEvent],
+    changed: bool
+) -> bool
+    requires succ_index <= succ_end && succ_end <= succs.length
+    requires cone.length == entry_events.length
+    terminates by succ_end - succ_index
+{
+    transition succ_index >= succ_end {
+        true -> changed,
+        false -> {
+            let succ_block: u64 = succs[succ_index] as u64;
+            transition succ_block >= cone.length || !cone[succ_block] {
+                true -> propagate_to_successors(succs, succ_index + 1u64, succ_end, cone, contribution, entry_events, changed),
+                false -> {
+                    let prev_event: LatticeEvent = entry_events[succ_block];
+                    let next_event: LatticeEvent = join_lattice_event(prev_event, contribution);
+                    let edge_changed: bool = !lattice_event_equal(prev_event, next_event);
+                    entry_events[succ_block] = next_event;
+                    propagate_to_successors(succs, succ_index + 1u64, succ_end, cone, contribution, entry_events, changed || edge_changed)
+                }
+            }
+        }
+    }
+}
+
+machine sweep_reaching_round(
+    succ_starts: @[u32],
+    succ_lens: @[u32],
+    succs: @[u32],
+    cone: @[bool],
+    block_has_write: @[bool],
+    block_write_pos: @[u32],
+    entry_events: @mutable [LatticeEvent],
+    block_index: u64,
+    changed: bool
+) -> bool
+    requires succ_starts.length <= 256u64
+    requires succ_starts.length == succ_lens.length
+    requires succ_starts.length == cone.length
+    requires succ_starts.length == block_has_write.length
+    requires succ_starts.length == block_write_pos.length
+    requires succ_starts.length == entry_events.length
+    requires block_index <= succ_starts.length
+    terminates by succ_starts.length - block_index
+{
+    transition block_index >= succ_starts.length {
+        true -> changed,
+        false -> {
+            transition !cone[block_index] {
+                true -> sweep_reaching_round(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, block_index + 1u64, changed),
+                false -> {
+                    let contribution: LatticeEvent = match block_has_write[block_index] {
+                        true -> LatticeEvent {
+                                tag: LATTICE_SITE,
+                                block_index: block_index as u32,
+                                position: block_write_pos[block_index]
+                            },
+                        false -> entry_events[block_index]
+                    };
+                    transition contribution.tag == LATTICE_UNSET {
+                        true ->
+                            sweep_reaching_round(
+                                succ_starts,
+                                succ_lens,
+                                succs,
+                                cone,
+                                block_has_write,
+                                block_write_pos,
+                                entry_events,
+                                block_index + 1u64,
+                                changed
+                            ),
+                        false -> {
+                            let start_offset: u64 = succ_starts[block_index] as u64;
+                            let edge_count: u64 = succ_lens[block_index] as u64;
+                            let succ_end: u64 = start_offset + edge_count;
+                            transition start_offset <= succ_end && succ_end <= succs.length {
+                                false ->
+                                    sweep_reaching_round(
+                                        succ_starts,
+                                        succ_lens,
+                                        succs,
+                                        cone,
+                                        block_has_write,
+                                        block_write_pos,
+                                        entry_events,
+                                        block_index + 1u64,
+                                        changed
+                                    ),
+                                true -> {
+                                    let round_changed: bool = propagate_to_successors(succs, start_offset, succ_end, cone, contribution, entry_events, changed);
+                                    sweep_reaching_round(
+                                        succ_starts,
+                                        succ_lens,
+                                        succs,
+                                        cone,
+                                        block_has_write,
+                                        block_write_pos,
+                                        entry_events,
+                                        block_index + 1u64,
+                                        round_changed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_reaching_fixpoint(
+    succ_starts: @[u32],
+    succ_lens: @[u32],
+    succs: @[u32],
+    cone: @[bool],
+    block_has_write: @[bool],
+    block_write_pos: @[u32],
+    entry_events: @mutable [LatticeEvent],
+    remaining_rounds: u64
+)
+    requires succ_starts.length <= 256u64
+    requires succ_starts.length == succ_lens.length
+    requires succ_starts.length == cone.length
+    requires succ_starts.length == block_has_write.length
+    requires succ_starts.length == block_write_pos.length
+    requires succ_starts.length == entry_events.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds == 0u64 {
+        true -> {
+        },
+        false -> {
+            let changed: bool = sweep_reaching_round(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, 0u64, false);
+            transition changed {
+                false -> {
+                },
+                true -> run_reaching_fixpoint(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, remaining_rounds - 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of multi-block `condition_state.rs::reaching_event` over a CSR CFG.
+public machine reaching_event_multi_block(
+    entry_block: u32,
+    target_block: u32,
+    succ_starts: @[u32],
+    succ_lens: @[u32],
+    succs: @[u32],
+    cone: @[bool],
+    block_has_write: @[bool],
+    block_write_pos: @[u32],
+    entry_events: @mutable [LatticeEvent]
+) -> ReachingEventResult
+    requires succ_starts.length <= 256u64
+    requires succ_starts.length == succ_lens.length
+    requires succ_starts.length == cone.length
+    requires succ_starts.length == block_has_write.length
+    requires succ_starts.length == block_write_pos.length
+    requires succ_starts.length == entry_events.length
+{
+    let entry_index: u64 = entry_block as u64;
+    let target_index: u64 = target_block as u64;
+    transition entry_index >= entry_events.length || target_index >= entry_events.length {
+        true -> ReachingEventResult { status: CS_ERR_USE, block_index: 0u32, position: 0u32 },
+        false -> {
+            init_entry_events(entry_events, 0u64);
+            entry_events[entry_index] = LatticeEvent { tag: LATTICE_UNKNOWN, block_index: 0u32, position: 0u32 };
+            let max_rounds: u64 = 2u64 * succ_starts.length + 1u64;
+            run_reaching_fixpoint(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, max_rounds);
+            let final_event: LatticeEvent = entry_events[target_index];
+            transition final_event.tag == LATTICE_SITE {
+                true -> ReachingEventResult {
+                        status: CS_OK,
+                        block_index: final_event.block_index,
+                        position: final_event.position
+                    },
+                false -> ReachingEventResult { status: CS_ERR_USE, block_index: 0u32, position: 0u32 }
+            }
+        }
+    }
+}

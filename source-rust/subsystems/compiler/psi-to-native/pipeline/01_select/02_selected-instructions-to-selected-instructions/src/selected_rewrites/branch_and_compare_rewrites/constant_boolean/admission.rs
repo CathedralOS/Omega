@@ -18,8 +18,8 @@ use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::analyses::machine_effects::machine_semantic_kind;
 use crate::selected_rewrites::rewrites::block_edges::{function_at, member_position};
 use crate::selected_rewrites::rewrites::condition_state::{
-    ConditionStateError, adjacency, backward_cone, entry_index, instruction_at, reaching_event,
-    resolved_operands,
+    BlockAdjacency, ConditionStateError, adjacency, backward_cone, entry_index, instruction_at,
+    reaching_event, resolved_operands, same_block_reaching_event,
 };
 
 impl From<ConditionStateError> for ConstantBooleanError {
@@ -132,9 +132,8 @@ pub(crate) fn admit<'source>(
             }
         }
     }
-    let (successors, predecessors) = adjacency(function);
     let entry = entry_index(function).ok_or(ConstantBooleanError::SourceMismatch)?;
-    let cone = backward_cone(&predecessors, block_index);
+    let mut cfg_and_cone: Option<(BlockAdjacency, Vec<bool>)> = None;
     let mut flag_uses = Vec::new();
     let mut plain_uses = Vec::new();
     let mut compare_site = None;
@@ -144,15 +143,26 @@ pub(crate) fn admit<'source>(
             continue;
         }
         flag_uses.push(*unit);
-        let event = reaching_event(
-            function,
-            entry,
-            &successors,
-            &cone,
-            block_index,
-            materialization_index,
-            *unit,
-        )?;
+        let event = if let Some(site) =
+            same_block_reaching_event(function, block_index, materialization_index, *unit)
+        {
+            site
+        } else {
+            let (graph, cone) = cfg_and_cone.get_or_insert_with(|| {
+                let graph = adjacency(function);
+                let cone = backward_cone(&graph, block_index);
+                (graph, cone)
+            });
+            reaching_event(
+                function,
+                entry,
+                graph,
+                cone,
+                block_index,
+                materialization_index,
+                *unit,
+            )?
+        };
         if compare_site.is_some_and(|site| site != event) {
             return Err(ConstantBooleanError::UnsupportedUse);
         }
@@ -215,7 +225,6 @@ pub(crate) fn admit<'source>(
     let steps = crate::selected_rewrites::rewrites::constant_fold_steps(
         plan,
         function,
-        &successors,
         materialization_instruction.implicit_uses.len(),
         flag_universe.len(),
         materialize_surface,
