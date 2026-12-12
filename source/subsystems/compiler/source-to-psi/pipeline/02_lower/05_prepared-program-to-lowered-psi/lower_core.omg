@@ -1706,7 +1706,8 @@ public machine emit_val_inst_local(
 public machine contract_arithmetic_operator(
     k: u16
 ) -> bool {
-    k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH || k == |lex|::TOK_PERCENT
+    k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH || k == |lex|::TOK_PERCENT || k == |lex|::TOK_AMP
+        || k == |lex|::TOK_PIPE || k == |lex|::TOK_CARET
 }
 
 public machine array_type(

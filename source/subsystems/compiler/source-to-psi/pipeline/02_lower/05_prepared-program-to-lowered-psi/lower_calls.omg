@@ -618,8 +618,8 @@ public machine lower_inline_record_lit(
             true -> |psi|::strip_domains(prog, expected_ty),
             _ -> expected_ty
         };
-        let exp_did: u64 = match expected_ty != |psi|::TY_NONE && |psi|::is_data_type(exp_b) {
-            true -> |psi|::data_decl_id(exp_b),
+        let exp_did: u64 = match expected_ty != |psi|::TY_NONE {
+            true -> |lcor|::data_or_ls_decl_id(prog, exp_b),
             _ -> 0
         };
         let is_some_only: bool = raw_qdid > 0 && raw_qdid < |arena|::MAX_DECLS && prog.some_tbl.some_count[raw_qdid] > 0 && |mono|::count_non_lt_gparams(
@@ -730,7 +730,7 @@ public machine lower_inline_record_lit(
         terminates?
     {
         let raw_did: u64 = |lcor|::lookup_data_decl(src, prog, pos, len);
-        let exp_did: u64 = |psi|::data_decl_id(expected_ty);
+        let exp_did: u64 = |lcor|::data_or_ls_decl_id(prog, |psi|::strip_domains(prog, expected_ty));
         let is_some_only: bool = raw_did > 0 && raw_did < |arena|::MAX_DECLS && prog.some_tbl.some_count[raw_did] > 0 && |mono|::count_non_lt_gparams(
             prog,
             raw_did
@@ -975,8 +975,28 @@ public machine lower_inline_record_lit_by_did(
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let ty: u16 = |psi|::TY_DATA_BASE + (did as u16);
+        let exp_base: u16 = match expected_ty > |psi|::TY_QUAL_BASE {
+            true -> |psi|::strip_domains(prog, expected_ty),
+            _ -> expected_ty
+        };
+        let exp_ls_match: bool = |psi|::is_layout_storage_type(exp_base) && |lcor|::data_or_ls_decl_id(prog, exp_base) == did;
+        let ls_tid: u64 = match exp_ls_match {
+            true -> |psi|::layout_storage_tid(exp_base),
+            _ -> 0
+        };
+        let ty: u16 = match exp_ls_match {
+            true -> exp_base,
+            _ -> |psi|::TY_DATA_BASE + (did as u16)
+        };
         let d: |ptab|::Decl = prog.decls[did];
+        let place_sz: u64 = match ls_tid > 0 && ls_tid < |arena|::MAX_TYPES && prog.types[ls_tid].byte_size > 0 {
+            true -> prog.types[ls_tid].byte_size,
+            _ -> d.byte_size
+        };
+        let place_al: u64 = match ls_tid > 0 && ls_tid < |arena|::MAX_TYPES && prog.types[ls_tid].align > 0 {
+            true -> prog.types[ls_tid].align,
+            _ -> d.align
+        };
         let fc: u64 = |llfp|::count_data_leaves(src, prog, did);
         let constructor_place: |psi|::Place = |psi|::Place {
             kind: |psi|::PLACE_LOCAL,
@@ -989,19 +1009,15 @@ public machine lower_inline_record_lit_by_did(
         let erased_result: bool = ir.erased_mode != 0 && ty == ir.ret_type && |content_projection|::has_core_content_edge(src, prog, ir.decl_id);
         let pid: u64 = match {
             erased_result -> |psi|::push_place_erased(ir, constructor_place, pos),
-            fc > 4 -> |psi|::push_place_sized_anon(ir, constructor_place, d.byte_size, d.align, pos),
-            _ -> |psi|::push_place_sized(ir, constructor_place, d.byte_size, d.align, pos)
-        };
-        let exp_base: u16 = match expected_ty > |psi|::TY_QUAL_BASE {
-            true -> |psi|::strip_domains(prog, expected_ty),
-            _ -> expected_ty
+            fc > 4 -> |psi|::push_place_sized_anon(ir, constructor_place, place_sz, place_al, pos),
+            _ -> |psi|::push_place_sized(ir, constructor_place, place_sz, place_al, pos)
         };
         let o_scan: |ro|::RecordOmissionScan = |ro|::scan_record_omission(ts, f_i);
         let zii_ok: bool = match pid > 0 && o_scan.ok && o_scan.has_dot2 {
             true -> |ro|::emit_record_zero_init(ty, pid, pos, ir),
             _ -> o_scan.ok
         };
-        transition pid > 0 && zii_ok && (expected_ty == |psi|::TY_NONE || exp_base == ty || exp_base == |psi|::TY_DATA_BASE) {
+        transition pid > 0 && zii_ok && (expected_ty == |psi|::TY_NONE || exp_base == ty || exp_base == |psi|::TY_DATA_BASE || exp_ls_match) {
             true -> walk_f(src, prog, mono, prov, ts, f_i, pid, did, ty, d.copy_kind, |psi|::TY_NONE, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         }

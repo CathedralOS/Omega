@@ -216,7 +216,6 @@ machine lower_contract_atom(
     {
         let is_nested_lp: bool = inner_i < 4093 && |lcor|::ctok_kind(ts, inner_i) == |lex|::TOK_LPAREN;
         let has_as: bool = inner_i < 4093 && has_postfix_cast(ts, inner_i + 1);
-        let has_op: bool = inner_i < 4093 && |lcor|::contract_arithmetic_operator(|lcor|::ctok_kind(ts, inner_i + 1));
         let leaf_exp: u16 = match has_as || is_nested_lp {
             true -> |psi|::TY_NONE,
             _ -> exp_ty
@@ -224,7 +223,7 @@ machine lower_contract_atom(
         let l0: |lcor|::ExprResult = match is_nested_lp {
             true -> do_inner_bin(src, prog, ts, inner_i + 1, pos, base, |psi|::TY_NONE, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ ->
-                match has_op {
+                match inner_i < 4094 {
                     true -> do_flat_bin(src, prog, ts, inner_i, pos, base, leaf_exp, subst_did, subst_ca, res_vid, rval_sub, ir),
                     _ -> |lidx|::lower_contract_leaf_sub(src, prog, ts, inner_i, base, leaf_exp, subst_did, subst_ca, res_vid, rval_sub, ir)
                 }
@@ -722,7 +721,7 @@ machine arithmetic_precedence(
     ensures result <= 2
 {
     transition {
-        k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS -> 1,
+        k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_AMP || k == |lex|::TOK_PIPE || k == |lex|::TOK_CARET -> 1,
         k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH || k == |lex|::TOK_PERCENT -> 2,
         _ -> 0
     }
@@ -744,28 +743,20 @@ machine emit_arith_op(
     let rm: u64 = operand_policy(prog, ir, rhs.val_id);
     let mask: u64 = lm | rm;
     let is_m: bool = |psi|::is_math_num_type(left);
-    let op: u8 = match is_m {
-        true -> |psi|::OP_MATH_BINOP,
-        _ ->
-            match k == |lex|::TOK_PLUS {
-                true -> |psi|::OP_ADD_TRAP,
-                _ ->
-                    match k == |lex|::TOK_MINUS {
-                        true -> |psi|::OP_SUB_TRAP,
-                        _ ->
-                            match k == |lex|::TOK_STAR {
-                                true -> |psi|::OP_MUL_TRAP,
-                                _ ->
-                                    match k == |lex|::TOK_PERCENT {
-                                        true -> |psi|::OP_MOD_TRAP,
-                                        _ -> |psi|::OP_DIV_TRAP
-                                    }
-                            }
-                    }
-            }
+    let is_bit: bool = k == |lex|::TOK_AMP || k == |lex|::TOK_PIPE || k == |lex|::TOK_CARET;
+    let op: u8 = match {
+        is_m -> |psi|::OP_MATH_BINOP,
+        k == |lex|::TOK_AMP -> |psi|::OP_BIT_AND,
+        k == |lex|::TOK_PIPE -> |psi|::OP_BIT_OR,
+        k == |lex|::TOK_CARET -> |psi|::OP_BIT_XOR,
+        k == |lex|::TOK_PLUS -> |psi|::OP_ADD_TRAP,
+        k == |lex|::TOK_MINUS -> |psi|::OP_SUB_TRAP,
+        k == |lex|::TOK_STAR -> |psi|::OP_MUL_TRAP,
+        k == |lex|::TOK_PERCENT -> |psi|::OP_MOD_TRAP,
+        _ -> |psi|::OP_DIV_TRAP
     };
-    let imm: u64 = match is_m {
-        true ->
+    let imm: u64 = match {
+        is_m ->
             match k == |lex|::TOK_PLUS {
                 true -> |psi|::MATH_OP_ADD,
                 _ ->
@@ -782,6 +773,7 @@ machine emit_arith_op(
                             }
                     }
             },
+        is_bit -> 0,
         _ -> |psi|::policy_mode_from_mask(mask)
     };
     let out_ty: u16 = match {

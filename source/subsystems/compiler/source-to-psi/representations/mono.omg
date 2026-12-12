@@ -2713,12 +2713,20 @@ machine trait_matches_or_inherits_tws(
 {
     mutable anc: |ptab|::TraitAncestorList;
     |arena|::collect_trait_ancestors(prog, start_trait, start_as, start_al, @mutable anc);
-    walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, @anc, 0)
+    mutable super_sub: |mcor|::TypeSubst = |mcor|::empty_subst();
+    let has_start_args: bool = start_al > 0 && start_as <= src.length && start_al <= src.length - start_as;
+    match has_start_args {
+        true -> |mcor|::fill_sat_impl_subst(src, prog, start_trait, true, start_as, start_as + start_al, act_subst, @mutable super_sub),
+        _ -> {
+        }
+    };
+    walk(src, prog, mono, act_subst, @super_sub, want_trait, exp_s, exp_l, exp_subst, @anc, 0)
     machine walk(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @|mcor|::MonoTable,
         act_subst: @|mcor|::TypeSubst,
+        super_subst: @|mcor|::TypeSubst,
         want_trait: u64,
         exp_s: u64,
         exp_l: u64,
@@ -2729,7 +2737,7 @@ machine trait_matches_or_inherits_tws(
         terminates?
     {
         transition head < anc.count && head < 8 {
-            true -> step(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, anc, head),
+            true -> step(src, prog, mono, act_subst, super_subst, want_trait, exp_s, exp_l, exp_subst, anc, head),
             _ -> false
         }
     }
@@ -2738,6 +2746,7 @@ machine trait_matches_or_inherits_tws(
         prog: @mutable |pops|::ProgramArena,
         mono: @|mcor|::MonoTable,
         act_subst: @|mcor|::TypeSubst,
+        super_subst: @|mcor|::TypeSubst,
         want_trait: u64,
         exp_s: u64,
         exp_l: u64,
@@ -2748,13 +2757,12 @@ machine trait_matches_or_inherits_tws(
         requires head < 8
         terminates?
     {
-        let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
         transition {
             anc.did[head] == want_trait && head == 0 && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst) ->
                 true,
-            anc.did[head] == want_trait && head != 0 && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s) ->
+            anc.did[head] == want_trait && head != 0 && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], super_subst) ->
                 true,
-            _ -> walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
+            _ -> walk(src, prog, mono, act_subst, super_subst, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
         }
     }
 }
