@@ -58,8 +58,13 @@ pub(super) fn print(report: &Report, view: View) {
         start += count;
     }
     println!(
-        "{} findings   {} duplicates removed",
+        "{} {}   {} duplicates removed",
         report.findings.len(),
+        if report.findings.len() == 1 {
+            "finding"
+        } else {
+            "findings"
+        },
         report.duplicates
     );
     if !report.findings.is_empty() && matches!(view, View::Brief) {

@@ -146,9 +146,10 @@ pub fn analyze(
     findings.sort_unstable_by(|left, right| {
         left.order()
             .cmp(&right.order())
+            .then_with(|| left.evidence.cmp(&right.evidence))
             .then_with(|| left.cmp(right))
     });
-    findings.dedup();
+    findings.dedup_by(|later, first| duplicate(module, first, later));
     Ok(Report {
         target: target.target_name().into(),
         config,
@@ -159,4 +160,49 @@ pub fn analyze(
         duplicates: (before - findings.len()) as u64,
         findings,
     })
+}
+
+// A mutually recursive family can publish the same cycle under several
+// entry machines. Keep one representative only when the complete observation
+// agrees, including the site, inferred visit bound and lifetime.
+fn duplicate(module: &Psi, first: &Finding, later: &Finding) -> bool {
+    if first == later {
+        return true;
+    }
+    if first.location != later.location
+        || first.evidence != later.evidence
+        || first.observation != later.observation
+        || first.advice != later.advice
+    {
+        return false;
+    }
+    if first.rule() == Rule::Padding {
+        let owner = |id| {
+            module
+                .structural_type(StructuralTypeId::new(id)?)
+                .map(|record| record.declaration_identity)
+        };
+        return owner(first.subject_id)
+            .is_some_and(|id| !id.is_absent() && Some(id) == owner(later.subject_id));
+    }
+    let machine = |id| module.machine(MachineId::new(id)?);
+    let (Some(left), Some(right)) = (machine(first.subject_id), machine(later.subject_id)) else {
+        return false;
+    };
+    // Equal local operation numbers alone do not identify a repeated site.
+    // Require identical bodies apart from the initial jump into the family.
+    let body = |machine: &TerminalMachine| {
+        let entry = machine.blocks.first()?;
+        if entry.id != machine.entry || !entry.operations.is_empty() {
+            return None;
+        }
+        let terminal_psi::Terminator::Jump { target, .. } = entry.terminator else {
+            return None;
+        };
+        Some(target)
+    };
+    let (Some(left_start), Some(right_start)) = (body(left), body(right)) else {
+        return false;
+    };
+    left_start != right_start && left.blocks[1..] == right.blocks[1..]
 }

@@ -4,6 +4,7 @@ use super::analyze;
 fn cyclic_claims_are_distinct_from_their_bounds_and_callers() {
     let input = "allocation/loop/main.omg";
     let report = analyze(input, &["--allocations", "--details"]);
+    assert!(report.contains("2 duplicates removed"), "{report}");
     assert_eq!(report.matches("allocation.in_loop").count(), 2, "{report}");
     assert!(report.contains("Kind  Activation"), "{report}");
     assert!(report.contains("Requested  64 bytes"), "{report}");
