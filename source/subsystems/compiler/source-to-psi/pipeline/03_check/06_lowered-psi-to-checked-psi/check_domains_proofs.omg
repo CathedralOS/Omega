@@ -4797,7 +4797,7 @@ public machine check_assert_inst(
                 _ -> false
             }
         }
-        machine prove_node_4(
+        machine prove_node_6(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
@@ -4808,6 +4808,88 @@ public machine check_assert_inst(
             terminates?
         {
             prove_atom(prog, ir, cs, cv, idx, is_req)
+        }
+        machine prove_node_5(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            cv: u64,
+            idx: u64,
+            is_req: bool
+        ) -> bool
+            terminates?
+        {
+            transition prove_atom(prog, ir, cs, cv, idx, is_req) {
+                true -> true,
+                _ -> {
+                    let def_index: u64 = |psi|::defining_inst(ir, cv, idx);
+                    transition def_index > 0 && def_index < |psi|::MAX_INSTS {
+                        true -> {
+                            let def_inst: |psi|::Inst = ir.insts[def_index];
+                            let args_ok: bool = def_inst.arg0 > 0 && def_inst.arg0 < 1024 && def_inst.arg1 > 0 && def_inst.arg1 < 1024;
+                            transition {
+                                args_ok && def_inst.op == |psi|::OP_LOG_AND -> {
+                                    let left_ok: bool = prove_node_6(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> prove_node_6(prog, ir, cs, def_inst.arg1, idx, is_req),
+                                        _ -> false
+                                    }
+                                },
+                                args_ok && def_inst.op == |psi|::OP_LOG_OR -> {
+                                    let left_ok: bool = prove_node_6(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> true,
+                                        _ -> prove_node_6(prog, ir, cs, def_inst.arg1, idx, is_req)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+        machine prove_node_4(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            cv: u64,
+            idx: u64,
+            is_req: bool
+        ) -> bool
+            terminates?
+        {
+            transition prove_atom(prog, ir, cs, cv, idx, is_req) {
+                true -> true,
+                _ -> {
+                    let def_index: u64 = |psi|::defining_inst(ir, cv, idx);
+                    transition def_index > 0 && def_index < |psi|::MAX_INSTS {
+                        true -> {
+                            let def_inst: |psi|::Inst = ir.insts[def_index];
+                            let args_ok: bool = def_inst.arg0 > 0 && def_inst.arg0 < 1024 && def_inst.arg1 > 0 && def_inst.arg1 < 1024;
+                            transition {
+                                args_ok && def_inst.op == |psi|::OP_LOG_AND -> {
+                                    let left_ok: bool = prove_node_5(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> prove_node_5(prog, ir, cs, def_inst.arg1, idx, is_req),
+                                        _ -> false
+                                    }
+                                },
+                                args_ok && def_inst.op == |psi|::OP_LOG_OR -> {
+                                    let left_ok: bool = prove_node_5(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> true,
+                                        _ -> prove_node_5(prog, ir, cs, def_inst.arg1, idx, is_req)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
         }
         machine prove_node_3(
             prog: @|pops|::ProgramArena,

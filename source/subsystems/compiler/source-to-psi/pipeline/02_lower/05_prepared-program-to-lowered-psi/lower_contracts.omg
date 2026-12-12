@@ -2274,7 +2274,11 @@ machine bind_contract_arguments(
                         |psi|::TY_BORROW_MUT -> |psi|::ACCESS_MUT,
                         _ -> |psi|::ACCESS_WRITE
                     };
-                    let vid: u64 = |lcor|::emit_val_inst_local(operation, bty, pid, nl, (access << 32) | noff, pos, ir);
+                    let immediate: u64 = match operation == |psi|::OP_REBORROW {
+                        true -> (access << 32) | noff,
+                        _ -> noff
+                    };
+                    let vid: u64 = |lcor|::emit_val_inst_local(operation, bty, pid, nl, immediate, pos, ir);
                     match vid > 0 && vid < |psi|::MAX_VALS && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS {
                         true -> {
                             ir.val_elem_types[vid] = prog.members[fi.member_slot].type_id;
