@@ -311,11 +311,47 @@ machine normal_record_param(
         }
     };
     let n: u64 = form.count;
-    match n <= MAX_NORMAL_PARAMS {
-        true -> insert_sorted(form, param, offset, 0u64, n),
-        _ -> {
-            form.ok = false;
-        }
+    match n == 0u64 {
+        true -> {
+            form.params[0u64] = param;
+            form.offsets[0u64] = offset;
+            form.count = 1u64;
+        },
+        _ ->
+            match n <= MAX_NORMAL_PARAMS {
+                true -> {
+                    let last_index: u64 = n - 1u64;
+                    let last_param: u32 = form.params[last_index];
+                    match param > last_param {
+                        true ->
+                            match n < MAX_NORMAL_PARAMS {
+                                true -> {
+                                    form.params[n] = param;
+                                    form.offsets[n] = offset;
+                                    form.count = n + 1u64;
+                                },
+                                _ -> {
+                                    form.ok = false;
+                                }
+                            },
+                        _ ->
+                            match param == last_param {
+                                true ->
+                                    match offset > form.offsets[last_index] {
+                                        true -> {
+                                            form.offsets[last_index] = offset;
+                                        },
+                                        _ -> {
+                                        }
+                                    },
+                                _ -> insert_sorted(form, param, offset, 0u64, n)
+                            }
+                    }
+                },
+                _ -> {
+                    form.ok = false;
+                }
+            }
     }
 
     machine insert_sorted(

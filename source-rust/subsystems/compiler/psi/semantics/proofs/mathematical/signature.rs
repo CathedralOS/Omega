@@ -263,32 +263,53 @@ impl Signature {
 #[inline]
 fn lookup_sorted_entry<T>(entries: &[(u32, T)], index: u32) -> Option<&T> {
     let &(first, _) = entries.first()?;
-    if index < first {
-        return None;
-    }
-    if index == first {
-        return Some(&entries[0].1);
+    if index <= first {
+        return (index == first).then_some(&entries[0].1);
     }
     let last_slot = entries.len() - 1;
     let last = entries[last_slot].0;
-    if index > last {
+    if index >= last {
+        return (index == last).then_some(&entries[last_slot].1);
+    }
+    if last_slot <= 1 {
         return None;
     }
-    if index == last {
-        return Some(&entries[last_slot].1);
-    }
-    let slot = entries.binary_search_by_key(&index, |&(key, _)| key).ok()?;
-    Some(&entries[slot].1)
+    let slot = entries[1..last_slot]
+        .binary_search_by_key(&index, |&(key, _)| key)
+        .ok()?;
+    Some(&entries[1 + slot].1)
 }
 
 fn insert_sorted<T>(entries: &mut Vec<(u32, T)>, index: u32, value: T) {
-    if entries.last().is_none_or(|&(last, _)| last < index) {
+    let Some(&(last, _)) = entries.last() else {
         entries.push((index, value));
         return;
+    };
+    let last_slot = entries.len() - 1;
+    if index >= last {
+        if index == last {
+            entries[last_slot].1 = value;
+        } else {
+            entries.push((index, value));
+        }
+        return;
     }
-    match entries.binary_search_by_key(&index, |&(key, _)| key) {
-        Ok(slot) => entries[slot].1 = value,
-        Err(slot) => entries.insert(slot, (index, value)),
+    let first = entries[0].0;
+    if index <= first {
+        if index == first {
+            entries[0].1 = value;
+        } else {
+            entries.insert(0, (index, value));
+        }
+        return;
+    }
+    if last_slot <= 1 {
+        entries.insert(1, (index, value));
+        return;
+    }
+    match entries[1..last_slot].binary_search_by_key(&index, |&(key, _)| key) {
+        Ok(slot) => entries[1 + slot].1 = value,
+        Err(slot) => entries.insert(1 + slot, (index, value)),
     }
 }
 

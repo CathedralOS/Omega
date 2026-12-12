@@ -346,11 +346,49 @@ impl NormalLevel {
         self.constant = self.constant.max(offset);
         self.max_param_offset = self.max_param_offset.max(offset);
         if self.spill.is_empty() {
-            let slice = &mut self.inline[..self.inline_len];
-            match slice.binary_search_by_key(&param, |&(p, _)| p) {
+            if self.inline_len == 0 {
+                self.inline[0] = (param, offset);
+                self.inline_len = 1;
+                return;
+            }
+            let last_index = self.inline_len - 1;
+            let (last_param, last_offset) = self.inline[last_index];
+            if param >= last_param {
+                if param == last_param {
+                    if offset > last_offset {
+                        self.inline[last_index].1 = offset;
+                    }
+                } else if self.inline_len < INLINE_LEVEL_PARAMS {
+                    self.inline[self.inline_len] = (param, offset);
+                    self.inline_len += 1;
+                } else {
+                    self.spill.reserve(INLINE_LEVEL_PARAMS + 1);
+                    self.spill.extend_from_slice(&self.inline);
+                    self.spill.push((param, offset));
+                }
+                return;
+            }
+            let (first_param, first_offset) = self.inline[0];
+            let lookup = if param <= first_param {
+                if param == first_param {
+                    if offset > first_offset {
+                        self.inline[0].1 = offset;
+                    }
+                    return;
+                }
+                Err(0)
+            } else if last_index <= 1 {
+                Err(1)
+            } else {
+                match self.inline[1..last_index].binary_search_by_key(&param, |&(p, _)| p) {
+                    Ok(idx) => Ok(1 + idx),
+                    Err(idx) => Err(1 + idx),
+                }
+            };
+            match lookup {
                 Ok(idx) => {
-                    if offset > slice[idx].1 {
-                        slice[idx].1 = offset;
+                    if offset > self.inline[idx].1 {
+                        self.inline[idx].1 = offset;
                     }
                 }
                 Err(idx) => {
@@ -382,7 +420,22 @@ impl NormalLevel {
                     std::cmp::Ordering::Greater => {}
                 }
             }
-            match self.spill.binary_search_by_key(&param, |&(p, _)| p) {
+            let last_index = self.spill.len() - 1;
+            let lookup = if param <= self.spill[0].0 {
+                if param == self.spill[0].0 {
+                    Ok(0)
+                } else {
+                    Err(0)
+                }
+            } else if last_index <= 1 {
+                Err(1)
+            } else {
+                match self.spill[1..last_index].binary_search_by_key(&param, |&(p, _)| p) {
+                    Ok(idx) => Ok(1 + idx),
+                    Err(idx) => Err(1 + idx),
+                }
+            };
+            match lookup {
                 Ok(idx) => {
                     if offset > self.spill[idx].1 {
                         self.spill[idx].1 = offset;
