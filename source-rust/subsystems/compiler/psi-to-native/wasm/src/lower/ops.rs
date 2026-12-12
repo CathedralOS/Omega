@@ -865,7 +865,7 @@ pub(super) fn lower_operation(
                 }
                 _ => (source.path.as_slice(), None),
             };
-            let (mut soff, mut cur_ty, _) =
+            let (mut soff, cur_ty, _) =
                 ctx.resolve_projection_addr(source.place, backing_path, out);
             if soff > 0 {
                 emit_addr_const(soff, ctx.is_memory64, out);
@@ -874,22 +874,7 @@ pub(super) fn lower_operation(
             }
             out.push(Instruction::LocalSet(ctx.tmp_addr_a));
 
-            if let Some(tid) = cur_ty
-                && let Some(decl) = ctx
-                    .module
-                    .types
-                    .structural_types
-                    .iter()
-                    .find(|t| t.id == tid)
-                && let terminal_psi::StructuralTypeShape::Reference { referent, .. } = &decl.shape
-            {
-                out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                emit_addr_load(0, ctx.is_memory64, out);
-                out.push(Instruction::LocalSet(ctx.tmp_addr_a));
-                cur_ty = Some(*referent);
-            }
-
-            let decl_shape = cur_ty.and_then(|tid| {
+            let mut decl_shape = cur_ty.and_then(|tid| {
                 ctx.module
                     .types
                     .structural_types
@@ -897,6 +882,20 @@ pub(super) fn lower_operation(
                     .find(|t| t.id == tid)
                     .map(|t| &t.shape)
             });
+            if let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) = decl_shape
+            {
+                let referent_id = *referent;
+                out.push(Instruction::LocalGet(ctx.tmp_addr_a));
+                emit_addr_load(0, ctx.is_memory64, out);
+                out.push(Instruction::LocalSet(ctx.tmp_addr_a));
+                decl_shape = ctx
+                    .module
+                    .types
+                    .structural_types
+                    .iter()
+                    .find(|t| t.id == referent_id)
+                    .map(|t| &t.shape);
+            }
 
             let fixed_len = match decl_shape {
                 Some(terminal_psi::StructuralTypeShape::FixedArray {
@@ -1435,7 +1434,8 @@ pub(super) fn lower_operation(
             scalar_type,
             ..
         } => {
-            if let Some(callee_meta) = ctx.fn_metas.get(callee).cloned() {
+            let fn_metas = ctx.fn_metas;
+            if let Some(callee_meta) = fn_metas.get(callee) {
                 for (i, &arg_v) in arguments.iter().enumerate() {
                     let arg_vt = callee_meta
                         .sig
@@ -1460,7 +1460,8 @@ pub(super) fn lower_operation(
             ..
         } => match callee {
             AbstractCallTarget::Machine(mid) => {
-                if let Some(callee_meta) = ctx.fn_metas.get(mid).cloned() {
+                let fn_metas = ctx.fn_metas;
+                if let Some(callee_meta) = fn_metas.get(mid) {
                     for (i, &arg_v) in arguments.iter().enumerate() {
                         let vt = callee_meta
                             .sig
@@ -1501,38 +1502,44 @@ pub(super) fn lower_operation(
                 callee: desc_val, ..
             } => {
                 let desc_loc = ctx.get_value_local(*desc_val, ValType::I32);
-                let mut p_types: Vec<ValType> = arguments
-                    .iter()
-                    .map(|v| {
+                let has_structural_result =
+                    matches!(result, AbstractStructuralCallResult::Structural { .. });
+                let mut p_types: Vec<ValType> = Vec::with_capacity(
+                    arguments.len()
+                        + structural_arguments.len()
+                        + usize::from(has_structural_result),
+                );
+                for v in arguments {
+                    p_types.push(
                         ctx.value_scalars
                             .get(v)
-                            .map_or(ValType::I32, |s| scalar_to_val_type(*s, ctx.is_memory64))
-                    })
-                    .collect();
+                            .map_or(ValType::I32, |s| scalar_to_val_type(*s, ctx.is_memory64)),
+                    );
+                }
                 for _ in structural_arguments {
                     p_types.push(ctx.addr_ty);
                 }
-                if matches!(result, AbstractStructuralCallResult::Structural { .. }) {
+                if has_structural_result {
                     p_types.push(ctx.addr_ty);
                 }
-                let r_types = match result {
+                let scalar_result_vt = match result {
                     AbstractStructuralCallResult::Scalar(s) => {
-                        vec![scalar_to_val_type(s.scalar_type, ctx.is_memory64)]
+                        Some(scalar_to_val_type(s.scalar_type, ctx.is_memory64))
                     }
-                    _ => Vec::new(),
+                    _ => None,
                 };
-                let type_idx = intern_type_vec(
-                    ctx.types,
-                    FuncType {
-                        params: p_types.clone(),
-                        results: r_types.clone(),
-                    },
-                );
                 for (i, &arg_v) in arguments.iter().enumerate() {
                     out.push(Instruction::LocalGet(
                         ctx.get_value_local(arg_v, p_types[i]),
                     ));
                 }
+                let type_idx = intern_type_vec(
+                    ctx.types,
+                    FuncType {
+                        params: p_types,
+                        results: scalar_result_vt.into_iter().collect(),
+                    },
+                );
                 for sa in structural_arguments {
                     let (off, _, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
                     if off > 0 {
@@ -1552,8 +1559,10 @@ pub(super) fn lower_operation(
                     type_idx,
                     table_idx: 0,
                 });
-                if let AbstractStructuralCallResult::Scalar(s) = result {
-                    let dst = ctx.bind_value(s.value, r_types[0]);
+                if let (AbstractStructuralCallResult::Scalar(s), Some(result_vt)) =
+                    (result, scalar_result_vt)
+                {
+                    let dst = ctx.bind_value(s.value, result_vt);
                     ctx.value_scalars.insert(s.value, s.scalar_type);
                     out.push(Instruction::LocalSet(dst));
                 }
