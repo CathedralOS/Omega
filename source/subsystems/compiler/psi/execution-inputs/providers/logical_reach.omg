@@ -61,9 +61,31 @@ public machine sort_and_dedup_bindings(
 {
     match len <= 1u64 {
         true -> len,
-        _ -> {
-            insertion_sort(items, len, 1u64);
-            dedup(items, len, 1u64, 1u64)
+        _ ->
+            match is_strictly_ascending(@items[..], len, 1u64) {
+                true -> len,
+                _ -> {
+                    insertion_sort(items, len, 1u64);
+                    dedup(items, len, 1u64, 1u64)
+                }
+            }
+    }
+
+    machine is_strictly_ascending(
+        xs: @[BindingPair],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= xs.length && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match binding_pair_lt(xs[i - 1u64], xs[i]) {
+                    true -> is_strictly_ascending(xs, n, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
         }
     }
 
@@ -150,7 +172,7 @@ public machine advance_binding_closure_step(
             match slices_equal(previous, next, 0u64) {
                 true -> CLOSURE_CONVERGED,
                 _ ->
-                    match all_previous_retained(previous, next, 0u64) {
+                    match previous.length <= next.length && all_previous_retained(previous, next, 0u64, 0u64) {
                         true -> CLOSURE_CONTINUE,
                         _ -> CLOSURE_ERR_CHANGED_BODY
                     }
@@ -197,62 +219,31 @@ public machine advance_binding_closure_step(
         }
     }
 
-    machine contains_sorted(
-        xs: @[BindingPair],
-        target: BindingPair,
-        lo: u64,
-        span: u64
-    ) -> bool
-        terminates by span
-    {
-        transition span > 0u64 {
-            false -> false,
-            true -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> false,
-                    true -> {
-                        let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < xs.length {
-                            false -> false,
-                            true -> {
-                                let v: BindingPair = xs[mid];
-                                match binding_pair_eq(v, target) {
-                                    true -> true,
-                                    _ ->
-                                        match binding_pair_lt(v, target) {
-                                            true ->
-                                                match rem >= 1u64 {
-                                                    false -> false,
-                                                    true -> contains_sorted(xs, target, mid + 1u64, rem - 1u64)
-                                                },
-                                            _ -> contains_sorted(xs, target, lo, half)
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     machine all_previous_retained(
         prev: @[BindingPair],
         nxt: @[BindingPair],
-        i: u64
+        pi: u64,
+        ni: u64
     ) -> bool
-        requires i <= prev.length
-        terminates by prev.length - i
+        requires pi <= prev.length && ni <= nxt.length
+        terminates by nxt.length - ni
     {
-        transition i < prev.length {
-            true ->
-                match contains_sorted(nxt, prev[i], 0u64, nxt.length) {
-                    true -> all_previous_retained(prev, nxt, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        transition pi < prev.length {
+            false -> true,
+            true -> {
+                transition ni < nxt.length {
+                    false -> false,
+                    true ->
+                        match binding_pair_eq(nxt[ni], prev[pi]) {
+                            true -> all_previous_retained(prev, nxt, pi + 1u64, ni + 1u64),
+                            _ ->
+                                match binding_pair_lt(nxt[ni], prev[pi]) {
+                                    true -> all_previous_retained(prev, nxt, pi, ni + 1u64),
+                                    _ -> false
+                                }
+                        }
+                }
+            }
         }
     }
 }
@@ -341,6 +332,26 @@ public machine order_selected_provider_roots(
         }
     }
 
+    machine req_contains(
+        reqs: @[u32],
+        target: u32
+    ) -> bool {
+        match target > 0u32 {
+            true -> {
+                let probe: u64 = (target -1u32) as u64;
+                transition probe < reqs.length {
+                    true ->
+                        match reqs[probe] == target {
+                            true -> true,
+                            _ -> req_contains_sorted(reqs, target, 0u64, reqs.length)
+                        },
+                    _ -> req_contains_sorted(reqs, target, 0u64, reqs.length)
+                }
+            },
+            _ -> req_contains_sorted(reqs, target, 0u64, reqs.length)
+        }
+    }
+
     machine collect_selected(
         bs: @[CallableBoundaryImpl],
         reqs: @[u32],
@@ -353,7 +364,7 @@ public machine order_selected_provider_roots(
     {
         transition i < bs.length {
             true ->
-                match req_contains_sorted(reqs, bs[i].boundary, 0u64, reqs.length) {
+                match req_contains(reqs, bs[i].boundary) {
                     true ->
                         match written < dst.length {
                             true -> {

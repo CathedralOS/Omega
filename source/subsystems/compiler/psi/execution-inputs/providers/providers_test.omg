@@ -225,6 +225,10 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
     require_true(bufs.admitted_b.providers[0u64].boundary == 1u32);
     require_true(bufs.admitted_b.providers[1u64].boundary == 5u32);
     require_true(|prov|::admitted_contains_candidate(@bufs.admitted_b, @bufs.prov_mod.candidates[0u64], @bufs.prov_mod.region_args[..]));
+    let e1: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 1u32);
+    let e5: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 5u32);
+    let e3: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 3u32);
+    require_true(e1.found && e1.index == 0u64 && e5.found && e5.index == 1u64 && !e3.found);
 
     // Unsorted candidate catalog falls back to linear scan with identical results.
     let first_candidate: |prov|::ProviderCandidateConformance = bufs.prov_mod.candidates[0u64];
@@ -361,10 +365,21 @@ public machine test_logical_reach_closure_and_interpreter_admission(
     ];
     let n1: u64 = |lr|::sort_and_dedup_bindings(@mutable b1[..], 3u64);
     require_true(n1 == 2u64 && b1[0u64].boundary == 1u32 && b1[1u64].boundary == 2u32);
+    // Already strictly-ascending fast path preserves exact order without rewriting.
+    let n1_sorted: u64 = |lr|::sort_and_dedup_bindings(@mutable b1[..], 2u64);
+    require_true(n1_sorted == 2u64 && b1[0u64].boundary == 1u32 && b1[1u64].boundary == 2u32);
 
     let prev: [|lr|::BindingPair; 1] = [|lr|::BindingPair { boundary: 1u32, machine_id: 10u32 }];
     require_true(|lr|::advance_binding_closure_step(@prev[..], @prev[..]) == |lr|::CLOSURE_CONVERGED);
     require_true(|lr|::advance_binding_closure_step(@prev[..], @b1[0u64..2u64]) == |lr|::CLOSURE_CONTINUE);
+    // Multi-element sorted subset merge check (interleaved retention & shrunk-set rejection).
+    let widened: [|lr|::BindingPair; 3] = [
+        |lr|::BindingPair { boundary: 1u32, machine_id: 10u32 },
+        |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 },
+        |lr|::BindingPair { boundary: 4u32, machine_id: 40u32 }
+    ];
+    require_true(|lr|::advance_binding_closure_step(@b1[0u64..2u64], @widened[..]) == |lr|::CLOSURE_CONTINUE);
+    require_true(|lr|::advance_binding_closure_step(@widened[..], @b1[0u64..2u64]) == |lr|::CLOSURE_ERR_CHANGED_BODY);
 
     let changed: [|lr|::BindingPair; 1] = [|lr|::BindingPair { boundary: 1u32, machine_id: 99u32 }];
     require_true(|lr|::advance_binding_closure_step(@prev[..], @changed[..]) == |lr|::CLOSURE_ERR_CHANGED_BODY);
@@ -395,6 +410,10 @@ public machine test_logical_reach_closure_and_interpreter_admission(
     require_true(ord_res.ok && ord_res.count == 2u64);
     require_true(ordered[0u64].boundary == 3u32 && !ordered[0u64].has_callable_formal);
     require_true(ordered[1u64].boundary == 1u32 && ordered[1u64].has_callable_formal);
+    // Dense 1-based requirement lookup path.
+    let dense_reqs: [u32; 2] = [1u32, 2u32];
+    let ord_dense: |lr|::SelectedRootOrderResult = |lr|::order_selected_provider_roots(@all_impls[..], @dense_reqs[..], @mutable ordered[..]);
+    require_true(ord_dense.ok && ord_dense.count == 2u64 && ordered[0u64].boundary == 2u32 && ordered[1u64].boundary == 1u32);
 
     // 3. Interpreter provider admission gates.
     require_true(|lr|::check_interpreted_provider_admission(false, false, |lr|::COMP_MODE_INDEPENDENT, |lr|::REALIZE_EXTERNAL) == |lr|::INTERP_OK);

@@ -182,6 +182,15 @@ fn lookup_implementation(
     implementations_sorted: bool,
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Option<&CallableBoundaryImplementation> {
+    if let Some(slot) = boundary
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(row) = implementations.get(slot)
+        && row.boundary == boundary
+    {
+        return Some(row);
+    }
     if implementations_sorted {
         implementations
             .binary_search_by_key(&boundary, |row| row.boundary)
@@ -441,7 +450,14 @@ pub fn check_provider_reach(
             .then(|| imported_calls.get(&(row.caller, row.invocation.site)))
             .flatten();
         let source = if let Some(id) = row.invocation.boundary {
-            if accessor_boundaries.binary_search(&id).is_ok() {
+            if !accessor_boundaries.is_empty()
+                && (id
+                    .get()
+                    .checked_sub(1)
+                    .and_then(|slot| usize::try_from(slot).ok())
+                    .is_some_and(|slot| accessor_boundaries.get(slot) == Some(&id))
+                    || accessor_boundaries.binary_search(&id).is_ok())
+            {
                 continue;
             }
             let boundary = Callable::Boundary(id);
