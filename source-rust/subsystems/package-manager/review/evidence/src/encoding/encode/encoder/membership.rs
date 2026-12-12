@@ -9,6 +9,7 @@ impl<'identity> Encoder<'identity> {
     ) -> Self {
         Self {
             membership: Some(observer),
+            write_binary: false,
             ..Self::policy_bounded(usize::MAX)
         }
     }

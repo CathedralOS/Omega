@@ -1,0 +1,85 @@
+use encoder_and_declarations.omg as ead;
+
+public trait EncoderAndDeclarationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_encoder_modes_limits_and_version_backpatch()
+    satisfies EncoderAndDeclarationsTests::run
+    crashes? Trap
+{
+    // 1. Measure mode (`write_binary = false`) counts bytes without mutating output_len.
+    mutable meas: |ead|::ReviewEncoder = |ead|::encoder_init_row_measure(64u64, 10u64, 2u64);
+    assert_true(|ead|::encoder_enter_nested(@mutable meas) == |ead|::ENC_OK);
+    assert_true(|ead|::encoder_enter_nested(@mutable meas) == |ead|::ENC_OK);
+    // Nesting depth ceiling (2) rejects third nested frame.
+    assert_true(|ead|::encoder_enter_nested(@mutable meas) == |ead|::ENC_DEPTH_CEILING);
+    |ead|::encoder_exit_nested(@mutable meas);
+    |ead|::encoder_u32(@mutable meas, 0x11223344u32);
+    |ead|::encoder_u64(@mutable meas, 0x0102030405060708u64);
+    assert_true(meas.encoded_bytes == 12u64 && meas.output_len == 0u64 && !meas.exceeded);
+
+    // 2. Output mode (`write_binary = true`) writes exact LE bytes and patches applied_version.
+    mutable out: |ead|::ReviewEncoder = |ead|::encoder_init_row_output(32u64, 10u64, 4u64);
+    |ead|::encoder_append_byte(@mutable out, 0x4fu8);
+    |ead|::encoder_append_byte(@mutable out, 0x4du8);
+    |ead|::encoder_u16(@mutable out, 61u16);
+    out.encoded_applied_service = true;
+    assert_true(|ead|::patch_versioned_header(@mutable out, 2u64, 66u16));
+    assert_true(out.output[0u64] == 0x4fu8 && out.output[1u64] == 0x4du8 && out.output[2u64] == 66u8 && out.output[3u64] == 0u8);
+
+    // 3. First membership error latches and overrides check().
+    |ead|::encoder_record_membership_error(@mutable out, 3u8);
+    |ead|::encoder_record_membership_error(@mutable out, 9u8);
+    assert_true(out.membership_error == 3u8 && |ead|::encoder_check(out) == |ead|::ENC_MEMBERSHIP_FAILED);
+
+    // 4. Byte ceiling trips cleanly without out-of-bounds writes.
+    mutable tiny: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(3u64);
+    |ead|::encoder_u32(@mutable tiny, 0xdeadbeefu32);
+    assert_true(tiny.exceeded && |ead|::encoder_check(tiny) == |ead|::ENC_BYTE_CEILING);
+}
+
+public machine test_declaration_target_register_and_data_encodings()
+    satisfies EncoderAndDeclarationsTests::run
+    crashes? Trap
+{
+    mutable enc: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(128u64);
+
+    // Representation target: LinuxX64 (1), X86_64 (1), Elf (0), ptr_size=8, ptr_align=8.
+    |ead|::encode_representation_target(@mutable enc, |ead|::PROF_LINUX_X64, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 8u16);
+    assert_true(enc.output_len == 7u64);
+    assert_true(enc.output[0u64] == 1u8 && enc.output[1u64] == 1u8 && enc.output[2u64] == 0u8 && enc.output[3u64] == 8u8 && enc.output[4u64] == 0u8
+        && enc.output[5u64] == 8u8 && enc.output[6u64] == 0u8);
+
+    // Machine registers: unindexed X86Rax (1 byte) vs indexed Aarch64X(19) (2 bytes).
+    |ead|::encode_machine_register(@mutable enc, |ead|::REG_X86_RAX, 0u8);
+    |ead|::encode_machine_register(@mutable enc, |ead|::REG_AARCH64_X, 19u8);
+    assert_true(enc.output_len == 10u64);
+    assert_true(enc.output[7u64] == 0u8 && enc.output[8u64] == 17u8 && enc.output[9u64] == 19u8);
+
+    // Data properties: affine (1) + absent carry tag (0).
+    |ead|::encode_data_properties(@mutable enc, |ead|::MULT_AFFINE);
+    assert_true(enc.output_len == 12u64 && enc.output[10u64] == 1u8 && enc.output[11u64] == 0u8);
+
+    // Optional u64: None (1 byte) vs Some(0x1122334455667788) (9 bytes).
+    |ead|::encode_optional_u64(@mutable enc, false, 0u64);
+    |ead|::encode_optional_u64(@mutable enc, true, 0x1122334455667788u64);
+    assert_true(enc.output_len == 22u64);
+    assert_true(enc.output[12u64] == 0u8 && enc.output[13u64] == 1u8 && enc.output[14u64] == 0x88u8 && enc.output[21u64] == 0x11u8);
+    assert_true(|ead|::encoder_check(enc) == |ead|::ENC_OK);
+}
