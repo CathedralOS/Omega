@@ -329,6 +329,17 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
     ];
     let m2: u8 = |op|::compute_machine_must(4u64, 0u64, @blocks2[..], @succs[..], @mutable reachable[..], @mutable in_must[..]);
     require_true(m2 == 3u8);
+
+    // Entry-return fast path returns true without touching reachable scratch.
+    let single_return: [|op|::OpEffectBlock; 1] = [|op|::OpEffectBlock { is_return: true, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 0u32 }];
+    mutable sentinel_reach: [bool; 1] = [false];
+    require_true(|op|::has_reachable_normal_return(1u64, 0u64, @single_return[..], @succs[..], @mutable sentinel_reach[..], @mutable stack[..]));
+    require_true(!sentinel_reach[0u64]);
+
+    // Zero-must-effect fast path returns 0u8 without touching in_must scratch.
+    mutable sentinel_must: [u8; 1] = [99u8];
+    let m0: u8 = |op|::compute_machine_must(1u64, 0u64, @single_return[..], @succs[..], @mutable sentinel_reach[..], @mutable sentinel_must[..]);
+    require_true(m0 == 0u8 && sentinel_must[0u64] == 99u8);
 }
 
 public machine test_service_reach_well_formedness_and_parent_closure()

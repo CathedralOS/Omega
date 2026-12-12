@@ -37,7 +37,7 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
         ));
     }
     let mut requirements = elaboration.requirements.clone();
-    if requirements.len() > 1 {
+    if requirements.len() > 1 && !requirements.is_sorted() {
         requirements.sort_unstable();
     }
     if !elaboration.generic_binders.is_empty() {
@@ -46,7 +46,7 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             .iter()
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
-        if undeclared.len() > 1 {
+        if undeclared.len() > 1 && !undeclared.is_sorted() {
             undeclared.sort_unstable();
         }
         for machine in &elaboration.module.machines {

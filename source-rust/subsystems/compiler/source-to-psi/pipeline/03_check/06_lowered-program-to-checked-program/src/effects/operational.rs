@@ -97,6 +97,14 @@ fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
     let Some(entry_idx) = block_index.get(blocks, machine.entry) else {
         return false;
     };
+    if matches!(
+        blocks[entry_idx].terminator,
+        Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. }
+    ) {
+        return true;
+    }
     let mut reachable = vec![false; blocks.len()];
     let mut stack = vec![entry_idx];
     reachable[entry_idx] = true;
@@ -154,6 +162,14 @@ fn compute_machine_must(
     call_must: impl Fn(&Call) -> [bool; 2],
 ) -> [bool; 2] {
     const UNREACHED: u8 = u8::MAX;
+    if calls.is_empty()
+        || !calls.iter().any(|call| {
+            let must = call_must(call);
+            must[0] || must[1]
+        })
+    {
+        return [false, false];
+    }
     let blocks = &machine.blocks;
     let block_count = blocks.len();
     let block_index = BlockIndex::new(blocks);
