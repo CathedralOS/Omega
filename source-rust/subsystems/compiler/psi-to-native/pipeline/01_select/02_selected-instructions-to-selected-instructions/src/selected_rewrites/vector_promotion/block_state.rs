@@ -330,6 +330,31 @@ impl<K: Ord, V> FlatMap<K, V> {
             .map(|i| self.entries.remove(i).1)
     }
 
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
+        self.entries.retain_mut(|(key, value)| keep(key, value));
+    }
+
+    pub(super) fn lookup_or_insert(&mut self, key: K, value: V) -> Option<V>
+    where
+        V: Copy,
+    {
+        if self
+            .entries
+            .last()
+            .is_none_or(|(last_key, _)| *last_key < key)
+        {
+            self.entries.push((key, value));
+            return None;
+        }
+        match self.entries.binary_search_by(|(k, _)| k.cmp(&key)) {
+            Ok(entry_index) => Some(self.entries[entry_index].1),
+            Err(insert_index) => {
+                self.entries.insert(insert_index, (key, value));
+                None
+            }
+        }
+    }
+
     pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.iter().map(|(k, v)| (k, v))
     }
