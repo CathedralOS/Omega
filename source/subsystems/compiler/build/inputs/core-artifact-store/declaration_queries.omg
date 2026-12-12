@@ -1,0 +1,231 @@
+// Product declaration query alias extraction, lookup deduplication, and source target
+// profile deduplication.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_imports/{product_queries/declaration.rs,package_selection/source_targets.rs}` 1:1.
+
+public data AliasSpanResult [copy] {
+    has_alias: bool;
+    start: u64;
+    len: u64;
+}
+
+public data DeclarationLookupRow [copy] {
+    author_source_id: u64;
+    span_start: u64;
+    span_end: u64;
+    has_alias: bool;
+    alias_start: u64;
+    alias_len: u64;
+}
+
+// Extracts the file alias from `"|<alias>|::<member>"` matching
+// `declaration.rs:31-34` (`strip_prefix('|').and_then(|q| q.split_once("|::"))`).
+public machine extract_qualified_alias(
+    name: @[u8]
+) -> AliasSpanResult {
+    transition name.length < 4u64 || name[0u64] != 124u8 {
+        true -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 },
+        _ -> scan_delim(name, 1u64, 0u8)
+    }
+
+    // 3-state matcher for `"|::"` (124, 58, 58) scanning 1 byte at a time.
+    machine scan_delim(
+        bytes: @[u8],
+        idx: u64,
+        state: u8
+    ) -> AliasSpanResult
+        requires idx <= bytes.length
+        terminates by bytes.length - idx
+    {
+        transition idx < bytes.length {
+            true -> {
+                let b: u8 = bytes[idx];
+                let next_idx: u64 = idx + 1u64;
+                match state {
+                    0u8 ->
+                        match b == 124u8 {
+                            true -> scan_delim(bytes, next_idx, 1u8),
+                            _ -> scan_delim(bytes, next_idx, 0u8)
+                        },
+                    1u8 ->
+                        match b == 58u8 {
+                            true -> scan_delim(bytes, next_idx, 2u8),
+                            _ ->
+                                match b == 124u8 {
+                                    true -> scan_delim(bytes, next_idx, 1u8),
+                                    _ -> scan_delim(bytes, next_idx, 0u8)
+                                }
+                        },
+                    _ ->
+                        match b == 58u8 {
+                            true -> {
+                                transition idx >= 3u64 {
+                                    true -> AliasSpanResult { has_alias: true, start: 1u64, len: idx - 3u64 },
+                                    _ -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 }
+                                }
+                            },
+                            _ ->
+                                match b == 124u8 {
+                                    true -> scan_delim(bytes, next_idx, 1u8),
+                                    _ -> scan_delim(bytes, next_idx, 0u8)
+                                }
+                        }
+                }
+            },
+            _ -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 }
+        }
+    }
+}
+
+machine slice_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    transition a.length != b.length {
+        true -> false,
+        _ -> walk(a, b, 0u64)
+    }
+
+    machine walk(
+        x: @[u8],
+        y: @[u8],
+        idx: u64
+    ) -> bool
+        requires x.length == y.length && idx <= x.length
+        terminates by x.length - idx
+    {
+        transition idx < x.length {
+            true ->
+                match x[idx] == y[idx] {
+                    true -> walk(x, y, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Equality matching `DeclarationLookup::eq` (`declaration.rs:16-22`):
+// compares `(author_source_id, alias)` while ignoring source span.
+public machine declaration_lookup_eq(
+    left: DeclarationLookupRow,
+    right: DeclarationLookupRow,
+    pool: @[u8]
+) -> bool {
+    transition left.author_source_id != right.author_source_id || left.has_alias != right.has_alias {
+        true -> false,
+        _ -> {
+            transition !left.has_alias {
+                true -> true,
+                _ -> {
+                    let ls: u64 = left.alias_start;
+                    let ll: u64 = left.alias_len;
+                    let rs: u64 = right.alias_start;
+                    let rl: u64 = right.alias_len;
+                    transition ls <= pool.length && ll <= pool.length - ls {
+                        true -> {
+                            transition rs <= pool.length && rl <= pool.length - rs {
+                                true -> slice_eq(@pool[ls..(ls + ll)], @pool[rs..(rs + rl)]),
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Appends `row` to `out[0..count]` only if no equal `DeclarationLookupRow` is already present
+// (`declaration.rs::with_file_qualifier`), returning the new count.
+public machine insert_unique_declaration_lookup(
+    row: DeclarationLookupRow,
+    pool: @[u8],
+    out: @mutable [DeclarationLookupRow],
+    count: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let dup: bool = contains_row(@out[0u64..count], row, pool, 0u64);
+    transition dup || count >= out.length {
+        true -> count,
+        _ -> {
+            out[count] = row;
+            count + 1u64
+        }
+    }
+
+    machine contains_row(
+        rows: @[DeclarationLookupRow],
+        target: DeclarationLookupRow,
+        pool: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true ->
+                match declaration_lookup_eq(rows[idx], target, pool) {
+                    true -> true,
+                    _ -> contains_row(rows, target, pool, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+// First-seen deduplication of `TargetProfile` list (`source_targets.rs:74-79`).
+public machine dedup_source_target_profiles(
+    profiles: @[u8],
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    walk(profiles, out, 0u64, 0u64)
+
+    machine contains_u8(
+        xs: @[u8],
+        target: u8,
+        idx: u64
+    ) -> bool
+        requires idx <= xs.length
+        terminates by xs.length - idx
+    {
+        transition idx < xs.length {
+            true ->
+                match xs[idx] == target {
+                    true -> true,
+                    _ -> contains_u8(xs, target, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine walk(
+        src: @[u8],
+        dst: @mutable [u8],
+        idx: u64,
+        count: u64
+    ) -> u64
+        requires idx <= src.length && count <= dst.length
+        ensures result <= dst.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                let p: u8 = src[idx];
+                let seen: bool = contains_u8(@dst[0u64..count], p, 0u64);
+                transition seen || count >= dst.length {
+                    true -> walk(src, dst, idx + 1u64, count),
+                    _ -> {
+                        dst[count] = p;
+                        walk(src, dst, idx + 1u64, count + 1u64)
+                    }
+                }
+            },
+            _ -> count
+        }
+    }
+}
