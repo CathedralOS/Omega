@@ -311,6 +311,15 @@ impl Algebra {
     }
 
     fn unary(&mut self, operation: &'static str, amount: u8, value: &Value) -> Check<Value> {
+        // A logical right shift has already cleared its high bits.
+        if matches!(operation, "mask" | "sign")
+            && let [(symbols, 1)] = value.0.as_slice()
+            && let [index] = symbols.as_slice()
+            && let Symbol::Unary("logical", count, _) = &self.0[*index]
+            && 64 - *count + u8::from(operation == "sign") <= amount
+        {
+            return Ok(value.clone());
+        }
         if !self.1.is_empty()
             && matches!(operation, "mask" | "sign")
             && let Some((low, high)) = self.bounds(value)

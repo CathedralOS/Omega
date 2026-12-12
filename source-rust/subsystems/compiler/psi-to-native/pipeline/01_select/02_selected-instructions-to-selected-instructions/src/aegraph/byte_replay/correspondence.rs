@@ -324,12 +324,29 @@ pub(crate) fn verify(
             }
         }
     }
+    // A price-preserving substitution can also replace one known
+    // register with another of equal bits. Keep their distinct symbols
+    // unless the original input identifies just one external source.
+    let mut ambiguous = Vec::new();
+    for &(source, bits) in &premises.literals {
+        if inputs.iter().any(|&(number, _)| number == source)
+            && premises.literals.iter().any(|&(other, value)| {
+                other != source
+                    && value == bits
+                    && inputs.iter().any(|&(number, _)| number == other)
+            })
+        {
+            ambiguous.push(source);
+        }
+    }
     for pair in constants.split_terminator(',') {
         let (register, bits) = pair.split_once('=').ok_or(Invalid("constant premise"))?;
         let register = register
             .parse::<u32>()
             .map_err(|_| Invalid("constant source"))?;
-        if let Some((_, value)) = inputs.iter_mut().find(|(number, _)| *number == register) {
+        if !ambiguous.contains(&register)
+            && let Some((_, value)) = inputs.iter_mut().find(|(number, _)| *number == register)
+        {
             let constant = Value::literal(bits.parse().map_err(|_| Invalid("constant bits"))?);
             if *value != algebra.input(register) && *value != constant {
                 return Err(Invalid("conflicting constant premises"));
@@ -338,6 +355,9 @@ pub(crate) fn verify(
         }
     }
     for (register, value) in &mut inputs {
+        if ambiguous.contains(register) {
+            continue;
+        }
         if let Some((_, bits)) = premises
             .literals
             .iter()

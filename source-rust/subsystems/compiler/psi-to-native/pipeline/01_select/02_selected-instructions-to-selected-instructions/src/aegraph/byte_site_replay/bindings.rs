@@ -62,7 +62,7 @@ impl Input {
                 registers.len(),
                 "register order"
             );
-            assert!(fields[2..].iter().all(|field| !field.is_empty()));
+            assert!(fields[2..6].iter().all(|field| !field.is_empty()));
             registers.push(Register {
                 class: fields[1].parse().unwrap(),
                 definitions: usize::from(

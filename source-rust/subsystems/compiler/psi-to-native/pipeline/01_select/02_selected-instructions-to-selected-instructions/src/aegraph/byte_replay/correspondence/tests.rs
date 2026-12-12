@@ -7,6 +7,36 @@ const SUBTRACT: &str = "3![]!!0~WrappingSubtractI64~1.3.Use,2.3.Use,7.3.Def,~1~6
 const GRAPH: &str = "keep 6 6 0,0,0/,0,0 0 Sub(_,_)~1@6,1,2|input~0@0|input~0@0";
 
 #[test]
+fn logical_shift_clears_high_bits_but_preserves_the_low_sign_bit() {
+    let mut algebra = super::Algebra::default();
+    let input = algebra.input(1);
+    let shifted = algebra.apply("ShrUImm(_,32)", &[input]).unwrap();
+    let extend = |algebra: &mut super::Algebra, name| {
+        algebra.apply(name, std::slice::from_ref(&shifted)).unwrap()
+    };
+    assert_eq!(shifted, extend(&mut algebra, "Zext(_,32)"));
+    assert_ne!(shifted, extend(&mut algebra, "Sext(_,32)"));
+    assert_ne!(shifted, extend(&mut algebra, "Zext(_,16)"));
+}
+
+#[test]
+fn known_equal_external_literals_do_not_authorize_substitution() {
+    let premises = super::Premises {
+        literals: vec![(1, 7), (2, 7)],
+        ..Default::default()
+    };
+    let witness = SUBTRACT.replace("!!", "!1=7,2=7,!");
+    let verify = |witness: &str, graph: &str| super::verify(witness, 1, graph, &premises, false);
+    assert!(verify(&witness, GRAPH).is_ok());
+    assert!(verify(&witness.replace("!1,2,!", "!2,1,!"), GRAPH).is_err());
+    let changed = witness.replace(
+        "!=",
+        "!0~WrappingSubtractI64~2.3.Use,2.3.Use,7.3.Def,~0~6~[]~[]~[]~;",
+    );
+    assert!(verify(&changed, &GRAPH.replace("keep", "rewrite")).is_err());
+}
+
+#[test]
 fn a_shift_needs_a_proved_entry_range_to_remove_an_extension() {
     let witness = "3![]!!1~ShiftLeftI64Immediate{shift:8}~0.3.Use,1.3.Def,~1~7~[]~[]~[]~;2~ZeroExtendU16~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!0,!2~ShiftLeftI64Immediate{shift:8}~0.3.Use,2.3.Def,~0~7~[]~[]~[]~;";
     let graph = "rewrite 10 7 0,0/,0 0 ShlImm(_,8)~1@7,1|input~0@0";
@@ -62,7 +92,7 @@ fn exact_proofs_require_the_same_token_and_subjects() {
 
 #[test]
 fn inventory_rejects_a_wrong_operand_operation_use_or_scratch_destination() {
-    let registers = "0~3~u64~ActivationOwner~None~None;1~3~u64~ActivationOwner~None~None;2~3~u64~ActivationOwner~None~None;";
+    let registers = "0~3~u64~ActivationOwner~None~None~;1~3~u64~ActivationOwner~None~None~;2~3~u64~ActivationOwner~None~None~;";
     let witness = "3![]!!1~CopyI64~0.3.Use,1.3.Def,~1~3~[]~[]~[]~9,;!0,!1~CopyI64~0.3.Use,1.3.Def,~0~3~[]~[]~[]~9,;";
     let read = |witness: &str| {
         let mut coverage = Coverage::default();
