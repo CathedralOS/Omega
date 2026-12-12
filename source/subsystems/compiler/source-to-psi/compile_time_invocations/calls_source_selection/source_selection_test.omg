@@ -1,0 +1,212 @@
+use source_selection.omg as sel;
+
+public trait CompileTimeCallsSourceSelectionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_selection_build_dedup_lookup_and_consent()
+    satisfies CompileTimeCallsSourceSelectionTests::run
+    crashes? Trap
+{
+    let req_span: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 1u32, start: 10u32, end: 20u32 };
+    let span_a: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 2u32, start: 30u32, end: 40u32 };
+    let span_b: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 3u32, start: 50u32, end: 60u32 };
+
+    // Out-of-order callables with duplicate (decl 10, span_a), a boundary callable (decl 5, span_b),
+    // a non-callable association, and an invalid symbol (both skipped).
+    let callables: [|sel|::ProofCallableRow; 5] = [
+        |sel|::ProofCallableRow {
+            assoc_kind: |sel|::ASSOC_CALLABLE,
+            declaration_id: 10u64,
+            callable_kind: |sel|::CALLABLE_MACHINE,
+            callable_index: 0u64
+        },
+        |sel|::ProofCallableRow {
+            assoc_kind: |sel|::ASSOC_OTHER,
+            declaration_id: 99u64,
+            callable_kind: |sel|::CALLABLE_MACHINE,
+            callable_index: 0u64
+        },
+        |sel|::ProofCallableRow {
+            assoc_kind: |sel|::ASSOC_CALLABLE,
+            declaration_id: 5u64,
+            callable_kind: |sel|::CALLABLE_BOUNDARY,
+            callable_index: 0u64
+        },
+        |sel|::ProofCallableRow {
+            assoc_kind: |sel|::ASSOC_CALLABLE,
+            declaration_id: 10u64,
+            callable_kind: |sel|::CALLABLE_MACHINE,
+            callable_index: 0u64
+        },
+        |sel|::ProofCallableRow {
+            assoc_kind: |sel|::ASSOC_CALLABLE,
+            declaration_id: 20u64,
+            callable_kind: |sel|::CALLABLE_MACHINE,
+            callable_index: 1u64
+        }
+    ];
+    let machine_syms: [u64; 2] = [0u64, 2u64];
+    let boundary_syms: [u64; 1] = [1u64];
+    let symbols: [|sel|::SymbolProvenanceRow; 3] = [
+        |sel|::SymbolProvenanceRow { is_valid: true, has_span: true, span: span_a },
+        |sel|::SymbolProvenanceRow { is_valid: true, has_span: true, span: span_b },
+        |sel|::SymbolProvenanceRow { is_valid: false, has_span: true, span: span_a }
+    ];
+
+    let input: |sel|::SelectionBuildInput = |sel|::SelectionBuildInput {
+        has_source_consent: true,
+        has_artifact_scope: true,
+        artifact_scope: 77u64,
+        has_accepted_scope: true,
+        accepted_scope: 77u64,
+        has_source_map: true,
+        has_requester_span: true,
+        requester_span: req_span,
+        custody_identity: 500u64,
+        purpose: |sel|::PURPOSE_BUILD
+    };
+    mutable decls: [|sel|::DeclarationSpanEntry; 8];
+    let hdr: |sel|::InvocationSelectionHeader = |sel|::build_invocation_selection(
+        input,
+        @callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @symbols[..],
+        @mutable decls[..]
+    );
+    require_true(hdr.status == |sel|::SEL_OK);
+    require_true(hdr.declaration_count == 2u64);
+    require_true(decls[0u64].declaration_id == 5u64 && |sel|::span_eq(decls[0u64].span, span_b));
+    require_true(decls[1u64].declaration_id == 10u64 && |sel|::span_eq(decls[1u64].span, span_a));
+
+    let rules: [|sel|::ConsentRule; 2] = [
+        |sel|::ConsentRule {
+            from: req_span,
+            to: span_a,
+            purpose: |sel|::PURPOSE_BUILD,
+            allows_selection: true,
+            allows_supplied_library: true
+        },
+        |sel|::ConsentRule {
+            from: span_b,
+            to: span_a,
+            purpose: |sel|::PURPOSE_BUILD,
+            allows_selection: true,
+            allows_supplied_library: false
+        }
+    ];
+
+    // Default requester span -> decl 10 allowed for both selection and supplied library under Build purpose.
+    require_true(|sel|::allows_selection(hdr, @decls[..], @rules[..], 500u64, false, 0u64, 10u64));
+    require_true(|sel|::allows_supplied_library(hdr, @decls[..], @rules[..], 500u64, false, 0u64, 10u64));
+
+    // Explicit requester decl 5 -> decl 10 allowed for selection, denied for supplied library.
+    require_true(|sel|::allows_selection(hdr, @decls[..], @rules[..], 500u64, true, 5u64, 10u64));
+    require_true(!|sel|::allows_supplied_library(hdr, @decls[..], @rules[..], 500u64, true, 5u64, 10u64));
+
+    // Foreign custody identity or unknown declaration is refused.
+    require_true(!|sel|::allows_selection(hdr, @decls[..], @rules[..], 501u64, false, 0u64, 10u64));
+    require_true(!|sel|::allows_selection(hdr, @decls[..], @rules[..], 500u64, false, 0u64, 20u64));
+
+    // Product purpose never allows supplied library even if rule permits it.
+    let prod_hdr: |sel|::InvocationSelectionHeader = |sel|::InvocationSelectionHeader {
+        status: hdr.status,
+        custody_identity: hdr.custody_identity,
+        requester_span: hdr.requester_span,
+        purpose: |sel|::PURPOSE_PRODUCT,
+        declaration_count: hdr.declaration_count
+    };
+    require_true(!|sel|::allows_supplied_library(prod_hdr, @decls[..], @rules[..], 500u64, false, 0u64, 10u64));
+}
+
+public machine test_selection_refuses_conflicts_and_scope_mismatch()
+    satisfies CompileTimeCallsSourceSelectionTests::run
+    crashes? Trap
+{
+    let req_span: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 1u32, start: 0u32, end: 5u32 };
+    let span_a: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 2u32, start: 1u32, end: 2u32 };
+    let span_b: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 2u32, start: 3u32, end: 4u32 };
+
+    // Same declaration_id mapped to two distinct spans -> conflict refusal.
+    let conflicting: [|sel|::ProofCallableRow; 2] = [
+        |sel|::ProofCallableRow {
+            assoc_kind: |sel|::ASSOC_CALLABLE,
+            declaration_id: 7u64,
+            callable_kind: |sel|::CALLABLE_MACHINE,
+            callable_index: 0u64
+        },
+        |sel|::ProofCallableRow {
+            assoc_kind: |sel|::ASSOC_CALLABLE,
+            declaration_id: 7u64,
+            callable_kind: |sel|::CALLABLE_MACHINE,
+            callable_index: 1u64
+        }
+    ];
+    let machine_syms: [u64; 2] = [0u64, 1u64];
+    let boundary_syms: [u64; 0] = [];
+    let symbols: [|sel|::SymbolProvenanceRow; 2] = [
+        |sel|::SymbolProvenanceRow { is_valid: true, has_span: true, span: span_a },
+        |sel|::SymbolProvenanceRow { is_valid: true, has_span: true, span: span_b }
+    ];
+    let base_in: |sel|::SelectionBuildInput = |sel|::SelectionBuildInput {
+        has_source_consent: true,
+        has_artifact_scope: true,
+        artifact_scope: 10u64,
+        has_accepted_scope: true,
+        accepted_scope: 10u64,
+        has_source_map: true,
+        has_requester_span: true,
+        requester_span: req_span,
+        custody_identity: 1u64,
+        purpose: |sel|::PURPOSE_BUILD
+    };
+    mutable decls: [|sel|::DeclarationSpanEntry; 4];
+    let conflict_hdr: |sel|::InvocationSelectionHeader = |sel|::build_invocation_selection(
+        base_in,
+        @conflicting[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @symbols[..],
+        @mutable decls[..]
+    );
+    require_true(conflict_hdr.status == |sel|::SEL_ERR_CONFLICTING_DECL_SPAN);
+
+    let bad_scope: |sel|::SelectionBuildInput = |sel|::SelectionBuildInput {
+        has_source_consent: true,
+        has_artifact_scope: true,
+        artifact_scope: 10u64,
+        has_accepted_scope: true,
+        accepted_scope: 11u64,
+        has_source_map: true,
+        has_requester_span: true,
+        requester_span: req_span,
+        custody_identity: 1u64,
+        purpose: |sel|::PURPOSE_BUILD
+    };
+    let scope_hdr: |sel|::InvocationSelectionHeader = |sel|::build_invocation_selection(
+        bad_scope,
+        @conflicting[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @symbols[..],
+        @mutable decls[..]
+    );
+    require_true(scope_hdr.status == |sel|::SEL_ERR_SCOPE_MISMATCH);
+}
