@@ -205,7 +205,44 @@ public machine binary_search_package(
     packages: @[PackageKeyDigest],
     key: @PackageKeyDigest
 ) -> u64 {
-    bsearch_range(packages, key, 0u64, packages.length)
+    let count: u64 = packages.length;
+    transition count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first_cmp: i8 = digest_cmp(@packages[0u64], key);
+            transition first_cmp == 0i8 {
+                true -> 0u64,
+                false -> {
+                    transition first_cmp > 0i8 {
+                        true -> count,
+                        false -> {
+                            let last_idx: u64 = count - 1u64;
+                            transition last_idx == 0u64 {
+                                true -> count,
+                                false -> {
+                                    let last_cmp: i8 = digest_cmp(@packages[last_idx], key);
+                                    transition last_cmp == 0i8 {
+                                        true -> last_idx,
+                                        false -> {
+                                            transition last_cmp < 0i8 {
+                                                true -> count,
+                                                false -> {
+                                                    transition last_idx > 1u64 {
+                                                        true -> bsearch_range(packages, key, 1u64, last_idx),
+                                                        false -> count
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine bsearch_range(

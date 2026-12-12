@@ -100,9 +100,7 @@ pub struct PackageCompilationSourceInputs {
 
 impl PackageCompilationSourceInputs {
     fn package_index(&self, identity: PackageKeyIdentity) -> Option<usize> {
-        self.packages
-            .binary_search_by_key(&identity, |(existing, _)| *existing)
-            .ok()
+        lookup_sorted_by(&self.packages, |(existing, _)| existing.cmp(&identity))
     }
 
     fn package(&self, identity: PackageKeyIdentity) -> Option<&PackageCompilationSourceRecord> {
@@ -146,7 +144,7 @@ impl Record for PackageCompilationSourceInputs {
                 if packages.last().is_none_or(|(last, _)| *last < identity) {
                     packages.push((identity, record));
                 } else {
-                    match packages.binary_search_by_key(&identity, |(existing, _)| *existing) {
+                    match search_sorted_by(&packages, |(existing, _)| existing.cmp(&identity)) {
                         Ok(_) => return Err(input.error("duplicate map key")),
                         Err(index) => packages.insert(index, (identity, record)),
                     }
@@ -213,9 +211,7 @@ impl PackageCompilationSourceRecord {
 
     fn dependency(&self, purpose: DependencyPurpose, alias: &str) -> Option<&PackageUse> {
         let edges = self.edges(purpose);
-        edges
-            .binary_search_by(|(existing, _)| existing.as_str().cmp(alias))
-            .ok()
+        lookup_sorted_by(edges, |(existing, _)| existing.as_str().cmp(alias))
             .map(|index| &edges[index].1)
     }
 }
@@ -243,7 +239,7 @@ fn read_sorted_edges<Context>(
         if edges.last().is_none_or(|(last, _)| *last < alias) {
             edges.push((alias, edge));
         } else {
-            match edges.binary_search_by(|(existing, _)| existing.cmp(&alias)) {
+            match search_sorted_by(&edges, |(existing, _)| existing.cmp(&alias)) {
                 Ok(_) => return Err(input.error("duplicate map key")),
                 Err(index) => edges.insert(index, (alias, edge)),
             }
@@ -641,7 +637,7 @@ impl PackageCompilationInputs {
             if accepted.last().is_some_and(|(last, _)| *last < role) || accepted.is_empty() {
                 accepted.push((role, binding));
             } else {
-                match accepted.binary_search_by_key(&role, |(existing, _)| *existing) {
+                match search_sorted_by(&accepted, |(existing, _)| existing.cmp(&role)) {
                     Ok(index) => {
                         accepted[index].1 = binding;
                         errors.push(PackageCompilationInputError::DuplicateSemanticBindingRole {
@@ -665,11 +661,10 @@ impl PackageCompilationInputs {
         &self,
         role: AcceptedSemanticBindingRole,
     ) -> Option<&AcceptedSemanticBinding> {
-        self.target
-            .accepted_semantic_bindings
-            .binary_search_by_key(&role, |(existing, _)| *existing)
-            .ok()
-            .map(|index| &self.target.accepted_semantic_bindings[index].1)
+        lookup_sorted_by(&self.target.accepted_semantic_bindings, |(existing, _)| {
+            existing.cmp(&role)
+        })
+        .map(|index| &self.target.accepted_semantic_bindings[index].1)
     }
 
     #[doc(hidden)]
@@ -706,7 +701,7 @@ impl PackageCompilationInputs {
             if !description.independent_suppliers().is_empty() {
                 let dependencies = self.product_dependencies_of(package);
                 for supplier in description.independent_suppliers() {
-                    if *supplier == package || dependencies.binary_search(supplier).is_err() {
+                    if *supplier == package || lookup_sorted(&dependencies, supplier).is_none() {
                         errors.push(PackageCompilationInputError::ForeignComponentSupplier {
                             package,
                             supplier: *supplier,
@@ -717,7 +712,7 @@ impl PackageCompilationInputs {
             if attached.last().is_none_or(|(last, _)| *last < package) {
                 attached.push((package, description));
             } else {
-                match attached.binary_search_by_key(&package, |(existing, _)| *existing) {
+                match search_sorted_by(&attached, |(existing, _)| existing.cmp(&package)) {
                     Ok(existing_index) => {
                         attached[existing_index].1 = description;
                         errors.push(
@@ -742,11 +737,11 @@ impl PackageCompilationInputs {
         &self,
         package: PackageKeyIdentity,
     ) -> Option<&IndependentComponentDescription> {
-        self.target
-            .independent_component_descriptions
-            .binary_search_by_key(&package, |(existing, _)| *existing)
-            .ok()
-            .map(|index| &self.target.independent_component_descriptions[index].1)
+        lookup_sorted_by(
+            &self.target.independent_component_descriptions,
+            |(existing, _)| existing.cmp(&package),
+        )
+        .map(|index| &self.target.independent_component_descriptions[index].1)
     }
 
     pub fn independent_component_descriptions(
@@ -779,6 +774,118 @@ impl PackageCompilationInputs {
 
 fn display_identity(identity: PackageKeyIdentity) -> String {
     crate::digest_encoder::hex(&identity.digest())
+}
+
+pub(super) fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+pub(super) fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+pub(super) fn search_sorted<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search(target) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        }
+    }
+}
+
+pub(super) fn search_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search_by(compare) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

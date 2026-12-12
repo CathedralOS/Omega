@@ -107,9 +107,9 @@ impl PackageCompilationInputs {
             {
                 canonical_packages.push((package.identity, record));
             } else {
-                match canonical_packages
-                    .binary_search_by_key(&package.identity, |(existing, _)| *existing)
-                {
+                match super::search_sorted_by(&canonical_packages, |(existing, _)| {
+                    existing.cmp(&package.identity)
+                }) {
                     Ok(index) => {
                         canonical_packages[index].1 = record;
                         errors.push(PackageCompilationInputError::DuplicatePackageIdentity {
@@ -127,7 +127,9 @@ impl PackageCompilationInputs {
             {
                 roots.push((normalized_root, package.identity));
             } else {
-                match roots.binary_search_by(|(existing, _)| existing.cmp(&normalized_root)) {
+                match super::search_sorted_by(&roots, |(existing, _)| {
+                    existing.cmp(&normalized_root)
+                }) {
                     Ok(index) => {
                         let first = std::mem::replace(&mut roots[index].1, package.identity);
                         errors.push(PackageCompilationInputError::DuplicateSourceRoot {
@@ -146,9 +148,10 @@ impl PackageCompilationInputs {
         let mut acquired_roots: Vec<(PathBuf, PackageKeyIdentity)> =
             Vec::with_capacity(roots.len());
         for (_, identity) in &roots {
-            let pkg_index = canonical_packages
-                .binary_search_by_key(identity, |(existing, _)| *existing)
-                .expect("package root recorded from canonical_packages");
+            let pkg_index = super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                existing.cmp(identity)
+            })
+            .expect("package root recorded from canonical_packages");
             let acquired = canonical_packages[pkg_index].1.acquired_root();
             let normalized_acquired = normalize_root_for_comparison(acquired);
             if acquired_roots
@@ -158,9 +161,9 @@ impl PackageCompilationInputs {
             {
                 acquired_roots.push((normalized_acquired, *identity));
             } else {
-                match acquired_roots
-                    .binary_search_by(|(existing, _)| existing.cmp(&normalized_acquired))
-                {
+                match super::search_sorted_by(&acquired_roots, |(existing, _)| {
+                    existing.cmp(&normalized_acquired)
+                }) {
                     Ok(index) => {
                         let first = std::mem::replace(&mut acquired_roots[index].1, *identity);
                         errors.push(PackageCompilationInputError::DuplicateSourceRoot {
@@ -175,9 +178,8 @@ impl PackageCompilationInputs {
         }
         append_overlapping_source_roots(&acquired_roots, &canonical_packages, &mut errors);
 
-        let root_index = canonical_packages
-            .binary_search_by_key(&root, |(existing, _)| *existing)
-            .ok();
+        let root_index =
+            super::lookup_sorted_by(&canonical_packages, |(existing, _)| existing.cmp(&root));
         if root_index.is_none() {
             errors.push(PackageCompilationInputError::MissingRootPackage { root });
         }
@@ -190,17 +192,20 @@ impl PackageCompilationInputs {
                 });
                 continue;
             }
-            let Ok(requester_index) = canonical_packages
-                .binary_search_by_key(&dependency.requester, |(existing, _)| *existing)
+            let Some(requester_index) =
+                super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                    existing.cmp(&dependency.requester)
+                })
             else {
                 errors.push(PackageCompilationInputError::MissingRequester {
                     requester: dependency.requester,
                 });
                 continue;
             };
-            if canonical_packages
-                .binary_search_by_key(&dependency.target, |(existing, _)| *existing)
-                .is_err()
+            if super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                existing.cmp(&dependency.target)
+            })
+            .is_none()
             {
                 errors.push(PackageCompilationInputError::MissingTarget {
                     requester: dependency.requester,
@@ -228,7 +233,8 @@ impl PackageCompilationInputs {
                 target: dependency.target,
                 max_reach: dependency.max_reach,
             };
-            match aliases.binary_search_by(|(existing, _)| existing.cmp(&dependency.alias)) {
+            match super::search_sorted_by(aliases, |(existing, _)| existing.cmp(&dependency.alias))
+            {
                 Ok(index) => {
                     aliases[index].1 = entry;
                     errors.push(PackageCompilationInputError::DuplicateAlias {
@@ -251,8 +257,10 @@ impl PackageCompilationInputs {
                 reachable[package_index] = true;
                 let (identity, record) = &canonical_packages[package_index];
                 for (_, edge) in &record.dependencies {
-                    if let Ok(target_index) = canonical_packages
-                        .binary_search_by_key(&edge.target, |(existing, _)| *existing)
+                    if let Some(target_index) =
+                        super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                            existing.cmp(&edge.target)
+                        })
                         && !reachable[target_index]
                     {
                         pending_indices.push(target_index);
@@ -260,8 +268,10 @@ impl PackageCompilationInputs {
                 }
                 if *identity == root {
                     for (_, edge) in &record.build_dependencies {
-                        if let Ok(target_index) = canonical_packages
-                            .binary_search_by_key(&edge.target, |(existing, _)| *existing)
+                        if let Some(target_index) =
+                            super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                                existing.cmp(&edge.target)
+                            })
                             && !reachable[target_index]
                         {
                             pending_indices.push(target_index);
@@ -445,20 +455,18 @@ pub(super) fn append_overlapping_source_roots(
     let mut overlaps = Vec::new();
     for (root, identity) in roots {
         for ancestor in root.ancestors().skip(1) {
-            let Ok(ancestor_index) =
-                roots.binary_search_by(|(candidate, _)| candidate.as_path().cmp(ancestor))
+            let Some(ancestor_index) =
+                super::lookup_sorted_by(roots, |(candidate, _)| candidate.as_path().cmp(ancestor))
             else {
                 continue;
             };
             let (ancestor_root, ancestor_identity) = &roots[ancestor_index];
-            let ancestor_pkg = packages
-                .binary_search_by_key(ancestor_identity, |(existing, _)| *existing)
-                .ok()
-                .map(|index| &packages[index].1);
-            let child_pkg = packages
-                .binary_search_by_key(identity, |(existing, _)| *existing)
-                .ok()
-                .map(|index| &packages[index].1);
+            let ancestor_pkg =
+                super::lookup_sorted_by(packages, |(existing, _)| existing.cmp(ancestor_identity))
+                    .map(|index| &packages[index].1);
+            let child_pkg =
+                super::lookup_sorted_by(packages, |(existing, _)| existing.cmp(identity))
+                    .map(|index| &packages[index].1);
             if let (Some(parent), Some(child)) = (
                 ancestor_pkg.and_then(acquired_tree),
                 child_pkg.and_then(acquired_tree),
