@@ -29,7 +29,8 @@ jobs:
           persist-credentials: false
       - name: Build the reviewed base analyzer once
         working-directory: baseline
-        run: timeout 2700 mbx build --release --locked -p omega </dev/null
+        run: |
+          "$HOME/omega-agent/bin/vm-heavy" complexity-build timeout 2700 mbx build --release --locked -p omega </dev/null
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ env.HEAD_REV }}
@@ -37,13 +38,18 @@ jobs:
           persist-credentials: false
       - name: Compare selected entries
         shell: bash
+        env:
+          REPORT: ${{ runner.temp }}/complexity-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           export OMEGA_LIBRARY_ROOT="$PWD/baseline/source/library"
-          mkdir evidence
+          mkdir "$REPORT"
+          printf '%s\n' "$BASE" "$HEAD_REV" > "$REPORT/revisions"
           {
             echo '### Advisory Psi work per invocation'
             echo "Base analyzer and library $BASE. Candidate $HEAD_REV."
             echo 'Linux x86-64, schedule 1, 250000 steps per entry, 90 seconds per comparison.'
+            echo 'Five fixed entries plus up to three changed baseline samples at samples/programs/group/project. New or deeper projects are outside this report.'
+            echo 'A dash means there is no numeric maximum. Compiler and library changes in the candidate are outside this comparison.'
             echo 'Ceilings are bounds. A change calls for review. See the evidence artifact for expressions and diagnostics.'
             echo
             echo '| Project | Entry | Base maximum | Head maximum | Result |'
@@ -66,9 +72,9 @@ jobs:
             entry=${item##*:}
             args=()
             if [[ $entry != default ]]; then args=(--machine "$entry"); fi
-            file="evidence/${project//\//_}-$entry"
+            file="$REPORT/${project//\//_}-$entry"
             code=0
-            timeout -k 5 90 baseline/target/release/omega source complexity --target linux_x86_64 \
+            "$HOME/omega-agent/bin/vm-heavy" complexity-report timeout -k 5 90 baseline/target/release/omega source complexity --target linux_x86_64 \
               --analysis-limit 250000 "${args[@]}" --compare "baseline/$project/build.omg" \
               "candidate/$project/build.omg" </dev/null >"$file.txt" 2>"$file.err" || code=$?
             echo "$code" >"$file.exit"
@@ -80,12 +86,13 @@ jobs:
               '1:Review required · incomplete analysis') result=Incomplete ;;
               '1:Review required · numeric coverage changed') result='Coverage changed' ;;
               '1:Review required · entry, attribution or expression changed') result='Evidence changed' ;;
+              75:*) result='Runner busy' ;;
               124:*|137:*) result='Timed out' ;;
               *) result=Unavailable ;;
             esac
             before=—
             after=—
-            if [[ $result != Unavailable && $result != 'Timed out' ]]; then
+            if [[ $result != Unavailable && $code -le 1 ]]; then
               before=$(sed -n '/^Baseline$/,/^Current$/s/^Work ceiling .* (at maxima: \([0-9]*\))$/\1/p' "$file.txt")
               after=$(sed -n '/^Current$/,$s/^Work ceiling .* (at maxima: \([0-9]*\))$/\1/p' "$file.txt")
             fi
@@ -98,6 +105,6 @@ jobs:
         if: always()
         with:
           name: complexity-${{ env.HEAD_REV }}
-          path: evidence/
+          path: ${{ runner.temp }}/complexity-${{ github.run_id }}-${{ github.run_attempt }}/
           retention-days: 7
           if-no-files-found: ignore
