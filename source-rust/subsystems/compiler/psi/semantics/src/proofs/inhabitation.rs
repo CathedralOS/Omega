@@ -297,10 +297,20 @@ enum Dependent {
     Case(usize),
 }
 
+/// One-based position in the append-only reverse edge table. Zero ends a chain.
+#[derive(Clone, Copy, Debug, Default)]
+struct LinkId(usize);
+
+impl LinkId {
+    fn index(self) -> Option<usize> {
+        self.0.checked_sub(1)
+    }
+}
+
 #[derive(Debug)]
 struct Link {
     dependent: Dependent,
-    next: Option<usize>,
+    next: LinkId,
 }
 
 #[derive(Debug)]
@@ -314,7 +324,7 @@ struct Type {
     empty: bool,
     cases_left: Option<usize>,
     first_case: usize,
-    first_link: Option<usize>,
+    first_link: LinkId,
 }
 
 /// Prepared stage-local scratch, not a proof receipt or an inter-stage product.
@@ -428,7 +438,7 @@ impl Inhabitation {
                 empty: false,
                 cases_left: count,
                 first_case,
-                first_link: None,
+                first_link: LinkId::default(),
             });
             let requires = contracts.requires(index);
             if !requires.is_empty() {
@@ -455,15 +465,15 @@ impl Inhabitation {
                 self.notify(dependent, &mut queue);
             } else {
                 let next = self.types[child].first_link;
-                self.types[child].first_link = Some(self.links.len());
                 self.links.push(Link { dependent, next });
+                self.types[child].first_link = LinkId(self.links.len());
             }
         }
         let mut cursor = 0;
         while cursor < queue.len() {
             let mut link = self.types[queue[cursor]].first_link;
             cursor += 1;
-            while let Some(index) = link {
+            while let Some(index) = link.index() {
                 let dependent = self.links[index].dependent;
                 link = self.links[index].next;
                 self.notify(dependent, &mut queue);
@@ -1038,6 +1048,32 @@ mod tests {
         for raw in [2, 5, 6] {
             assert_eq!(query.status(id(raw)), Status::Unknown);
         }
+    }
+
+    #[test]
+    fn the_first_reverse_link_and_its_siblings_propagate_exclusions() {
+        assert_eq!(size_of::<LinkId>(), size_of::<usize>());
+        assert_eq!(LinkId::default().index(), None);
+        let declarations = [
+            declaration(1, record(&[4])),
+            declaration(2, sum(&[&[4]])),
+            declaration(
+                3,
+                StructuralTypeShape::FixedArray {
+                    element: id(4),
+                    length: ArrayExtent::Literal(1),
+                },
+            ),
+            declaration(4, record(&[5])),
+            empty(5),
+            declaration(6, record(&[6])),
+        ];
+        let query = prepare(&declarations);
+        for raw in 1..=5 {
+            assert_eq!(query.status(id(raw)), Status::ProvedEmpty);
+        }
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        assert_eq!(query.status(id(6)), Status::Unknown);
     }
 
     #[test]

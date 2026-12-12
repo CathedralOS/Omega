@@ -17,7 +17,9 @@ public const EXTEND_INVALID_CASE: u8 = 3u8;
 public const EXTEND_MISSING_TYPE: u8 = 4u8;
 public const EXTEND_CAPACITY: u8 = 5u8;
 
-public const NO_LINK: u32 = 4294967295u32;
+// Reverse links are one-based. Zero terminates the chain in fresh storage.
+public const NO_LINK: u32 = 0u32;
+const MAX_TABLE_COUNT: u64 = 4294967295u64;
 
 public data TypeContractRow [copy] {
     type_id: u64;
@@ -167,25 +169,25 @@ machine find_in_contracts(
 }
 
 machine exclude_type(
-    type_idx: u64,
+    type_index: u64,
     type_empty: @mutable [bool],
     queue: @mutable [u32],
-    queue_len: u64
+    queue_length: u64
 ) -> u64
-    requires type_idx < type_empty.length
-    requires queue_len <= queue.length
-    ensures result <= queue.length
+    requires type_index < type_empty.length
+    requires queue_length <= queue.length
+    ensures queue_length <= result && result <= queue.length
 {
-    match type_empty[type_idx] {
-        true -> queue_len,
+    match type_empty[type_index] {
+        true -> queue_length,
         false -> {
-            type_empty[type_idx] = true;
-            match queue_len < queue.length && type_idx <= 4294967295u64 {
+            type_empty[type_index] = true;
+            match queue_length < queue.length && type_index <= 4294967295u64 {
                 true -> {
-                    queue[queue_len] = type_idx as u32;
-                    queue_len + 1u64
+                    queue[queue_length] = type_index as u32;
+                    queue_length + 1u64
                 },
-                false -> queue_len
+                false -> queue_length
             }
         }
     }
@@ -193,47 +195,47 @@ machine exclude_type(
 
 machine notify_dependent(
     is_case: bool,
-    dep_idx: u64,
+    dependent_index: u64,
     type_empty: @mutable [bool],
     type_has_cases: @[bool],
     type_cases_left: @mutable [u32],
     case_owner: @[u32],
     case_empty: @mutable [bool],
     queue: @mutable [u32],
-    queue_len: u64
+    queue_length: u64
 ) -> u64
     requires type_empty.length == type_has_cases.length
     requires type_empty.length == type_cases_left.length
     requires case_owner.length == case_empty.length
-    requires queue_len <= queue.length
-    ensures result <= queue.length
+    requires queue_length <= queue.length
+    ensures queue_length <= result && result <= queue.length
 {
     match is_case {
         false ->
-            match dep_idx < type_empty.length {
-                true -> exclude_type(dep_idx, type_empty, queue, queue_len),
-                false -> queue_len
+            match dependent_index < type_empty.length {
+                true -> exclude_type(dependent_index, type_empty, queue, queue_length),
+                false -> queue_length
             },
         true ->
-            match dep_idx < case_empty.length {
-                false -> queue_len,
+            match dependent_index < case_empty.length {
+                false -> queue_length,
                 true ->
-                    match case_empty[dep_idx] {
-                        true -> queue_len,
+                    match case_empty[dependent_index] {
+                        true -> queue_length,
                         false -> {
-                            case_empty[dep_idx] = true;
-                            let owner: u64 = case_owner[dep_idx] as u64;
+                            case_empty[dependent_index] = true;
+                            let owner: u64 = case_owner[dependent_index] as u64;
                             match owner < type_cases_left.length {
-                                false -> queue_len,
+                                false -> queue_length,
                                 true ->
                                     match type_has_cases[owner] && type_cases_left[owner] > 0u32 {
-                                        false -> queue_len,
+                                        false -> queue_length,
                                         true -> {
-                                            let rem: u32 = type_cases_left[owner] - 1u32;
-                                            type_cases_left[owner] = rem;
-                                            match rem == 0u32 {
-                                                true -> exclude_type(owner, type_empty, queue, queue_len),
-                                                false -> queue_len
+                                            let remaining: u32 = type_cases_left[owner] - 1u32;
+                                            type_cases_left[owner] = remaining;
+                                            match remaining == 0u32 {
+                                                true -> exclude_type(owner, type_empty, queue, queue_length),
+                                                false -> queue_length
                                             }
                                         }
                                     }
@@ -244,77 +246,72 @@ machine notify_dependent(
     }
 }
 
+// Count the complete table, including the immutable prefix. Refuse an
+// unrepresentable slot before writing any of the caller's storage.
 machine check_ids_step(
     contracts: @[TypeContractRow],
     total_len: u64,
-    idx: u64,
-    has_prev: bool,
-    prev_id: u64,
+    index: u64,
+    previous_id: u64,
     dense: bool,
-    added_cases: u64,
-    added_links: u64
+    case_count: u64,
+    link_count: u64
 ) -> InhabitationMeta
     requires total_len <= contracts.length
-    requires idx <= total_len
-    terminates by total_len - idx
+    requires index <= total_len
+    requires case_count <= MAX_TABLE_COUNT
+    requires link_count <= MAX_TABLE_COUNT
+    terminates by total_len - index
 {
-    transition idx == total_len {
+    transition index == total_len {
         true -> InhabitationMeta {
                 type_count: total_len,
-                case_count: added_cases,
-                link_count: added_links,
+                case_count: case_count,
+                link_count: link_count,
                 dense: dense,
-                error_code: 0u8,
+                error_code: EXTEND_OK,
                 error_id: 0u64
             },
         false -> {
-            let row: TypeContractRow = contracts[idx];
-            let bad_order: bool = row.type_id == 0u64 || (has_prev && prev_id >= row.type_id);
-            match bad_order {
-                true -> InhabitationMeta {
+            let row: TypeContractRow = contracts[index];
+            match row.type_id <= previous_id {
+                true ->
+                    InhabitationMeta {
                         type_count: 0u64,
                         case_count: 0u64,
                         link_count: 0u64,
                         dense: false,
-                        error_code: 2u8,
+                        error_code: EXTEND_UNORDERED_ID,
                         error_id: row.type_id
                     },
                 false -> {
-                    let expected_dense_id: u64 = idx + 1u64;
-                    let next_dense: bool = dense && (row.type_id == expected_dense_id);
-                    let c_add: u64 = match row.shape_kind == 1u8 {
+                    let next_dense: bool = dense && row.type_id == index + 1u64;
+                    let added_cases: u64 = match row.shape_kind == SHAPE_SUM {
                         true -> row.case_count as u64,
                         false -> 0u64
                     };
-                    let f_start: u64 = row.field_start as u64;
-                    let f_end: u64 = row.field_end as u64;
-                    let l_add: u64 = match row.shape_kind {
-                        0u8 ->
-                            match f_end >= f_start {
-                                true -> f_end - f_start,
-                                false -> 0u64
-                            },
-                        1u8 ->
-                            match f_end >= f_start {
-                                true -> f_end - f_start,
-                                false -> 0u64
-                            },
-                        2u8 ->
-                            match row.array_length > 0u64 {
+                    let first_field: u64 = row.field_start as u64;
+                    let field_end: u64 = row.field_end as u64;
+                    let added_links: u64 = match (row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM) && first_field <= field_end {
+                        true -> field_end - first_field,
+                        false ->
+                            match row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 {
                                 true -> 1u64,
                                 false -> 0u64
-                            },
-                        _ -> 0u64
+                            }
                     };
-                    let next_cases: u64 = match added_cases <= 1048576u64 && c_add <= 1048576u64 {
-                        true -> added_cases + c_add,
-                        false -> 2097152u64
-                    };
-                    let next_links: u64 = match added_links <= 1048576u64 && l_add <= 1048576u64 {
-                        true -> added_links + l_add,
-                        false -> 2097152u64
-                    };
-                    check_ids_step(contracts, total_len, idx + 1u64, true, row.type_id, next_dense, next_cases, next_links)
+                    match added_cases <= MAX_TABLE_COUNT - case_count && added_links <= MAX_TABLE_COUNT - link_count {
+                        true -> check_ids_step(contracts, total_len, index + 1u64, row.type_id, next_dense, case_count + added_cases, link_count + added_links),
+                        false ->
+                            InhabitationMeta {
+                                type_count: 0u64,
+                                case_count: 0u64,
+                                link_count: 0u64,
+                                dense: false,
+                                error_code: EXTEND_CAPACITY,
+                                error_id: row.type_id
+                            }
+                    }
                 }
             }
         }
@@ -588,7 +585,7 @@ machine init_types_step(
                 false -> 4294967295u32
             };
             type_first_case[idx] = fc;
-            type_first_link[idx] = 4294967295u32;
+            type_first_link[idx] = NO_LINK;
             let c_cnt64: u64 = c_cnt as u64;
             let raw_cases: u64 = match c_cnt64 <= case_owner.length - cur_cases {
                 true -> {
@@ -782,12 +779,12 @@ machine wire_field_slice(
                             )
                         },
                         false ->
-                            match cur_links < link_is_case.length && dep_idx <= 4294967295u64 && cur_links <= 4294967295u64 {
+                            match cur_links < link_is_case.length && dep_idx <= 4294967295u64 && cur_links < MAX_TABLE_COUNT {
                                 true -> {
                                     link_is_case[cur_links] = e.is_case;
                                     link_dependent[cur_links] = dep_idx as u32;
                                     link_next[cur_links] = type_first_link[child_idx];
-                                    type_first_link[child_idx] = cur_links as u32;
+                                    type_first_link[child_idx] = (cur_links + 1u64) as u32;
                                     wire_field_slice(
                                         total_len,
                                         fields,
@@ -982,12 +979,12 @@ machine wire_types_step(
                                             )
                                         },
                                         false ->
-                                            match cur_links < link_is_case.length && idx <= 4294967295u64 && cur_links <= 4294967295u64 {
+                                            match cur_links < link_is_case.length && idx <= 4294967295u64 && cur_links < MAX_TABLE_COUNT {
                                                 true -> {
                                                     link_is_case[cur_links] = false;
                                                     link_dependent[cur_links] = idx as u32;
                                                     link_next[cur_links] = type_first_link[child_idx];
-                                                    type_first_link[child_idx] = cur_links as u32;
+                                                    type_first_link[child_idx] = (cur_links + 1u64) as u32;
                                                     wire_types_step(
                                                         contracts,
                                                         total_len,
@@ -1236,7 +1233,7 @@ machine wire_types_step(
 machine walk_links_step(
     link_id: u32,
     budget: u64,
-    ql: u64,
+    queue_length: u64,
     type_empty: @mutable [bool],
     type_has_cases: @[bool],
     type_cases_left: @mutable [u32],
@@ -1252,25 +1249,35 @@ machine walk_links_step(
     requires case_owner.length == case_empty.length
     requires link_is_case.length == link_dependent.length
     requires link_is_case.length == link_next.length
-    requires ql <= queue.length
+    requires queue_length <= queue.length
     ensures result <= queue.length
     terminates by budget
 {
-    transition link_id == 4294967295u32 || budget == 0u64 {
-        true -> ql,
+    transition link_id == NO_LINK || budget == 0u64 {
+        true -> queue_length,
         false -> {
-            let li: u64 = link_id as u64;
-            match li < link_is_case.length {
-                false -> ql,
+            let link_index: u64 = (link_id as u64) - 1u64;
+            match link_index < link_is_case.length {
+                false -> queue_length,
                 true -> {
-                    let is_c: bool = link_is_case[li];
-                    let dep: u64 = link_dependent[li] as u64;
-                    let nxt: u32 = link_next[li];
-                    let ql2: u64 = notify_dependent(is_c, dep, type_empty, type_has_cases, type_cases_left, case_owner, case_empty, queue, ql);
+                    let is_case: bool = link_is_case[link_index];
+                    let dependent: u64 = link_dependent[link_index] as u64;
+                    let next_link: u32 = link_next[link_index];
+                    let next_length: u64 = notify_dependent(
+                        is_case,
+                        dependent,
+                        type_empty,
+                        type_has_cases,
+                        type_cases_left,
+                        case_owner,
+                        case_empty,
+                        queue,
+                        queue_length
+                    );
                     walk_links_step(
-                        nxt,
+                        next_link,
                         budget - 1u64,
-                        ql2,
+                        next_length,
                         type_empty,
                         type_has_cases,
                         type_cases_left,
@@ -1287,9 +1294,9 @@ machine walk_links_step(
     }
 }
 
-machine bfs_step(
+machine propagate_exclusions(
     cursor: u64,
-    q_len: u64,
+    queue_length: u64,
     max_links: u64,
     type_empty: @mutable [bool],
     type_has_cases: @[bool],
@@ -1310,21 +1317,21 @@ machine bfs_step(
     requires link_is_case.length == link_dependent.length
     requires link_is_case.length == link_next.length
     requires max_links <= link_is_case.length
-    requires cursor <= q_len
-    requires q_len <= queue.length
+    requires cursor <= queue.length
+    requires queue_length <= queue.length
     terminates by queue.length - cursor
 {
-    transition cursor == q_len {
-        true -> q_len,
+    transition cursor >= queue_length {
+        true -> queue_length,
         false -> {
             let node: u64 = queue[cursor] as u64;
-            let next_q: u64 = match node < type_first_link.length {
-                false -> q_len,
+            let next_length: u64 = match node < type_first_link.length {
+                false -> queue_length,
                 true ->
                     walk_links_step(
                         type_first_link[node],
                         max_links,
-                        q_len,
+                        queue_length,
                         type_empty,
                         type_has_cases,
                         type_cases_left,
@@ -1336,29 +1343,21 @@ machine bfs_step(
                         queue
                     )
             };
-            let safe_next_q: u64 = match next_q >= cursor + 1u64 && next_q <= queue.length {
-                true -> next_q,
-                false -> cursor + 1u64
-            };
-            match cursor + 1u64 <= safe_next_q && safe_next_q <= queue.length {
-                true ->
-                    bfs_step(
-                        cursor + 1u64,
-                        safe_next_q,
-                        max_links,
-                        type_empty,
-                        type_has_cases,
-                        type_cases_left,
-                        type_first_link,
-                        case_owner,
-                        case_empty,
-                        link_is_case,
-                        link_dependent,
-                        link_next,
-                        queue
-                    ),
-                false -> q_len
-            }
+            propagate_exclusions(
+                cursor + 1u64,
+                next_length,
+                max_links,
+                type_empty,
+                type_has_cases,
+                type_cases_left,
+                type_first_link,
+                case_owner,
+                case_empty,
+                link_is_case,
+                link_dependent,
+                link_next,
+                queue
+            )
         }
     }
 }
@@ -1415,7 +1414,7 @@ public machine extend_inhabitation(
                 error_id: 0u64
             },
         false ->
-            match total_len > ids.length {
+            match total_len > ids.length || total_len > MAX_TABLE_COUNT || meta.case_count > MAX_TABLE_COUNT || meta.link_count > MAX_TABLE_COUNT {
                 true ->
                     InhabitationMeta {
                         type_count: meta.type_count,
@@ -1426,11 +1425,11 @@ public machine extend_inhabitation(
                         error_id: 0u64
                     },
                 false -> {
-                    let init_prev: u64 = match start > 0u64 {
+                    let previous_id: u64 = match start > 0u64 {
                         true -> ids[start - 1u64],
                         false -> 0u64
                     };
-                    let id_check: InhabitationMeta = check_ids_step(contracts, total_len, start, start > 0u64, init_prev, meta.dense, 0u64, 0u64);
+                    let id_check: InhabitationMeta = check_ids_step(contracts, total_len, start, previous_id, meta.dense, meta.case_count, meta.link_count);
                     match id_check.error_code != 0u8 {
                         true ->
                             InhabitationMeta {
@@ -1443,7 +1442,7 @@ public machine extend_inhabitation(
                             },
                         false -> {
                             let new_dense: bool = id_check.dense;
-                            let cap_ok: bool = (id_check.case_count <= case_owner.length - meta.case_count) && (id_check.link_count <= link_is_case.length - meta.link_count);
+                            let cap_ok: bool = id_check.case_count <= case_owner.length && id_check.link_count <= link_is_case.length;
                             match cap_ok {
                                 false ->
                                     InhabitationMeta {
@@ -1513,19 +1512,14 @@ public machine extend_inhabitation(
                                                 link_next,
                                                 queue
                                             );
-                                            let final_links: u64 = match wired.link_count <= link_is_case.length {
-                                                true -> wired.link_count,
-                                                false -> link_is_case.length
-                                            };
-                                            let prop_q_len: u64 = match wired.case_count <= queue.length {
+                                            let propagation_count: u64 = match wired.case_count <= queue.length {
                                                 true -> wired.case_count,
                                                 false -> queue.length
                                             };
-                                            let safe_max_links: u64 = final_links;
-                                            let _: u64 = bfs_step(
+                                            let _: u64 = propagate_exclusions(
                                                 0u64,
-                                                prop_q_len,
-                                                safe_max_links,
+                                                propagation_count,
+                                                wired.link_count,
                                                 type_empty,
                                                 type_has_cases,
                                                 type_cases_left,
@@ -1540,7 +1534,7 @@ public machine extend_inhabitation(
                                             InhabitationMeta {
                                                 type_count: total_len,
                                                 case_count: final_cases,
-                                                link_count: final_links,
+                                                link_count: wired.link_count,
                                                 dense: new_dense,
                                                 error_code: 0u8,
                                                 error_id: 0u64
