@@ -2789,16 +2789,14 @@ public machine build_identity_table_of_form(
                 @mutable pairs[..],
                 0u64
             );
-            let f_res: AddOpOut = process_forwards_step(
-                forwards,
-                0u64,
-                out_carriers,
-                b_res.carrier_count,
-                out_ops,
-                b_res.op_count,
-                out_op_domains,
-                b_res.domain_count
-            );
+            let f_res: AddOpOut = match should_run_forwarded_binder_rename(b_res.op_count, forwards.length) {
+                true -> process_forwards_step(forwards, 0u64, out_carriers, b_res.carrier_count, out_ops, b_res.op_count, out_op_domains, b_res.domain_count),
+                false -> AddOpOut {
+                        carrier_count: b_res.carrier_count,
+                        op_count: b_res.op_count,
+                        domain_count: b_res.domain_count
+                    }
+            };
             let l_res: LawLoopOut = process_instance_pairs_step(
                 @pairs[..],
                 b_res.pair_count,
@@ -2841,4 +2839,12 @@ public machine build_identity_table_of_form(
             }
         }
     }
+}
+
+// Mirrors the empty-operations fast-path guard in `identity_tables.rs::of_form`.
+public machine should_run_forwarded_binder_rename(
+    operation_count: u64,
+    forwarded_binder_count: u64
+) -> bool {
+    operation_count > 0u64 && forwarded_binder_count > 0u64
 }

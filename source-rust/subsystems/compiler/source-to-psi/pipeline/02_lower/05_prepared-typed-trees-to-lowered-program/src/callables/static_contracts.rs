@@ -210,13 +210,22 @@ impl StaticContracts {
             })
             .map_err(|_| "static record lost its formed complete schema")?;
         let parameter = binding.account.parameter;
-        let position = match self
-            .record_bindings
-            .binary_search_by_key(&symbol_key(parameter), |binding| {
-                symbol_key(binding.parameter)
-            }) {
-            Ok(_) => return Err("static record binder already has its prepared schema"),
-            Err(position) => position,
+        let parameter_key = symbol_key(parameter);
+        let position = match self.record_bindings.last() {
+            Some(last) => match symbol_key(last.parameter).cmp(&parameter_key) {
+                std::cmp::Ordering::Less => self.record_bindings.len(),
+                std::cmp::Ordering::Equal => {
+                    return Err("static record binder already has its prepared schema");
+                }
+                std::cmp::Ordering::Greater => match self
+                    .record_bindings
+                    .binary_search_by_key(&parameter_key, |binding| symbol_key(binding.parameter))
+                {
+                    Ok(_) => return Err("static record binder already has its prepared schema"),
+                    Err(position) => position,
+                },
+            },
+            None => 0,
         };
         // Schema insertion can move its row; its full handle stays stable. Binding
         // rows are append-only, so their ordinal stays valid as instances are added.
@@ -226,7 +235,11 @@ impl StaticContracts {
             binding: self.schemas[schema].bindings.len(),
         };
         self.schemas[schema].bindings.push(binding);
-        self.record_bindings.insert(position, location);
+        if position == self.record_bindings.len() {
+            self.record_bindings.push(location);
+        } else {
+            self.record_bindings.insert(position, location);
+        }
         Ok(())
     }
 
@@ -254,6 +267,9 @@ impl StaticContracts {
         source_reader: Option<&crate::read::Program<'_>>,
         native: &[crate::ExternalProviderCandidate],
     ) -> Checked<(Vec<StaticSchemaQuestion>, Vec<StaticConformanceQuestion>)> {
+        if self.schemas.is_empty() && self.conformances.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
         qualifications.identities = std::mem::take(&mut module.identities).into_builder();
         let schemas = self
             .schemas
