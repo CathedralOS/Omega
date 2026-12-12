@@ -24,6 +24,7 @@ pub(super) fn carry(
     }
     let mut forward = 0;
     let mut reverse = 0;
+    let mut inputs = Vec::new();
     loop {
         // A declared subject passed unchanged into a helper remains that
         // subject. Carry those bindings before reconstructing a measure from
@@ -48,7 +49,7 @@ pub(super) fn carry(
                 if target.ranking.is_some() || site.arguments.len() != target.parameters.len() {
                     continue;
                 }
-                let inputs = forwarded_inputs(source, target, site.arguments);
+                forwarded_inputs_into(source, target, site.arguments, &mut inputs);
                 let Some(ranks) = source.ranking.as_ref().and_then(|ranks| {
                     carry_ranking(ranks, |rank| {
                         substitute(rank, source, target, |slot| {
@@ -141,15 +142,27 @@ fn carry_ranking(
 
 /// Invert only exact formal bindings. If two target formals receive the
 /// same source formal, neither is selected as that measure's identity.
+#[cfg(test)]
 fn forwarded_inputs(
     source: &Signature,
     target: &Signature,
     arguments: &[Expression],
 ) -> Vec<(usize, Option<Expression>)> {
+    let mut inputs = Vec::new();
+    forwarded_inputs_into(source, target, arguments, &mut inputs);
+    inputs
+}
+
+fn forwarded_inputs_into(
+    source: &Signature,
+    target: &Signature,
+    arguments: &[Expression],
+    inputs: &mut Vec<(usize, Option<Expression>)>,
+) {
+    inputs.clear();
     if arguments.is_empty() {
-        return Vec::new();
+        return;
     }
-    let mut bindings = Vec::with_capacity(arguments.len());
     for (position, argument) in arguments.iter().enumerate() {
         // Lending a whole formal again, as `head(items)` does with a view
         // formal, passes the same value under a fresh loan. The component
@@ -175,33 +188,34 @@ fn forwarded_inputs(
         {
             continue;
         }
-        bindings.push((
+        inputs.push((
             slot,
-            Expression {
+            Some(Expression {
                 call_context: argument.call_context,
                 kind: ExpressionKind::Slot(position),
                 result: Some(*received),
                 source: argument.source,
-            },
+            }),
         ));
     }
-    if bindings.is_empty() {
-        return Vec::new();
+    if inputs.len() <= 1 {
+        return;
     }
-    if bindings.len() > 1 {
-        bindings.sort_unstable_by_key(|(slot, _)| *slot);
+    if !inputs.is_sorted_by_key(|(slot, _)| *slot) {
+        inputs.sort_unstable_by_key(|(slot, _)| *slot);
     }
-    let mut inputs: Vec<(usize, Option<Expression>)> = Vec::with_capacity(bindings.len());
-    for (slot, formal) in bindings {
-        if let Some((previous, input)) = inputs.last_mut()
-            && *previous == slot
-        {
-            *input = None;
+    let mut write = 1usize;
+    for read in 1..inputs.len() {
+        if inputs[read].0 == inputs[write - 1].0 {
+            inputs[write - 1].1 = None;
         } else {
-            inputs.push((slot, Some(formal)));
+            if write != read {
+                inputs.swap(write, read);
+            }
+            write += 1;
         }
     }
-    inputs
+    inputs.truncate(write);
 }
 
 fn substitute(
