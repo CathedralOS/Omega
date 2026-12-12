@@ -195,11 +195,17 @@ impl<'plan> PlanApplicationIndex<'plan> {
                 }
             }
         }
-        by_receiver_app.sort_unstable();
+        if by_receiver_app.len() > 1 && !by_receiver_app.is_sorted() {
+            by_receiver_app.sort_unstable();
+        }
         by_receiver_app.dedup();
-        by_unparam_trait.sort_unstable();
+        if by_unparam_trait.len() > 1 && !by_unparam_trait.is_sorted() {
+            by_unparam_trait.sort_unstable();
+        }
         by_unparam_trait.dedup();
-        by_any_trait.sort_unstable();
+        if by_any_trait.len() > 1 && !by_any_trait.is_sorted() {
+            by_any_trait.sort_unstable();
+        }
         by_any_trait.dedup();
         Self {
             by_receiver_app,
@@ -226,7 +232,9 @@ impl<'plan> PlanApplicationIndex<'plan> {
                 push_range(&self.by_receiver_app, application, scratch);
                 push_range(&self.by_unparam_trait, declaration, scratch);
                 if scratch.len() > 1 {
-                    scratch.sort_unstable();
+                    if !scratch.is_sorted() {
+                        scratch.sort_unstable();
+                    }
                     scratch.dedup();
                 }
             }
@@ -290,13 +298,24 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 .rows
                 .first()
                 .is_some_and(|row| source.identities.text(row.requirement_identity).is_empty())
+        } else if source
+            .rows
+            .windows(2)
+            .all(|pair| pair[0].requirement_identity < pair[1].requirement_identity)
+        {
+            source
+                .rows
+                .iter()
+                .any(|row| source.identities.text(row.requirement_identity).is_empty())
         } else {
             let mut applications = source
                 .rows
                 .iter()
                 .map(|row| row.requirement_identity)
                 .collect::<Vec<_>>();
-            applications.sort_unstable();
+            if !applications.is_sorted() {
+                applications.sort_unstable();
+            }
             applications.windows(2).any(|pair| pair[0] == pair[1])
                 || applications
                     .iter()
@@ -321,7 +340,9 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                     .enumerate()
                     .map(|(idx, method)| (method.name.as_str(), method.requirement_identity, idx))
                     .collect();
-                rows.sort_unstable_by_key(|&(name, req, idx)| (name, req, idx));
+                if rows.len() > 1 && !rows.is_sorted_by_key(|&(name, req, idx)| (name, req, idx)) {
+                    rows.sort_unstable_by_key(|&(name, req, idx)| (name, req, idx));
+                }
                 rows
             });
         for binding in &source.rows {
@@ -439,7 +460,11 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                                     .map(|(i, target)| (target.identity_digest(), i))
                                     .collect::<Vec<_>>(),
                             };
-                            entries.sort_unstable_by_key(|(digest, _)| *digest.as_bytes());
+                            if entries.len() > 1
+                                && !entries.is_sorted_by_key(|(digest, _)| *digest.as_bytes())
+                            {
+                                entries.sort_unstable_by_key(|(digest, _)| *digest.as_bytes());
+                            }
                             entries
                         });
                         let first = index
@@ -565,7 +590,9 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 continue;
             }
             if uncovered.len() > 1 {
-                uncovered.sort_unstable();
+                if !uncovered.is_sorted() {
+                    uncovered.sort_unstable();
+                }
                 uncovered.dedup();
             }
             for entry in &uncovered {
@@ -657,7 +684,9 @@ fn collect_uncovered_reachable_entries<'a>(
         }
     }
     if uncovered.len() > 1 {
-        uncovered.sort_unstable();
+        if !uncovered.is_sorted() {
+            uncovered.sort_unstable();
+        }
         uncovered.dedup();
     }
 }
@@ -675,7 +704,9 @@ fn exact_selected_synchronous_plans<'plan>(
             .filter(|(_, plan)| !plan.name.is_empty())
             .map(|(index, plan)| ((*plan as *const ProviderPlan) as usize, index))
             .collect();
-        by_ptr.sort_unstable();
+        if by_ptr.len() > 1 && !by_ptr.is_sorted() {
+            by_ptr.sort_unstable();
+        }
         let mut is_dup = vec![false; input.len()];
         for window in by_ptr.windows(2) {
             if window[0].0 == window[1].0 {
@@ -739,15 +770,22 @@ fn exact_selected_synchronous_plans<'plan>(
             continue;
         }
         let schema_identity = plan.schema.selection_slot_identity();
-        match seen_schemas.binary_search(&schema_identity) {
-            Ok(_) => {
-                diagnostics.push(diagnostics::Diagnostic::error(format!(
-                    "selected synchronous-invocation schema `{}` is realized by more than one selected ProviderPlan",
-                    plan.schema.identity_text(plan.schema.declaration.trait_name),
-                )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
-                continue;
+        if seen_schemas
+            .last()
+            .is_none_or(|last| *last < schema_identity)
+        {
+            seen_schemas.push(schema_identity);
+        } else {
+            match seen_schemas.binary_search(&schema_identity) {
+                Ok(_) => {
+                    diagnostics.push(diagnostics::Diagnostic::error(format!(
+                        "selected synchronous-invocation schema `{}` is realized by more than one selected ProviderPlan",
+                        plan.schema.identity_text(plan.schema.declaration.trait_name),
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
+                    continue;
+                }
+                Err(pos) => seen_schemas.insert(pos, schema_identity),
             }
-            Err(pos) => seen_schemas.insert(pos, schema_identity),
         }
     }
 

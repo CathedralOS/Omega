@@ -93,7 +93,9 @@ impl TerminalTargetProviderSelection {
         }
         if self.checked_candidates != expected {
             let mut supplied = self.checked_candidates.iter().collect::<Vec<_>>();
-            supplied.sort();
+            if supplied.len() > 1 && !supplied.is_sorted() {
+                supplied.sort_unstable();
+            }
             if !supplied.into_iter().eq(&expected) {
                 return Err(
                     "checked installations differ from the complete canonical selected-provider roster"
@@ -124,7 +126,9 @@ pub fn admit_selected_checked_providers_with_analyses(
         supplied.extend(matched.installations());
     }
     if supplied.len() > 1 {
-        supplied.sort();
+        if !supplied.is_sorted() {
+            supplied.sort_unstable();
+        }
         supplied.dedup();
     }
     admit_checked_roster(artifact, target, selected, &supplied, analyses)
