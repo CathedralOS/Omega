@@ -196,9 +196,7 @@ public machine canonical_stage03_append_checked(
     prov: @|ptab|::ProviderTable,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !module.ok {
         true -> false,
         _ -> {

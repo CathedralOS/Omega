@@ -1,0 +1,102 @@
+use package_review.omg as pr;
+
+public trait Stage08PackageReviewTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_normalize_roots_and_cache_lookup()
+    satisfies Stage08PackageReviewTests::run
+    crashes? Trap
+{
+    let bodies: [u32; 4] = [7u32, 3u32, 7u32, 1u32];
+    mutable roots: [u32; 6];
+    let n: u64 = |pr|::normalize_review_roots(true, 3u32, @bodies[..], @mutable roots[..]);
+    expect_true(n == 3u64);
+    expect_true(roots[0] == 1u32 && roots[1] == 3u32 && roots[2] == 7u32);
+
+    let cache: [|pr|::CachedRootEntry; 2] = [
+        |pr|::CachedRootEntry { root_hash: 100u64, result_offset: 0u32, result_count: 2u32 },
+        |pr|::CachedRootEntry { root_hash: 300u64, result_offset: 2u32, result_count: 1u32 }
+    ];
+    let hit: |pr|::CacheLookupResult = |pr|::lookup_cached_root_set(@cache[..], 2u64, 300u64);
+    let miss: |pr|::CacheLookupResult = |pr|::lookup_cached_root_set(@cache[..], 2u64, 200u64);
+    expect_true(hit.found && hit.slot == 1u64 && hit.result_offset == 2u32 && hit.result_count == 1u32);
+    expect_true(!miss.found && miss.slot == 1u64);
+}
+
+public machine test_compute_numeric_requirements_exact_fallback_and_empty()
+    satisfies Stage08PackageReviewTests::run
+    crashes? Trap
+{
+    let boundaries: [|pr|::BoundaryDecl; 4] = [
+        |pr|::BoundaryDecl { boundary_id: 10u32, is_numeric_primitive: true },
+        |pr|::BoundaryDecl { boundary_id: 20u32, is_numeric_primitive: false },
+        |pr|::BoundaryDecl { boundary_id: 5u32, is_numeric_primitive: true },
+        |pr|::BoundaryDecl { boundary_id: 30u32, is_numeric_primitive: true }
+    ];
+    let reached: [u32; 2] = [1u32, 2u32];
+    let calls: [|pr|::MachineBoundaryCall; 4] = [
+        |pr|::MachineBoundaryCall { machine_id: 1u32, boundary_id: 30u32 },
+        |pr|::MachineBoundaryCall { machine_id: 2u32, boundary_id: 20u32 },
+        |pr|::MachineBoundaryCall { machine_id: 2u32, boundary_id: 5u32 },
+        |pr|::MachineBoundaryCall { machine_id: 9u32, boundary_id: 10u32 }
+    ];
+    mutable scratch: [u32; 8];
+    mutable out: [u32; 8];
+
+    // 1. Empty roots short-circuits to 0 demanded boundaries.
+    let r_empty: |pr|::NumericReviewResult = |pr|::compute_numeric_requirements(
+        0u64,
+        @boundaries[..],
+        true,
+        @reached[..],
+        2u64,
+        @calls[..],
+        @mutable scratch[..],
+        @mutable out[..]
+    );
+    expect_true(r_empty.status == |pr|::REVIEW_OK && r_empty.count == 0u64);
+
+    // 2. Exact call closure returns only reached numeric primitives [5, 30] in sorted order.
+    let r_exact: |pr|::NumericReviewResult = |pr|::compute_numeric_requirements(
+        2u64,
+        @boundaries[..],
+        true,
+        @reached[..],
+        2u64,
+        @calls[..],
+        @mutable scratch[..],
+        @mutable out[..]
+    );
+    expect_true(r_exact.status == |pr|::REVIEW_OK && r_exact.count == 2u64);
+    expect_true(out[0] == 5u32 && out[1] == 30u32);
+
+    // 3. Conservative fallback (no exact closure) returns all declared numeric primitives [5, 10, 30].
+    let r_all: |pr|::NumericReviewResult = |pr|::compute_numeric_requirements(
+        2u64,
+        @boundaries[..],
+        false,
+        @reached[..],
+        2u64,
+        @calls[..],
+        @mutable scratch[..],
+        @mutable out[..]
+    );
+    expect_true(r_all.status == |pr|::REVIEW_OK && r_all.count == 3u64);
+    expect_true(out[0] == 5u32 && out[1] == 10u32 && out[2] == 30u32);
+}
