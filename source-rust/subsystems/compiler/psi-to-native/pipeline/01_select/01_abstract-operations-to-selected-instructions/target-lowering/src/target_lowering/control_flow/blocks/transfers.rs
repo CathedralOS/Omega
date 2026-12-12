@@ -78,12 +78,20 @@ pub(crate) fn re_home_bound_references(
                 continue;
             }
             let destination = (parameter.place, relative.to_vec());
-            let duplicate_source = !copies && selected_sources.contains(source);
-            let duplicate_destination = destinations.contains(&destination);
+            let source_insert_index = if copies {
+                None
+            } else {
+                match selected_sources.binary_search(source) {
+                    Ok(_) => return Err(LoweringError::unsupported_control_flow(function.machine)),
+                    Err(insert_index) => Some(insert_index),
+                }
+            };
+            let destination_insert_index = match destinations.binary_search(&destination) {
+                Ok(_) => return Err(LoweringError::unsupported_control_flow(function.machine)),
+                Err(insert_index) => insert_index,
+            };
             if references::leaf_referent(types, parameter.structural_type, relative)
                 != Some(descriptor.referent)
-                || duplicate_source
-                || duplicate_destination
                 || (copies
                     && !types
                         .get(descriptor.carrier_type)
@@ -99,10 +107,10 @@ pub(crate) fn re_home_bound_references(
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
-            if !copies {
-                selected_sources.push(source.clone());
+            if let Some(insert_index) = source_insert_index {
+                selected_sources.insert(insert_index, source.clone());
             }
-            destinations.push(destination.clone());
+            destinations.insert(destination_insert_index, destination.clone());
             captured.push((
                 source.clone(),
                 destination,
@@ -112,11 +120,16 @@ pub(crate) fn re_home_bound_references(
             ));
         }
     }
-    live.references.retain(|(root, _), _| {
-        !parameters.iter().any(|parameter| {
-            parameter.place == *root && parameter.access == terminal_psi::StructuralAccess::Owned
-        })
-    });
+    let mut owned_parameter_places = arena::IdSet::new();
+    for parameter in parameters {
+        if parameter.access == terminal_psi::StructuralAccess::Owned {
+            owned_parameter_places.insert(parameter.place);
+        }
+    }
+    if !owned_parameter_places.is_empty() {
+        live.references
+            .retain(|(root, _), _| !owned_parameter_places.contains(*root));
+    }
     for source in &selected_sources {
         live.references.remove(source);
     }

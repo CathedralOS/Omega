@@ -520,7 +520,7 @@ impl<'a> ScalarValues<'a> {
             return Some(inserted_value.clone());
         }
         if !self.overflow.is_empty()
-            && let Some((_, inserted_value)) = self.overflow.iter().find(|(id, _)| id == value)
+            && let Some(inserted_value) = find_sorted_overflow(&self.overflow, value)
         {
             return Some(inserted_value.clone());
         }
@@ -624,7 +624,7 @@ impl<'a> ScalarValues<'a> {
         if self.inserted.is_none() {
             self.inserted = Some((id, value));
         } else {
-            self.overflow.push((id, value));
+            insert_sorted_overflow(&mut self.overflow, id, value);
         }
         None
     }
@@ -637,12 +637,39 @@ impl<'a> ScalarValues<'a> {
         {
             return self.inserted.take().map(|(_, value)| value);
         }
-        let position = self
-            .overflow
-            .iter()
-            .position(|(inserted_id, _)| inserted_id == id)?;
-        Some(self.overflow.swap_remove(position).1)
+        remove_sorted_overflow(&mut self.overflow, id)
     }
+}
+
+fn find_sorted_overflow<'a>(
+    overflow: &'a [(ValueId, KnownScalar)],
+    value: &ValueId,
+) -> Option<&'a KnownScalar> {
+    let entry_index = overflow.binary_search_by_key(value, |(id, _)| *id).ok()?;
+    Some(&overflow[entry_index].1)
+}
+
+fn insert_sorted_overflow(
+    overflow: &mut Vec<(ValueId, KnownScalar)>,
+    id: ValueId,
+    value: KnownScalar,
+) {
+    if overflow.last().is_none_or(|(last_id, _)| *last_id < id) {
+        overflow.push((id, value));
+    } else {
+        let insert_index = overflow.partition_point(|(existing_id, _)| *existing_id < id);
+        overflow.insert(insert_index, (id, value));
+    }
+}
+
+fn remove_sorted_overflow(
+    overflow: &mut Vec<(ValueId, KnownScalar)>,
+    id: &ValueId,
+) -> Option<KnownScalar> {
+    let entry_index = overflow
+        .binary_search_by_key(id, |(inserted_id, _)| *inserted_id)
+        .ok()?;
+    Some(overflow.remove(entry_index).1)
 }
 
 pub(crate) fn scalar_values<'a>(
@@ -755,4 +782,63 @@ fn record_view_result(
     established_home(live, psi_operation, result, structural_types, machine)?;
     provenance.operations.push(psi_operation);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorted_overflow_supports_find_insert_and_remove() {
+        let mut overflow = Vec::new();
+
+        let id_5 = ValueId::new(5).unwrap();
+        let id_10 = ValueId::new(10).unwrap();
+        let id_15 = ValueId::new(15).unwrap();
+        let id_20 = ValueId::new(20).unwrap();
+        let id_30 = ValueId::new(30).unwrap();
+
+        insert_sorted_overflow(&mut overflow, id_20, KnownScalar::Boolean(true));
+        insert_sorted_overflow(&mut overflow, id_30, KnownScalar::Boolean(false));
+        insert_sorted_overflow(&mut overflow, id_10, KnownScalar::Boolean(true));
+        insert_sorted_overflow(&mut overflow, id_15, KnownScalar::Boolean(false));
+        insert_sorted_overflow(&mut overflow, id_5, KnownScalar::Boolean(true));
+
+        assert!(overflow.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert!(matches!(
+            find_sorted_overflow(&overflow, &id_5),
+            Some(KnownScalar::Boolean(true))
+        ));
+        assert!(matches!(
+            find_sorted_overflow(&overflow, &id_15),
+            Some(KnownScalar::Boolean(false))
+        ));
+        assert!(matches!(
+            find_sorted_overflow(&overflow, &id_30),
+            Some(KnownScalar::Boolean(false))
+        ));
+
+        assert!(matches!(
+            remove_sorted_overflow(&mut overflow, &id_15),
+            Some(KnownScalar::Boolean(false))
+        ));
+        assert!(find_sorted_overflow(&overflow, &id_15).is_none());
+        assert!(matches!(
+            remove_sorted_overflow(&mut overflow, &id_5),
+            Some(KnownScalar::Boolean(true))
+        ));
+        assert!(remove_sorted_overflow(&mut overflow, &id_5).is_none());
+        assert!(matches!(
+            find_sorted_overflow(&overflow, &id_10),
+            Some(KnownScalar::Boolean(true))
+        ));
+        assert!(matches!(
+            find_sorted_overflow(&overflow, &id_20),
+            Some(KnownScalar::Boolean(true))
+        ));
+        assert!(matches!(
+            find_sorted_overflow(&overflow, &id_30),
+            Some(KnownScalar::Boolean(false))
+        ));
+    }
 }

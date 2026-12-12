@@ -344,6 +344,104 @@ machine find_scalar_loop(
     }
 }
 
+machine find_overflow_position_sorted(
+    entries: @[ScalarEntry; 16],
+    entry_count: u64,
+    value_id: u64
+) -> u64
+    requires entry_count <= MAX_VALUES
+    ensures result <= entry_count
+{
+    search_span(entries, entry_count, value_id, 0u64, entry_count)
+
+    machine search_span(
+        entries: @[ScalarEntry; 16],
+        limit_count: u64,
+        value_id: u64,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= MAX_VALUES && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition (span_length == 0u64) {
+            true -> low_index,
+            false -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length && half_span <= limit_count - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        match entries[mid_index].value_id < value_id {
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                let step_count: u64 = half_span + 1u64;
+                                let remaining_span: u64 = span_length - step_count;
+                                match next_low <= limit_count && remaining_span <= limit_count - next_low {
+                                    true -> search_span(entries, limit_count, value_id, next_low, remaining_span),
+                                    false -> limit_count
+                                }
+                            },
+                            false -> search_span(entries, limit_count, value_id, low_index, half_span)
+                        }
+                    },
+                    false -> low_index
+                }
+            }
+        }
+    }
+}
+
+machine find_overflow_sorted(
+    entries: @[ScalarEntry; 16],
+    entry_count: u64,
+    value_id: u64
+) -> ScalarEntry
+    requires entry_count <= MAX_VALUES
+{
+    let entry_index: u64 = find_overflow_position_sorted(entries, entry_count, value_id);
+    match entry_index < entry_count && entries[entry_index].value_id == value_id {
+        true -> entries[entry_index],
+        _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
+    }
+}
+
+machine shift_overflow_right(
+    entries: @mutable [ScalarEntry; 16],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires insert_index <= cursor_index && cursor_index < MAX_VALUES
+    terminates by cursor_index - insert_index
+{
+    transition cursor_index > insert_index {
+        true -> {
+            let prev_index: u64 = cursor_index - 1u64;
+            entries[cursor_index] = entries[prev_index];
+            shift_overflow_right(entries, insert_index, prev_index)
+        },
+        false -> {}
+    }
+}
+
+machine shift_overflow_left(
+    entries: @mutable [ScalarEntry; 16],
+    entry_index: u64,
+    new_count: u64
+)
+    requires new_count < MAX_VALUES && entry_index <= new_count
+    terminates by new_count - entry_index
+{
+    transition entry_index < new_count {
+        true -> {
+            let next_index: u64 = entry_index + 1u64;
+            entries[entry_index] = entries[next_index];
+            shift_overflow_left(entries, next_index, new_count)
+        },
+        false -> {}
+    }
+}
+
 public machine scalar_values_get(
     table: @ScalarValuesTable,
     value_id: u64
@@ -358,7 +456,7 @@ public machine scalar_values_get(
                 payload: table.inserted_payload
             },
         _ -> {
-            let ov: ScalarEntry = find_scalar_loop(@table.overflow, table.overflow_count, value_id);
+            let ov: ScalarEntry = find_overflow_sorted(@table.overflow, table.overflow_count, value_id);
             match ov.kind != SCALAR_NONE {
                 true -> ov,
                 _ -> find_scalar_loop(@table.live, table.live_count, value_id)
@@ -391,9 +489,25 @@ public machine scalar_values_insert(
                 _ ->
                     match table.overflow_count < MAX_VALUES {
                         true -> {
-                            table.overflow[table.overflow_count] = entry;
-                            table.overflow_count = table.overflow_count + 1u64;
-                            true
+                            let current_count: u64 = table.overflow_count;
+                            let append_at_tail: bool = match current_count == 0u64 {
+                                true -> true,
+                                false -> table.overflow[current_count - 1u64].value_id < entry.value_id
+                            };
+                            match append_at_tail {
+                                true -> {
+                                    table.overflow[current_count] = entry;
+                                    table.overflow_count = current_count + 1u64;
+                                    true
+                                },
+                                false -> {
+                                    let insert_index: u64 = find_overflow_position_sorted(@table.overflow, current_count, entry.value_id);
+                                    shift_overflow_right(@mutable table.overflow, insert_index, current_count);
+                                    table.overflow[insert_index] = entry;
+                                    table.overflow_count = current_count + 1u64;
+                                    true
+                                }
+                            }
                         },
                         _ -> false
                     }
@@ -404,7 +518,12 @@ public machine scalar_values_insert(
 public machine scalar_values_remove_inserted(
     table: @mutable ScalarValuesTable,
     value_id: u64
-) -> ScalarEntry {
+) -> ScalarEntry
+    requires table.overflow_count <= MAX_VALUES
+    requires table.live_count <= MAX_VALUES
+    ensures table.overflow_count <= MAX_VALUES
+    ensures table.live_count <= MAX_VALUES
+{
     match table.has_inserted && table.inserted_id == value_id {
         true -> {
             let res: ScalarEntry = ScalarEntry {
@@ -415,7 +534,20 @@ public machine scalar_values_remove_inserted(
             table.has_inserted = false;
             res
         },
-        _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
+        _ -> {
+            let current_count: u64 = table.overflow_count;
+            let entry_index: u64 = find_overflow_position_sorted(@table.overflow, current_count, value_id);
+            match entry_index < current_count && table.overflow[entry_index].value_id == value_id {
+                true -> {
+                    let removed_entry: ScalarEntry = table.overflow[entry_index];
+                    let new_count: u64 = current_count - 1u64;
+                    shift_overflow_left(@mutable table.overflow, entry_index, new_count);
+                    table.overflow_count = new_count;
+                    removed_entry
+                },
+                _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
+            }
+        }
     }
 }
 
@@ -646,8 +778,7 @@ public machine propagate_reference_bearing_types_csr(
                 offsets[slot_index] = 0u64;
                 zero_u64_prefix(offsets, limit, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -684,8 +815,7 @@ public machine propagate_reference_bearing_types_csr(
                     _ -> count_reverse_degrees(edge_rows, n, offsets, edge_index + 1u64)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -710,8 +840,7 @@ public machine propagate_reference_bearing_types_csr(
                 offsets[slot_index + 1u64] = next_offset;
                 prefix_sum_reverse_offsets(offsets, cursors, n, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -744,8 +873,7 @@ public machine propagate_reference_bearing_types_csr(
                     _ -> scatter_reverse_parents(edge_rows, n, cursors, parents, edge_index + 1u64)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
