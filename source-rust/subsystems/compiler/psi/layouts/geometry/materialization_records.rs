@@ -70,14 +70,20 @@ pub mod field_identities {
                 }
                 Ordering::Greater => {}
             }
-            let last = self.entries[self.entries.len() - 1];
+            let last_index = self.entries.len() - 1;
+            let last = self.entries[last_index];
             if cmp_field_key_parts(key, &last.field, last.member_identity) == Ordering::Greater {
                 let len = self.entries.len();
                 return len..len;
             }
-            let start = self.entries.partition_point(|entry| {
-                cmp_field_key_parts(key, &entry.field, entry.member_identity) == Ordering::Greater
-            });
+            let start = if last_index == 1 {
+                1
+            } else {
+                1 + self.entries[1..].partition_point(|entry| {
+                    cmp_field_key_parts(key, &entry.field, entry.member_identity)
+                        == Ordering::Greater
+                })
+            };
             if self.entries.get(start).is_none_or(|entry| {
                 cmp_field_key_parts(key, &entry.field, entry.member_identity) != Ordering::Equal
             }) {
@@ -142,16 +148,20 @@ pub mod field_identities {
                 Ordering::Equal => return Some(first.1.value),
                 Ordering::Greater => {}
             }
-            let last = &self.by_key[self.by_key.len() - 1];
+            let last_index = self.by_key.len() - 1;
+            let last = &self.by_key[last_index];
             match key.cmp(&last.0) {
                 Ordering::Greater => return None,
                 Ordering::Equal => return Some(last.1.value),
                 Ordering::Less => {}
             }
-            self.by_key
+            if last_index <= 1 {
+                return None;
+            }
+            self.by_key[1..last_index]
                 .binary_search_by(|(existing, _)| existing.cmp(key))
                 .ok()
-                .map(|field_index| self.by_key[field_index].1.value)
+                .map(|offset| self.by_key[1 + offset].1.value)
         }
 
         pub fn named(&self, name: &str) -> Option<&'fields Field> {
@@ -161,16 +171,20 @@ pub mod field_identities {
                 Ordering::Equal => return Some(first.1),
                 Ordering::Greater => {}
             }
-            let last = &self.by_name[self.by_name.len() - 1];
+            let last_index = self.by_name.len() - 1;
+            let last = &self.by_name[last_index];
             match name.cmp(last.0) {
                 Ordering::Greater => return None,
                 Ordering::Equal => return Some(last.1),
                 Ordering::Less => {}
             }
-            self.by_name
+            if last_index <= 1 {
+                return None;
+            }
+            self.by_name[1..last_index]
                 .binary_search_by_key(&name, |&(existing, _)| existing)
                 .ok()
-                .map(|field_index| self.by_name[field_index].1)
+                .map(|offset| self.by_name[1 + offset].1)
         }
 
         pub fn fields_by_key(
@@ -270,9 +284,13 @@ pub mod field_identities {
             Ordering::Equal => return Some(last_index),
             Ordering::Greater => {}
         }
-        by_key
+        if last_index <= 1 {
+            return None;
+        }
+        by_key[1..last_index]
             .binary_search_by(|(existing, _)| cmp_field_key_parts(existing, field, member_identity))
             .ok()
+            .map(|offset| 1 + offset)
     }
 
     pub fn validate_supplied_field_coverage<Field>(

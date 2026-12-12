@@ -524,21 +524,26 @@ impl ValidatedAccessFields {
         if self.fields.len() == 1 {
             return None;
         }
-        let last = &self.fields[self.fields.len() - 1];
+        let last_index = self.fields.len() - 1;
+        let last = &self.fields[last_index];
         if last.key == key {
             return Some(last);
+        }
+        if last_index <= 1 {
+            return None;
         }
         if let Some(entry) = self.fields.get(key.slot as usize)
             && entry.key == key
         {
             return Some(entry);
         }
-        self.fields
+        let interior = &self.fields[1..last_index];
+        interior
             .binary_search_by_key(&key.slot, |entry| entry.key.slot)
             .ok()
-            .map(|index| &self.fields[index])
+            .map(|index| &interior[index])
             .filter(|entry| entry.key == key)
-            .or_else(|| self.fields.iter().find(|entry| entry.key == key))
+            .or_else(|| interior.iter().find(|entry| entry.key == key))
     }
 
     pub fn field_descriptors(&self) -> &[FieldAccessDescriptor] {
@@ -554,21 +559,26 @@ impl ValidatedAccessFields {
         if self.field_regions.len() == 1 {
             return None;
         }
-        let last = &self.field_regions[self.field_regions.len() - 1];
+        let last_index = self.field_regions.len() - 1;
+        let last = &self.field_regions[last_index];
         if last.key == key {
             return Some(last);
+        }
+        if last_index <= 1 {
+            return None;
         }
         if let Some(region) = self.field_regions.get(key.slot as usize)
             && region.key == key
         {
             return Some(region);
         }
-        self.field_regions
+        let interior = &self.field_regions[1..last_index];
+        interior
             .binary_search_by_key(&key.slot, |region| region.key.slot)
             .ok()
-            .map(|index| &self.field_regions[index])
+            .map(|index| &interior[index])
             .filter(|region| region.key == key)
-            .or_else(|| self.field_regions.iter().find(|region| region.key == key))
+            .or_else(|| interior.iter().find(|region| region.key == key))
     }
 
     pub fn field_regions(&self) -> &[FieldRegion] {

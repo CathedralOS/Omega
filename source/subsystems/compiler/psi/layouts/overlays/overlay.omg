@@ -365,13 +365,18 @@ public machine overlay_member_group_lookup(
                     match record == first.record && field == first.field {
                         true -> first.group_idx,
                         false -> {
-                            let last: OverlayMemberRow = rows[len - 1u64];
+                            let last_idx: u64 = len - 1u64;
+                            let last: OverlayMemberRow = rows[last_idx];
                             match record > last.record || (record == last.record && field > last.field) {
                                 true -> GROUP_NOT_FOUND,
                                 false ->
                                     match record == last.record && field == last.field {
                                         true -> last.group_idx,
-                                        false -> member_bsearch_step(rows, 0u64, len, record, field)
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> GROUP_NOT_FOUND,
+                                                false -> member_bsearch_step(rows, 1u64, last_idx - 1u64, record, field)
+                                            }
                                     }
                             }
                         }

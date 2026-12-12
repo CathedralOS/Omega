@@ -476,17 +476,21 @@ public machine find_field_descriptor_by_key(
                                                 true -> last_pos,
                                                 false -> fields.length
                                             },
-                                        false -> {
-                                            let probe: u64 = key.slot as u64;
-                                            transition probe < fields.length {
-                                                true ->
-                                                    match access_field_key_equals(fields[probe].key, key) {
-                                                        true -> probe,
-                                                        false -> bsearch_descriptor(fields, key, 0u64, fields.length)
-                                                    },
-                                                false -> bsearch_descriptor(fields, key, 0u64, fields.length)
+                                        false ->
+                                            match last_pos <= 1u64 {
+                                                true -> fields.length,
+                                                false -> {
+                                                    let probe: u64 = key.slot as u64;
+                                                    transition probe < fields.length {
+                                                        true ->
+                                                            match access_field_key_equals(fields[probe].key, key) {
+                                                                true -> probe,
+                                                                false -> bsearch_descriptor(fields, key, 1u64, last_pos - 1u64)
+                                                            },
+                                                        false -> bsearch_descriptor(fields, key, 1u64, last_pos - 1u64)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }
@@ -568,17 +572,21 @@ public machine find_field_region_by_key(
                                                 true -> last_pos,
                                                 false -> regions.length
                                             },
-                                        false -> {
-                                            let probe: u64 = key.slot as u64;
-                                            transition probe < regions.length {
-                                                true ->
-                                                    match access_field_key_equals(regions[probe].key, key) {
-                                                        true -> probe,
-                                                        false -> bsearch_region(regions, key, 0u64, regions.length)
-                                                    },
-                                                false -> bsearch_region(regions, key, 0u64, regions.length)
+                                        false ->
+                                            match last_pos <= 1u64 {
+                                                true -> regions.length,
+                                                false -> {
+                                                    let probe: u64 = key.slot as u64;
+                                                    transition probe < regions.length {
+                                                        true ->
+                                                            match access_field_key_equals(regions[probe].key, key) {
+                                                                true -> probe,
+                                                                false -> bsearch_region(regions, key, 1u64, last_pos - 1u64)
+                                                            },
+                                                        false -> bsearch_region(regions, key, 1u64, last_pos - 1u64)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }

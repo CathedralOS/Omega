@@ -77,6 +77,22 @@ pub(crate) mod resource_compatibility {
         })
     }
 
+    pub(super) fn partition_point_regions(regions: &[ResourceRegion], target_offset: u64) -> usize {
+        let Some((first, rest)) = regions.split_first() else {
+            return 0;
+        };
+        if first.offset + first.length > target_offset {
+            return 0;
+        }
+        let Some((last, middle)) = rest.split_last() else {
+            return 1;
+        };
+        if last.offset + last.length <= target_offset {
+            return regions.len();
+        }
+        1 + middle.partition_point(|region| region.offset + region.length <= target_offset)
+    }
+
     pub fn require_stable_region_supply(
         profile: &ValidatedResourceProfile,
         byte_offset: u64,
@@ -93,9 +109,7 @@ pub(crate) mod resource_compatibility {
             return Ok(());
         }
         let mut covered = byte_offset;
-        let start_idx = profile
-            .regions
-            .partition_point(|region| region.offset + region.length <= byte_offset);
+        let start_idx = partition_point_regions(&profile.regions, byte_offset);
         for region in &profile.regions[start_idx..] {
             if covered == end {
                 break;
@@ -228,9 +242,8 @@ pub(crate) mod resource_compatibility {
                         descriptor.field
                     ))
                 })?;
-            let region_idx = profile.regions.partition_point(|region| {
-                region.offset + region.length <= descriptor.container_byte_offset
-            });
+            let region_idx =
+                partition_point_regions(&profile.regions, descriptor.container_byte_offset);
             let region = profile
                 .regions
                 .get(region_idx)
@@ -291,8 +304,7 @@ pub(crate) mod resource_compatibility {
                 let end = offset + region.byte_length;
                 let mut supply_idx = 0usize;
                 while offset < end {
-                    supply_idx += profile.regions[supply_idx..]
-                        .partition_point(|supply| supply.offset + supply.length <= offset);
+                    supply_idx += partition_point_regions(&profile.regions[supply_idx..], offset);
                     let supply = profile
                         .regions
                         .get(supply_idx)
@@ -537,9 +549,8 @@ pub(crate) mod resource_profile {
                     self.length
                 )));
             }
-            let start_idx = self
-                .regions
-                .partition_point(|region| region.offset + region.length <= offset);
+            let start_idx =
+                super::resource_compatibility::partition_point_regions(&self.regions, offset);
             let mut regions = Vec::new();
             for region in &self.regions[start_idx..] {
                 if region.offset >= end {
