@@ -419,8 +419,8 @@ impl FlowAdapter<'_> {
                 // value terminates control without producing a normal result of
                 // `expected`, so treat it like `EliminateEmpty`.
                 let uninhabited = crate::inhabitation::Inhabitation::prepare(
-                    &crate::inhabitation::TerminalContracts::new(
-                        self.module.types.structural_types.iter(),
+                    &crate::inhabitation::TerminalContracts::from_slice(
+                        &self.module.types.structural_types,
                     ),
                 )
                 .ok()
