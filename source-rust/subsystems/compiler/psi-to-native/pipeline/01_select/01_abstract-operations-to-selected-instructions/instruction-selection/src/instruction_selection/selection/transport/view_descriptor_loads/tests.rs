@@ -3162,3 +3162,153 @@ fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
     assert!(cyclic_cfg.in_loop[0] && cyclic_cfg.in_loop[1] && !cyclic_cfg.in_loop[2]);
     assert_eq!(super::entry_block_without_predecessors(&acyclic), None);
 }
+
+#[test]
+fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
+    use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
+
+    let make_succ = |target: u32, src_block: u64| selected_instructions::SelectedSuccessor {
+        role: selected_instructions::SelectedSuccessorRole::Semantic,
+        psi_edge: None,
+        block: SelectedBlockId(target),
+        source_target: BlockId::new(src_block).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+
+    // Create > 64 FP virtual registers in one loop so the bitset liveness path
+    // exercises multi-word (`word_count >= 2`) bit operations while keeping peak
+    // live FP count small (each temporary dies immediately after use), plus two
+    // duplicate float constant materializations to exercise linear compaction.
+    let fp_class = RegisterClassId(1);
+    let mut vregs: Vec<VirtualRegister> = Vec::new();
+    let mut loop_insts: Vec<SelectedInstruction> = Vec::new();
+    let mut next_inst_id = 1u32;
+
+    let push_fp_vreg = |vregs: &mut Vec<VirtualRegister>, inst_id: u32| -> u32 {
+        let id = vregs.len() as u32;
+        vregs.push(VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+            class: fp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(inst_id),
+                source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        id
+    };
+
+    // Seed 70 short-lived FP constants (distinct bits, only 1 live at a time except the
+    // two duplicates of `0x3ff0_0000_0000_0000` which we want hoisted and deduplicated).
+    let hot_bits = 0x3ff0_0000_0000_0000u64;
+    let mut cond_gpr = 0u32;
+    for pair_idx in 0u64..70 {
+        let bits = if pair_idx == 0 || pair_idx == 69 {
+            hot_bits
+        } else {
+            0x4000_0000_0000_0000u64 + pair_idx
+        };
+        let mat_id = next_inst_id;
+        next_inst_id += 1;
+        let fp_reg = push_fp_vreg(&mut vregs, mat_id);
+        loop_insts.push(inst(
+            mat_id,
+            SelectedInstructionKind::MaterializeScalarFloatImmediate {
+                format: IeeeFloatFormat::Binary64,
+                bits,
+            },
+            vec![op(0, fp_reg, RegisterOperandAccess::Def)],
+        ));
+
+        let to_bits_id = next_inst_id;
+        next_inst_id += 1;
+        let gpr_reg = vregs.len() as u32;
+        vregs.push(vreg(
+            gpr_reg,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(to_bits_id),
+                source_value: ValueId::new(u64::from(gpr_reg) + 1).unwrap(),
+            },
+        ));
+        loop_insts.push(inst(
+            to_bits_id,
+            SelectedInstructionKind::Float64ToBits,
+            vec![
+                op(0, fp_reg, RegisterOperandAccess::Use),
+                op(1, gpr_reg, RegisterOperandAccess::Def),
+            ],
+        ));
+        cond_gpr = gpr_reg;
+    }
+
+    let term_id = next_inst_id;
+    let ret_id = next_inst_id + 1;
+    let mut func = make_view_function(Vec::new(), vregs, Vec::new(), 2);
+    func.blocks[0].instructions.clear();
+    let mut ret_term = func.blocks[0].terminator.clone();
+    selected_instructions::terminator_instruction_mut(&mut ret_term).id =
+        SelectedInstructionId(ret_id);
+    func.blocks[0].terminator = SelectedTerminator::Jump {
+        instruction: inst(0, SelectedInstructionKind::Jump, Vec::new()),
+        successor: make_succ(1, 2),
+    };
+    func.blocks.push(SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: loop_insts,
+        terminator: SelectedTerminator::ConditionalBranchZero {
+            instruction: inst(
+                term_id,
+                SelectedInstructionKind::ConditionalBranchZero,
+                vec![op(0, cond_gpr, RegisterOperandAccess::Use)],
+            ),
+            when_nonzero: make_succ(1, 2),
+            when_zero: make_succ(2, 3),
+        },
+    });
+    func.blocks.push(SelectedBlock {
+        id: SelectedBlockId(2),
+        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+        instructions: Vec::new(),
+        terminator: ret_term,
+    });
+
+    let mut shared_cfg = None;
+    let changed =
+        super::float_constant_hoist::hoist_loop_float_constants(&mut func, 8, &mut shared_cfg, &[]);
+    assert!(
+        changed,
+        "multi-word bitset liveness should still hoist up to budget=4"
+    );
+    assert_eq!(
+        func.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
+            ))
+            .count(),
+        4,
+        "preheader should receive 4 distinct hoisted float constants"
+    );
+    // The 4 hoisted constants plus the 1 deduplicated copy of `hot_bits` (5 total)
+    // should be removed from block 1, leaving 65 `MaterializeScalarFloatImmediate`s.
+    assert_eq!(
+        func.blocks[1]
+            .instructions
+            .iter()
+            .filter(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
+            ))
+            .count(),
+        65,
+        "loop block should compact out all 4 hoisted constants plus the deduplicated copy"
+    );
+}
