@@ -2046,8 +2046,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 _ => None,
             })
             .collect();
-        formal_acquires.sort();
-        formal_acquires.dedup();
+        if formal_acquires.len() > 1 && !formal_acquires.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !formal_acquires.is_sorted() {
+                formal_acquires.sort();
+            }
+            formal_acquires.dedup();
+        }
 
         let formal_holds: Vec<(LockSubject, SpinCondition)> = exit_held
             .iter()
@@ -2256,8 +2260,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             Vec::new()
         };
         let prepares_workers = !prepared_workers.is_empty() || callee_prepares_workers;
-        cycle_wait_formals.sort_unstable();
-        cycle_wait_formals.dedup();
+        super::types::sort_dedup_if_needed(&mut cycle_wait_formals);
         let formal_async_spawns: Vec<AsyncBackedField<LockSubject>> = exit_async_backed
             .unwrap_or_default()
             .into_iter()
@@ -2288,8 +2291,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 _ => None,
             })
             .collect();
-        formal_guaranteed_writes.sort();
-        formal_guaranteed_writes.dedup();
+        super::types::sort_dedup_if_needed(&mut formal_guaranteed_writes);
         let mut formal_guaranteed_write_effects: Vec<(LockSubject, WriteEffect)> =
             exit_guaranteed_write_effects
                 .unwrap_or_default()
@@ -2299,8 +2301,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     _ => None,
                 })
                 .collect();
-        formal_guaranteed_write_effects.sort();
-        formal_guaranteed_write_effects.dedup();
+        super::types::sort_dedup_if_needed(&mut formal_guaranteed_write_effects);
         let mut formal_returned_case_predicates: Vec<ReturnedCasePredicate<LockSubject>> =
             returned_case_preds
                 .into_iter()
@@ -2317,8 +2318,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     })
                 })
                 .collect();
-        formal_returned_case_predicates.sort();
-        formal_returned_case_predicates.dedup();
+        super::types::sort_dedup_if_needed(&mut formal_returned_case_predicates);
         let own_cycle_wait = spin_cycle_failure.is_some() || own_shared_cycle;
         let has_unmasked_cycle = own_cycle_wait && {
             let all_masked_edges: Vec<MaskedCfgEdge> = block_masked_edges
@@ -2353,8 +2353,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 formal_interrupt_wait_predicates.push(entry);
             }
         }
-        formal_interrupt_wait_predicates.sort();
-        formal_interrupt_wait_predicates.dedup();
+        super::types::sort_dedup_if_needed(&mut formal_interrupt_wait_predicates);
         let interrupt_wait_subjects = if !spin_state.non_interrupt_unresolved
             && (unresolved_binding.is_some() || !cycle_wait_formals.is_empty())
             && (!own_cycle_wait || has_unmasked_cycle)
