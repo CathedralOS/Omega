@@ -64,7 +64,12 @@ impl Inputs {
                 "logical input projection arity does not match parameter count",
             ));
         }
-        let mut result = Self::default();
+        let mut result = Self {
+            origins: Vec::with_capacity(parameters.len()),
+            parameter_mutable: Vec::with_capacity(parameters.len()),
+            ..Self::default()
+        };
+        let mut expanding = Vec::new();
         for (ordinal, (parameter, origin)) in parameters.iter().zip(origins).enumerate() {
             if !typed.symbols.symbols().nodes().is_valid(parameter.symbol) {
                 return Err(identity(
@@ -89,7 +94,7 @@ impl Inputs {
                 result.parameter_mutable.push(false);
                 continue;
             }
-            let mut expanding = Vec::new();
+            expanding.clear();
             let mut ctx = InputExpansionContext {
                 typed,
                 machine,
@@ -114,30 +119,34 @@ impl Inputs {
                 .push(is_mutable_reference(observed));
         }
         result.membership_lookup = (0..result.memberships.len()).collect();
-        result.membership_lookup.sort_unstable_by(|left, right| {
-            let left = &result.memberships[*left];
-            let right = &result.memberships[*right];
-            path_order(member_arena, left.subject, right.subject)
-                .then_with(|| symbol_order(left.domain.symbol, right.domain.symbol))
-                .then_with(|| left.domain.semantic_id.0.cmp(&right.domain.semantic_id.0))
-        });
+        if result.membership_lookup.len() > 1 {
+            result.membership_lookup.sort_unstable_by(|left, right| {
+                let left = &result.memberships[*left];
+                let right = &result.memberships[*right];
+                path_order(member_arena, left.subject, right.subject)
+                    .then_with(|| symbol_order(left.domain.symbol, right.domain.symbol))
+                    .then_with(|| left.domain.semantic_id.0.cmp(&right.domain.semantic_id.0))
+            });
+        }
         result.lookup = (0..result.leaves.len()).collect();
-        result.lookup.sort_unstable_by(|left, right| {
-            path_order(
-                member_arena,
-                result.leaves[*left].path,
-                result.leaves[*right].path,
-            )
-        });
-        if result.lookup.windows(2).any(|pair| {
-            path_order(
-                member_arena,
-                result.leaves[pair[0]].path,
-                result.leaves[pair[1]].path,
-            )
-            .is_eq()
-        }) {
-            return Err(identity(machine, "duplicate logical input occurrence"));
+        if result.lookup.len() > 1 {
+            result.lookup.sort_unstable_by(|left, right| {
+                path_order(
+                    member_arena,
+                    result.leaves[*left].path,
+                    result.leaves[*right].path,
+                )
+            });
+            if result.lookup.windows(2).any(|pair| {
+                path_order(
+                    member_arena,
+                    result.leaves[pair[0]].path,
+                    result.leaves[pair[1]].path,
+                )
+                .is_eq()
+            }) {
+                return Err(identity(machine, "duplicate logical input occurrence"));
+            }
         }
         Ok(result)
     }
@@ -163,15 +172,6 @@ impl Inputs {
                 "logical input has an invalid type reference handle",
             ));
         }
-        if let TypeReferenceNode::Named { symbol, .. } =
-            typed.type_reference_table.type_reference(reference)
-            && !typed.symbols.symbols().nodes().is_valid(*symbol)
-        {
-            return Err(identity(
-                machine,
-                "logical input names an unresolved declaration",
-            ));
-        }
         let observed_through = match typed.type_reference_table.type_reference(reference) {
             TypeReferenceNode::Constrained {
                 base_type,
@@ -190,6 +190,7 @@ impl Inputs {
                     observed_through,
                     ..subject
                 };
+                let mut expanding_domains = Vec::new();
                 for constraint in declared {
                     let domain = match constraint {
                         TypeConstraintNode::Domain(domain) => domain,
@@ -202,7 +203,13 @@ impl Inputs {
                         }
                         TypeConstraintNode::ArithmeticDomain(_) => continue,
                     };
-                    self.add_domain_constraint(ctx, domain, constrained_subject, &mut Vec::new())?;
+                    expanding_domains.clear();
+                    self.add_domain_constraint(
+                        ctx,
+                        domain,
+                        constrained_subject,
+                        &mut expanding_domains,
+                    )?;
                 }
                 observed_through
             }
@@ -241,24 +248,27 @@ impl Inputs {
             }
             TypeReferenceNode::FixedArray { .. } => observed_through,
             TypeReferenceNode::Unit => observed_through,
-            TypeReferenceNode::Named { symbol, .. }
-                if typed.symbols.builtin_type_atom(*symbol).is_some() =>
-            {
-                self.leaves.push(Leaf {
-                    path: subject_path,
-                    scalar: scalar_type(
-                        typed,
-                        machine,
-                        reference,
-                        MathematicalAddressContext::Binding(model),
-                    )?,
-                    origin,
-                    mutable_reference: is_mutable_reference(observed_through),
-                });
-                observed_through
-            }
             TypeReferenceNode::Named { symbol, .. } => {
-                if let Some(declaration) = typed.data_definition_by_symbol(*symbol) {
+                if !typed.symbols.symbols().nodes().is_valid(*symbol) {
+                    return Err(identity(
+                        machine,
+                        "logical input names an unresolved declaration",
+                    ));
+                }
+                if typed.symbols.builtin_type_atom(*symbol).is_some() {
+                    self.leaves.push(Leaf {
+                        path: subject_path,
+                        scalar: scalar_type(
+                            typed,
+                            machine,
+                            reference,
+                            MathematicalAddressContext::Binding(model),
+                        )?,
+                        origin,
+                        mutable_reference: is_mutable_reference(observed_through),
+                    });
+                    observed_through
+                } else if let Some(declaration) = typed.data_definition_by_symbol(*symbol) {
                     self.expand_data_fields(ctx, declaration, None, subject)?;
                     observed_through
                 } else if let Some(alias) = typed
@@ -296,20 +306,14 @@ impl Inputs {
                 }
             }
             TypeReferenceNode::Generic { .. }
-                if typed.layout_storage_arguments(reference).is_some() =>
+                if let Some(storage) = typed.layout_storage_arguments(reference) =>
             {
-                let storage = typed
-                    .layout_storage_arguments(reference)
-                    .expect("layout storage arguments checked above");
                 self.input_type(ctx, storage.semantic_type, subject)?
             }
             TypeReferenceNode::Generic { .. }
                 if typed.data_application_is_closed(reference)
-                    && typed.data_application_definition(reference).is_some() =>
+                    && let Some(declaration) = typed.data_application_definition(reference) =>
             {
-                let declaration = typed
-                    .data_application_definition(reference)
-                    .expect("closed generic data application checked above");
                 self.expand_data_fields(
                     ctx,
                     declaration,
@@ -381,6 +385,14 @@ impl Inputs {
                 "logical data member span is out of bounds",
             ));
         }
+        let mut fields = if members.is_empty() {
+            Vec::new()
+        } else {
+            let prefix = symbol_members(ctx.member_arena, subject.path);
+            let mut fields = Vec::with_capacity(prefix.len() + 1);
+            fields.extend_from_slice(prefix);
+            fields
+        };
         ctx.expanding.push(declaration.symbol);
         for member in members {
             let DataMember::Field(field) = member else {
@@ -398,12 +410,12 @@ impl Inputs {
                     "logical field without an exact declaration",
                 ));
             }
-            let mut fields = symbol_members(ctx.member_arena, subject.path).to_vec();
             fields.push(field.symbol);
             let path = SymbolPath {
                 root: subject.path.root,
-                members: ctx.member_arena.insert_many(fields),
+                members: ctx.member_arena.insert_many(fields.iter().copied()),
             };
+            fields.pop();
             if let Err(err) =
                 self.input_type(ctx, field.type_reference, InputSubject { path, ..subject })
             {
@@ -594,11 +606,12 @@ impl Inputs {
                 machine,
                 "logical domain requires span",
             )?;
+            let mut suffix = Vec::new();
             for fact in facts {
                 let crate::source_state::domain::ProofFact::Membership(member) = fact else {
                     continue;
                 };
-                let mut suffix = Vec::new();
+                suffix.clear();
                 if source_fields(typed, member.value, &mut suffix)
                     != Some(definition.subject_symbol)
                 {
@@ -607,8 +620,10 @@ impl Inputs {
                 let member_subject = if suffix.is_empty() {
                     subject.path
                 } else {
-                    let mut fields = symbol_members(ctx.member_arena, subject.path).to_vec();
-                    fields.extend(suffix);
+                    let existing = symbol_members(ctx.member_arena, subject.path);
+                    let mut fields = Vec::with_capacity(existing.len() + suffix.len());
+                    fields.extend_from_slice(existing);
+                    fields.extend_from_slice(&suffix);
                     SymbolPath {
                         root: subject.path.root,
                         members: ctx.member_arena.insert_many(fields),
@@ -786,11 +801,8 @@ impl Inputs {
                 Ok(())
             }
             TypeReferenceNode::Generic { .. }
-                if typed.layout_storage_arguments(carrier).is_some() =>
+                if let Some(storage) = typed.layout_storage_arguments(carrier) =>
             {
-                let storage = typed
-                    .layout_storage_arguments(carrier)
-                    .expect("layout storage arguments checked above");
                 self.add_domain_carrier(ctx, storage.semantic_type, subject, expanding_domains)
             }
             TypeReferenceNode::Reference {
@@ -1037,7 +1049,7 @@ impl Inputs {
                 ));
             }
             ctx.expanding_domains.push(key);
-            let mut clauses = Vec::new();
+            let mut clauses = Vec::with_capacity(alias.constituents.len());
             for constituent in &alias.constituents {
                 let mut member_fact = *fact;
                 member_fact.domain_symbol = constituent.domain_symbol;
@@ -1066,7 +1078,9 @@ impl Inputs {
                 ))]),
             ));
         }
-        let fields: Vec<_> = prefix.iter().chain(&suffix).copied().collect();
+        let mut fields = Vec::with_capacity(prefix.len() + suffix.len());
+        fields.extend_from_slice(prefix);
+        fields.extend_from_slice(&suffix);
         let (path, mutable_reference, nominal, nominal_key, domain_name) = if let Ok(position) =
             self.membership_lookup.binary_search_by(|index| {
                 let membership = &self.memberships[*index];
@@ -1334,7 +1348,9 @@ fn collect_nominal_fact_keys(
     let Some(prefix) = members.span(root_path.members) else {
         return;
     };
-    let fields: Vec<_> = prefix.iter().chain(&suffix).copied().collect();
+    let mut fields = Vec::with_capacity(prefix.len() + suffix.len());
+    fields.extend_from_slice(prefix);
+    fields.extend_from_slice(&suffix);
     let Some((_, formal, _)) = inputs.resolve_subject_path(members, root_path.root, &fields) else {
         return;
     };
@@ -1435,18 +1451,20 @@ fn collect_nominal_domain_keys(
         carrier = *base_type;
     }
     if let Some(facts) = typed.proof_facts.span(definition.facts) {
+        let mut sub_suffix = Vec::new();
         for fact in facts {
             let ProofFact::Membership(member) = fact else {
                 continue;
             };
-            let mut sub_suffix = Vec::new();
+            sub_suffix.clear();
             if source_fields(typed, member.value, &mut sub_suffix)
                 != Some(definition.subject_symbol)
             {
                 continue;
             }
-            let mut sub_fields = fields.to_vec();
-            sub_fields.extend(sub_suffix);
+            let mut sub_fields = Vec::with_capacity(fields.len() + sub_suffix.len());
+            sub_fields.extend_from_slice(fields);
+            sub_fields.extend_from_slice(&sub_suffix);
             let member_id = if member.semantic_domain.is_valid() {
                 member.semantic_domain
             } else if let Some(member_def) = typed
@@ -1799,9 +1817,6 @@ pub(crate) fn projected_arrival(
             source,
         });
     }
-    let mut signatures = IdTable::default();
-    signatures.push(entry_signature.clone());
-    signatures.push(callee_signature.clone());
     let mut bodies = IdTable::default();
     bodies.push(crate::callable_refinement_body(
         &entry_signature,
@@ -1824,9 +1839,12 @@ pub(crate) fn projected_arrival(
     ));
     bodies.push(Body {
         assembly_target_requirement: Default::default(),
-        slots: callee_signature.parameters,
+        slots: callee_signature.parameters.clone(),
         statements: Vec::new(),
     });
+    let mut signatures = IdTable::default();
+    signatures.push(entry_signature);
+    signatures.push(callee_signature);
     let mut elaboration =
         crate::lower_generic(entry, &bodies, &signatures, &IdTable::default(), &[callee])?;
     elaboration.names.push(entry_names);
