@@ -636,30 +636,55 @@ impl DescriptorDataflow<'_> {
 pub(crate) type PayloadTargetSet = Vec<DescriptorPayloadTarget>;
 pub(crate) type PayloadReplacementMap = Vec<(DescriptorPayloadTarget, Value)>;
 
-pub(crate) fn extend_sorted_targets(dst: &mut PayloadTargetSet, src: PayloadTargetSet) {
-    if src.is_empty() {
+// Each producer returns an empty set, a singleton or a sorted union. Path
+// projections that can change prefix order restore it before returning.
+fn extend_sorted_targets(destination: &mut PayloadTargetSet, mut incoming: PayloadTargetSet) {
+    let Some(first) = incoming.first() else {
+        return;
+    };
+    let Some(last) = destination.last() else {
+        *destination = incoming;
+        return;
+    };
+    if last < first {
+        destination.append(&mut incoming);
         return;
     }
-    if dst.is_empty() {
-        *dst = src;
-        return;
-    }
-    if src.len() == 1 {
-        let item = src.into_iter().next().expect("checked non-empty");
-        if dst.last().is_none_or(|last| *last < item) {
-            dst.push(item);
-            return;
+    if incoming.len() == 1 {
+        if let Err(position) = destination.binary_search(first) {
+            destination.insert(position, incoming.pop().expect("one incoming target"));
         }
-        if let Err(pos) = dst.binary_search(&item) {
-            dst.insert(pos, item);
-        }
         return;
     }
-    dst.extend(src);
-    if dst.len() > 1 && dst.windows(2).any(|pair| pair[0] >= pair[1]) {
-        dst.sort();
-        dst.dedup();
+
+    // Discard duplicates in the owned input before sizing the union. A
+    // repeated family leaves the original allocation and its paths untouched.
+    let mut position = destination.partition_point(|target| target < first);
+    incoming.retain(|target| {
+        while position < destination.len() && destination[position] < *target {
+            position += 1;
+        }
+        destination.get(position) != Some(target)
+    });
+    let Some((first, last)) = incoming.first().zip(incoming.last()) else {
+        return;
+    };
+    let start = destination.partition_point(|target| target < first);
+    if destination.get(start).is_none_or(|next| last < next) {
+        destination.splice(start..start, incoming);
+        return;
     }
+
+    let mut merged = Vec::with_capacity(destination.len() + incoming.len());
+    let mut existing = std::mem::take(destination).into_iter().peekable();
+    for target in incoming {
+        while let Some(previous) = existing.next_if(|previous| *previous < target) {
+            merged.push(previous);
+        }
+        merged.push(target);
+    }
+    merged.extend(existing);
+    *destination = merged;
 }
 
 pub(crate) fn insert_replacement(
@@ -771,7 +796,7 @@ impl DescriptorDataflow<'_> {
                 }
             }
             if targets.len() > 1 && targets.windows(2).any(|pair| pair[0] >= pair[1]) {
-                targets.sort();
+                targets.sort_unstable();
                 targets.dedup();
             }
             return Some(targets);
@@ -2112,5 +2137,45 @@ impl DescriptorDataflow<'_> {
             }
         }
         Some(query)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BlockId, PlaceId};
+
+    #[test]
+    fn payload_target_unions_preserve_order_and_distinguish_capture_cuts() {
+        let location = DescriptorLocation {
+            root: PlaceId::new(1).unwrap(),
+            path: vec![DescriptorPathSegment::FixedIndex(2)],
+        };
+        let frozen = |cut| DescriptorPayloadTarget::Storage {
+            location: location.clone(),
+            completed: Some((MachineId::new(1).unwrap(), (BlockId::new(1).unwrap(), cut))),
+        };
+        let targets = [
+            DescriptorPayloadTarget::current(DescriptorLocation::whole(location.root)),
+            DescriptorPayloadTarget::current(location.clone()),
+            frozen(1),
+            frozen(2),
+            DescriptorPayloadTarget::Incoming(DescriptorContentsQuery::from_location(&location)),
+        ];
+        let subset = |mask: usize| {
+            targets
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| mask & (1 << index) != 0)
+                .map(|(_, target)| target.clone())
+                .collect::<PayloadTargetSet>()
+        };
+        for previous in 0..1 << targets.len() {
+            for incoming in 0..1 << targets.len() {
+                let mut actual = subset(previous);
+                extend_sorted_targets(&mut actual, subset(incoming));
+                assert_eq!(actual, subset(previous | incoming));
+            }
+        }
     }
 }
