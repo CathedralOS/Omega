@@ -1,0 +1,8 @@
+machine main() -> u8 {
+    let n: u8 = choose(42);
+    choose(n, 7)
+}
+
+machine choose(n: u8) -> u8 {
+    n
+}
