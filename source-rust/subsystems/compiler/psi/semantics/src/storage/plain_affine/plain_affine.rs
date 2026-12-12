@@ -487,8 +487,8 @@ struct Analysis<'a> {
     references: Option<crate::descriptor_results::DescriptorAnalysis<'a>>,
     body: Option<&'a TerminalMachine>,
     /// Keeps captured homes allocated for live descriptors; `State::regions` tracks availability.
-    residences: Vec<Vec<Residence>>,
-    residence_places: Vec<usize>,
+    /// Flat table of `(raw_place, Residence)` sorted by `raw_place`.
+    residences: Vec<(usize, Residence)>,
     position: Option<crate::descriptor_lifetimes::DescriptorPosition>,
     successor: Option<(usize, EdgeId)>,
     reference_candidates: Option<&'a crate::reference_ends::Candidates>,

@@ -44,7 +44,6 @@ impl<'a> Analysis<'a> {
             })?;
         if rules.captures.is_empty() {
             self.residences.clear();
-            self.residence_places.clear();
             return Ok(());
         }
         let mut births = vec![None; self.roots.len()];
@@ -103,10 +102,7 @@ impl<'a> Analysis<'a> {
             captured.sort();
             captured.dedup();
         }
-        let mut residences = (0..self.roots.len())
-            .map(|_| Vec::new())
-            .collect::<Vec<_>>();
-        let mut residence_places = Vec::new();
+        let mut residences = Vec::with_capacity(captured.len());
         for source in captured {
             let Some(root) = self.root(source.root)?.filter(|root| root.owned) else {
                 continue;
@@ -141,17 +137,25 @@ impl<'a> Analysis<'a> {
                 at_entry,
                 |at, _: &DescriptorLocation| dispositions.binary_search(&at).is_ok(),
             );
-            if residences[raw].is_empty() {
-                residence_places.push(raw);
-            }
-            residences[raw].push(Residence { path, live });
+            residences.push((raw, Residence { path, live }));
         }
-        if residence_places.len() > 1 && !residence_places.is_sorted() {
-            residence_places.sort_unstable();
+        if residences.len() > 1 && !residences.is_sorted_by_key(|(raw, _)| *raw) {
+            residences.sort_by_key(|(raw, _)| *raw);
         }
         self.residences = residences;
-        self.residence_places = residence_places;
         Ok(())
+    }
+
+    fn residences_at(&self, raw: usize) -> &[(usize, Residence)] {
+        if self.residences.is_empty() {
+            return &[];
+        }
+        let start_index = self.residences.partition_point(|(place, _)| *place < raw);
+        let mut end_index = start_index;
+        while end_index < self.residences.len() && self.residences[end_index].0 == raw {
+            end_index += 1;
+        }
+        &self.residences[start_index..end_index]
     }
 
     /// The storage holding an open borrowed-storage window at the current
@@ -165,13 +169,12 @@ impl<'a> Analysis<'a> {
         let raw = self
             .position
             .and_then(|at| {
-                self.residence_places.iter().copied().find(|&raw| {
-                    self.residences[raw].iter().any(|capture| {
-                        capture.live.binary_search(&at).is_ok()
-                            && state.regions[raw]
-                                .as_ref()
-                                .is_none_or(|region| !region.available(&capture.path))
-                    })
+                self.residences.iter().find_map(|(raw, capture)| {
+                    (capture.live.binary_search(&at).is_ok()
+                        && state.regions[*raw]
+                            .as_ref()
+                            .is_none_or(|region| !region.available(&capture.path)))
+                    .then_some(*raw)
                 })
             })
             .or_else(|| {
@@ -937,23 +940,21 @@ impl<'a> Analysis<'a> {
                 }
             }
             if let (Some(there), Some(target)) = (owned_there, target) {
-                for &raw in &self.residence_places {
-                    for capture in self.residences[raw]
-                        .iter()
-                        .filter(|capture| capture.live.contains(&(target, 0)))
-                    {
-                        let held = outgoing.regions[raw]
-                            .as_ref()
-                            .map(|region| region.view(&capture.path));
-                        let joined = there.regions[raw]
-                            .as_ref()
-                            .map(|region| region.view(&capture.path));
-                        if held != joined {
-                            return Err(Error::Violation {
-                                detail: "arrivals that disagree on a window held by a live reference",
-                                site: Some(Site::Edge(edge)),
-                            });
-                        }
+                for (raw, capture) in &self.residences {
+                    if capture.live.binary_search(&(target, 0)).is_err() {
+                        continue;
+                    }
+                    let held = outgoing.regions[*raw]
+                        .as_ref()
+                        .map(|region| region.view(&capture.path));
+                    let joined = there.regions[*raw]
+                        .as_ref()
+                        .map(|region| region.view(&capture.path));
+                    if held != joined {
+                        return Err(Error::Violation {
+                            detail: "arrivals that disagree on a window held by a live reference",
+                            site: Some(Site::Edge(edge)),
+                        });
                     }
                 }
             }
@@ -983,11 +984,9 @@ impl<'a> Analysis<'a> {
                     let structural_type = root.structural_type;
                     let explicit = root.owned && explicit_retirements.contains(place);
                     let pinned = target.is_some_and(|target| {
-                        self.residences.get(raw).is_some_and(|regions| {
-                            regions
-                                .iter()
-                                .any(|region| region.live.contains(&(target, 0)))
-                        })
+                        self.residences_at(raw)
+                            .iter()
+                            .any(|(_, region)| region.live.binary_search(&(target, 0)).is_ok())
                     });
                     if explicit && pinned {
                         return Err(Error::Violation {

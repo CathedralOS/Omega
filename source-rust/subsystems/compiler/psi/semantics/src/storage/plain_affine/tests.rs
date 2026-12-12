@@ -2126,7 +2126,6 @@ pub(super) fn owned_analysis<'a>(
         references: None,
         body: None,
         residences: Vec::new(),
-        residence_places: Vec::new(),
         position: None,
         successor: None,
         reference_candidates: None,

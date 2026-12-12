@@ -785,7 +785,6 @@ pub(super) fn walk(
         references,
         body: Some(machine),
         residences: Vec::new(),
-        residence_places: Vec::new(),
         position: None,
         successor: None,
         reference_candidates,

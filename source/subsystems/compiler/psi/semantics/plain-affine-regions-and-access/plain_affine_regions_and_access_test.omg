@@ -457,3 +457,33 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
     assert_true(take_match.found && take_match.schema_field == 5u64);
     assert_true(|residence_decomposition|::stable_accessor_needs_custody(take_match, false, 1u64));
 }
+
+public machine test_flat_sorted_residences_pinned_lookup()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+{
+    let entry_block2: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 2u64, operation_ordinal: 0u32 };
+    let entry_block5: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 5u64, operation_ordinal: 0u32 };
+
+    mutable record_place10: |residence_decomposition|::ResidenceRecord;
+    |residence_decomposition|::residence_reset(@mutable record_place10, 10u64, true);
+    assert_true(|residence_decomposition|::residence_insert_position(@mutable record_place10, entry_block2));
+
+    mutable record_place20_a: |residence_decomposition|::ResidenceRecord;
+    |residence_decomposition|::residence_reset(@mutable record_place20_a, 20u64, true);
+    assert_true(|residence_decomposition|::residence_insert_position(@mutable record_place20_a, entry_block2));
+
+    mutable record_place20_b: |residence_decomposition|::ResidenceRecord;
+    |residence_decomposition|::residence_reset(@mutable record_place20_b, 20u64, false);
+    assert_true(|residence_decomposition|::residence_insert_position(@mutable record_place20_b, entry_block5));
+
+    mutable sorted_residences: [|residence_decomposition|::ResidenceRecord; 3];
+    sorted_residences[0u64] = record_place10;
+    sorted_residences[1u64] = record_place20_a;
+    sorted_residences[2u64] = record_place20_b;
+
+    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 10u64, 2u64));
+    assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 10u64, 5u64));
+    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 20u64, 5u64));
+    assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 15u64, 2u64));
+}
