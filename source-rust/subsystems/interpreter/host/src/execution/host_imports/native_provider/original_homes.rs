@@ -189,17 +189,45 @@ struct OriginalHome {
     references: Vec<(Vec<Path>, (usize, Option<NativePointerTarget>))>,
 }
 
+fn search_sorted_by<T>(
+    entries: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = entries.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&entries[last_index]) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(entries.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match entries[1..last_index].binary_search_by(compare) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 fn find_home(homes: &[((u64, u64), OriginalHome)], key: (u64, u64)) -> Option<&OriginalHome> {
-    homes
-        .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
+    search_sorted_by(homes, |(entry_key, _)| entry_key.cmp(&key))
         .ok()
         .map(|index| &homes[index].1)
 }
 
 impl OriginalHome {
     fn cell(&self, path: &[Path]) -> Option<&Rc<Resident>> {
-        self.cells
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+        search_sorted_by(&self.cells, |(existing, _)| existing.as_slice().cmp(path))
             .ok()
             .map(|index| &self.cells[index].1)
     }
@@ -209,20 +237,18 @@ impl OriginalHome {
             self.cells.push((path, resident));
             return;
         }
-        match self
-            .cells
-            .binary_search_by(|(existing, _)| existing.cmp(&path))
-        {
+        match search_sorted_by(&self.cells, |(existing, _)| existing.cmp(&path)) {
             Ok(index) => self.cells[index].1 = resident,
             Err(insert_at) => self.cells.insert(insert_at, (path, resident)),
         }
     }
 
     fn reference(&self, path: &[Path]) -> Option<(usize, Option<NativePointerTarget>)> {
-        self.references
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
-            .ok()
-            .map(|index| self.references[index].1)
+        search_sorted_by(&self.references, |(existing, _)| {
+            existing.as_slice().cmp(path)
+        })
+        .ok()
+        .map(|index| self.references[index].1)
     }
 
     fn ensure_reference(
@@ -233,9 +259,9 @@ impl OriginalHome {
         let lookup = match self.references.last() {
             Some((last, _)) if last.as_slice() < path => Err(self.references.len()),
             Some((last, _)) if last.as_slice() == path => Ok(self.references.len() - 1),
-            _ => self
-                .references
-                .binary_search_by(|(existing, _)| existing.as_slice().cmp(path)),
+            _ => search_sorted_by(&self.references, |(existing, _)| {
+                existing.as_slice().cmp(path)
+            }),
         };
         match lookup {
             Ok(index) => {
@@ -418,7 +444,7 @@ impl NativeContext {
             let home_index = match homes.last() {
                 Some(&(last_key, _)) if last_key < key => Err(homes.len()),
                 Some(&(last_key, _)) if last_key == key => Ok(homes.len() - 1),
-                _ => homes.binary_search_by_key(&key, |(entry_key, _)| *entry_key),
+                _ => search_sorted_by(&homes, |(entry_key, _)| entry_key.cmp(&key)),
             };
             let original = match home_index {
                 Ok(index) => &mut homes[index].1,
@@ -553,13 +579,14 @@ impl NativeContext {
                 || existing.stored != stored
                 || match value.backing() {
                     Some(actual) => !Rc::ptr_eq(actual, &backing),
-                    None => established_here
-                        .binary_search(&(
+                    None => {
+                        let key = (
                             original.root.namespace(),
                             original.root.allocation(),
                             value.path(),
-                        ))
-                        .is_err(),
+                        );
+                        search_sorted_by(established_here, |entry| entry.cmp(&key)).is_err()
+                    }
                 }
                 || backing.read()? != value.value()
             {
@@ -598,7 +625,7 @@ impl NativeContext {
         );
         if established_here.last().is_none_or(|last| last < &key) {
             established_here.push(key);
-        } else if let Err(position) = established_here.binary_search(&key) {
+        } else if let Err(position) = search_sorted_by(established_here, |entry| entry.cmp(&key)) {
             established_here.insert(position, key);
         }
         Ok(Some(resident_cell as Rc<dyn TerminalScalarBacking>))

@@ -514,18 +514,22 @@ public machine lookup_owned_provider_member(
                                 false -> {
                                     transition requirement == last {
                                         true -> last_idx,
-                                        false -> {
-                                            let delta: u64 = requirement - first;
-                                            transition delta < receiving_ids.length {
-                                                true -> {
-                                                    transition receiving_ids[delta] == requirement {
-                                                        true -> delta,
-                                                        false -> binary_search_member_loop(receiving_ids, requirement, 0u64, receiving_ids.length)
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> receiving_ids.length,
+                                                false -> {
+                                                    let delta: u64 = requirement - first;
+                                                    transition delta < last_idx && delta < receiving_ids.length {
+                                                        true -> {
+                                                            transition receiving_ids[delta] == requirement {
+                                                                true -> delta,
+                                                                false -> binary_search_member_loop(receiving_ids, requirement, 1u64, last_idx - 1u64)
+                                                            }
+                                                        },
+                                                        false -> binary_search_member_loop(receiving_ids, requirement, 1u64, last_idx - 1u64)
                                                     }
-                                                },
-                                                false -> binary_search_member_loop(receiving_ids, requirement, 0u64, receiving_ids.length)
+                                                }
                                             }
-                                        }
                                     }
                                 }
                             }

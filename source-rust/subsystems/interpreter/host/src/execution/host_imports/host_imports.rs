@@ -83,12 +83,19 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for SortedStructuralType
         if id == first.id {
             return Some(first);
         }
-        let last = self.0.last()?;
+        let last_index = self.0.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let last = &self.0[last_index];
         if id > last.id {
             return None;
         }
         if id == last.id {
             return Some(last);
+        }
+        if last_index <= 1 {
+            return None;
         }
         if let Some(slot) = usize::try_from(id.get())
             .ok()
@@ -98,8 +105,10 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for SortedStructuralType
         {
             return Some(row);
         }
-        let declaration_index = self.0.binary_search_by_key(&id, |row| row.id).ok()?;
-        Some(&self.0[declaration_index])
+        let offset = self.0[1..last_index]
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()?;
+        Some(&self.0[offset + 1])
     }
 
     fn representation_view(

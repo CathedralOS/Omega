@@ -257,7 +257,42 @@ public machine lookup_original_home(
 ) -> IndexLookup
     requires count <= homes.length
 {
-    bsearch_homes(homes, count, 0u64, count, namespace, allocation)
+    match count == 0u64 {
+        true -> IndexLookup { found: false, index: 0u64 },
+        false -> {
+            let first: OriginalHomeEntry = homes[0u64];
+            let first_ord: i32 = cmp_root_key(first.namespace, first.allocation, namespace, allocation);
+            match first_ord == 0i32 {
+                true -> IndexLookup { found: true, index: 0u64 },
+                false ->
+                    match first_ord > 0i32 {
+                        true -> IndexLookup { found: false, index: 0u64 },
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            match last_index == 0u64 {
+                                true -> IndexLookup { found: false, index: 1u64 },
+                                false -> {
+                                    let last: OriginalHomeEntry = homes[last_index];
+                                    let last_ord: i32 = cmp_root_key(last.namespace, last.allocation, namespace, allocation);
+                                    match last_ord == 0i32 {
+                                        true -> IndexLookup { found: true, index: last_index },
+                                        false ->
+                                            match last_ord < 0i32 {
+                                                true -> IndexLookup { found: false, index: count },
+                                                false ->
+                                                    match last_index <= 1u64 {
+                                                        true -> IndexLookup { found: false, index: 1u64 },
+                                                        false -> bsearch_homes(homes, count, 1u64, last_index - 1u64, namespace, allocation)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 machine shift_homes_right(
@@ -302,7 +337,7 @@ public machine ensure_original_home(
                 false ->
                     match tail_order == 0i32 {
                         true -> IndexLookup { found: true, index: tail_index },
-                        false -> bsearch_homes(@homes[..], count, 0u64, count, namespace, allocation)
+                        false -> lookup_original_home(@homes[..], count, namespace, allocation)
                     }
             }
         }
@@ -447,7 +482,52 @@ public machine lookup_path_slot(
 ) -> IndexLookup
     requires count <= entries.length
 {
-    bsearch_path_slots(entries, count, pool, 0u64, count, path)
+    match count == 0u64 {
+        true -> IndexLookup { found: false, index: 0u64 },
+        false -> {
+            let first: PathSlotEntry = entries[0u64];
+            match first.path_start <= first.path_end && first.path_end <= pool.length {
+                false -> bsearch_path_slots(entries, count, pool, 0u64, count, path),
+                true -> {
+                    let first_ord: i32 = cmp_u64_slices(@pool[first.path_start..first.path_end], path, 0u64);
+                    match first_ord == 0i32 {
+                        true -> IndexLookup { found: true, index: 0u64 },
+                        false ->
+                            match first_ord > 0i32 {
+                                true -> IndexLookup { found: false, index: 0u64 },
+                                false -> {
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> IndexLookup { found: false, index: 1u64 },
+                                        false -> {
+                                            let last: PathSlotEntry = entries[last_index];
+                                            match last.path_start <= last.path_end && last.path_end <= pool.length {
+                                                false -> bsearch_path_slots(entries, count, pool, 1u64, last_index, path),
+                                                true -> {
+                                                    let last_ord: i32 = cmp_u64_slices(@pool[last.path_start..last.path_end], path, 0u64);
+                                                    match last_ord == 0i32 {
+                                                        true -> IndexLookup { found: true, index: last_index },
+                                                        false ->
+                                                            match last_ord < 0i32 {
+                                                                true -> IndexLookup { found: false, index: count },
+                                                                false ->
+                                                                    match last_index <= 1u64 {
+                                                                        true -> IndexLookup { found: false, index: 1u64 },
+                                                                        false -> bsearch_path_slots(entries, count, pool, 1u64, last_index - 1u64, path)
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine shift_path_slots_right(
@@ -513,7 +593,7 @@ public machine ensure_reference_slot(
                         false ->
                             match tail_order == 0i32 {
                                 true -> IndexLookup { found: true, index: tail_index },
-                                false -> bsearch_path_slots(@entries[..], count, @pool[..], 0u64, count, path)
+                                false -> lookup_path_slot(@entries[..], count, @pool[..], path)
                             }
                     }
                 }

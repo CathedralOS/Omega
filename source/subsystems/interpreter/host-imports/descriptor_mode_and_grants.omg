@@ -247,7 +247,52 @@ public machine lookup_program_grant(
 ) -> GrantLookupResult
     requires count <= entries.length
 {
-    grant_bsearch_loop(entries, count, pool, 0u64, count, path)
+    match count == 0u64 {
+        true -> GrantLookupResult { found: false, index: 0u64 },
+        false -> {
+            let first: ProgramGrantEntry = entries[0u64];
+            match first.path_start <= first.path_end && first.path_end <= pool.length {
+                false -> grant_bsearch_loop(entries, count, pool, 0u64, count, path),
+                true -> {
+                    let first_ord: i32 = cmp_bytes_loop(@pool[first.path_start..first.path_end], path, 0u64);
+                    match first_ord == 0i32 {
+                        true -> GrantLookupResult { found: true, index: 0u64 },
+                        false ->
+                            match first_ord > 0i32 {
+                                true -> GrantLookupResult { found: false, index: 0u64 },
+                                false -> {
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> GrantLookupResult { found: false, index: 1u64 },
+                                        false -> {
+                                            let last: ProgramGrantEntry = entries[last_index];
+                                            match last.path_start <= last.path_end && last.path_end <= pool.length {
+                                                false -> grant_bsearch_loop(entries, count, pool, 1u64, last_index, path),
+                                                true -> {
+                                                    let last_ord: i32 = cmp_bytes_loop(@pool[last.path_start..last.path_end], path, 0u64);
+                                                    match last_ord == 0i32 {
+                                                        true -> GrantLookupResult { found: true, index: last_index },
+                                                        false ->
+                                                            match last_ord < 0i32 {
+                                                                true -> GrantLookupResult { found: false, index: count },
+                                                                false ->
+                                                                    match last_index <= 1u64 {
+                                                                        true -> GrantLookupResult { found: false, index: 1u64 },
+                                                                        false -> grant_bsearch_loop(entries, count, pool, 1u64, last_index - 1u64, path)
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine shift_grants_right(

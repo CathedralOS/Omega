@@ -365,12 +365,15 @@ impl OwnedPsiProvider {
                 (Some(&(first, _)), Some(&(last, _)))
                     if boundary_identity_text >= first && boundary_identity_text <= last =>
                 {
+                    let last_index = left_boundaries_by_identity.len() - 1;
                     if boundary_identity_text == first {
                         0
+                    } else if last_index <= 1 {
+                        1
                     } else {
-                        left_boundaries_by_identity.partition_point(|&(identity_text, _)| {
-                            identity_text < boundary_identity_text
-                        })
+                        1 + left_boundaries_by_identity[1..last_index].partition_point(
+                            |&(identity_text, _)| identity_text < boundary_identity_text,
+                        )
                     }
                 }
                 _ => left_boundaries_by_identity.len(),

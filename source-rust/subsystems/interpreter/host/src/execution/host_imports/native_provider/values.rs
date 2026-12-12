@@ -72,10 +72,7 @@ impl ReferenceCodecs {
     }
 
     fn storage_type(&self, id: StructuralTypeId) -> Option<&ReferenceStorageType> {
-        let position = self
-            .types
-            .binary_search_by_key(&id, |row| row.declaration.id)
-            .ok()?;
+        let position = lookup_sorted_by(&self.types, |row| row.declaration.id.cmp(&id))?;
         self.types.get(position)
     }
 
@@ -92,6 +89,34 @@ impl ReferenceCodecs {
             })
             .as_ref()
     }
+}
+
+fn lookup_sorted_by<T>(
+    entries: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = entries.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&entries[last_index]) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    entries[1..last_index]
+        .binary_search_by(compare)
+        .ok()
+        .map(|offset| offset + 1)
 }
 
 impl StorageCodec {
@@ -186,9 +211,8 @@ impl StorageCodec {
         for field in semantic.scalars {
             let path = field.path;
             let logical = field.logical;
-            let placement_index = placements
-                .binary_search_by(|recipe| recipe.path.cmp(&path))
-                .map_err(|_| rejection("native record lost a semantic field's layout"))?;
+            let placement_index = lookup_sorted_by(&placements, |recipe| recipe.path.cmp(&path))
+                .ok_or_else(|| rejection("native record lost a semantic field's layout"))?;
             let recipe = &placements[placement_index];
             if recipe.logical != logical {
                 return Err(rejection(
@@ -237,9 +261,8 @@ impl StorageCodec {
         }
         let mut references = Vec::with_capacity(semantic.references.len());
         for field in semantic.references {
-            let opaque_index = opaque
-                .binary_search_by(|(path, _, _)| path.cmp(&field.path))
-                .map_err(|_| rejection("native reference lost its produced slot recipe"))?;
+            let opaque_index = lookup_sorted_by(&opaque, |(path, _, _)| path.cmp(&field.path))
+                .ok_or_else(|| rejection("native reference lost its produced slot recipe"))?;
             let (_, offset, size) = &opaque[opaque_index];
             let Some(end) = offset.checked_add(8) else {
                 return Err(rejection(
@@ -337,17 +360,16 @@ impl StorageCodec {
             } else {
                 match &sorted_indices {
                     None => {
-                        let position = values
-                            .binary_search_by(|candidate| candidate.path.cmp(&field.path))
-                            .map_err(|_| rejection("native record field is absent"))?;
+                        let position =
+                            lookup_sorted_by(values, |candidate| candidate.path.cmp(&field.path))
+                                .ok_or_else(|| rejection("native record field is absent"))?;
                         &values[position]
                     }
                     Some(order) => {
-                        let position = order
-                            .binary_search_by(|candidate_index| {
-                                values[*candidate_index].path.cmp(&field.path)
-                            })
-                            .map_err(|_| rejection("native record field is absent"))?;
+                        let position = lookup_sorted_by(order, |candidate_index| {
+                            values[*candidate_index].path.cmp(&field.path)
+                        })
+                        .ok_or_else(|| rejection("native record field is absent"))?;
                         &values[order[position]]
                     }
                 }
