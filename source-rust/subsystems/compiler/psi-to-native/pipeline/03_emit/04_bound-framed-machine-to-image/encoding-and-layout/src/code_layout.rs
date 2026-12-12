@@ -13,6 +13,9 @@ pub(crate) fn requested_native_code_layouts(
     text: &machine_code::RelocationFreeTextSectionPlacement,
     frames: &[FunctionAppliedFrameProtocol],
 ) -> Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError> {
+    if text.unresolved_image_addresses.is_empty() {
+        return Ok(Arc::from([]));
+    }
     let mut layouts = Vec::<NativeCodeLayout>::new();
     for address in &text.unresolved_image_addresses {
         if let SelectedImageAddressReference::NativeCodeLayout { machine } = address.reference
@@ -61,9 +64,14 @@ fn describe_native_code_layout_from_records(
     let mut regions = Vec::with_capacity(span_capacity);
     append_fragment_spans(fragment, frame, text.byte_count, &mut regions)?;
     let regions = canonical_regions(machine, regions)?;
-    if !regions.iter().any(|region| {
-        region.section_offset <= entry && entry - region.section_offset < region.length
-    }) {
+    let entry_covered = regions
+        .partition_point(|region| region.section_offset <= entry)
+        .checked_sub(1)
+        .is_some_and(|index| {
+            let region = regions[index];
+            entry - region.section_offset < region.length
+        });
+    if !entry_covered {
         return Err(NativeCodeLayoutError::MissingEntryInstruction(machine));
     }
     Ok(NativeCodeLayout {
