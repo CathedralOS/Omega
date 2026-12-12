@@ -507,14 +507,9 @@ public machine ph_call_plan(
         callbacks: @[CallbackMatRef],
         slot_pool: @[u64]
     ) {
-        transition callbacks.length > 0u64 {
-            true -> {
-                let tag: [u8; 34] = "omega.callback-materializations.v1";
-                ph_bytes(h, @tag[..]);
-                ph_u32(h, (callbacks.length & 4294967295u64) as u32);
-                encode_cb_rows(h, callbacks, slot_pool, 0u64);
-            },
-            _ -> done()
-        }
+        let tag: [u8; 34] = "omega.callback-materializations.v1";
+        ph_bytes(h, @tag[..]);
+        ph_u32(h, (callbacks.length & 4294967295u64) as u32);
+        encode_cb_rows(h, callbacks, slot_pool, 0u64);
     }
 }
