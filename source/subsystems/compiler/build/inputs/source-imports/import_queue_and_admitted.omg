@@ -746,3 +746,221 @@ public machine insert_sorted_build_file(
             }
     }
 }
+
+public data ProviderQueueBatchResult [copy] {
+    added_any: bool;
+    new_queued_len: u64;
+    new_states_len: u64;
+    new_pending_len: u64;
+}
+
+// Mirrors `load_provider_sources` in `assembly/imports.rs`:
+// deduplicates required provider source paths through a flat sorted `queued`
+// slice and seeds each newly discovered path in `SCOPE_BUILD`.
+public machine queue_provider_source_batch(
+    pool: @[u8],
+    required_paths: @[PathSlice],
+    queued: @mutable [PathSlice],
+    queued_len: u64,
+    states: @mutable [ImportStateEntry],
+    states_len: u64,
+    pending: @mutable [ScopedPathKey],
+    pending_len: u64
+) -> ProviderQueueBatchResult
+    requires queued_len <= queued.length
+    requires states_len <= states.length
+    requires pending_len <= pending.length
+    ensures result.new_queued_len <= queued.length
+    ensures result.new_states_len <= states.length
+    ensures result.new_pending_len <= pending.length
+{
+    step(pool, required_paths, queued, queued_len, states, states_len, pending, pending_len, 0u64, false)
+
+    machine step(
+        pool: @[u8],
+        required_paths: @[PathSlice],
+        queued: @mutable [PathSlice],
+        queued_len: u64,
+        states: @mutable [ImportStateEntry],
+        states_len: u64,
+        pending: @mutable [ScopedPathKey],
+        pending_len: u64,
+        index: u64,
+        added_any: bool
+    ) -> ProviderQueueBatchResult
+        requires queued_len <= queued.length
+        requires states_len <= states.length
+        requires pending_len <= pending.length
+        requires index <= required_paths.length
+        ensures result.new_queued_len <= queued.length
+        ensures result.new_states_len <= states.length
+        ensures result.new_pending_len <= pending.length
+        terminates by required_paths.length - index
+    {
+        transition index < required_paths.length {
+            false -> ProviderQueueBatchResult {
+                    added_any: added_any,
+                    new_queued_len: queued_len,
+                    new_states_len: states_len,
+                    new_pending_len: pending_len
+                },
+            true -> {
+                let path: PathSlice = required_paths[index];
+                transition path.start <= pool.length && path.len <= pool.length - path.start {
+                    false -> step(pool, required_paths, queued, queued_len, states, states_len, pending, pending_len, index + 1u64, added_any),
+                    true -> {
+                        let ins: InsertPathResult = insert_sorted_build_file(pool, queued, queued_len, path);
+                        match ins.inserted {
+                            false -> step(pool, required_paths, queued, ins.new_len, states, states_len, pending, pending_len, index + 1u64, added_any),
+                            true -> {
+                                let key: ScopedPathKey = ScopedPathKey {
+                                    path_start: path.start,
+                                    path_len: path.len,
+                                    scope: SCOPE_BUILD
+                                };
+                                let seeded: SeedQueueResult = queue_seed(pool, states, states_len, pending, pending_len, key);
+                                transition seeded.new_states_len <= states.length && seeded.new_pending_len <= pending.length {
+                                    true ->
+                                        step(
+                                            pool,
+                                            required_paths,
+                                            queued,
+                                            ins.new_len,
+                                            states,
+                                            seeded.new_states_len,
+                                            pending,
+                                            seeded.new_pending_len,
+                                            index + 1u64,
+                                            true
+                                        ),
+                                    false ->
+                                        ProviderQueueBatchResult {
+                                            added_any: true,
+                                            new_queued_len: ins.new_len,
+                                            new_states_len: states_len,
+                                            new_pending_len: pending_len
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data RootExclusionCacheRow [copy] {
+    root: PathSlice;
+    excluded_start: u64;
+    excluded_len: u64;
+}
+
+public data RootCacheLookupResult [copy] {
+    hit: bool;
+    index: u64;
+    new_len: u64;
+}
+
+machine lower_bound_root_cache(
+    pool: @[u8],
+    cache: @[RootExclusionCacheRow],
+    root: PathSlice,
+    lo: u64,
+    span: u64
+) -> SearchResult
+    requires root.start <= pool.length
+    requires root.len <= pool.length - root.start
+    requires lo <= cache.length
+    requires span <= cache.length - lo
+    ensures result.index <= cache.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= cache.length - lo {
+                false -> SearchResult { found: false, index: lo },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: PathSlice = cache[mid].root;
+                    match entry.start <= pool.length && entry.len <= pool.length - entry.start {
+                        false -> SearchResult { found: false, index: lo },
+                        true -> {
+                            let ord: i8 = compare_bytes_at(pool, entry.start, entry.len, root.start, root.len, 0u64);
+                            match ord == 0i8 {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match ord < 0i8 {
+                                        true -> {
+                                            let rem: u64 = span - half;
+                                            let next_lo: u64 = mid + 1u64;
+                                            match rem >= 1u64 && next_lo <= cache.length && rem - 1u64 <= cache.length - next_lo {
+                                                true -> lower_bound_root_cache(pool, cache, root, next_lo, rem - 1u64),
+                                                false -> SearchResult { found: false, index: lo }
+                                            }
+                                        },
+                                        false -> lower_bound_root_cache(pool, cache, root, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_root_cache_right(
+    cache: @mutable [RootExclusionCacheRow],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < cache.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            cache[cursor] = cache[prev];
+            shift_root_cache_right(cache, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+// Mirrors `nested_by_root` flat sorted cache in `frontier.rs::operator_family_sources_for_frontier`.
+public machine lookup_or_insert_root_exclusions(
+    pool: @[u8],
+    cache: @mutable [RootExclusionCacheRow],
+    len: u64,
+    root: PathSlice,
+    excluded_start: u64,
+    excluded_len: u64
+) -> RootCacheLookupResult
+    requires len <= cache.length
+    requires root.start <= pool.length
+    requires root.len <= pool.length - root.start
+    ensures result.new_len <= cache.length
+{
+    let search: SearchResult = lower_bound_root_cache(pool, @cache[0u64..len], root, 0u64, len);
+    match search.found {
+        true -> RootCacheLookupResult { hit: true, index: search.index, new_len: len },
+        false ->
+            match len < cache.length && search.index <= len {
+                true -> {
+                    shift_root_cache_right(cache, search.index, len);
+                    cache[search.index] = RootExclusionCacheRow {
+                        root: root,
+                        excluded_start: excluded_start,
+                        excluded_len: excluded_len
+                    };
+                    RootCacheLookupResult { hit: false, index: search.index, new_len: len + 1u64 }
+                },
+                false -> RootCacheLookupResult { hit: false, index: len, new_len: len }
+            }
+    }
+}
