@@ -1,0 +1,199 @@
+// Stage 02 assembly CFG preparation: block exit & terminator validation,
+// adjacent-block visibility, duplicate label & jump-target checking,
+// flags/scratch target policy, and inline place-only fast-path gating.
+
+public const ASM_EXIT_FALLTHROUGH: u8 = 0u8;
+public const ASM_EXIT_ADJACENT: u8 = 1u8;
+public const ASM_EXIT_JUMP: u8 = 2u8;
+public const ASM_EXIT_ZERO_FLAG: u8 = 3u8;
+public const ASM_EXIT_RETURN: u8 = 4u8;
+public const ASM_EXIT_PRIVILEGE_EXIT: u8 = 5u8;
+public const ASM_EXIT_ENCLOSING_TRANSITION: u8 = 6u8;
+
+public const ASM_CFG_OK: u8 = 0u8;
+public const ASM_CFG_ERR_TRANSITION_AFTER_TERMINATOR: u8 = 1u8;
+public const ASM_CFG_ERR_MISSING_ADJACENT_BLOCK: u8 = 2u8;
+public const ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR: u8 = 3u8;
+public const ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE: u8 = 4u8;
+public const ASM_CFG_ERR_DUPLICATE_LABEL: u8 = 5u8;
+public const ASM_CFG_ERR_UNDECLARED_JUMP_LABEL: u8 = 6u8;
+public const ASM_CFG_ERR_AARCH64_FLAGS_OBSERVE: u8 = 7u8;
+public const ASM_CFG_ERR_SCRATCH_WITH_POPFQ: u8 = 8u8;
+public const ASM_CFG_ERR_BODY_ENSURES_EXIT: u8 = 9u8;
+
+public const ASM_PARENT_NONE: u32 = 4294967295u32;
+
+public data AsmBlockSummary [copy] {
+    label_id: u32;
+    parent_index: u32;
+    exit_kind: u8;
+    jump_target_label_id: u32;
+    has_no_local_post_state: bool;
+    has_ensures: bool;
+}
+
+public data InlinePlaceFastPathInput [copy] {
+    is_machine_body: bool;
+    place_forms_only: bool;
+    primitives_empty: bool;
+    flags_observes: bool;
+    flags_restores: bool;
+    body_requires_empty: bool;
+    block_count: u32;
+    first_block_has_label: bool;
+    first_block_exit: u8;
+    first_block_requires_empty: bool;
+    first_block_ensures_empty: bool;
+    first_block_ranking_empty: bool;
+}
+
+public machine validate_asm_block_adjacent_and_exit(
+    is_machine_body: bool,
+    block_index: u32,
+    block_parent: u32,
+    block_exit: u8,
+    has_adjacent: bool,
+    adjacent_target_label: u32,
+    has_next_block: bool,
+    next_has_label: bool,
+    next_label: u32,
+    next_parent: u32
+) -> u8 {
+    match has_adjacent {
+        true ->
+            match block_exit == ASM_EXIT_FALLTHROUGH || block_exit == ASM_EXIT_ZERO_FLAG {
+                false -> ASM_CFG_ERR_TRANSITION_AFTER_TERMINATOR,
+                true -> {
+                    let next_visible: bool = has_next_block && next_has_label && next_label == adjacent_target_label && (next_parent == block_index
+                        || next_parent == block_parent);
+                    match next_visible {
+                        false -> ASM_CFG_ERR_MISSING_ADJACENT_BLOCK,
+                        true -> ASM_CFG_OK
+                    }
+                }
+            },
+        false ->
+            match is_machine_body && (block_exit == ASM_EXIT_FALLTHROUGH || block_exit == ASM_EXIT_ZERO_FLAG) {
+                true -> ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR,
+                false -> ASM_CFG_OK
+            }
+    }
+}
+
+public machine validate_asm_flags_and_scratch_policy(
+    target_is_aarch64: bool,
+    flags_observes: bool,
+    uses_scratch: bool,
+    flags_restores: bool
+) -> u8 {
+    match target_is_aarch64 && flags_observes {
+        true -> ASM_CFG_ERR_AARCH64_FLAGS_OBSERVE,
+        false ->
+            match uses_scratch && flags_restores {
+                true -> ASM_CFG_ERR_SCRATCH_WITH_POPFQ,
+                false -> ASM_CFG_OK
+            }
+    }
+}
+
+public machine validate_asm_body_ensures_exit(
+    has_body_ensures: bool,
+    last_block_exit: u8,
+    last_has_no_local_post_state: bool
+) -> u8 {
+    match has_body_ensures && (last_block_exit != ASM_EXIT_FALLTHROUGH || last_has_no_local_post_state) {
+        true -> ASM_CFG_ERR_BODY_ENSURES_EXIT,
+        false -> ASM_CFG_OK
+    }
+}
+
+public machine is_inline_place_fast_path(
+    input: InlinePlaceFastPathInput
+) -> bool {
+    !input.is_machine_body && input.place_forms_only && input.primitives_empty && !input.flags_observes && !input.flags_restores && input.body_requires_empty
+        && input.block_count == 1u32 && !input.first_block_has_label && input.first_block_exit == ASM_EXIT_FALLTHROUGH && input.first_block_requires_empty
+        && input.first_block_ensures_empty && input.first_block_ranking_empty
+}
+
+machine has_duplicate_prior_label(
+    blocks: @[AsmBlockSummary],
+    prior_idx: u64,
+    limit: u64,
+    is_machine_body: bool,
+    label_id: u32,
+    parent_index: u32
+) -> bool
+    requires prior_idx <= limit
+    terminates by limit - prior_idx
+{
+    match prior_idx < limit && prior_idx < blocks.length {
+        false -> false,
+        true -> {
+            let prior: AsmBlockSummary = blocks[prior_idx];
+            let dup: bool = prior.label_id == label_id && (!is_machine_body || prior.parent_index == parent_index);
+            match dup {
+                true -> true,
+                false -> has_duplicate_prior_label(blocks, prior_idx + 1u64, limit, is_machine_body, label_id, parent_index)
+            }
+        }
+    }
+}
+
+machine has_declared_label(
+    blocks: @[AsmBlockSummary],
+    idx: u64,
+    target_label_id: u32
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> false,
+        true ->
+            match blocks[idx].label_id == target_label_id {
+                true -> true,
+                false -> has_declared_label(blocks, idx + 1u64, target_label_id)
+            }
+    }
+}
+
+machine validate_blocks_loop(
+    blocks: @[AsmBlockSummary],
+    index: u64,
+    is_machine_body: bool
+) -> u8
+    requires index <=
+    blocks.length
+    terminates by
+    blocks.length - index
+{
+    match index < blocks.length {
+        false -> ASM_CFG_OK,
+        true -> {
+            let block: AsmBlockSummary = blocks[index];
+            match block.has_no_local_post_state && block.has_ensures {
+                true -> ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE,
+                false ->
+                    match has_duplicate_prior_label(blocks, 0u64, index, is_machine_body, block.label_id, block.parent_index) {
+                        true -> ASM_CFG_ERR_DUPLICATE_LABEL,
+                        false -> {
+                            let is_jump: bool = block.exit_kind == ASM_EXIT_JUMP || block.exit_kind == ASM_EXIT_ZERO_FLAG;
+                            match is_jump && !has_declared_label(blocks, 0u64, block.jump_target_label_id) {
+                                true -> ASM_CFG_ERR_UNDECLARED_JUMP_LABEL,
+                                false -> validate_blocks_loop(blocks, index + 1u64, is_machine_body)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_asm_block_labels_and_jumps(
+    blocks: @[AsmBlockSummary],
+    is_machine_body: bool
+) -> u8 {
+    validate_blocks_loop(blocks, 0u64, is_machine_body)
+}
