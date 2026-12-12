@@ -1,0 +1,256 @@
+// 1:1 port of Stage 02 `declarations/declared_types/declared_types.rs`:
+// - hoisted `bound` lexical-scope stack with push/truncate restoration
+// - `Constrained` domain-argument zero-alloc precheck
+// - `Item::Trait` `const` parameter -> `Implementation` trait-bound promotion
+
+public const TRAIT_PARAM_ACTION_KEEP: u8 = 0u8;
+public const TRAIT_PARAM_ACTION_PROMOTE_NAMED: u8 = 1u8;
+public const TRAIT_PARAM_ACTION_PROMOTE_GENERIC: u8 = 2u8;
+
+public const PARAM_KIND_OTHER: u8 = 0u8;
+public const PARAM_KIND_CONST: u8 = 1u8;
+
+public const TY_NODE_OTHER: u8 = 0u8;
+public const TY_NODE_NAMED: u8 = 1u8;
+public const TY_NODE_GENERIC: u8 = 2u8;
+
+public data ConstraintArgRow [copy] {
+    is_domain: bool;
+    arg_count: u32;
+}
+
+public data TraitParamRewriteRow [copy] {
+    param_kind: u8;
+    type_node_kind: u8;
+    head_name_id: u32;
+    target_is_trait: bool;
+}
+
+public data TraitRewriteSummary [copy] {
+    had_const_param: bool;
+    promoted_named_count: u64;
+    promoted_generic_count: u64;
+}
+
+machine scan_bound_contains(
+    stack: @[u32],
+    cursor: u64,
+    len: u64,
+    name_id: u32
+) -> bool
+    requires stack.length <= 4096u64
+    requires len <= stack.length
+    requires cursor <= len
+    terminates by len - cursor
+{
+    transition cursor == len {
+        true -> false,
+        false -> {
+            transition stack[cursor] == name_id {
+                true -> true,
+                false -> scan_bound_contains(stack, cursor + 1u64, len, name_id)
+            }
+        }
+    }
+}
+
+public machine bound_stack_contains(
+    stack: @[u32],
+    active_len: u64,
+    name_id: u32
+) -> bool
+    requires stack.length <= 4096u64
+    requires active_len <= stack.length
+{
+    scan_bound_contains(stack, 0u64, active_len, name_id)
+}
+
+machine push_names_loop(
+    stack: @mutable [u32],
+    len: u64,
+    names: @[u32],
+    cursor: u64
+) -> u64
+    requires stack.length <= 4096u64
+    requires names.length <= 4096u64
+    requires cursor <= names.length
+    requires len <= stack.length
+    terminates by names.length - cursor
+    ensures result <= stack.length
+{
+    transition cursor == names.length {
+        true -> len,
+        false -> {
+            transition len < stack.length {
+                true -> {
+                    stack[len] = names[cursor];
+                    push_names_loop(stack, len + 1u64, names, cursor + 1u64)
+                },
+                false -> len
+            }
+        }
+    }
+}
+
+// Mirrors the hoisted `bound: &mut Vec<String>` push operation in `Expansion`:
+// appends scope-local names in place without allocating a cloned `Vec`.
+public machine push_bound_scope(
+    stack: @mutable [u32],
+    active_len: u64,
+    added_names: @[u32]
+) -> u64
+    requires stack.length <= 4096u64
+    requires added_names.length <= 4096u64
+    requires active_len <= stack.length
+    ensures result <= stack.length
+{
+    push_names_loop(stack, active_len, added_names, 0u64)
+}
+
+machine scan_domain_args_loop(
+    constraints: @[ConstraintArgRow],
+    cursor: u64
+) -> bool
+    requires constraints.length <= 4096u64
+    requires cursor <= constraints.length
+    terminates by constraints.length - cursor
+{
+    transition cursor == constraints.length {
+        true -> false,
+        false -> {
+            let row: ConstraintArgRow = constraints[cursor];
+            transition row.is_domain && row.arg_count > 0u32 {
+                true -> true,
+                false -> scan_domain_args_loop(constraints, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `Expansion::reference` zero-alloc precheck on `Constrained` nodes
+// before cloning the constraints slice.
+public machine constrained_has_domain_args(
+    constraints: @[ConstraintArgRow]
+) -> bool
+    requires constraints.length <= 4096u64
+{
+    scan_domain_args_loop(constraints, 0u64)
+}
+
+machine scan_trait_const_loop(
+    params: @[TraitParamRewriteRow],
+    cursor: u64
+) -> bool
+    requires params.length <= 4096u64
+    requires cursor <= params.length
+    terminates by params.length - cursor
+{
+    transition cursor == params.length {
+        true -> false,
+        false -> {
+            transition params[cursor].param_kind == PARAM_KIND_CONST {
+                true -> true,
+                false -> scan_trait_const_loop(params, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine classify_trait_rewrites_loop(
+    params: @[TraitParamRewriteRow],
+    bound_stack: @[u32],
+    bound_len: u64,
+    cursor: u64,
+    named_count: u64,
+    generic_count: u64,
+    actions_out: @mutable [u8]
+) -> TraitRewriteSummary
+    requires params.length <= 4096u64
+    requires bound_stack.length <= 4096u64
+    requires bound_len <= bound_stack.length
+    requires actions_out.length <= 4096u64
+    requires params.length <= actions_out.length
+    requires cursor <= params.length
+    requires named_count <= cursor
+    requires generic_count <= cursor
+    terminates by params.length - cursor
+{
+    transition cursor == params.length {
+        true -> TraitRewriteSummary {
+                had_const_param: true,
+                promoted_named_count: named_count,
+                promoted_generic_count: generic_count
+            },
+        false -> {
+            let row: TraitParamRewriteRow = params[cursor];
+            transition row.param_kind != PARAM_KIND_CONST || !row.target_is_trait {
+                true -> {
+                    actions_out[cursor] = TRAIT_PARAM_ACTION_KEEP;
+                    classify_trait_rewrites_loop(params, bound_stack, bound_len, cursor + 1u64, named_count, generic_count, actions_out)
+                },
+                false -> {
+                    let shadowed: bool = bound_stack_contains(bound_stack, bound_len, row.head_name_id);
+                    transition shadowed {
+                        true -> {
+                            actions_out[cursor] = TRAIT_PARAM_ACTION_KEEP;
+                            classify_trait_rewrites_loop(params, bound_stack, bound_len, cursor + 1u64, named_count, generic_count, actions_out)
+                        },
+                        false -> {
+                            transition row.type_node_kind == TY_NODE_NAMED {
+                                true -> {
+                                    actions_out[cursor] = TRAIT_PARAM_ACTION_PROMOTE_NAMED;
+                                    classify_trait_rewrites_loop(params, bound_stack, bound_len, cursor + 1u64, named_count + 1u64, generic_count, actions_out)
+                                },
+                                false -> {
+                                    transition row.type_node_kind == TY_NODE_GENERIC {
+                                        true -> {
+                                            actions_out[cursor] = TRAIT_PARAM_ACTION_PROMOTE_GENERIC;
+                                            classify_trait_rewrites_loop(
+                                                params,
+                                                bound_stack,
+                                                bound_len,
+                                                cursor + 1u64,
+                                                named_count,
+                                                generic_count + 1u64,
+                                                actions_out
+                                            )
+                                        },
+                                        false -> {
+                                            actions_out[cursor] = TRAIT_PARAM_ACTION_KEEP;
+                                            classify_trait_rewrites_loop(params, bound_stack, bound_len, cursor + 1u64, named_count, generic_count, actions_out)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Item::Trait` `Const` -> `Implementation` trait-bound promotion:
+// short-circuits immediately when no parameter is `Const`, otherwise promotes
+// unshadowed `Named`/`Generic` trait references to implementation bounds.
+public machine plan_trait_const_param_rewrites(
+    params: @[TraitParamRewriteRow],
+    bound_stack: @[u32],
+    bound_len: u64,
+    actions_out: @mutable [u8]
+) -> TraitRewriteSummary
+    requires params.length <= 4096u64
+    requires bound_stack.length <= 4096u64
+    requires bound_len <= bound_stack.length
+    requires actions_out.length <= 4096u64
+    requires params.length <= actions_out.length
+{
+    transition !scan_trait_const_loop(params, 0u64) {
+        true -> TraitRewriteSummary {
+                had_const_param: false,
+                promoted_named_count: 0u64,
+                promoted_generic_count: 0u64
+            },
+        false -> classify_trait_rewrites_loop(params, bound_stack, bound_len, 0u64, 0u64, 0u64, actions_out)
+    }
+}
