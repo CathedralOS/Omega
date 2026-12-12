@@ -141,8 +141,12 @@ impl Storage<'_> {
         }
         let parameter = &target.structural_parameters[position];
         let mut predecessors = self.graph.predecessors(target.id)?.to_vec();
-        predecessors.sort_unstable();
-        predecessors.dedup();
+        if predecessors.len() > 1 {
+            if !predecessors.is_sorted() {
+                predecessors.sort_unstable();
+            }
+            predecessors.dedup();
+        }
         let mut sources = Vec::new();
         for predecessor in predecessors {
             let terminator = &self.block(predecessor)?.terminator;
