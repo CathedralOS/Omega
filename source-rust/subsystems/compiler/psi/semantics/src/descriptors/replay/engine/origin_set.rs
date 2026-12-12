@@ -130,69 +130,68 @@ impl OriginSet {
         true
     }
 
-    /// Return the sorted union of `self` and `other` in linear time.
-    pub(crate) fn union_with(&self, other: &Self) -> Self {
-        let left = self.as_slice();
-        let right = other.as_slice();
-        if left.is_empty() {
-            return other.clone();
-        }
-        if right.is_empty() {
-            return self.clone();
-        }
-        if left.len() == 1 && right.len() == 1 {
-            return match left[0].cmp(&right[0]) {
-                Ordering::Equal => Self::One(left[0].clone()),
-                Ordering::Less => Self::Many(vec![left[0].clone(), right[0].clone()]),
-                Ordering::Greater => Self::Many(vec![right[0].clone(), left[0].clone()]),
-            };
-        }
-        if left.len() == 1 {
-            return match right.binary_search(&left[0]) {
-                Ok(_) => other.clone(),
-                Err(pos) => {
-                    let mut merged = Vec::with_capacity(right.len() + 1);
-                    merged.extend_from_slice(&right[..pos]);
-                    merged.push(left[0].clone());
-                    merged.extend_from_slice(&right[pos..]);
-                    Self::Many(merged)
-                }
-            };
-        }
-        if right.len() == 1 {
-            return match left.binary_search(&right[0]) {
-                Ok(_) => self.clone(),
-                Err(pos) => {
-                    let mut merged = Vec::with_capacity(left.len() + 1);
-                    merged.extend_from_slice(&left[..pos]);
-                    merged.push(right[0].clone());
-                    merged.extend_from_slice(&left[pos..]);
-                    Self::Many(merged)
-                }
-            };
-        }
-        let mut merged = Vec::with_capacity(left.len() + right.len());
-        let (mut i, mut j) = (0usize, 0usize);
-        while i < left.len() && j < right.len() {
-            match left[i].cmp(&right[j]) {
-                Ordering::Less => {
-                    merged.push(left[i].clone());
-                    i += 1;
-                }
-                Ordering::Greater => {
-                    merged.push(right[j].clone());
-                    j += 1;
-                }
-                Ordering::Equal => {
-                    merged.push(left[i].clone());
-                    i += 1;
-                    j += 1;
-                }
+    /// The state join owns both inputs. Move their origins, including any nested
+    /// descriptor paths, and reuse an existing set when only one key is added.
+    pub(super) fn into_union(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Empty, set) | (set, Self::Empty) => set,
+            (Self::One(origin), mut set) | (mut set, Self::One(origin)) => {
+                set.insert(origin);
+                set
+            }
+            (Self::Many(left), Self::Many(right)) if left == right => Self::Many(left),
+            (Self::Many(left), Self::Many(right)) => {
+                Self::merge_sorted(left.into_iter(), right.into_iter(), std::convert::identity)
             }
         }
-        merged.extend_from_slice(&left[i..]);
-        merged.extend_from_slice(&right[j..]);
-        Self::from_sorted_unique(merged)
+    }
+
+    /// Slot snapshots share their inputs. Clone only the origins in the union.
+    pub(crate) fn union_with(&self, other: &Self) -> Self {
+        match (self, other) {
+            (Self::Empty, set) | (set, Self::Empty) => set.clone(),
+            (Self::One(left), Self::One(right)) => match left.cmp(right) {
+                Ordering::Equal => self.clone(),
+                Ordering::Less => Self::Many(vec![left.clone(), right.clone()]),
+                Ordering::Greater => Self::Many(vec![right.clone(), left.clone()]),
+            },
+            (Self::One(origin), Self::Many(origins)) | (Self::Many(origins), Self::One(origin)) => {
+                let Err(position) = origins.binary_search(origin) else {
+                    return Self::Many(origins.clone());
+                };
+                let mut merged = Vec::with_capacity(origins.len() + 1);
+                merged.extend_from_slice(&origins[..position]);
+                merged.push(origin.clone());
+                merged.extend_from_slice(&origins[position..]);
+                Self::Many(merged)
+            }
+            (Self::Many(left), Self::Many(right)) => {
+                Self::merge_sorted(left.iter(), right.iter(), Origin::clone)
+            }
+        }
+    }
+
+    fn merge_sorted<Element: Ord>(
+        left: impl ExactSizeIterator<Item = Element>,
+        right: impl ExactSizeIterator<Item = Element>,
+        materialize: impl Fn(Element) -> Origin,
+    ) -> Self {
+        let mut merged = Vec::with_capacity(left.len() + right.len());
+        let mut left = left.peekable();
+        let mut right = right.peekable();
+        while let (Some(first), Some(second)) = (left.peek(), right.peek()) {
+            let next = match first.cmp(second) {
+                Ordering::Less => left.next(),
+                Ordering::Greater => right.next(),
+                Ordering::Equal => {
+                    right.next();
+                    left.next()
+                }
+            };
+            merged.push(materialize(next.expect("both origin sets have a head")));
+        }
+        merged.extend(left.chain(right).map(materialize));
+        Self::Many(merged)
     }
 
     fn from_sorted_unique(mut origins: Vec<Origin>) -> Self {
@@ -367,6 +366,37 @@ mod tests {
 
     fn origin(place: u64) -> Origin {
         Origin::Storage(DescriptorLocation::whole(PlaceId::new(place).unwrap()))
+    }
+
+    #[test]
+    fn owned_and_shared_unions_preserve_every_distinct_origin() {
+        for (left_keys, right_keys) in [
+            (&[][..], &[2, 4][..]),
+            (&[4], &[4]),
+            (&[2], &[4]),
+            (&[2, 4], &[3]),
+            (&[1, 3, 5, 7, 9], &[2, 4, 6, 8]),
+            (&[1, 3, 5, 7, 9], &[3, 5, 6, 8, 10, 12]),
+            (&[1, 2, 3], &[1, 2, 3]),
+        ] {
+            let left: OriginSet = left_keys.iter().copied().map(origin).collect();
+            let right: OriginSet = right_keys.iter().copied().map(origin).collect();
+            let expected: BTreeSet<_> = left_keys
+                .iter()
+                .chain(right_keys)
+                .copied()
+                .map(origin)
+                .collect();
+            assert!(left.union_with(&right).iter().eq(expected.iter()));
+            assert!(right.union_with(&left).iter().eq(expected.iter()));
+            assert!(
+                left.clone()
+                    .into_union(right.clone())
+                    .iter()
+                    .eq(expected.iter())
+            );
+            assert!(right.into_union(left).iter().eq(expected.iter()));
+        }
     }
 
     #[test]
