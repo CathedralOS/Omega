@@ -1,0 +1,111 @@
+use recovery_clauses_and_external.omg as rce;
+
+public trait RecoveryClausesAndExternalTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_primitive_and_operator_recovery_tags()
+    satisfies RecoveryClausesAndExternalTests::run
+    crashes? Trap
+{
+    // 1. Fixed-width integer carrier (unsigned 257-bit): tag=3, signed=0, width=257 LE.
+    mutable buf: [u8; 64];
+    buf[0u64] = 3u8;
+    buf[1u64] = 0u8;
+    buf[2u64] = 1u8;
+    buf[3u64] = 1u8;
+    mutable cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 10u64);
+    let p_ok: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type(@mutable cur);
+    assert_true(p_ok.status == |rce|::REC_OK && p_ok.tag == |rce|::PRIM_INTEGER && !p_ok.is_signed && p_ok.bit_width == 257u64);
+    assert_true(|rce|::cursor_finish(cur) == |rce|::REC_OK);
+
+    // Zero-width fixed integer fails closed with REC_INVALID_VALUE.
+    buf[2u64] = 0u8;
+    buf[3u64] = 0u8;
+    mutable zero_cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 10u64);
+    let p_zero: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type(@mutable zero_cur);
+    assert_true(p_zero.status == |rce|::REC_INVALID_VALUE);
+
+    // Truncated carrier fails closed with REC_UNEXPECTED_END.
+    mutable trunc_cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 9u64);
+    let p_trunc: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type(@mutable trunc_cur);
+    assert_true(p_trunc.status == |rce|::REC_UNEXPECTED_END);
+
+    // Unbounded signed integer (tag=13, signed=1) + trailing byte refusal.
+    buf[0u64] = 13u8;
+    buf[1u64] = 1u8;
+    buf[2u64] = 0u8;
+    mutable unb_cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 3u64);
+    let p_unb: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type(@mutable unb_cur);
+    assert_true(p_unb.status == |rce|::REC_OK && p_unb.tag == |rce|::PRIM_UNBOUNDED_INTEGER && p_unb.is_signed);
+    assert_true(|rce|::cursor_finish(unb_cur) == |rce|::REC_TRAILING_BYTES);
+
+    // Invalid primitive tag (4) rejected; integer binary tags 0..30 accepted, 31 rejected.
+    buf[0u64] = 4u8;
+    mutable bad_cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 1u64);
+    assert_true(|rce|::decode_primitive_type(@mutable bad_cur).status == |rce|::REC_INVALID_TAG);
+
+    buf[0u64] = 30u8;
+    buf[1u64] = 31u8;
+    mutable bin_cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 2u64);
+    let b30: |rce|::TagDecodeResult = |rce|::decode_integer_binary_tag(@mutable bin_cur);
+    let b31: |rce|::TagDecodeResult = |rce|::decode_integer_binary_tag(@mutable bin_cur);
+    assert_true(b30.status == |rce|::REC_OK && b30.tag == 30u8 && b31.status == |rce|::REC_INVALID_TAG);
+}
+
+public machine test_retired_vocabulary_external_and_contract_recovery()
+    satisfies RecoveryClausesAndExternalTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+    // 1. External binding tag 0 is retired; 6 (NormalizedImport) & locator 4 (WasmImport) succeed.
+    buf[0u64] = 0u8;
+    buf[1u64] = 6u8;
+    buf[2u64] = 4u8;
+    buf[3u64] = 5u8;
+    mutable ext_cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 4u64);
+    assert_true(|rce|::decode_external_binding_tag(@mutable ext_cur).status == |rce|::REC_RETIRED_VOCABULARY);
+    let b6: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag(@mutable ext_cur);
+    assert_true(b6.status == |rce|::REC_OK && b6.tag == |rce|::BIND_NORMALIZED_IMPORT);
+    let l4: |rce|::TagDecodeResult = |rce|::decode_foreign_locator_tag(@mutable ext_cur);
+    assert_true(l4.status == |rce|::REC_OK && l4.tag == |rce|::LOC_WASM_IMPORT);
+    assert_true(|rce|::decode_foreign_locator_tag(@mutable ext_cur).status == |rce|::REC_INVALID_TAG);
+
+    // 2. Callable contract header: witness lane or Requires+binding is retired; Ensures+case+binding succeeds.
+    assert_true(|rce|::decode_callable_contract_header(|rce|::CONTRACT_REQUIRES, false, true).status == |rce|::REC_RETIRED_VOCABULARY);
+    assert_true(|rce|::decode_callable_contract_header(|rce|::CONTRACT_REQUIRES, true, false).status == |rce|::REC_RETIRED_VOCABULARY);
+    let ens: |rce|::ContractHeaderResult = |rce|::decode_callable_contract_header(|rce|::CONTRACT_ENSURES_CASE, true, false);
+    assert_true(ens.status == |rce|::REC_OK && ens.has_result_case && ens.has_binding);
+
+    // 3. Contract fact tag 4 (retired carry), binder argument (2, 3) (retired projection), proposition body (0 vs 1/2), operator spellings (18 vs 19).
+    buf[0u64] = 4u8;
+    buf[1u64] = 2u8;
+    buf[2u64] = 3u8;
+    buf[3u64] = 0u8;
+    buf[4u64] = 2u8;
+    buf[5u64] = 18u8;
+    buf[6u64] = 19u8;
+    mutable c_cur: |rce|::ByteCursor = |rce|::cursor_new(buf, 7u64);
+    assert_true(|rce|::decode_contract_fact_tag(@mutable c_cur).status == |rce|::REC_RETIRED_VOCABULARY);
+    assert_true(|rce|::decode_binder_argument_tags(@mutable c_cur).status == |rce|::REC_RETIRED_VOCABULARY);
+    assert_true(|rce|::decode_proposition_body_tag(@mutable c_cur).status == |rce|::REC_OK);
+    assert_true(|rce|::decode_proposition_body_tag(@mutable c_cur).status == |rce|::REC_RETIRED_VOCABULARY);
+    let op18: |rce|::TagDecodeResult = |rce|::decode_operator_spelling_tag(@mutable c_cur);
+    let op19: |rce|::TagDecodeResult = |rce|::decode_operator_spelling_tag(@mutable c_cur);
+    assert_true(op18.status == |rce|::REC_OK && op18.tag == 18u8 && op19.status == |rce|::REC_INVALID_TAG);
+}
