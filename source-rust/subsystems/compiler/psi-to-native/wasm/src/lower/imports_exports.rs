@@ -42,6 +42,7 @@ impl WasmImportPlan {
     ) -> Result<Self, Vec<Diagnostic>> {
         let mut plan = Self::default();
         let is_memory64 = native_target.pointer_size == 8;
+        let mut inhabitation_state: Option<Option<Inhabitation>> = None;
 
         for settlement in &providers.settlements {
             if let BoundarySettlementRealization::NormalizedForeignCall(binding) =
@@ -78,7 +79,12 @@ impl WasmImportPlan {
                             ))]);
                         }
                     };
-                    let sig = func_type_for_boundary(settlement.boundary, module, is_memory64);
+                    let sig = func_type_for_boundary(
+                        settlement.boundary,
+                        module,
+                        is_memory64,
+                        &mut inhabitation_state,
+                    );
                     plan.push_import(settlement.boundary, mod_name, field_name, sig, types);
                 }
             }
@@ -142,13 +148,20 @@ impl WasmImportPlan {
     }
 
     pub fn proc_exit_func(&self) -> Option<u32> {
-        self.entries
-            .iter()
-            .find(|e| {
-                (e.module == "wasi_snapshot_preview1" || e.module == "wasi_unstable")
-                    && e.name == "proc_exit"
+        self.find_func_by_module_name("wasi_snapshot_preview1", "proc_exit")
+            .or_else(|| self.find_func_by_module_name("wasi_unstable", "proc_exit"))
+    }
+
+    fn find_func_by_module_name(&self, module: &str, name: &str) -> Option<u32> {
+        self.by_module_name
+            .binary_search_by(|((existing_module, existing_name), _)| {
+                existing_module
+                    .as_str()
+                    .cmp(module)
+                    .then_with(|| existing_name.as_str().cmp(name))
             })
-            .map(|e| e.func_idx)
+            .ok()
+            .map(|entry_index| self.by_module_name[entry_index].1)
     }
 }
 
@@ -176,6 +189,7 @@ fn func_type_for_boundary(
     boundary_id: BoundaryMachineId,
     module: &TerminalModule,
     is_memory64: bool,
+    inhabitation_state: &mut Option<Option<Inhabitation>>,
 ) -> FuncType {
     let mut params = Vec::new();
     let mut results = Vec::new();
@@ -186,6 +200,10 @@ fn func_type_for_boundary(
     };
 
     if let Some(bm) = module.boundary_machine(boundary_id) {
+        params.reserve(
+            bm.parameter_order.len()
+                + usize::from(matches!(bm.result, BoundaryMachineResult::Structural(_))),
+        );
         let mut scalar_iter = bm.scalar_parameters.iter().copied();
         for kind in &bm.parameter_order {
             match kind {
@@ -207,9 +225,13 @@ fn func_type_for_boundary(
                 results.push(scalar_to_val_type(q.scalar_type, is_memory64));
             }
             BoundaryMachineResult::Structural(q) => {
-                let contracts = TerminalContracts::new(&module.types.structural_types);
-                let uninhabited = Inhabitation::prepare(&contracts)
-                    .is_ok_and(|inh| inh.status(q.structural_type) == Status::ProvedEmpty);
+                let inhabitation = inhabitation_state.get_or_insert_with(|| {
+                    let contracts = TerminalContracts::new(&module.types.structural_types);
+                    Inhabitation::prepare(&contracts).ok()
+                });
+                let uninhabited = inhabitation
+                    .as_ref()
+                    .is_some_and(|inh| inh.status(q.structural_type) == Status::ProvedEmpty);
                 if !uninhabited {
                     // Wasm C ABI returns pointer to sret or scalar result
                     params.push(addr_ty);
@@ -231,19 +253,67 @@ pub struct WasmExportSpec {
 pub fn collect_foreign_exports(
     image_request: &ExecutableImageEmissionRequest,
 ) -> Vec<WasmExportSpec> {
-    let mut out = Vec::new();
-    if let ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) = image_request {
-        for exp in &shared.exports {
-            if let ForeignSharedLibraryExportTarget::Function { machine_id } = exp.target
-                && let Some(mid) = MachineId::new(machine_id)
-                && let Ok(name) = core::str::from_utf8(&exp.export_name)
-            {
-                out.push(WasmExportSpec {
-                    export_name: name.to_owned(),
-                    machine_id: mid,
-                });
-            }
+    let ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) = image_request else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(shared.exports.len());
+    for exp in &shared.exports {
+        if let ForeignSharedLibraryExportTarget::Function { machine_id } = exp.target
+            && let Some(mid) = MachineId::new(machine_id)
+            && let Ok(name) = core::str::from_utf8(&exp.export_name)
+        {
+            out.push(WasmExportSpec {
+                export_name: name.to_owned(),
+                machine_id: mid,
+            });
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_plan_deduplicates_module_name_and_finds_proc_exit_via_binary_search() {
+        let mut plan = WasmImportPlan::default();
+        let mut types = Vec::new();
+        let exit_sig = FuncType {
+            params: vec![ValType::I32],
+            results: vec![],
+        };
+        let b1 = BoundaryMachineId::new(1).unwrap();
+        let b2 = BoundaryMachineId::new(2).unwrap();
+        let b3 = BoundaryMachineId::new(3).unwrap();
+
+        plan.push_import(
+            b1,
+            "env".to_owned(),
+            "log".to_owned(),
+            exit_sig.clone(),
+            &mut types,
+        );
+        plan.push_import(
+            b2,
+            "env".to_owned(),
+            "log".to_owned(),
+            exit_sig.clone(),
+            &mut types,
+        );
+        plan.push_import(
+            b3,
+            "wasi_snapshot_preview1".to_owned(),
+            "proc_exit".to_owned(),
+            exit_sig,
+            &mut types,
+        );
+
+        assert_eq!(plan.imports.len(), 2);
+        assert_eq!(plan.entries.len(), 3);
+        assert_eq!(plan.get_by_boundary(b1).unwrap().func_idx, 0);
+        assert_eq!(plan.get_by_boundary(b2).unwrap().func_idx, 0);
+        assert_eq!(plan.proc_exit_func(), Some(1));
+        assert_eq!(types.len(), 1);
+    }
 }

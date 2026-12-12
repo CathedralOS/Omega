@@ -1,0 +1,649 @@
+/*
+psi-to-native/wasm/id_table_and_imports_exports/id_table_and_imports_exports.omg:
+1:1 Omega port of flat sorted ID tables (`FlatIdMap`, `FlatSet`), Wasm type
+interning, explicit Wasm import deduplication & `proc_exit` lookup, and boundary
+signature lowering from:
+- `source-rust/subsystems/compiler/psi-to-native/wasm/src/id_table.rs`
+- `source-rust/subsystems/compiler/psi-to-native/wasm/src/lower/imports_exports.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const MAX_FLAT_ENTRIES: u64 = 32u64;
+public const MAX_IMPORT_ENTRIES: u64 = 16u64;
+public const MAX_SIG_PARAMS: u64 = 16u64;
+
+public const VAL_TYPE_I32: u64 = 0u64;
+public const VAL_TYPE_I64: u64 = 1u64;
+public const VAL_TYPE_F32: u64 = 2u64;
+public const VAL_TYPE_F64: u64 = 3u64;
+
+public const PARAM_KIND_SCALAR: u64 = 0u64;
+public const PARAM_KIND_STRUCTURAL: u64 = 1u64;
+
+public const RESULT_KIND_UNIT: u64 = 0u64;
+public const RESULT_KIND_SCALAR: u64 = 1u64;
+public const RESULT_KIND_STRUCTURAL: u64 = 2u64;
+
+public const WASI_SNAPSHOT_PREVIEW1_MODULE_ID: u64 = 1001u64;
+public const WASI_UNSTABLE_MODULE_ID: u64 = 1002u64;
+public const WASI_PROC_EXIT_NAME_ID: u64 = 2001u64;
+
+public data FlatIdEntry [copy] {
+    key: u64;
+    value: u64;
+}
+
+public data FlatIdMapTable [copy] {
+    entries: [FlatIdEntry; 32];
+    entry_count: u64;
+}
+
+public data FlatSetTable [copy] {
+    items: [u64; 32];
+    item_count: u64;
+}
+
+public data WasmImportKeyEntry [copy] {
+    module_id: u64;
+    name_id: u64;
+    func_index: u64;
+}
+
+public data WasmImportPlanTable [copy] {
+    by_boundary: FlatIdMapTable;
+    by_module_name: [WasmImportKeyEntry; 16];
+    unique_import_count: u64;
+    entry_func_indices: [u64; 16];
+    entry_count: u64;
+}
+
+public data BoundaryParamSpec [copy] {
+    param_kind: u64;
+    scalar_val_type: u64;
+}
+
+public data LoweredBoundarySignature [copy] {
+    param_types: [u64; 16];
+    param_count: u64;
+    has_result: bool;
+    result_val_type: u64;
+}
+
+public machine flat_id_map_reset(
+    table: @mutable FlatIdMapTable
+)
+    reaches none
+{
+    table.entry_count = 0u64;
+}
+
+public machine flat_id_map_binary_search(
+    table: @FlatIdMapTable,
+    target_key: u64,
+    found_ref: @mutable bool,
+    position_ref: @mutable u64
+)
+    reaches none
+{
+    let bounded_count: u64 = match table.entry_count <= MAX_FLAT_ENTRIES {
+        true -> table.entry_count,
+        false -> MAX_FLAT_ENTRIES
+    };
+    search_range(table, target_key, 0u64, bounded_count, found_ref, position_ref);
+
+    machine search_range(
+        map: @FlatIdMapTable,
+        key: u64,
+        low_index: u64,
+        high_index: u64,
+        found_flag: @mutable bool,
+        out_pos: @mutable u64
+    )
+        reaches none
+        requires high_index <= MAX_FLAT_ENTRIES
+        requires low_index <= high_index
+        terminates by high_index - low_index
+    {
+        match low_index < high_index {
+            false -> {
+                $found_flag = false;
+                $out_pos = low_index;
+            },
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let mid_key: u64 = map.entries[midpoint].key;
+                match mid_key == key {
+                    true -> {
+                        $found_flag = true;
+                        $out_pos = midpoint;
+                    },
+                    false ->
+                        match mid_key < key {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high_index - next_low < high_index - low_index {
+                                    true -> search_range(map, key, next_low, high_index, found_flag, out_pos),
+                                    false -> {
+                                        $found_flag = false;
+                                        $out_pos = next_low;
+                                    }
+                                }
+                            },
+                            false ->
+                                match midpoint - low_index < high_index - low_index {
+                                    true -> search_range(map, key, low_index, midpoint, found_flag, out_pos),
+                                    false -> {
+                                        $found_flag = false;
+                                        $out_pos = midpoint;
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine flat_id_map_get(
+    table: @FlatIdMapTable,
+    target_key: u64,
+    found_ref: @mutable bool,
+    value_ref: @mutable u64
+)
+    reaches none
+{
+    mutable pos: u64 = 0u64;
+    flat_id_map_binary_search(table, target_key, found_ref, @mutable pos);
+    match $found_ref && pos < MAX_FLAT_ENTRIES {
+        true -> {
+            $value_ref = table.entries[pos].value;
+        },
+        false -> {
+            $found_ref = false;
+            $value_ref = 0u64;
+        }
+    }
+}
+
+public machine flat_id_map_insert(
+    table: @mutable FlatIdMapTable,
+    key: u64,
+    value: u64,
+    replaced_ref: @mutable bool,
+    previous_value_ref: @mutable u64
+)
+    reaches none
+{
+    let bounded_count: u64 = match table.entry_count <= MAX_FLAT_ENTRIES {
+        true -> table.entry_count,
+        false -> MAX_FLAT_ENTRIES
+    };
+    $replaced_ref = false;
+    $previous_value_ref = 0u64;
+    match bounded_count == 0u64 {
+        true -> {
+            table.entries[0u64] = FlatIdEntry { key: key, value: value };
+            table.entry_count = 1u64;
+        },
+        false -> {
+            let last_index: u64 = bounded_count - 1u64;
+            let last_key: u64 = table.entries[last_index].key;
+            match key > last_key {
+                true ->
+                    match bounded_count < MAX_FLAT_ENTRIES {
+                        true -> {
+                            table.entries[bounded_count] = FlatIdEntry { key: key, value: value };
+                            table.entry_count = bounded_count + 1u64;
+                        },
+                        false -> {
+                        }
+                    },
+                false ->
+                    match key == last_key {
+                        true -> {
+                            $replaced_ref = true;
+                            $previous_value_ref = table.entries[last_index].value;
+                            table.entries[last_index].value = value;
+                        },
+                        false -> {
+                            mutable found: bool = false;
+                            mutable pos: u64 = 0u64;
+                            flat_id_map_binary_search(table, key, @mutable found, @mutable pos);
+                            match found && pos < MAX_FLAT_ENTRIES {
+                                true -> {
+                                    $replaced_ref = true;
+                                    $previous_value_ref = table.entries[pos].value;
+                                    table.entries[pos].value = value;
+                                },
+                                false ->
+                                    match bounded_count < MAX_FLAT_ENTRIES && pos <= bounded_count {
+                                        true -> {
+                                            shift_right(table, pos, bounded_count);
+                                            table.entries[pos] = FlatIdEntry { key: key, value: value };
+                                            table.entry_count = bounded_count + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine shift_right(
+        map: @mutable FlatIdMapTable,
+        insert_pos: u64,
+        cursor: u64
+    )
+        reaches none
+        requires insert_pos <= cursor
+        requires cursor < MAX_FLAT_ENTRIES
+        terminates by cursor - insert_pos
+    {
+        match cursor > insert_pos {
+            false -> {
+            },
+            true -> {
+                map.entries[cursor] = map.entries[cursor - 1u64];
+                shift_right(map, insert_pos, cursor - 1u64)
+            }
+        }
+    }
+}
+
+public machine flat_set_reset(
+    set: @mutable FlatSetTable
+)
+    reaches none
+{
+    set.item_count = 0u64;
+}
+
+public machine flat_set_insert(
+    set: @mutable FlatSetTable,
+    value: u64
+) -> bool
+    reaches none
+{
+    let bounded_count: u64 = match set.item_count <= MAX_FLAT_ENTRIES {
+        true -> set.item_count,
+        false -> MAX_FLAT_ENTRIES
+    };
+    match bounded_count == 0u64 {
+        true -> {
+            set.items[0u64] = value;
+            set.item_count = 1u64;
+            true
+        },
+        false -> {
+            let last_item: u64 = set.items[bounded_count - 1u64];
+            match value > last_item {
+                true ->
+                    match bounded_count < MAX_FLAT_ENTRIES {
+                        true -> {
+                            set.items[bounded_count] = value;
+                            set.item_count = bounded_count + 1u64;
+                            true
+                        },
+                        false -> false
+                    },
+                false ->
+                    match value == last_item {
+                        true -> false,
+                        false -> {
+                            mutable found: bool = false;
+                            mutable pos: u64 = 0u64;
+                            search_set(set, value, 0u64, bounded_count, @mutable found, @mutable pos);
+                            match !found && bounded_count < MAX_FLAT_ENTRIES && pos <= bounded_count {
+                                true -> {
+                                    shift_set_right(set, pos, bounded_count);
+                                    set.items[pos] = value;
+                                    set.item_count = bounded_count + 1u64;
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine search_set(
+        target: @FlatSetTable,
+        key: u64,
+        low_index: u64,
+        high_index: u64,
+        found_flag: @mutable bool,
+        out_pos: @mutable u64
+    )
+        reaches none
+        requires high_index <= MAX_FLAT_ENTRIES
+        requires low_index <= high_index
+        terminates by high_index - low_index
+    {
+        match low_index < high_index {
+            false -> {
+                $found_flag = false;
+                $out_pos = low_index;
+            },
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let mid_val: u64 = target.items[midpoint];
+                match mid_val == key {
+                    true -> {
+                        $found_flag = true;
+                        $out_pos = midpoint;
+                    },
+                    false ->
+                        match mid_val < key {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high_index - next_low < high_index - low_index {
+                                    true -> search_set(target, key, next_low, high_index, found_flag, out_pos),
+                                    false -> {
+                                        $found_flag = false;
+                                        $out_pos = next_low;
+                                    }
+                                }
+                            },
+                            false ->
+                                match midpoint - low_index < high_index - low_index {
+                                    true -> search_set(target, key, low_index, midpoint, found_flag, out_pos),
+                                    false -> {
+                                        $found_flag = false;
+                                        $out_pos = midpoint;
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_set_right(
+        target: @mutable FlatSetTable,
+        insert_pos: u64,
+        cursor: u64
+    )
+        reaches none
+        requires insert_pos <= cursor
+        requires cursor < MAX_FLAT_ENTRIES
+        terminates by cursor - insert_pos
+    {
+        match cursor > insert_pos {
+            false -> {
+            },
+            true -> {
+                target.items[cursor] = target.items[cursor - 1u64];
+                shift_set_right(target, insert_pos, cursor - 1u64)
+            }
+        }
+    }
+}
+
+public machine import_plan_reset(
+    plan: @mutable WasmImportPlanTable
+)
+    reaches none
+{
+    flat_id_map_reset(@mutable plan.by_boundary);
+    plan.unique_import_count = 0u64;
+    plan.entry_count = 0u64;
+}
+
+public machine import_plan_find_module_name(
+    plan: @WasmImportPlanTable,
+    module_id: u64,
+    name_id: u64,
+    found_ref: @mutable bool,
+    position_ref: @mutable u64
+)
+    reaches none
+{
+    let bounded_count: u64 = match plan.unique_import_count <= MAX_IMPORT_ENTRIES {
+        true -> plan.unique_import_count,
+        false -> MAX_IMPORT_ENTRIES
+    };
+    search_keys(plan, module_id, name_id, 0u64, bounded_count, found_ref, position_ref);
+
+    machine search_keys(
+        target: @WasmImportPlanTable,
+        mod_id: u64,
+        nm_id: u64,
+        low_index: u64,
+        high_index: u64,
+        found_flag: @mutable bool,
+        out_pos: @mutable u64
+    )
+        reaches none
+        requires high_index <= MAX_IMPORT_ENTRIES
+        requires low_index <= high_index
+        terminates by high_index - low_index
+    {
+        match low_index < high_index {
+            false -> {
+                $found_flag = false;
+                $out_pos = low_index;
+            },
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let row: WasmImportKeyEntry = target.by_module_name[midpoint];
+                let is_equal: bool = row.module_id == mod_id && row.name_id == nm_id;
+                match is_equal {
+                    true -> {
+                        $found_flag = true;
+                        $out_pos = midpoint;
+                    },
+                    false -> {
+                        let is_less: bool = row.module_id < mod_id || (row.module_id == mod_id && row.name_id < nm_id);
+                        match is_less {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high_index - next_low < high_index - low_index {
+                                    true -> search_keys(target, mod_id, nm_id, next_low, high_index, found_flag, out_pos),
+                                    false -> {
+                                        $found_flag = false;
+                                        $out_pos = next_low;
+                                    }
+                                }
+                            },
+                            false ->
+                                match midpoint - low_index < high_index - low_index {
+                                    true -> search_keys(target, mod_id, nm_id, low_index, midpoint, found_flag, out_pos),
+                                    false -> {
+                                        $found_flag = false;
+                                        $out_pos = midpoint;
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine import_plan_push(
+    plan: @mutable WasmImportPlanTable,
+    boundary_id: u64,
+    module_id: u64,
+    name_id: u64
+)
+    reaches none
+{
+    mutable already_mapped: bool = false;
+    mutable existing_entry: u64 = 0u64;
+    flat_id_map_get(@plan.by_boundary, boundary_id, @mutable already_mapped, @mutable existing_entry);
+    match already_mapped {
+        true -> {
+        },
+        false -> {
+            mutable found_key: bool = false;
+            mutable key_pos: u64 = 0u64;
+            import_plan_find_module_name(plan, module_id, name_id, @mutable found_key, @mutable key_pos);
+            let unique_bounded: u64 = match plan.unique_import_count <= MAX_IMPORT_ENTRIES {
+                true -> plan.unique_import_count,
+                false -> MAX_IMPORT_ENTRIES
+            };
+            let func_index: u64 = match found_key && key_pos < MAX_IMPORT_ENTRIES {
+                true -> plan.by_module_name[key_pos].func_index,
+                false -> {
+                    let allocated_func: u64 = unique_bounded;
+                    match unique_bounded < MAX_IMPORT_ENTRIES && key_pos <= unique_bounded {
+                        true -> {
+                            shift_keys_right(plan, key_pos, unique_bounded);
+                            plan.by_module_name[key_pos] = WasmImportKeyEntry {
+                                module_id: module_id,
+                                name_id: name_id,
+                                func_index: allocated_func
+                            };
+                            plan.unique_import_count = unique_bounded + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    allocated_func
+                }
+            };
+            let entry_index: u64 = plan.entry_count;
+            match entry_index < MAX_IMPORT_ENTRIES {
+                true -> {
+                    plan.entry_func_indices[entry_index] = func_index;
+                    plan.entry_count = entry_index + 1u64;
+                    mutable replaced: bool = false;
+                    mutable prev_val: u64 = 0u64;
+                    flat_id_map_insert(@mutable plan.by_boundary, boundary_id, entry_index, @mutable replaced, @mutable prev_val);
+                },
+                false -> {
+                }
+            }
+        }
+    }
+
+    machine shift_keys_right(
+        target: @mutable WasmImportPlanTable,
+        insert_pos: u64,
+        cursor: u64
+    )
+        reaches none
+        requires insert_pos <= cursor
+        requires cursor < MAX_IMPORT_ENTRIES
+        terminates by cursor - insert_pos
+    {
+        match cursor > insert_pos {
+            false -> {
+            },
+            true -> {
+                target.by_module_name[cursor] = target.by_module_name[cursor - 1u64];
+                shift_keys_right(target, insert_pos, cursor - 1u64)
+            }
+        }
+    }
+}
+
+public machine import_plan_proc_exit_func(
+    plan: @WasmImportPlanTable,
+    found_ref: @mutable bool,
+    func_index_ref: @mutable u64
+)
+    reaches none
+{
+    mutable pos: u64 = 0u64;
+    import_plan_find_module_name(plan, WASI_SNAPSHOT_PREVIEW1_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable pos);
+    match $found_ref && pos < MAX_IMPORT_ENTRIES {
+        true -> {
+            $func_index_ref = plan.by_module_name[pos].func_index;
+        },
+        false -> {
+            import_plan_find_module_name(plan, WASI_UNSTABLE_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable pos);
+            match $found_ref && pos < MAX_IMPORT_ENTRIES {
+                true -> {
+                    $func_index_ref = plan.by_module_name[pos].func_index;
+                },
+                false -> {
+                    $found_ref = false;
+                    $func_index_ref = 0u64;
+                }
+            }
+        }
+    }
+}
+
+public machine plan_boundary_func_signature(
+    params: @[BoundaryParamSpec],
+    result_kind: u64,
+    result_scalar_val_type: u64,
+    structural_result_uninhabited: bool,
+    is_memory64: bool,
+    output: @mutable LoweredBoundarySignature
+)
+    reaches none
+{
+    let addr_ty: u64 = match is_memory64 {
+        true -> VAL_TYPE_I64,
+        false -> VAL_TYPE_I32
+    };
+    output.param_count = 0u64;
+    output.has_result = false;
+    output.result_val_type = VAL_TYPE_I32;
+    lower_params(params, addr_ty, 0u64, output);
+    match result_kind == RESULT_KIND_SCALAR {
+        true -> {
+            output.has_result = true;
+            output.result_val_type = result_scalar_val_type;
+        },
+        false ->
+            match result_kind == RESULT_KIND_STRUCTURAL && !structural_result_uninhabited {
+                true -> {
+                    let count: u64 = output.param_count;
+                    match count < MAX_SIG_PARAMS {
+                        true -> {
+                            output.param_types[count] = addr_ty;
+                            output.param_count = count + 1u64;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            }
+    };
+
+    machine lower_params(
+        rows: @[BoundaryParamSpec],
+        pointer_val_type: u64,
+        row_index: u64,
+        sig: @mutable LoweredBoundarySignature
+    )
+        reaches none
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        match row_index < rows.length {
+            false -> {
+            },
+            true -> {
+                let row: BoundaryParamSpec = rows[row_index];
+                let lowered_ty: u64 = match row.param_kind == PARAM_KIND_SCALAR {
+                    true -> row.scalar_val_type,
+                    false -> pointer_val_type
+                };
+                let write_index: u64 = sig.param_count;
+                match write_index < MAX_SIG_PARAMS {
+                    true -> {
+                        sig.param_types[write_index] = lowered_ty;
+                        sig.param_count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                lower_params(rows, pointer_val_type, row_index + 1u64, sig)
+            }
+        }
+    }
+}

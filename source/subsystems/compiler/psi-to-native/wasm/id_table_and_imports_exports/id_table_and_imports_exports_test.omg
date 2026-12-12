@@ -1,0 +1,96 @@
+use id_table_and_imports_exports.omg as wasm_mod;
+
+public trait BackendWasmIdTableAndImportsExportsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_flat_id_map_and_flat_set_operations()
+    satisfies BackendWasmIdTableAndImportsExportsTests::run
+    crashes? Trap
+{
+    mutable map: |wasm_mod|::FlatIdMapTable;
+    |wasm_mod|::flat_id_map_reset(@mutable map);
+
+    mutable replaced: bool = false;
+    mutable prev: u64 = 0u64;
+    |wasm_mod|::flat_id_map_insert(@mutable map, 10u64, 100u64, @mutable replaced, @mutable prev);
+    require_true(!replaced);
+    |wasm_mod|::flat_id_map_insert(@mutable map, 30u64, 300u64, @mutable replaced, @mutable prev);
+    require_true(!replaced);
+    |wasm_mod|::flat_id_map_insert(@mutable map, 20u64, 200u64, @mutable replaced, @mutable prev);
+    require_true(!replaced);
+    |wasm_mod|::flat_id_map_insert(@mutable map, 20u64, 222u64, @mutable replaced, @mutable prev);
+    require_true(replaced && prev == 200u64 && map.entry_count == 3u64);
+
+    mutable found: bool = false;
+    mutable val: u64 = 0u64;
+    |wasm_mod|::flat_id_map_get(@map, 20u64, @mutable found, @mutable val);
+    require_true(found && val == 222u64);
+    |wasm_mod|::flat_id_map_get(@map, 25u64, @mutable found, @mutable val);
+    require_true(!found);
+
+    mutable set: |wasm_mod|::FlatSetTable;
+    |wasm_mod|::flat_set_reset(@mutable set);
+    require_true(|wasm_mod|::flat_set_insert(@mutable set, 5u64));
+    require_true(|wasm_mod|::flat_set_insert(@mutable set, 15u64));
+    require_true(!|wasm_mod|::flat_set_insert(@mutable set, 15u64));
+    require_true(|wasm_mod|::flat_set_insert(@mutable set, 10u64));
+    require_true(!|wasm_mod|::flat_set_insert(@mutable set, 10u64));
+    require_true(set.item_count == 3u64 && set.items[0u64] == 5u64 && set.items[1u64] == 10u64 && set.items[2u64] == 15u64);
+}
+
+public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
+    satisfies BackendWasmIdTableAndImportsExportsTests::run
+    crashes? Trap
+{
+    mutable plan: |wasm_mod|::WasmImportPlanTable;
+    |wasm_mod|::import_plan_reset(@mutable plan);
+
+    |wasm_mod|::import_plan_push(@mutable plan, 1u64, 500u64, 10u64);
+    |wasm_mod|::import_plan_push(@mutable plan, 2u64, 500u64, 10u64);
+    |wasm_mod|::import_plan_push(@mutable plan, 3u64, |wasm_mod|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID, |wasm_mod|::WASI_PROC_EXIT_NAME_ID);
+
+    require_true(plan.unique_import_count == 2u64 && plan.entry_count == 3u64);
+    require_true(plan.entry_func_indices[0u64] == 0u64 && plan.entry_func_indices[1u64] == 0u64);
+
+    mutable found_exit: bool = false;
+    mutable exit_func: u64 = 0u64;
+    |wasm_mod|::import_plan_proc_exit_func(@plan, @mutable found_exit, @mutable exit_func);
+    require_true(found_exit && exit_func == 1u64);
+
+    let params: [|wasm_mod|::BoundaryParamSpec; 2] = [
+        |wasm_mod|::BoundaryParamSpec {
+            param_kind: |wasm_mod|::PARAM_KIND_SCALAR,
+            scalar_val_type: |wasm_mod|::VAL_TYPE_F64
+        },
+        |wasm_mod|::BoundaryParamSpec {
+            param_kind: |wasm_mod|::PARAM_KIND_STRUCTURAL,
+            scalar_val_type: |wasm_mod|::VAL_TYPE_I32
+        }
+    ];
+    mutable sig: |wasm_mod|::LoweredBoundarySignature;
+    |wasm_mod|::plan_boundary_func_signature(params[0u64..2u64], |wasm_mod|::RESULT_KIND_STRUCTURAL, |wasm_mod|::VAL_TYPE_I32, false, true, @mutable sig);
+    // wasm64: f64 param + i64 struct ptr + i64 sret ptr, no direct result
+    require_true(sig.param_count == 3u64 && !sig.has_result);
+    require_true(sig.param_types[0u64] == |wasm_mod|::VAL_TYPE_F64 && sig.param_types[1u64] == |wasm_mod|::VAL_TYPE_I64 && sig.param_types[2u64] == |wasm_mod|::VAL_TYPE_I64);
+
+    // Uninhabited structural result omits sret pointer parameter
+    |wasm_mod|::plan_boundary_func_signature(params[0u64..1u64], |wasm_mod|::RESULT_KIND_STRUCTURAL, |wasm_mod|::VAL_TYPE_I32, true, false, @mutable sig);
+    require_true(sig.param_count == 1u64 && !sig.has_result);
+}
