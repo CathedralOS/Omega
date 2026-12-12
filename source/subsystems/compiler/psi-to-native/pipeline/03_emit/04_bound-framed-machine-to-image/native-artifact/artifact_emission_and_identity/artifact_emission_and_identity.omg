@@ -1,0 +1,445 @@
+// Native artifact direct/cohort emission admission, single-pass D29 boundary
+// application coverage validation, selected provider plan external requirement
+// verification, retained artifact validation, FMA refusal, and identity
+// preimage framing.
+//
+// Mirrors:
+// - `native-artifact/src/native_artifact/native_artifact.rs`
+// - `native-artifact/src/native_artifact/identity.rs`
+
+public const MAX_ITEMS: u64 = 16u64;
+
+// NativePhysicalEvidenceScope tags (`identity.rs`)
+public const SCOPE_UNAVAILABLE: u8 = 0u8;
+public const SCOPE_UNOPTIMIZED_COMPLETE: u8 = 1u8;
+public const SCOPE_VALIDATED_OPTIMIZED: u8 = 2u8;
+
+// ExternalExecutionRecord tags (`identity.rs::foreign_call_custody_digest`)
+public const EXEC_PROVIDER: u8 = 0u8;
+public const EXEC_NATIVE_BINDING: u8 = 1u8;
+public const EXEC_COMPILER_IMPORT: u8 = 2u8;
+public const EXEC_FIXED_ACTIVATION: u8 = 3u8;
+
+// InstalledPhysicalCpuRequirement tags (`identity.rs`)
+public const CPU_REQ_NONE: u8 = 0u8;
+public const CPU_REQ_X86_LONG_CPL0_NO_CET: u8 = 1u8;
+
+// Error codes
+public const ERR_OK: u8 = 0u8;
+public const ERR_MISSING_COVERAGE: u8 = 1u8;
+public const ERR_TERMINAL_MISMATCH: u8 = 2u8;
+public const ERR_DEMANDS_MISMATCH: u8 = 3u8;
+public const ERR_OP_REJOIN_NON_UNIQUE: u8 = 4u8;
+public const ERR_EXTERNAL_COORD_INVALID: u8 = 5u8;
+public const ERR_SEMANTIC_DISAGREES: u8 = 6u8;
+public const ERR_TARGET_DISAGREES: u8 = 7u8;
+public const ERR_CLOSURE_DRIFT: u8 = 8u8;
+public const ERR_EXCLUSION_DRIFT: u8 = 9u8;
+public const ERR_ZERO_CLOSURE_REPORT: u8 = 10u8;
+public const ERR_IDENTITY_DISAGREES: u8 = 11u8;
+public const ERR_PROVIDER_ADMISSION: u8 = 12u8;
+public const ERR_FMA_UNSUPPORTED: u8 = 13u8;
+public const ERR_RUNTIME_ROSTER: u8 = 14u8;
+
+// ---------------------------------------------------------------------------
+// 1. Single-pass D29 boundary application coverage (`native_artifact.rs`)
+// ---------------------------------------------------------------------------
+
+public machine scope_requires_coverage(
+    scope_tag: u8
+) -> bool {
+    match scope_tag {
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
+    }
+}
+
+public data BSearchResult [copy] {
+    found: bool;
+    idx: u64;
+}
+
+machine bsearch_u64_loop(
+    arr: @[u64; 16],
+    lo: u64,
+    hi: u64,
+    needle: u64,
+    fuel: u64
+) -> BSearchResult
+    requires lo <= MAX_ITEMS
+    requires hi <= MAX_ITEMS
+    requires lo <= hi
+    terminates by fuel
+{
+    match fuel == 0u64 || lo == hi {
+        true -> BSearchResult { found: false, idx: 0u64 },
+        _ -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let v: u64 = arr[mid];
+            match v == needle {
+                true -> BSearchResult { found: true, idx: mid },
+                _ ->
+                    match v < needle {
+                        true -> bsearch_u64_loop(arr, mid + 1u64, hi, needle, fuel - 1u64),
+                        _ -> bsearch_u64_loop(arr, lo, mid, needle, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine count_ops_single_pass_loop(
+    sorted_targets: @[u64; 16],
+    target_count: u64,
+    module_ops: @[u64; 16],
+    op_remaining: u64,
+    counts: @mutable [u8; 16]
+) -> u8
+    requires target_count <= MAX_ITEMS
+    requires op_remaining <= MAX_ITEMS
+    terminates by op_remaining
+{
+    match op_remaining == 0u64 {
+        true -> ERR_OK,
+        _ -> {
+            let op_idx: u64 = op_remaining - 1u64;
+            let hit: BSearchResult = bsearch_u64_loop(sorted_targets, 0u64, target_count, module_ops[op_idx], 6u64);
+            match hit.found && hit.idx < target_count {
+                true -> {
+                    let prev: u8 = counts[hit.idx];
+                    match prev >= 1u8 {
+                        true -> ERR_OP_REJOIN_NON_UNIQUE,
+                        _ -> {
+                            counts[hit.idx] = prev + 1u8;
+                            count_ops_single_pass_loop(sorted_targets, target_count, module_ops, op_idx, counts)
+                        }
+                    }
+                },
+                _ -> count_ops_single_pass_loop(sorted_targets, target_count, module_ops, op_idx, counts)
+            }
+        }
+    }
+}
+
+machine all_counts_one_loop(
+    counts: @[u8; 16],
+    remaining: u64
+) -> bool
+    requires remaining <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> true,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match counts[idx] == 1u8 {
+                true -> all_counts_one_loop(counts, idx),
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine validate_boundary_application_coverage(
+    demands_empty: bool,
+    has_coverage: bool,
+    scope_tag: u8,
+    coverage_terminal_matches: bool,
+    demands_match: bool,
+    sorted_ref_targets: @[u64; 16],
+    ref_target_count: u64,
+    module_ops: @[u64; 16],
+    module_op_count: u64
+) -> u8
+    requires ref_target_count <= MAX_ITEMS
+    requires module_op_count <= MAX_ITEMS
+{
+    match !has_coverage {
+        true ->
+            match !demands_empty || scope_requires_coverage(scope_tag) {
+                true -> ERR_MISSING_COVERAGE,
+                _ -> ERR_OK
+            },
+        _ ->
+            match !coverage_terminal_matches {
+                true -> ERR_TERMINAL_MISMATCH,
+                _ ->
+                    match !demands_match {
+                        true -> ERR_DEMANDS_MISMATCH,
+                        _ ->
+                            match ref_target_count == 0u64 {
+                                true -> ERR_OK,
+                                _ -> {
+                                    mutable counts: [u8; 16] = [
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0u8
+                                    ];
+                                    let pass: u8 = count_ops_single_pass_loop(
+                                        sorted_ref_targets,
+                                        ref_target_count,
+                                        module_ops,
+                                        module_op_count,
+                                        @mutable counts
+                                    );
+                                    match pass != ERR_OK {
+                                        true -> pass,
+                                        _ ->
+                                            match all_counts_one_loop(@counts, ref_target_count) {
+                                                true -> ERR_OK,
+                                                _ -> ERR_OP_REJOIN_NON_UNIQUE
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Selected provider plan external requirement validation (`native_artifact.rs`)
+// ---------------------------------------------------------------------------
+
+public data ExternalRequirementRow [copy] {
+    requirement_id: u64;
+    selected_id: u64;
+    plan_report_id: u64;
+    plan_digest: u64;
+}
+
+public data ClosedRequirementRow [copy] {
+    closed_id: u64;
+    selected_id: u64;
+}
+
+machine closed_row_conflicts_loop(
+    closed_rows: @[ClosedRequirementRow; 16],
+    remaining: u64,
+    requirement_id: u64,
+    selected_id: u64
+) -> bool
+    requires remaining <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            let row: ClosedRequirementRow = closed_rows[idx];
+            match row.closed_id == requirement_id && row.selected_id != selected_id {
+                true -> true,
+                _ -> closed_row_conflicts_loop(closed_rows, idx, requirement_id, selected_id)
+            }
+        }
+    }
+}
+
+machine validate_ext_reqs_loop(
+    rows: @[ExternalRequirementRow; 16],
+    idx: u64,
+    remaining: u64,
+    has_prev: bool,
+    prev_req: u64,
+    plan_report_id: u64,
+    plan_digest: u64,
+    sorted_req_ids: @[u64; 16],
+    req_id_count: u64,
+    closed_rows: @[ClosedRequirementRow; 16],
+    closed_count: u64
+) -> u8
+    requires idx <= MAX_ITEMS
+    requires remaining <= MAX_ITEMS
+    requires idx + remaining <= MAX_ITEMS
+    requires req_id_count <= MAX_ITEMS
+    requires closed_count <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ERR_OK,
+        _ -> {
+            let r: ExternalRequirementRow = rows[idx];
+            let in_roster: BSearchResult = bsearch_u64_loop(sorted_req_ids, 0u64, req_id_count, r.requirement_id, 6u64);
+            match (r.requirement_id == 0u64 || r.selected_id == 0u64 || (has_prev && prev_req >= r.requirement_id) || r.requirement_id == r.selected_id
+                    || r.plan_report_id != plan_report_id || r.plan_digest != plan_digest || !in_roster.found || closed_row_conflicts_loop(
+                    closed_rows,
+                    closed_count,
+                    r.requirement_id,
+                    r.selected_id
+                )) {
+                true -> ERR_EXTERNAL_COORD_INVALID,
+                _ ->
+                    validate_ext_reqs_loop(
+                        rows,
+                        idx + 1u64,
+                        remaining - 1u64,
+                        true,
+                        r.requirement_id,
+                        plan_report_id,
+                        plan_digest,
+                        sorted_req_ids,
+                        req_id_count,
+                        closed_rows,
+                        closed_count
+                    )
+            }
+        }
+    }
+}
+
+public machine validate_external_requirement_applications(
+    rows: @[ExternalRequirementRow; 16],
+    row_count: u64,
+    plan_report_id: u64,
+    plan_digest: u64,
+    sorted_req_ids: @[u64; 16],
+    req_id_count: u64,
+    closed_rows: @[ClosedRequirementRow; 16],
+    closed_count: u64
+) -> u8
+    requires row_count <= MAX_ITEMS
+    requires req_id_count <= MAX_ITEMS
+    requires closed_count <= MAX_ITEMS
+{
+    validate_ext_reqs_loop(rows, 0u64, row_count, false, 0u64, plan_report_id, plan_digest, sorted_req_ids, req_id_count, closed_rows, closed_count)
+}
+
+// ---------------------------------------------------------------------------
+// 3. Retained artifact, provider admission & FMA validation (`native_artifact.rs`)
+// ---------------------------------------------------------------------------
+
+public data RetainedValidationSpec [copy] {
+    manifest_semantic: u64;
+    object_psi: u64;
+    image_psi: u64;
+    artifact_target: u32;
+    object_target: u32;
+    image_target: u32;
+    closure_matches: bool;
+    has_exclusion_receipt: bool;
+    exclusion_matches: bool;
+    closure_report_id: u64;
+    identity_matches: bool;
+}
+
+public machine validate_retained_native_artifact(
+    s: RetainedValidationSpec
+) -> u8 {
+    match s.object_psi != s.manifest_semantic || s.image_psi != s.manifest_semantic {
+        true -> ERR_SEMANTIC_DISAGREES,
+        _ ->
+            match s.object_target != s.artifact_target || s.image_target != s.artifact_target {
+                true -> ERR_TARGET_DISAGREES,
+                _ ->
+                    match !s.closure_matches {
+                        true -> ERR_CLOSURE_DRIFT,
+                        _ ->
+                            match s.has_exclusion_receipt && !s.exclusion_matches {
+                                true -> ERR_EXCLUSION_DRIFT,
+                                _ ->
+                                    match s.closure_report_id == 0u64 {
+                                        true -> ERR_ZERO_CLOSURE_REPORT,
+                                        _ ->
+                                            match !s.identity_matches {
+                                                true -> ERR_IDENTITY_DISAGREES,
+                                                _ -> ERR_OK
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_program_image_runtime(
+    has_runtime: bool,
+    runtime_matches_image: bool,
+    component_count: u64
+) -> u8 {
+    match has_runtime {
+        true ->
+            match runtime_matches_image {
+                true -> ERR_OK,
+                _ -> ERR_RUNTIME_ROSTER
+            },
+        _ ->
+            match component_count == 0u64 {
+                true -> ERR_OK,
+                _ -> ERR_RUNTIME_ROSTER
+            }
+    }
+}
+
+public data MachineFmaRow [copy] {
+    in_execution_scope: bool;
+    has_nearest_fma: bool;
+}
+
+machine scan_fma_loop(
+    machines: @[MachineFmaRow; 16],
+    remaining: u64
+) -> u8
+    requires remaining <= MAX_ITEMS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ERR_OK,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            let m: MachineFmaRow = machines[idx];
+            match m.in_execution_scope && m.has_nearest_fma {
+                true -> ERR_FMA_UNSUPPORTED,
+                _ -> scan_fma_loop(machines, idx)
+            }
+        }
+    }
+}
+
+public machine validate_ieee_float_fma_occurrences(
+    machines: @[MachineFmaRow; 16],
+    machine_count: u64
+) -> u8
+    requires machine_count <= MAX_ITEMS
+{
+    scan_fma_loop(machines, machine_count)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Identity preimage tag classifiers (`identity.rs`)
+// ---------------------------------------------------------------------------
+
+public machine is_valid_execution_record_tag(
+    tag: u8
+) -> bool {
+    match tag {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        _ -> false
+    }
+}
+
+public machine is_valid_cpu_requirement_tag(
+    tag: u8
+) -> bool {
+    match tag {
+        0u8 -> true,
+        1u8 -> true,
+        _ -> false
+    }
+}

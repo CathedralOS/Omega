@@ -186,6 +186,7 @@ pub(super) fn derive_native_artifact_identity(
 pub(super) fn foreign_call_custody_digest(calls: &[image_emission::ObjectForeignCall]) -> [u8; 32] {
     let mut digest = DomainDigestEncoder::new(b"omega.native-artifact.foreign-call-custody.v4\0");
     digest.len(calls.len());
+    let mut activation_bytes = Vec::new();
     for call in calls {
         digest.raw(&call.machine.get().to_le_bytes());
         hash_call_site_owner(&mut digest, &call.owner);
@@ -194,9 +195,9 @@ pub(super) fn foreign_call_custody_digest(calls: &[image_emission::ObjectForeign
         match call.provider_execution {
             machine_code::ExternalExecutionRecord::FixedActivation(binding) => {
                 digest.byte(3);
-                let mut bytes = Vec::new();
-                binding.encode(&mut bytes);
-                digest.bytes(&bytes);
+                activation_bytes.clear();
+                binding.encode(&mut activation_bytes);
+                digest.bytes(&activation_bytes);
             }
             machine_code::ExternalExecutionRecord::CompilerImport(import) => {
                 digest.byte(2);
@@ -311,7 +312,7 @@ fn hash_physical_entry_requirements(
         contract.identities(),
         contract.result_type_identity(),
     );
-    let mut plan_bytes = Vec::new();
+    let mut plan_bytes = Vec::with_capacity(64);
     target_vocabulary::encode_call_plan(&mut plan_bytes, &contract.boundary_entry_plan().call);
     calling_conventions::encode_state_plan_identity(
         &mut plan_bytes,
