@@ -13,122 +13,31 @@ machine compile_expr(
     expr_want_val(st, base, EXPR_FUEL);
 }
 
+// Tail position is determined after parsing the arguments. A call followed
+// by another operator, or nested inside another expression, must return here.
 machine compile_tail_expr(
     st: @mutable |acor|::CompilerState
 ) {
-    // Same as compile_expr, but if the top-level expression is a call, mark is_tail=1.
-    let base: u64 = st.op_sp;
-    match |acor|::tok_is6(st, 98, 108, 111, 99, 107, 115) {
-        true -> {
-            |acor|::next_tok(st);
-            match st.tok_kind == |acor|::TK_QUEST {
-                true -> {
-                    |acor|::next_tok(st);
-                },
-                _ -> {
-                }
-            };
-        },
-        _ -> {
-        }
-    };
     match st.tok_kind == |acor|::TK_LBRACE {
         true -> {
-            // Empty `{}` arm in transition.
-            |acor|::expect(st, |acor|::TK_LBRACE);
+            |acor|::next_tok(st);
             |acor|::expect(st, |acor|::TK_RBRACE);
         },
         _ -> {
-            match st.tok_kind == |acor|::TK_PIPE {
-                true -> {
-                    compile_tail_qualified(st, base);
-                },
-                _ -> {
-                    compile_tail_ident_or_expr(st, base);
-                }
-            };
+            st.tail_expr = true;
+            compile_expr(st);
+            st.tail_expr = false;
         }
     };
 }
 
-machine compile_tail_qualified(
-    st: @mutable |acor|::CompilerState,
-    base: u64
-) {
-    let saved_p: u64 = st.pos;
-    let saved_s: u64 = st.tok_start;
-    let saved_l: u64 = st.tok_len;
-    |acor|::next_tok(st);
-    |acor|::next_tok(st);
-    |acor|::expect(st, |acor|::TK_PIPE);
-    |acor|::expect(st, |acor|::TK_DCOLON);
-    let s: u64 = st.tok_start;
-    let l: u64 = st.tok_len;
-    |acor|::next_tok(st);
-    match st.tok_kind == |acor|::TK_LPAREN {
-        true -> {
-            let fn_idx: u64 = |acor|::resolve_call_target(st, s, l, 1);
-            |acor|::next_tok(st);
-            match st.tok_kind == |acor|::TK_RPAREN {
-                true -> {
-                    |acor|::next_tok(st);
-                    |acor|::emit_finished_call(st, fn_idx, 0, 1);
-                },
-                _ -> {
-                    |acor|::op_push(st, |acor|::OPK_CALL, fn_idx, 0, 1);
-                    expr_want_val(st, base, EXPR_FUEL);
-                }
-            };
-        },
-        _ -> {
-            st.pos = saved_p;
-            st.tok_kind = |acor|::TK_PIPE;
-            st.tok_start = saved_s;
-            st.tok_len = saved_l;
-            expr_want_val(st, base, EXPR_FUEL);
-        }
-    };
-}
-
-machine compile_tail_ident_or_expr(
-    st: @mutable |acor|::CompilerState,
-    base: u64
-) {
-    let is_id: bool = st.tok_kind == |acor|::TK_IDENT && !|acor|::tok_is4(st, 116, 114, 117, 101) && !|acor|::tok_is5(st, 102, 97, 108, 115, 101);
-    match is_id {
-        true -> {
-            let s: u64 = st.tok_start;
-            let l: u64 = st.tok_len;
-            let saved_p: u64 = st.pos;
-            |acor|::next_tok(st);
-            match st.tok_kind == |acor|::TK_LPAREN {
-                true -> {
-                    let fn_idx: u64 = |acor|::resolve_call_target(st, s, l, 0);
-                    |acor|::next_tok(st);
-                    match st.tok_kind == |acor|::TK_RPAREN {
-                        true -> {
-                            |acor|::next_tok(st);
-                            |acor|::emit_finished_call(st, fn_idx, 0, 1);
-                        },
-                        _ -> {
-                            |acor|::op_push(st, |acor|::OPK_CALL, fn_idx, 0, 1);
-                            expr_want_val(st, base, EXPR_FUEL);
-                        }
-                    };
-                },
-                _ -> {
-                    st.pos = saved_p;
-                    st.tok_kind = |acor|::TK_IDENT;
-                    st.tok_start = s;
-                    st.tok_len = l;
-                    expr_want_val(st, base, EXPR_FUEL);
-                }
-            };
-        },
-        _ -> {
-            expr_want_val(st, base, EXPR_FUEL);
-        }
-    };
+machine call_is_tail(
+    st: @|acor|::CompilerState
+) -> u64 {
+    transition st.tail_expr && st.op_sp == 0 && (st.tok_kind == |acor|::TK_COMMA || st.tok_kind == |acor|::TK_RBRACE) {
+        true -> 1,
+        _ -> 0
+    }
 }
 
 machine expr_want_val(
@@ -797,7 +706,8 @@ machine expr_call_zero(
     terminates by 24 * fuel + 8
 {
     |acor|::next_tok(st);
-    |acor|::emit_finished_call(st, fn_idx, 0, 0);
+    let tail: u64 = call_is_tail(st);
+    |acor|::emit_finished_call(st, fn_idx, 0, tail);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1395,7 +1305,7 @@ machine expr_pop_frame5(
 {
     transition k == |acor|::OPK_BUILTIN {
         true -> expr_end_builtin(st, base, idx, a, fuel),
-        _ -> expr_end_call(st, base, idx, a, b, c, fuel)
+        _ -> expr_end_call(st, base, idx, a, b, fuel)
     }
 }
 
@@ -1431,7 +1341,6 @@ machine expr_end_call(
     idx: u64,
     fn_idx: u64,
     argc: u64,
-    is_tail: u64,
     fuel: u64
 )
     requires idx < |acor|::MAX_OPS, fuel > 0, fuel <= EXPR_FUEL
@@ -1441,7 +1350,7 @@ machine expr_end_call(
     let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition st.tok_kind == |acor|::TK_COMMA {
         true -> expr_call_next_arg(st, base, idx, next_argc, fuel),
-        _ -> expr_call_finish(st, base, idx, fn_idx, next_argc, is_tail, fuel)
+        _ -> expr_call_finish(st, base, idx, fn_idx, next_argc, fuel)
     }
 }
 
@@ -1468,7 +1377,6 @@ machine expr_call_finish(
     idx: u64,
     fn_idx: u64,
     argc: u64,
-    is_tail: u64,
     fuel: u64
 )
     requires fuel > 0, fuel <= EXPR_FUEL
@@ -1476,7 +1384,8 @@ machine expr_call_finish(
 {
     st.op_sp = idx;
     |acor|::expect(st, |acor|::TK_RPAREN);
-    |acor|::emit_finished_call(st, fn_idx, argc, is_tail);
+    let tail: u64 = call_is_tail(st);
+    |acor|::emit_finished_call(st, fn_idx, argc, tail);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1544,7 +1453,7 @@ machine compile_stmts_step(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 5 * fuel + 3
 {
-    transition st.tok_kind == |acor|::TK_RBRACE {
+    transition st.arm_done || st.tok_kind == |acor|::TK_RBRACE {
         true -> compile_blk_end(st, fuel),
         _ -> compile_stmt_or_nested(st, fuel)
     }
@@ -1577,7 +1486,14 @@ machine compile_blk_end(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 5 * fuel + 2
 {
-    |acor|::next_tok(st);
+    match st.arm_done {
+        true -> {
+            st.arm_done = false;
+        },
+        _ -> {
+            |acor|::next_tok(st);
+        }
+    };
     let sp: u64 = st.blk_sp;
     transition sp > 0 && sp <= |acor|::MAX_BLKS {
         true -> compile_blk_pop(st, sp - 1, fuel),
@@ -1642,6 +1558,13 @@ machine compile_blk_pop(
         _ -> {
         }
     };
+    match k >= 3 {
+        true -> {
+            finish_transition_arm(st, k, p1);
+        },
+        _ -> {
+        }
+    };
     transition {
         _ -> compile_stmts_loop(st, fuel - 1)
     }
@@ -1676,7 +1599,16 @@ machine compile_stmt_dispatch(
                             compile_transition(st);
                         },
                         _ -> {
+                            let sp: u64 = st.blk_sp;
+                            match sp > 0 && sp <= |acor|::MAX_BLKS {
+                                true -> {
+                                    set_block_tail(st, sp - 1);
+                                },
+                                _ -> {
+                                }
+                            };
                             compile_assign_or_expr(st);
+                            st.tail_expr = false;
                         }
                     };
                 }
@@ -1720,6 +1652,22 @@ machine compile_let(
     |acor|::expect(st, |acor|::TK_SEMI);
 }
 
+machine set_block_tail(
+    st: @mutable |acor|::CompilerState,
+    idx: u64
+)
+    requires idx < |acor|::MAX_BLKS
+{
+    st.tail_expr = st.blk_k[idx] >= 3;
+}
+
+// Transition arms terminate the machine. Use the statement stack to resume
+// at the next arm after a block, including a block with a nested transition.
+const GUARD_ARM: u64 = 3;
+const BOOL_ARM: u64 = 4;
+const INT_ARM: u64 = 5;
+const LAST_ARM: u64 = 6;
+
 machine compile_transition(
     st: @mutable |acor|::CompilerState
 ) {
@@ -1727,17 +1675,7 @@ machine compile_transition(
     match st.tok_kind == |acor|::TK_LBRACE {
         true -> {
             |acor|::next_tok(st);
-            |acor|::next_tok(st);
-            |acor|::expect(st, |acor|::TK_ARROW);
-            compile_tail_expr(st);
-            match st.tok_kind == |acor|::TK_COMMA {
-                true -> {
-                    |acor|::next_tok(st);
-                },
-                _ -> {
-                }
-            };
-            |acor|::expect(st, |acor|::TK_RBRACE);
+            compile_arm(st, GUARD_ARM);
         },
         _ -> {
             compile_expr(st);
@@ -1745,19 +1683,111 @@ machine compile_transition(
             match st.tok_kind == |acor|::TK_PIPE {
                 true -> {
                     compile_byteread_transition(st);
+                    |acor|::expect(st, |acor|::TK_RBRACE);
                 },
                 _ -> {
                     match st.tok_kind == |acor|::TK_INT {
                         true -> {
-                            compile_int_transition(st);
+                            compile_arm(st, INT_ARM);
                         },
                         _ -> {
-                            compile_bool_transition(st);
+                            compile_arm(st, BOOL_ARM);
                         }
                     };
                 }
             };
+        }
+    };
+}
+
+machine compile_arm(
+    st: @mutable |acor|::CompilerState,
+    kind: u64
+) {
+    mutable k: u64 = kind;
+    mutable skip: u64 = 0;
+    match st.tok_kind == |acor|::TK_IDENT && st.tok_len == 1 && |acor|::pkt_at(st, st.tok_start) == 95 {
+        true -> {
+            |acor|::next_tok(st);
+            k = LAST_ARM;
+        },
+        _ -> {
+            skip = compile_arm_test(st, kind);
+        }
+    };
+    |acor|::expect(st, |acor|::TK_ARROW);
+    blk_push(st, k, skip, 0);
+    match st.tok_kind == |acor|::TK_LBRACE {
+        true -> {
+            |acor|::next_tok(st);
+        },
+        _ -> {
+            compile_tail_expr(st);
+            st.arm_done = true;
+        }
+    };
+}
+
+machine compile_arm_test(
+    st: @mutable |acor|::CompilerState,
+    kind: u64
+) -> u64 {
+    transition {
+        kind == GUARD_ARM -> {
+            compile_expr(st);
+            |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0)
+        },
+        kind == INT_ARM && st.tok_kind == |acor|::TK_INT -> {
+            let value: u64 = st.tok_val;
+            |acor|::next_tok(st);
+            |acor|::emit_imm(st, 1, value);
+            let hit: u64 = |acor|::emit_jcmp(st, |acor|::OP_JEQ, 0, 1, 0);
+            let miss: u64 = |acor|::emit_jmp(st, 0);
+            |acor|::patch_here(st, hit);
+            miss
+        },
+        kind == BOOL_ARM && |acor|::tok_is4(st, 116, 114, 117, 101) -> {
+            |acor|::next_tok(st);
+            |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0)
+        },
+        kind == BOOL_ARM && |acor|::tok_is5(st, 102, 97, 108, 115, 101) -> {
+            |acor|::next_tok(st);
+            |acor|::emit_jcc(st, |acor|::OP_JNZ, 0, 0)
+        },
+        _ -> {
+            |acor|::set_err(st, |acor|::ERR_PARSING);
+            0
+        }
+    }
+}
+
+machine finish_transition_arm(
+    st: @mutable |acor|::CompilerState,
+    kind: u64,
+    skip: u64
+) {
+    match st.cur_has_ret == 0 {
+        true -> {
+            |acor|::emit_imm(st, 0, 0);
+        },
+        _ -> {
+        }
+    };
+    |acor|::emit_u8(st, |acor|::OP_RET);
+    match st.tok_kind == |acor|::TK_COMMA {
+        true -> {
+            |acor|::next_tok(st);
+        },
+        _ -> {
+        }
+    };
+    match kind == LAST_ARM {
+        true -> {
             |acor|::expect(st, |acor|::TK_RBRACE);
+        },
+        _ -> {
+            |acor|::patch_here(st, skip);
+            compile_arm(st, kind);
         }
     };
 }
@@ -1845,102 +1875,6 @@ machine compile_byteread_transition(
             |acor|::patch_here(st, p_end);
         }
     };
-}
-
-machine compile_int_transition(
-    st: @mutable |acor|::CompilerState
-) {
-    compile_int_arms(st, EXPR_FUEL);
-    |acor|::next_tok(st);
-    |acor|::expect(st, |acor|::TK_ARROW);
-    compile_tail_expr(st);
-    match st.tok_kind == |acor|::TK_COMMA {
-        true -> {
-            |acor|::next_tok(st);
-        },
-        _ -> {
-        }
-    };
-}
-
-machine compile_int_arms(
-    st: @mutable |acor|::CompilerState,
-    fuel: u64
-)
-    requires fuel <= EXPR_FUEL
-    terminates by 2 * fuel + 1
-{
-    transition {
-        st.tok_kind != |acor|::TK_INT || st.err != 0 -> {
-        },
-        fuel == 0 -> |acor|::set_err(st, |acor|::ERR_CAPACITY),
-        _ -> compile_int_arm_one(st, fuel)
-    }
-}
-
-machine compile_int_arm_one(
-    st: @mutable |acor|::CompilerState,
-    fuel: u64
-)
-    requires fuel > 0, fuel <= EXPR_FUEL
-    terminates by 2 * fuel
-{
-    let val: u64 = st.tok_val;
-    |acor|::next_tok(st);
-    |acor|::expect(st, |acor|::TK_ARROW);
-    |acor|::emit_imm(st, 1, val);
-    let p_match: u64 = |acor|::emit_jcmp(st, |acor|::OP_JEQ, 0, 1, 0);
-    let p_next: u64 = |acor|::emit_jmp(st, 0);
-    |acor|::patch_here(st, p_match);
-    compile_tail_expr(st);
-    match st.cur_has_ret == 0 {
-        true -> {
-            |acor|::emit_imm(st, 0, 0);
-        },
-        _ -> {
-        }
-    };
-    |acor|::emit_u8(st, |acor|::OP_RET);
-    |acor|::patch_here(st, p_next);
-    match st.tok_kind == |acor|::TK_COMMA {
-        true -> {
-            |acor|::next_tok(st);
-        },
-        _ -> {
-        }
-    };
-    transition {
-        _ -> compile_int_arms(st, fuel - 1)
-    }
-}
-
-machine compile_bool_transition(
-    st: @mutable |acor|::CompilerState
-) {
-    let p_else: u64 = |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0);
-    |acor|::next_tok(st);
-    |acor|::expect(st, |acor|::TK_ARROW);
-    compile_tail_expr(st);
-    let p_end: u64 = |acor|::emit_jmp(st, 0);
-    match st.tok_kind == |acor|::TK_COMMA {
-        true -> {
-            |acor|::next_tok(st);
-        },
-        _ -> {
-        }
-    };
-    |acor|::patch_here(st, p_else);
-    |acor|::next_tok(st);
-    |acor|::expect(st, |acor|::TK_ARROW);
-    compile_tail_expr(st);
-    match st.tok_kind == |acor|::TK_COMMA {
-        true -> {
-            |acor|::next_tok(st);
-        },
-        _ -> {
-        }
-    };
-    |acor|::patch_here(st, p_end);
 }
 
 machine compile_assign_or_expr(

@@ -1,8 +1,8 @@
 // Alpha bootstrap compiler state, constants, lexer, symbol tables, and type/op helpers.
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-public const PKT_CAP: u64 = 196608;
-public const OUT_CAP: u64 = 393216;
+public const PKT_CAP: u64 = 262144;
+public const OUT_CAP: u64 = 524288;
 public const MAX_CONSTS: u64 = 160;
 public const MAX_DATAS: u64 = 16;
 public const MAX_FIELDS: u64 = 128;
@@ -111,7 +111,7 @@ public const REG_FP: u8 = 254;
 public const REG_SP: u8 = 253;
 
 public data CompilerState {
-    pkt: [u8; 196608];
+    pkt: [u8; 262144];
     pkt_len: u64;
     src_start: u64;
     src_end: u64;
@@ -127,7 +127,7 @@ public data CompilerState {
     used_stdin: u64;
     used_stdout: u64;
     used_exit: u64;
-    out: [u8; 393216];
+    out: [u8; 524288];
     out_len: u64;
     pos: u64;
     err: u64;
@@ -181,6 +181,8 @@ public data CompilerState {
     blk_p2: [u64; 32];
     blk_v: [u64; 32];
     blk_sp: u64;
+    arm_done: bool;
+    tail_expr: bool;
     frame_size: u64;
     cur_fn: u64;
     cur_scope: u64;
@@ -251,7 +253,7 @@ public machine pkt_u32(
     st: @CompilerState,
     off: u64
 ) -> u64 {
-    transition off <= 131068 && off + 4 <= st.pkt_len {
+    transition off <= 262140 && off + 4 <= st.pkt_len {
         true -> pkt_u32_ok(st, off),
         _ -> 0
     }
@@ -261,7 +263,7 @@ machine pkt_u32_ok(
     st: @CompilerState,
     off: u64
 ) -> u64
-    requires off <= 131068
+    requires off <= 262140
 {
     let b0: u64 = st.pkt[off] as u64;
     let b1: u64 = st.pkt[off + 1] as u64;
