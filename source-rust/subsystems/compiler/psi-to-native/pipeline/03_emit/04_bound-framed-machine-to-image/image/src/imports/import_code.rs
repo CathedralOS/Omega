@@ -75,20 +75,8 @@ impl FinalImage {
         }
         if !self.symbol_table.imports.is_empty() {
             let symbols = &self.symbol_table.symbols;
-            let max_valid_slot = self
-                .symbol_table
-                .imports
-                .iter()
-                .filter(|&(_, row)| symbols.is_valid(row.symbol_handle))
-                .map(|(_, row)| row.symbol_handle.arena_index() as usize)
-                .max();
-            let mut seen_inline = 0u64;
-            let mut seen_words = match max_valid_slot {
-                Some(max_slot) if max_slot >= u64::BITS as usize => {
-                    vec![0u64; (max_slot >> 6) + 1]
-                }
-                _ => Vec::new(),
-            };
+            let mut seen_inline = [0u64; 4];
+            let mut seen_overflow: Vec<u64> = Vec::new();
             for (_, row) in self.symbol_table.imports.iter() {
                 if !symbols.is_valid(row.symbol_handle) {
                     return Err(Diagnostic::error(
@@ -99,19 +87,18 @@ impl FinalImage {
                     ));
                 }
                 let slot = row.symbol_handle.arena_index() as usize;
-                let duplicate = if seen_words.is_empty() {
-                    let bit = 1u64 << slot;
-                    let already = seen_inline & bit != 0;
-                    seen_inline |= bit;
-                    already
+                let word_index = slot >> 6;
+                let bit = 1u64 << (slot & 63);
+                let word = if word_index < seen_inline.len() {
+                    &mut seen_inline[word_index]
                 } else {
-                    let word = &mut seen_words[slot >> 6];
-                    let bit = 1u64 << (slot & 63);
-                    let already = *word & bit != 0;
-                    *word |= bit;
-                    already
+                    let overflow_index = word_index - seen_inline.len();
+                    if overflow_index >= seen_overflow.len() {
+                        seen_overflow.resize(overflow_index + 1, 0);
+                    }
+                    &mut seen_overflow[overflow_index]
                 };
-                if duplicate {
+                if *word & bit != 0 {
                     return Err(Diagnostic::error(
                         "encoded import has duplicate image import rows",
                     )
@@ -119,6 +106,7 @@ impl FinalImage {
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                     ));
                 }
+                *word |= bit;
                 let locator = match &row.import {
                     FinalImageImportPlan::None => {
                         return Err(Diagnostic::error(

@@ -166,18 +166,21 @@ machine worklist_loop(
     edges: @[CfgEdge],
     live_in: @mutable [bool],
     worklist: @mutable [u32],
-    wl_len: u64,
-    budget: u64
+    q_head: u64,
+    q_tail: u64
 )
-    requires block_effects.length <= live_in.length && wl_len <= worklist.length
-    terminates by budget
+    requires block_effects.length <= live_in.length && q_head <= q_tail && q_tail <= worklist.length
+    terminates by worklist.length - q_head
 {
-    transition budget > 0u64 && wl_len > 0u64 {
+    transition q_head < q_tail {
         true -> {
-            let top: u64 = wl_len - 1u64;
-            let node: u32 = worklist[top];
-            let next_len: u64 = propagate_preds_loop(block_effects, edges, node, 0u64, live_in, worklist, top);
-            worklist_loop(block_effects, edges, live_in, worklist, next_len, budget - 1u64)
+            let node: u32 = worklist[q_head];
+            let next_tail: u64 = propagate_preds_loop(block_effects, edges, node, 0u64, live_in, worklist, q_tail);
+            match q_head + 1u64 <= next_tail && next_tail <= worklist.length {
+                true -> worklist_loop(block_effects, edges, live_in, worklist, q_head + 1u64, next_tail),
+                false -> {
+                }
+            }
         },
         _ -> {
         }
@@ -210,7 +213,13 @@ public machine compute_unit_liveness_worklist(
         0u32
     ];
     let wl_len: u64 = seed_reads_loop(block_effects, 0u64, live_in_out, @mutable worklist[..], 0u64);
-    worklist_loop(block_effects, edges, live_in_out, @mutable worklist[..], wl_len, 64u64);
+    match wl_len > 0u64 && edges.length > 0u64 {
+        true -> {
+            worklist_loop(block_effects, edges, live_in_out, @mutable worklist[..], 0u64, wl_len);
+        },
+        false -> {
+        }
+    };
 }
 
 machine any_succ_live_loop(
