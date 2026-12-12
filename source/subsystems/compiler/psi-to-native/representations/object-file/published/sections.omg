@@ -49,8 +49,6 @@ public data NameSpan [copy] {
     len: u64;
 }
 
-const U64_MAX: u64 = 18446744073709551615u64;
-
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
@@ -95,14 +93,15 @@ public machine can_declare_image_residence_symbol(
         i: u64
     ) -> bool
         requires i <= rows.length
+        requires target.length == 28u64
         terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
                 let s: NameSpan = rows[i];
-                match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
+                match s.len == 28u64 && s.start <= pool.length && 28u64 <= pool.length - s.start {
                     true ->
-                        match bytes_eq(@pool[s.start..s.start + s.len], target) {
+                        match bytes_eq(@pool[s.start..s.start + 28u64], target) {
                             true -> false,
                             _ -> scan(rows, pool, target, i + 1u64)
                         },
