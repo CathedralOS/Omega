@@ -1,0 +1,8 @@
+use publication_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_publication" };
+    _ = builder.tests.group::<|publication_test|::Stage06PublicationTests::run>();
+}

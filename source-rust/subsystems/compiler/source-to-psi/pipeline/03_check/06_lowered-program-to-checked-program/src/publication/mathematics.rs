@@ -53,7 +53,14 @@ pub(super) fn publish(
     }
     module.identities = identities.build();
     // The same order stage 05 gives the carriers of theorem parameters.
-    if published.is_ok() && added && module.types.mathematical_carriers.len() > 1 {
+    if published.is_ok()
+        && added
+        && module.types.mathematical_carriers.len() > 1
+        && !module
+            .types
+            .mathematical_carriers
+            .is_sorted_by_key(|row| row.type_identity)
+    {
         module
             .types
             .mathematical_carriers
