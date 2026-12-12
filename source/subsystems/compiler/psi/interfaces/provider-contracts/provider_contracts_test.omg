@@ -104,7 +104,8 @@ machine exact_application_and_scoped_demands_test()
     require_true(|app|::machine_roster_contains(@dense_machines[..], 3u64, 1u64) && |app|::machine_roster_contains(@dense_machines[..], 3u64, 3u64)
         && !|app|::machine_roster_contains(@dense_machines[..], 3u64, 0u64) && !|app|::machine_roster_contains(@dense_machines[..], 3u64, 4u64));
     require_true(|app|::machine_roster_contains(@sparse_machines[..], 3u64, 5u64) && |app|::machine_roster_contains(@sparse_machines[..], 3u64, 9u64)
-        && !|app|::machine_roster_contains(@sparse_machines[..], 3u64, 3u64));
+        && !|app|::machine_roster_contains(@sparse_machines[..], 3u64, 1u64) && !|app|::machine_roster_contains(@sparse_machines[..], 3u64, 3u64)
+        && !|app|::machine_roster_contains(@sparse_machines[..], 3u64, 12u64) && !|app|::machine_roster_contains(@sparse_machines[..], 0u64, 2u64));
 }
 
 // Mirrors `conformances.rs::family_tuple_enters_row_commitment_and_report_fingerprint`.

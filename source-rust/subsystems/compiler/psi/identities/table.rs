@@ -139,8 +139,27 @@ impl TerminalIdentityTable {
         let Some(results) = &self.private_results else {
             return false;
         };
+        let Some(first) = results.first() else {
+            return false;
+        };
+        let key = (machine.id, index);
+        let first_key = (first.machine, first.ordinal);
+        if key < first_key {
+            return false;
+        }
+        if key == first_key {
+            return first.matches(machine, ordinal);
+        }
+        let last = &results[results.len() - 1];
+        let last_key = (last.machine, last.ordinal);
+        if key > last_key {
+            return false;
+        }
+        if key == last_key {
+            return last.matches(machine, ordinal);
+        }
         results
-            .binary_search_by_key(&(machine.id, index), |row| (row.machine, row.ordinal))
+            .binary_search_by_key(&key, |row| (row.machine, row.ordinal))
             .is_ok_and(|index| results[index].matches(machine, ordinal))
     }
 
@@ -152,14 +171,19 @@ impl TerminalIdentityTable {
         if self.invocation.is_none() || self.private_results.is_some() {
             return Err("private result receipts require fresh invocation identities");
         }
-        if rows.len() > 1 && !rows.is_sorted_by_key(|row| (row.machine, row.ordinal)) {
-            rows.sort_unstable_by_key(|row| (row.machine, row.ordinal));
-        }
-        if rows
-            .windows(2)
-            .any(|pair| (pair[0].machine, pair[0].ordinal) == (pair[1].machine, pair[1].ordinal))
+        if rows.len() > 1
+            && !rows
+                .windows(2)
+                .all(|pair| (pair[0].machine, pair[0].ordinal) < (pair[1].machine, pair[1].ordinal))
         {
-            return Err("an inferred result has competing checked origins");
+            if !rows.is_sorted_by_key(|row| (row.machine, row.ordinal)) {
+                rows.sort_unstable_by_key(|row| (row.machine, row.ordinal));
+            }
+            if rows.windows(2).any(|pair| {
+                (pair[0].machine, pair[0].ordinal) == (pair[1].machine, pair[1].ordinal)
+            }) {
+                return Err("an inferred result has competing checked origins");
+            }
         }
         if !rows.is_empty() {
             self.private_results = Some(rows.into());
@@ -182,6 +206,22 @@ impl TerminalIdentityTable {
     }
 
     pub fn is_invocation_local(&self, identity: TerminalIdentityIndex) -> bool {
+        let Some(&first) = self.invocation_local.first() else {
+            return false;
+        };
+        if identity < first {
+            return false;
+        }
+        if identity == first {
+            return true;
+        }
+        let last = self.invocation_local[self.invocation_local.len() - 1];
+        if identity > last {
+            return false;
+        }
+        if identity == last {
+            return true;
+        }
         if self.invocation_local.len() <= 16 {
             self.invocation_local.contains(&identity)
         } else {
