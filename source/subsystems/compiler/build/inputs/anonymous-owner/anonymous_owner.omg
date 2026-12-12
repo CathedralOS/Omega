@@ -2,12 +2,10 @@
 // `core_snapshot_identity`).
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/anonymous_owner.rs` 1:1.
 
+use {build_input_trees}/staged_output_tree.omg as tree;
 use {wire}/digest_encoder.omg as dde;
 
-// Captured tree node tags (`anonymous_owner.rs:281-296`).
-public const NODE_KIND_DIRECTORY: u8 = 0u8;
-public const NODE_KIND_FILE: u8 = 1u8;
-public const NODE_KIND_SYMLINK: u8 = 2u8;
+// Use the same ordered path and payload spans as captured_source.
 
 // `DependencyPurpose::canonical_tag` (`declarations/dependencies.rs:10-15`).
 public const DEP_PURPOSE_PRODUCT: u8 = 0u8;
@@ -22,15 +20,6 @@ public const ANON_OWNER_ERR_UNORDERED_CORE: u8 = 4u8;
 public const ANON_OWNER_ERR_INVALID_SPAN: u8 = 5u8;
 public const ANON_OWNER_ERR_ZERO_DIGEST: u8 = 6u8;
 
-public data CapturedSnapshotEntryRow [copy] {
-    rel_start: u64;
-    rel_len: u64;
-    kind: u8;
-    executable: bool;
-    payload_start: u64;
-    payload_len: u64;
-}
-
 public data ResolvedDependencyEdgeRow [copy] {
     purpose: u8;
     alias_start: u64;
@@ -42,225 +31,6 @@ public data ResolvedDependencyEdgeRow [copy] {
 public data OwnerDigestResult [copy] {
     status: u8;
     digest: [u8; 32];
-}
-
-// `b"OMEGA-CHECK-ONLY-PROVISIONAL-OWNER-V1\0"` (38 bytes).
-machine provisional_owner_domain(
-) -> [u8; 38] {
-    [
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        45u8,
-        67u8,
-        72u8,
-        69u8,
-        67u8,
-        75u8,
-        45u8,
-        79u8,
-        78u8,
-        76u8,
-        89u8,
-        45u8,
-        80u8,
-        82u8,
-        79u8,
-        86u8,
-        73u8,
-        83u8,
-        73u8,
-        79u8,
-        78u8,
-        65u8,
-        76u8,
-        45u8,
-        79u8,
-        87u8,
-        78u8,
-        69u8,
-        82u8,
-        45u8,
-        86u8,
-        49u8,
-        0u8
-    ]
-}
-
-// `b"OMEGA-ANONYMOUS-CONTENT-OWNER-V1\0"` (33 bytes).
-machine content_owner_domain(
-) -> [u8; 33] {
-    [
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        45u8,
-        65u8,
-        78u8,
-        79u8,
-        78u8,
-        89u8,
-        77u8,
-        79u8,
-        85u8,
-        83u8,
-        45u8,
-        67u8,
-        79u8,
-        78u8,
-        84u8,
-        69u8,
-        78u8,
-        84u8,
-        45u8,
-        79u8,
-        87u8,
-        78u8,
-        69u8,
-        82u8,
-        45u8,
-        86u8,
-        49u8,
-        0u8
-    ]
-}
-
-// `b"OMEGA-LANGUAGE-DEFAULT-BUILD-SEMANTICS-V1\0"` (42 bytes).
-machine default_build_semantics_domain(
-) -> [u8; 42] {
-    [
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        45u8,
-        76u8,
-        65u8,
-        78u8,
-        71u8,
-        85u8,
-        65u8,
-        71u8,
-        69u8,
-        45u8,
-        68u8,
-        69u8,
-        70u8,
-        65u8,
-        85u8,
-        76u8,
-        84u8,
-        45u8,
-        66u8,
-        85u8,
-        73u8,
-        76u8,
-        68u8,
-        45u8,
-        83u8,
-        69u8,
-        77u8,
-        65u8,
-        78u8,
-        84u8,
-        73u8,
-        67u8,
-        83u8,
-        45u8,
-        86u8,
-        49u8,
-        0u8
-    ]
-}
-
-// `b"OMEGA-ANONYMOUS-CORE-SNAPSHOT-V1\0"` (33 bytes).
-machine core_snapshot_domain(
-) -> [u8; 33] {
-    [
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        45u8,
-        65u8,
-        78u8,
-        79u8,
-        78u8,
-        89u8,
-        77u8,
-        79u8,
-        85u8,
-        83u8,
-        45u8,
-        67u8,
-        79u8,
-        82u8,
-        69u8,
-        45u8,
-        83u8,
-        78u8,
-        65u8,
-        80u8,
-        83u8,
-        72u8,
-        79u8,
-        84u8,
-        45u8,
-        86u8,
-        49u8,
-        0u8
-    ]
-}
-
-machine cmp_bytes(
-    a: @[u8],
-    b: @[u8]
-) -> i8 {
-    let min_len: u64 = match a.length < b.length {
-        true -> a.length,
-        _ -> b.length
-    };
-    walk(a, b, min_len, 0u64)
-
-    machine walk(
-        x: @[u8],
-        y: @[u8],
-        lim: u64,
-        idx: u64
-    ) -> i8
-        requires idx <= lim && lim <= x.length && lim <= y.length
-        terminates by lim - idx
-    {
-        transition idx < lim {
-            true -> {
-                let xb: u8 = x[idx];
-                let yb: u8 = y[idx];
-                match xb < yb {
-                    true -> -1i8,
-                    _ ->
-                        match xb > yb {
-                            true -> 1i8,
-                            _ -> walk(x, y, lim, idx + 1u64)
-                        }
-                }
-            },
-            _ ->
-                match x.length < y.length {
-                    true -> -1i8,
-                    _ ->
-                        match x.length > y.length {
-                            true -> 1i8,
-                            _ -> 0i8
-                        }
-                }
-        }
-    }
 }
 
 machine is_zero_digest(
@@ -290,7 +60,7 @@ machine is_zero_digest(
 machine hash_snapshot_entries(
     enc: @mutable |dde|::DomainDigestEncoder,
     pool: @[u8],
-    entries: @[CapturedSnapshotEntryRow]
+    entries: @[|tree|::TreeEntryRef]
 ) -> u8 {
     let ord_status: u8 = check_order(pool, entries, 0u64);
     transition ord_status != ANON_OWNER_OK {
@@ -303,7 +73,7 @@ machine hash_snapshot_entries(
 
     machine check_order(
         pool: @[u8],
-        rows: @[CapturedSnapshotEntryRow],
+        rows: @[|tree|::TreeEntryRef],
         idx: u64
     ) -> u8
         requires idx <= rows.length
@@ -311,22 +81,22 @@ machine hash_snapshot_entries(
     {
         transition idx < rows.length {
             true -> {
-                let cur: CapturedSnapshotEntryRow = rows[idx];
-                let cs: u64 = cur.rel_start;
-                let cl: u64 = cur.rel_len;
+                let cur: |tree|::TreeEntryRef = rows[idx];
+                let cs: u64 = cur.path_start;
+                let cl: u64 = cur.path_len;
                 let ps: u64 = cur.payload_start;
                 let pl: u64 = cur.payload_len;
-                transition cs <= pool.length && cl <= pool.length - cs && ps <= pool.length && pl <= pool.length - ps {
+                transition cur.kind <= |tree|::ENTRY_SYMLINK && cl > 0 && cs <= pool.length && cl <= pool.length - cs && ps <= pool.length && pl <= pool.length - ps {
                     false -> ANON_OWNER_ERR_INVALID_SPAN,
                     _ -> {
                         transition idx > 0u64 {
                             true -> {
-                                let prev: CapturedSnapshotEntryRow = rows[idx - 1u64];
-                                let prs: u64 = prev.rel_start;
-                                let prl: u64 = prev.rel_len;
+                                let prev: |tree|::TreeEntryRef = rows[idx - 1u64];
+                                let prs: u64 = prev.path_start;
+                                let prl: u64 = prev.path_len;
                                 transition prs <= pool.length && prl <= pool.length - prs {
                                     true ->
-                                        match cmp_bytes(@pool[prs..(prs + prl)], @pool[cs..(cs + cl)]) > 0i8 {
+                                        match |tree|::cmp_bytes(@pool[prs..(prs + prl)], @pool[cs..(cs + cl)]) >= 0i8 {
                                             true -> ANON_OWNER_ERR_UNORDERED_ENTRIES,
                                             _ -> check_order(pool, rows, idx + 1u64)
                                         },
@@ -345,7 +115,7 @@ machine hash_snapshot_entries(
     machine emit_entries(
         enc: @mutable |dde|::DomainDigestEncoder,
         pool: @[u8],
-        rows: @[CapturedSnapshotEntryRow],
+        rows: @[|tree|::TreeEntryRef],
         idx: u64
     ) -> u8
         requires idx <= rows.length
@@ -353,9 +123,9 @@ machine hash_snapshot_entries(
     {
         transition idx < rows.length {
             true -> {
-                let row: CapturedSnapshotEntryRow = rows[idx];
-                let rs: u64 = row.rel_start;
-                let rl: u64 = row.rel_len;
+                let row: |tree|::TreeEntryRef = rows[idx];
+                let rs: u64 = row.path_start;
+                let rl: u64 = row.path_len;
                 let ps: u64 = row.payload_start;
                 let pl: u64 = row.payload_len;
                 transition rs <= pool.length && rl <= pool.length - rs && ps <= pool.length && pl <= pool.length - ps {
@@ -363,8 +133,8 @@ machine hash_snapshot_entries(
                     _ -> {
                         |dde|::dde_bytes(enc, @pool[rs..(rs + rl)]);
                         match row.kind {
-                            0u8 -> |dde|::dde_byte(enc, 0u8),
-                            1u8 -> {
+                            |tree|::ENTRY_DIRECTORY -> |dde|::dde_byte(enc, 0u8),
+                            |tree|::ENTRY_FILE -> {
                                 |dde|::dde_byte(enc, 1u8);
                                 |dde|::dde_bool(enc, row.executable);
                                 |dde|::dde_bytes(enc, @pool[ps..(ps + pl)]);
@@ -387,12 +157,11 @@ machine hash_snapshot_entries(
 public machine provisional_check_owner(
     enc: @mutable |dde|::DomainDigestEncoder,
     pool: @[u8],
-    entries: @[CapturedSnapshotEntryRow]
+    entries: @[|tree|::TreeEntryRef]
 ) -> OwnerDigestResult {
     mutable res: OwnerDigestResult;
-    let dom: [u8; 38] = provisional_owner_domain();
     |dde|::dde_init(enc, "");
-    |dde|::dde_bytes(enc, @dom[..]);
+    |dde|::dde_bytes(enc, "OMEGA-CHECK-ONLY-PROVISIONAL-OWNER-V1\0");
     let snap_status: u8 = hash_snapshot_entries(enc, pool, entries);
     transition snap_status != ANON_OWNER_OK {
         true -> {
@@ -416,12 +185,11 @@ public machine provisional_check_owner(
 public machine core_snapshot_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     pool: @[u8],
-    entries: @[CapturedSnapshotEntryRow]
+    entries: @[|tree|::TreeEntryRef]
 ) -> OwnerDigestResult {
     mutable res: OwnerDigestResult;
-    let dom: [u8; 33] = core_snapshot_domain();
     |dde|::dde_init(enc, "");
-    |dde|::dde_bytes(enc, @dom[..]);
+    |dde|::dde_bytes(enc, "OMEGA-ANONYMOUS-CORE-SNAPSHOT-V1\0");
     let snap_status: u8 = hash_snapshot_entries(enc, pool, entries);
     match snap_status != ANON_OWNER_OK {
         true -> {
@@ -438,7 +206,7 @@ public machine core_snapshot_identity(
 public machine derive_anonymous_content_owner(
     enc: @mutable |dde|::DomainDigestEncoder,
     pool: @[u8],
-    entries: @[CapturedSnapshotEntryRow],
+    entries: @[|tree|::TreeEntryRef],
     edges: @[ResolvedDependencyEdgeRow],
     core_digests: @[[u8; 32]]
 ) -> OwnerDigestResult {
@@ -457,11 +225,9 @@ public machine derive_anonymous_content_owner(
                     res
                 },
                 _ -> {
-                    let dom: [u8; 33] = content_owner_domain();
-                    let sem: [u8; 42] = default_build_semantics_domain();
                     |dde|::dde_init(enc, "");
-                    |dde|::dde_bytes(enc, @dom[..]);
-                    |dde|::dde_bytes(enc, @sem[..]);
+                    |dde|::dde_bytes(enc, "OMEGA-ANONYMOUS-CONTENT-OWNER-V1\0");
+                    |dde|::dde_bytes(enc, "OMEGA-LANGUAGE-DEFAULT-BUILD-SEMANTICS-V1\0");
                     let snap_status: u8 = hash_snapshot_entries(enc, pool, entries);
                     transition snap_status != ANON_OWNER_OK {
                         true -> {
@@ -525,7 +291,7 @@ public machine derive_anonymous_content_owner(
                                             _ -> {
                                                 transition prev.purpose == cur.purpose {
                                                     true -> {
-                                                        let ca: i8 = cmp_bytes(@pool[ps..(ps + pl)], @pool[cs..(cs + cl)]);
+                                                        let ca: i8 = |tree|::cmp_bytes(@pool[ps..(ps + pl)], @pool[cs..(cs + cl)]);
                                                         match ca == 0i8 {
                                                             true -> ANON_OWNER_ERR_DUPLICATE_EDGE,
                                                             _ ->
@@ -564,7 +330,7 @@ public machine derive_anonymous_content_owner(
                     true -> {
                         let prev: [u8; 32] = rows[idx - 1u64];
                         let cur: [u8; 32] = rows[idx];
-                        match cmp_bytes(@prev[..], @cur[..]) >= 0i8 {
+                        match |tree|::cmp_bytes(@prev[..], @cur[..]) >= 0i8 {
                             true -> ANON_OWNER_ERR_UNORDERED_CORE,
                             _ -> check_core(rows, idx + 1u64)
                         }
