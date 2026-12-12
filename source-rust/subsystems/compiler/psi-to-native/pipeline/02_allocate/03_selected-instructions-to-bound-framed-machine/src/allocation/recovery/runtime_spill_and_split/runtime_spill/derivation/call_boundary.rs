@@ -226,7 +226,11 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         }
     }
 
-    // Build CFG adjacency and predecessor lists.
+    if block_count == 1 && !any_clobber {
+        return CallBoundaryPlan::empty();
+    }
+
+    // Build flat CSR successor, predecessor, and natural-loop latch counts (4 Vecs total).
     let position = |id: SelectedBlockId| -> Option<usize> {
         if function
             .blocks
@@ -238,20 +242,51 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
             function.block_index(id)
         }
     };
-    let mut adj: Vec<Vec<usize>> = Vec::with_capacity(block_count);
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    let mut succ_offsets = Vec::with_capacity(block_count + 1);
+    let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
+    let mut pred_counts = vec![0usize; block_count];
+    let mut latch_counts = vec![0usize; block_count];
+    let mut total_backedges = 0usize;
     for (src, block) in function.blocks.iter().enumerate() {
-        let mut succs = Vec::new();
+        let edge_start = succ_targets.len();
+        succ_offsets.push(edge_start);
         for succ in terminator_successors(&block.terminator) {
             if let Some(tgt) = position(succ.block)
-                && !succs.contains(&tgt)
+                && !succ_targets[edge_start..].contains(&tgt)
             {
-                succs.push(tgt);
-                preds[tgt].push(src);
+                succ_targets.push(tgt);
+                pred_counts[tgt] += 1;
+                if dominance.dominates(tgt, src) {
+                    latch_counts[tgt] += 1;
+                    total_backedges += 1;
+                }
             }
         }
-        adj.push(succs);
     }
+    succ_offsets.push(succ_targets.len());
+
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    let mut pred_cursor = 0usize;
+    for &count in &pred_counts {
+        pred_offsets.push(pred_cursor);
+        pred_cursor += count;
+    }
+    pred_offsets.push(pred_cursor);
+    let mut pred_targets = vec![0usize; pred_cursor];
+    let mut pred_write = pred_offsets[..block_count].to_vec();
+    for src in 0..block_count {
+        for &tgt in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
+            let slot = pred_write[tgt];
+            pred_targets[slot] = src;
+            pred_write[tgt] = slot + 1;
+        }
+    }
+    let succs_of = |block_idx: usize| -> &[usize] {
+        &succ_targets[succ_offsets[block_idx]..succ_offsets[block_idx + 1]]
+    };
+    let preds_of = |block_idx: usize| -> &[usize] {
+        &pred_targets[pred_offsets[block_idx]..pred_offsets[block_idx + 1]]
+    };
 
     // First clobber at or after `def_start_idx` in `def_block`.
     let def_block_first_clobber = function.blocks[def_block].instructions[def_start_idx..]
@@ -285,7 +320,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         let mut queue: Vec<usize> = Vec::new();
 
         if !def_block_has_clobber_after_def {
-            for &succ in &adj[def_block] {
+            for &succ in succs_of(def_block) {
                 if !call_free_entry[succ] {
                     call_free_entry[succ] = true;
                     queue.push(succ);
@@ -297,7 +332,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
             let b = queue[head];
             head += 1;
             if !block_has_clobber[b] {
-                for &succ in &adj[b] {
+                for &succ in succs_of(b) {
                     if !call_free_entry[succ] {
                         call_free_entry[succ] = true;
                         queue.push(succ);
@@ -309,7 +344,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         // Seed `via_clobber_entry` with successors of any reachable clobber.
         queue.clear();
         if def_block_has_clobber_after_def {
-            for &succ in &adj[def_block] {
+            for &succ in succs_of(def_block) {
                 if !via_clobber_entry[succ] {
                     via_clobber_entry[succ] = true;
                     queue.push(succ);
@@ -318,7 +353,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         }
         for b in 0..block_count {
             if call_free_entry[b] && block_has_clobber[b] {
-                for &succ in &adj[b] {
+                for &succ in succs_of(b) {
                     if !via_clobber_entry[succ] {
                         via_clobber_entry[succ] = true;
                         queue.push(succ);
@@ -330,7 +365,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         while head < queue.len() {
             let b = queue[head];
             head += 1;
-            for &succ in &adj[b] {
+            for &succ in succs_of(b) {
                 if !via_clobber_entry[succ] {
                     via_clobber_entry[succ] = true;
                     queue.push(succ);
@@ -381,6 +416,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         if has_post_clobber_use {
             let mut remaining = count_reloaded_sites(use_positions);
             let mut retained_indices = Vec::new();
+            let mut ops: Vec<u16> = Vec::new();
             for b in 0..block_count {
                 let (limit_idx, can_retain_end) = if b == def_block {
                     (
@@ -413,7 +449,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                     }
                     let inst = &block.instructions[inst_idx];
                     let mut all_ok = true;
-                    let mut ops = Vec::new();
+                    ops.clear();
                     for op in &inst.operands {
                         if op.virtual_register != register
                             || !matches!(
@@ -433,7 +469,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                         ops.push(op.operand);
                     }
                     if all_ok && !ops.is_empty() {
-                        for op_idx in ops {
+                        for &op_idx in &ops {
                             insert_sorted_retained(retained_uses, (inst.id, op_idx));
                         }
                         retained_indices.push(inst_idx);
@@ -467,14 +503,30 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     }
 
     // --- Part B: Call-Free Natural-Loop Preheader Reload Hoisting (Case 2) ---
-    // Find natural loops where every block is call-free, the definition is
-    // outside the loop, the header has a unique non-loop predecessor `P`
-    // dominated by `def_block`, and at least one reloaded use remains in the loop.
-    let mut latches_by_header: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-    for (latch, succs) in adj.iter().enumerate() {
-        for &header in succs {
+    // Fast exit for acyclic functions (zero natural-loop backedges).
+    if total_backedges == 0 {
+        return CallBoundaryPlan {
+            retained_end_of_block,
+            hoisted_loop_reloads: Vec::new(),
+        };
+    }
+
+    // Build flat CSR latches per header (2 Vecs total instead of `block_count` heap Vecs).
+    let mut latch_offsets = Vec::with_capacity(block_count + 1);
+    let mut latch_cursor = 0usize;
+    for &count in &latch_counts {
+        latch_offsets.push(latch_cursor);
+        latch_cursor += count;
+    }
+    latch_offsets.push(latch_cursor);
+    let mut latch_sources = vec![0usize; latch_cursor];
+    let mut latch_write = latch_offsets[..block_count].to_vec();
+    for latch in 0..block_count {
+        for &header in succs_of(latch) {
             if dominance.dominates(header, latch) {
-                latches_by_header[header].push(latch);
+                let slot = latch_write[header];
+                latch_sources[slot] = latch;
+                latch_write[header] = slot + 1;
             }
         }
     }
@@ -486,7 +538,8 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     let mut seen_stamp = vec![0u32; block_count];
     let mut stamp = 0u32;
     let mut stack: Vec<usize> = Vec::new();
-    for (header, latches) in latches_by_header.iter().enumerate() {
+    for header in 0..block_count {
+        let latches = &latch_sources[latch_offsets[header]..latch_offsets[header + 1]];
         if latches.is_empty() {
             continue;
         }
@@ -501,7 +554,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
             }
         }
         while let Some(node) = stack.pop() {
-            for &pred in &preds[node] {
+            for &pred in preds_of(node) {
                 if seen_stamp[pred] != stamp {
                     seen_stamp[pred] = stamp;
                     block_loop_depth[pred] += 1;
@@ -512,7 +565,11 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     }
 
     let mut candidate_loops: Vec<(usize, Vec<usize>)> = Vec::new();
-    for (header, latches) in latches_by_header.iter().enumerate() {
+    let mut non_loop_preds: Vec<usize> = Vec::new();
+    let mut walk_stamp_vec: Vec<u32> = Vec::new();
+    let mut walk_stamp = 0u32;
+    for header in 0..block_count {
+        let latches = &latch_sources[latch_offsets[header]..latch_offsets[header + 1]];
         if latches.is_empty() || block_has_clobber[header] || header == def_block {
             continue;
         }
@@ -533,7 +590,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         }
         while loop_valid && let Some(node) = stack.pop() {
             members.push(node);
-            for &pred in &preds[node] {
+            for &pred in preds_of(node) {
                 if seen_stamp[pred] != stamp {
                     if pred == def_block
                         || block_has_clobber[pred]
@@ -557,8 +614,8 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         //   when every intermediate block on paths from `idom(header)` to
         //   `header`'s non-loop predecessors is call-free (so the hoisted reload
         //   at the end of `idom(header)` never crosses a call before entering `L`).
-        let mut non_loop_preds: Vec<usize> = Vec::new();
-        for &pred in &preds[header] {
+        non_loop_preds.clear();
+        for &pred in preds_of(header) {
             if seen_stamp[pred] != stamp {
                 non_loop_preds.push(pred);
             }
@@ -590,25 +647,29 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                 continue;
             }
             // Verify every intermediate block between `idom` (exclusive) and
-            // `non_loop_preds` (inclusive) is call-free.
-            let mut walk_seen = vec![false; block_count];
-            let mut walk_stack = non_loop_preds;
+            // `non_loop_preds` (inclusive) is call-free using reused stamp table.
+            if walk_stamp_vec.is_empty() {
+                walk_stamp_vec.resize(block_count, 0);
+            }
+            walk_stamp += 1;
+            stack.extend_from_slice(&non_loop_preds);
             let mut path_call_free = true;
-            while let Some(b) = walk_stack.pop() {
-                if b == idom || walk_seen[b] {
+            while let Some(b) = stack.pop() {
+                if b == idom || walk_stamp_vec[b] == walk_stamp {
                     continue;
                 }
-                walk_seen[b] = true;
+                walk_stamp_vec[b] = walk_stamp;
                 if block_has_clobber[b] || !dominance.dominates(idom, b) {
                     path_call_free = false;
                     break;
                 }
-                for &p in &preds[b] {
-                    if p != idom && !walk_seen[p] {
-                        walk_stack.push(p);
+                for &p in preds_of(b) {
+                    if p != idom && walk_stamp_vec[p] != walk_stamp {
+                        stack.push(p);
                     }
                 }
             }
+            stack.clear();
             if !path_call_free {
                 continue;
             }
@@ -629,6 +690,13 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         }
         members.sort_unstable();
         candidate_loops.push((preheader, members));
+    }
+
+    if candidate_loops.is_empty() {
+        return CallBoundaryPlan {
+            retained_end_of_block,
+            hoisted_loop_reloads: Vec::new(),
+        };
     }
 
     // Prefer outermost (largest) call-free loops first so nested call-free loops

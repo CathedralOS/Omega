@@ -185,3 +185,28 @@ public machine test_structural_copy_bytes_and_mismatch_rejection()
     let bad: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@bad_chunk[..], 2u32, 7u32, 8u32, 8u32, true, @no_closes[..], 0u64);
     require_ok(!bad.valid);
 }
+
+public machine test_call_boundary_reachability_and_acyclic_backedge_gate()
+    satisfies RuntimeSpillSpansTests::run
+    crashes? Trap
+{
+    // Diamond CFG: B0 (def, no clobber) -> {B1 (call-free), B2 (has clobber)} -> B3 (join).
+    // B1 is strictly call-free; B2 is call-free-entry (pre-clobber); B3 is reached both call-free (via B1)
+    // and via-clobber (via B2), so B3 is NOT strictly call-free.
+    let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
+    let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    let clobber_mask: u64 = 1u64 << 2u64;
+    let reach: |sp|::CallBoundaryReachability = |sp|::compute_call_boundary_reachability(4u64, 0u64, false, @succ_offsets[..], @succ_targets[..], clobber_mask);
+    require_ok(reach.call_free_entry_mask == ((1u64 << 1u64) | (1u64 << 2u64) | (1u64 << 3u64)));
+    require_ok(reach.via_clobber_entry_mask == (1u64 << 3u64));
+    require_ok(reach.strictly_call_free_mask == ((1u64 << 1u64) | (1u64 << 2u64)));
+
+    // Acyclic diamond has zero dominating backedges.
+    let dom_acyclic: [u64; 4] = [1u64, 3u64, 5u64, 9u64];
+    require_ok(!|sp|::has_any_natural_loop_backedge(4u64, @succ_offsets[..], @succ_targets[..], @dom_acyclic[..]));
+
+    // Adding backedge B3 -> B0 creates a dominating backedge.
+    let loop_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 5u64];
+    let loop_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 0u64];
+    require_ok(|sp|::has_any_natural_loop_backedge(4u64, @loop_offsets[..], @loop_targets[..], @dom_acyclic[..]));
+}
