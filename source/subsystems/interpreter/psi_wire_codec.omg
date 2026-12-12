@@ -425,6 +425,9 @@ public data RetainedProviderHome [copy] {
     guest_address: u64;
     byte_count: u64;
     owner_frame: u64;
+    patched_borrow_count: u8;
+    patched_borrow_addresses: [u64; 4];
+    patched_borrow_targets: [u64; 4];
 }
 
 public data PsiExecState {

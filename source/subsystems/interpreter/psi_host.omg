@@ -1548,15 +1548,13 @@ public machine retain_native_provider_argument(
             let owner_frame: u64 = find_borrow_owner(state, argument.guest_address, byte_count, 0);
             transition owner_frame < |pw_cod|::PSI_MAX_FRAMES {
                 true -> {
-                    state.retained_provider_homes[home_count] = |pw_cod|::RetainedProviderHome {
-                        provider_instance: provider_instance,
-                        occurrence: occurrence,
-                        token_type: 0,
-                        token: 0,
-                        guest_address: argument.guest_address,
-                        byte_count: byte_count,
-                        owner_frame: owner_frame
-                    };
+                    mutable home: |pw_cod|::RetainedProviderHome;
+                    home.provider_instance = provider_instance;
+                    home.occurrence = occurrence;
+                    home.guest_address = argument.guest_address;
+                    home.byte_count = byte_count;
+                    home.owner_frame = owner_frame;
+                    state.retained_provider_homes[home_count] = home;
                     state.retained_provider_home_count = home_count + 1;
                     argument
                 },

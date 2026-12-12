@@ -12,6 +12,10 @@ public data NativeCall [copy] {
     completion: |wire|::RetainedProviderHome;
     arguments: [[u64; 16]; 16];
     result: [u64; 64];
+    patched_borrow_count: u8;
+    patched_borrow_addresses: [u64; 8];
+    patched_borrow_targets: [u64; 8];
+    patched_borrow_retained: [u8; 8];
 }
 
 public data NativeProviderSession {
@@ -23,6 +27,14 @@ public boundary trait NativeProviderExecution {
     machine supported(
     ) -> bool
         reaches none;
+
+    machine open_image(
+        session: @mutable NativeProviderSession,
+        import_index: u64,
+        locator: @|wire|::NativeProviderLocator
+    ) -> u64
+        reaches |authority|::ForeignCodeExecution
+        terminates?;
 
     machine invoke(
         session: @mutable NativeProviderSession,
@@ -45,6 +57,16 @@ public UnsupportedNativeProviderExecution satisfies NativeProviderExecution {
         reaches none
     {
         false
+    }
+
+    machine open_image(
+        session: @mutable NativeProviderSession,
+        import_index: u64,
+        locator: @|wire|::NativeProviderLocator
+    ) -> u64
+        reaches |authority|::ForeignCodeExecution
+    {
+        0
     }
 
     machine invoke(
@@ -71,6 +93,29 @@ public LinuxNativeProviderExecution satisfies NativeProviderExecution {
         reaches none
     {
         true
+    }
+
+    machine open_image(
+        session: @mutable NativeProviderSession,
+        import_index: u64,
+        locator: @|wire|::NativeProviderLocator
+    ) -> u64
+        reaches |authority|::ForeignCodeExecution
+        terminates?
+    {
+        transition import_index < 32 && locator.absolute_image && locator.object_length > 0 && locator.object_length < 256 {
+            true -> {
+                match session.provider_images[import_index].handle == 0 {
+                    true -> {
+                        session.provider_images[import_index] = |loader|::open_provider_image(@locator.object[..locator.object_length]);
+                    },
+                    _ -> {
+                    }
+                };
+                session.provider_images[import_index].handle
+            },
+            _ -> 0
+        }
     }
 
     machine invoke(
@@ -371,37 +416,49 @@ machine resume_with_session(
             mutable call: NativeCall;
             call.signature = pending.signature;
             let result_size: u64 = pending.signature.result_abi.byte_count;
-            transition request.cid > 0 && request.cid <= 32 && pending.signature.requirement > 0 && result_size <= 128 && stage_arguments(
-                    module,
-                    state,
-                    request,
-                    suspended.steps_used,
-                    @mutable call,
-                    0
-                ) && NativeProviderExecution::invoke(session, request.cid - 1, @mutable call) && settle_borrows(
-                    module,
-                    state,
-                    request,
-                    suspended.steps_used,
-                    @call,
-                    session.provider_images[request.cid - 1].handle,
-                    0
-                ) {
+            transition request.cid > 0 && request.cid <= 32 && pending.signature.requirement > 0 && result_size <= 128 {
                 true -> {
-                    mutable bytes: [u8; 128];
-                    unpack_result(@call.result, @mutable bytes, result_size, 0);
-                    let resumed: |psi_host|::PsiHostRunResult = |psi_host|::psi_resume_native_provider_with_host(
-                        module,
-                        suspended,
-                        request,
-                        @bytes[..result_size],
-                        state,
-                        storage,
-                        environment
-                    );
-                    transition resumed.steps_used > suspended.steps_used {
-                        true -> resume_with_session(module, resumed, state, storage, environment, session),
-                        _ -> resumed
+                    let image_handle: u64 = NativeProviderExecution::open_image(session, request.cid - 1, @call.signature.locator);
+                    let executed: bool = image_handle != 0 && stage_arguments(
+                            module,
+                            state,
+                            request,
+                            suspended.steps_used,
+                            image_handle,
+                            @mutable call,
+                            0
+                        ) && NativeProviderExecution::invoke(session, request.cid - 1, @mutable call) && settle_borrows(
+                            module,
+                            state,
+                            request,
+                            suspended.steps_used,
+                            @call,
+                            image_handle,
+                            0
+                        );
+                    transition executed {
+                        true -> {
+                            restore_patched_borrows(state, @call, false, 0);
+                            mutable bytes: [u8; 128];
+                            unpack_result(@call.result, @mutable bytes, result_size, 0);
+                            let resumed: |psi_host|::PsiHostRunResult = |psi_host|::psi_resume_native_provider_with_host(
+                                module,
+                                suspended,
+                                request,
+                                @bytes[..result_size],
+                                state,
+                                storage,
+                                environment
+                            );
+                            transition resumed.steps_used > suspended.steps_used {
+                                true -> resume_with_session(module, resumed, state, storage, environment, session),
+                                _ -> resumed
+                            }
+                        },
+                        _ -> {
+                            restore_patched_borrows(state, @call, true, 0);
+                            suspended
+                        }
                     }
                 },
                 _ -> suspended
@@ -415,6 +472,7 @@ machine resume_with_session(
 // consume the ticket from the same loaded image, even in reverse order.
 machine find_ticket(
     state: @|wire|::PsiExecState,
+    provider_instance: u64,
     token_type: u16,
     token: u64,
     index: u64
@@ -426,8 +484,8 @@ machine find_ticket(
         true -> {
             let home: |wire|::RetainedProviderHome = state.retained_provider_homes[index];
             transition {
-                home.token_type == token_type && home.token == token -> index,
-                _ -> find_ticket(state, token_type, token, index + 1)
+                home.provider_instance == provider_instance && home.token_type == token_type && home.token == token -> index,
+                _ -> find_ticket(state, provider_instance, token_type, token, index + 1)
             }
         },
         _ -> |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES
@@ -448,8 +506,16 @@ machine settle_borrows(
 {
     transition {
         index == call.signature.parameter_count && call.completion.provider_instance == 0 -> true,
-        index == call.signature.parameter_count ->
-            |psi_host|::release_native_provider_home(state, image, call.completion.occurrence, call.completion.guest_address),
+        index == call.signature.parameter_count -> {
+            let released: bool = |psi_host|::release_native_provider_home(state, image, call.completion.occurrence, call.completion.guest_address);
+            match released {
+                true -> {
+                    restore_home_borrows(state, @call.completion, 0);
+                    true
+                },
+                _ -> false
+            }
+        },
         index < 16 && (call.signature.retained_parameters & ((1u64 << index) as u16)) == 0 ->
             settle_borrows(module, state, request, request_step, call, image, index + 1),
         index < 16 -> {
@@ -468,8 +534,10 @@ machine settle_borrows(
                 true -> {
                     state.retained_provider_homes[home_index].token_type = call.signature.result_type;
                     state.retained_provider_homes[home_index].token = call.result[0];
-                    transition {
-                        _ -> settle_borrows(module, state, request, request_step, call, image, index + 1)
+                    let copied: bool = copy_retained_borrows(call, @mutable state.retained_provider_homes[home_index], 0);
+                    transition copied {
+                        true -> settle_borrows(module, state, request, request_step, call, image, index + 1),
+                        _ -> false
                     }
                 },
                 _ -> false
@@ -479,11 +547,184 @@ machine settle_borrows(
     }
 }
 
+machine copy_retained_borrows(
+    call: @NativeCall,
+    home: @mutable |wire|::RetainedProviderHome,
+    index: u64
+) -> bool
+    requires index <= 8
+    terminates by 8 - index
+{
+    transition index < (call.patched_borrow_count as u64) && index < 8 {
+        true -> {
+            transition call.patched_borrow_retained[index] != 0 {
+                true -> {
+                    let slot: u64 = home.patched_borrow_count as u64;
+                    transition slot < 4 {
+                        true -> {
+                            home.patched_borrow_addresses[slot] = call.patched_borrow_addresses[index];
+                            home.patched_borrow_targets[slot] = call.patched_borrow_targets[index];
+                            home.patched_borrow_count = (slot + 1) as u8;
+                            transition {
+                                _ -> copy_retained_borrows(call, home, index + 1)
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> copy_retained_borrows(call, home, index + 1)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine patch_embedded_borrows(
+    state: @mutable |wire|::PsiExecState,
+    shape: |abi|::NativeValueAbi,
+    guest_address: u64,
+    retained: bool,
+    call: @mutable NativeCall,
+    borrow_index: u64
+) -> bool
+    requires borrow_index <= |abi|::MAX_EMBEDDED_BORROWS
+    terminates by |abi|::MAX_EMBEDDED_BORROWS - borrow_index
+{
+    transition borrow_index < (shape.embedded_borrow_count as u64) && borrow_index < |abi|::MAX_EMBEDDED_BORROWS {
+        true -> {
+            let offset: u64 = shape.embedded_borrow_offsets[borrow_index] as u64;
+            let target_size: u64 = shape.embedded_borrow_sizes[borrow_index] as u64;
+            let target_align: u64 = shape.embedded_borrow_aligns[borrow_index] as u64;
+            let patch_slot: u64 = call.patched_borrow_count as u64;
+            transition guest_address < |wire|::PSI_MAX_MEM && offset <= |wire|::PSI_MAX_MEM - guest_address && guest_address + offset <= |wire|::PSI_MAX_MEM - 8
+                    && patch_slot < 8 && target_size > 0 && target_align > 0 {
+                true -> {
+                    let field_address: u64 = guest_address + offset;
+                    let target_guest: u64 = read_mem_u64(state, field_address);
+                    transition target_guest < |wire|::PSI_MAX_MEM && target_size <= |wire|::PSI_MAX_MEM - target_guest {
+                        true -> {
+                            let host_pointer: u64 = address_of(@mutable state.mem[target_guest]) as u64;
+                            transition host_pointer % target_align == 0 {
+                                true -> {
+                                    call.patched_borrow_addresses[patch_slot] = field_address;
+                                    call.patched_borrow_targets[patch_slot] = target_guest;
+                                    call.patched_borrow_retained[patch_slot] = match retained {
+                                        true -> 1,
+                                        _ -> 0
+                                    };
+                                    call.patched_borrow_count = (patch_slot + 1) as u8;
+                                    write_mem_u64(state, field_address, host_pointer);
+                                    transition {
+                                        _ -> patch_embedded_borrows(state, shape, guest_address, retained, call, borrow_index + 1)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine restore_patched_borrows(
+    state: @mutable |wire|::PsiExecState,
+    call: @NativeCall,
+    restore_all: bool,
+    index: u64
+)
+    requires index <= 8
+    terminates by 8 - index
+{
+    transition index < (call.patched_borrow_count as u64) && index < 8 {
+        true -> {
+            let field_address: u64 = call.patched_borrow_addresses[index];
+            match (restore_all || call.patched_borrow_retained[index] == 0) && field_address <= |wire|::PSI_MAX_MEM - 8 {
+                true -> {
+                    write_mem_u64(state, field_address, call.patched_borrow_targets[index]);
+                },
+                _ -> {
+                }
+            };
+            transition {
+                _ -> restore_patched_borrows(state, call, restore_all, index + 1)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine restore_home_borrows(
+    state: @mutable |wire|::PsiExecState,
+    home: @|wire|::RetainedProviderHome,
+    index: u64
+)
+    requires index <= 4
+    terminates by 4 - index
+{
+    transition index < (home.patched_borrow_count as u64) && index < 4 {
+        true -> {
+            let field_address: u64 = home.patched_borrow_addresses[index];
+            match field_address <= |wire|::PSI_MAX_MEM - 8 {
+                true -> {
+                    write_mem_u64(state, field_address, home.patched_borrow_targets[index]);
+                },
+                _ -> {
+                }
+            };
+            transition {
+                _ -> restore_home_borrows(state, home, index + 1)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine read_mem_u64(
+    state: @|wire|::PsiExecState,
+    address: u64
+) -> u64
+    requires address <= |wire|::PSI_MAX_MEM - 8
+{
+    (state.mem[address] as u64)
+        | ((state.mem[address + 1] as u64) << 8)
+        | ((state.mem[address + 2] as u64) << 16)
+        | ((state.mem[address + 3] as u64) << 24)
+        | ((state.mem[address + 4] as u64) << 32)
+        | ((state.mem[address + 5] as u64) << 40)
+        | ((state.mem[address + 6] as u64) << 48)
+        | ((state.mem[address + 7] as u64) << 56)
+}
+
+machine write_mem_u64(
+    state: @mutable |wire|::PsiExecState,
+    address: u64,
+    value: u64
+)
+    requires address <= |wire|::PSI_MAX_MEM - 8
+{
+    state.mem[address] = (value & 255) as u8;
+    state.mem[address + 1] = ((value >> 8) & 255) as u8;
+    state.mem[address + 2] = ((value >> 16) & 255) as u8;
+    state.mem[address + 3] = ((value >> 24) & 255) as u8;
+    state.mem[address + 4] = ((value >> 32) & 255) as u8;
+    state.mem[address + 5] = ((value >> 40) & 255) as u8;
+    state.mem[address + 6] = ((value >> 48) & 255) as u8;
+    state.mem[address + 7] = ((value >> 56) & 255) as u8;
+}
+
 machine stage_arguments(
     module: @|wire|::PsiModule,
     state: @mutable |wire|::PsiExecState,
     request: |wire|::PsiHostStep,
     request_step: u64,
+    provider_instance: u64,
     call: @mutable NativeCall,
     argument_index: u64
 ) -> bool
@@ -524,20 +765,20 @@ machine stage_arguments(
                         shape.kind == |abi|::ABI_BORROW && guest_address < |wire|::PSI_MAX_MEM && shape.alignment > 0 -> {
                             let pointer: u64 = address_of(@mutable state.mem[guest_address]) as u64;
                             call.arguments[argument_index][0] = pointer;
-                            transition {
-                                pointer % shape.alignment == 0 -> stage_arguments(module, state, request, request_step, call, argument_index + 1),
+                            transition pointer % shape.alignment == 0 && patch_embedded_borrows(state, shape, guest_address, retained, call, 0) {
+                                true -> stage_arguments(module, state, request, request_step, provider_instance, call, argument_index + 1),
                                 _ -> false
                             }
                         },
                         shape.kind == |abi|::ABI_BORROW -> false,
                         (call.signature.lifetime_parameters & mask) != 0 -> {
                             pack_argument(@bytes, @mutable call.arguments[argument_index], shape.byte_count, 0);
-                            let home: u64 = find_ticket(state, call.signature.parameter_types[argument_index], call.arguments[argument_index][0], 0);
+                            let home: u64 = find_ticket(state, provider_instance, call.signature.parameter_types[argument_index], call.arguments[argument_index][0], 0);
                             transition shape.byte_count == 8 && home < |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES && call.completion.provider_instance == 0 {
                                 true -> {
                                     call.completion = state.retained_provider_homes[home];
                                     transition {
-                                        _ -> stage_arguments(module, state, request, request_step, call, argument_index + 1)
+                                        _ -> stage_arguments(module, state, request, request_step, provider_instance, call, argument_index + 1)
                                     }
                                 },
                                 _ -> false
@@ -545,7 +786,7 @@ machine stage_arguments(
                         },
                         _ -> {
                             pack_argument(@bytes, @mutable call.arguments[argument_index], shape.byte_count, 0);
-                            stage_arguments(module, state, request, request_step, call, argument_index + 1)
+                            stage_arguments(module, state, request, request_step, provider_instance, call, argument_index + 1)
                         }
                     }
                 },

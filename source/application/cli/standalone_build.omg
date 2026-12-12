@@ -742,7 +742,7 @@ machine parse_build_call_with_scan(
                 cfg.nat_table_parameter[slot] = ts.tokens[formal];
                 |sa_cor|::NAT_BIND_FUNCTION_FIELD
             },
-            _ -> scan_nat_sym(src, ts, tgt, ti + 1, 0, |sa_cor|::NAT_SYM_NONE, 0, @mutable elf)
+            _ -> scan_nat_sym(src, ts, tgt, ti + 1, 0, |sa_cor|::NAT_SYM_NONE, 0, false, @mutable elf)
         };
         transition tgt == |sa_cor|::TGT_NONE {
             true -> fail_cfg(cfg, |sa_cor|::CHK_BUILD_UNKNOWN_TARGET, ttok.start),
@@ -814,12 +814,13 @@ machine parse_build_call_with_scan(
         depth: u64,
         selected: u8,
         locator_parts: u8,
+        seen_syscall: bool,
         elf: @mutable |sa_cor|::ElfLiteralImport
     ) -> u8
         terminates?
     {
         transition k < 4093 && k + 2 <= ts.count {
-            true -> step_ns(src, ts, tgt, k, depth, selected, locator_parts, elf),
+            true -> step_ns(src, ts, tgt, k, depth, selected, locator_parts, seen_syscall, elf),
             _ ->
                 match selected != |sa_cor|::NAT_SYM_LLDIV && selected != |sa_cor|::NAT_SYM_MEMSET {
                     true -> selected,
@@ -834,6 +835,7 @@ machine parse_build_call_with_scan(
             depth: u64,
             selected: u8,
             locator_parts: u8,
+            seen_syscall: bool,
             elf: @mutable |sa_cor|::ElfLiteralImport
         ) -> u8
             requires k < 4093
@@ -850,8 +852,18 @@ machine parse_build_call_with_scan(
                 token.len,
                 "export"
             ));
-            let symbol: u8 = match is_symbol {
-                true -> classify_nat_sym(src, value.start, value.len),
+            let is_syscall_tag: bool = depth == 0 && k >= 2 && ts.tokens[k - 1].kind == |lex|::TOK_COLON2
+                && |sa_cor|::span_eq(src, ts.tokens[k - 2].start, ts.tokens[k - 2].len, "ForeignBinding")
+                && |sa_cor|::span_eq(src, token.start, token.len, "Syscall");
+            let next_syscall: bool = seen_syscall || is_syscall_tag;
+            let is_write_syscall: bool = seen_syscall && depth == 1 && token.kind == |lex|::TOK_IDENT
+                && |sa_cor|::span_eq(src, token.start, token.len, "number") && ts.tokens[k + 1].kind == |lex|::TOK_COLON
+                && value.kind == |lex|::TOK_INT
+                && ((tgt == |sa_cor|::TGT_LINUX_X86_64 && |sa_cor|::span_eq(src, value.start, value.len, "1"))
+                    || (tgt == |sa_cor|::TGT_LINUX_ARM64 && |sa_cor|::span_eq(src, value.start, value.len, "64")));
+            let symbol: u8 = match {
+                is_symbol -> classify_nat_sym(src, value.start, value.len),
+                is_write_syscall -> |sa_cor|::NAT_SYM_WRITE,
                 _ -> selected
             };
             // The lldiv adapter accepts the same concrete C locator as the Rust host.
@@ -919,7 +931,7 @@ machine parse_build_call_with_scan(
                         _ -> |sa_cor|::NAT_SYM_NONE
                     }
                 },
-                _ -> scan_nat_sym(src, ts, tgt, k + 1, next_depth, symbol, locator_parts | field | locator | declared_import_types, elf)
+                _ -> scan_nat_sym(src, ts, tgt, k + 1, next_depth, symbol, locator_parts | field | locator | declared_import_types, next_syscall, elf)
             }
         }
         machine classify_nat_sym(
