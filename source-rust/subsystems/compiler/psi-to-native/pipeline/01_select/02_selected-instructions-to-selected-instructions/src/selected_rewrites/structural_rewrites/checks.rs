@@ -23,6 +23,8 @@ impl StructuralRewrite {
             Self::AcyclicCallInlining => Some(InputCallGraph::new(input)),
             Self::PackedVectorPromotion => None,
         };
+        let mut defined_buffer: Vec<bool> = Vec::new();
+        let mut reachability_scratch = ReachabilityScratch::default();
         for (position, (before, after)) in input
             .functions
             .iter()
@@ -39,7 +41,7 @@ impl StructuralRewrite {
                     machine,
                 });
             }
-            references_resolve(after).map_err(|reason| {
+            references_resolve(after, &mut defined_buffer).map_err(|reason| {
                 StructuralRewriteValidationError::MalformedOutput {
                     optimization,
                     machine,
@@ -47,7 +49,9 @@ impl StructuralRewrite {
                 }
             })?;
             let kept = match &graph {
-                Some(graph) => calls_stay_within_reach(graph, position, after),
+                Some(graph) => {
+                    calls_stay_within_reach(graph, position, after, &mut reachability_scratch)
+                }
                 None => calls_and_entry_unchanged(before, after),
             };
             if !kept {
@@ -173,7 +177,10 @@ pub(crate) fn validate_structural_rewrites(
 }
 
 /// Every block, instruction and register a function names exists in it.
-fn references_resolve(function: &SelectedFunction) -> Result<(), &'static str> {
+fn references_resolve(
+    function: &SelectedFunction,
+    defined: &mut Vec<bool>,
+) -> Result<(), &'static str> {
     if !function.ids_are_positions() {
         return Err("block or register ids are not their positions");
     }
@@ -187,7 +194,10 @@ fn references_resolve(function: &SelectedFunction) -> Result<(), &'static str> {
         .iter()
         .map(|block| block.instructions.len() + 1)
         .sum();
-    let mut defined = Vec::with_capacity(instruction_count);
+    defined.clear();
+    if defined.capacity() < instruction_count {
+        defined.reserve(instruction_count - defined.capacity());
+    }
     for instruction in function.instructions_and_terminators() {
         let index = instruction.id.0 as usize;
         if defined.len() <= index {
@@ -258,32 +268,46 @@ fn call_targets(function: &SelectedFunction) -> impl Iterator<Item = SelectedCal
         .filter_map(call_target)
 }
 
-/// The calls each input function makes, indexed by function position, with a
-/// sorted machine lookup.
+/// The calls each input function makes, stored as a flat CSR indexed by function
+/// position, with a sorted machine lookup.
 struct InputCallGraph {
     positions: Vec<(MachineId, usize)>,
-    targets: Vec<Vec<SelectedCallTarget>>,
+    target_offsets: Vec<usize>,
+    targets: Vec<SelectedCallTarget>,
 }
 
 impl InputCallGraph {
     fn new(plan: &SelectedInstructionPlan) -> Self {
-        let mut positions: Vec<(MachineId, usize)> = plan
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(index, function)| (function.machine, index))
-            .collect();
+        let function_count = plan.functions.len();
+        let mut positions: Vec<(MachineId, usize)> = Vec::with_capacity(function_count);
+        let mut target_offsets: Vec<usize> = Vec::with_capacity(function_count + 1);
+        let mut targets: Vec<SelectedCallTarget> = Vec::new();
+        target_offsets.push(0);
+        for (function_index, function) in plan.functions.iter().enumerate() {
+            positions.push((function.machine, function_index));
+            targets.extend(call_targets(function));
+            target_offsets.push(targets.len());
+        }
         if !positions.is_sorted_by_key(|(machine, _)| *machine) {
             positions.sort_unstable();
         }
         Self {
             positions,
-            targets: plan
-                .functions
-                .iter()
-                .map(|function| call_targets(function).collect())
-                .collect(),
+            target_offsets,
+            targets,
         }
+    }
+
+    #[inline]
+    fn function_count(&self) -> usize {
+        self.positions.len()
+    }
+
+    #[inline]
+    fn targets_of(&self, function_index: usize) -> &[SelectedCallTarget] {
+        let start = self.target_offsets[function_index];
+        let end = self.target_offsets[function_index + 1];
+        &self.targets[start..end]
     }
 
     fn position(&self, machine: MachineId) -> Option<usize> {
@@ -294,31 +318,72 @@ impl InputCallGraph {
     }
 }
 
+#[derive(Default)]
+struct ReachabilityScratch {
+    reached_stamp: Vec<u32>,
+    expanded_stamp: Vec<u32>,
+    current_stamp: u32,
+    other_targets: Vec<SelectedCallTarget>,
+    pending: Vec<usize>,
+}
+
+impl ReachabilityScratch {
+    fn begin(&mut self, function_count: usize) -> u32 {
+        if self.reached_stamp.len() < function_count {
+            self.reached_stamp.resize(function_count, 0);
+            self.expanded_stamp.resize(function_count, 0);
+        }
+        if self.current_stamp == u32::MAX {
+            self.reached_stamp.fill(0);
+            self.expanded_stamp.fill(0);
+            self.current_stamp = 1;
+        } else {
+            self.current_stamp += 1;
+        }
+        self.other_targets.clear();
+        self.pending.clear();
+        self.current_stamp
+    }
+}
+
 /// Inlining copies callee bodies, so a caller may afterwards call what its
 /// callees called, but never a machine its input calls could not reach.
-fn calls_stay_within_reach(graph: &InputCallGraph, start: usize, after: &SelectedFunction) -> bool {
+fn calls_stay_within_reach(
+    graph: &InputCallGraph,
+    start: usize,
+    after: &SelectedFunction,
+    scratch: &mut ReachabilityScratch,
+) -> bool {
     if call_targets(after).next().is_none() {
         return true;
     }
-    let mut reached = vec![false; graph.targets.len()];
-    let mut expanded = vec![false; graph.targets.len()];
-    let mut other_targets: Vec<SelectedCallTarget> = Vec::new();
-    let mut pending = vec![start];
-    expanded[start] = true;
-    while let Some(caller) = pending.pop() {
-        for target in &graph.targets[caller] {
+    let start_targets = graph.targets_of(start);
+    if start_targets.is_empty() {
+        return false;
+    }
+    if call_targets(after).eq(start_targets.iter().copied()) {
+        return true;
+    }
+    let stamp = scratch.begin(graph.function_count());
+    scratch.pending.push(start);
+    scratch.expanded_stamp[start] = stamp;
+    while let Some(caller) = scratch.pending.pop() {
+        for target in graph.targets_of(caller) {
             let callee = match target {
                 SelectedCallTarget::Machine(machine) => graph.position(*machine),
                 _ => None,
             };
             match callee {
                 Some(callee) => {
-                    reached[callee] = true;
-                    if !std::mem::replace(&mut expanded[callee], true) {
-                        pending.push(callee);
+                    scratch.reached_stamp[callee] = stamp;
+                    if scratch.expanded_stamp[callee] != stamp {
+                        scratch.expanded_stamp[callee] = stamp;
+                        scratch.pending.push(callee);
                     }
                 }
-                None if !other_targets.contains(target) => other_targets.push(*target),
+                None if !scratch.other_targets.contains(target) => {
+                    scratch.other_targets.push(*target);
+                }
                 None => {}
             }
         }
@@ -328,7 +393,10 @@ fn calls_stay_within_reach(graph: &InputCallGraph, start: usize, after: &Selecte
             SelectedCallTarget::Machine(machine) => graph.position(machine),
             _ => None,
         };
-        callee.map_or_else(|| other_targets.contains(&target), |callee| reached[callee])
+        callee.map_or_else(
+            || scratch.other_targets.contains(&target),
+            |callee| scratch.reached_stamp[callee] == stamp,
+        )
     })
 }
 
