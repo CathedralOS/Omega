@@ -815,21 +815,26 @@ fn contains_sorted_boundary_id(ids: &[BoundaryMachineId], target: BoundaryMachin
     if target == first {
         return true;
     }
-    let Some(&last) = ids.last() else {
+    let last_index = ids.len() - 1;
+    if last_index == 0 {
         return false;
-    };
+    }
+    let last = ids[last_index];
     if target > last {
         return false;
     }
     if target == last {
         return true;
     }
+    if last_index <= 1 {
+        return false;
+    }
     if let Ok(offset) = usize::try_from(target.get() - first.get())
         && ids.get(offset) == Some(&target)
     {
         return true;
     }
-    ids.binary_search(&target).is_ok()
+    ids[1..last_index].binary_search(&target).is_ok()
 }
 
 fn lookup_external_demand(
@@ -843,12 +848,19 @@ fn lookup_external_demand(
     if boundary == first.boundary {
         return Some(*first);
     }
-    let last = demands.last()?;
+    let last_index = demands.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = &demands[last_index];
     if boundary > last.boundary {
         return None;
     }
     if boundary == last.boundary {
         return Some(*last);
+    }
+    if last_index <= 1 {
+        return None;
     }
     if let Ok(offset) = usize::try_from(boundary.get() - first.boundary.get())
         && let Some(candidate) = demands.get(offset)
@@ -856,10 +868,10 @@ fn lookup_external_demand(
     {
         return Some(*candidate);
     }
-    demands
+    demands[1..last_index]
         .binary_search_by_key(&boundary, |demand| demand.boundary)
         .ok()
-        .map(|demand_index| demands[demand_index])
+        .map(|offset| demands[offset + 1])
 }
 
 /// Compact sorted slot table keyed by `BoundaryMachineId`.
@@ -889,6 +901,9 @@ impl<T> BoundarySlots<T> {
             return Some(0);
         }
         let last_index = self.0.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
         let last = &self.0[last_index];
         if *key > last.0 {
             return None;
@@ -896,13 +911,19 @@ impl<T> BoundarySlots<T> {
         if *key == last.0 {
             return Some(last_index);
         }
+        if last_index <= 1 {
+            return None;
+        }
         if let Ok(offset) = usize::try_from(key.get() - first.0.get())
             && let Some((candidate, _)) = self.0.get(offset)
             && candidate == key
         {
             return Some(offset);
         }
-        self.0.binary_search_by_key(key, |(id, _)| *id).ok()
+        self.0[1..last_index]
+            .binary_search_by_key(key, |(id, _)| *id)
+            .ok()
+            .map(|offset| offset + 1)
     }
 
     pub(crate) fn contains_key(&self, key: &BoundaryMachineId) -> bool {
@@ -918,14 +939,44 @@ impl<T> BoundarySlots<T> {
     }
 
     pub(crate) fn insert(&mut self, key: BoundaryMachineId, value: T) -> Option<T> {
-        if self.0.last().is_none_or(|(last, _)| *last < key) {
+        if let Some((last_key, last_value)) = self.0.last_mut() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.0.push((key, value));
+                    return None;
+                }
+                std::cmp::Ordering::Equal => {
+                    return Some(std::mem::replace(last_value, value));
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
             self.0.push((key, value));
             return None;
         }
-        match self.0.binary_search_by_key(&key, |(id, _)| *id) {
-            Ok(index) => Some(std::mem::replace(&mut self.0[index].1, value)),
-            Err(index) => {
-                self.0.insert(index, (key, value));
+        let last_index = self.0.len() - 1;
+        if last_index == 0 {
+            self.0.insert(0, (key, value));
+            return None;
+        }
+        match self.0[0].0.cmp(&key) {
+            std::cmp::Ordering::Equal => {
+                return Some(std::mem::replace(&mut self.0[0].1, value));
+            }
+            std::cmp::Ordering::Greater => {
+                self.0.insert(0, (key, value));
+                return None;
+            }
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            self.0.insert(1, (key, value));
+            return None;
+        }
+        match self.0[1..last_index].binary_search_by_key(&key, |(id, _)| *id) {
+            Ok(offset) => Some(std::mem::replace(&mut self.0[offset + 1].1, value)),
+            Err(offset) => {
+                self.0.insert(offset + 1, (key, value));
                 None
             }
         }

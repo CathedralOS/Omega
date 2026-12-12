@@ -27,6 +27,9 @@ fn lookup_expected_entry_result(
         return Some(0);
     }
     let last_index = expected.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
     let last = &expected[last_index];
     if target > last.0 {
         return None;
@@ -34,15 +37,19 @@ fn lookup_expected_entry_result(
     if target == last.0 {
         return Some(last_index);
     }
+    if last_index <= 1 {
+        return None;
+    }
     if let Ok(offset) = usize::try_from(target.get() - first.0.get())
         && let Some(candidate) = expected.get(offset)
         && candidate.0 == target
     {
         return Some(offset);
     }
-    expected
+    expected[1..last_index]
         .binary_search_by_key(&target, |(value, _, _)| *value)
         .ok()
+        .map(|offset| offset + 1)
 }
 
 fn failure(reason: &'static str) -> TerminalInterpretError {

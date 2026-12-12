@@ -22,12 +22,19 @@ fn lookup_sorted_declaration<'storage, Declaration: ProgramDeclaration>(
     if identity == first.identity() {
         return Some(first);
     }
-    let last = slice.last()?;
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = &slice[last_index];
     if identity > last.identity() {
         return None;
     }
     if identity == last.identity() {
         return Some(last);
+    }
+    if last_index <= 1 {
+        return None;
     }
     if let Some(slot) = Declaration::dense_index(identity)
         && let Some(row) = slice.get(slot)
@@ -35,10 +42,10 @@ fn lookup_sorted_declaration<'storage, Declaration: ProgramDeclaration>(
     {
         return Some(row);
     }
-    let position = slice
+    let offset = slice[1..last_index]
         .binary_search_by(|row| row.identity().cmp(identity))
         .ok()?;
-    slice.get(position)
+    slice.get(offset + 1)
 }
 
 pub(crate) struct ProgramDeclarations<'storage, Declaration> {

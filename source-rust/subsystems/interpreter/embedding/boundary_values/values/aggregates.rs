@@ -17,12 +17,19 @@ fn lookup_node_index_by_identity(
     if identity == first.0 {
         return Some(first.1);
     }
-    let last = nodes.last()?;
+    let last_index = nodes.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = &nodes[last_index];
     if identity > last.0 {
         return None;
     }
     if identity == last.0 {
         return Some(last.1);
+    }
+    if last_index <= 1 {
+        return None;
     }
     if let Ok(offset) = usize::try_from(identity.get() - first.0.get())
         && let Some(&(candidate_id, candidate_index)) = nodes.get(offset)
@@ -30,10 +37,10 @@ fn lookup_node_index_by_identity(
     {
         return Some(candidate_index);
     }
-    nodes
+    nodes[1..last_index]
         .binary_search_by_key(&identity, |(existing_id, _)| *existing_id)
         .ok()
-        .map(|entry_index| nodes[entry_index].1)
+        .map(|offset| nodes[offset + 1].1)
 }
 
 /// The case result carrier represents a selected case and its payload fields.
@@ -331,9 +338,17 @@ impl<'declaration> AggregatePlan<'declaration> {
             {
                 node_index_by_identity.push((declaration.id, node_index));
             } else {
-                let insert_index = node_index_by_identity
-                    .binary_search_by_key(&declaration.id, |(identity, _)| *identity)
-                    .unwrap_err();
+                let last_index = node_index_by_identity.len() - 1;
+                let insert_index =
+                    if last_index == 0 || declaration.id < node_index_by_identity[0].0 {
+                        0
+                    } else if last_index <= 1 {
+                        1
+                    } else {
+                        1 + node_index_by_identity[1..last_index]
+                            .binary_search_by_key(&declaration.id, |(identity, _)| *identity)
+                            .unwrap_err()
+                    };
                 node_index_by_identity.insert(insert_index, (declaration.id, node_index));
             }
         }

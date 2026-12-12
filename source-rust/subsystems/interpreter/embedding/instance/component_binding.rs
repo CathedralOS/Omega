@@ -105,21 +105,26 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         if target == first {
             return true;
         }
-        let Some(&last) = ids.last() else {
+        let last_index = ids.len() - 1;
+        if last_index == 0 {
             return false;
-        };
+        }
+        let last = ids[last_index];
         if target > last {
             return false;
         }
         if target == last {
             return true;
         }
+        if last_index <= 1 {
+            return false;
+        }
         if let Ok(offset) = usize::try_from(target.get() - first.get())
             && ids.get(offset) == Some(&target)
         {
             return true;
         }
-        ids.binary_search(&target).is_ok()
+        ids[1..last_index].binary_search(&target).is_ok()
     }
 
     pub fn bind_storage_resolver(

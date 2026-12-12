@@ -76,7 +76,11 @@ fn lookup_prepared_primitive_store(
     if key == first_key {
         return Some(first);
     }
-    let last = stores.last()?;
+    let last_index = stores.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = &stores[last_index];
     let last_key = (last.machine, last.operation);
     if key > last_key {
         return None;
@@ -84,10 +88,13 @@ fn lookup_prepared_primitive_store(
     if key == last_key {
         return Some(last);
     }
-    stores
+    if last_index <= 1 {
+        return None;
+    }
+    stores[1..last_index]
         .binary_search_by_key(&key, |store| (store.machine, store.operation))
         .ok()
-        .map(|position| &stores[position])
+        .map(|offset| &stores[offset + 1])
 }
 
 pub(crate) enum ProgramStorage<'artifact> {
@@ -483,14 +490,19 @@ impl AdmittedTerminalProgram<'_> {
         if *boundary == first.boundary {
             return true;
         }
-        let Some(last) = candidates.last() else {
+        let last_index = candidates.len() - 1;
+        if last_index == 0 {
             return false;
-        };
+        }
+        let last = &candidates[last_index];
         if *boundary > last.boundary {
             return false;
         }
         if *boundary == last.boundary {
             return true;
+        }
+        if last_index <= 1 {
+            return false;
         }
         if let Ok(offset) = usize::try_from(boundary.get() - first.boundary.get())
             && let Some(candidate) = candidates.get(offset)
@@ -498,7 +510,7 @@ impl AdmittedTerminalProgram<'_> {
         {
             return true;
         }
-        candidates
+        candidates[1..last_index]
             .binary_search_by_key(boundary, |candidate| candidate.boundary)
             .is_ok()
     }

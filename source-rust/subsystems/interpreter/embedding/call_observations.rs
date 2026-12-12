@@ -150,15 +150,19 @@ impl TerminalExecution<'_> {
         if key < first_key {
             return Ok(());
         }
-        let last = &selectors[selectors.len() - 1];
+        let last_index = selectors.len() - 1;
+        let last = &selectors[last_index];
         let last_key = (last.call.caller, last.call.site, last.call.callee);
         if key > last_key {
             return Ok(());
         }
         let mut index = if key == first_key {
             0
+        } else if last_index <= 1 {
+            1
         } else {
-            selectors.partition_point(|s| (s.call.caller, s.call.site, s.call.callee) < key)
+            1 + selectors[1..last_index]
+                .partition_point(|s| (s.call.caller, s.call.site, s.call.callee) < key)
         };
         while let Some(selector) = self
             .call_observations
