@@ -152,7 +152,15 @@ public machine contains_sorted_u64(
 ) -> bool
     requires count <= values.length
 {
-    binary_search_u64_loop(values, target, 0u64, count)
+    transition target < count {
+        true -> {
+            transition values[target] == target {
+                true -> true,
+                false -> binary_search_u64_loop(values, target, 0u64, count)
+            }
+        },
+        false -> binary_search_u64_loop(values, target, 0u64, count)
+    }
 }
 
 machine insert_u64_loop(
@@ -285,6 +293,43 @@ public machine sort_u64_if_needed(
     }
 }
 
+const ORDER_STRICTLY_ASCENDING: u8 = 0u8;
+const ORDER_SORTED_WITH_DUP: u8 = 1u8;
+const ORDER_UNSORTED: u8 = 2u8;
+
+machine classify_u64_order_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64,
+    saw_dup: bool
+) -> u8
+    requires count <= values.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {
+            transition saw_dup {
+                true -> ORDER_SORTED_WITH_DUP,
+                false -> ORDER_STRICTLY_ASCENDING
+            }
+        },
+        true -> {
+            transition idx > 0u64 {
+                false -> classify_u64_order_loop(values, count, idx + 1u64, saw_dup),
+                true -> {
+                    let prev: u64 = values[idx - 1u64];
+                    let curr: u64 = values[idx];
+                    transition prev > curr {
+                        true -> ORDER_UNSORTED,
+                        false -> classify_u64_order_loop(values, count, idx + 1u64, saw_dup || prev == curr)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine sort_dedup_u64(
     values: @mutable [u64],
     count: u64
@@ -294,8 +339,19 @@ public machine sort_dedup_u64(
 {
     transition count > 1u64 {
         true -> {
-            sort_u64_if_needed(values, count);
-            dedup_sorted_u64_loop(values, count, 0u64, 0u64)
+            let order: u8 = classify_u64_order_loop(@values[..], count, 0u64, false);
+            transition order == ORDER_STRICTLY_ASCENDING {
+                true -> count,
+                false -> {
+                    transition order == ORDER_SORTED_WITH_DUP {
+                        true -> dedup_sorted_u64_loop(values, count, 0u64, 0u64),
+                        false -> {
+                            sort_u64_loop(values, count, 1u64);
+                            dedup_sorted_u64_loop(values, count, 0u64, 0u64)
+                        }
+                    }
+                }
+            }
         },
         false -> count
     }

@@ -546,7 +546,9 @@ impl<'a> DescriptorRowView<'a> {
             return None;
         }
         let slot = machine_slots.slot(machine.id)?;
-        members.binary_search(&slot).ok()?;
+        if !members_contains(members, slot) {
+            return None;
+        }
         let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
         std::ptr::eq(&row.machine, machine).then_some(&row.entry_state)
     }
@@ -561,9 +563,16 @@ impl<'a> DescriptorRowView<'a> {
             return None;
         };
         let slot = machine_slots.slot(machine)?;
-        members.binary_search(&slot).ok()?;
+        if !members_contains(members, slot) {
+            return None;
+        }
         family.adapted(slot)
     }
+}
+
+#[inline]
+fn members_contains(members: &[usize], slot: usize) -> bool {
+    members.get(slot) == Some(&slot) || members.binary_search(&slot).is_ok()
 }
 
 impl<'a> From<&'a [DescriptorMachine]> for DescriptorRowView<'a> {
@@ -986,7 +995,9 @@ impl<'m> ModuleAnalyses<'m> {
         affected.extend_from_slice(summary_changed);
         if summary_changed.is_empty() {
             if affected.len() > 1 {
-                affected.sort_unstable();
+                if !affected.is_sorted() {
+                    affected.sort_unstable();
+                }
                 affected.dedup();
             }
             return Some(affected);
@@ -1029,7 +1040,9 @@ impl<'m> ModuleAnalyses<'m> {
             };
             for &callee in &row.callees {
                 let callee_slot = self.machine_slots.slot(callee)?;
-                callers[callee_slot].push(slot);
+                if callers[callee_slot].last() != Some(&slot) {
+                    callers[callee_slot].push(slot);
+                }
             }
         }
         while let Some(callee_slot) = queue.pop() {
@@ -1042,7 +1055,9 @@ impl<'m> ModuleAnalyses<'m> {
             }
         }
         if affected.len() > 1 {
-            affected.sort_unstable();
+            if !affected.is_sorted() {
+                affected.sort_unstable();
+            }
             affected.dedup();
         }
         Some(affected)
@@ -1128,7 +1143,9 @@ impl<'m> ModuleAnalyses<'m> {
             );
         }
         if missing.len() > 1 {
-            missing.sort_unstable();
+            if !missing.is_sorted() {
+                missing.sort_unstable();
+            }
             missing.dedup();
         }
         rows.extend(
@@ -1189,7 +1206,9 @@ impl<'m> ModuleAnalyses<'m> {
             let mut callees = Vec::new();
             push_callees(&machine, &mut callees);
             if callees.len() > 1 {
-                callees.sort_unstable();
+                if !callees.is_sorted() {
+                    callees.sort_unstable();
+                }
                 callees.dedup();
             }
             Ok(SharedRow {
@@ -1267,7 +1286,9 @@ impl<'m> ModuleAnalyses<'m> {
             reached.slots.sort_unstable();
         }
         if reached.missing.len() > 1 {
-            reached.missing.sort_unstable();
+            if !reached.missing.is_sorted() {
+                reached.missing.sort_unstable();
+            }
             reached.missing.dedup();
         }
         reached
@@ -1327,7 +1348,9 @@ impl<'m> ModuleAnalyses<'m> {
             reached.slots.sort_unstable();
         }
         if reached.missing.len() > 1 {
-            reached.missing.sort_unstable();
+            if !reached.missing.is_sorted() {
+                reached.missing.sort_unstable();
+            }
             reached.missing.dedup();
         }
         reached
