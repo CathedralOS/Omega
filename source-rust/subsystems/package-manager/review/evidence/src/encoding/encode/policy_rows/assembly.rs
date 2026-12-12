@@ -155,16 +155,19 @@ pub(super) fn project(
         service_audits,
         component_assumptions,
     } = policy;
-    builder.push(
-        PackagePolicyRowKind::Header,
-        false,
-        false,
-        |_| Ok(()),
-        |encoder| {
-            encoder.package_identity_field("package", *package)?;
-            encoder.string_field("target", target.identity().as_str())
-        },
-    )?;
+    let acceptance_only = builder.is_acceptance_only();
+    if !acceptance_only {
+        builder.push(
+            PackagePolicyRowKind::Header,
+            false,
+            false,
+            |_| Ok(()),
+            |encoder| {
+                encoder.package_identity_field("package", *package)?;
+                encoder.string_field("target", target.identity().as_str())
+            },
+        )?;
+    }
     declarations::project(builder, public_api, *schema_version)?;
     for service in service_audits {
         builder.push(
@@ -187,6 +190,9 @@ pub(super) fn project(
             PackageReviewCallableSupply::AdmissionClaim
                 | PackageReviewCallableSupply::ExternalRealization
         );
+        if acceptance_only && !initial {
+            continue;
+        }
         let audit = callable.supply == PackageReviewCallableSupply::ExternalRealization;
         let schema = callable.minimum_reach_schema().min(*schema_version);
         builder.push_versioned(
@@ -200,42 +206,44 @@ pub(super) fn project(
             |encoder| callable_policy::encode_callable(encoder, callable, schema),
         )?;
     }
-    let PackagePolicyBoundaryApplications {
-        demands,
-        realizations,
-    } = boundary_applications;
-    let provider_schema = if selected_providers.has_application_grants() {
-        crate::encoding::BASELINE_WITH_PROVIDER_APPLICATION_GRANTS
-    } else {
-        crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
-    };
-    builder.push_versioned(
-        (
-            PackagePolicyRowKind::SelectedProviderAssociation,
-            provider_schema,
-        ),
-        false,
-        false,
-        |_| Ok(()),
-        |encoder| {
-            encoder.field_by(
-                "selected_providers",
-                selected_providers,
-                selected_providers::policy,
-            )?;
-            encoder.field("closed_applications", |encoder| {
-                encoder.sequence(realizations, baseline::realization)
-            })
-        },
-    )?;
-    for demand in demands {
-        builder.push(
-            PackagePolicyRowKind::SymbolicBoundaryDemand,
+    if !acceptance_only {
+        let PackagePolicyBoundaryApplications {
+            demands,
+            realizations,
+        } = boundary_applications;
+        let provider_schema = if selected_providers.has_application_grants() {
+            crate::encoding::BASELINE_WITH_PROVIDER_APPLICATION_GRANTS
+        } else {
+            crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
+        };
+        builder.push_versioned(
+            (
+                PackagePolicyRowKind::SelectedProviderAssociation,
+                provider_schema,
+            ),
             false,
             false,
-            |encoder| baseline::demand(encoder, demand),
-            |encoder| baseline::demand(encoder, demand),
+            |_| Ok(()),
+            |encoder| {
+                encoder.field_by(
+                    "selected_providers",
+                    selected_providers,
+                    selected_providers::policy,
+                )?;
+                encoder.field("closed_applications", |encoder| {
+                    encoder.sequence(realizations, baseline::realization)
+                })
+            },
         )?;
+        for demand in demands {
+            builder.push(
+                PackagePolicyRowKind::SymbolicBoundaryDemand,
+                false,
+                false,
+                |encoder| baseline::demand(encoder, demand),
+                |encoder| baseline::demand(encoder, demand),
+            )?;
+        }
     }
     components::terminal(builder, terminal_permissions)?;
     components::representation(builder, representation)?;
@@ -293,43 +301,51 @@ pub(super) fn project(
             |encoder| super::super::declarations::encode_dangerous_authority(encoder, authority),
         )?;
     }
-    for slack in slack_uses {
-        builder.push(
-            PackagePolicyRowKind::DangerousSlack,
-            false,
-            true,
-            |encoder| super::super::declarations::encode_dangerous_authority_slack(encoder, slack),
-            |encoder| super::super::declarations::encode_dangerous_authority_slack(encoder, slack),
-        )?;
+    if !acceptance_only {
+        for slack in slack_uses {
+            builder.push(
+                PackagePolicyRowKind::DangerousSlack,
+                false,
+                true,
+                |encoder| {
+                    super::super::declarations::encode_dangerous_authority_slack(encoder, slack)
+                },
+                |encoder| {
+                    super::super::declarations::encode_dangerous_authority_slack(encoder, slack)
+                },
+            )?;
+        }
     }
-    for dependency in policy
+    let validated_dependencies = policy
         .validated_semantic_dependencies()
-        .map_err(PackageReviewEncodingError::new)?
-    {
-        if let crate::record::PackagePolicySemanticDependency::CarriedType {
-            dependency: nominal,
-            ..
-        } = dependency
-        {
-            builder.push_versioned(
-                (
-                    PackagePolicyRowKind::SemanticDependency,
-                    crate::encoding::BASELINE_WITH_CARRIED_TYPES,
-                ),
+        .map_err(PackageReviewEncodingError::new)?;
+    if !acceptance_only {
+        for dependency in validated_dependencies {
+            if let crate::record::PackagePolicySemanticDependency::CarriedType {
+                dependency: nominal,
+                ..
+            } = dependency
+            {
+                builder.push_versioned(
+                    (
+                        PackagePolicyRowKind::SemanticDependency,
+                        crate::encoding::BASELINE_WITH_CARRIED_TYPES,
+                    ),
+                    false,
+                    false,
+                    |encoder| baseline::carried_type_key(encoder, nominal),
+                    |encoder| baseline::semantic_dependency(encoder, dependency),
+                )?;
+                continue;
+            }
+            builder.push(
+                PackagePolicyRowKind::SemanticDependency,
                 false,
                 false,
-                |encoder| baseline::carried_type_key(encoder, nominal),
+                |encoder| baseline::semantic_dependency(encoder, dependency),
                 |encoder| baseline::semantic_dependency(encoder, dependency),
             )?;
-            continue;
         }
-        builder.push(
-            PackagePolicyRowKind::SemanticDependency,
-            false,
-            false,
-            |encoder| baseline::semantic_dependency(encoder, dependency),
-            |encoder| baseline::semantic_dependency(encoder, dependency),
-        )?;
     }
     for (ordinal, request) in restricted_build_requests.iter().enumerate() {
         let ordinal = u64::try_from(ordinal)

@@ -25,6 +25,26 @@ pub(super) fn project(
         type_aliases: _,
         mathematical_definitions: _,
     } = api;
+    if builder.is_acceptance_only() {
+        for value in domains {
+            if value.has_restricted_issuance() {
+                builder.push(
+                    PackagePolicyRowKind::DomainIssuance,
+                    false,
+                    false,
+                    |encoder| encode_nominal(encoder, &value.identity),
+                    |encoder| encode::domain_issuance_row(encoder, value),
+                )?;
+            }
+        }
+        let _ = api
+            .type_aliases_for_version(baseline_schema)
+            .map_err(PackageReviewEncodingError::new)?;
+        let _ = api
+            .mathematical_definitions_for_version(baseline_schema)
+            .map_err(PackageReviewEncodingError::new)?;
+        return Ok(());
+    }
     for value in traits {
         let has_projected_borrows = value
             .requirements
