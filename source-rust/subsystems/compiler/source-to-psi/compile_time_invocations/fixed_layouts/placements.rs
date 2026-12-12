@@ -39,9 +39,12 @@ pub(super) fn executed_sites<'s>(
     if placements.is_empty() {
         return Ok(Vec::new());
     }
-    placements.sort_unstable();
+    if placements.len() > 1 && !placements.is_sorted() {
+        placements.sort_unstable();
+    }
     // Match both directions: missing correspondence would make a private slot
     // look like padding. Index only the calls to the sealed placement helpers.
+    let single_placement = (placements.len() == 1).then(|| placements[0]);
     let mut emitted: Vec<_> = module
         .machines
         .iter()
@@ -50,9 +53,14 @@ pub(super) fn executed_sites<'s>(
                 .module_invocations()
                 .map(move |call| ((machine.id, call.site), call.inputs.callee))
         })
-        .filter(|(_, callee)| placements.binary_search(callee).is_ok())
+        .filter(|(_, callee)| match single_placement {
+            Some(only) => *callee == only,
+            None => placements.binary_search(callee).is_ok(),
+        })
         .collect();
-    emitted.sort_unstable_by_key(|(site, _)| *site);
+    if emitted.len() > 1 && !emitted.is_sorted_by_key(|(site, _)| *site) {
+        emitted.sort_unstable_by_key(|(site, _)| *site);
+    }
     let mut sites = Vec::with_capacity(emitted.len());
     for row in accepted.emitted_source_calls() {
         let crate::source_state::SourceNode::Expression(expression) = row.source else {
@@ -96,7 +104,9 @@ pub(super) fn executed_sites<'s>(
             parameter,
         });
     }
-    sites.sort_unstable_by_key(|row| (row.call.caller, row.call.site));
+    if sites.len() > 1 && !sites.is_sorted_by_key(|row| (row.call.caller, row.call.site)) {
+        sites.sort_unstable_by_key(|row| (row.call.caller, row.call.site));
+    }
     if sites.windows(2).any(|pair| {
         (pair[0].call.caller, pair[0].call.site) == (pair[1].call.caller, pair[1].call.site)
     }) {
@@ -254,13 +264,22 @@ pub(super) fn close(
     let layout = identity(IndexIdentityArgument::StaticArgument(policy))?;
     let semantic = identity(IndexIdentityArgument::TypeArgument(semantic))?;
     let mut rows = receipts.iter().collect::<Vec<_>>();
-    rows.sort_unstable_by_key(|r| {
-        (
-            r.selected_slot.symbol.arena_index(),
-            r.selected_slot.symbol.generation(),
-        )
-    });
-    let mut demands = Vec::new();
+    if rows.len() > 1
+        && !rows.is_sorted_by_key(|r| {
+            (
+                r.selected_slot.symbol.arena_index(),
+                r.selected_slot.symbol.generation(),
+            )
+        })
+    {
+        rows.sort_unstable_by_key(|r| {
+            (
+                r.selected_slot.symbol.arena_index(),
+                r.selected_slot.symbol.generation(),
+            )
+        });
+    }
+    let mut demands = Vec::with_capacity(rows.len());
     for group in
         rows.chunk_by(|left, right| left.selected_slot.symbol == right.selected_slot.symbol)
     {
@@ -292,7 +311,11 @@ pub(super) fn close(
             }
             placements.push(placement(&receipt.placement)?);
         }
-        placements.sort_unstable_by_key(layout_plans::layout_placement_sort_key);
+        if placements.len() > 1
+            && !placements.is_sorted_by_key(layout_plans::layout_placement_sort_key)
+        {
+            placements.sort_unstable_by_key(layout_plans::layout_placement_sort_key);
+        }
         demands.push(PrivateCallbackLayoutDemandReport {
             slot_identity: format!(
                 "{}#{:016x}",
@@ -304,7 +327,11 @@ pub(super) fn close(
             placements,
         });
     }
-    demands.sort_unstable_by(|left, right| left.slot_identity.cmp(&right.slot_identity));
+    if demands.len() > 1
+        && !demands.is_sorted_by(|left, right| left.slot_identity <= right.slot_identity)
+    {
+        demands.sort_unstable_by(|left, right| left.slot_identity.cmp(&right.slot_identity));
+    }
     Ok(demands)
 }
 
@@ -321,7 +348,7 @@ pub(super) fn validate(
     let size = layout
         .size
         .ok_or("private callback slots require fixed storage")?;
-    let mut occupied = Vec::new();
+    let mut occupied = Vec::with_capacity(fields.len() + geometry.private_callback_demands.len());
     for field in fields {
         let storage = field.record_storage(layout, typed.symbols.name(field.schema_field))?;
         occupied.extend(storage.occupied_bits(field.byte_size, target.little_endian)?);
@@ -390,7 +417,9 @@ pub(super) fn validate(
             .map(|(start, end)| (u128::from(start), u128::from(end))),
         );
     }
-    occupied.sort_unstable();
+    if occupied.len() > 1 && !occupied.is_sorted() {
+        occupied.sort_unstable();
+    }
     if occupied.windows(2).any(|pair| pair[0].1 > pair[1].0) {
         return Err("private callback placement overlaps other storage in its layout".into());
     }
