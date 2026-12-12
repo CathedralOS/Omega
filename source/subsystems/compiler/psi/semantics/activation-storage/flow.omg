@@ -468,3 +468,291 @@ public machine state_close_loans(
         }
     }
 }
+
+// 1:1 Omega mirror of Rust's O(V + E) reverse-caller suspension propagation
+// in `ModuleActivation::new` and O(log R) sorted `EstablishReference` lookup
+// in `referenced_subject`.
+
+public const SEGMENT_REFERENT: u64 = 18446744073709551615u64;
+
+public data EstablishReferenceRow [copy] {
+    result_root: u64;
+    source_place: ActivationPlace;
+}
+
+data ReferenceSearchResult [copy] {
+    found: bool;
+    entry_index: u64;
+}
+
+machine search_establish_reference_binary(
+    references: @[EstablishReferenceRow],
+    target_root: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> ReferenceSearchResult
+    requires low_index <= high_index
+    requires high_index <= references.length
+    ensures result.entry_index <= high_index
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> ReferenceSearchResult { found: false, entry_index: low_index },
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> ReferenceSearchResult { found: false, entry_index: low_index },
+                true -> {
+                    let mid_root: u64 = references[mid_index].result_root;
+                    transition mid_root == target_root {
+                        true -> ReferenceSearchResult { found: true, entry_index: mid_index },
+                        false -> {
+                            transition mid_root < target_root {
+                                true -> search_establish_reference_binary(references, target_root, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> search_establish_reference_binary(references, target_root, low_index, mid_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_suffix_after_referent(
+    source_place: ActivationPlace,
+    original_place: ActivationPlace
+) -> ActivationPlace {
+    // `original_place` has depth >= 1 with `seg0 == SEGMENT_REFERENT`.
+    // Remaining suffix is empty (depth == 1) or single segment `original_place.seg1` (depth == 2).
+    transition original_place.depth <= 1u8 {
+        true -> source_place,
+        false -> {
+            transition source_place.depth == 0u8 {
+                true -> ActivationPlace {
+                        root: source_place.root,
+                        depth: 1u8,
+                        seg0: original_place.seg1,
+                        seg1: 0u64
+                    },
+                false -> {
+                    transition source_place.depth == 1u8 {
+                        true -> ActivationPlace {
+                                root: source_place.root,
+                                depth: 2u8,
+                                seg0: source_place.seg0,
+                                seg1: original_place.seg1
+                            },
+                        false -> source_place
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_referenced_subject(
+    references: @[EstablishReferenceRow],
+    reference_count: u64,
+    place: ActivationPlace,
+    remaining_steps: u64
+) -> ActivationPlace
+    requires reference_count <= references.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || reference_count == 0u64 || place.depth == 0u8 || place.seg0 != SEGMENT_REFERENT {
+        true -> place,
+        false -> {
+            let lookup: ReferenceSearchResult = search_establish_reference_binary(references, place.root, 0u64, reference_count, reference_count);
+            transition lookup.found && lookup.entry_index < references.length {
+                false -> place,
+                true -> {
+                    let next_place: ActivationPlace = append_suffix_after_referent(references[lookup.entry_index].source_place, place);
+                    resolve_referenced_subject(references, reference_count, next_place, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine seed_suspending_worklist_loop(
+    is_suspending: @[bool],
+    machine_count: u64,
+    worklist: @mutable [u64],
+    machine_slot: u64,
+    worklist_length: u64
+) -> u64
+    requires machine_count <= is_suspending.length
+    requires machine_count <= worklist.length
+    requires machine_slot <= machine_count
+    requires worklist_length <= machine_slot
+    ensures result <= machine_count
+    terminates by machine_count - machine_slot
+{
+    transition machine_slot >= machine_count {
+        true -> worklist_length,
+        false -> {
+            transition is_suspending[machine_slot] {
+                true -> {
+                    worklist[worklist_length] = machine_slot;
+                    seed_suspending_worklist_loop(is_suspending, machine_count, worklist, machine_slot + 1u64, worklist_length + 1u64)
+                },
+                false -> seed_suspending_worklist_loop(is_suspending, machine_count, worklist, machine_slot + 1u64, worklist_length)
+            }
+        }
+    }
+}
+
+machine propagate_caller_edges_loop(
+    is_suspending: @mutable [bool],
+    machine_count: u64,
+    caller_slots: @[u64],
+    edge_cursor: u64,
+    edge_end: u64,
+    worklist: @mutable [u64],
+    worklist_length: u64
+) -> u64
+    requires machine_count <= is_suspending.length
+    requires machine_count <= worklist.length
+    requires edge_cursor <= edge_end
+    requires edge_end <= caller_slots.length
+    requires worklist_length <= worklist.length
+    ensures result <= worklist.length
+    terminates by edge_end - edge_cursor
+{
+    transition edge_cursor >= edge_end {
+        true -> worklist_length,
+        false -> {
+            let caller_slot: u64 = caller_slots[edge_cursor];
+            transition caller_slot < machine_count && caller_slot < is_suspending.length {
+                false -> propagate_caller_edges_loop(is_suspending, machine_count, caller_slots, edge_cursor + 1u64, edge_end, worklist, worklist_length),
+                true -> {
+                    transition !is_suspending[caller_slot] && worklist_length < worklist.length {
+                        true -> {
+                            is_suspending[caller_slot] = true;
+                            worklist[worklist_length] = caller_slot;
+                            propagate_caller_edges_loop(
+                                is_suspending,
+                                machine_count,
+                                caller_slots,
+                                edge_cursor + 1u64,
+                                edge_end,
+                                worklist,
+                                worklist_length + 1u64
+                            )
+                        },
+                        false ->
+                            propagate_caller_edges_loop(is_suspending, machine_count, caller_slots, edge_cursor + 1u64, edge_end, worklist, worklist_length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_suspending_worklist_loop(
+    is_suspending: @mutable [bool],
+    machine_count: u64,
+    caller_offsets: @[u64],
+    caller_slots: @[u64],
+    worklist: @mutable [u64],
+    worklist_length: u64,
+    remaining_steps: u64
+)
+    requires machine_count <= is_suspending.length
+    requires machine_count <= worklist.length
+    requires machine_count < caller_offsets.length
+    requires worklist_length <= worklist.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || worklist_length == 0u64 {
+        true -> {
+        },
+        false -> {
+            let popped_length: u64 = worklist_length - 1u64;
+            let callee_slot: u64 = worklist[popped_length];
+            transition callee_slot < machine_count {
+                false ->
+                    drain_suspending_worklist_loop(is_suspending, machine_count, caller_offsets, caller_slots, worklist, popped_length, remaining_steps - 1u64),
+                true -> {
+                    let edge_start: u64 = caller_offsets[callee_slot];
+                    let edge_end: u64 = caller_offsets[callee_slot + 1u64];
+                    transition edge_start <= edge_end && edge_end <= caller_slots.length {
+                        false ->
+                            drain_suspending_worklist_loop(
+                                is_suspending,
+                                machine_count,
+                                caller_offsets,
+                                caller_slots,
+                                worklist,
+                                popped_length,
+                                remaining_steps - 1u64
+                            ),
+                        true -> {
+                            let next_length: u64 = propagate_caller_edges_loop(
+                                is_suspending,
+                                machine_count,
+                                caller_slots,
+                                edge_start,
+                                edge_end,
+                                worklist,
+                                popped_length
+                            );
+                            drain_suspending_worklist_loop(
+                                is_suspending,
+                                machine_count,
+                                caller_offsets,
+                                caller_slots,
+                                worklist,
+                                next_length,
+                                remaining_steps - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_suspending_loop(
+    is_suspending: @[bool],
+    machine_count: u64,
+    machine_slot: u64,
+    total_count: u64
+) -> u64
+    requires machine_count <= is_suspending.length
+    requires machine_slot <= machine_count
+    requires total_count <= machine_slot
+    ensures result <= machine_count
+    terminates by machine_count - machine_slot
+{
+    transition machine_slot >= machine_count {
+        true -> total_count,
+        false -> {
+            let increment: u64 = match is_suspending[machine_slot] {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_suspending_loop(is_suspending, machine_count, machine_slot + 1u64, total_count + increment)
+        }
+    }
+}
+
+public machine propagate_suspending_machines(
+    is_suspending: @mutable [bool],
+    machine_count: u64,
+    caller_offsets: @[u64],
+    caller_slots: @[u64],
+    worklist: @mutable [u64]
+) -> u64
+    requires machine_count <= is_suspending.length
+    requires machine_count <= worklist.length
+    requires machine_count < caller_offsets.length
+    ensures result <= machine_count
+{
+    let initial_length: u64 = seed_suspending_worklist_loop(@is_suspending[..], machine_count, worklist, 0u64, 0u64);
+    drain_suspending_worklist_loop(is_suspending, machine_count, caller_offsets, caller_slots, worklist, initial_length, machine_count);
+    count_suspending_loop(@is_suspending[..], machine_count, 0u64, 0u64)
+}
