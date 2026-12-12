@@ -259,21 +259,8 @@ impl ResultCases {
             }
         }
         if !entries.is_empty() {
-            if !entries.windows(2).all(|w| w[0].0 < w[1].0) {
-                entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-                let mut deduped: Vec<(DescriptorLocation, CaseSet)> =
-                    Vec::with_capacity(entries.len());
-                for entry in entries {
-                    if let Some(last) = deduped.last_mut()
-                        && last.0 == entry.0
-                    {
-                        *last = entry;
-                    } else {
-                        deduped.push(entry);
-                    }
-                }
-                entries = deduped;
-            }
+            // Capture and join keep paths sorted and unique. Filtering unchanged
+            // facts and adding the same storage prefix preserve that order.
             let cases = Arc::make_mut(&mut state.cases);
             if !cases.may_have_unowned_facts
                 && entries

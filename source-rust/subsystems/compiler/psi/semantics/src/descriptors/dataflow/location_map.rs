@@ -2160,7 +2160,28 @@ fn page_already_matches<Value: PartialEq>(
         .all(|update| rows.find(|(key, _)| *key >= update.0) == Some(update))
 }
 
-fn merge_sorted_owned<Value>(
+/// Apply updates in input order for each location, as sequential insertion would.
+/// Only unordered batches need a stable sort. Compact equal runs in the same buffer.
+pub(super) fn sort_and_dedup_last_wins<Value>(entries: &mut ChunkRows<Value>) {
+    let Some(first_repeat_or_inversion) =
+        entries.windows(2).position(|pair| pair[0].0 >= pair[1].0)
+    else {
+        return;
+    };
+    if !entries[first_repeat_or_inversion..].is_sorted_by(|earlier, later| earlier.0 <= later.0) {
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+    }
+    // dedup_by passes the row it would discard first.
+    entries.dedup_by(|later, earlier| {
+        if later.0 != earlier.0 {
+            return false;
+        }
+        std::mem::swap(earlier, later);
+        true
+    });
+}
+
+pub(super) fn merge_sorted_owned<Value>(
     mut existing: ChunkRows<Value>,
     incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
 ) -> ChunkRows<Value> {
@@ -2214,23 +2235,8 @@ impl<Value: Clone + PartialEq> Extend<(DescriptorLocation, Value)> for LocationM
             }
             return;
         }
-        // Stable sort + keep last-write-wins matches sequential `insert`.
-        if entries.windows(2).all(|w| w[0].0 < w[1].0) {
-            self.extend_sorted(entries);
-            return;
-        }
-        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-        let mut deduped: Vec<(DescriptorLocation, Value)> = Vec::with_capacity(entries.len());
-        for entry in entries {
-            if let Some(last) = deduped.last_mut()
-                && last.0 == entry.0
-            {
-                *last = entry;
-            } else {
-                deduped.push(entry);
-            }
-        }
-        self.extend_sorted(deduped);
+        sort_and_dedup_last_wins(&mut entries);
+        self.extend_sorted(entries);
     }
 }
 
@@ -2600,6 +2606,41 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(1, Some(9)), (65, None), (u64::MAX, Some(7))]
         );
+    }
+
+    #[test]
+    fn update_compaction_keeps_the_last_write_per_exact_location() {
+        let mut nested = field(1, 2);
+        nested.path.push(DescriptorPathSegment::FixedIndex(1));
+        let mut updates = vec![
+            (root(3), 10),
+            (nested.clone(), 20),
+            (field(1, 2), 30),
+            (root(1), 40),
+            (root(3), 50),
+            (field(1, 2), 60),
+            (field(1, 1), 70),
+            (nested.clone(), 80),
+            (root(3), 90),
+        ];
+        let buffer = updates.as_ptr();
+        let expected = [
+            (root(1), 40),
+            (field(1, 1), 70),
+            (field(1, 2), 60),
+            (nested, 80),
+            (root(3), 90),
+        ];
+        sort_and_dedup_last_wins(&mut updates);
+        assert_eq!(updates, expected);
+        assert_eq!(updates.as_ptr(), buffer);
+        sort_and_dedup_last_wins(&mut updates);
+        assert_eq!(updates, expected);
+
+        updates.extend([(root(3), 100), (root(3), 110)]);
+        sort_and_dedup_last_wins(&mut updates);
+        assert_eq!(updates.len(), expected.len());
+        assert_eq!(updates.last(), Some(&(root(3), 110)));
     }
 
     #[test]
