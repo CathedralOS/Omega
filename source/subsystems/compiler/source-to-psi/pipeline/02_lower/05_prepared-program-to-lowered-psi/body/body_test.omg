@@ -444,6 +444,7 @@ public machine test_repeated_fields_exclude_a_case_once()
     mutable link_dependent: [u32; 4];
     mutable link_next: [u32; 4];
     mutable queue: [u32; 4];
+    queue[1] = 99u32;
     let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
         |inh|::empty_inhabitation_meta(),
         @contracts[..],
@@ -462,6 +463,8 @@ public machine test_repeated_fields_exclude_a_case_once()
         @mutable queue[..]
     );
     require_true(graph.error_code == |inh|::EXTEND_OK && graph.case_count == 3u64);
+    // Only type 3 has waiting fields, starting at link 3.
+    require_true(queue[0] == 3u32 && queue[1] == 99u32);
     require_true(!type_empty[0] && type_cases_left[0] == 1u32 && type_empty[1]);
     require_true(pending_case_owner[0] == 0u32 && pending_case_owner[1] == 1u32 && pending_case_owner[2] == 0u32);
     require_true(|inh|::query_case_status(graph, @sparse_ids[..], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 1u64, 0u64) == |inh|::STATUS_PROVED_EMPTY);

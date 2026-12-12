@@ -240,12 +240,19 @@ public machine solve_inhabitation(
         ensures result <= MAX_TYPES
     {
         transition {
-            type_index >= MAX_TYPES || queue_length == MAX_TYPES -> queue_length,
+            type_index >= MAX_TYPES -> queue_length,
             propagation.type_empty[type_index] -> queue_length,
             _ -> {
                 propagation.type_empty[type_index] = true;
-                propagation.queue[queue_length] = type_index as u8;
-                queue_length + 1u64
+                // Fields wired after this point see the proof directly.
+                // The queue only needs children with waiting dependents.
+                match (propagation.first_link[type_index] as u64) != NO_LINK && queue_length < MAX_TYPES {
+                    true -> {
+                        propagation.queue[queue_length] = type_index as u8;
+                        queue_length + 1u64
+                    },
+                    false -> queue_length
+                }
             }
         }
     }
