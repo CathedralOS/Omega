@@ -1,4 +1,5 @@
 use call_marshaling_and_dispatch.omg as cmd;
+use call_arguments.omg as args;
 
 public trait CallMarshalingAndDispatchTests {
     machine run()
@@ -76,4 +77,254 @@ public machine test_cleanup_scalar_and_unit_call_policies()
     let new_len: u64 = |cmd|::insert_dispatch_before_results(@mutable ops[..], 4u64, 2u64, 99u64);
     assert_true(new_len == 5u64);
     assert_true(ops[0u64] == 10u64 && ops[1u64] == 11u64 && ops[2u64] == 99u64 && ops[3u64] == 20u64 && ops[4u64] == 21u64);
+}
+
+public machine test_scalar_and_structural_call_arguments()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    assert_true(|args|::classify_invocation_provenance(|cmd|::SITE_OPERATION) == |args|::PROVENANCE_OPERATION);
+    assert_true(|args|::classify_invocation_provenance(|cmd|::SITE_EXTERNAL_COMPLETION) == |args|::PROVENANCE_EDGE);
+    assert_true(|args|::classify_invocation_provenance(|cmd|::SITE_INVOKE_NO_NORMAL) == |args|::PROVENANCE_EDGE);
+    assert_true(|args|::classify_invocation_provenance(|cmd|::SITE_CLEANUP) == |args|::PROVENANCE_EDGE);
+
+    // Scalar float->vec128 bridge paths on AArch64.
+    let vec_live_req: |args|::ScalarArgumentRequest = |args|::ScalarArgumentRequest {
+        use_vector128_bank: true,
+        is_aarch64: true,
+        is_register_float_placement: true,
+        has_packed_copy_128_key: true,
+        has_float64_to_vector128_key: true,
+        has_scalar_float_plan: true,
+        has_copy_float64_key: true,
+        has_live_float_register: true,
+        has_live_float64_register: false,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        spills_to_stack: false,
+        has_outgoing_float_transfer: true
+    };
+    assert_true(|args|::plan_scalar_argument_transfer(vec_live_req) == |args|::SCALAR_ARG_VEC128_COPY);
+
+    let f64_to_vec_req: |args|::ScalarArgumentRequest = |args|::ScalarArgumentRequest {
+        use_vector128_bank: true,
+        is_aarch64: true,
+        is_register_float_placement: true,
+        has_packed_copy_128_key: true,
+        has_float64_to_vector128_key: true,
+        has_scalar_float_plan: true,
+        has_copy_float64_key: true,
+        has_live_float_register: false,
+        has_live_float64_register: true,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        spills_to_stack: false,
+        has_outgoing_float_transfer: true
+    };
+    assert_true(|args|::plan_scalar_argument_transfer(f64_to_vec_req) == |args|::SCALAR_ARG_F64_TO_VEC128);
+
+    let gpr_to_vec_req: |args|::ScalarArgumentRequest = |args|::ScalarArgumentRequest {
+        use_vector128_bank: true,
+        is_aarch64: true,
+        is_register_float_placement: true,
+        has_packed_copy_128_key: true,
+        has_float64_to_vector128_key: true,
+        has_scalar_float_plan: false,
+        has_copy_float64_key: false,
+        has_live_float_register: false,
+        has_live_float64_register: false,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        spills_to_stack: false,
+        has_outgoing_float_transfer: true
+    };
+    assert_true(|args|::plan_scalar_argument_transfer(gpr_to_vec_req) == |args|::SCALAR_ARG_GPR_TO_F64_TO_VEC128);
+
+    // Non-vec128 scalar float plan paths + stack spill + GPR copy.
+    let vec_bridge_req: |args|::ScalarArgumentRequest = |args|::ScalarArgumentRequest {
+        use_vector128_bank: false,
+        is_aarch64: true,
+        is_register_float_placement: true,
+        has_packed_copy_128_key: false,
+        has_float64_to_vector128_key: false,
+        has_scalar_float_plan: true,
+        has_copy_float64_key: true,
+        has_live_float_register: true,
+        has_live_float64_register: false,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        spills_to_stack: false,
+        has_outgoing_float_transfer: false
+    };
+    assert_true(|args|::plan_scalar_argument_transfer(vec_bridge_req) == |args|::SCALAR_ARG_VEC_BRIDGE_TO_F64);
+
+    let copy_f64_req: |args|::ScalarArgumentRequest = |args|::ScalarArgumentRequest {
+        use_vector128_bank: false,
+        is_aarch64: true,
+        is_register_float_placement: true,
+        has_packed_copy_128_key: false,
+        has_float64_to_vector128_key: false,
+        has_scalar_float_plan: true,
+        has_copy_float64_key: true,
+        has_live_float_register: false,
+        has_live_float64_register: true,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        spills_to_stack: false,
+        has_outgoing_float_transfer: false
+    };
+    assert_true(|args|::plan_scalar_argument_transfer(copy_f64_req) == |args|::SCALAR_ARG_COPY_F64);
+
+    let stack_req: |args|::ScalarArgumentRequest = |args|::ScalarArgumentRequest {
+        use_vector128_bank: false,
+        is_aarch64: true,
+        is_register_float_placement: false,
+        has_packed_copy_128_key: false,
+        has_float64_to_vector128_key: false,
+        has_scalar_float_plan: false,
+        has_copy_float64_key: false,
+        has_live_float_register: false,
+        has_live_float64_register: false,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        spills_to_stack: true,
+        has_outgoing_float_transfer: false
+    };
+    assert_true(|args|::plan_scalar_argument_transfer(stack_req) == |args|::SCALAR_ARG_STACK_SPILL);
+
+    let gpr_copy_req: |args|::ScalarArgumentRequest = |args|::ScalarArgumentRequest {
+        use_vector128_bank: false,
+        is_aarch64: true,
+        is_register_float_placement: false,
+        has_packed_copy_128_key: false,
+        has_float64_to_vector128_key: false,
+        has_scalar_float_plan: false,
+        has_copy_float64_key: false,
+        has_live_float_register: false,
+        has_live_float64_register: false,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        spills_to_stack: false,
+        has_outgoing_float_transfer: false
+    };
+    assert_true(|args|::plan_scalar_argument_transfer(gpr_copy_req) == |args|::SCALAR_ARG_COPY_GPR);
+
+    // Structural argument routing.
+    assert_true(|args|::plan_structural_argument_route(|args|::StructuralArgumentRequest {
+        place_matches: true,
+        path_matches: true,
+        access_matches: true,
+        is_owned_access: true,
+        destination_is_borrowed_reference: false,
+        is_borrowed_byte_carrier: false,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        destination_byte_size: 16u64,
+        destination_alignment: 8u64
+    }) == |args|::STRUCTURAL_ARG_OWNED_AGGREGATE);
+
+    assert_true(|args|::plan_structural_argument_route(|args|::StructuralArgumentRequest {
+        place_matches: true,
+        path_matches: true,
+        access_matches: true,
+        is_owned_access: false,
+        destination_is_borrowed_reference: false,
+        is_borrowed_byte_carrier: true,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        destination_byte_size: 16u64,
+        destination_alignment: 8u64
+    }) == |args|::STRUCTURAL_ARG_BORROWED_BYTE_CARRIER);
+
+    assert_true(|args|::plan_structural_argument_route(|args|::StructuralArgumentRequest {
+        place_matches: true,
+        path_matches: false,
+        access_matches: true,
+        is_owned_access: false,
+        destination_is_borrowed_reference: true,
+        is_borrowed_byte_carrier: false,
+        shape_byte_size: 8u64,
+        shape_alignment: 8u64,
+        destination_byte_size: 8u64,
+        destination_alignment: 8u64
+    }) == |args|::STRUCTURAL_ARG_REJECT);
+
+    // Referent pointer planning: explicit referent without reference rejected.
+    let bad_ref: |args|::ReferentPointerPlan = |args|::plan_referent_pointer_steps(|args|::ReferentPointerRequest {
+        has_reference: false,
+        has_explicit_referent_segment: true,
+        reference_has_scalar_descriptor: false,
+        path_is_empty: false,
+        has_borrowed_scalar_source: false,
+        has_scalar_storage_type: false,
+        shape_is_borrowed_reference: true,
+        shape_is_borrowed_scalar_reference: false,
+        has_fixed_array_length: false,
+        place_is_established_view: false,
+        has_runtime_indices: false,
+        has_byte_field: false,
+        byte_field_offset: 0u64,
+        target_source_byte_offset: 0u64
+    });
+    assert_true(!bad_ref.valid);
+
+    // Borrowed scalar reference staging codec on non-empty path from established view with runtime indices.
+    let stage_ref: |args|::ReferentPointerPlan = |args|::plan_referent_pointer_steps(|args|::ReferentPointerRequest {
+        has_reference: false,
+        has_explicit_referent_segment: false,
+        reference_has_scalar_descriptor: false,
+        path_is_empty: false,
+        has_borrowed_scalar_source: false,
+        has_scalar_storage_type: false,
+        shape_is_borrowed_reference: false,
+        shape_is_borrowed_scalar_reference: true,
+        has_fixed_array_length: false,
+        place_is_established_view: true,
+        has_runtime_indices: true,
+        has_byte_field: true,
+        byte_field_offset: 99u64,
+        target_source_byte_offset: 8u64
+    });
+    assert_true(stage_ref.valid && !stage_ref.needs_thin_scalar_load);
+    assert_true(stage_ref.base_pointer_source == |args|::BASE_POINTER_VIEW_ELEMENT);
+    assert_true(stage_ref.needs_runtime_index_scale);
+    assert_true(stage_ref.presentation_kind == |args|::PRESENT_SCALAR_REF_STAGE_CODEC);
+
+    // Byte-field offset mismatch fails closed when neither scalar ref nor fixed array.
+    let bad_byte_field: |args|::ReferentPointerPlan = |args|::plan_referent_pointer_steps(|args|::ReferentPointerRequest {
+        has_reference: false,
+        has_explicit_referent_segment: false,
+        reference_has_scalar_descriptor: false,
+        path_is_empty: true,
+        has_borrowed_scalar_source: false,
+        has_scalar_storage_type: false,
+        shape_is_borrowed_reference: false,
+        shape_is_borrowed_scalar_reference: false,
+        has_fixed_array_length: false,
+        place_is_established_view: false,
+        has_runtime_indices: false,
+        has_byte_field: true,
+        byte_field_offset: 16u64,
+        target_source_byte_offset: 8u64
+    });
+    assert_true(!bad_byte_field.valid);
+
+    // Pointer argument placement + fast identity register ordering.
+    let reg_place: |args|::PointerPlacementPlan = |args|::plan_pointer_argument_placement(false, 0u64);
+    assert_true(reg_place.placement_kind == |args|::POINTER_PLACE_REGISTER_COPY);
+    let stack_place: |args|::PointerPlacementPlan = |args|::plan_pointer_argument_placement(true, 24u64);
+    assert_true(stack_place.placement_kind == |args|::POINTER_PLACE_OUTGOING_STACK && stack_place.stack_slot_byte_size == 8u64 && stack_place.stack_byte_offset == 24u64);
+
+    let id_order: [u64; 3] = [0u64, 1u64, 2u64];
+    let id_ops: [|cmd|::ArgRegPair; 3] = [
+        |cmd|::ArgRegPair { arg_index: 0u64, vreg: 30u64 },
+        |cmd|::ArgRegPair { arg_index: 1u64, vreg: 31u64 },
+        |cmd|::ArgRegPair { arg_index: 1u64, vreg: 32u64 }
+    ];
+    mutable fast_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let fast_res: |cmd|::OrderedOperandsResult = |args|::register_ordered_operands_fast(@id_order[..], @id_ops[..], @mutable fast_out[..]);
+    assert_true(fast_res.ok && fast_res.count == 3u64);
+    assert_true(fast_out[0u64] == 30u64 && fast_out[1u64] == 31u64 && fast_out[2u64] == 32u64);
+    let empty_res: |cmd|::OrderedOperandsResult = |args|::register_ordered_operands_fast(@id_order[..], @id_ops[0u64..0u64], @mutable fast_out[..]);
+    assert_true(empty_res.ok && empty_res.count == 0u64);
 }
