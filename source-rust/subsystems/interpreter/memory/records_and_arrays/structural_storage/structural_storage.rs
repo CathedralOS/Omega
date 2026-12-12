@@ -83,10 +83,33 @@ pub(crate) fn prune_rows<K: StorageKey, V>(
     map: &mut crate::storage::runtime_rows::RuntimeRows<K, V>,
     root: &StructuralRuntimePlace,
 ) {
-    let keys: Vec<_> = cells(map, root).map(|(key, _)| key.clone()).collect();
-    for key in keys {
-        map.remove(&key);
+    if map.is_empty() {
+        return;
     }
+    if root.path.is_empty() {
+        let lower = Included(K::subtree_start(root));
+        let upper = root
+            .opaque_identity
+            .checked_add(1)
+            .map_or(Unbounded, |identity| Excluded(K::identity_start(identity)));
+        map.remove_matching_in_range((lower, upper), |_, _| true);
+        return;
+    }
+    let mut matching_cells = cells(map, root);
+    let Some((first_key, _)) = matching_cells.next() else {
+        return;
+    };
+    let first_key = first_key.clone();
+    let Some((second_key, _)) = matching_cells.next() else {
+        drop(matching_cells);
+        map.remove(&first_key);
+        return;
+    };
+    let mut keys = Vec::new();
+    keys.push(first_key);
+    keys.push(second_key.clone());
+    keys.extend(matching_cells.map(|(key, _)| key.clone()));
+    map.remove_keys_batch(&keys);
 }
 
 #[derive(Clone, Copy)]
@@ -136,35 +159,20 @@ impl crate::engine::execution::TerminalExecution<'_> {
     }
 
     pub(crate) fn invalidate_stored_provenance(&mut self, changed: &StructuralRuntimePlace) {
-        if !self.provider_storage.completed_profiles.is_empty()
-            && self
-                .provider_storage
+        if !self.provider_storage.completed_profiles.is_empty() {
+            self.provider_storage
                 .completed_profiles
-                .as_map()
-                .range(identity_bounds(changed.opaque_identity))
-                .any(|(home, _)| {
+                .remove_matching_in_range(identity_bounds(changed.opaque_identity), |home, _| {
                     changed.path.starts_with(&home.path) || home.path.starts_with(&changed.path)
-                })
-        {
-            self.provider_storage.completed_profiles.retain(|home, _| {
-                home.opaque_identity != changed.opaque_identity
-                    || (!changed.path.starts_with(&home.path)
-                        && !home.path.starts_with(&changed.path))
-            });
+                });
         }
-        if !self.structural_host_atoms.is_empty()
-            && self
+        if !self.structural_host_atoms.is_empty() {
+            for (home, payload) in self
                 .structural_host_atoms
-                .as_map()
-                .range(identity_bounds(changed.opaque_identity))
-                .any(|(home, payload)| {
-                    changed.path.starts_with(&home.path)
-                        && !matches!(payload, HostStructuralPayload::Modified)
-                })
-        {
-            for (home, payload) in self.structural_host_atoms.iter_mut() {
-                if home.opaque_identity == changed.opaque_identity
-                    && changed.path.starts_with(&home.path)
+                .range_mut(identity_bounds(changed.opaque_identity))
+            {
+                if changed.path.starts_with(&home.path)
+                    && !matches!(payload, HostStructuralPayload::Modified)
                 {
                     *payload = HostStructuralPayload::Modified;
                 }

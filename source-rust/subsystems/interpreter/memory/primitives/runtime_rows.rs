@@ -87,6 +87,50 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         removed
     }
 
+    pub(crate) fn remove_keys_batch(&mut self, keys: &[Key]) {
+        if self.rows.is_empty() || keys.is_empty() {
+            return;
+        }
+        let mut removed_any = false;
+        for key in keys {
+            if self.rows.remove(key).is_some() {
+                removed_any = true;
+            }
+        }
+        if removed_any {
+            self.retire_removed_rows();
+        }
+    }
+
+    pub(crate) fn remove_matching_in_range<Range>(
+        &mut self,
+        range: Range,
+        mut should_remove: impl FnMut(&Key, &mut Value) -> bool,
+    ) where
+        Range: std::ops::RangeBounds<Key>,
+    {
+        if self.rows.is_empty() {
+            return;
+        }
+        let mut removed_any = false;
+        for _ in self
+            .rows
+            .extract_if(range, |key, value| should_remove(key, value))
+        {
+            removed_any = true;
+        }
+        if removed_any {
+            self.retire_removed_rows();
+        }
+    }
+
+    pub(crate) fn range_mut<Range>(&mut self, range: Range) -> btree_map::RangeMut<'_, Key, Value>
+    where
+        Range: std::ops::RangeBounds<Key>,
+    {
+        self.rows.range_mut(range)
+    }
+
     pub(crate) fn clear(&mut self) {
         self.rows.clear();
         self.lease = None;
@@ -166,7 +210,6 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         pub(crate) fn keys(&self) -> btree_map::Keys<'_, Key, Value>;
         pub(crate) fn values(&self) -> btree_map::Values<'_, Key, Value>;
         pub(crate) fn iter(&self) -> btree_map::Iter<'_, Key, Value>;
-        pub(crate) fn iter_mut(&mut self) -> btree_map::IterMut<'_, Key, Value>;
     }
 }
 
@@ -343,6 +386,42 @@ mod tests {
         assert!(rows.insert_vacant(2, 99).is_err());
         assert_eq!(rows.get(&1), Some(&8));
         assert_eq!(rows.get(&2), None);
+        drop(rows);
+        assert_eq!(sponsor.live_storage_cells(), 0);
+    }
+
+    #[test]
+    fn range_removal_and_batch_removal_retire_storage_lease_accurately() {
+        let sponsor = sponsor(6);
+        let account = sponsor
+            .begin_invocation(sponsor.measurement(), 100)
+            .unwrap();
+        let mut rows = RuntimeRows::from_rows(
+            Some(&account),
+            [(1u32, 10u32), (2, 20), (3, 30), (4, 40), (5, 50)],
+        )
+        .unwrap();
+        assert_eq!(sponsor.live_storage_cells(), 5);
+
+        rows.remove_matching_in_range(2u32..=4u32, |_, value| *value != 30);
+        assert_eq!(sponsor.live_storage_cells(), 3);
+        assert_eq!(rows.get(&1), Some(&10));
+        assert_eq!(rows.get(&2), None);
+        assert_eq!(rows.get(&3), Some(&30));
+        assert_eq!(rows.get(&4), None);
+        assert_eq!(rows.get(&5), Some(&50));
+
+        for (_, value) in rows.range_mut(3u32..=5u32) {
+            *value += 1;
+        }
+        assert_eq!(rows.get(&1), Some(&10));
+        assert_eq!(rows.get(&3), Some(&31));
+        assert_eq!(rows.get(&5), Some(&51));
+
+        rows.remove_keys_batch(&[1, 5, 99]);
+        assert_eq!(sponsor.live_storage_cells(), 1);
+        assert_eq!(rows.get(&3), Some(&31));
+
         drop(rows);
         assert_eq!(sponsor.live_storage_cells(), 0);
     }
