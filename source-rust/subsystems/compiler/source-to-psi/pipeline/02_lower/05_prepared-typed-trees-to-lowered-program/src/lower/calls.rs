@@ -202,8 +202,9 @@ pub(crate) fn publish_write_frames(
         }
     }
     if !generic_callable_declarations.is_empty() {
-        let mut callback_lists: Vec<Vec<(InvocationSite, u32, MachineId)>> =
+        let mut callback_spans: Vec<(usize, usize)> =
             Vec::with_capacity(generic_callable_declarations.len());
+        let mut flat_callbacks: Vec<(InvocationSite, u32, MachineId)> = Vec::new();
         for generic_decl in generic_callable_declarations.iter() {
             let machine = module.machine(generic_decl.machine).ok_or_else(|| {
                 Refusal::at(
@@ -215,30 +216,28 @@ pub(crate) fn publish_write_frames(
                     "generic declaration has no exact body for write-frame dependency",
                 )
             })?;
-            let callbacks = if static_reach_parameters.is_empty() {
-                Vec::new()
-            } else {
-                machine
-                    .module_invocations()
-                    .filter_map(|invocation| {
-                        let param = static_reach_parameters.iter().find(|row| {
-                            row.owner == generic_decl.machine
-                                && row.requirement == invocation.inputs.callee
-                        })?;
-                        Some((invocation.site, param.parameter, invocation.inputs.callee))
-                    })
-                    .collect()
-            };
-            callback_lists.push(callbacks);
+            let span_start = flat_callbacks.len();
+            if !static_reach_parameters.is_empty() {
+                flat_callbacks.extend(machine.module_invocations().filter_map(|invocation| {
+                    let param = static_reach_parameters.iter().find(|row| {
+                        row.owner == generic_decl.machine
+                            && row.requirement == invocation.inputs.callee
+                    })?;
+                    Some((invocation.site, param.parameter, invocation.inputs.callee))
+                }));
+            }
+            callback_spans.push((span_start, flat_callbacks.len()));
         }
         let requests: Vec<_> = generic_callable_declarations
             .iter()
-            .zip(&callback_lists)
-            .map(|(generic_decl, callbacks)| DirectWriteFrameRequest {
-                owner: generic_decl.machine,
-                static_callbacks: callbacks,
-                forwarded_calls: &[],
-            })
+            .zip(&callback_spans)
+            .map(
+                |(generic_decl, &(span_start, span_end))| DirectWriteFrameRequest {
+                    owner: generic_decl.machine,
+                    static_callbacks: &flat_callbacks[span_start..span_end],
+                    forwarded_calls: &[],
+                },
+            )
             .collect();
         let derived = direct_write_frame_dependencies(module, &requests).map_err(|error| {
             Refusal::at(
