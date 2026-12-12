@@ -1,0 +1,293 @@
+use canonical.omg as can;
+use packages.omg as pkg;
+use source_views.omg as sv;
+
+public trait Stage05CanonicalPackagesAndViewsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_canonical_index_literals_and_associated_clauses()
+    satisfies Stage05CanonicalPackagesAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let b_lit: |can|::ScalarTermVal = |can|::index_literal(|can|::DecodedConst {
+        kind: 0u64,
+        bool_val: true,
+        carrier_bits: 0u64,
+        int_val: 0u64,
+        compact_ok: false
+    });
+    assert_true((b_lit.kind == 1u64) && (b_lit.payload == 1u64));
+
+    let i_lit: |can|::ScalarTermVal = |can|::index_literal(|can|::DecodedConst {
+        kind: 1u64,
+        bool_val: false,
+        carrier_bits: 64u64,
+        int_val: 42u64,
+        compact_ok: true
+    });
+    assert_true((i_lit.kind == 2u64) && (i_lit.scalar_type == 64u64) && (i_lit.payload == 42u64));
+
+    let bad_lit: |can|::ScalarTermVal = |can|::index_literal(|can|::DecodedConst {
+        kind: 1u64,
+        bool_val: false,
+        carrier_bits: 64u64,
+        int_val: 99u64,
+        compact_ok: false
+    });
+    assert_true(bad_lit.kind == 0u64);
+
+    let blank: |can|::AssociatedClause = |can|::empty_clause();
+    let empty_arr: [|can|::AssociatedClause; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
+    let r_empty: |can|::ClausesResult = |can|::associated_clauses(empty_arr, 0u64, 0u64);
+    assert_true((r_empty.status == 0u64) && (r_empty.len == 0u64) && !r_empty.did_sort);
+
+    // Single-element fast path validates encodable without sorting.
+    let single_ok: [|can|::AssociatedClause; 8] = [
+        |can|::AssociatedClause {
+            order_key: 9u64,
+            prop_id: 1u64,
+            associated: 100u64,
+            encodable: true
+        },
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    let r_single: |can|::ClausesResult = |can|::associated_clauses(single_ok, 1u64, 1u64);
+    assert_true((r_single.status == 0u64) && (r_single.len == 1u64) && !r_single.did_sort);
+
+    let single_bad: [|can|::AssociatedClause; 8] = [
+        |can|::AssociatedClause {
+            order_key: 9u64,
+            prop_id: 1u64,
+            associated: 100u64,
+            encodable: false
+        },
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    let r_single_bad: |can|::ClausesResult = |can|::associated_clauses(single_bad, 1u64, 0u64);
+    assert_true(r_single_bad.status == 1u64);
+
+    // Multi-element with duplicate keys: Deduplicate keeps first-seen associated payload stably.
+    let multi: [|can|::AssociatedClause; 8] = [
+        |can|::AssociatedClause {
+            order_key: 30u64,
+            prop_id: 1u64,
+            associated: 101u64,
+            encodable: true
+        },
+        |can|::AssociatedClause {
+            order_key: 10u64,
+            prop_id: 2u64,
+            associated: 201u64,
+            encodable: true
+        },
+        |can|::AssociatedClause {
+            order_key: 30u64,
+            prop_id: 3u64,
+            associated: 102u64,
+            encodable: true
+        },
+        |can|::AssociatedClause {
+            order_key: 20u64,
+            prop_id: 4u64,
+            associated: 301u64,
+            encodable: true
+        },
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    let r_dedup: |can|::ClausesResult = |can|::associated_clauses(multi, 4u64, 0u64);
+    assert_true((r_dedup.status == 0u64) && (r_dedup.len == 3u64) && r_dedup.did_sort);
+    assert_true((r_dedup.items[0u64].order_key == 10u64) && (r_dedup.items[0u64].associated == 201u64));
+    assert_true((r_dedup.items[1u64].order_key == 20u64) && (r_dedup.items[1u64].associated == 301u64));
+    assert_true((r_dedup.items[2u64].order_key == 30u64) && (r_dedup.items[2u64].associated == 101u64));
+
+    // Repeated::Refuse rejects duplicate keys with status 2.
+    let r_refuse: |can|::ClausesResult = |can|::associated_clauses(multi, 4u64, 1u64);
+    assert_true(r_refuse.status == 2u64);
+}
+
+public machine test_canonical_float_meaning_and_equality_reordering()
+    satisfies Stage05CanonicalPackagesAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let param_row: |can|::ValueRow = |can|::ValueRow { scalar_type: 64u64, origin: 0u64, is_rigid: false };
+    let res_row: |can|::ValueRow = |can|::ValueRow { scalar_type: 64u64, origin: 3u64, is_rigid: false };
+    let rigid_row: |can|::ValueRow = |can|::ValueRow { scalar_type: 64u64, origin: 0u64, is_rigid: true };
+    let f32_row: |can|::ValueRow = |can|::ValueRow { scalar_type: 32u64, origin: 2u64, is_rigid: false };
+    let tbl: |can|::MachineValuesTable = |can|::MachineValuesTable {
+        rows: [
+            param_row,
+            res_row,
+            rigid_row,
+            f32_row,
+            param_row,
+            param_row,
+            param_row,
+            param_row
+        ],
+        len: 4u64
+    };
+
+    // Literal is always accepted.
+    assert_true(|can|::float_meaning_source(|can|::ScalarTermVal { kind: 3u64, scalar_type: 64u64, payload: 0u64 }, @tbl) == 0u64);
+    // Valid executable value 1 (MachineParameter, f64, non-rigid) accepted.
+    assert_true(|can|::float_meaning_source(|can|::ScalarTermVal { kind: 4u64, scalar_type: 64u64, payload: 1u64 }, @tbl) == 0u64);
+    // Out of bounds value 9 -> MissingValue (3).
+    assert_true(|can|::float_meaning_source(|can|::ScalarTermVal { kind: 4u64, scalar_type: 64u64, payload: 9u64 }, @tbl) == 3u64);
+    // MachineResult origin -> NonExecutableProducer (5).
+    assert_true(|can|::float_meaning_source(|can|::ScalarTermVal { kind: 4u64, scalar_type: 64u64, payload: 2u64 }, @tbl) == 5u64);
+    // Rigid row -> TypeOrRigidMismatch (4).
+    assert_true(|can|::float_meaning_source(|can|::ScalarTermVal { kind: 4u64, scalar_type: 64u64, payload: 3u64 }, @tbl) == 4u64);
+    // Mismatched float format -> TypeOrRigidMismatch (4).
+    assert_true(|can|::float_meaning_source(|can|::ScalarTermVal { kind: 4u64, scalar_type: 64u64, payload: 4u64 }, @tbl) == 4u64);
+
+    // Substituting formal (1 == 2) with actuals [8, 3] canonically reorders to (3 == 8).
+    let actuals: [u64; 8] = [8u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let eq_ok: |can|::CanonicalEqualResult = |can|::substitute_canonical_equal(1u64, 2u64, @actuals, 2u64);
+    assert_true((eq_ok.status == 0u64) && (eq_ok.left == 3u64) && (eq_ok.right == 8u64));
+
+    let eq_oob: |can|::CanonicalEqualResult = |can|::substitute_canonical_equal(1u64, 2u64, @actuals, 1u64);
+    assert_true(eq_oob.status == 7u64);
+}
+
+public machine test_package_opening_cache_and_sites()
+    satisfies Stage05CanonicalPackagesAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable st: |pkg|::PackageState = |pkg|::empty_package_state(7u64, 12u64);
+    let open0: |pkg|::FieldOpening = |pkg|::FieldOpening { slot: 2u64, handle_id: 500u64, witness_hash: 99u64 };
+
+    // First store constructs opening 0 and emits Store site.
+    assert_true(|pkg|::package_store_site(@mutable st, open0, 10u64, 40u64, 1u64, 100u64) == 0u64);
+    assert_true((st.opening_count == 1u64) && (st.rows_constructed == 1u64) && (st.site_count == 1u64));
+
+    // Projection on same source opening hits cache without constructing another row,
+    // and grows descriptor_len only to descriptor_val (5), not full value_count (12).
+    assert_true(|pkg|::package_projection_site(@mutable st, open0, 11u64, 40u64, 2u64, 101u64, true, 5u64) == 0u64);
+    assert_true((st.opening_count == 1u64) && (st.rows_constructed == 1u64) && (st.site_count == 2u64));
+    assert_true(st.descriptor_len == 5u64);
+
+    // Invoking tracked descriptor 5 emits Invoke site; untracked descriptor 3 emits nothing.
+    assert_true(|pkg|::package_invocation_site(@mutable st, 5u64, 102u64));
+    assert_true(!|pkg|::package_invocation_site(@mutable st, 3u64, 103u64));
+    assert_true(st.site_count == 3u64);
+    assert_true((st.sites[2u64].event_kind == 2u64) && (st.sites[2u64].opening_id == 0u64));
+
+    // Mismatched witness or record on same slot fails with MismatchedOpening (1).
+    let bad_open: |pkg|::FieldOpening = |pkg|::FieldOpening { slot: 2u64, handle_id: 500u64, witness_hash: 88u64 };
+    assert_true(|pkg|::package_store_site(@mutable st, bad_open, 10u64, 40u64, 1u64, 104u64) == 1u64);
+
+    // Descriptor beyond value_count (13 > 12) fails with InvalidDescriptor (3).
+    assert_true(|pkg|::package_projection_site(@mutable st, open0, 11u64, 40u64, 2u64, 105u64, true, 13u64) == 3u64);
+}
+
+public machine test_source_view_resolution_priority_and_refusals()
+    satisfies Stage05CanonicalPackagesAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Invalid reference refuses as ForeignIdentity (3), mirroring source_views.rs unit test.
+    let bad_ref: |sv|::SourceViewOutcome = |sv|::resolve_source_view(|sv|::SourceViewInput {
+        reference_valid: false,
+        is_slice: false,
+        slice_error: false,
+        byte_view_error: false,
+        is_byte_view: false,
+        byte_view_id: 0u64,
+        elem_view_error: false,
+        is_elem_view: false,
+        elem_view_id: 0u64
+    });
+    assert_true(bad_ref.status == 3u64);
+
+    // Non-slice returns None (0).
+    let non_slice: |sv|::SourceViewOutcome = |sv|::resolve_source_view(|sv|::SourceViewInput {
+        reference_valid: true,
+        is_slice: false,
+        slice_error: false,
+        byte_view_error: false,
+        is_byte_view: true,
+        byte_view_id: 10u64,
+        elem_view_error: false,
+        is_elem_view: true,
+        elem_view_id: 20u64
+    });
+    assert_true(non_slice.status == 0u64);
+
+    // Byte view takes priority over element view.
+    let bytes_win: |sv|::SourceViewOutcome = |sv|::resolve_source_view(|sv|::SourceViewInput {
+        reference_valid: true,
+        is_slice: true,
+        slice_error: false,
+        byte_view_error: false,
+        is_byte_view: true,
+        byte_view_id: 10u64,
+        elem_view_error: false,
+        is_elem_view: true,
+        elem_view_id: 20u64
+    });
+    assert_true((bytes_win.status == 1u64) && (bytes_win.view_id == 10u64));
+
+    // Falls back to element view when not a byte view.
+    let elems_ok: |sv|::SourceViewOutcome = |sv|::resolve_source_view(|sv|::SourceViewInput {
+        reference_valid: true,
+        is_slice: true,
+        slice_error: false,
+        byte_view_error: false,
+        is_byte_view: false,
+        byte_view_id: 0u64,
+        elem_view_error: false,
+        is_elem_view: true,
+        elem_view_id: 20u64
+    });
+    assert_true((elems_ok.status == 2u64) && (elems_ok.view_id == 20u64));
+
+    // Neither byte nor element view returns None (0).
+    let neither: |sv|::SourceViewOutcome = |sv|::resolve_source_view(|sv|::SourceViewInput {
+        reference_valid: true,
+        is_slice: true,
+        slice_error: false,
+        byte_view_error: false,
+        is_byte_view: false,
+        byte_view_id: 0u64,
+        elem_view_error: false,
+        is_elem_view: false,
+        elem_view_id: 0u64
+    });
+    assert_true(neither.status == 0u64);
+}

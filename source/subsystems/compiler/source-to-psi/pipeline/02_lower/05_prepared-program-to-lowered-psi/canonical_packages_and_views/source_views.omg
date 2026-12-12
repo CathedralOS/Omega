@@ -1,0 +1,58 @@
+// Port of Stage 05 `src/read/storage/source_views.rs`:
+// Resolve a view once before choosing its byte or typed-element representation.
+//
+// Status codes:
+//   0 = None (not a slice or neither byte nor element view)
+//   1 = Bytes
+//   2 = Elements
+//   3 = ForeignIdentity (invalid/missing slice reference)
+//   4 = ByteViewError
+//   5 = ElementViewError
+
+public data SourceViewInput [copy] {
+    reference_valid: bool;
+    is_slice: bool;
+    slice_error: bool;
+    byte_view_error: bool;
+    is_byte_view: bool;
+    byte_view_id: u64;
+    elem_view_error: bool;
+    is_elem_view: bool;
+    elem_view_id: u64;
+}
+
+public data SourceViewOutcome [copy] {
+    status: u64;
+    view_id: u64;
+}
+
+public machine resolve_source_view(
+    input: SourceViewInput
+) -> SourceViewOutcome
+    terminates?
+{
+    match !input.reference_valid || input.slice_error {
+        true -> SourceViewOutcome { status: 3u64, view_id: 0u64 },
+        false ->
+            match input.is_slice {
+                false -> SourceViewOutcome { status: 0u64, view_id: 0u64 },
+                true ->
+                    match input.byte_view_error {
+                        true -> SourceViewOutcome { status: 4u64, view_id: 0u64 },
+                        false ->
+                            match input.is_byte_view {
+                                true -> SourceViewOutcome { status: 1u64, view_id: input.byte_view_id },
+                                false ->
+                                    match input.elem_view_error {
+                                        true -> SourceViewOutcome { status: 5u64, view_id: 0u64 },
+                                        false ->
+                                            match input.is_elem_view {
+                                                true -> SourceViewOutcome { status: 2u64, view_id: input.elem_view_id },
+                                                false -> SourceViewOutcome { status: 0u64, view_id: 0u64 }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
