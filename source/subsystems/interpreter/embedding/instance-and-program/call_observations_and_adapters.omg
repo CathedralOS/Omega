@@ -174,7 +174,8 @@ public machine validate_sorted_observation_selectors(
 
 // Mirrors `call_observations.rs::observe_direct_call`: locates the contiguous
 // `[start_index, start_index + match_count)` slice of selectors matching
-// `(caller_machine_id, operation_id, callee_machine_id)` in `O(log S + K)`.
+// `(caller_machine_id, operation_id, callee_machine_id)` in O(1) out-of-range
+// or `O(log S + K)`.
 public machine find_call_observation_range(
     sorted_selectors: @[CallObservationKey],
     caller_machine_id: u32,
@@ -183,12 +184,42 @@ public machine find_call_observation_range(
 ) -> CallObservationRange
     reaches none
 {
-    let start_index: u64 = lower_bound_site(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, 0u64, sorted_selectors.length);
-    match start_index >= sorted_selectors.length {
-        true -> CallObservationRange { start_index: sorted_selectors.length, match_count: 0u64 },
+    transition sorted_selectors.length == 0u64 {
+        true -> CallObservationRange { start_index: 0u64, match_count: 0u64 },
         false -> {
-            let match_count: u64 = count_matching_site(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, start_index, 0u64);
-            CallObservationRange { start_index: start_index, match_count: match_count }
+            let first: CallObservationKey = sorted_selectors[0u64];
+            let first_eq: bool = call_site_equals(first, caller_machine_id, operation_id, callee_machine_id);
+            let before_first: bool = !first_eq && !call_site_less_than(first, caller_machine_id, operation_id, callee_machine_id);
+            transition before_first {
+                true -> CallObservationRange { start_index: 0u64, match_count: 0u64 },
+                false -> {
+                    let last: CallObservationKey = sorted_selectors[sorted_selectors.length - 1u64];
+                    let after_last: bool = call_site_less_than(last, caller_machine_id, operation_id, callee_machine_id);
+                    transition after_last {
+                        true -> CallObservationRange { start_index: sorted_selectors.length, match_count: 0u64 },
+                        false -> {
+                            let start_index: u64 = match first_eq {
+                                true -> 0u64,
+                                false -> lower_bound_site(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, 0u64, sorted_selectors.length)
+                            };
+                            match start_index >= sorted_selectors.length {
+                                true -> CallObservationRange { start_index: sorted_selectors.length, match_count: 0u64 },
+                                false -> {
+                                    let match_count: u64 = count_matching_site(
+                                        sorted_selectors,
+                                        caller_machine_id,
+                                        operation_id,
+                                        callee_machine_id,
+                                        start_index,
+                                        0u64
+                                    );
+                                    CallObservationRange { start_index: start_index, match_count: match_count }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

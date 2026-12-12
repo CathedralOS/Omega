@@ -113,7 +113,9 @@ impl TerminalExecution<'_> {
                 carrier_index,
             });
         }
-        selectors.sort_unstable_by_key(|s| s.call);
+        if selectors.len() > 1 && !selectors.is_sorted_by_key(|s| s.call) {
+            selectors.sort_unstable_by_key(|s| s.call);
+        }
         if selectors
             .windows(2)
             .any(|pair| pair[0].call == pair[1].call)
@@ -141,8 +143,23 @@ impl TerminalExecution<'_> {
         let key = (self.current_machine, site, call.callee);
         let observations = self.call_observations.as_ref().ok_or_else(malformed)?;
         let selectors = &observations.selectors;
-        let mut index =
-            selectors.partition_point(|s| (s.call.caller, s.call.site, s.call.callee) < key);
+        let Some(first) = selectors.first() else {
+            return Ok(());
+        };
+        let first_key = (first.call.caller, first.call.site, first.call.callee);
+        if key < first_key {
+            return Ok(());
+        }
+        let last = &selectors[selectors.len() - 1];
+        let last_key = (last.call.caller, last.call.site, last.call.callee);
+        if key > last_key {
+            return Ok(());
+        }
+        let mut index = if key == first_key {
+            0
+        } else {
+            selectors.partition_point(|s| (s.call.caller, s.call.site, s.call.callee) < key)
+        };
         while let Some(selector) = self
             .call_observations
             .as_ref()
