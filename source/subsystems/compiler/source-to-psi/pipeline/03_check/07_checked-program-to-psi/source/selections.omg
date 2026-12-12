@@ -72,25 +72,29 @@ machine binary_search_u64_loop(
     sorted: @[u64],
     lo: u64,
     hi: u64,
-    target: u64,
-    fuel: u64
+    target: u64
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: u64 = sorted[mid];
-            match value == target {
-                true -> true,
-                false ->
-                    match value < target {
-                        true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> binary_search_u64_loop(sorted, lo, mid, target, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let value: u64 = sorted[mid];
+                    match value == target {
+                        true -> true,
+                        false ->
+                            match value < target {
+                                true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target),
+                                false -> binary_search_u64_loop(sorted, lo, mid, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -108,7 +112,7 @@ public machine allows_question(
 {
     match custody_matches(selections, artifact_custody_lo, artifact_custody_hi) {
         false -> false,
-        true -> binary_search_u64_loop(sorted_consent, 0u64, consent_count, question, 64u64)
+        true -> binary_search_u64_loop(sorted_consent, 0u64, consent_count, question)
     }
 }
 
@@ -292,25 +296,29 @@ machine binary_search_call_loop(
     sorted: @[CapturedCall],
     lo: u64,
     hi: u64,
-    target: CapturedCall,
-    fuel: u64
+    target: CapturedCall
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: CapturedCall = sorted[mid];
-            match captured_call_eq(value, target) {
-                true -> true,
-                false ->
-                    match captured_call_lt(value, target) {
-                        true -> binary_search_call_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> binary_search_call_loop(sorted, lo, mid, target, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let value: CapturedCall = sorted[mid];
+                    match captured_call_eq(value, target) {
+                        true -> true,
+                        false ->
+                            match captured_call_lt(value, target) {
+                                true -> binary_search_call_loop(sorted, mid + 1u64, hi, target),
+                                false -> binary_search_call_loop(sorted, lo, mid, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -331,7 +339,7 @@ machine verify_all_calls_loop(
     match index < call_count {
         false -> ADMIT_OK,
         true ->
-            match binary_search_call_loop(admitted, 0u64, admitted_count, calls[index], 64u64) {
+            match binary_search_call_loop(admitted, 0u64, admitted_count, calls[index]) {
                 false -> ADMIT_ERR_CALL_NO_CONSENT,
                 true -> verify_all_calls_loop(calls, call_count, admitted, admitted_count, index + 1u64)
             }
@@ -378,7 +386,7 @@ machine admit_single_call_loop(
                                 true -> true,
                                 false -> {
                                     let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
-                                    match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question, 64u64) {
+                                    match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question) {
                                         false -> false,
                                         true ->
                                             captured_call_eq(
@@ -426,7 +434,7 @@ machine admit_single_call_loop(
                                                 true -> true,
                                                 false -> {
                                                     let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
-                                                    match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question, 64u64) {
+                                                    match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question) {
                                                         false -> false,
                                                         true ->
                                                             captured_call_eq(
@@ -516,7 +524,7 @@ machine collect_admitted_joins_loop(
                         false -> CollectAdmittedOut { status: ADMIT_ERR_MISSING_QUESTION, count: written },
                         true -> {
                             let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
-                            let next_written: u64 = match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question, 64u64) {
+                            let next_written: u64 = match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question) {
                                 false -> written,
                                 true ->
                                     match written < scratch_admitted.length {
@@ -562,13 +570,7 @@ machine collect_admitted_joins_loop(
                                         false -> CollectAdmittedOut { status: ADMIT_ERR_MISSING_QUESTION, count: written },
                                         true -> {
                                             let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
-                                            let next_written: u64 = match is_decl && binary_search_u64_loop(
-                                                    sorted_consent,
-                                                    0u64,
-                                                    consent_count,
-                                                    join.question,
-                                                    64u64
-                                                ) {
+                                            let next_written: u64 = match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question) {
                                                 false -> written,
                                                 true ->
                                                     match written < scratch_admitted.length {

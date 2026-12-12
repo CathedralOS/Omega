@@ -31,25 +31,29 @@ machine binary_search_u64_loop(
     sorted: @[u64],
     lo: u64,
     hi: u64,
-    target: u64,
-    fuel: u64
+    target: u64
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: u64 = sorted[mid];
-            match value == target {
-                true -> true,
-                false ->
-                    match value < target {
-                        true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> binary_search_u64_loop(sorted, lo, mid, target, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let value: u64 = sorted[mid];
+                    match value == target {
+                        true -> true,
+                        false ->
+                            match value < target {
+                                true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target),
+                                false -> binary_search_u64_loop(sorted, lo, mid, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -137,7 +141,7 @@ machine check_parents_in_row_loop(
             match idx < parent_pool.length {
                 false -> false,
                 true ->
-                    match binary_search_u64_loop(row, 0u64, row_count, parent_pool[idx], 64u64) {
+                    match binary_search_u64_loop(row, 0u64, row_count, parent_pool[idx]) {
                         false -> false,
                         true -> check_parents_in_row_loop(parent_pool, start, count, offset + 1u64, row, row_count)
                     }
@@ -230,7 +234,7 @@ machine collect_excess_loop(
         false -> written,
         true -> {
             let perm: u64 = contributes[index];
-            let next_written: u64 = match binary_search_u64_loop(ceiling, 0u64, ceiling_count, perm, 64u64) {
+            let next_written: u64 = match binary_search_u64_loop(ceiling, 0u64, ceiling_count, perm) {
                 true -> written,
                 false ->
                     match written < out_outside.length {
