@@ -1,0 +1,441 @@
+/*
+scalar_array_and_value_transport.omg:
+1:1 Omega port of:
+- `structural/aggregates/scalar_array.rs::ByteSliceArrayAliasPlan::analyze`:
+  immutable shared byte-sequence derivation fixpoint, fail-closed write check,
+  and consecutive constant-offset `ByteSequenceRead` -> `[u8; N]` alias matching
+- `transport/value_transport.rs`:
+  `is_elidable_pure_scalar` classification and dense 64-bit word bitset
+  `RequiredValues` worklist propagation over `(parameter -> argument)` edges
+
+Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` bound.
+*/
+
+public data PlaceDerivationEdge [copy] {
+    source_place_id: u32;
+    destination_place_id: u32;
+}
+
+public data BlockByteRead [copy] {
+    value_id: u32;
+    operation_id: u32;
+    sequence_place_id: u32;
+    constant_offset: u64;
+}
+
+public data ByteSliceAliasMatch [copy] {
+    matched: bool;
+    sequence_place_id: u32;
+    base_offset: u32;
+}
+
+public data ScalarInstructionElideKind [copy] {
+    case PureSmallScalar;
+    case TrappingOrEffectful;
+}
+
+public data ValueDependencyEdge [copy] {
+    parameter_value_id: u32;
+    argument_value_id: u32;
+}
+
+data ReadLookup [copy] {
+    found: bool;
+    operation_id: u32;
+    sequence_place_id: u32;
+    constant_offset: u64;
+}
+
+machine bit_mask_u64(
+    bit_index: u64
+) -> u64 {
+    transition bit_index < 64u64 {
+        false -> 0u64,
+        true -> 1u64 << bit_index
+    }
+}
+
+// Mirrors `ByteSliceArrayAliasPlan::analyze` immutable byte-sequence derivation
+// fixpoint + fail-closed `ByteSequenceWrite` check.
+// Returns `false` if any tracked byte sequence is written; otherwise `true`
+// with `is_immutable_seq` updated in place.
+public machine propagate_immutable_byte_sequences(
+    derived_edges: @[PlaceDerivationEdge],
+    written_places: @[u32],
+    is_immutable_sequence: @mutable [bool]
+) -> bool
+    requires derived_edges.length <= 1024u64
+{
+    run_rounds(derived_edges, is_immutable_sequence, derived_edges.length + 1u64);
+    !any_written_is_immutable(written_places, @is_immutable_sequence[..], 0u64)
+
+    machine sweep_edges(
+        derived_edges: @[PlaceDerivationEdge],
+        is_immutable_sequence: @mutable [bool],
+        edge_index: u64,
+        any_added: bool
+    ) -> bool
+        requires edge_index <= derived_edges.length
+        terminates by derived_edges.length - edge_index
+    {
+        transition edge_index < derived_edges.length {
+            false -> any_added,
+            true -> {
+                let edge: PlaceDerivationEdge = derived_edges[edge_index];
+                let source_position: u64 = edge.source_place_id as u64;
+                let destination_position: u64 = edge.destination_place_id as u64;
+                transition source_position < is_immutable_sequence.length {
+                    false -> sweep_edges(derived_edges, is_immutable_sequence, edge_index + 1u64, any_added),
+                    true -> {
+                        transition destination_position < is_immutable_sequence.length {
+                            false -> sweep_edges(derived_edges, is_immutable_sequence, edge_index + 1u64, any_added),
+                            true -> {
+                                let source_is_immutable: bool = is_immutable_sequence[source_position];
+                                let destination_is_immutable: bool = is_immutable_sequence[destination_position];
+                                match source_is_immutable && !destination_is_immutable {
+                                    true -> {
+                                        is_immutable_sequence[destination_position] = true;
+                                        sweep_edges(derived_edges, is_immutable_sequence, edge_index + 1u64, true)
+                                    },
+                                    false -> sweep_edges(derived_edges, is_immutable_sequence, edge_index + 1u64, any_added)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_rounds(
+        derived_edges: @[PlaceDerivationEdge],
+        is_immutable_sequence: @mutable [bool],
+        remaining_rounds: u64
+    )
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds > 0u64 {
+            false -> {
+            },
+            true -> {
+                let changed: bool = sweep_edges(derived_edges, is_immutable_sequence, 0u64, false);
+                match changed {
+                    false -> {
+                    },
+                    true -> run_rounds(derived_edges, is_immutable_sequence, remaining_rounds - 1u64)
+                }
+            }
+        }
+    }
+
+    machine any_written_is_immutable(
+        written_places: @[u32],
+        is_immutable_sequence: @[bool],
+        write_index: u64
+    ) -> bool
+        requires write_index <= written_places.length
+        terminates by written_places.length - write_index
+    {
+        transition write_index < written_places.length {
+            false -> false,
+            true -> {
+                let place_position: u64 = written_places[write_index] as u64;
+                transition place_position < is_immutable_sequence.length {
+                    false -> any_written_is_immutable(written_places, is_immutable_sequence, write_index + 1u64),
+                    true -> {
+                        match is_immutable_sequence[place_position] {
+                            true -> true,
+                            false -> any_written_is_immutable(written_places, is_immutable_sequence, write_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ByteSliceArrayAliasPlan::analyze` consecutive constant-offset
+// `ByteSequenceRead` matching for an `EstablishScalarArray` element list.
+public machine match_consecutive_byte_reads(
+    element_values: @[u32],
+    block_reads: @[BlockByteRead],
+    matched_read_operations_out: @mutable [u32]
+) -> ByteSliceAliasMatch
+    requires element_values.length <= 1024u64
+    requires matched_read_operations_out.length >= element_values.length
+{
+    transition element_values.length == 0u64 {
+        true -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+        false -> match_loop(element_values, block_reads, matched_read_operations_out, 0u64, false, 0u32, 0u64)
+    }
+
+    machine find_block_read(
+        block_reads: @[BlockByteRead],
+        target_value_id: u32,
+        read_index: u64
+    ) -> ReadLookup
+        requires read_index <= block_reads.length
+        terminates by block_reads.length - read_index
+    {
+        transition read_index < block_reads.length {
+            false -> ReadLookup {
+                    found: false,
+                    operation_id: 0u32,
+                    sequence_place_id: 0u32,
+                    constant_offset: 0u64
+                },
+            true -> {
+                let entry: BlockByteRead = block_reads[read_index];
+                match entry.value_id == target_value_id {
+                    true ->
+                        ReadLookup {
+                            found: true,
+                            operation_id: entry.operation_id,
+                            sequence_place_id: entry.sequence_place_id,
+                            constant_offset: entry.constant_offset
+                        },
+                    false -> find_block_read(block_reads, target_value_id, read_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine match_loop(
+        element_values: @[u32],
+        block_reads: @[BlockByteRead],
+        matched_read_operations_out: @mutable [u32],
+        ordinal: u64,
+        has_base: bool,
+        matched_sequence_place_id: u32,
+        base_offset: u64
+    ) -> ByteSliceAliasMatch
+        requires element_values.length <= 1024u64
+        requires matched_read_operations_out.length >= element_values.length
+        requires ordinal <= element_values.length
+        requires base_offset <= 4294967295u64
+        terminates by element_values.length - ordinal
+    {
+        transition ordinal < element_values.length {
+            false ->
+                match has_base {
+                    true -> ByteSliceAliasMatch {
+                            matched: true,
+                            sequence_place_id: matched_sequence_place_id,
+                            base_offset: base_offset as u32
+                        },
+                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 }
+                },
+            true -> {
+                let element_value_id: u32 = element_values[ordinal];
+                let lookup: ReadLookup = find_block_read(block_reads, element_value_id, 0u64);
+                match lookup.found {
+                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+                    true -> {
+                        match has_base {
+                            false -> {
+                                transition lookup.constant_offset <= 4294967295u64 {
+                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+                                    true -> {
+                                        matched_read_operations_out[ordinal] = lookup.operation_id;
+                                        match_loop(
+                                            element_values,
+                                            block_reads,
+                                            matched_read_operations_out,
+                                            ordinal + 1u64,
+                                            true,
+                                            lookup.sequence_place_id,
+                                            lookup.constant_offset
+                                        )
+                                    }
+                                }
+                            },
+                            true -> {
+                                let expected_offset: u64 = base_offset + ordinal;
+                                match lookup.sequence_place_id == matched_sequence_place_id && lookup.constant_offset == expected_offset {
+                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+                                    true -> {
+                                        matched_read_operations_out[ordinal] = lookup.operation_id;
+                                        match_loop(
+                                            element_values,
+                                            block_reads,
+                                            matched_read_operations_out,
+                                            ordinal + 1u64,
+                                            true,
+                                            matched_sequence_place_id,
+                                            base_offset
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `value_transport::is_elidable_pure_scalar`.
+public machine is_elidable_pure_scalar_policy(
+    has_ownership: bool,
+    has_result: bool,
+    result_bit_width: u16,
+    kind: ScalarInstructionElideKind
+) -> bool {
+    match has_ownership || !has_result || result_bit_width > 64u16 {
+        true -> false,
+        false ->
+            match kind {
+                ScalarInstructionElideKind::PureSmallScalar -> true,
+                ScalarInstructionElideKind::TrappingOrEffectful -> false
+            }
+    }
+}
+
+public machine bitset_contains_value(
+    words: @[u64],
+    value_id: u32
+) -> bool {
+    let bit_position: u64 = value_id as u64;
+    let word_index: u64 = bit_position / 64u64;
+    let bit_offset: u64 = bit_position % 64u64;
+    transition word_index < words.length {
+        false -> false,
+        true -> {
+            let mask: u64 = bit_mask_u64(bit_offset);
+            (words[word_index] & mask) != 0u64
+        }
+    }
+}
+
+// Mirrors `RequiredValues` worklist propagation over `(parameter -> argument)`
+// dependency edges into a dense 64-bit word bitset. Returns count of marked values.
+public machine compute_required_values_bitset(
+    initial_roots: @[u32],
+    dependency_edges: @[ValueDependencyEdge],
+    words: @mutable [u64],
+    worklist: @mutable [u32]
+) -> u64
+    requires initial_roots.length <= 512u64
+    requires dependency_edges.length <= 1024u64
+    requires worklist.length >= initial_roots.length + dependency_edges.length
+{
+    clear_words(words, 0u64);
+    let seeded_length: u64 = copy_roots(initial_roots, worklist, 0u64);
+    let step_budget: u64 = initial_roots.length + dependency_edges.length + 1u64;
+    drain_worklist(dependency_edges, words, worklist, seeded_length, 0u64, step_budget)
+
+    machine clear_words(
+        words: @mutable [u64],
+        word_index: u64
+    )
+        requires word_index <= words.length
+        terminates by words.length - word_index
+    {
+        transition word_index < words.length {
+            false -> {
+            },
+            true -> {
+                words[word_index] = 0u64;
+                clear_words(words, word_index + 1u64)
+            }
+        }
+    }
+
+    machine copy_roots(
+        roots: @[u32],
+        worklist: @mutable [u32],
+        root_index: u64
+    ) -> u64
+        requires roots.length <= worklist.length
+        requires root_index <= roots.length
+        ensures result <= worklist.length
+        terminates by roots.length - root_index
+    {
+        transition root_index < roots.length {
+            false -> roots.length,
+            true -> {
+                worklist[root_index] = roots[root_index];
+                copy_roots(roots, worklist, root_index + 1u64)
+            }
+        }
+    }
+
+    machine push_matching_dependencies(
+        edges: @[ValueDependencyEdge],
+        target_parameter_value_id: u32,
+        worklist: @mutable [u32],
+        edge_index: u64,
+        worklist_length: u64
+    ) -> u64
+        requires edge_index <= edges.length
+        requires worklist_length <= worklist.length
+        ensures result <= worklist.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> worklist_length,
+            true -> {
+                let edge: ValueDependencyEdge = edges[edge_index];
+                match edge.parameter_value_id == target_parameter_value_id {
+                    false -> push_matching_dependencies(edges, target_parameter_value_id, worklist, edge_index + 1u64, worklist_length),
+                    true -> {
+                        transition worklist_length < worklist.length {
+                            false -> push_matching_dependencies(edges, target_parameter_value_id, worklist, edge_index + 1u64, worklist_length),
+                            true -> {
+                                worklist[worklist_length] = edge.argument_value_id;
+                                push_matching_dependencies(edges, target_parameter_value_id, worklist, edge_index + 1u64, worklist_length + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_worklist(
+        edges: @[ValueDependencyEdge],
+        words: @mutable [u64],
+        worklist: @mutable [u32],
+        worklist_length: u64,
+        marked_count: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires worklist_length <= worklist.length
+        requires marked_count <= 4096u64
+        requires remaining_steps <= 4096u64
+        requires marked_count + remaining_steps <= 4096u64
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            false -> marked_count,
+            true -> {
+                transition worklist_length > 0u64 {
+                    false -> marked_count,
+                    true -> {
+                        let top_index: u64 = worklist_length - 1u64;
+                        let value_id: u32 = worklist[top_index];
+                        let bit_position: u64 = value_id as u64;
+                        let word_index: u64 = bit_position / 64u64;
+                        let bit_offset: u64 = bit_position % 64u64;
+                        transition word_index < words.length {
+                            false -> drain_worklist(edges, words, worklist, top_index, marked_count, remaining_steps - 1u64),
+                            true -> {
+                                let mask: u64 = bit_mask_u64(bit_offset);
+                                let old_word: u64 = words[word_index];
+                                match (old_word & mask) != 0u64 {
+                                    true -> drain_worklist(edges, words, worklist, top_index, marked_count, remaining_steps - 1u64),
+                                    false -> {
+                                        words[word_index] = old_word | mask;
+                                        let next_worklist_length: u64 = push_matching_dependencies(edges, value_id, worklist, 0u64, top_index);
+                                        drain_worklist(edges, words, worklist, next_worklist_length, marked_count + 1u64, remaining_steps - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

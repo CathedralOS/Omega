@@ -1,0 +1,118 @@
+use scalar_array_and_value_transport.omg as svt;
+
+public trait ScalarArrayAndValueTransportTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_byte_slice_array_alias_plan()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    // Immutable byte sequence 0 -> subslice 1 -> leaf copy 2; write to unrelated place 3 is safe.
+    mutable is_imm: [bool; 4];
+    is_imm[0u64] = true;
+    mutable edges: [|svt|::PlaceDerivationEdge; 2];
+    edges[0u64] = |svt|::PlaceDerivationEdge { source_place_id: 1u32, destination_place_id: 2u32 };
+    edges[1u64] = |svt|::PlaceDerivationEdge { source_place_id: 0u32, destination_place_id: 1u32 };
+    mutable writes_ok: [u32; 1];
+    writes_ok[0u64] = 3u32;
+
+    require_true(|svt|::propagate_immutable_byte_sequences(@edges[..], @writes_ok[..], @mutable is_imm[..]));
+    require_true(is_imm[0u64] && is_imm[1u64] && is_imm[2u64] && !is_imm[3u64]);
+
+    // Writing to derived place 2 must fail closed.
+    mutable writes_bad: [u32; 1];
+    writes_bad[0u64] = 2u32;
+    require_true(!|svt|::propagate_immutable_byte_sequences(@edges[..], @writes_bad[..], @mutable is_imm[..]));
+
+    // Match 4 consecutive reads from sequence 2 at offsets 12, 13, 14, 15.
+    mutable reads: [|svt|::BlockByteRead; 4];
+    reads[0u64] = |svt|::BlockByteRead {
+        value_id: 10u32,
+        operation_id: 100u32,
+        sequence_place_id: 2u32,
+        constant_offset: 12u64
+    };
+    reads[1u64] = |svt|::BlockByteRead {
+        value_id: 11u32,
+        operation_id: 101u32,
+        sequence_place_id: 2u32,
+        constant_offset: 13u64
+    };
+    reads[2u64] = |svt|::BlockByteRead {
+        value_id: 12u32,
+        operation_id: 102u32,
+        sequence_place_id: 2u32,
+        constant_offset: 14u64
+    };
+    reads[3u64] = |svt|::BlockByteRead {
+        value_id: 13u32,
+        operation_id: 103u32,
+        sequence_place_id: 2u32,
+        constant_offset: 15u64
+    };
+
+    mutable elements: [u32; 4];
+    elements[0u64] = 10u32;
+    elements[1u64] = 11u32;
+    elements[2u64] = 12u32;
+    elements[3u64] = 13u32;
+    mutable matched_ops: [u32; 4];
+    let alias: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(@elements[..], @reads[..], @mutable matched_ops[..]);
+    require_true(alias.matched);
+    require_true(alias.sequence_place_id == 2u32 && alias.base_offset == 12u32);
+    require_true(matched_ops[0u64] == 100u32 && matched_ops[3u64] == 103u32);
+
+    // Non-consecutive offset rejects alias.
+    reads[2u64].constant_offset = 19u64;
+    let mismatch: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(@elements[..], @reads[..], @mutable matched_ops[..]);
+    require_true(!mismatch.matched);
+}
+
+public machine test_required_values_bitset_and_elidability()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    require_true(|svt|::is_elidable_pure_scalar_policy(false, true, 64u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
+    require_true(!|svt|::is_elidable_pure_scalar_policy(false, true, 128u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
+    require_true(!|svt|::is_elidable_pure_scalar_policy(true, true, 64u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
+
+    // Root 70 -> 65 -> 3; unreachable node 99 stays unmarked.
+    mutable roots: [u32; 1];
+    roots[0u64] = 70u32;
+    mutable deps: [|svt|::ValueDependencyEdge; 3];
+    deps[0u64] = |svt|::ValueDependencyEdge { parameter_value_id: 70u32, argument_value_id: 65u32 };
+    deps[1u64] = |svt|::ValueDependencyEdge { parameter_value_id: 65u32, argument_value_id: 3u32 };
+    deps[2u64] = |svt|::ValueDependencyEdge { parameter_value_id: 99u32, argument_value_id: 5u32 };
+
+    mutable words: [u64; 2];
+    mutable worklist: [u32; 4];
+    let count: u64 = |svt|::compute_required_values_bitset(@roots[..], @deps[..], @mutable words[..], @mutable worklist[..]);
+    require_true(count == 3u64);
+    require_true(|svt|::bitset_contains_value(@words[..], 70u32));
+    require_true(|svt|::bitset_contains_value(@words[..], 65u32));
+    require_true(|svt|::bitset_contains_value(@words[..], 3u32));
+    require_true(!|svt|::bitset_contains_value(@words[..], 99u32));
+    require_true(!|svt|::bitset_contains_value(@words[..], 5u32));
+}

@@ -15,7 +15,11 @@ pub(crate) struct RequiredValues {
 }
 
 impl RequiredValues {
+    #[inline]
     pub(crate) fn mask_source(&self, result: ValueId) -> Option<ValueId> {
+        if self.mask_sources.is_empty() {
+            return None;
+        }
         let index = self
             .mask_sources
             .binary_search_by_key(&result, |&(value, _)| value)
@@ -295,7 +299,19 @@ pub(crate) fn required_values_with_ranges(
             }
         }
     }
-    incoming.sort_unstable_by_key(|(parameter, _)| *parameter);
+    if !mask_sources.is_sorted_by_key(|&(value, _)| value) {
+        mask_sources.sort_unstable_by_key(|&(value, _)| value);
+    }
+    if pending.is_empty() {
+        return RequiredValues {
+            words: Vec::new(),
+            overflow: Vec::new(),
+            mask_sources,
+        };
+    }
+    if !incoming.is_sorted_by_key(|(parameter, _)| *parameter) {
+        incoming.sort_unstable_by_key(|(parameter, _)| *parameter);
+    }
     let max_dense = pending
         .iter()
         .copied()
@@ -309,12 +325,17 @@ pub(crate) fn required_values_with_ranges(
             (idx < DENSE_VALUE_LIMIT).then_some(idx)
         })
         .max();
-    mask_sources.sort_unstable_by_key(|&(value, _)| value);
     let mut required = RequiredValues {
         words: max_dense.map_or_else(Vec::new, |max| vec![0u64; (max >> 6) + 1]),
         overflow: Vec::new(),
         mask_sources,
     };
+    if incoming.is_empty() {
+        for value in pending {
+            required.insert(value);
+        }
+        return required;
+    }
     while let Some(value) = pending.pop() {
         if !required.insert(value) {
             continue;
