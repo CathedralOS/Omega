@@ -30,9 +30,7 @@ public machine rebinding_init(
 machine indexed_lookup(
     tbl: @IndexedPairs,
     source: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let limit: u64 = match tbl.len <= REBIND_MAX_PAIRS {
         true -> tbl.len,
         _ -> REBIND_MAX_PAIRS
@@ -45,8 +43,8 @@ machine indexed_lookup(
         i: u64,
         limit: u64
     ) -> u64
-        requires limit <= REBIND_MAX_PAIRS
-        terminates?
+        requires i <= limit && limit <= REBIND_MAX_PAIRS
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -66,9 +64,7 @@ machine indexed_insert(
     tbl: @mutable IndexedPairs,
     source: u64,
     target: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let prev: u64 = indexed_lookup(tbl, source);
     match prev != REBIND_NONE {
         true -> prev,
@@ -90,9 +86,7 @@ public machine rebinding_insert_execution(
     rb: @mutable PreparedSymbolRebinding,
     source: u64,
     target: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     indexed_insert(@mutable rb.execution, source, target)
 }
 
@@ -100,27 +94,21 @@ public machine rebinding_insert_authored(
     rb: @mutable PreparedSymbolRebinding,
     source: u64,
     target: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     indexed_insert(@mutable rb.authored, source, target)
 }
 
 public machine rebinding_execution_symbol(
     rb: @PreparedSymbolRebinding,
     source: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     indexed_lookup(@rb.execution, source)
 }
 
 public machine rebinding_remapped_execution(
     rb: @PreparedSymbolRebinding,
     source: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let mapped: u64 = indexed_lookup(@rb.execution, source);
     match mapped != REBIND_NONE {
         true -> mapped,
@@ -131,9 +119,7 @@ public machine rebinding_remapped_execution(
 public machine rebinding_remapped_authored(
     rb: @PreparedSymbolRebinding,
     source: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let mapped: u64 = indexed_lookup(@rb.authored, source);
     match mapped != REBIND_NONE {
         true -> mapped,

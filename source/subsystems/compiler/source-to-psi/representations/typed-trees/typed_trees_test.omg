@@ -14,15 +14,13 @@ public trait TypedTreesTests {
     machine run(
         bufs: @mutable TypedTreesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TypedTreesTestFn = machine(bufs: @mutable TypedTreesTestBufs) crashes? Trap terminates?;
+public data TypedTreesTestFn = machine(bufs: @mutable TypedTreesTestBufs) crashes? Trap;
 
 public machine with_typed_trees_bufs<const Test: TypedTreesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TypedTreesTestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_package_projections_tail_fast_path_and_conflicts(
 )
     satisfies TypedTreesTests::run
     crashes? Trap
-    terminates?
 {
     |po|::projection_table_init(@mutable bufs.proj);
     let row_1: |po|::OpenedPackageField = |po|::OpenedPackageField {
@@ -106,7 +103,6 @@ public machine test_symbol_rebinding_and_selection_exclusions(
 )
     satisfies TypedTreesTests::run
     crashes? Trap
-    terminates?
 {
     |sr|::rebinding_init(@mutable bufs.rebinding);
     require_true(|sr|::rebinding_insert_execution(@mutable bufs.rebinding, 7u64, 17u64) == |sr|::REBIND_NONE);

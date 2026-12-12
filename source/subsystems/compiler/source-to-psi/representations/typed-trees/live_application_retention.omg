@@ -88,7 +88,7 @@ machine lr_contains_u32(
 ) -> bool
     requires idx <= len && len <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -109,7 +109,7 @@ machine lr_find_parent(
 ) -> u32
     requires idx <= len && len <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -131,7 +131,7 @@ machine lr_owner_removed_steps(
 ) -> bool
     requires parents_len <= LR_MAX_ITEMS && removed_len <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by steps_left
 {
     transition owner == LR_INVALID_SYM || steps_left == 0u64 {
         true -> false,
@@ -155,7 +155,7 @@ machine lr_capture_has_live_machine(
 ) -> bool
     requires idx <= end && end <= LR_MAX_ITEMS && live_len <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - idx
 {
     transition idx < end {
         true -> {
@@ -172,20 +172,35 @@ machine lr_capture_has_live_machine(
 machine lr_supply_lower_bound(
     res: @RetentionResult,
     lo: u64,
-    hi: u64,
+    span: u64,
     supply_app: u32
 ) -> u64
-    requires lo <= hi && hi <= LR_MAX_ITEMS
-    ensures result >= lo, result <= hi
+    requires lo <= LR_MAX_ITEMS
+    requires span <= LR_MAX_ITEMS - lo
+    ensures result <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition res.captured_supplies[mid].supplying_application < supply_app {
-                true -> lr_supply_lower_bound(res, mid + 1u64, hi, supply_app),
-                _ -> lr_supply_lower_bound(res, lo, mid, supply_app)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < LR_MAX_ITEMS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition res.captured_supplies[mid].supplying_application < supply_app {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            transition next_lo <= LR_MAX_ITEMS && rem <= LR_MAX_ITEMS - next_lo {
+                                true -> lr_supply_lower_bound(res, next_lo, rem, supply_app),
+                                _ -> lo
+                            }
+                        },
+                        _ -> lr_supply_lower_bound(res, lo, half, supply_app)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -199,7 +214,7 @@ machine lr_supply_shift_right(
 )
     requires pos <= cur && cur < LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -216,16 +231,20 @@ machine lr_insert_sorted_supply(
     pair: SupplyPair
 ) -> u8
     reaches none
-    terminates?
 {
     let len: u64 = res.captured_supplies_len;
     transition len < LR_MAX_ITEMS {
         true -> {
             let pos: u64 = lr_supply_lower_bound(res, 0u64, len, pair.supplying_application);
-            lr_supply_shift_right(res, pos, len);
-            res.captured_supplies[pos] = pair;
-            res.captured_supplies_len = len + 1u64;
-            LR_OK
+            transition pos <= len {
+                true -> {
+                    lr_supply_shift_right(res, pos, len);
+                    res.captured_supplies[pos] = pair;
+                    res.captured_supplies_len = len + 1u64;
+                    LR_OK
+                },
+                _ -> LR_ERR_OVERFLOW
+            }
         },
         _ -> LR_ERR_OVERFLOW
     }
@@ -240,7 +259,7 @@ machine lr_scan_supply_range(
 ) -> bool
     requires idx <= len && len <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -265,13 +284,15 @@ public machine lr_has_captured_supply(
     app_sig: u64
 ) -> bool
     reaches none
-    terminates?
 {
     let len: u64 = res.captured_supplies_len;
     transition len <= LR_MAX_ITEMS {
         true -> {
             let start: u64 = lr_supply_lower_bound(res, 0u64, len, supply_app);
-            lr_scan_supply_range(res, start, len, supply_app, app_sig)
+            transition start <= len {
+                true -> lr_scan_supply_range(res, start, len, supply_app, app_sig),
+                _ -> false
+            }
         },
         _ -> false
     }
@@ -287,7 +308,7 @@ machine lr_collect_captures_loop(
 ) -> u8
     requires idx <= cap_len && cap_len <= LR_MAX_ITEMS && inst_len <= LR_MAX_ITEMS && live_len <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by cap_len - idx
 {
     transition idx < cap_len {
         true -> {
@@ -331,7 +352,7 @@ machine lr_retain_data_loop(
 ) -> u8
     requires idx <= data_len && data_len <= LR_MAX_ITEMS && parents_len <= LR_MAX_ITEMS && removed_len <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by data_len - idx
 {
     transition idx < data_len {
         true -> {
@@ -366,7 +387,7 @@ machine lr_matches_applied_root(
 ) -> bool
     requires idx <= roots_len && roots_len <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by roots_len - idx
 {
     transition idx < roots_len {
         true -> {
@@ -391,7 +412,7 @@ machine lr_retain_trait_loop(
 ) -> u8
     requires idx <= trait_len && trait_len <= LR_MAX_ITEMS && parents_len <= LR_MAX_ITEMS && removed_len <= LR_MAX_ITEMS && roots_len <= LR_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by trait_len - idx
 {
     transition idx < trait_len {
         true -> {
@@ -432,7 +453,6 @@ public machine lr_retain_live_applications(
     res: @mutable RetentionResult
 ) -> u8
     reaches none
-    terminates?
 {
     res.captured_supplies_len = 0u64;
     res.retained_data_len = 0u64;

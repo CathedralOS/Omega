@@ -16,15 +16,13 @@ public trait RefinementScopeTests {
     machine run(
         bufs: @mutable RefinementScopeTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data RefinementScopeTestFn = machine(bufs: @mutable RefinementScopeTestBufs) crashes? Trap terminates?;
+public data RefinementScopeTestFn = machine(bufs: @mutable RefinementScopeTestBufs) crashes? Trap;
 
 public machine with_refinement_scope_bufs<const Test: RefinementScopeTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: RefinementScopeTestBufs;
     Test(@mutable bufs);
@@ -50,7 +48,6 @@ public machine test_machine_parameter_scope_shadowing_and_cycles(
 )
     satisfies RefinementScopeTests::run
     crashes? Trap
-    terminates?
 {
     // Inner scope (sym=10, parent=20) declares param (sym=100, name=1, machine contract=77)
     // and shadowing type param (sym=101, name=2, non-machine).
@@ -132,7 +129,6 @@ public machine test_refinement_service_ceilings_subset_and_refusals(
 )
     satisfies RefinementScopeTests::run
     crashes? Trap
-    terminates?
 {
     // Wider base ceiling contains boundary services {10, 20, 30} (unsorted + duplicated + non-boundary ignored).
     bufs.wider_events[0u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 30u32 };

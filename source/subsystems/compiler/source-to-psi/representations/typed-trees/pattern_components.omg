@@ -80,7 +80,6 @@ public machine pc_visited_reset(
     tbl: @mutable PatternVisitedTable
 )
     reaches none
-    terminates?
 {
     tbl.len = 0u64;
     tbl.depth = 0u64;
@@ -93,7 +92,6 @@ machine pv_key_lt(
     b_gen: u32
 ) -> bool
     reaches none
-    terminates?
 {
     a_idx < b_idx || (a_idx == b_idx && a_gen < b_gen)
 }
@@ -101,21 +99,36 @@ machine pv_key_lt(
 machine pv_lower_bound(
     tbl: @PatternVisitedTable,
     lo: u64,
-    hi: u64,
+    span: u64,
     idx: u32,
     generation: u32
 ) -> u64
-    requires lo <= hi && hi <= PC_MAX_VISITED
-    ensures result >= lo, result <= hi
+    requires lo <= PC_MAX_VISITED
+    requires span <= PC_MAX_VISITED - lo
+    ensures result <= PC_MAX_VISITED
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition pv_key_lt(tbl.entries[mid].arena_index, tbl.entries[mid].generation, idx, generation) {
-                true -> pv_lower_bound(tbl, mid + 1u64, hi, idx, generation),
-                _ -> pv_lower_bound(tbl, lo, mid, idx, generation)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < PC_MAX_VISITED - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition pv_key_lt(tbl.entries[mid].arena_index, tbl.entries[mid].generation, idx, generation) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            transition next_lo <= PC_MAX_VISITED && rem <= PC_MAX_VISITED - next_lo {
+                                true -> pv_lower_bound(tbl, next_lo, rem, idx, generation),
+                                _ -> lo
+                            }
+                        },
+                        _ -> pv_lower_bound(tbl, lo, half, idx, generation)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -128,7 +141,6 @@ machine pv_lookup(
     generation: u32
 ) -> VisitedLookup
     reaches none
-    terminates?
 {
     let len: u64 = tbl.len;
     transition len > 0u64 && len <= PC_MAX_VISITED {
@@ -156,7 +168,7 @@ machine pv_shift_right(
 )
     requires pos <= cur && cur < PC_MAX_VISITED
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -175,7 +187,6 @@ machine pv_upsert(
     component: u8
 )
     reaches none
-    terminates?
 {
     let len: u64 = tbl.len;
     transition len <= PC_MAX_VISITED {
@@ -232,7 +243,6 @@ machine pc_is_leaf_source(
 ) -> bool
     requires src_idx < PC_MAX_EXPRS
     reaches none
-    terminates?
 {
     let s: PatternExprNode = graph.nodes[src_idx];
     transition s.kind == EXPR_BORROW || s.kind == EXPR_CAST || s.kind == EXPR_MATCH {
@@ -260,7 +270,7 @@ machine pc_step(
     fuel: u64
 ) -> u8
     reaches none
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 {
         true -> PC_NONE,
@@ -486,7 +496,6 @@ public machine pattern_component_query(
     expr_idx: u32
 ) -> u8
     reaches none
-    terminates?
 {
     pc_visited_reset(visited);
     pc_step(graph, visited, false, expr_idx, PC_NONE, 256u64)
