@@ -1,0 +1,348 @@
+// Stage 04 selected provider generic method index, requirement-range envelope,
+// and prepared-pair deduplication mirroring
+// `passes/specialization/conformances/provider_methods.rs`.
+
+public data SymbolKey [copy] {
+    valid: bool;
+    arena_index: u32;
+    generation: u32;
+}
+
+public data ProviderRow [copy] {
+    requirement: SymbolKey;
+    provider: SymbolKey;
+    member: SymbolKey;
+}
+
+public data ProviderEnvelope [copy] {
+    row_count: u64;
+    min_requirement_index: u32;
+    max_requirement_index: u32;
+}
+
+public data ProviderRange [copy] {
+    start_index: u64;
+    row_count: u64;
+}
+
+public data PreparedPair [copy] {
+    member: SymbolKey;
+    signature_symbol: SymbolKey;
+}
+
+public data PreparedSlotProbe [copy] {
+    already_prepared: bool;
+    insert_index: u64;
+}
+
+machine symbol_less(
+    left_key: SymbolKey,
+    right_key: SymbolKey
+) -> bool {
+    left_key.arena_index < right_key.arena_index || (left_key.arena_index == right_key.arena_index && left_key.generation < right_key.generation)
+}
+
+machine symbol_equal(
+    left_key: SymbolKey,
+    right_key: SymbolKey
+) -> bool {
+    left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
+}
+
+machine provider_row_less(
+    left_row: ProviderRow,
+    right_row: ProviderRow
+) -> bool {
+    match {
+        symbol_less(left_row.requirement, right_row.requirement) -> true,
+        !symbol_equal(left_row.requirement, right_row.requirement) -> false,
+        symbol_less(left_row.provider, right_row.provider) -> true,
+        !symbol_equal(left_row.provider, right_row.provider) -> false,
+        _ -> symbol_less(left_row.member, right_row.member)
+    }
+}
+
+machine provider_row_equal(
+    left_row: ProviderRow,
+    right_row: ProviderRow
+) -> bool {
+    symbol_equal(left_row.requirement, right_row.requirement) && symbol_equal(left_row.provider, right_row.provider) && symbol_equal(
+        left_row.member,
+        right_row.member
+    )
+}
+
+machine prepared_pair_less(
+    left_pair: PreparedPair,
+    right_pair: PreparedPair
+) -> bool {
+    match {
+        symbol_less(left_pair.member, right_pair.member) -> true,
+        !symbol_equal(left_pair.member, right_pair.member) -> false,
+        _ -> symbol_less(left_pair.signature_symbol, right_pair.signature_symbol)
+    }
+}
+
+machine prepared_pair_equal(
+    left_pair: PreparedPair,
+    right_pair: PreparedPair
+) -> bool {
+    symbol_equal(left_pair.member, right_pair.member) && symbol_equal(left_pair.signature_symbol, right_pair.signature_symbol)
+}
+
+machine is_providers_strictly_sorted_loop(
+    rows: @[ProviderRow],
+    check_index: u64,
+    last_index: u64
+) -> bool
+    requires check_index <= last_index, last_index < rows.length
+    terminates by last_index - check_index
+{
+    transition check_index < last_index {
+        false -> true,
+        true ->
+            match provider_row_less(rows[check_index], rows[check_index + 1u64]) {
+                false -> false,
+                true -> is_providers_strictly_sorted_loop(rows, check_index + 1u64, last_index)
+            }
+    }
+}
+
+machine insert_provider_into_sorted_prefix_loop(
+    rows: @mutable [ProviderRow],
+    slot_index: u64,
+    inserted_row: ProviderRow
+)
+    requires slot_index < rows.length
+    terminates by slot_index
+{
+    transition slot_index > 0u64 {
+        false -> {
+            rows[0u64] = inserted_row;
+        },
+        true -> {
+            let previous_row: ProviderRow = rows[slot_index - 1u64];
+            match provider_row_less(inserted_row, previous_row) {
+                false -> {
+                    rows[slot_index] = inserted_row;
+                },
+                true -> {
+                    rows[slot_index] = previous_row;
+                    insert_provider_into_sorted_prefix_loop(rows, slot_index - 1u64, inserted_row)
+                }
+            }
+        }
+    }
+}
+
+machine sort_providers_loop(
+    rows: @mutable [ProviderRow],
+    sort_index: u64,
+    row_count: u64
+)
+    requires sort_index <= row_count, row_count <= rows.length
+    terminates by row_count - sort_index
+{
+    transition sort_index < row_count {
+        false -> {
+        },
+        true -> {
+            let current_row: ProviderRow = rows[sort_index];
+            insert_provider_into_sorted_prefix_loop(rows, sort_index, current_row);
+            sort_providers_loop(rows, sort_index + 1u64, row_count)
+        }
+    }
+}
+
+machine dedup_sorted_providers_loop(
+    rows: @mutable [ProviderRow],
+    read_index: u64,
+    row_count: u64,
+    write_count: u64
+) -> u64
+    requires read_index <= row_count, row_count <= rows.length, write_count > 0u64, write_count <= read_index
+    ensures result > 0u64, result <= row_count
+    terminates by row_count - read_index
+{
+    transition read_index < row_count {
+        false -> write_count,
+        true -> {
+            let candidate_row: ProviderRow = rows[read_index];
+            let last_unique_row: ProviderRow = rows[write_count - 1u64];
+            let next_write: u64 = match provider_row_equal(candidate_row, last_unique_row) {
+                true -> write_count,
+                false -> {
+                    rows[write_count] = candidate_row;
+                    write_count + 1u64
+                }
+            };
+            dedup_sorted_providers_loop(rows, read_index + 1u64, row_count, next_write)
+        }
+    }
+}
+
+// Mirrors `sort_and_dedup_providers` + `requirement_bounds`.
+public machine prepare_provider_rows(
+    rows: @mutable [ProviderRow],
+    raw_count: u64
+) -> ProviderEnvelope
+    requires raw_count <= rows.length
+    ensures result.row_count <= raw_count
+{
+    match raw_count == 0u64 {
+        true -> ProviderEnvelope {
+                row_count: 0u64,
+                min_requirement_index: 4294967295u32,
+                max_requirement_index: 0u32
+            },
+        false -> {
+            let unique_count: u64 = match raw_count == 1u64 {
+                true -> 1u64,
+                false -> {
+                    let already_sorted: bool = is_providers_strictly_sorted_loop(rows, 0u64, raw_count - 1u64);
+                    match already_sorted {
+                        true -> raw_count,
+                        false -> {
+                            sort_providers_loop(rows, 1u64, raw_count);
+                            dedup_sorted_providers_loop(rows, 1u64, raw_count, 1u64)
+                        }
+                    }
+                }
+            };
+            ProviderEnvelope {
+                row_count: unique_count,
+                min_requirement_index: rows[0u64].requirement.arena_index,
+                max_requirement_index: rows[unique_count - 1u64].requirement.arena_index
+            }
+        }
+    }
+}
+
+machine lower_bound_requirement_loop(
+    rows: @[ProviderRow],
+    low_index: u64,
+    remaining_span: u64,
+    requirement: SymbolKey
+) -> u64
+    requires low_index <= rows.length, remaining_span <= rows.length - low_index
+    ensures result <= rows.length
+    terminates by remaining_span
+{
+    transition remaining_span > 0u64 {
+        false -> low_index,
+        true -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < rows.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match symbol_less(rows[mid_index].requirement, requirement) {
+                        true -> lower_bound_requirement_loop(rows, mid_index + 1u64, remaining_minus_one - half_span, requirement),
+                        false -> lower_bound_requirement_loop(rows, low_index, half_span, requirement)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_matching_requirement_loop(
+    rows: @[ProviderRow],
+    scan_index: u64,
+    row_count: u64,
+    requirement: SymbolKey,
+    matched_count: u64
+) -> u64
+    requires scan_index <= row_count, row_count <= rows.length, matched_count <= scan_index
+    terminates by row_count - scan_index
+{
+    transition scan_index < row_count {
+        false -> matched_count,
+        true ->
+            match symbol_equal(rows[scan_index].requirement, requirement) {
+                false -> matched_count,
+                true -> count_matching_requirement_loop(rows, scan_index + 1u64, row_count, requirement, matched_count + 1u64)
+            }
+    }
+}
+
+// Mirrors `SelectedMethods::provider_rows_for`: O(1) validity and requirement
+// arena-index envelope check before `partition_point` + contiguous span count.
+public machine find_provider_rows_for_requirement(
+    rows: @[ProviderRow],
+    envelope: ProviderEnvelope,
+    requirement: SymbolKey
+) -> ProviderRange
+    requires envelope.row_count <= rows.length
+{
+    match {
+        !requirement.valid || envelope.row_count == 0u64 -> ProviderRange { start_index: 0u64, row_count: 0u64 },
+        requirement.arena_index < envelope.min_requirement_index || requirement.arena_index > envelope.max_requirement_index ->
+            ProviderRange { start_index: 0u64, row_count: 0u64 },
+        _ -> {
+            let start_index: u64 = lower_bound_requirement_loop(rows, 0u64, envelope.row_count, requirement);
+            match start_index < envelope.row_count && symbol_equal(rows[start_index].requirement, requirement) {
+                false -> ProviderRange { start_index: 0u64, row_count: 0u64 },
+                true ->
+                    ProviderRange {
+                        start_index: start_index,
+                        row_count: count_matching_requirement_loop(rows, start_index, envelope.row_count, requirement, 0u64)
+                    }
+            }
+        }
+    }
+}
+
+machine binary_search_prepared_loop(
+    prepared: @[PreparedPair],
+    low_index: u64,
+    remaining_span: u64,
+    pair: PreparedPair
+) -> PreparedSlotProbe
+    requires low_index <= prepared.length, remaining_span <= prepared.length - low_index
+    ensures result.insert_index <= prepared.length
+    terminates by remaining_span
+{
+    transition remaining_span > 0u64 {
+        false -> PreparedSlotProbe { already_prepared: false, insert_index: low_index },
+        true -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < prepared.length - low_index {
+                false -> PreparedSlotProbe { already_prepared: false, insert_index: low_index },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_pair: PreparedPair = prepared[mid_index];
+                    match {
+                        prepared_pair_equal(mid_pair, pair) -> PreparedSlotProbe { already_prepared: true, insert_index: mid_index },
+                        prepared_pair_less(mid_pair, pair) -> binary_search_prepared_loop(prepared, mid_index + 1u64, remaining_minus_one - half_span, pair),
+                        _ -> binary_search_prepared_loop(prepared, low_index, half_span, pair)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the fast-tail check + binary search on `SelectedMethods::prepared`.
+public machine probe_prepared_pair(
+    prepared: @[PreparedPair],
+    prepared_count: u64,
+    pair: PreparedPair
+) -> PreparedSlotProbe
+    requires prepared_count <= prepared.length
+    ensures result.insert_index <= prepared.length
+{
+    match prepared_count == 0u64 {
+        true -> PreparedSlotProbe { already_prepared: false, insert_index: 0u64 },
+        false -> {
+            let last_pair: PreparedPair = prepared[prepared_count - 1u64];
+            match {
+                prepared_pair_equal(last_pair, pair) -> PreparedSlotProbe { already_prepared: true, insert_index: prepared_count - 1u64 },
+                prepared_pair_less(last_pair, pair) -> PreparedSlotProbe { already_prepared: false, insert_index: prepared_count },
+                _ -> binary_search_prepared_loop(prepared, 0u64, prepared_count, pair)
+            }
+        }
+    }
+}

@@ -1,0 +1,148 @@
+use provider_methods.omg as pm;
+
+public data Trap {}
+
+public trait Stage04ProviderMethodsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine make_symbol(
+    arena_index: u32,
+    generation: u32
+) -> |pm|::SymbolKey {
+    |pm|::SymbolKey {
+        valid: true,
+        arena_index: arena_index,
+        generation: generation
+    }
+}
+
+public machine test_prepare_and_query_provider_rows_with_requirement_envelope()
+    satisfies Stage04ProviderMethodsTests::run
+    crashes? Trap
+{
+    let req_10: |pm|::SymbolKey = make_symbol(10u32, 1u32);
+    let req_20_g1: |pm|::SymbolKey = make_symbol(20u32, 1u32);
+    let req_20_g2: |pm|::SymbolKey = make_symbol(20u32, 2u32);
+    let prov_a: |pm|::SymbolKey = make_symbol(100u32, 1u32);
+    let prov_b: |pm|::SymbolKey = make_symbol(101u32, 1u32);
+    let mem_a: |pm|::SymbolKey = make_symbol(200u32, 1u32);
+    let mem_b: |pm|::SymbolKey = make_symbol(201u32, 1u32);
+
+    mutable rows: [|pm|::ProviderRow; 5] = [
+        |pm|::ProviderRow { requirement: req_20_g2, provider: prov_b, member: mem_b },
+        |pm|::ProviderRow { requirement: req_10, provider: prov_a, member: mem_a },
+        |pm|::ProviderRow { requirement: req_20_g1, provider: prov_b, member: mem_b },
+        |pm|::ProviderRow { requirement: req_20_g1, provider: prov_a, member: mem_a },
+        |pm|::ProviderRow { requirement: req_10, provider: prov_a, member: mem_a }
+    ];
+    let envelope: |pm|::ProviderEnvelope = |pm|::prepare_provider_rows(@mutable rows[0u64..5u64], 5u64);
+    assert_true(envelope.row_count == 4u64);
+    assert_true(envelope.min_requirement_index == 10u32);
+    assert_true(envelope.max_requirement_index == 20u32);
+
+    let range_10: |pm|::ProviderRange = |pm|::find_provider_rows_for_requirement(@rows[0u64..5u64], envelope, req_10);
+    assert_true(range_10.start_index == 0u64);
+    assert_true(range_10.row_count == 1u64);
+
+    let range_20_g1: |pm|::ProviderRange = |pm|::find_provider_rows_for_requirement(@rows[0u64..5u64], envelope, req_20_g1);
+    assert_true(range_20_g1.start_index == 1u64);
+    assert_true(range_20_g1.row_count == 2u64);
+    assert_true(rows[1u64].provider.arena_index == 100u32);
+    assert_true(rows[2u64].provider.arena_index == 101u32);
+
+    let range_20_g2: |pm|::ProviderRange = |pm|::find_provider_rows_for_requirement(@rows[0u64..5u64], envelope, req_20_g2);
+    assert_true(range_20_g2.start_index == 3u64);
+    assert_true(range_20_g2.row_count == 1u64);
+
+    // Envelope misses, interior gap, wrong generation, and invalid handle all return empty ranges.
+    assert_true(|pm|::find_provider_rows_for_requirement(@rows[0u64..5u64], envelope, make_symbol(9u32, 1u32)).row_count == 0u64);
+    assert_true(|pm|::find_provider_rows_for_requirement(@rows[0u64..5u64], envelope, make_symbol(21u32, 1u32)).row_count == 0u64);
+    assert_true(|pm|::find_provider_rows_for_requirement(@rows[0u64..5u64], envelope, make_symbol(15u32, 1u32)).row_count == 0u64);
+    assert_true(|pm|::find_provider_rows_for_requirement(@rows[0u64..5u64], envelope, make_symbol(20u32, 3u32)).row_count == 0u64);
+    let invalid_req: |pm|::SymbolKey = |pm|::SymbolKey { valid: false, arena_index: 10u32, generation: 1u32 };
+    assert_true(|pm|::find_provider_rows_for_requirement(@rows[0u64..5u64], envelope, invalid_req).row_count == 0u64);
+}
+
+public machine test_probe_prepared_pair_fast_tail_and_binary_search()
+    satisfies Stage04ProviderMethodsTests::run
+    crashes? Trap
+{
+    let prepared: [|pm|::PreparedPair; 3] = [
+        |pm|::PreparedPair {
+            member: make_symbol(10u32, 1u32),
+            signature_symbol: make_symbol(100u32, 1u32)
+        },
+        |pm|::PreparedPair {
+            member: make_symbol(10u32, 1u32),
+            signature_symbol: make_symbol(200u32, 1u32)
+        },
+        |pm|::PreparedPair {
+            member: make_symbol(30u32, 1u32),
+            signature_symbol: make_symbol(50u32, 1u32)
+        }
+    ];
+
+    // Fast-path tail equal.
+    let tail_hit: |pm|::PreparedSlotProbe = |pm|::probe_prepared_pair(
+        @prepared[0u64..3u64],
+        3u64,
+        |pm|::PreparedPair {
+            member: make_symbol(30u32, 1u32),
+            signature_symbol: make_symbol(50u32, 1u32)
+        }
+    );
+    assert_true(tail_hit.already_prepared);
+    assert_true(tail_hit.insert_index == 2u64);
+
+    // Fast-path append after tail.
+    let tail_append: |pm|::PreparedSlotProbe = |pm|::probe_prepared_pair(
+        @prepared[0u64..3u64],
+        3u64,
+        |pm|::PreparedPair {
+            member: make_symbol(40u32, 1u32),
+            signature_symbol: make_symbol(1u32, 1u32)
+        }
+    );
+    assert_true(!tail_append.already_prepared);
+    assert_true(tail_append.insert_index == 3u64);
+
+    // Binary search interior hit.
+    let mid_hit: |pm|::PreparedSlotProbe = |pm|::probe_prepared_pair(
+        @prepared[0u64..3u64],
+        3u64,
+        |pm|::PreparedPair {
+            member: make_symbol(10u32, 1u32),
+            signature_symbol: make_symbol(200u32, 1u32)
+        }
+    );
+    assert_true(mid_hit.already_prepared);
+    assert_true(mid_hit.insert_index == 1u64);
+
+    // Binary search interior insertion slot.
+    let mid_insert: |pm|::PreparedSlotProbe = |pm|::probe_prepared_pair(
+        @prepared[0u64..3u64],
+        3u64,
+        |pm|::PreparedPair {
+            member: make_symbol(20u32, 1u32),
+            signature_symbol: make_symbol(1u32, 1u32)
+        }
+    );
+    assert_true(!mid_insert.already_prepared);
+    assert_true(mid_insert.insert_index == 2u64);
+}

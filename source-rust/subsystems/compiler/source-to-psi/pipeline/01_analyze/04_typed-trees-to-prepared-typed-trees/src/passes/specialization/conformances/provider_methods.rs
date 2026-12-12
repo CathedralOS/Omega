@@ -41,8 +41,37 @@ fn sort_and_dedup_providers(providers: &mut Vec<ProviderRow>) {
     providers.dedup();
 }
 
+fn requirement_bounds(providers: &[ProviderRow]) -> (u32, u32) {
+    match (providers.first(), providers.last()) {
+        (Some(&(first, _, _)), Some(&(last, _, _))) => (first.arena_index(), last.arena_index()),
+        _ => (u32::MAX, 0),
+    }
+}
+
+fn push_generic_provider_rows(
+    program: &TypedTrees,
+    symbol: SymbolHandle,
+    providers: &mut Vec<ProviderRow>,
+) {
+    let Some(provider) = program.conformance_by_symbol(symbol) else {
+        return;
+    };
+    for row in &provider.rows {
+        if program
+            .machine_by_symbol(row.realization_machine)
+            .is_some_and(|machine| {
+                !machine.type_parameters.is_empty() || !machine.conformance_bounds.is_empty()
+            })
+        {
+            providers.push((row.requirement, symbol, row.realization_machine));
+        }
+    }
+}
+
 pub(super) struct SelectedMethods {
     providers: Vec<ProviderRow>,
+    min_requirement_index: u32,
+    max_requirement_index: u32,
     scanned_conformances: usize,
     prepared: Vec<(SymbolHandle, SymbolHandle)>,
 }
@@ -79,24 +108,14 @@ impl SelectedMethods {
             selected.dedup();
         }
         for symbol in selected {
-            let Some(provider) = program.conformance_by_symbol(symbol) else {
-                continue;
-            };
-            for row in &provider.rows {
-                if program
-                    .machine_by_symbol(row.realization_machine)
-                    .is_some_and(|machine| {
-                        !machine.type_parameters.is_empty()
-                            || !machine.conformance_bounds.is_empty()
-                    })
-                {
-                    providers.push((row.requirement, symbol, row.realization_machine));
-                }
-            }
+            push_generic_provider_rows(program, symbol, &mut providers);
         }
         sort_and_dedup_providers(&mut providers);
+        let (min_requirement_index, max_requirement_index) = requirement_bounds(&providers);
         Self {
             providers,
+            min_requirement_index,
+            max_requirement_index,
             scanned_conformances: program.conformances().len(),
             prepared: Vec::new(),
         }
@@ -122,31 +141,43 @@ impl SelectedMethods {
                 continue;
             }
             let symbol = program.implementation_value_head(conformance.symbol);
-            let Some(provider) = program.conformance_by_symbol(symbol) else {
-                continue;
-            };
-            for row in &provider.rows {
-                if program
-                    .machine_by_symbol(row.realization_machine)
-                    .is_some_and(|machine| {
-                        !machine.type_parameters.is_empty()
-                            || !machine.conformance_bounds.is_empty()
-                    })
-                {
-                    self.providers
-                        .push((row.requirement, symbol, row.realization_machine));
-                }
-            }
+            push_generic_provider_rows(program, symbol, &mut self.providers);
         }
         self.scanned_conformances = total;
-        if self.providers.len() > prev_len
-            && !self.providers[prev_len.saturating_sub(1)..]
+        if self.providers.len() > prev_len {
+            if !self.providers[prev_len.saturating_sub(1)..]
                 .windows(2)
                 .all(|pair| provider_order(&pair[0]) < provider_order(&pair[1]))
-        {
-            self.providers.sort_unstable_by_key(provider_order);
-            self.providers.dedup();
+            {
+                self.providers.sort_unstable_by_key(provider_order);
+                self.providers.dedup();
+            }
+            let (min_index, max_index) = requirement_bounds(&self.providers);
+            self.min_requirement_index = min_index;
+            self.max_requirement_index = max_index;
         }
+    }
+
+    fn provider_row_range(&self, requirement: SymbolHandle) -> std::ops::Range<usize> {
+        if self.providers.is_empty() || !requirement.is_valid() {
+            return 0..0;
+        }
+        let arena_index = requirement.arena_index();
+        if arena_index < self.min_requirement_index || arena_index > self.max_requirement_index {
+            return 0..0;
+        }
+        let key = symbol_order(requirement);
+        let start = self
+            .providers
+            .partition_point(|&(row_requirement, _, _)| symbol_order(row_requirement) < key);
+        if start == self.providers.len() || self.providers[start].0 != requirement {
+            return 0..0;
+        }
+        let count = self.providers[start..]
+            .iter()
+            .take_while(|row| row.0 == requirement)
+            .count();
+        start..start + count
     }
 
     pub(super) fn prepare_applications(
@@ -160,17 +191,9 @@ impl SelectedMethods {
         }
         let mut pending = Vec::new();
         for closed in program.closed_requirement_applications() {
-            let key = symbol_order(closed.template);
-            let start = self
-                .providers
-                .partition_point(|&(requirement, _, _)| symbol_order(requirement) < key);
-            if start == self.providers.len() || self.providers[start].0 != closed.template {
-                continue;
-            }
-            for &(_, provider, member) in self.providers[start..]
-                .iter()
-                .take_while(|row| row.0 == closed.template)
-            {
+            let matching_rows = self.provider_row_range(closed.template);
+            for row_index in matching_rows {
+                let (_, provider, member) = self.providers[row_index];
                 let pair = (member, closed.signature.symbol);
                 let prepared_key = prepared_order(&pair);
                 let slot = match self.prepared.last() {
@@ -213,12 +236,10 @@ impl SelectedMethods {
                 .machine_by_symbol(member)
                 .expect("the selection retained its member");
             let parameters = program.machine_callable_parameters(declaration);
-            let name = declaration.name.clone();
-            let mut arguments = program
+            let arg_slice = program
                 .expression_table
-                .static_machine_application_arguments(call)
-                .to_vec();
-            if arguments.len() != parameters.len() {
+                .static_machine_application_arguments(call);
+            if arg_slice.len() != parameters.len() {
                 return Err(vec![
                     Diagnostic::error(
                         "the selected method declares a different number of static parameters from its requirement",
@@ -226,6 +247,8 @@ impl SelectedMethods {
                     .with_refusal_kind(PreparationRefusalKind::SelectedMethodParameterCountMismatch),
                 ]);
             }
+            let name = declaration.name.clone();
+            let mut arguments = arg_slice.to_vec();
             let owner = program
                 .expression_table
                 .static_machine_application(call)
@@ -272,5 +295,79 @@ impl SelectedMethods {
             })?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_rows_sort_dedup_and_filter_by_requirement_envelope() {
+        let req_10 = SymbolHandle::from_parts(10, 1);
+        let req_20_g1 = SymbolHandle::from_parts(20, 1);
+        let req_20_g2 = SymbolHandle::from_parts(20, 2);
+        let prov_a = SymbolHandle::from_parts(100, 1);
+        let prov_b = SymbolHandle::from_parts(101, 1);
+        let mem_a = SymbolHandle::from_parts(200, 1);
+        let mem_b = SymbolHandle::from_parts(201, 1);
+
+        let mut providers = vec![
+            (req_20_g2, prov_b, mem_b),
+            (req_10, prov_a, mem_a),
+            (req_20_g1, prov_b, mem_b),
+            (req_20_g1, prov_a, mem_a),
+            (req_10, prov_a, mem_a),
+        ];
+        sort_and_dedup_providers(&mut providers);
+        let (min_requirement_index, max_requirement_index) = requirement_bounds(&providers);
+        let selected = SelectedMethods {
+            providers,
+            min_requirement_index,
+            max_requirement_index,
+            scanned_conformances: 0,
+            prepared: Vec::new(),
+        };
+
+        assert_eq!(selected.min_requirement_index, 10);
+        assert_eq!(selected.max_requirement_index, 20);
+        assert_eq!(
+            &selected.providers[selected.provider_row_range(req_10)],
+            &[(req_10, prov_a, mem_a)]
+        );
+        assert_eq!(
+            &selected.providers[selected.provider_row_range(req_20_g1)],
+            &[(req_20_g1, prov_a, mem_a), (req_20_g1, prov_b, mem_b)]
+        );
+        assert_eq!(
+            &selected.providers[selected.provider_row_range(req_20_g2)],
+            &[(req_20_g2, prov_b, mem_b)]
+        );
+        // Out-of-envelope, missing generation, and invalid symbols return empty ranges.
+        assert!(
+            selected
+                .provider_row_range(SymbolHandle::from_parts(9, 1))
+                .is_empty()
+        );
+        assert!(
+            selected
+                .provider_row_range(SymbolHandle::from_parts(21, 1))
+                .is_empty()
+        );
+        assert!(
+            selected
+                .provider_row_range(SymbolHandle::from_parts(15, 1))
+                .is_empty()
+        );
+        assert!(
+            selected
+                .provider_row_range(SymbolHandle::from_parts(20, 3))
+                .is_empty()
+        );
+        assert!(
+            selected
+                .provider_row_range(SymbolHandle::invalid())
+                .is_empty()
+        );
     }
 }
