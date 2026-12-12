@@ -915,6 +915,8 @@ pub fn direct_write_frame_dependencies(
     let mut analysis =
         DescriptorAnalysis::with_borrowed_storage_slots(&module.types.structural_types, &graph);
     let mut results = Vec::with_capacity(requests.len());
+    let mut scalar_storage_ids: Vec<semantic_vocabulary::ValueId> = Vec::new();
+    let mut site_scalar_spans: Vec<(usize, usize, usize)> = Vec::new();
     for request in requests {
         let machine = frame_owner(module, request.owner)?;
         if !analysis.has_machine(request.owner) {
@@ -924,43 +926,49 @@ pub fn direct_write_frame_dependencies(
             });
             continue;
         }
-        let mut scalar_storage: Vec<Vec<semantic_vocabulary::ValueId>> = Vec::new();
+        scalar_storage_ids.clear();
+        site_scalar_spans.clear();
         for &(_, _, callee_id) in request.static_callbacks {
             let callee = frame_owner(module, callee_id)?;
-            scalar_storage.push(callee.parameters.iter().map(|p| p.id).collect());
+            let start_index = scalar_storage_ids.len();
+            scalar_storage_ids.extend(callee.parameters.iter().map(|parameter| parameter.id));
+            site_scalar_spans.push((
+                start_index,
+                scalar_storage_ids.len(),
+                callee.structural_parameters.len(),
+            ));
         }
-        let fwd_offset = scalar_storage.len();
+        let forwarded_offset = site_scalar_spans.len();
         for call in request.forwarded_calls {
             let callee = frame_owner(module, call.callee)?;
-            scalar_storage.push(callee.parameters.iter().map(|p| p.id).collect());
+            let start_index = scalar_storage_ids.len();
+            scalar_storage_ids.extend(callee.parameters.iter().map(|parameter| parameter.id));
+            site_scalar_spans.push((
+                start_index,
+                scalar_storage_ids.len(),
+                callee.structural_parameters.len(),
+            ));
         }
-        let static_sites: Vec<_> = request
-            .static_callbacks
-            .iter()
-            .enumerate()
-            .map(|(idx, &(site, binder, callee_id))| {
-                let callee = frame_owner(module, callee_id)?;
-                Ok(StaticCallbackWriteSite {
-                    site,
-                    binder,
-                    callee_structural_count: callee.structural_parameters.len(),
-                    callee_scalar_ids: &scalar_storage[idx],
-                })
-            })
-            .collect::<Result<Vec<_>, WriteFrameError>>()?;
-        let forwarded_sites: Vec<_> = request
-            .forwarded_calls
-            .iter()
-            .enumerate()
-            .map(|(idx, call)| {
-                let callee = frame_owner(module, call.callee)?;
-                Ok(ForwardedWriteSite {
-                    call,
-                    callee_structural_count: callee.structural_parameters.len(),
-                    callee_scalar_ids: &scalar_storage[fwd_offset + idx],
-                })
-            })
-            .collect::<Result<Vec<_>, WriteFrameError>>()?;
+        let mut static_sites = Vec::with_capacity(request.static_callbacks.len());
+        for (site_index, &(site, binder, _)) in request.static_callbacks.iter().enumerate() {
+            let (start_index, end_index, callee_structural_count) = site_scalar_spans[site_index];
+            static_sites.push(StaticCallbackWriteSite {
+                site,
+                binder,
+                callee_structural_count,
+                callee_scalar_ids: &scalar_storage_ids[start_index..end_index],
+            });
+        }
+        let mut forwarded_sites = Vec::with_capacity(request.forwarded_calls.len());
+        for (site_index, call) in request.forwarded_calls.iter().enumerate() {
+            let (start_index, end_index, callee_structural_count) =
+                site_scalar_spans[forwarded_offset + site_index];
+            forwarded_sites.push(ForwardedWriteSite {
+                call,
+                callee_structural_count,
+                callee_scalar_ids: &scalar_storage_ids[start_index..end_index],
+            });
+        }
         let raw = analysis
             .direct_write_frame_dependency(
                 request.owner,

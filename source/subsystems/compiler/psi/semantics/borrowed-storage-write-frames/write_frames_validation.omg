@@ -356,3 +356,120 @@ public machine count_initial_ready_sccs(
         }
     }
 }
+
+// 1:1 Omega mirror of `direct_write_frame_dependencies` flat callee scalar
+// span packing (replaces per-site nested `Vec<ValueId>` allocations).
+public data CalleeScalarDescriptor [copy] {
+    source_offset: u64;
+    scalar_count: u64;
+    structural_count: u64;
+}
+
+public data CalleeScalarSpan [copy] {
+    start_index: u64;
+    end_index: u64;
+    structural_count: u64;
+}
+
+machine copy_callee_scalars_loop(
+    source_scalar_ids: @[u64],
+    source_offset: u64,
+    remaining_count: u64,
+    flat_scalar_ids: @mutable [u64],
+    write_cursor: u64
+) -> u64
+    requires write_cursor <= flat_scalar_ids.length
+    ensures result <= flat_scalar_ids.length
+    terminates by remaining_count
+{
+    transition remaining_count == 0u64 {
+        true -> write_cursor,
+        false -> {
+            transition source_offset < source_scalar_ids.length && write_cursor < flat_scalar_ids.length {
+                false -> write_cursor,
+                true -> {
+                    flat_scalar_ids[write_cursor] = source_scalar_ids[source_offset];
+                    copy_callee_scalars_loop(source_scalar_ids, source_offset + 1u64, remaining_count - 1u64, flat_scalar_ids, write_cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine pack_callee_scalar_spans_loop(
+    callee_descriptors: @[CalleeScalarDescriptor],
+    site_callee_indices: @[u64],
+    source_scalar_ids: @[u64],
+    site_cursor: u64,
+    flat_scalar_ids: @mutable [u64],
+    write_cursor: u64,
+    site_spans: @mutable [CalleeScalarSpan]
+) -> u64
+    requires site_cursor <= site_callee_indices.length
+    requires site_callee_indices.length <= site_spans.length
+    requires write_cursor <= flat_scalar_ids.length
+    ensures result <= flat_scalar_ids.length
+    terminates by site_callee_indices.length - site_cursor
+{
+    transition site_cursor >= site_callee_indices.length {
+        true -> write_cursor,
+        false -> {
+            let callee_slot: u64 = site_callee_indices[site_cursor];
+            transition callee_slot < callee_descriptors.length {
+                false -> {
+                    site_spans[site_cursor] = CalleeScalarSpan {
+                        start_index: write_cursor,
+                        end_index: write_cursor,
+                        structural_count: 0u64
+                    };
+                    pack_callee_scalar_spans_loop(
+                        callee_descriptors,
+                        site_callee_indices,
+                        source_scalar_ids,
+                        site_cursor + 1u64,
+                        flat_scalar_ids,
+                        write_cursor,
+                        site_spans
+                    )
+                },
+                true -> {
+                    let descriptor: CalleeScalarDescriptor = callee_descriptors[callee_slot];
+                    let next_write_cursor: u64 = copy_callee_scalars_loop(
+                        source_scalar_ids,
+                        descriptor.source_offset,
+                        descriptor.scalar_count,
+                        flat_scalar_ids,
+                        write_cursor
+                    );
+                    site_spans[site_cursor] = CalleeScalarSpan {
+                        start_index: write_cursor,
+                        end_index: next_write_cursor,
+                        structural_count: descriptor.structural_count
+                    };
+                    pack_callee_scalar_spans_loop(
+                        callee_descriptors,
+                        site_callee_indices,
+                        source_scalar_ids,
+                        site_cursor + 1u64,
+                        flat_scalar_ids,
+                        next_write_cursor,
+                        site_spans
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine pack_callee_scalar_spans(
+    callee_descriptors: @[CalleeScalarDescriptor],
+    site_callee_indices: @[u64],
+    source_scalar_ids: @[u64],
+    flat_scalar_ids: @mutable [u64],
+    site_spans: @mutable [CalleeScalarSpan]
+) -> u64
+    requires site_callee_indices.length <= site_spans.length
+    ensures result <= flat_scalar_ids.length
+{
+    pack_callee_scalar_spans_loop(callee_descriptors, site_callee_indices, source_scalar_ids, 0u64, flat_scalar_ids, 0u64, site_spans)
+}
