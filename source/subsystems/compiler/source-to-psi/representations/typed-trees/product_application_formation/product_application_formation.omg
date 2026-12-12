@@ -399,8 +399,7 @@ machine walk_boundary_step(
     pending_len: u64,
     visited: @mutable [u64],
     visited_len: u64,
-    prepared: u64,
-    fuel: u64
+    prepared: u64
 ) -> GraphWalkOutcome
     requires req_counts.length == parent_starts.length
     requires parent_starts.length == parent_ends.length
@@ -410,9 +409,9 @@ machine walk_boundary_step(
     requires visited.length <= 1000000u64
     requires prepared <= 100000000u64
     reaches none
-    terminates by fuel
+    terminates by 1000001u64 * (visited.length - visited_len) + pending_len
 {
-    match pending_len == 0u64 || fuel == 0u64 {
+    match pending_len == 0u64 {
         true -> GraphWalkOutcome {
                 status: WALK_COMPLETE,
                 visited_count: visited_len,
@@ -422,19 +421,7 @@ machine walk_boundary_step(
             let next_pending: u64 = pending_len - 1u64;
             let node: u64 = pending[next_pending];
             match node >= req_counts.length {
-                true ->
-                    walk_boundary_step(
-                        req_counts,
-                        parent_starts,
-                        parent_ends,
-                        parent_targets,
-                        pending,
-                        next_pending,
-                        visited,
-                        visited_len,
-                        prepared,
-                        fuel - 1u64
-                    ),
+                true -> walk_boundary_step(req_counts, parent_starts, parent_ends, parent_targets, pending, next_pending, visited, visited_len, prepared),
                 false -> {
                     let visited_cap: u64 = visited.length;
                     let new_visited_len: u64 = insert_sorted_unique(visited, visited_len, node);
@@ -445,7 +432,7 @@ machine walk_boundary_step(
                                 prepared_requirements: prepared
                             },
                         false ->
-                            match new_visited_len == visited_len {
+                            match new_visited_len <= visited_len {
                                 true ->
                                     walk_boundary_step(
                                         req_counts,
@@ -456,8 +443,7 @@ machine walk_boundary_step(
                                         next_pending,
                                         visited,
                                         visited_len,
-                                        prepared,
-                                        fuel - 1u64
+                                        prepared
                                     ),
                                 false -> {
                                     let add_reqs: u64 = req_counts[node];
@@ -472,14 +458,14 @@ machine walk_boundary_step(
                                         true -> push_parents_step(parent_targets, start, end_idx, pending, next_pending),
                                         false -> next_pending
                                     };
-                                    match pushed_len > pending_cap {
-                                        true ->
+                                    match pushed_len <= pending_cap && 1000001u64 * (visited_cap - new_visited_len) + pushed_len < 1000001u64 * (visited_cap - visited_len) + pending_len {
+                                        false ->
                                             GraphWalkOutcome {
                                                 status: WALK_CAPACITY_EXCEEDED,
                                                 visited_count: new_visited_len,
                                                 prepared_requirements: next_prepared
                                             },
-                                        false ->
+                                        true ->
                                             walk_boundary_step(
                                                 req_counts,
                                                 parent_starts,
@@ -489,8 +475,7 @@ machine walk_boundary_step(
                                                 pushed_len,
                                                 visited,
                                                 new_visited_len,
-                                                next_prepared,
-                                                fuel - 1u64
+                                                next_prepared
                                             )
                                     }
                                 }
@@ -520,5 +505,5 @@ public machine prepare_boundary_requirements_graph(
     reaches none
 {
     pending[0u64] = root;
-    walk_boundary_step(req_counts, parent_starts, parent_ends, parent_targets, pending, 1u64, visited, 0u64, 0u64, 256u64)
+    walk_boundary_step(req_counts, parent_starts, parent_ends, parent_targets, pending, 1u64, visited, 0u64, 0u64)
 }
