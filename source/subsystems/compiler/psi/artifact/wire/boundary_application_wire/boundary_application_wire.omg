@@ -17,6 +17,7 @@ public const ERR_EMPTY_CONST_FIELD: u32 = 8u32;
 public const ERR_EMPTY_CANDIDATE_IDENTITY: u32 = 9u32;
 public const ERR_STRING_TOO_LONG: u32 = 10u32;
 public const ERR_COLLECTION_TOO_LONG: u32 = 11u32;
+public const ERR_INVALID_UTF8: u32 = 12u32;
 
 public const MAX_WIRE_STRING_BYTES: u64 = 1048576u64;
 public const MIN_ARGUMENT_WIRE_BYTES: u64 = 9u64;
