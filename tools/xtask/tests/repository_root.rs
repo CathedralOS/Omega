@@ -177,11 +177,7 @@ fn status_commands_accept_a_closed_output_reader() {
     ] {
         invocation.git(arguments);
     }
-    for arguments in [
-        ["worktree", "status"],
-        ["worktree", "list"],
-        ["claims", "status"],
-    ] {
+    for arguments in [["worktree", "status"], ["claims", "status"]] {
         let (reader, writer) = io::pipe().unwrap();
         drop(reader);
         let output = Command::new(env!("CARGO_BIN_EXE_xtask"))

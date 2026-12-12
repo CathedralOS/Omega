@@ -489,7 +489,7 @@ fn validates_commit_titles_and_provenance() {
     assert!(subject_violations("tools: port repository checks to rust", &allowed).is_empty());
     assert!(!subject_violations("unknownlane: bad", &allowed).is_empty());
     assert!(provenance_violations("Summary\n\nAgent: Antigravity | Model: Gemini 3.1 Pro | Effort: high | Tokens: 1.2M in (1.1M cached), 24k out | Steps: 12 | Time: 8m | Steers: 0\n").is_empty());
-    assert!(provenance_violations("Summary\n\nAgent: Antigravity, main-rs\n").is_empty());
+    assert!(!provenance_violations("Summary\n\nAgent: Antigravity, main-rs\n").is_empty());
     assert!(!provenance_violations("Summary without agent line\n").is_empty());
 }
 

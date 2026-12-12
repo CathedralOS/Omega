@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const ORIGINAL: &str = "source owned by the assigned session\n";
 const CURRENT: &str = "later published main\n";
-const LEGACY_TOPIC: &str = "psi-existing-work";
 const POOL_TOPIC: &str = "psi-pool-work";
 
 fn git(root: &Path, arguments: &[&str]) -> String {
@@ -38,21 +37,20 @@ fn git(root: &Path, arguments: &[&str]) -> String {
 struct Repository {
     scratch: PathBuf,
     root: PathBuf,
-    legacy: PathBuf,
-    legacy_admin: PathBuf,
-    pool: Option<PathBuf>,
+    pool: PathBuf,
+    admin: PathBuf,
     original: String,
 }
 
 impl Repository {
-    fn new(with_pool: bool) -> Self {
+    fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let scratch = std::env::temp_dir().join(format!(
-            "omega-legacy-ownership-{}-{nonce}-{}",
+            "omega-pool-ownership-{}-{nonce}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -85,7 +83,7 @@ impl Repository {
         git(&root, &["push", "-q", "-u", "origin", "main"]);
 
         let worktrees = root.join(".agents/worktree");
-        let legacy = worktrees.join("older-topic");
+        let pool = worktrees.join("worker-1");
         git(
             &root,
             &[
@@ -93,44 +91,25 @@ impl Repository {
                 "add",
                 "-q",
                 "--detach",
-                legacy.to_str().unwrap(),
+                pool.to_str().unwrap(),
                 &original,
             ],
         );
-        let legacy_admin = PathBuf::from(git(&legacy, &["rev-parse", "--absolute-git-dir"]));
-        fs::write(legacy_admin.join("topic"), format!("{LEGACY_TOPIC}\n")).unwrap();
-        fs::create_dir_all(legacy.join("target/debug")).unwrap();
-        fs::write(legacy.join("target/debug/keep"), "warm cache").unwrap();
-
-        let pool = with_pool.then(|| {
-            let pool = worktrees.join("worker-1");
-            git(
-                &root,
-                &[
-                    "worktree",
-                    "add",
-                    "-q",
-                    "--detach",
-                    pool.to_str().unwrap(),
-                    &original,
-                ],
-            );
-            let admin = PathBuf::from(git(&pool, &["rev-parse", "--absolute-git-dir"]));
-            fs::write(admin.join("topic"), format!("{POOL_TOPIC}\n")).unwrap();
-            pool
-        });
+        let admin = PathBuf::from(git(&pool, &["rev-parse", "--absolute-git-dir"]));
+        fs::write(admin.join("topic"), format!("{POOL_TOPIC}\n")).unwrap();
+        fs::create_dir_all(pool.join("target/debug")).unwrap();
+        fs::write(pool.join("target/debug/keep"), "warm cache").unwrap();
 
         fs::write(root.join("payload"), CURRENT).unwrap();
         git(&root, &["add", "payload"]);
         git(&root, &["commit", "-qm", "later main"]);
         git(&root, &["push", "-q", "origin", "main"]);
-        assert!(git(&legacy, &["status", "--porcelain"]).is_empty());
+        assert!(git(&pool, &["status", "--porcelain"]).is_empty());
         Self {
             scratch,
             root,
-            legacy,
-            legacy_admin,
             pool,
+            admin,
             original,
         }
     }
@@ -160,32 +139,11 @@ impl Repository {
             .expect("run worktree command in scratch repository")
     }
 
-    fn assert_assigned_legacy_untouched(&self) {
+    fn assert_warm(&self) {
         assert_eq!(
-            fs::read_to_string(self.legacy.join("payload")).unwrap(),
-            ORIGINAL
-        );
-        assert_eq!(git(&self.legacy, &["rev-parse", "HEAD"]), self.original);
-        assert_eq!(
-            fs::read_to_string(self.legacy_admin.join("topic")).unwrap(),
-            format!("{LEGACY_TOPIC}\n")
-        );
-        assert_eq!(
-            fs::read_to_string(self.legacy.join("target/debug/keep")).unwrap(),
+            fs::read_to_string(self.pool.join("target/debug/keep")).unwrap(),
             "warm cache"
         );
-    }
-
-    fn assert_other_pool_untouched(&self) {
-        if let Some(pool) = &self.pool {
-            assert_eq!(fs::read_to_string(pool.join("payload")).unwrap(), ORIGINAL);
-            assert_eq!(git(pool, &["rev-parse", "HEAD"]), self.original);
-            let admin = PathBuf::from(git(pool, &["rev-parse", "--absolute-git-dir"]));
-            assert_eq!(
-                fs::read_to_string(admin.join("topic")).unwrap(),
-                format!("{POOL_TOPIC}\n")
-            );
-        }
     }
 }
 
@@ -196,94 +154,110 @@ impl Drop for Repository {
 }
 
 #[test]
-fn assigned_legacy_checkout_survives_acquisition_and_cleanup() {
-    for (arguments, with_pool) in [
-        (vec!["acquire", "repo-next"], true),
-        (vec!["clean"], true),
-        (vec!["clean"], false),
+fn assigned_slot_survives_acquisition_and_cleanup() {
+    let repository = Repository::new();
+    let output = repository.run(&repository.root, &["acquire", "repo-next"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    let selected = PathBuf::from(text.lines().last().unwrap());
+    assert_eq!(selected.file_name().unwrap(), "worker-2");
+    assert_eq!(
+        fs::read_to_string(selected.join("payload")).unwrap(),
+        CURRENT
+    );
+    repository.run(&repository.root, &["clean"]);
+    assert_eq!(
+        git(&repository.pool, &["rev-parse", "HEAD"]),
+        repository.original
+    );
+    assert_eq!(
+        fs::read_to_string(repository.admin.join("topic")).unwrap(),
+        format!("{POOL_TOPIC}\n")
+    );
+    repository.assert_warm();
+}
+
+#[test]
+fn clean_respects_keep_and_resets_idle_slots_in_place() {
+    let repository = Repository::new();
+    fs::remove_file(repository.admin.join("topic")).unwrap();
+    for arguments in [
+        vec!["clean", "--keep", "worker-1"],
+        vec!["clean", "--dry-run"],
     ] {
-        let repository = Repository::new(with_pool);
         repository.run(&repository.root, &arguments);
-        repository.assert_assigned_legacy_untouched();
-        repository.assert_other_pool_untouched();
-        if !with_pool {
-            assert!(!repository.root.join(".agents/worktree/worker-1").exists());
-        }
+        assert_eq!(
+            fs::read_to_string(repository.pool.join("payload")).unwrap(),
+            ORIGINAL
+        );
     }
+    repository.run(&repository.root, &["clean"]);
+    assert_eq!(
+        fs::read_to_string(repository.pool.join("payload")).unwrap(),
+        CURRENT
+    );
+    repository.assert_warm();
 }
 
 #[test]
-fn released_legacy_checkout_still_migrates_or_is_removed() {
-    for acquire in [true, false] {
-        let repository = Repository::new(true);
-        fs::remove_file(repository.legacy_admin.join("topic")).unwrap();
-        if acquire {
-            let output = repository.run(&repository.root, &["acquire", "repo-next"]);
-            let text = String::from_utf8(output.stdout).unwrap();
-            let selected = PathBuf::from(text.lines().last().unwrap());
-            let expected = repository.root.join(".agents/worktree/worker-2");
-            assert_eq!(
-                selected.canonicalize().unwrap(),
-                expected.canonicalize().unwrap()
-            );
-            assert_eq!(
-                fs::read_to_string(selected.join("payload")).unwrap(),
-                CURRENT
-            );
-            assert_eq!(
-                fs::read_to_string(selected.join("target/debug/keep")).unwrap(),
-                "warm cache"
-            );
-        } else {
-            repository.run(&repository.root, &["clean"]);
-        }
-        assert!(!repository.legacy.exists());
-        repository.assert_other_pool_untouched();
-    }
-}
-
-#[test]
-fn resuming_the_same_pool_topic_still_resets_its_published_source() {
-    let repository = Repository::new(true);
-    let pool = repository.pool.as_ref().unwrap();
-    repository.run(pool, &["acquire", POOL_TOPIC]);
-    assert_eq!(fs::read_to_string(pool.join("payload")).unwrap(), CURRENT);
-    repository.assert_assigned_legacy_untouched();
+fn resuming_or_reusing_a_slot_preserves_its_cache() {
+    let repository = Repository::new();
+    repository.run(&repository.pool, &["acquire", POOL_TOPIC]);
+    assert_eq!(
+        fs::read_to_string(repository.pool.join("payload")).unwrap(),
+        CURRENT
+    );
+    repository.run(&repository.pool, &["release"]);
+    assert!(!repository.admin.join("topic").exists());
+    repository.run(&repository.root, &["acquire", "repo-next"]);
+    assert_eq!(
+        fs::read_to_string(repository.admin.join("topic")).unwrap(),
+        "repo-next\n"
+    );
+    repository.assert_warm();
 }
 
 #[test]
 fn clean_requires_a_worktree_name_after_each_keep() {
-    let repository = Repository::new(true);
-    let orphan = repository.root.join(".agents/worktree/fixture-orphan");
-    fs::create_dir(&orphan).unwrap();
+    let repository = Repository::new();
     for arguments in [
         vec!["clean", "--dry-run", "--keep"],
         vec!["clean", "--keep", "--dry-run"],
         vec!["clean", "--keep", ""],
-        vec!["clean", "--keep", "fixture-orphan", "--keep"],
+        vec!["clean", "--keep", "worker-1", "--keep"],
     ] {
         let output = repository.output(&repository.root, &arguments);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
         assert!(
             String::from_utf8_lossy(&output.stderr).contains("--keep requires a worktree name")
         );
-        assert!(orphan.is_dir());
     }
 }
 
 #[test]
-fn clean_preserves_explicitly_kept_unregistered_entries() {
-    let repository = Repository::new(true);
+fn pool_commands_ignore_unmanaged_entries_and_reject_list() {
+    let repository = Repository::new();
     let worktrees = repository.root.join(".agents/worktree");
-    for name in ["keep-dir", "remove-dir"] {
-        fs::create_dir(worktrees.join(name)).unwrap();
-    }
-    fs::write(worktrees.join("keep-file"), "keep").unwrap();
-    repository.run(
+    let other = worktrees.join("other");
+    git(
         &repository.root,
-        &["clean", "--keep", "keep-dir", "--keep", "keep-file"],
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            other.to_str().unwrap(),
+            "HEAD",
+        ],
     );
-    assert!(worktrees.join("keep-dir").is_dir());
-    assert_eq!(fs::read(worktrees.join("keep-file")).unwrap(), b"keep");
-    assert!(!worktrees.join("remove-dir").exists());
+    fs::write(worktrees.join("notes"), "keep").unwrap();
+    let status = repository.run(&repository.root, &["status"]);
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(status.contains("worker-1"));
+    assert!(!status.contains("other"));
+    assert_eq!(
+        repository.output(&repository.root, &["list"]).status.code(),
+        Some(2)
+    );
+    repository.run(&repository.root, &["clean"]);
+    assert!(other.join(".git").is_file());
+    assert_eq!(fs::read(worktrees.join("notes")).unwrap(), b"keep");
 }

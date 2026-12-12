@@ -43,9 +43,6 @@ REPOSITORY=CathedralOS/Omega
 # artifact holds the archive and its manifest as two titled layers.
 REGISTRY=https://ghcr.io
 PACKAGE=cathedralos/omega-warm-build
-# The release the build lived on before the registry. Read only when the
-# registry has nothing, until the first registry publication.
-RELEASE=https://github.com/$REPOSITORY/releases/download/warm-build-linux-x86_64
 # A local directory served as file:// stands in for the registry in tests.
 SOURCE=${OMEGA_WARM_BUILD_SOURCE:-}
 SCHEMA=omega-warm-build-v2
@@ -147,14 +144,13 @@ fetch() {
   token=$(curl -fsS --retry 3 --connect-timeout 20 "$REGISTRY/token?scope=repository:$PACKAGE:pull" |
     sed -n 's/.*"token":"\([^"]*\)".*/\1/p') || token=
   if [ -n "$token" ] &&
-    # Silent: until the first registry publication the tag does not exist.
     curl -fs --retry 3 --connect-timeout 20 -o "$manifest" -H "Authorization: Bearer $token" \
       -H 'Accept: application/vnd.oci.image.manifest.v1+json' "$REGISTRY/v2/$PACKAGE/manifests/$slot" &&
     digest=$(layer_digest "$manifest" "$name") && [ -n "$digest" ]; then
     download "$dest" -H "Authorization: Bearer $token" "$REGISTRY/v2/$PACKAGE/blobs/$digest"
     return
   fi
-  download "$dest" "$RELEASE/$name"
+  return 1
 }
 
 # publish <slot> <out-dir>: push what `pack` wrote as the slot's tag. Blobs go

@@ -464,12 +464,8 @@ pub(super) fn violations(metadata: &Metadata) -> Result<Vec<String>, String> {
                 "pipeline package is outside its declared numbered owner: {start}"
             ));
         }
-        let runtime = [
-            super::RUNTIME_ROOT,
-            super::NATIVE_PROVIDER_RUNTIME_ROOT,
-            super::RETAINED_IMAGE_RUNTIME,
-        ]
-        .contains(&start.as_str());
+        let runtime =
+            [super::RUNTIME_ROOT, super::NATIVE_PROVIDER_RUNTIME_ROOT].contains(&start.as_str());
         let representation = under(start, &REPRESENTATIONS);
         if phase.is_none()
             && !runtime
@@ -517,13 +513,10 @@ pub(super) fn violations(metadata: &Metadata) -> Result<Vec<String>, String> {
                         super::PRODUCT_COORDINATOR,
                     ]
                     .contains(&next.as_str());
-                // Only the runtime host (or legacy retained-image leaf in unit tests) may inspect the completed image directly.
-                let reads_retained_image = (start == super::RUNTIME_ROOT
+                // Only the runtime host may inspect the completed image directly.
+                let reads_retained_image = start == super::RUNTIME_ROOT
                     && here == super::RUNTIME_ROOT
-                    && next == native_stages::NATIVE_ARTIFACT)
-                    || (start == super::RETAINED_IMAGE_RUNTIME
-                        && here == super::RETAINED_IMAGE_RUNTIME
-                        && next == native_stages::NATIVE_ARTIFACT);
+                    && next == native_stages::NATIVE_ARTIFACT;
                 if enters_coordinator
                     || (runtime && dependency_phase.is_some() && !reads_retained_image)
                     || forbidden_frontend(start, next)
@@ -548,16 +541,16 @@ mod tests {
     use crate::boundary::{Dependency, Package};
 
     #[test]
-    fn only_the_retained_image_host_may_read_the_completed_image() {
-        let host = super::super::RETAINED_IMAGE_RUNTIME;
-        let core = super::super::RUNTIME_ROOT;
+    fn only_the_runtime_host_may_read_the_completed_image_directly() {
+        let host = super::super::RUNTIME_ROOT;
+        let provider = super::super::NATIVE_PROVIDER_RUNTIME_ROOT;
         let image = native_stages::NATIVE_ARTIFACT;
         let metadata = Metadata {
             workspace_root: "/repo".into(),
             packages: vec![
-                pkg("core", core, &[("image-host", host, None)]),
+                pkg("provider", provider, &[("host", host, None)]),
                 pkg(
-                    "image-host",
+                    "host",
                     host,
                     &[("image", image, None), ("helper", "shared", None)],
                 ),
@@ -574,14 +567,18 @@ mod tests {
         assert!(
             errors
                 .iter()
-                .any(|row| row.contains("core -> image-host -> image"))
+                .any(|row| row.contains("provider -> host -> image"))
         );
         assert!(
             errors
                 .iter()
-                .any(|row| row.contains("image-host -> helper -> driver"))
+                .any(|row| row.contains("host -> helper -> driver"))
         );
-        assert!(!errors.iter().any(|row| row.starts_with("forbidden production dependency: image-host -> image ")));
+        assert!(
+            !errors
+                .iter()
+                .any(|row| row.starts_with("forbidden production dependency: host -> image "))
+        );
     }
 
     /// Any representation-to-stage link is refused, directly or through a helper

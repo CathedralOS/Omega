@@ -111,7 +111,7 @@ pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
         .get("schema")
         .and_then(Value::as_str)
         .ok_or("apps.json missing `schema`")?;
-    if schema != "omega-bench-apps/2" && schema != "omega-bench-apps/1" {
+    if schema != "omega-bench-apps/2" {
         return Err(format!(
             "unsupported apps.json schema `{schema}` (expected `omega-bench-apps/2`)"
         ));
@@ -133,23 +133,16 @@ pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
         let name = required_string("name")?;
         let summary = required_string("summary")?;
         let manifest = required_string("manifest")?;
-        let pillar = app_entry
-            .get("pillar")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let kind = app_entry
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("runtime")
-            .to_owned();
-        let private = app_entry
-            .get("private")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let posix_only = app_entry
-            .get("posix_only")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let required_bool = |key: &str| {
+            app_entry
+                .get(key)
+                .and_then(Value::as_bool)
+                .ok_or_else(|| format!("apps[{app_index}] missing boolean `{key}`"))
+        };
+        let pillar = required_bool("pillar")?;
+        let kind = required_string("kind")?;
+        let private = required_bool("private")?;
+        let posix_only = required_bool("posix_only")?;
         let comparator = app_entry
             .get("comparator")
             .and_then(Value::as_object)
@@ -839,6 +832,20 @@ fn aggregate_stage_medians(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apps_manifest_requires_version_two_and_explicit_fields() {
+        let mut manifest: Value =
+            serde_json::from_str(include_str!("../../bench/apps.json")).unwrap();
+        for key in ["pillar", "kind", "private", "posix_only"] {
+            let mut incomplete = manifest.clone();
+            incomplete["apps"][0].as_object_mut().unwrap().remove(key);
+            let error = parse_apps_manifest(&incomplete.to_string()).unwrap_err();
+            assert!(error.contains(key), "{error}");
+        }
+        manifest["schema"] = "omega-bench-apps/1".into();
+        assert!(parse_apps_manifest(&manifest.to_string()).is_err());
+    }
 
     #[test]
     fn apps_manifest_parses_checked_in_schema() {

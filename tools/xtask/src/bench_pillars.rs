@@ -1504,37 +1504,6 @@ fn run_pillar_tensor(
 // Pillar 5: Omega-Proofs (Formal Proof Corpus via `omega --check`)
 // ---------------------------------------------------------------------------
 
-fn shim_proof_source(raw: &str) -> String {
-    let mut s = raw
-        .replace(
-            "{omega}/language/core/foundation.omg",
-            "{omega}/language/core/proof/foundation.omg",
-        )
-        .replace(
-            "{omega}/language/core/option.omg",
-            "{omega}/language/core/types/option.omg",
-        )
-        .replace("crashes none", "");
-    // Strip retired bare `terminates` clauses (not `terminates?` or `terminates by`).
-    let mut out = String::with_capacity(s.len());
-    for line in s.lines() {
-        let trimmed = line.trim();
-        if trimmed == "terminates" || trimmed == "terminates {" {
-            if trimmed.ends_with('{') {
-                out.push_str("{\n");
-            }
-            continue;
-        }
-        let cleaned = line
-            .replace(" terminates {", " {")
-            .replace(" terminates\r", "");
-        out.push_str(&cleaned);
-        out.push('\n');
-    }
-    s.clear();
-    out
-}
-
 fn proof_family(rel_path: &str) -> (&'static str, &'static str) {
     let norm = rel_path.replace('\\', "/");
     if norm.starts_with("Nat.") || norm.starts_with("Int.") {
@@ -1585,36 +1554,12 @@ fn run_pillar_proofs(
         ));
     }
 
-    let stage = opts.out_dir.join("pillars/scratch_proofs");
-    let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(&stage).map_err(|e| format!("mkdir {}: {e}", stage.display()))?;
-
     let mut files = Vec::new();
     collect_proof_files(&proofs_root, &proofs_root, &mut files);
     if files.is_empty() {
         return Err("omega_proofs contains no .omg files".to_owned());
     }
 
-    // Pass 1: stage every shimmed proof file first so cross-file `use` imports resolve.
-    let mut staged = Vec::with_capacity(files.len());
-    for (proof_relative_path, original_proof_path) in &files {
-        let original_proof_source = fs::read_to_string(original_proof_path)
-            .map_err(|e| format!("read {}: {e}", original_proof_path.display()))?;
-        let shimmed_proof_source = shim_proof_source(&original_proof_source);
-        let staged_proof_path = stage.join(proof_relative_path);
-        if let Some(parent) = staged_proof_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
-        }
-        fs::write(&staged_proof_path, &shimmed_proof_source)
-            .map_err(|e| format!("write {}: {e}", staged_proof_path.display()))?;
-        staged.push((
-            proof_relative_path.as_str(),
-            staged_proof_path,
-            shimmed_proof_source.len() as u64,
-        ));
-    }
-
-    // Pass 2: check every proof file via `omega --check` and aggregate per family.
     let mut fam_bytes: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut fam_ns: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut fam_proved: BTreeMap<&'static str, u64> = BTreeMap::new();
@@ -1625,7 +1570,10 @@ fn run_pillar_proofs(
     let mut total_files = 0u64;
     let mut total_wall_ns = 0u64;
 
-    for (proof_relative_path, staged_proof_path, byte_len) in &staged {
+    for (proof_relative_path, proof_path) in &files {
+        let byte_len = fs::metadata(proof_path)
+            .map_err(|error| format!("stat {}: {error}", proof_path.display()))?
+            .len();
         let (family_id, family_label) = proof_family(proof_relative_path);
         fam_labels.insert(family_id, family_label);
         *fam_total.entry(family_id).or_default() += 1;
@@ -1637,15 +1585,15 @@ fn run_pillar_proofs(
             .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
             .stdin(Stdio::null())
             .args(["--check"])
-            .arg(staged_proof_path)
+            .arg(proof_path)
             .output()
-            .map_err(|e| format!("spawn omega --check {}: {e}", staged_proof_path.display()))?;
+            .map_err(|e| format!("spawn omega --check {}: {e}", proof_path.display()))?;
         let proof_check_nanoseconds = proof_check_started_at.elapsed().as_nanos() as u64;
         if proof_check_output.status.success() {
             total_proved += 1;
             total_wall_ns += proof_check_nanoseconds;
             *fam_proved.entry(family_id).or_default() += 1;
-            *fam_bytes.entry(family_id).or_default() += *byte_len;
+            *fam_bytes.entry(family_id).or_default() += byte_len;
             *fam_ns.entry(family_id).or_default() += proof_check_nanoseconds;
         }
     }

@@ -66,10 +66,7 @@ struct SampleGateReport {
     #[serde(default)]
     dirty_inputs_sha256: Option<String>,
     target: String,
-    #[serde(default)]
-    check_only: bool,
-    #[serde(default)]
-    mode: Option<String>,
+    mode: String,
     #[serde(default)]
     filtered: bool,
     samples: Vec<SampleRow>,
@@ -440,16 +437,7 @@ fn pack_reports(
             ));
         }
 
-        let mode = report.mode.clone().unwrap_or_else(|| {
-            if report.check_only {
-                "check-only".to_owned()
-            } else {
-                "full".to_owned()
-            }
-        });
-        let is_full = !report.check_only
-            && (mode == GateMode::Full.name() || mode == "full")
-            && inventory.covers(&report);
+        let is_full = report.mode == GateMode::Full.name() && inventory.covers(&report);
         if is_full {
             full_gate_targets.insert(report.target.clone());
         }
@@ -499,7 +487,7 @@ fn pack_reports(
             HostStatus {
                 target: report.target.clone(),
                 status: status.to_owned(),
-                mode: Some(mode),
+                mode: Some(report.mode),
                 dirty,
                 report_sha256: Some(digest),
                 counts,
@@ -805,8 +793,7 @@ mod tests {
             commit: commit.to_owned(),
             dirty_inputs_sha256: dirty.map(str::to_owned),
             target: target.to_owned(),
-            check_only: false,
-            mode: Some(GateMode::Full.name().to_owned()),
+            mode: GateMode::Full.name().to_owned(),
             filtered: false,
             samples: vec![
                 SampleRow {
@@ -852,6 +839,12 @@ mod tests {
     }
 
     #[test]
+    fn gate_report_requires_a_mode() {
+        let report = r#"{"commit":"abc","target":"linux_x86_64","check_only":false,"samples":[]}"#;
+        assert!(serde_json::from_str::<SampleGateReport>(report).is_err());
+    }
+
+    #[test]
     fn only_complete_full_runs_can_close_sample_gates() {
         let check = |modify: fn(&mut SampleGateReport), expected: &str| {
             let mut report = sample_report("aaa", "linux_x86_64", None);
@@ -878,8 +871,7 @@ mod tests {
             }
         };
         check(|r| r.samples.reverse(), "pass");
-        check(|r| r.mode = Some("full".to_owned()), "pass");
-        check(|r| r.mode = None, "pass");
+        check(|r| r.mode = "full".to_owned(), "open");
         check(|r| r.samples.truncate(1), "open");
         check(|r| r.samples.clear(), "open");
         check(
@@ -888,8 +880,8 @@ mod tests {
         );
         check(|r| r.samples[1].sample = "unrelated".to_owned(), "open");
         check(|r| r.filtered = true, "open");
-        check(|r| r.check_only = true, "open");
-        check(|r| r.mode = Some("source-only".to_owned()), "open");
+        check(|r| r.mode = GateMode::CheckOnly.name().to_owned(), "open");
+        check(|r| r.mode = GateMode::SourceOnly.name().to_owned(), "open");
         check(|r| r.dirty_inputs_sha256 = Some("dirty".to_owned()), "open");
         check(|r| r.commit = "other".to_owned(), "open");
     }

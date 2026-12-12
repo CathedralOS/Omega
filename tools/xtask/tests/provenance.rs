@@ -318,19 +318,6 @@ impl WorktreeInterval {
         Self::git(&repository, &["init", "-b", "main"], early);
         Self::git(&repository, &["add", "."], early);
         Self::git(&repository, &["commit", "-m", "initial"], early);
-        let initial = Self::git(&repository, &["rev-parse", "HEAD"], early);
-        Self::git(
-            &repository,
-            &["commit", "--allow-empty", "-m", "previous outcome"],
-            early,
-        );
-        let previous = Self::git(&repository, &["rev-parse", "HEAD"], early);
-        Self::git(&repository, &["checkout", "--detach", &initial], early);
-        Self::git(
-            &repository,
-            &["commit", "--allow-empty", "-m", "peer main"],
-            early,
-        );
         let base = Self::git(&repository, &["rev-parse", "HEAD"], early);
         Self::git(
             &repository,
@@ -345,14 +332,9 @@ impl WorktreeInterval {
                 "add",
                 "--detach",
                 worker.to_str().unwrap(),
-                &previous,
+                &base,
             ],
             early,
-        );
-        Self::git(
-            &worker,
-            &["checkout", "--detach", &base],
-            "2026-01-02T00:00:00Z",
         );
         let git_dir = PathBuf::from(Self::git(
             &worker,
@@ -360,6 +342,11 @@ impl WorktreeInterval {
             early,
         ));
         fs::write(git_dir.join("topic"), "tools-owned-lease\n").unwrap();
+        fs::write(
+            git_dir.join("omega-work-interval.json"),
+            serde_json::json!({"version":1,"source":base,"started_epoch":1767312000}).to_string(),
+        )
+        .unwrap();
         Self {
             transcripts,
             repository,
@@ -428,318 +415,6 @@ impl WorktreeInterval {
             String::from_utf8_lossy(&output.stderr)
         );
         String::from_utf8(output.stdout).unwrap()
-    }
-}
-
-#[test]
-fn legacy_interval_survives_peer_main_checkpoints_and_rebase_without_prior_outcomes() {
-    let fixture = WorktreeInterval::new();
-    fixture.transcript(Some("2026-01-03T00:00:00Z"));
-    let ancestor = WorktreeInterval::git(
-        &fixture.worker,
-        &["rev-parse", "HEAD^"],
-        "2026-01-02T01:00:00Z",
-    );
-    WorktreeInterval::git(
-        &fixture.worker,
-        &["checkout", "--detach", &ancestor],
-        "2026-01-02T01:00:00Z",
-    );
-    WorktreeInterval::git(
-        &fixture.worker,
-        &["checkout", "--detach", &fixture.base],
-        "2026-01-02T02:00:00Z",
-    );
-    fs::write(fixture.worker.join("owned-wip"), "preserved").unwrap();
-    let audit = fixture.audit();
-    assert!(audit.contains("Tokens: 10 in (2 cached), 1 out"), "{audit}");
-    let interval = fs::read(fixture.git_dir.join("omega-work-interval.json")).unwrap();
-    assert_eq!(
-        fs::read_to_string(fixture.worker.join("owned-wip")).unwrap(),
-        "preserved"
-    );
-    WorktreeInterval::git(
-        &fixture.repository,
-        &["commit", "--allow-empty", "-m", "advance only remote main"],
-        "2026-01-04T00:00:00Z",
-    );
-    let peer = WorktreeInterval::git(
-        &fixture.repository,
-        &["rev-parse", "HEAD"],
-        "2026-01-04T00:00:00Z",
-    );
-    WorktreeInterval::git(
-        &fixture.repository,
-        &["update-ref", "refs/remotes/origin/main", &peer],
-        "2026-01-04T00:00:00Z",
-    );
-    assert_eq!(
-        fixture.audit(),
-        audit,
-        "a peer fetch must not change one interval's counts"
-    );
-    WorktreeInterval::git(
-        &fixture.worker,
-        &["add", "owned-wip"],
-        "2026-01-04T00:00:00Z",
-    );
-    WorktreeInterval::git(
-        &fixture.worker,
-        &["commit", "-m", "checkpoint"],
-        "2026-01-04T00:00:00Z",
-    );
-    assert_eq!(fixture.audit(), audit);
-    WorktreeInterval::git(&fixture.worker, &["rebase", &peer], "2026-01-05T00:00:00Z");
-    assert_eq!(fixture.audit(), audit);
-    assert_eq!(
-        fs::read(fixture.git_dir.join("omega-work-interval.json")).unwrap(),
-        interval
-    );
-    fs::remove_file(fixture.git_dir.join("omega-work-interval.json")).unwrap();
-    assert_eq!(
-        fixture.audit(),
-        audit,
-        "legacy migration after rebase keeps the original source boundary"
-    );
-    let full = fixture.command(&fixture.worker, &["provenance", "--full-session"]);
-    assert!(
-        String::from_utf8(full.stdout)
-            .unwrap()
-            .contains("Tokens: 110 in (4 cached), 2 out")
-    );
-}
-
-#[test]
-fn legacy_interval_keeps_the_real_checkout_boundary_through_helper_cherry_picks() {
-    let fixture = WorktreeInterval::new();
-    fixture.transcript(Some("2026-01-03T00:00:00Z"));
-    fixture.append_usage("2026-01-06T00:00:00Z", 20);
-    for label in ["first", "second"] {
-        fs::write(fixture.repository.join(label), label).unwrap();
-        WorktreeInterval::git(&fixture.repository, &["add", label], "2026-01-04T00:00:00Z");
-        WorktreeInterval::git(
-            &fixture.repository,
-            &["commit", "-m", label],
-            "2026-01-04T00:00:00Z",
-        );
-        let helper = WorktreeInterval::git(
-            &fixture.repository,
-            &["rev-parse", "HEAD"],
-            "2026-01-04T00:00:00Z",
-        );
-        WorktreeInterval::git(
-            &fixture.worker,
-            &["cherry-pick", &helper],
-            "2026-01-05T00:00:00Z",
-        );
-    }
-    assert!(!fixture.git_dir.join("omega-work-interval.json").exists());
-    let audit = fixture.audit();
-    assert!(audit.contains("Tokens: 30 in (4 cached), 2 out"), "{audit}");
-    let interval: serde_json::Value = serde_json::from_slice(
-        &fs::read(fixture.git_dir.join("omega-work-interval.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(interval["source"], fixture.base);
-    assert_eq!(interval["started_epoch"], 1_767_312_000_i64);
-    assert_eq!(
-        fixture.audit(),
-        audit,
-        "adoption persists the original checkout boundary"
-    );
-}
-
-#[test]
-fn a_cherry_pick_label_cannot_hide_a_skipped_parent_or_merge() {
-    for merge in [false, true] {
-        let fixture = WorktreeInterval::new();
-        fixture.transcript(Some("2026-01-03T00:00:00Z"));
-        for label in ["first helper", "second helper"] {
-            WorktreeInterval::git(
-                &fixture.repository,
-                &["commit", "--allow-empty", "-m", label],
-                "2026-01-04T00:00:00Z",
-            );
-        }
-        let helper = WorktreeInterval::git(
-            &fixture.repository,
-            &["rev-parse", "HEAD"],
-            "2026-01-04T00:00:00Z",
-        );
-        let source = if merge {
-            let tree = WorktreeInterval::git(
-                &fixture.repository,
-                &["rev-parse", "HEAD^{tree}"],
-                "2026-01-04T00:00:00Z",
-            );
-            WorktreeInterval::git(
-                &fixture.repository,
-                &[
-                    "commit-tree",
-                    &tree,
-                    "-p",
-                    &fixture.base,
-                    "-p",
-                    &helper,
-                    "-m",
-                    "not a single-parent checkpoint",
-                ],
-                "2026-01-04T00:00:00Z",
-            )
-        } else {
-            helper
-        };
-        WorktreeInterval::git(
-            &fixture.worker,
-            &[
-                "update-ref",
-                "-m",
-                "cherry-pick: relabelled transition",
-                "HEAD",
-                &source,
-                &fixture.base,
-            ],
-            "2026-01-05T00:00:00Z",
-        );
-        let output = fixture.command(&fixture.worker, &["provenance", "--allow-unavailable"]);
-        assert!(!output.status.success());
-        assert!(output.stdout.is_empty());
-        assert!(
-            String::from_utf8(output.stderr)
-                .unwrap()
-                .contains("unverifiable cherry-pick checkpoint")
-        );
-        assert!(!fixture.git_dir.join("omega-work-interval.json").exists());
-    }
-}
-
-#[test]
-fn legacy_interval_keeps_the_real_checkout_boundary_through_an_integration_merge() {
-    let fixture = WorktreeInterval::new();
-    fixture.transcript(Some("2026-01-03T00:00:00Z"));
-    fixture.append_usage("2026-01-06T00:00:00Z", 20);
-    WorktreeInterval::git(
-        &fixture.worker,
-        &["commit", "--allow-empty", "-m", "owned checkpoint"],
-        "2026-01-04T00:00:00Z",
-    );
-    let owned = WorktreeInterval::git(
-        &fixture.worker,
-        &["rev-parse", "HEAD"],
-        "2026-01-04T00:00:00Z",
-    );
-    fs::write(
-        fixture.repository.join("helper"),
-        "integration prerequisite\n",
-    )
-    .unwrap();
-    WorktreeInterval::git(
-        &fixture.repository,
-        &["add", "helper"],
-        "2026-01-04T00:00:00Z",
-    );
-    WorktreeInterval::git(
-        &fixture.repository,
-        &["commit", "-m", "published prerequisite"],
-        "2026-01-04T00:00:00Z",
-    );
-    let helper = WorktreeInterval::git(
-        &fixture.repository,
-        &["rev-parse", "HEAD"],
-        "2026-01-04T00:00:00Z",
-    );
-    WorktreeInterval::git(
-        &fixture.worker,
-        &["merge", "--no-ff", "--no-edit", &helper],
-        "2026-01-05T00:00:00Z",
-    );
-    let parents = WorktreeInterval::git(
-        &fixture.worker,
-        &["show", "-s", "--format=%P", "HEAD"],
-        "2026-01-05T00:00:00Z",
-    );
-    assert!(
-        parents
-            .split_whitespace()
-            .eq([owned.as_str(), helper.as_str()])
-    );
-    assert!(!fixture.git_dir.join("omega-work-interval.json").exists());
-    let audit = fixture.audit();
-    assert!(audit.contains("Tokens: 30 in (4 cached), 2 out"), "{audit}");
-    let interval: serde_json::Value = serde_json::from_slice(
-        &fs::read(fixture.git_dir.join("omega-work-interval.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(interval["source"], fixture.base);
-    assert_eq!(interval["started_epoch"], 1_767_312_000_i64);
-    assert_eq!(fixture.audit(), audit);
-}
-
-#[test]
-fn a_merge_label_requires_multiple_parents_and_the_owned_first_parent() {
-    for layout in [
-        "root",
-        "single-parent",
-        "skipped-parent",
-        "owned-second-parent",
-    ] {
-        let fixture = WorktreeInterval::new();
-        fixture.transcript(Some("2026-01-03T00:00:00Z"));
-        for label in ["first helper", "second helper"] {
-            WorktreeInterval::git(
-                &fixture.repository,
-                &["commit", "--allow-empty", "-m", label],
-                "2026-01-04T00:00:00Z",
-            );
-        }
-        let helper = WorktreeInterval::git(
-            &fixture.repository,
-            &["rev-parse", "HEAD"],
-            "2026-01-04T00:00:00Z",
-        );
-        let tree = WorktreeInterval::git(
-            &fixture.repository,
-            &["rev-parse", "HEAD^{tree}"],
-            "2026-01-04T00:00:00Z",
-        );
-        let source = if layout == "skipped-parent" {
-            helper.clone()
-        } else {
-            let mut arguments = vec!["commit-tree", tree.as_str()];
-            if layout == "owned-second-parent" {
-                arguments.extend(["-p", helper.as_str()]);
-            }
-            if layout != "root" {
-                arguments.extend(["-p", fixture.base.as_str()]);
-            }
-            arguments.extend(["-m", "forged merge label"]);
-            WorktreeInterval::git(&fixture.repository, &arguments, "2026-01-04T00:00:00Z")
-        };
-        WorktreeInterval::git(
-            &fixture.worker,
-            &[
-                "update-ref",
-                "-m",
-                "merge forged: Merge made by the 'ort' strategy.",
-                "HEAD",
-                &source,
-                &fixture.base,
-            ],
-            "2026-01-05T00:00:00Z",
-        );
-        let output = fixture.command(&fixture.worker, &["provenance", "--allow-unavailable"]);
-        assert!(!output.status.success(), "{layout}");
-        assert!(output.stdout.is_empty(), "{layout}");
-        assert!(
-            String::from_utf8(output.stderr)
-                .unwrap()
-                .contains("unverifiable merge checkpoint"),
-            "{layout}",
-        );
-        assert!(
-            !fixture.git_dir.join("omega-work-interval.json").exists(),
-            "{layout}"
-        );
     }
 }
 
@@ -862,22 +537,13 @@ fn empty_or_unidentified_interval_never_silently_audits_the_full_session() {
                 .contains("Tokens: 100 in")
         );
     }
-    let ambiguous = WorktreeInterval::new();
-    ambiguous.transcript(Some("2026-01-03T00:00:00Z"));
-    WorktreeInterval::git(
-        &ambiguous.worker,
-        &["checkout", "--detach", "HEAD^"],
-        "2026-01-02T01:00:00Z",
-    );
-    let output = ambiguous.command(&ambiguous.worker, &["provenance"]);
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("ambiguous related checkout")
-    );
-    assert!(!ambiguous.git_dir.join("omega-work-interval.json").exists());
+    let interval = fixture.git_dir.join("omega-work-interval.json");
+    fs::remove_file(&interval).unwrap();
+    let missing = fixture.command(&fixture.worker, &["provenance"]);
+    assert!(!missing.status.success());
+    assert!(missing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("cannot read work interval"));
+    assert!(!interval.exists());
     for source in ["not-a-commit".to_owned(), "f".repeat(40)] {
         fs::write(
             fixture.git_dir.join("omega-work-interval.json"),

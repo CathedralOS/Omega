@@ -86,7 +86,7 @@ pub(super) fn subject_violations(subject: &str, allowed: &BTreeSet<String>) -> V
 pub(super) fn provenance_violations(body: &str) -> Vec<String> {
     for line in body.lines() {
         if let Some(rest) = line.strip_prefix("Agent: ") {
-            let name = rest.split([',', '|']).next().unwrap_or("").trim();
+            let name = rest.split('|').next().unwrap_or("").trim();
             if AGENT_NAMES.contains(&name) {
                 return Vec::new();
             }

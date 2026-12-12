@@ -7,9 +7,7 @@ use std::{fs, path::Path};
 struct Report {
     commit: String,
     target: String,
-    #[serde(default)]
-    check_only: bool,
-    mode: Option<String>,
+    mode: String,
     samples: Vec<Row>,
 }
 
@@ -68,11 +66,7 @@ pub(super) fn summarize(path: &Path) -> Result<(), String> {
         "{} {} {}: {failures} failed of {} samples",
         report.commit,
         report.target,
-        report.mode.as_deref().unwrap_or(if report.check_only {
-            "check-only"
-        } else {
-            "full gate"
-        }),
+        report.mode,
         report.samples.len()
     );
     println!("count\tfirst diagnostic or gate failure\texample");
@@ -85,6 +79,12 @@ pub(super) fn summarize(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_requires_a_mode() {
+        let report = r#"{"commit":"abc","target":"linux_x86_64","check_only":false,"samples":[]}"#;
+        assert!(serde_json::from_str::<Report>(report).is_err());
+    }
 
     #[test]
     fn groups_names_across_gate_phases_and_keeps_exit_codes() {
