@@ -9,6 +9,7 @@ data GroundBuildValue {
     case Source(selection: GroundSource);
     case Description(selection: GroundSource);
     case Registration;
+    case FunctionField(signature: i32);
     case Service(reference: GroundServiceReference);
     case ServiceArray(first: i32, count: i32);
     case SharedServices(first: i32, count: i32);
@@ -379,6 +380,20 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         }
     }
     machine native_non_alpha(target: i32) {
+        let locator: OmegaExpressionSyntax = self.parser.expressions[self.parser.call_arguments[call.first_argument + 2]];
+        transition locator.kind {
+            OmegaExpressionKind::Path -> return (self.provider_path(source, handle,
+                self.parser.static_machine_arguments[call.first_machine_argument]) == 1) &&
+                (self.native_local(source, machine_id, offset, call, target) == 1)
+            OmegaExpressionKind::Integer -> literal_locator(target)
+            OmegaExpressionKind::StructLiteral -> tagged_locator(target, self.parser.struct_literals[locator.payload0])
+            _ -> return 0
+        }
+    }
+    machine tagged_locator(target: i32, literal: OmegaStructLiteralSyntax) {
+        transition literal.type_member_count == 2 { true -> literal_locator(target) _ -> return 0 }
+    }
+    machine literal_locator(target: i32) {
         transition (target > 0) && (target <= 12) &&
             (self.native_locator(source, target, self.parser.call_arguments[call.first_argument + 2]) == 1) {
             true -> native_slot(self.parser.static_machine_arguments[call.first_machine_argument])
@@ -404,7 +419,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         return self.native_applied_slot(source, handle, root);
     }
     machine native_service(service_id: i32, method: OmegaRelativeSpan, required_static_args: i32) {
-        transition (service_id >= 0) && (self.service_has_requirement(source, service_id, method, required_static_args) == 1) {
+        transition (service_id >= 0) && (self.service_requirement(source, service_id, method, required_static_args) >= 0) {
             true -> return 1
             _ -> return 0
         }
@@ -851,7 +866,7 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
         }
     }
     machine typed(offset: i32, local: i32, annotation: i32, value: GroundBuildValue) {
-        transition self.build_value_matches(source, annotation, value) {
+        transition self.build_value_matches(source, body, annotation, value) {
             1 -> store(offset, local, value)
             _ -> finish(0)
         }
@@ -1158,27 +1173,27 @@ machine OmegaScalarCompiler::native_applied_slot(@mutable self, source: @[u8],
         }
     }
     machine check_service(service_id: i32, method: OmegaRelativeSpan, args: i32) {
-        transition (service_id >= 0) && (self.service_has_requirement(source, service_id, method, args) == 1) {
+        transition (service_id >= 0) && (self.service_requirement(source, service_id, method, args) >= 0) {
             true -> return 1
             _ -> return 0
         }
     }
 }
 
-machine OmegaScalarCompiler::service_has_requirement(@mutable self, source: @[u8], service_id: i32,
+machine OmegaScalarCompiler::service_requirement(@mutable self, source: @[u8], service_id: i32,
     method: OmegaRelativeSpan, required_static_args: i32) -> i32 {
     let row: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[service_id];
     transition true { true -> scan(0, row.first_requirement, row.requirement_count) }
     machine scan(index: i32, first: i32, count: i32) {
         transition index < count {
             true -> check(index, first, count, self.parser.callable_signatures[first + index])
-            _ -> return 0
+            _ -> return -1
         }
     }
     machine check(index: i32, first: i32, count: i32, req: OmegaCallableSignatureSyntax) {
         transition (self.parser.sources.equal_name(source, method, req.name) == 1) &&
             ((required_static_args == 0) || (req.static_parameter_count >= required_static_args)) {
-            true -> return 1
+            true -> return first + index
             _ -> scan(index + 1, first, count)
         }
     }

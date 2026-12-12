@@ -94,12 +94,19 @@ machine OmegaScalarCompiler::build_prior_local(@mutable self, source: @[u8], bod
     }
 }
 
-machine OmegaScalarCompiler::build_value_matches(@mutable self, source: @[u8], annotation: i32, value: GroundBuildValue) -> i32 {
+machine OmegaScalarCompiler::build_value_matches(@mutable self, source: @[u8], body: OmegaMachineStateSyntax, annotation: i32, value: GroundBuildValue) -> i32 {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[annotation];
     transition row.kind {
         OmegaTypeReferenceKind::Named -> named(row.payload0, row.payload1)
         OmegaTypeReferenceKind::FixedArray -> array(row)
+        OmegaTypeReferenceKind::NamedWithLifetimes -> reflected(row)
         _ -> return 0
+    }
+    machine reflected(row: OmegaTypeReferenceSyntax) {
+        transition value {
+            GroundBuildValue::FunctionField{signature} -> return self.function_field_type(source, body, row)
+            _ -> return 0
+        }
     }
     machine array(row: OmegaTypeReferenceSyntax) {
         transition value { GroundBuildValue::ServiceArray{first, count} -> element(row, count) _ -> return 0 }
@@ -286,7 +293,7 @@ machine OmegaScalarCompiler::build_source_value(@mutable self, source: @[u8], in
     transition (value.type_member_count == 2) && (value.field_count == 1) && (value.has_omission == 0) {
         true -> constructor(self.parser.members[value.first_type_member], self.parser.members[value.first_type_member + 1],
             self.parser.struct_literal_fields[value.first_field])
-        _ -> return GroundBuildValue::Invalid
+        _ -> return self.function_field_value(source, value)
     }
     machine constructor(type_name: OmegaRelativeSpan, tag: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
         transition (self.build_spelling(source, type_name, "Source") == 1) && (self.read_query(source, type_name.start, tag.end) == 2) {

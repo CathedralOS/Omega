@@ -418,6 +418,60 @@ def rooted_application_cases():
     yield binding('non-string', operation.replace(b'"path_open"', b'42'))
     yield binding('inactive-invalid', b'} machine unused(builder:@mutable BuildPlan){' + slot + b'0);')
 
+    # A function table selector is checked even when the target is inert.
+    table_files = [
+        ('process/external_binding.omg',
+         b"use types/reflect.omg as reflection; public data FunctionFieldBinding<'text> {"
+         b"table:|reflection|::ParameterInfo<'text>; field:|reflection|::FieldInfo<'text>; }"),
+        ('types/reflect.omg',
+         b"public data ParameterInfo<'text>{ bytes:@'text [u8]; } public data FieldInfo<'text>{ bytes:@'text [u8]; } "
+         b'public machine parameter(declaration: ())->ParameterInfo crashes Trap { crash Trap; } '
+         b'public machine field(declaration: ())->FieldInfo crashes Trap { crash Trap; }'),
+        ('memory/c_layout.omg', b'public data Storage<T>{ value:T; } public data CLayout<T> = Storage<T>;'),
+        ('tables.omg', b'use memory/c_layout.omg; public data Fields { read:address; status:u64; } '
+                       b'public data Other { read:address; } public data Table = |c_layout|::CLayout<Fields>;'),
+        ('firmware.omg', b'use tables.omg; public boundary trait Firmware { '
+                         b'machine read(this:@|tables|::Fields,value:u64)->u64 reaches Firmware; '
+                         b'machine next(value:u64,this:@|tables|::Table)->u64 reaches Firmware; '
+                         b'machine consume(this:|tables|::Fields)->u64 reaches Firmware; }'),
+    ]
+    imports = (b'use {omega}/language/core/firmware.omg; use {omega}/language/core/tables.omg; '
+               b'use {omega}/language/core/process/external_binding.omg as native; '
+               b'use {omega}/language/core/types/reflect.omg as reflect; ')
+    formal = b'table:|reflect|::parameter(|firmware|::Firmware::read::this)'
+    address = b'field:|reflect|::field(|tables|::Fields::read)'
+    local = (b"let slot:|native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {"
+             + formal + b',' + address + b'};')
+    issue = b'Build::bind_native::<|firmware|::Firmware::read>(builder,uefi_x86_64,slot);'
+    def table_case(name, body, outcome='root', *, helper=b'', prefix=imports, others=()):
+        build = prefix + config[:-1].replace(b'build(', b"build<'selection>(") + body + b'}' + helper
+        return trial('build-table-' + name, build, outcome=outcome, core_files=table_files, application_files=others)
+
+    yield table_case('direct', local + issue, 42)
+    yield table_case('reordered', local.replace(formal + b',' + address, address + b',' + formal) + issue, 42)
+    yield table_case('layout', (local + issue).replace(b'Firmware::read', b'Firmware::next'), 42)
+    yield table_case('unbound', issue)
+    yield table_case('too-late', issue + local)
+    yield table_case('wrong-local', b'let slot: Source = Source::Bundled{name:"system"};' + issue)
+    yield table_case('wrong-parameter', local.replace(b'::this', b'::value') + issue)
+    yield table_case('unknown-parameter', local.replace(b'::this', b'::unknown') + issue)
+    yield table_case('different-slot', local + issue.replace(b'Firmware::read', b'Firmware::next'))
+    yield table_case('unborrowed', (local + issue).replace(b'Firmware::read', b'Firmware::consume'))
+    yield table_case('wrong-owner', local.replace(b'Fields::read', b'Other::read') + issue)
+    yield table_case('wrong-field', local.replace(b'Fields::read', b'Fields::status') + issue)
+    yield table_case('missing-field', local.replace(b'Fields::read', b'Fields::absent') + issue)
+    yield table_case('wrong-reflection', local.replace(b'::parameter(', b'::field(') + issue)
+    yield table_case('spoofed-reflection', local + issue,
+                     prefix=imports.replace(b'{omega}/language/core/types/reflect.omg', b'impostor.omg'),
+                     others=[('impostor.omg', table_files[1][1])])
+    yield table_case('duplicate-field', local.replace(b'field:', b'table:') + issue)
+    yield table_case('unknown-lifetime', local.replace(b"'selection", b"'missing") + issue)
+    yield table_case('alpha', local + issue.replace(b'uefi_x86_64', b'alpha_bootstrap'))
+    yield table_case('wasm', local + issue.replace(b'uefi_x86_64', b'wasm32_wasi'))
+    helper = b"machine other<'selection>(builder:@mutable BuildPlan){"
+    yield table_case('unreached-invalid', b'', helper=helper + local.replace(b'Fields::read', b'Other::read') + issue + b'}')
+    yield table_case('other-scope', issue, helper=helper + local + b'}')
+
     yield trial('literal-in-service-position', config.replace(b'|process_exit|::ProcessExit,', b'4096,'))
     yield trial('literal-in-provider-position', config.replace(b'|main_file|::NativeProcessExit>', b'true>'))
     yield trial('build-bound-entry', outcome=42)

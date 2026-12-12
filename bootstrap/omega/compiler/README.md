@@ -2144,3 +2144,12 @@ For standalone process entry lowering (`source/application/construction/main.omg
   decoding. The same import cannot bind a desktop, UEFI or Alpha target.
   This checks an inert Build selection. It supplies no import to Alpha
   and does not support WebAssembly exports or computed coordinates.
+- check a named `FunctionFieldBinding` in a ground Build helper. The
+  `parameter` selector must identify a readable borrow in the bound
+  requirement. The `field` selector must name a plain `address` field of
+  that record or of the record inside its direct core `CLayout` alias.
+  Resolution uses the declaring file of each reference. Only earlier
+  immutable locals of this helper may supply a named locator. The Alpha
+  constructor checks these inert descriptions even in uncalled helpers.
+  It does not implement foreign dispatch, compute a physical offset,
+  execute a calling plan or confer access to a table.
