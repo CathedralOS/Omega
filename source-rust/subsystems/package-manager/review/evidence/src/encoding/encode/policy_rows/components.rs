@@ -24,6 +24,7 @@ pub(super) fn terminal(
         target: _,
         services,
     } = policy;
+    let acceptance_only = builder.is_acceptance_only();
     for value in services {
         let PackagePolicyTerminalService {
             service,
@@ -32,22 +33,24 @@ pub(super) fn terminal(
             methods,
             permissions,
         } = value;
-        builder.push(
-            PackagePolicyRowKind::TerminalService,
-            false,
-            false,
-            |encoder| encode_service(encoder, service),
-            |encoder| {
-                encoder.field("service", |encoder| encode_service(encoder, service))?;
-                encoder.field("static_parameters", |encoder| {
-                    encoder.sequence(static_parameters, public_api::type_parameter)
-                })?;
-                encoder.u32_field("lifetime_parameter_count", *lifetime_parameter_count)?;
-                encoder.field("methods", |encoder| {
-                    encoder.sequence(methods, selected_providers::encode_service_method)
-                })
-            },
-        )?;
+        if !acceptance_only {
+            builder.push(
+                PackagePolicyRowKind::TerminalService,
+                false,
+                false,
+                |encoder| encode_service(encoder, service),
+                |encoder| {
+                    encoder.field("service", |encoder| encode_service(encoder, service))?;
+                    encoder.field("static_parameters", |encoder| {
+                        encoder.sequence(static_parameters, public_api::type_parameter)
+                    })?;
+                    encoder.u32_field("lifetime_parameter_count", *lifetime_parameter_count)?;
+                    encoder.field("methods", |encoder| {
+                        encoder.sequence(methods, selected_providers::encode_service_method)
+                    })
+                },
+            )?;
+        }
         for permission in permissions {
             terminal_permission(builder, service, permission)?;
         }
@@ -79,6 +82,9 @@ pub(super) fn representation(
     builder: &mut Builder,
     policy: &PackagePolicyRepresentation,
 ) -> Result<(), PackageReviewEncodingError> {
+    if builder.is_acceptance_only() {
+        return Ok(());
+    }
     let PackagePolicyRepresentation {
         package: _,
         target,

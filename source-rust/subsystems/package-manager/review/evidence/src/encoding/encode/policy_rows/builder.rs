@@ -66,6 +66,10 @@ impl Builder {
         self.limits.maximum_sequence_elements - self.usage.sequence_elements
     }
 
+    pub(super) fn is_acceptance_only(&self) -> bool {
+        self.acceptance_only
+    }
+
     fn charge_elements(&mut self, remaining: usize) {
         self.usage.sequence_elements = self.limits.maximum_sequence_elements - remaining;
     }

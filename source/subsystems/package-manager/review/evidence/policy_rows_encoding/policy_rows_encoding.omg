@@ -1,0 +1,562 @@
+// Bounded package policy row counting, schema version selection, acceptance-only
+// projection filtering, storage/element budget accounting, and sorted unique
+// coordinate finalization.
+// 1:1 port of review/evidence/src/encoding/encode/policy_rows/{policy_rows.rs,assembly.rs,builder.rs,components.rs,declarations.rs}.
+
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 12u16;
+
+// Baseline schema versions (`review/evidence/src/encoding/mod.rs`).
+public const BASELINE_WITHOUT_STRUCTURAL_PARAMETERS: u16 = 61u16;
+public const BASELINE_WITH_STRUCTURAL_PARAMETERS: u16 = 62u16;
+public const BASELINE_WITH_PROVIDER_APPLICATION_GRANTS: u16 = 63u16;
+public const BASELINE_WITH_TYPE_ALIASES: u16 = 64u16;
+public const BASELINE_WITH_CARRIED_TYPES: u16 = 65u16;
+public const BASELINE_WITH_APPLIED_SERVICES: u16 = 66u16;
+public const BASELINE_WITH_UNUSED_GENERIC_IMPORTS: u16 = 67u16;
+public const BASELINE_WITH_NETWORK_AUTHORITY: u16 = 69u16;
+public const BASELINE_WITH_DATAGRAM_REPLIES: u16 = 70u16;
+public const BASELINE_WITH_DOMAIN_REQUIREMENTS: u16 = 71u16;
+public const BASELINE_WITH_APPLIED_PROVIDERS: u16 = 72u16;
+public const BASELINE_WITH_PATH_PROGRAM_LAUNCH: u16 = 73u16;
+public const BASELINE_WITH_DOMAIN_ACCESS_PLANS: u16 = 74u16;
+public const BASELINE_WITH_DOMAIN_USES: u16 = 75u16;
+public const BASELINE_WITH_PROJECTED_BORROWS: u16 = 76u16;
+public const BASELINE_WITH_MATHEMATICAL_DEFINITIONS: u16 = 79u16;
+
+// Canonical PackagePolicyRowKind tags.
+public const KIND_HEADER: u8 = 0u8;
+public const KIND_PUBLIC_TRAIT: u8 = 1u8;
+public const KIND_PUBLIC_CONFORMANCE: u8 = 2u8;
+public const KIND_PUBLIC_DOMAIN: u8 = 3u8;
+public const KIND_PUBLIC_PROPOSITION: u8 = 4u8;
+public const KIND_PUBLIC_CONST: u8 = 5u8;
+public const KIND_PUBLIC_OPERATOR: u8 = 6u8;
+public const KIND_PUBLIC_DATA: u8 = 7u8;
+public const KIND_CALLABLE: u8 = 8u8;
+public const KIND_SELECTED_PROVIDER_ASSOCIATION: u8 = 9u8;
+public const KIND_TERMINAL_SERVICE: u8 = 10u8;
+public const KIND_TERMINAL_PERMISSION: u8 = 11u8;
+public const KIND_REPRESENTATION_TARGET: u8 = 12u8;
+public const KIND_REPRESENTATION_DECLARATION: u8 = 13u8;
+public const KIND_REPRESENTATION_AVAILABILITY: u8 = 14u8;
+public const KIND_REPRESENTATION_SELECTION: u8 = 15u8;
+public const KIND_REPRESENTATION_DEMAND: u8 = 16u8;
+public const KIND_NATIVE_BINDING: u8 = 17u8;
+public const KIND_EXTERNAL_SUPPLY: u8 = 18u8;
+public const KIND_DANGEROUS_CAPABILITY: u8 = 19u8;
+public const KIND_DANGEROUS_SLACK: u8 = 20u8;
+public const KIND_SEMANTIC_DEPENDENCY: u8 = 21u8;
+public const KIND_SYMBOLIC_BOUNDARY_DEMAND: u8 = 22u8;
+public const KIND_RESTRICTED_BUILD_REQUEST: u8 = 23u8;
+public const KIND_PUBLIC_TYPE_ALIAS: u8 = 24u8;
+public const KIND_SERVICE_AUDIT: u8 = 25u8;
+public const KIND_DOMAIN_ISSUANCE: u8 = 26u8;
+public const KIND_COMPONENT_ASSUMPTION: u8 = 27u8;
+public const KIND_PUBLIC_MATHEMATICAL_DEFINITION: u8 = 28u8;
+
+// RestrictedBuildOperation tags for `restricted_request_schema`.
+public const OP_OTHER: u8 = 0u8;
+public const OP_PROGRAM_LAUNCH: u8 = 1u8;
+public const OP_RECEIVE_DATAGRAM: u8 = 2u8;
+public const OP_SEND_DATAGRAM: u8 = 3u8;
+
+// Builder error codes.
+public const ERR_OK: u8 = 0u8;
+public const ERR_ROW_COUNT_CEILING: u8 = 1u8;
+public const ERR_OWNED_BYTES_EXCEEDED: u8 = 2u8;
+public const ERR_SEQUENCE_ELEMENTS_EXCEEDED: u8 = 3u8;
+public const ERR_SIZE_MISMATCH: u8 = 4u8;
+public const ERR_PROJECTION_COUNT_MISMATCH: u8 = 5u8;
+public const ERR_DUPLICATE_COORDINATE: u8 = 6u8;
+public const ERR_OVERFLOW: u8 = 7u8;
+
+public const MAX_ROWS: u64 = 16u64;
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public data BaselineCounts [copy] {
+    traits: u64;
+    conformances: u64;
+    domains: u64;
+    restricted_issuance_domains: u64;
+    propositions: u64;
+    consts: u64;
+    operators: u64;
+    data_decls: u64;
+    type_aliases: u64;
+    mathematical_definitions: u64;
+    callables: u64;
+    acceptance_callables: u64;
+    terminal_services: u64;
+    terminal_permissions: u64;
+    repr_declarations: u64;
+    repr_producer_availability: u64;
+    repr_selected_availability: u64;
+    repr_demands: u64;
+    external_supplies: u64;
+    native_bindings: u64;
+    dangerous_capabilities: u64;
+    slack_uses: u64;
+    semantic_dependencies: u64;
+    boundary_demands: u64;
+    restricted_build_requests: u64;
+    service_audits: u64;
+    component_assumptions: u64;
+}
+
+public data CountResult [copy] {
+    ok: bool;
+    total: u64;
+}
+
+public data RowLimits [copy] {
+    maximum_rows: u64;
+    maximum_owned_bytes: u64;
+    maximum_sequence_elements: u64;
+    row_slot_bytes: u64;
+}
+
+public data ProjectedRow [copy] {
+    kind: u8;
+    schema: u16;
+    key_id: u64;
+    binary_bytes: u64;
+    text_bytes: u64;
+    initial: bool;
+    audit: bool;
+}
+
+public data RowBuilder [copy] {
+    limits: RowLimits;
+    expected_count: u64;
+    acceptance_only: bool;
+    row_count: u64;
+    owned_bytes: u64;
+    sequence_elements: u64;
+    rows: [ProjectedRow; 16];
+}
+
+// 1:1 port of `PackagePolicyRowKind::retained_in_acceptance`.
+public machine retained_in_acceptance(
+    kind: u8,
+    initial: bool
+) -> bool {
+    initial || kind == KIND_DOMAIN_ISSUANCE
+}
+
+// 1:1 port of `policy_rows::restricted_request_schema`.
+public machine restricted_request_schema(
+    op_kind: u8
+) -> u16 {
+    match op_kind {
+        1u8 -> BASELINE_WITH_PATH_PROGRAM_LAUNCH,
+        2u8 -> BASELINE_WITH_DATAGRAM_REPLIES,
+        3u8 -> BASELINE_WITH_NETWORK_AUTHORITY,
+        _ -> BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
+    }
+}
+
+// 1:1 port of `declarations::project` trait schema selection.
+public machine select_trait_schema(
+    baseline_schema: u16,
+    has_projected_borrows: bool
+) -> u16 {
+    let cap: u16 = match has_projected_borrows {
+        true -> BASELINE_WITH_PROJECTED_BORROWS,
+        false -> BASELINE_WITH_STRUCTURAL_PARAMETERS
+    };
+    match baseline_schema < cap {
+        true -> baseline_schema,
+        false -> cap
+    }
+}
+
+// 1:1 port of `declarations::project` domain schema selection.
+public machine select_domain_schema(
+    baseline_schema: u16
+) -> u16 {
+    match baseline_schema < BASELINE_WITH_DOMAIN_REQUIREMENTS {
+        true -> BASELINE_WITHOUT_STRUCTURAL_PARAMETERS,
+        false ->
+            match baseline_schema < BASELINE_WITH_DOMAIN_ACCESS_PLANS {
+                true -> BASELINE_WITH_DOMAIN_REQUIREMENTS,
+                false ->
+                    match baseline_schema < BASELINE_WITH_DOMAIN_USES {
+                        true -> BASELINE_WITH_DOMAIN_ACCESS_PLANS,
+                        false -> BASELINE_WITH_DOMAIN_USES
+                    }
+            }
+    }
+}
+
+// 1:1 port of `builder::push_versioned` applied provider / service schema promotion.
+public machine promote_applied_row_schema(
+    baseline_schema: u16,
+    encoded_applied_provider: bool,
+    encoded_applied_service: bool
+) -> u16 {
+    match encoded_applied_provider {
+        true ->
+            match baseline_schema < BASELINE_WITH_APPLIED_PROVIDERS {
+                true -> BASELINE_WITH_APPLIED_PROVIDERS,
+                false -> baseline_schema
+            },
+        false ->
+            match encoded_applied_service {
+                true ->
+                    match baseline_schema < BASELINE_WITH_APPLIED_SERVICES {
+                        true -> BASELINE_WITH_APPLIED_SERVICES,
+                        false -> baseline_schema
+                    },
+                false -> baseline_schema
+            }
+    }
+}
+
+machine checked_add_u64(
+    acc: CountResult,
+    addend: u64
+) -> CountResult {
+    match acc.ok {
+        false -> acc,
+        true ->
+            match acc.total > MAX_U64 - addend {
+                true -> CountResult { ok: false, total: 0u64 },
+                false -> CountResult { ok: true, total: acc.total + addend }
+            }
+    }
+}
+
+// 1:1 port of `assembly::count` (3 fixed rows: Header, SelectedProviderAssociation, RepresentationTarget).
+public machine count_canonical_rows(
+    c: BaselineCounts
+) -> CountResult {
+    let s0: CountResult = CountResult { ok: true, total: 3u64 };
+    let s1: CountResult = checked_add_u64(s0, c.traits);
+    let s2: CountResult = checked_add_u64(s1, c.conformances);
+    let s3: CountResult = checked_add_u64(s2, c.domains);
+    let s4: CountResult = checked_add_u64(s3, c.propositions);
+    let s5: CountResult = checked_add_u64(s4, c.consts);
+    let s6: CountResult = checked_add_u64(s5, c.operators);
+    let s7: CountResult = checked_add_u64(s6, c.data_decls);
+    let s8: CountResult = checked_add_u64(s7, c.type_aliases);
+    let s9: CountResult = checked_add_u64(s8, c.mathematical_definitions);
+    let s10: CountResult = checked_add_u64(s9, c.callables);
+    let s11: CountResult = checked_add_u64(s10, c.terminal_services);
+    let s12: CountResult = checked_add_u64(s11, c.terminal_permissions);
+    let s13: CountResult = checked_add_u64(s12, c.repr_declarations);
+    let s14: CountResult = checked_add_u64(s13, c.repr_producer_availability);
+    let s15: CountResult = checked_add_u64(s14, c.repr_selected_availability);
+    let s16: CountResult = checked_add_u64(s15, c.repr_demands);
+    let s17: CountResult = checked_add_u64(s16, c.external_supplies);
+    let s18: CountResult = checked_add_u64(s17, c.native_bindings);
+    let s19: CountResult = checked_add_u64(s18, c.dangerous_capabilities);
+    let s20: CountResult = checked_add_u64(s19, c.slack_uses);
+    let s21: CountResult = checked_add_u64(s20, c.semantic_dependencies);
+    let s22: CountResult = checked_add_u64(s21, c.boundary_demands);
+    let s23: CountResult = checked_add_u64(s22, c.restricted_build_requests);
+    let s24: CountResult = checked_add_u64(s23, c.service_audits);
+    let s25: CountResult = checked_add_u64(s24, c.component_assumptions);
+    checked_add_u64(s25, c.restricted_issuance_domains)
+}
+
+// 1:1 port of `assembly::acceptance_count`.
+public machine count_acceptance_rows(
+    c: BaselineCounts
+) -> CountResult {
+    let s0: CountResult = CountResult { ok: true, total: c.acceptance_callables };
+    let s1: CountResult = checked_add_u64(s0, c.external_supplies);
+    let s2: CountResult = checked_add_u64(s1, c.native_bindings);
+    let s3: CountResult = checked_add_u64(s2, c.dangerous_capabilities);
+    let s4: CountResult = checked_add_u64(s3, c.restricted_build_requests);
+    let s5: CountResult = checked_add_u64(s4, c.service_audits);
+    let s6: CountResult = checked_add_u64(s5, c.component_assumptions);
+    let s7: CountResult = checked_add_u64(s6, c.restricted_issuance_domains);
+    checked_add_u64(s7, c.terminal_permissions)
+}
+
+machine empty_row(
+) -> ProjectedRow {
+    ProjectedRow {
+        kind: 0u8,
+        schema: 0u16,
+        key_id: 0u64,
+        binary_bytes: 0u64,
+        text_bytes: 0u64,
+        initial: false,
+        audit: false
+    }
+}
+
+public machine builder_init(
+    limits: RowLimits,
+    expected_count: u64,
+    acceptance_only: bool,
+    out: @mutable RowBuilder
+) -> u8
+    ensures out.row_count <= MAX_ROWS
+{
+    let zero: ProjectedRow = empty_row();
+    out.limits = limits;
+    out.expected_count = expected_count;
+    out.acceptance_only = acceptance_only;
+    out.row_count = 0u64;
+    out.owned_bytes = 0u64;
+    out.sequence_elements = 0u64;
+    out.rows = [
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero
+    ];
+    match expected_count > limits.maximum_rows || expected_count > MAX_ROWS {
+        true -> ERR_ROW_COUNT_CEILING,
+        false ->
+            match limits.row_slot_bytes > MAX_U64 / MAX_ROWS {
+                true -> ERR_OVERFLOW,
+                false -> {
+                    let table_bytes: u64 = expected_count * limits.row_slot_bytes;
+                    match table_bytes > limits.maximum_owned_bytes {
+                        true -> ERR_OWNED_BYTES_EXCEEDED,
+                        false -> {
+                            out.owned_bytes = table_bytes;
+                            ERR_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine checked_add_bounded(
+    cur: u64,
+    add: u64,
+    cap: u64
+) -> CountResult {
+    match cur > MAX_U64 - add {
+        true -> CountResult { ok: false, total: 0u64 },
+        false -> {
+            let sum: u64 = cur + add;
+            match sum > cap {
+                true -> CountResult { ok: false, total: 0u64 },
+                false -> CountResult { ok: true, total: sum }
+            }
+        }
+    }
+}
+
+// 1:1 port of `Builder::push_versioned` budget charging and measure/emit agreement.
+public machine builder_push_versioned(
+    b: @mutable RowBuilder,
+    kind: u8,
+    baseline_schema: u16,
+    initial: bool,
+    audit: bool,
+    key_id: u64,
+    key_bytes: u64,
+    measured_binary: u64,
+    emitted_binary: u64,
+    measured_text: u64,
+    emitted_text: u64,
+    elements_used: u64,
+    encoded_applied_provider: bool,
+    encoded_applied_service: bool
+) -> u8
+    requires b.row_count <= MAX_ROWS
+    ensures b.row_count <= MAX_ROWS
+{
+    match b.acceptance_only && !retained_in_acceptance(kind, initial) {
+        true -> ERR_OK,
+        false ->
+            match b.row_count >= b.expected_count || b.row_count >= MAX_ROWS {
+                true -> ERR_ROW_COUNT_CEILING,
+                false -> {
+                    let elem_res: CountResult = checked_add_bounded(b.sequence_elements, elements_used, b.limits.maximum_sequence_elements);
+                    match elem_res.ok {
+                        false -> ERR_SEQUENCE_ELEMENTS_EXCEEDED,
+                        true ->
+                            match measured_binary != emitted_binary || measured_text != emitted_text {
+                                true -> ERR_SIZE_MISMATCH,
+                                false -> {
+                                    let p0: CountResult = checked_add_u64(CountResult { ok: true, total: measured_binary }, measured_text);
+                                    let p1: CountResult = checked_add_u64(p0, key_bytes);
+                                    match p1.ok {
+                                        false -> ERR_OVERFLOW,
+                                        true -> {
+                                            let byte_res: CountResult = checked_add_bounded(b.owned_bytes, p1.total, b.limits.maximum_owned_bytes);
+                                            match byte_res.ok {
+                                                false -> ERR_OWNED_BYTES_EXCEEDED,
+                                                true -> {
+                                                    let final_schema: u16 = promote_applied_row_schema(
+                                                        baseline_schema,
+                                                        encoded_applied_provider,
+                                                        encoded_applied_service
+                                                    );
+                                                    let idx: u64 = b.row_count;
+                                                    b.rows[idx] = ProjectedRow {
+                                                        kind: kind,
+                                                        schema: final_schema,
+                                                        key_id: key_id,
+                                                        binary_bytes: emitted_binary,
+                                                        text_bytes: emitted_text,
+                                                        initial: initial,
+                                                        audit: audit
+                                                    };
+                                                    b.row_count = idx + 1u64;
+                                                    b.owned_bytes = byte_res.total;
+                                                    b.sequence_elements = elem_res.total;
+                                                    ERR_OK
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine row_less(
+    a: ProjectedRow,
+    b: ProjectedRow
+) -> bool {
+    a.kind < b.kind || (a.kind == b.kind && a.key_id < b.key_id)
+}
+
+machine row_same_coord(
+    a: ProjectedRow,
+    b: ProjectedRow
+) -> bool {
+    a.kind == b.kind && a.key_id == b.key_id
+}
+
+machine is_strictly_sorted_loop(
+    rows: [ProjectedRow; 16],
+    index: u64,
+    remaining: u64
+) -> bool
+    requires index <= 15u64
+    requires remaining <= 15u64
+    requires index + remaining <= 15u64
+    terminates by remaining
+{
+    match remaining {
+        0u64 -> true,
+        _ ->
+            match row_less(rows[index], rows[index + 1u64]) {
+                false -> false,
+                true -> is_strictly_sorted_loop(rows, index + 1u64, remaining - 1u64)
+            }
+    }
+}
+
+machine insert_row_loop(
+    rows: @mutable [ProjectedRow; 16],
+    pos: u64,
+    key: ProjectedRow
+)
+    requires pos <= 15u64
+    terminates by pos
+{
+    match pos {
+        0u64 -> {
+            rows[0u64] = key;
+        },
+        _ -> {
+            let prev: ProjectedRow = rows[pos - 1u64];
+            match row_less(key, prev) {
+                true -> {
+                    rows[pos] = prev;
+                    insert_row_loop(rows, pos - 1u64, key)
+                },
+                false -> {
+                    rows[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine sort_rows_loop(
+    rows: @mutable [ProjectedRow; 16],
+    index: u64,
+    remaining: u64
+)
+    requires index <= 16u64
+    requires remaining <= 16u64
+    requires index + remaining <= 16u64
+    terminates by remaining
+{
+    match remaining {
+        0u64 -> {
+        },
+        _ -> {
+            let key: ProjectedRow = rows[index];
+            insert_row_loop(rows, index, key);
+            sort_rows_loop(rows, index + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine has_duplicate_coord_loop(
+    rows: [ProjectedRow; 16],
+    index: u64,
+    remaining: u64
+) -> bool
+    requires index <= 15u64
+    requires remaining <= 15u64
+    requires index + remaining <= 15u64
+    terminates by remaining
+{
+    match remaining {
+        0u64 -> false,
+        _ ->
+            match row_same_coord(rows[index], rows[index + 1u64]) {
+                true -> true,
+                false -> has_duplicate_coord_loop(rows, index + 1u64, remaining - 1u64)
+            }
+    }
+}
+
+// 1:1 port of `Builder::finish`: exact count check, strictly-sorted fast path,
+// in-place sort on out-of-order input, and duplicate `(kind, key)` refusal.
+public machine builder_finish(
+    b: @mutable RowBuilder
+) -> u8
+    requires b.row_count <= MAX_ROWS
+    ensures b.row_count <= MAX_ROWS
+{
+    match b.row_count != b.expected_count {
+        true -> ERR_PROJECTION_COUNT_MISMATCH,
+        false ->
+            match b.row_count <= 1u64 {
+                true -> ERR_OK,
+                false -> {
+                    let pairs: u64 = b.row_count - 1u64;
+                    match is_strictly_sorted_loop(b.rows, 0u64, pairs) {
+                        true -> ERR_OK,
+                        false -> {
+                            sort_rows_loop(@mutable b.rows, 1u64, pairs);
+                            match has_duplicate_coord_loop(b.rows, 0u64, pairs) {
+                                true -> ERR_DUPLICATE_COORDINATE,
+                                false -> ERR_OK
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
