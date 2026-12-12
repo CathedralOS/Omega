@@ -266,8 +266,7 @@ public machine flat_map_insert(
         terminates by cursor - insert_index
     {
         transition cursor > insert_index {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buf[cursor] = buf[cursor - 1u64];
                 shift_right(buf, insert_index, cursor - 1u64)
@@ -370,8 +369,7 @@ public machine flat_set_insert(
         terminates by cursor - insert_index
     {
         transition cursor > insert_index {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buf[cursor] = buf[cursor - 1u64];
                 shift_right(buf, insert_index, cursor - 1u64)
@@ -794,8 +792,7 @@ machine collect_b1_writes_loop(
                                 true -> {
                                     entries[existing].active = false;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             collect_b1_writes_loop(b1_ops, b1_count, op_index + 1u64, entries, entry_count)
                         },
@@ -882,12 +879,10 @@ machine scan_b2_forwarding_loop(
                                                 true -> {
                                                     live_entries[idx].active = false;
                                                 },
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             };
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     scan_b2_forwarding_loop(
                                         b2_ops,
@@ -930,4 +925,104 @@ public machine plan_body2_ssa_forwarding(
     let live_count: u64 = collect_b1_writes_loop(b1_ops, b1_count, 0u64, @mutable live_entries, 0u64);
     scan_b2_forwarding_loop(b2_ops, b2_count, l2_iv_next, 0u64, @mutable live_entries, live_count, 0u64, 0u64, @mutable plan);
     plan
+}
+
+public const LOOP_ACCESS_FLAG_WRITE: u64 = 1u64;
+public const LOOP_ACCESS_FLAG_NON_IV_READ: u64 = 2u64;
+public const LOOP_ACCESS_FLAG_NON_IV_WRITE: u64 = 4u64;
+
+machine access_flag_bits(
+    access: LoopMemoryAccess
+) -> u64 {
+    match access.access_kind == ACCESS_WRITE {
+        true ->
+            match access.index_kind != INDEX_IV {
+                true -> LOOP_ACCESS_FLAG_WRITE | LOOP_ACCESS_FLAG_NON_IV_WRITE,
+                false -> LOOP_ACCESS_FLAG_WRITE
+            },
+        false ->
+            match access.index_kind != INDEX_IV {
+                true -> LOOP_ACCESS_FLAG_NON_IV_READ,
+                false -> 0u64
+            }
+    }
+}
+
+// 1:1 port of the O((|B1| + |B2|) log P1) 3-bit per-place FlatMap cross-loop
+// dependence check (`record_loop1_access_flags` + `loop2_access_has_dependence_conflict`)
+// in `loop_fusion.rs`.
+public machine check_cross_loop_dependence_flat_map(
+    loop1_accesses: @[LoopMemoryAccess],
+    loop2_accesses: @[LoopMemoryAccess],
+    place_flags_scratch: @mutable [FlatMapRow]
+) -> u8 {
+    let build_count: u64 = collect_loop1_flags(loop1_accesses, 0u64, place_flags_scratch, 0u64);
+    match build_count == 18446744073709551615u64 {
+        true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
+        false ->
+            match build_count <= place_flags_scratch.length {
+                false -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
+                true -> check_loop2_accesses(loop2_accesses, 0u64, @place_flags_scratch[0u64..build_count])
+            }
+    }
+
+    machine collect_loop1_flags(
+        accesses: @[LoopMemoryAccess],
+        access_index: u64,
+        flags_map: @mutable [FlatMapRow],
+        entry_count: u64
+    ) -> u64
+        requires access_index <= accesses.length && entry_count <= flags_map.length
+        terminates by accesses.length - access_index
+    {
+        transition access_index < accesses.length {
+            false -> entry_count,
+            true -> {
+                let access: LoopMemoryAccess = accesses[access_index];
+                let existing: OptU64 = flat_map_get(@flags_map[0u64..entry_count], access.root_place);
+                let prev_bits: u64 = match existing.some {
+                    true -> existing.value,
+                    false -> 0u64
+                };
+                let next_bits: u64 = prev_bits | access_flag_bits(access);
+                let inserted: FlatMapInsertResult = flat_map_insert(flags_map, entry_count, access.root_place, next_bits);
+                match inserted.ok {
+                    false -> 18446744073709551615u64,
+                    true -> collect_loop1_flags(accesses, access_index + 1u64, flags_map, inserted.new_count)
+                }
+            }
+        }
+    }
+
+    machine check_loop2_accesses(
+        accesses: @[LoopMemoryAccess],
+        access_index: u64,
+        loop1_flags: @[FlatMapRow]
+    ) -> u8
+        requires access_index <= accesses.length
+        terminates by accesses.length - access_index
+    {
+        transition access_index < accesses.length {
+            false -> FUSE_OK,
+            true -> {
+                let access: LoopMemoryAccess = accesses[access_index];
+                let found: OptU64 = flat_map_get(loop1_flags, access.root_place);
+                let has_conflict: bool = match found.some {
+                    false -> false,
+                    true -> {
+                        let flags: u64 = found.value;
+                        match access.access_kind == ACCESS_WRITE {
+                            true -> access.index_kind != INDEX_IV || (flags & (LOOP_ACCESS_FLAG_NON_IV_READ | LOOP_ACCESS_FLAG_NON_IV_WRITE)) != 0u64,
+                            false ->
+                                (flags & LOOP_ACCESS_FLAG_NON_IV_WRITE) != 0u64 || (access.index_kind != INDEX_IV && (flags & LOOP_ACCESS_FLAG_WRITE) != 0u64)
+                        }
+                    }
+                };
+                match has_conflict {
+                    true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
+                    false -> check_loop2_accesses(accesses, access_index + 1u64, loop1_flags)
+                }
+            }
+        }
+    }
 }

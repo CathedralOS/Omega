@@ -292,6 +292,41 @@ struct MemoryAccess {
     kind: AccessKind,
 }
 
+const LOOP_ACCESS_FLAG_WRITE: u8 = 1 << 0;
+const LOOP_ACCESS_FLAG_NON_IV_READ: u8 = 1 << 1;
+const LOOP_ACCESS_FLAG_NON_IV_WRITE: u8 = 1 << 2;
+
+#[inline]
+fn record_loop1_access_flags(place_flags: &mut FlatMap<PlaceId, u8>, access: &MemoryAccess) {
+    let mut flag_bits = 0u8;
+    if access.kind == AccessKind::Write {
+        flag_bits |= LOOP_ACCESS_FLAG_WRITE;
+        if access.index != IndexKind::Iv {
+            flag_bits |= LOOP_ACCESS_FLAG_NON_IV_WRITE;
+        }
+    } else if access.index != IndexKind::Iv {
+        flag_bits |= LOOP_ACCESS_FLAG_NON_IV_READ;
+    }
+    *place_flags.get_or_insert_default(access.root_place) |= flag_bits;
+}
+
+#[inline]
+fn loop2_access_has_dependence_conflict(
+    loop1_place_flags: &FlatMap<PlaceId, u8>,
+    access: &MemoryAccess,
+) -> bool {
+    let Some(&flags) = loop1_place_flags.get(&access.root_place) else {
+        return false;
+    };
+    if access.kind == AccessKind::Write {
+        access.index != IndexKind::Iv
+            || (flags & (LOOP_ACCESS_FLAG_NON_IV_READ | LOOP_ACCESS_FLAG_NON_IV_WRITE)) != 0
+    } else {
+        (flags & LOOP_ACCESS_FLAG_NON_IV_WRITE) != 0
+            || (access.index != IndexKind::Iv && (flags & LOOP_ACCESS_FLAG_WRITE) != 0)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct FusionPlan {
     l1: CountedLoop,
@@ -1002,8 +1037,9 @@ fn check_legality_and_plan(
         }
     }
 
-    // Verify every operation in B1 and B2 belongs to the safe allowlist and collect memory accesses.
-    let mut b1_accesses = Vec::new();
+    // Verify every operation in B1 and B2 belongs to the safe allowlist and check cross-loop
+    // dependences (RAW, WAR, WAW) via per-place 3-bit access summaries in O((|B1| + |B2|) log P1).
+    let mut b1_place_access_flags: FlatMap<PlaceId, u8> = FlatMap::new();
     let mut b1_last_write_at_iv: FlatMap<PlaceId, (ValueId, Option<ScalarType>)> = FlatMap::new();
     let mut b1_scalar_types: Option<FlatMap<ValueId, ScalarType>> = None;
 
@@ -1040,36 +1076,19 @@ fn check_legality_and_plan(
             } else if access.kind == AccessKind::Write {
                 b1_last_write_at_iv.remove(&access.root_place);
             }
-            b1_accesses.push(access);
+            record_loop1_access_flags(&mut b1_place_access_flags, &access);
         }
     }
 
-    let mut b2_accesses = Vec::new();
     for op in &b2_block.operations[..b2_block.operations.len() - 1] {
         if !is_allowed_body_op(op) {
             return None;
         }
         if let Some(access) =
             classify_memory_access(op, l2.iv_header, l2.iv_body, &resolve_place_root)?
+            && loop2_access_has_dependence_conflict(&b1_place_access_flags, &access)
         {
-            b2_accesses.push(access);
-        }
-    }
-
-    // Fail-closed cross-loop dependence check (RAW, WAR, WAW):
-    // For any root place touched by both B1 and B2 where at least one side writes,
-    // EVERY access to that place in both B1 and B2 must be at IndexKind::Iv!
-    for a1 in &b1_accesses {
-        for a2 in &b2_accesses {
-            if a1.root_place != a2.root_place {
-                continue;
-            }
-            if a1.kind == AccessKind::Read && a2.kind == AccessKind::Read {
-                continue;
-            }
-            if a1.index != IndexKind::Iv || a2.index != IndexKind::Iv {
-                return None;
-            }
+            return None;
         }
     }
 
@@ -2685,7 +2704,7 @@ fn find_fusable_tail_chain(
             }
         }
 
-        let mut b1_accesses = Vec::new();
+        let mut b1_place_access_flags: FlatMap<PlaceId, u8> = FlatMap::new();
         let mut b1_last_write_at_iv: FlatMap<PlaceId, (ValueId, Option<ScalarType>)> =
             FlatMap::new();
         let mut access_ok = true;
@@ -2708,14 +2727,14 @@ fn find_fusable_tail_chain(
                 } else if acc.kind == AccessKind::Write {
                     b1_last_write_at_iv.remove(&acc.root_place);
                 }
-                b1_accesses.push(acc);
+                record_loop1_access_flags(&mut b1_place_access_flags, &acc);
             }
         }
         if !access_ok {
             continue;
         }
 
-        let mut b2_accesses = Vec::new();
+        // Strict fail-closed cross-loop dependence check in O((|B1| + |B2|) log P1).
         for op in &f2_b2.operations[..f2_b2.operations.len() - 1] {
             if matches!(op, AbstractOperation::StructuralLeafCopy { .. }) {
                 continue;
@@ -2725,34 +2744,14 @@ fn find_fusable_tail_chain(
                 access_ok = false;
                 break;
             };
-            if let Some(acc) = acc_opt {
-                b2_accesses.push(acc);
-            }
-        }
-        if !access_ok {
-            continue;
-        }
-
-        // Strict fail-closed cross-loop dependence check!
-        let mut dep_ok = true;
-        for a1 in &b1_accesses {
-            for a2 in &b2_accesses {
-                if a1.root_place != a2.root_place {
-                    continue;
-                }
-                if a1.kind == AccessKind::Read && a2.kind == AccessKind::Read {
-                    continue;
-                }
-                if a1.index != IndexKind::Iv || a2.index != IndexKind::Iv {
-                    dep_ok = false;
-                    break;
-                }
-            }
-            if !dep_ok {
+            if let Some(acc) = acc_opt
+                && loop2_access_has_dependence_conflict(&b1_place_access_flags, &acc)
+            {
+                access_ok = false;
                 break;
             }
         }
-        if !dep_ok {
+        if !access_ok {
             continue;
         }
 
@@ -4280,5 +4279,67 @@ mod tests {
         let fused = fuse_tail_chained_loop_machines(&mut functions, entry);
         assert_eq!(fused, 0, "shifted stencil tmp[j + 1] must NOT fuse");
         assert_eq!(functions, original);
+    }
+
+    #[test]
+    fn flat_map_cross_loop_dependence_matches_exact_pairwise_semantics() {
+        let kinds = [AccessKind::Read, AccessKind::Write];
+        let indices = [IndexKind::Iv, IndexKind::Other];
+        let mut all_access_kinds = Vec::new();
+        for kind in kinds {
+            for index in indices {
+                all_access_kinds.push(MemoryAccess {
+                    root_place: place(1),
+                    index,
+                    kind,
+                });
+            }
+        }
+        // Exhaustively compare all 2^4 x 2^4 non-empty subsets of access kinds on one place.
+        for mask1 in 1usize..16 {
+            let mut b1 = Vec::new();
+            let mut flags = FlatMap::new();
+            for (bit, acc) in all_access_kinds.iter().enumerate() {
+                if (mask1 & (1 << bit)) != 0 {
+                    b1.push(MemoryAccess {
+                        root_place: acc.root_place,
+                        index: acc.index,
+                        kind: acc.kind,
+                    });
+                    record_loop1_access_flags(&mut flags, acc);
+                }
+            }
+            for mask2 in 1usize..16 {
+                let mut b2 = Vec::new();
+                let mut fast_conflict = false;
+                for (bit, acc) in all_access_kinds.iter().enumerate() {
+                    if (mask2 & (1 << bit)) != 0 {
+                        b2.push(MemoryAccess {
+                            root_place: acc.root_place,
+                            index: acc.index,
+                            kind: acc.kind,
+                        });
+                        if loop2_access_has_dependence_conflict(&flags, acc) {
+                            fast_conflict = true;
+                        }
+                    }
+                }
+                let mut pairwise_conflict = false;
+                for a1 in &b1 {
+                    for a2 in &b2 {
+                        if a1.root_place == a2.root_place
+                            && !(a1.kind == AccessKind::Read && a2.kind == AccessKind::Read)
+                            && (a1.index != IndexKind::Iv || a2.index != IndexKind::Iv)
+                        {
+                            pairwise_conflict = true;
+                        }
+                    }
+                }
+                assert_eq!(
+                    fast_conflict, pairwise_conflict,
+                    "mismatch for mask1={mask1:#b}, mask2={mask2:#b}"
+                );
+            }
+        }
     }
 }

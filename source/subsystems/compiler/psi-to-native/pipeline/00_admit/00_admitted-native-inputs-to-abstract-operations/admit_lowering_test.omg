@@ -428,3 +428,49 @@ public machine test_loop_fusion_recognition_bounds_bridge_and_forwarding()
     b2_ops[2u64].uses_iv2_next = true;
     require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 4u64, 99u64).valid);
 }
+
+public machine test_flat_map_cross_loop_dependence_exact_edge_cases()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    let zero_row: |lf|::FlatMapRow = |lf|::FlatMapRow { key: 0u64, value: 0u64 };
+    mutable scratch: [|lf|::FlatMapRow; 8] = [
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row
+    ];
+
+    // Subtle legal case: L1 has both Write(Iv) and Read(Other) on place 7; L2 has only Read(Iv).
+    // Read(Other) x Read(Iv) is read-read (no dependence) and Write(Iv) x Read(Iv) is both Iv -> FUSE_OK!
+    let l1_mixed: [|lf|::LoopMemoryAccess; 2] = [
+        |lf|::LoopMemoryAccess {
+            root_place: 7u64,
+            index_kind: |lf|::INDEX_IV,
+            access_kind: |lf|::ACCESS_WRITE
+        },
+        |lf|::LoopMemoryAccess {
+            root_place: 7u64,
+            index_kind: |lf|::INDEX_OTHER,
+            access_kind: |lf|::ACCESS_READ
+        }
+    ];
+    let l2_read_iv: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 7u64, index_kind: |lf|::INDEX_IV, access_kind: |lf|::ACCESS_READ }];
+    require_ok(|lf|::check_cross_loop_dependence_flat_map(@l1_mixed[..], @l2_read_iv[..], @mutable scratch[..]) == |lf|::FUSE_OK);
+
+    // Same L1 paired with Write(Iv) in L2 conflicts with L1's Read(Other) (WAR on non-IV) -> REFUSE!
+    let l2_write_iv: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 7u64, index_kind: |lf|::INDEX_IV, access_kind: |lf|::ACCESS_WRITE }];
+    require_ok(|lf|::check_cross_loop_dependence_flat_map(@l1_mixed[..], @l2_write_iv[..], @mutable scratch[..]) == |lf|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+
+    // L1 Write(Other) paired with L2 Read(Iv) conflicts (RAW on non-IV) -> REFUSE!
+    let l1_write_other: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 7u64, index_kind: |lf|::INDEX_OTHER, access_kind: |lf|::ACCESS_WRITE }];
+    require_ok(|lf|::check_cross_loop_dependence_flat_map(@l1_write_other[..], @l2_read_iv[..], @mutable scratch[..]) == |lf|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+
+    // Disjoint places with non-IV writes never conflict -> FUSE_OK!
+    let l2_other_place: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 9u64, index_kind: |lf|::INDEX_OTHER, access_kind: |lf|::ACCESS_WRITE }];
+    require_ok(|lf|::check_cross_loop_dependence_flat_map(@l1_write_other[..], @l2_other_place[..], @mutable scratch[..]) == |lf|::FUSE_OK);
+}
