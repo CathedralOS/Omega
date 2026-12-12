@@ -8,10 +8,10 @@ The solver ranks existing legal instruction alternatives by the sum of their enc
 
 The solver visits at most 128 classes including aliases and scans at most 1,024 tiles in the reachable classes. For each domain of size `d`, reserve `d²` work units for dominance tests. Each elimination table has one row for each combination of surviving neighbor states, including absence where permitted. For `r` rows, `s` local states and `m` incoming messages, reserve `r × s × (1 + m)` units before constructing that table. The initial solve and both retry branches share the same 4,096 rows and 65,536 work units. These limits bound the extra minimization work. The existing tree solve, sharing proposals and schedule comparisons still run independently. No limit depends on host speed, memory or thread count.
 
-Insufficient budget, unsupported topology or an inconsistent reconstruction keeps the existing sharing heuristic. An unknown tile price retains the original latency objective for the whole solve. No legal cover rejects the proposal. The `bounded-extraction` feature exposes diagnostics only. To count each extraction once, group `DAG certified` events by architecture and code, `DAG fallback` by architecture and reason, and `DAG rejected` separately. Keep diagnostics out of timing runs.
+Insufficient budget, unsupported topology or an inconsistent reconstruction keeps the existing sharing heuristic. An unknown tile price retains the original latency objective for the whole solve. No legal cover rejects the proposal. Standard builds expose diagnostics without enabling a pass. To count each extraction once, group `DAG certified` events by architecture and code, `DAG fallback` by architecture and reason, and `DAG rejected` and unpriced `DAG fixed` calls separately. Keep diagnostics out of timing runs.
 
 ```bash
-timeout 1500 mbx build --release -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/bounded-extraction < /dev/null
+timeout 1500 mbx build --release -p omega < /dev/null
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
 OMEGA_DAG_EXTRACTION_AUDIT=1 timeout 90 target/release/omega build --timings-tsv --target windows_x86_64 --build-dir build/extraction-audit samples/programs/gui/dungeon_crawler_smoke/build.omg < /dev/null 2>audit.log
 timeout 480 mbx test -p selected-instructions-to-selected-instructions --lib aegraph::noltis -- --nocapture --test-threads=1 < /dev/null

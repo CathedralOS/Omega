@@ -576,7 +576,8 @@ fn expanded_corpus() {
                 );
                 let candidate_bytes = verify(demand, &candidate).unwrap();
                 match route {
-                    Ok(width) => {
+                    Ok(None) => panic!("missing choice in {case:?}"),
+                    Ok(Some(width)) => {
                         certified[width as usize] += 1;
                         assert_eq!(candidate_bytes, minimum, "{case:?}");
                     }

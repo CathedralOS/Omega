@@ -254,7 +254,7 @@ fn recorded_plan(
     graph: &AeGraph,
     roots: &[EClassId],
     rows: &EmitRows<'_>,
-    report: Option<&mut Result<u8, &'static str>>,
+    report: Option<&mut super::dp_extract::ExtractionRoute>,
 ) -> Vec<Option<usize>> {
     let model = TargetCostModel::for_architecture(rows.arch);
     let selection = DpExtraction::solve_recorded(

@@ -338,6 +338,9 @@ pub(crate) struct DpExtraction {
     costs: Vec<Option<ClassCost>>,
 }
 
+// No choice (None), priced extraction (Some), or a recorded fallback.
+pub(super) type ExtractionRoute = Result<Option<u8>, &'static str>;
+
 impl DpExtraction {
     /// Runs bottom-up Sethi-Ullman register-pressure-aware DP over `eg`.
     #[cfg(any(test, feature = "dag-profile"))]
@@ -362,10 +365,11 @@ impl DpExtraction {
     ) -> Option<Self> {
         let mut route = Err("no_legal_plan");
         let result = Self::solve_recorded(eg, model, roots, can_emit, price, Some(&mut route));
-        #[cfg(feature = "bounded-extraction")]
         {
             static AUDIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if *AUDIT.get_or_init(|| std::env::var_os("OMEGA_DAG_EXTRACTION_AUDIT").is_some()) {
+            if *AUDIT.get_or_init(|| {
+                std::env::var_os("OMEGA_DAG_EXTRACTION_AUDIT").is_some_and(|setting| setting == "1")
+            }) {
                 match (result.is_some(), route) {
                     (false, _) => eprintln!("DAG rejected {:?} no_legal_plan", model.arch),
                     (true, Err(reason)) => eprintln!(
@@ -373,7 +377,8 @@ impl DpExtraction {
                         model.arch,
                         eg.class_count()
                     ),
-                    (true, Ok(width)) => eprintln!("DAG certified {:?} {width}", model.arch),
+                    (true, Ok(None)) => eprintln!("DAG fixed {:?} no_choice", model.arch),
+                    (true, Ok(Some(width))) => eprintln!("DAG certified {:?} {width}", model.arch),
                 }
             }
         }
@@ -388,7 +393,7 @@ impl DpExtraction {
         roots: &[EClassId],
         can_emit: impl Fn(ENode) -> bool,
         price: impl Fn(ENode) -> Option<u32>,
-        mut route: Option<&mut Result<u8, &'static str>>,
+        mut route: Option<&mut ExtractionRoute>,
     ) -> Option<Self> {
         let order = eg.topological_order();
         let competing = order.iter().any(|&class| eg.class_nodes(class).len() > 1);
@@ -423,7 +428,7 @@ impl DpExtraction {
         // for a DAG. A single output, on the other hand, can hide a diamond.
         if roots.is_empty() || !competing {
             if let Some(report) = route {
-                *report = Ok(0);
+                *report = Ok(None);
             }
             return Some(tree);
         }
@@ -472,7 +477,7 @@ impl DpExtraction {
                 })
         }) {
             if let Some(report) = route {
-                *report = Ok(1);
+                *report = Ok(Some(1));
             }
             return Some(tree);
         }
@@ -558,7 +563,7 @@ impl DpExtraction {
                 Err(reason) => *report = Err(reason),
                 Ok(plan) if plan.bytes > score.0 => *report = Err("reconstruction"),
                 Ok(plan) => {
-                    *report = Ok(plan.width);
+                    *report = Ok(Some(plan.width));
                     if !plan
                         .selected
                         .iter()
@@ -1066,7 +1071,7 @@ mod tests {
     fn sizes_tables_from_surviving_choices_and_keeps_fallback_separate() {
         let model = TargetCostModel::for_architecture(Architecture::Aarch64);
         for (inputs, padding, expected) in [
-            (15, 111, Ok(2)), // 128 classes, 15 tables of 16 by 16 rows
+            (15, 111, Ok(Some(2))), // 128 classes, 15 tables of 16 by 16 rows
             (16, 0, Err("row_limit")),
             (15, 112, Err("class_limit")),
         ] {
@@ -1099,13 +1104,14 @@ mod tests {
                 DpExtraction::solve_recorded(&graph, &model, &roots, |_| true, price, report)
                     .unwrap()
             };
+            let baseline = solve(None);
             let candidate = solve(Some(&mut route));
             assert_eq!(route, expected);
             let production =
                 DpExtraction::solve_legal_roots(&graph, &model, &roots, |_| true, price).unwrap();
             assert_eq!(candidate.costs, production.costs);
             if expected.is_err() {
-                assert_eq!(candidate.costs, solve(None).costs);
+                assert_eq!(candidate.costs, baseline.costs);
             } else {
                 let schedule = production.schedule_roots(&graph, &roots);
                 let cost: u32 = schedule
@@ -1137,8 +1143,27 @@ mod tests {
                 .unwrap()
         };
         let mut route = Err("unreported");
+        let baseline = solve(None);
         let fallback = solve(Some(&mut route));
         assert_eq!(route, Err("work_limit"));
-        assert_eq!(fallback.costs, solve(None).costs);
+        assert_eq!(fallback.costs, baseline.costs);
+    }
+
+    #[test]
+    fn no_choice_never_claims_a_priced_certificate() {
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let mut graph = AeGraph::with_capacity(1);
+        let root = graph.add(ENode::Const(7));
+        let mut route = Err("unreported");
+        DpExtraction::solve_recorded(
+            &graph,
+            &model,
+            &[root],
+            |_| true,
+            |_| panic!("unexpected price"),
+            Some(&mut route),
+        )
+        .unwrap();
+        assert_eq!(route, Ok(None));
     }
 }
