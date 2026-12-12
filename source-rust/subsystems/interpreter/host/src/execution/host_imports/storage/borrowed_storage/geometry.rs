@@ -180,15 +180,42 @@ fn expand_coordinates_in_place(
     Ok(())
 }
 
+fn find_discriminator_position(
+    values: &[TerminalBoundaryStorageValue],
+    target_path: &[Path],
+) -> Option<usize> {
+    let first = values.first()?;
+    match first.path.as_slice().cmp(target_path) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = values.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match values[last_index].path.as_slice().cmp(target_path) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    values[1..last_index]
+        .binary_search_by(|value| value.path.as_slice().cmp(target_path))
+        .ok()
+        .map(|offset| offset + 1)
+}
+
 pub(super) fn is_active(
     path: &[Path],
     values: &[TerminalBoundaryStorageValue],
 ) -> Result<bool, TerminalEffectRejection> {
     for (position, segment) in path.iter().enumerate() {
         if let Path::Case(case) = segment {
-            let selector_position = values
-                .binary_search_by(|value| value.path.as_slice().cmp(&path[..position]))
-                .map_err(|_| invalid_operands())?;
+            let selector_position = find_discriminator_position(values, &path[..position])
+                .ok_or_else(invalid_operands)?;
             let discriminator = &values[selector_position];
             let TerminalStorageContents::Case(active) = discriminator.contents else {
                 return Err(invalid_operands());
