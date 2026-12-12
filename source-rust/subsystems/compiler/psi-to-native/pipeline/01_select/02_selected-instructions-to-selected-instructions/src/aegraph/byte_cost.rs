@@ -1,4 +1,4 @@
-//! Measure one selected scalar row with a fresh low register for the result.
+//! Measure a selected row with a fresh low register in its own register bank.
 //! These are real encoding lengths under a fixed binding. The allocator can
 //! later coalesce operands, choose higher registers or insert spills.
 use super::*;
@@ -11,7 +11,7 @@ use selected_instructions::{MachineAlternativeApplicability, MachineBarrier, Mac
 use target::NativeTarget;
 
 pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstruction) -> Option<u32> {
-    // Scalar DAG rows have no ABI operands. Use the same baseline environment
+    // Pure DAG rows have no ABI operands. Use the same baseline environment
     // on every host, including when comparing two targets in one process.
     let (target, names) = match arch {
         Architecture::X86_64 => (NativeTarget::linux_x64(), ["rax", "rcx", "rdx", "rbx"]),

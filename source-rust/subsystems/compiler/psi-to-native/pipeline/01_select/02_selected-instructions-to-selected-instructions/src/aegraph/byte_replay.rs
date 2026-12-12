@@ -372,8 +372,18 @@ fn compare_production_traces() {
         assert!(count > 0, "no observations in {}", path.display());
     }
     let enforce = std::env::var_os("OMEGA_DAG_ENFORCE").is_some();
-    x86.replay("x86_64", 3, enforce);
-    arm.replay("arm64", 4, enforce);
+    // A host test capture can cover just one ISA. Report every observed
+    // region, including uncaptured ones. Enforcement always needs both.
+    assert!(
+        !x86.visits.is_empty() || !arm.visits.is_empty(),
+        "no captured graphs"
+    );
+    if enforce || !x86.visits.is_empty() || x86.uncaptured != 0 {
+        x86.replay("x86_64", 3, enforce);
+    }
+    if enforce || !arm.visits.is_empty() || arm.uncaptured != 0 {
+        arm.replay("arm64", 4, enforce);
+    }
 }
 
 #[cfg(feature = "dag-bytes")]

@@ -2041,11 +2041,12 @@ fn optimize_pure_region(
     let total_new_insts = new_inst_count + extra_copies;
     let new_cycles = new_cycles.saturating_add(extra_copies as u32);
 
-    // A repeated constant can be forwarded from its first destination.
-    // With only live outputs, no temporaries, and the same row count,
-    // peak output pressure cannot exceed the original. Each eliminated
-    // x86 move-immediate costs at least five bytes versus three for a copy.
-    let forwards_literals = || {
+    // Forward repeated literals and subtraction identities as copies.
+    // With all results live and no temporaries, output pressure cannot
+    // increase. Under distinct low-register bindings the original x86
+    // immediates and subtractions cost at least five bytes. Only small
+    // five-byte literals and three-byte copies are allowed in the tie.
+    let shorter_output_moves = || {
         if model.arch != Architecture::X86_64
             || !preserved.is_empty()
             || direct.as_ref().is_some_and(|plan| {
@@ -2055,25 +2056,26 @@ fn optimize_pure_region(
         {
             return false;
         }
-        let mut materialized = 0;
+        let mut original_non_copies = 0;
         for row in region {
-            match row.kind {
-                SelectedInstructionKind::MaterializeI64 { .. } => materialized += 1,
-                SelectedInstructionKind::CopyI64 => {}
-                _ => return false,
+            if matches!(
+                row.kind,
+                SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::WrappingSubtractI64
+                    | SelectedInstructionKind::ExactSubtractI64 { .. }
+            ) {
+                original_non_copies += 1;
+            } else if !matches!(row.kind, SelectedInstructionKind::CopyI64) {
+                return false;
             }
         }
-        materialized > new_inst_count
+        original_non_copies > new_inst_count
             && schedule.iter().all(|&class| {
-                dp.class_cost(&eg, class)
-                    .is_some_and(|cost| match eg.node(cost.best_node) {
-                        ENode::External(_) => true,
-                        ENode::Const(value) => {
-                            primary_root_for_class[class.0 as usize].is_some()
-                                && u16::try_from(value).is_ok()
-                        }
-                        _ => false,
-                    })
+                dp.class_cost(&eg, class).is_some_and(|cost| {
+                    let node = eg.node(cost.best_node);
+                    matches!(node, ENode::External(_))
+                        || matches!(node, ENode::Const(value) if primary_root_for_class[class.0 as usize].is_some() && u16::try_from(value).is_ok())
+                })
             })
     };
 
@@ -2081,7 +2083,7 @@ fn optimize_pure_region(
     let strictly_better = if new_cycles < baseline_cycles
         || (new_cycles == baseline_cycles
             && (total_new_insts < region.len()
-                || (total_new_insts == region.len() && forwards_literals())))
+                || (total_new_insts == region.len() && shorter_output_moves())))
     {
         true
     } else if new_cycles == baseline_cycles
