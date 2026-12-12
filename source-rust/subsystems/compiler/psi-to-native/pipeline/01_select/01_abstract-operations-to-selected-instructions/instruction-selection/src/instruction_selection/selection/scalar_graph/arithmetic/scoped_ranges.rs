@@ -25,7 +25,10 @@
     carrier type — never narrowed across stores or invariant windows.
 */
 
+mod queries;
 mod relations;
+
+pub(crate) use queries::{BooleanGuard, BooleanGuards};
 
 use legalized_operations::{
     LegalizedExactIntegerOperator, LegalizedSaturatingOperator, LegalizedScalarComparison,
@@ -43,6 +46,7 @@ const MAX_NARROW_ITERS: usize = 2;
 
 #[derive(Clone, Copy)]
 enum ConditionDef {
+    BooleanEquality(BooleanGuard),
     Compare {
         block: usize,
         predicate: LegalizedScalarComparison,
@@ -66,6 +70,7 @@ type OutgoingEdge = (usize, Vec<(ValueId, ValueId)>, EdgeGuard);
 /// `LegalizedScalarFunction`.
 #[derive(Default, Debug, Clone)]
 pub(crate) struct ScopedValueRanges {
+    pub(crate) boolean_guards: BooleanGuards,
     /// Definition-site range for each immutable SSA `ValueId` (sorted).
     def_ranges: Vec<(ValueId, ValueRange)>,
     /// Per-block strictly narrower branch-guard refinements (indexed by block
@@ -90,6 +95,7 @@ impl ScopedValueRanges {
         };
 
         // Map every operation to its owning block index.
+        let boolean_guards = BooleanGuards::analyze(source);
         let mut op_blocks = Vec::new();
         for (block_idx, block) in source.blocks.iter().enumerate() {
             for inst in &block.instructions {
@@ -120,6 +126,10 @@ impl ScopedValueRanges {
                         left,
                         right,
                     } if is_ranged_scalar(operand_type) && is_ranged_scalar(right_operand_type) => {
+                        if let Some(guard) = boolean_guards.get(inst) {
+                            cond_defs.push((result.value, ConditionDef::BooleanEquality(guard)));
+                            continue;
+                        }
                         cond_defs.push((
                             result.value,
                             ConditionDef::Compare {
@@ -545,13 +555,14 @@ impl ScopedValueRanges {
             .collect();
 
         Self {
+            boolean_guards,
             def_ranges,
             block_refinements,
             op_blocks,
         }
     }
 
-    pub(crate) fn range_at_block(&self, block_idx: usize, value: ValueId) -> Option<ValueRange> {
+    fn range_at_block(&self, block_idx: usize, value: ValueId) -> Option<ValueRange> {
         if let Some(refined) = self.block_refinements.get(block_idx)
             && let Ok(idx) = refined.binary_search_by_key(&value, |(id, _)| *id)
         {
@@ -560,22 +571,15 @@ impl ScopedValueRanges {
         self.def_range(value)
     }
 
-    pub(crate) fn range_at_operation(
-        &self,
-        operation: OperationId,
-        value: ValueId,
-    ) -> Option<ValueRange> {
-        if let Ok(idx) = self
+    fn range_at_operation(&self, operation: OperationId, value: ValueId) -> Option<ValueRange> {
+        let index = self
             .op_blocks
-            .binary_search_by_key(&operation, |(op, _)| *op)
-        {
-            self.range_at_block(self.op_blocks[idx].1, value)
-        } else {
-            self.def_range(value)
-        }
+            .binary_search_by_key(&operation, |(candidate, _)| *candidate)
+            .ok()?;
+        self.range_at_block(self.op_blocks[index].1, value)
     }
 
-    pub(crate) fn def_range(&self, value: ValueId) -> Option<ValueRange> {
+    fn def_range(&self, value: ValueId) -> Option<ValueRange> {
         self.def_ranges
             .binary_search_by_key(&value, |(id, _)| *id)
             .ok()
@@ -1087,6 +1091,21 @@ fn visit_guard_comparisons(
         return;
     };
     match definitions[index].1 {
+        ConditionDef::BooleanEquality(guard) => {
+            visit(
+                LegalizedScalarComparison::Equal,
+                guard.operand,
+                guard.constant,
+                expected,
+            );
+            visit_guard_comparisons(
+                guard.operand,
+                expected ^ guard.invert,
+                definitions,
+                depth + 1,
+                visit,
+            );
+        }
         ConditionDef::Not(inner) => {
             visit_guard_comparisons(inner, !expected, definitions, depth + 1, visit);
         }

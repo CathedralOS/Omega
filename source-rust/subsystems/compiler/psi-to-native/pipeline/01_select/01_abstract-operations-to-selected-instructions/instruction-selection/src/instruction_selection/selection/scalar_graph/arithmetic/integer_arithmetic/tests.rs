@@ -1777,16 +1777,36 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
             }),
         };
         let function = function_with_blocks(vec![(input, i64_type())], vec![block]);
-        let required = crate::instruction_selection::selection::value_transport::required_values(
-            &function,
-            &[input, result, comparison],
-        );
         for (bound, expected) in [(maximum, Some(true)), (maximum + 1, None)] {
             let ranges = MachineValueRanges {
                 parameters: vec![(input, ValueRange { min: 0, max: bound })],
                 return_range: None,
             };
-            let analysis = ImmediateConstants::analyze_with_aliases(
+            let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(
+                &function,
+                Some(&ranges),
+                None,
+            );
+            let required_for = |roots: &[ValueId]| {
+                crate::instruction_selection::selection::value_transport::required_values_with_ranges(
+                    &function, roots, None, None, &scoped,
+                )
+            };
+            let required = required_for(&[]);
+            assert!(required.contains(&comparison));
+            for value in [input, operand, result, limit] {
+                assert_eq!(
+                    required.contains(&value),
+                    expected.is_none(),
+                    "{operator:?} with bound {bound} at {value:?}"
+                );
+            }
+            // Another use of the arithmetic result still needs its producers.
+            let shared = required_for(&[result]);
+            for value in [input, operand, result, comparison] {
+                assert!(shared.contains(&value));
+            }
+            let analysis = ImmediateConstants::analyze_with_scoped_ranges(
                 &function,
                 ImmediateCapabilities {
                     architecture: target::Architecture::Aarch64,
@@ -1795,12 +1815,12 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                     compare_i64_immediate: true,
                 },
                 &[usize::MAX],
-                &[input],
+                &[],
                 &required,
                 None,
                 None,
                 &[],
-                Some(&ranges),
+                scoped,
             );
             let folded = analysis.static_compare(&function.blocks[0].instructions[3]);
             assert_eq!(
@@ -2047,19 +2067,81 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
         ],
     );
     let analysis = ScopedValueRanges::analyze(&function, None, None);
-    let range = |number| {
-        let range = analysis.def_range(value(number)).unwrap();
-        (range.min, range.max)
+    let decision = |block: usize, index: usize| {
+        analysis.decided_comparison(&function.blocks[block].instructions[index])
     };
-    assert_eq!(range(4), (0, 1));
-    assert_eq!(range(5), (0, 0));
-    assert_eq!(range(6), (0, 0));
-    assert_eq!(range(7), (0, 1));
-    assert_eq!(range(8), (1, 1));
-    assert_eq!(range(9), (0, 1));
-    assert_eq!(range(10), (0, 1));
-    assert_eq!(range(13), (1, 1));
-    assert_eq!(range(14), (0, 1));
+    assert_eq!(decision(0, 0), None);
+    assert_eq!(decision(1, 0), Some(false));
+    assert_eq!(decision(1, 1), Some(false));
+    assert_eq!(decision(1, 2), None);
+    assert_eq!(decision(2, 0), Some(true));
+    assert_eq!(decision(2, 1), None);
+    assert_eq!(decision(3, 0), None);
+    assert_eq!(decision(3, 1), Some(true));
+    assert_eq!(decision(3, 2), None);
+
+    // The sorted pair proves <= but allows equality. Only a strict comparison
+    // needs the upper parameter at runtime. The return keeps the lower one.
+    let demand = |root| {
+        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
+            &function,
+            &[value(root)],
+            None,
+            None,
+            &analysis,
+        )
+    };
+    let sorted = demand(13);
+    assert!(sorted.contains(&value(11)));
+    assert!(!sorted.contains(&value(12)));
+    assert!(demand(14).contains(&value(12)));
+    let constants = ImmediateConstants {
+        scoped_ranges: analysis,
+        ..ImmediateConstants::default()
+    };
+    let comparisons = &function.blocks[3].instructions;
+    assert!(constants.static_compare(&comparisons[1]).unwrap().result);
+    assert!(constants.static_compare(&comparisons[2]).is_none());
+
+    // A Boolean match branches on equality with a literal. Inverting the
+    // literal changes which arm receives the strict order.
+    for (literal, left, right) in [(true, 4, 15), (false, 15, 4)] {
+        let mut matched = function.clone();
+        let entry = &mut matched.blocks[0];
+        entry.instructions.extend([
+            inst(
+                15,
+                Some(def(15, ClosedScalarType::Boolean)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(u128::from(
+                    literal,
+                ))),
+            ),
+            inst(
+                16,
+                Some(def(16, ClosedScalarType::Boolean)),
+                LegalizedScalarInstructionKind::Compare {
+                    predicate: Equal,
+                    operand_type: ClosedScalarType::Boolean,
+                    right_operand_type: ClosedScalarType::Boolean,
+                    left: value(left),
+                    right: value(right),
+                },
+            ),
+        ]);
+        let LegalizedScalarTerminator::Conditional { condition, .. } = &mut entry.terminator else {
+            unreachable!()
+        };
+        *condition = value(16);
+        let facts = ScopedValueRanges::analyze(&matched, None, None);
+        assert_eq!(
+            facts.decided_comparison(&matched.blocks[1].instructions[0]),
+            literal.then_some(false)
+        );
+        assert_eq!(
+            facts.decided_comparison(&matched.blocks[2].instructions[0]),
+            Some(literal)
+        );
+    }
 }
 
 #[test]
@@ -2253,7 +2335,47 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         },
     ];
 
-    let func = function_with_blocks(vec![(v_x, i64_type())], blocks);
+    let mut func = function_with_blocks(vec![(v_x, i64_type())], blocks);
+    // Try the same mask on both paths and after their join. Also check a
+    // narrower mask and one with a hole inside the proved low byte.
+    let mut roots = Vec::new();
+    let mut masks = Vec::new();
+    for (block, bits, reverse) in [
+        (2, 255, false),
+        (2, 255, true),
+        (3, 255, false),
+        (4, 255, false),
+        (2, 127, false),
+        (2, 510, false),
+    ] {
+        let mask_id = 14 + 2 * roots.len() as u64;
+        let mask = ValueId::new(mask_id).unwrap();
+        let result = ValueId::new(mask_id + 1).unwrap();
+        let (left, right) = if reverse { (mask, v_x) } else { (v_x, mask) };
+        func.blocks[block].instructions.extend([
+            inst(
+                mask_id,
+                Some(def(mask_id, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(bits)),
+            ),
+            inst(
+                mask_id + 1,
+                Some(def(mask_id + 1, i64_type())),
+                LegalizedScalarInstructionKind::BitwiseAnd { left, right },
+            ),
+        ]);
+        roots.push(result);
+        masks.push(mask);
+    }
+    let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(&func, None, None);
+    let demands =
+        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
+            &func, &roots, None, None, &scoped,
+        );
+    for (index, result) in roots.iter().enumerate() {
+        assert_eq!(demands.mask_source(*result), (index < 2).then_some(v_x));
+        assert_eq!(demands.contains(&masks[index]), index >= 2);
+    }
     let required = crate::instruction_selection::selection::value_transport::required_values(
         &func,
         &[v_x, v_cond_ge0, v_cond_le255, v_then_lt0, v_then_gt255, v_else_lt0, v_join_lt0],

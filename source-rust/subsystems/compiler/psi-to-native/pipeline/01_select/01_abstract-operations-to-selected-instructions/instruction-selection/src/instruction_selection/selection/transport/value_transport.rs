@@ -1,3 +1,4 @@
+use crate::instruction_selection::selection::scalar_graph::arithmetic::scoped_ranges::ScopedValueRanges;
 use legalized_operations::{
     LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturnValue,
     LegalizedScalarTerminator as Terminator,
@@ -10,9 +11,18 @@ const DENSE_VALUE_LIMIT: usize = 65_536;
 pub(crate) struct RequiredValues {
     words: Vec<u64>,
     overflow: Vec<ValueId>,
+    mask_sources: Vec<(ValueId, ValueId)>,
 }
 
 impl RequiredValues {
+    pub(crate) fn mask_source(&self, result: ValueId) -> Option<ValueId> {
+        let index = self
+            .mask_sources
+            .binary_search_by_key(&result, |&(value, _)| value)
+            .ok()?;
+        Some(self.mask_sources[index].1)
+    }
+
     #[inline]
     pub(crate) fn contains(&self, value: &ValueId) -> bool {
         let index = value.get() as usize;
@@ -143,9 +153,31 @@ pub(crate) fn required_values_with_aliases(
         &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
     >,
 ) -> RequiredValues {
+    required_values_with_ranges(
+        function,
+        pinned,
+        publication,
+        byte_slice_aliases,
+        &ScopedValueRanges::default(),
+    )
+}
+
+pub(crate) fn required_values_with_ranges(
+    function: &legalized_operations::LegalizedScalarFunction,
+    pinned: &[ValueId],
+    publication: Option<&target_vocabulary::NativeFunctionPublication>,
+    byte_slice_aliases: Option<
+        &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
+    >,
+    ranges: &ScopedValueRanges,
+) -> RequiredValues {
+    let mut mask_sources = Vec::new();
     let mut pending = pinned.to_vec();
     let mut incoming: Vec<(ValueId, ValueId)> = Vec::new();
     for block in &function.blocks {
+        // A cleanup edge can require a real comparison. Boolean comparisons
+        // may also turn into branch polarity changes that still use an input.
+        let can_fold = block.terminator.cleanup_calls().next().is_none();
         for instruction in &block.instructions {
             if is_pooled_scalar_array(instruction, publication)
                 || byte_slice_aliases
@@ -158,6 +190,26 @@ pub(crate) fn required_values_with_aliases(
                     .is_some_and(|plan| plan.is_elidable_read(instruction.operation)))
                 && let Some(result) = instruction.result
             {
+                // A constant result has no runtime dependencies. Keep walking
+                // every other use, including pinned and effectful producers.
+                if can_fold
+                    && matches!(
+                        instruction.kind,
+                        LegalizedScalarInstructionKind::Compare {
+                            operand_type: ClosedScalarType::Integer(_),
+                            right_operand_type: ClosedScalarType::Integer(_),
+                            ..
+                        }
+                    )
+                    && ranges.decided_comparison(instruction).is_some()
+                {
+                    continue;
+                }
+                if let Some(source) = ranges.unchanged_mask_operand(instruction) {
+                    mask_sources.push((result.value, source));
+                    incoming.push((result.value, source));
+                    continue;
+                }
                 instruction.visit_scalar_operands(|value| incoming.push((result.value, value)));
             } else {
                 instruction.visit_scalar_operands(|value| pending.push(value));
@@ -257,9 +309,11 @@ pub(crate) fn required_values_with_aliases(
             (idx < DENSE_VALUE_LIMIT).then_some(idx)
         })
         .max();
+    mask_sources.sort_unstable_by_key(|&(value, _)| value);
     let mut required = RequiredValues {
         words: max_dense.map_or_else(Vec::new, |max| vec![0u64; (max >> 6) + 1]),
         overflow: Vec::new(),
+        mask_sources,
     };
     while let Some(value) = pending.pop() {
         if !required.insert(value) {

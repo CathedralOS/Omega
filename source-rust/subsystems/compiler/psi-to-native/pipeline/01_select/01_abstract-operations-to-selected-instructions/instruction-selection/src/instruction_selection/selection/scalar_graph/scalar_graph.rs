@@ -268,12 +268,19 @@ pub(crate) fn select_function(
         &place_aliasing,
         publication,
     );
+    let proved_ranges = &input.plan().proved_value_ranges;
+    let scoped_ranges = arithmetic::scoped_ranges::ScopedValueRanges::analyze(
+        source,
+        proved_ranges.machine(source.machine),
+        Some(proved_ranges),
+    );
     let required_values =
-        crate::instruction_selection::selection::value_transport::required_values_with_aliases(
+        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
             source,
             &assembly_values,
             publication,
             Some(&byte_slice_aliases),
+            &scoped_ranges,
         );
     let mut builder = Builder {
         environment,
@@ -366,9 +373,13 @@ pub(crate) fn select_function(
         .blocks
         .iter()
         .map(|block| {
-            control::branch_suffix_start_with_float(source, block, float_branch_target, |v| {
-                builder.required_values.contains(&v)
-            })
+            control::branch_suffix_start_with_float(
+                &scoped_ranges.boolean_guards,
+                source,
+                block,
+                float_branch_target,
+                |v| builder.required_values.contains(&v),
+            )
         })
         .collect();
     let immediate_capabilities = integer_arithmetic::ImmediateCapabilities {
@@ -383,11 +394,11 @@ pub(crate) fn select_function(
             .constraint(constraints.keys.compare_i64_immediate)
             .is_some(),
     };
-    let absorbed_branch_constants = control::function_absorbed_branch_constants(source, |v| {
-        builder.required_values.contains(&v)
-    });
-    let proved_ranges = input.plan().proved_value_ranges.machine(source.machine);
-    let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_proved_ranges(
+    let absorbed_branch_constants =
+        control::function_absorbed_branch_constants(&scoped_ranges.boolean_guards, source, |v| {
+            builder.required_values.contains(&v)
+        });
+    let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_scoped_ranges(
         source,
         immediate_capabilities,
         &branch_suffix_starts,
@@ -396,8 +407,7 @@ pub(crate) fn select_function(
         publication,
         Some(&builder.transport.byte_slice_aliases),
         &absorbed_branch_constants,
-        proved_ranges,
-        Some(&input.plan().proved_value_ranges),
+        scoped_ranges,
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
@@ -723,6 +733,18 @@ pub(crate) fn select_function(
                     .pending_provenance
                     .operations
                     .push(operation.operation);
+                // Saturating division and remainder still own their checked
+                // nonzero obligations when no machine arithmetic is needed.
+                use legalized_operations::LegalizedSaturatingOperator;
+                if let LegalizedScalarInstructionKind::SaturatingBinary {
+                    operator:
+                        LegalizedSaturatingOperator::Divide { obligation, .. }
+                        | LegalizedSaturatingOperator::Remainder { obligation, .. },
+                    ..
+                } = operation.kind
+                {
+                    builder.pending_provenance.obligations.push(obligation);
+                }
                 builder
                     .pending_provenance
                     .work
@@ -840,10 +862,13 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::BooleanNot { .. }
             ) && operation_index < branch_suffix
             {
-                let prefer_less_than_flags =
-                    control::materialized_branch_compare_index(source, block, branch_suffix, |v| {
-                        builder.required_values.contains(&v)
-                    }) == Some(operation_index);
+                let prefer_less_than_flags = control::materialized_branch_compare_index(
+                    immediate_constants.boolean_guards(),
+                    source,
+                    block,
+                    branch_suffix,
+                    |v| builder.required_values.contains(&v),
+                ) == Some(operation_index);
                 boolean_value::emit(
                     operation,
                     &immediate_constants,
@@ -988,7 +1013,11 @@ pub(crate) fn select_function(
                         structural::element_observation(source, &mut builder, operation)?
                     }
                     LegalizedScalarInstructionKind::Compare { .. } => {
-                        if control::boolean_constant_equality(source, operation).is_some() {
+                        if immediate_constants
+                            .boolean_guards()
+                            .get(operation)
+                            .is_some()
+                        {
                             continue;
                         }
                         boolean_value::emit_branch_comparison(
@@ -1139,6 +1168,7 @@ pub(crate) fn select_function(
             exited
         } else {
             control::build(
+                immediate_constants.boolean_guards(),
                 function,
                 source,
                 block,

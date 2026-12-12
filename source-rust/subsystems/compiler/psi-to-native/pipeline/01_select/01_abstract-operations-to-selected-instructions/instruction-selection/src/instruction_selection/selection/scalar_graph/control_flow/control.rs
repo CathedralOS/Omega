@@ -1,3 +1,4 @@
+use super::super::arithmetic::scoped_ranges::{BooleanGuard, BooleanGuards};
 use super::super::{
     Builder, IntegerSign, LegalizedScalarInstructionKind, RegisterConstraintKey, SelectedBlockId,
     SelectedInstruction, SelectedInstructionKind, SelectedInstructionProvenance, ValueLocation,
@@ -13,6 +14,7 @@ use selected_instructions::{SelectedSuccessor, SelectedTerminator};
 use selected_instructions::{SelectedValueBinding, SelectedValueTransport};
 
 pub(crate) fn build(
+    guards: &BooleanGuards,
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     block: &LegalizedScalarBlock,
@@ -450,8 +452,9 @@ pub(crate) fn build(
             when_false,
             ..
         } => {
-            let absorbed_constants =
-                branch_absorbed_constants(source, block, |v| builder.required_values.contains(&v));
+            let absorbed_constants = branch_absorbed_constants(guards, source, block, |v| {
+                builder.required_values.contains(&v)
+            });
             let mut base = *condition;
             let mut suffix_start = block.instructions.len();
             let mut inverted = false;
@@ -484,8 +487,11 @@ pub(crate) fn build(
                     suffix_start -= 1;
                     continue;
                 }
-                if let Some((other, _const_val, flip, _const_op)) =
-                    boolean_constant_equality(source, previous)
+                if let Some(BooleanGuard {
+                    operand: other,
+                    invert: flip,
+                    ..
+                }) = guards.get(previous)
                     && previous.result.as_ref().is_some_and(|result| {
                         result.value == base
                             && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
@@ -1224,69 +1230,13 @@ pub(crate) fn branch_suffix_start(
     block: &LegalizedScalarBlock,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
 ) -> usize {
-    branch_suffix_start_with_float(source, block, None, is_required)
-}
-
-/// If `row` compares a `bool` value for equality with a boolean constant `0`
-/// (`false`) or `1` (`true`), return `(other_operand, const_value, flip_polarity, const_op)`.
-/// `b == true` has `flip_polarity = false`; `b == false` has `flip_polarity = true`.
-pub(crate) fn boolean_constant_equality(
-    source: &legalized_operations::LegalizedScalarFunction,
-    row: &legalized_operations::LegalizedScalarInstruction,
-) -> Option<(
-    semantic_vocabulary::ValueId,
-    semantic_vocabulary::ValueId,
-    bool,
-    semantic_vocabulary::OperationId,
-)> {
-    let LegalizedScalarInstructionKind::Compare {
-        predicate: Comparison::Equal,
-        operand_type: semantic_vocabulary::ClosedScalarType::Boolean,
-        right_operand_type: semantic_vocabulary::ClosedScalarType::Boolean,
-        left,
-        right,
-    } = row.kind
-    else {
-        return None;
-    };
-    if !row.ownership.is_empty()
-        || left == right
-        || row
-            .result
-            .is_none_or(|r| r.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean)
-    {
-        return None;
-    }
-    let find_bool_const = |target: semantic_vocabulary::ValueId| {
-        source.blocks.iter().find_map(|b| {
-            b.instructions.iter().find_map(|inst| {
-                let LegalizedScalarInstructionKind::Constant(
-                    semantic_vocabulary::IntegerValue::Unsigned(raw),
-                ) = inst.kind
-                else {
-                    return None;
-                };
-                if raw <= 1
-                    && inst.ownership.is_empty()
-                    && inst.result.is_some_and(|r| {
-                        r.value == target
-                            && r.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
-                    })
-                {
-                    Some((raw == 0, inst.operation))
-                } else {
-                    None
-                }
-            })
-        })
-    };
-    if let Some((flip, const_op)) = find_bool_const(right) {
-        Some((left, right, flip, const_op))
-    } else if let Some((flip, const_op)) = find_bool_const(left) {
-        Some((right, left, flip, const_op))
-    } else {
-        None
-    }
+    branch_suffix_start_with_float(
+        &BooleanGuards::analyze(source),
+        source,
+        block,
+        None,
+        is_required,
+    )
 }
 
 fn value_only_consumed_by(
@@ -1317,12 +1267,18 @@ fn value_only_consumed_by(
 /// a `Compare(Equal, bool, const)` absorbed into a block's conditional branch
 /// suffix. Returns a sorted deduplicated list of `OperationId`s.
 pub(crate) fn function_absorbed_branch_constants(
+    guards: &BooleanGuards,
     source: &legalized_operations::LegalizedScalarFunction,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
 ) -> Vec<semantic_vocabulary::OperationId> {
     let mut ops = Vec::new();
     for block in &source.blocks {
-        ops.extend(branch_absorbed_constants(source, block, &is_required));
+        ops.extend(branch_absorbed_constants(
+            guards,
+            source,
+            block,
+            &is_required,
+        ));
     }
     ops.sort_unstable();
     ops.dedup();
@@ -1330,6 +1286,7 @@ pub(crate) fn function_absorbed_branch_constants(
 }
 
 fn branch_absorbed_constants(
+    guards: &BooleanGuards,
     source: &legalized_operations::LegalizedScalarFunction,
     block: &LegalizedScalarBlock,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
@@ -1373,8 +1330,12 @@ fn branch_absorbed_constants(
             }
             break;
         }
-        let (preceding, const_candidate) = if let Some((other, const_val, _flip, const_op)) =
-            boolean_constant_equality(source, row)
+        let (preceding, const_candidate) = if let Some(BooleanGuard {
+            operand: other,
+            constant: const_val,
+            constant_operation: const_op,
+            ..
+        }) = guards.get(row)
         {
             (Some(other), Some((const_val, const_op)))
         } else if let LegalizedScalarInstructionKind::BooleanNot { operand } = row.kind
@@ -1418,6 +1379,7 @@ fn branch_absorbed_constants(
 }
 
 pub(crate) fn branch_suffix_start_with_float(
+    guards: &BooleanGuards,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     block: &LegalizedScalarBlock,
     float_branch_target: Option<target::NativeTarget>,
@@ -1466,8 +1428,12 @@ pub(crate) fn branch_suffix_start_with_float(
             }
             break;
         }
-        let (preceding, const_candidate) = if let Some((other, const_val, _flip, const_op)) =
-            boolean_constant_equality(source, row)
+        let (preceding, const_candidate) = if let Some(BooleanGuard {
+            operand: other,
+            constant: const_val,
+            constant_operation: const_op,
+            ..
+        }) = guards.get(row)
         {
             (Some(other), Some((const_val, const_op)))
         } else {
@@ -1534,6 +1500,7 @@ pub(crate) fn branch_suffix_start_with_float(
 /// condition. Lowering `x <= k` as `x < k + 1` at that site lets the branch
 /// reuse the comparison's live flags directly after `MaterializeBoolean*`.
 pub(crate) fn materialized_branch_compare_index(
+    guards: &BooleanGuards,
     source: &legalized_operations::LegalizedScalarFunction,
     block: &LegalizedScalarBlock,
     branch_suffix: usize,
@@ -1542,7 +1509,7 @@ pub(crate) fn materialized_branch_compare_index(
     let LegalizedScalarTerminator::Conditional { condition, .. } = &block.terminator else {
         return None;
     };
-    let absorbed_constants = branch_absorbed_constants(source, block, &is_required);
+    let absorbed_constants = branch_absorbed_constants(guards, source, block, &is_required);
     let mut base = *condition;
     let mut suffix_start = block.instructions.len();
     while suffix_start > branch_suffix {
@@ -1568,7 +1535,7 @@ pub(crate) fn materialized_branch_compare_index(
             suffix_start -= 1;
             continue;
         }
-        if let Some((other, _, _, _)) = boolean_constant_equality(source, previous)
+        if let Some(BooleanGuard { operand: other, .. }) = guards.get(previous)
             && previous.result.as_ref().is_some_and(|result| {
                 result.value == base
                     && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
@@ -1607,7 +1574,7 @@ pub(crate) fn materialized_branch_compare_index(
 
 #[cfg(test)]
 mod tests {
-    use super::branch_suffix_start;
+    use super::{BooleanGuard, BooleanGuards, branch_suffix_start};
     use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
     use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
     use legalized_operations::*;
@@ -2108,7 +2075,16 @@ mod tests {
                 builder.transport.pointers.push((regs_place, ptr_reg));
                 expected_regs.push(ptr_reg);
 
-                let selected = super::build(0, &source, &block, &[], builder, &x64_env).unwrap();
+                let selected = super::build(
+                    &BooleanGuards::analyze(&source),
+                    0,
+                    &source,
+                    &block,
+                    &[],
+                    builder,
+                    &x64_env,
+                )
+                .unwrap();
                 let selected_instructions::SelectedTerminator::PrivilegeExit {
                     instruction,
                     kind: selected_kind,
@@ -2170,7 +2146,18 @@ mod tests {
                     )
                     .unwrap();
                 builder.transport.pointers.push((regs_place, ptr_reg));
-                assert!(super::build(0, &arm_source, &block, &[], builder, &arm_env).is_err());
+                assert!(
+                    super::build(
+                        &BooleanGuards::analyze(&arm_source),
+                        0,
+                        &arm_source,
+                        &block,
+                        &[],
+                        builder,
+                        &arm_env
+                    )
+                    .is_err()
+                );
             });
         }
 
@@ -2186,7 +2173,18 @@ mod tests {
                 let reg = builder.register(val, site, u64_closed).unwrap();
                 builder.definitions.push((val, reg, site, u64_closed));
             }
-            assert!(super::build(0, &source, &missing_block, &[], builder, &x64_env).is_err());
+            assert!(
+                super::build(
+                    &BooleanGuards::analyze(&source),
+                    0,
+                    &source,
+                    &missing_block,
+                    &[],
+                    builder,
+                    &x64_env
+                )
+                .is_err()
+            );
         });
     }
 
@@ -2573,7 +2571,13 @@ mod tests {
                 blocks: vec![block],
             };
             let source = NativeFunction::new(&function, &geometry);
-            branch_suffix_start_with_float(&source, &function.blocks[0], target, |_| true)
+            branch_suffix_start_with_float(
+                &BooleanGuards::analyze(&source),
+                &source,
+                &function.blocks[0],
+                target,
+                |_| true,
+            )
         };
         let arm = Some(NativeTarget::macos_arm64());
         assert_eq!(run(Rel::Less, arm), 0);
@@ -2712,15 +2716,33 @@ mod tests {
         let fn_le = make_dummy_fn(block_le.clone());
         let fn_lt = make_dummy_fn(block_lt.clone());
         assert_eq!(
-            materialized_branch_compare_index(&fn_le, &block_le, 2, |_| true),
+            materialized_branch_compare_index(
+                &BooleanGuards::analyze(&fn_le),
+                &fn_le,
+                &block_le,
+                2,
+                |_| true
+            ),
             Some(1)
         );
         assert_eq!(
-            materialized_branch_compare_index(&fn_le, &block_le, 1, |_| true),
+            materialized_branch_compare_index(
+                &BooleanGuards::analyze(&fn_le),
+                &fn_le,
+                &block_le,
+                1,
+                |_| true
+            ),
             None
         );
         assert_eq!(
-            materialized_branch_compare_index(&fn_lt, &block_lt, 2, |_| true),
+            materialized_branch_compare_index(
+                &BooleanGuards::analyze(&fn_lt),
+                &fn_lt,
+                &block_lt,
+                2,
+                |_| true
+            ),
             None
         );
 
@@ -2787,8 +2809,16 @@ mod tests {
                     ValueDefinitionSite::Node { block: b1, node: 1 },
                     ClosedScalarType::Boolean,
                 ));
-                let terminator =
-                    build(0, &source, &function.blocks[0], &[0, 1, 2], builder, &env).unwrap();
+                let terminator = build(
+                    &BooleanGuards::analyze(&source),
+                    0,
+                    &source,
+                    &function.blocks[0],
+                    &[0, 1, 2],
+                    builder,
+                    &env,
+                )
+                .unwrap();
                 assert!(
                     builder.instructions.iter().any(|inst| matches!(
                         inst.kind,
@@ -2825,7 +2855,7 @@ mod tests {
 
     #[test]
     fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
-        use super::{boolean_constant_equality, build, function_absorbed_branch_constants};
+        use super::{build, function_absorbed_branch_constants};
         use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
         use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
         use selected_instructions::{SelectedInstructionKind, SelectedTerminator};
@@ -2948,11 +2978,20 @@ mod tests {
                     register_environment::baseline_target_register_environment(target).unwrap();
 
                 assert_eq!(
-                    boolean_constant_equality(&function, &function.blocks[0].instructions[1]),
-                    Some((v_b, v_const, !const_val, OperationId::new(1).unwrap()))
+                    BooleanGuards::analyze(&function).get(&function.blocks[0].instructions[1]),
+                    Some(BooleanGuard {
+                        operand: v_b,
+                        constant: v_const,
+                        invert: !const_val,
+                        constant_operation: OperationId::new(1).unwrap()
+                    })
                 );
                 assert_eq!(
-                    function_absorbed_branch_constants(&function, |_| true),
+                    function_absorbed_branch_constants(
+                        &BooleanGuards::analyze(&function),
+                        &function,
+                        |_| true
+                    ),
                     vec![OperationId::new(1).unwrap()]
                 );
                 // Negative check: when `v_const` is also returned from a successor,
@@ -2970,7 +3009,12 @@ mod tests {
                         ownership: vec![],
                     });
                 assert!(
-                    function_absorbed_branch_constants(&shared_const_fn, |_| true).is_empty(),
+                    function_absorbed_branch_constants(
+                        &BooleanGuards::analyze(&shared_const_fn),
+                        &shared_const_fn,
+                        |_| true
+                    )
+                    .is_empty(),
                     "shared constant must not be absorbed"
                 );
 
@@ -2983,8 +3027,16 @@ mod tests {
                             &function,
                             &[],
                         );
-                    let terminator =
-                        build(0, &source, &function.blocks[0], &[0, 1, 2], builder, &env).unwrap();
+                    let terminator = build(
+                        &BooleanGuards::analyze(&source),
+                        0,
+                        &source,
+                        &function.blocks[0],
+                        &[0, 1, 2],
+                        builder,
+                        &env,
+                    )
+                    .unwrap();
                     assert!(
                         !builder.instructions.iter().any(|inst| matches!(
                             inst.kind,
