@@ -153,6 +153,25 @@ public machine test_dense_id_map_forward_backward_remove_and_canonical_equality(
         @test_buffers.secondary_slots[..]
     ));
 
+    // Equal streams cannot validate an entry count that disagrees with both backings.
+    mutable miscounted: |map_table|::DenseIdMapHeader = primary_header;
+    miscounted.entry_count = 1u64;
+    require_true(!|map_table|::dense_id_map_equals_canonical(miscounted, @test_buffers.primary_slots[..], miscounted, @test_buffers.primary_slots[..]));
+    let undercount: |map_table|::DenseIdExportResult = |map_table|::dense_id_map_export_ascending(
+        miscounted,
+        @test_buffers.primary_slots[..],
+        @mutable test_buffers.exported_pairs[..]
+    );
+    require_true(undercount.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+    miscounted.entry_count = 3u64;
+    require_true(!|map_table|::dense_id_map_equals_canonical(miscounted, @test_buffers.primary_slots[..], miscounted, @test_buffers.primary_slots[..]));
+    let overcount: |map_table|::DenseIdExportResult = |map_table|::dense_id_map_export_ascending(
+        miscounted,
+        @test_buffers.primary_slots[..],
+        @mutable test_buffers.exported_pairs[..]
+    );
+    require_true(overcount.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+
     // Negative twin: different payload breaks canonical equality.
     let mutated_seven: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(
         secondary_header,

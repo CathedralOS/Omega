@@ -408,25 +408,35 @@ public machine dense_id_map_remove(
 }
 
 machine export_dense_slots_loop(
-    first_identity: u64,
-    slot_count: u64,
+    header: DenseIdMapHeader,
     slots: @[DenseIdSlot],
     slot_offset: u64,
     output_pairs: @mutable [DenseIdPair],
     written_count: u64
 ) -> DenseIdExportResult
-    requires slot_offset <= slot_count && slot_count <= slots.length
+    requires slot_offset <= header.slot_count && header.slot_count <= slots.length
     requires written_count <= output_pairs.length
-    terminates by slot_count - slot_offset
+    terminates by header.slot_count - slot_offset
 {
-    match slot_offset == slot_count {
-        true -> DenseIdExportResult { status: TABLE_STATUS_SUCCESS, exported_count: written_count },
+    match slot_offset == header.slot_count {
+        true ->
+            DenseIdExportResult {
+                status: match written_count == header.entry_count {
+                    true -> TABLE_STATUS_SUCCESS,
+                    false -> TABLE_STATUS_INVALID_HEADER
+                },
+                exported_count: written_count
+            },
         false -> {
             let slot: DenseIdSlot = slots[slot_offset];
-            match slot.occupied {
-                false -> export_dense_slots_loop(first_identity, slot_count, slots, slot_offset + 1u64, output_pairs, written_count),
-                true ->
-                    match first_identity <= MAXIMUM_U64 - slot_offset {
+            match {
+                !slot.occupied -> export_dense_slots_loop(header, slots, slot_offset + 1u64, output_pairs, written_count),
+                written_count >= header.entry_count -> DenseIdExportResult {
+                        status: TABLE_STATUS_INVALID_HEADER,
+                        exported_count: written_count
+                    },
+                _ ->
+                    match header.first_identity <= MAXIMUM_U64 - slot_offset {
                         false -> DenseIdExportResult {
                                 status: TABLE_STATUS_ARITHMETIC_OVERFLOW,
                                 exported_count: written_count
@@ -439,10 +449,10 @@ machine export_dense_slots_loop(
                                     },
                                 true -> {
                                     output_pairs[written_count] = DenseIdPair {
-                                        identity: first_identity + slot_offset,
+                                        identity: header.first_identity + slot_offset,
                                         payload: slot.payload
                                     };
-                                    export_dense_slots_loop(first_identity, slot_count, slots, slot_offset + 1u64, output_pairs, written_count + 1u64)
+                                    export_dense_slots_loop(header, slots, slot_offset + 1u64, output_pairs, written_count + 1u64)
                                 }
                             }
                     }
@@ -458,7 +468,7 @@ public machine dense_id_map_export_ascending(
 ) -> DenseIdExportResult {
     match dense_id_map_header_valid(header, slots.length) && header.slot_count <= slots.length {
         false -> DenseIdExportResult { status: TABLE_STATUS_INVALID_HEADER, exported_count: 0u64 },
-        true -> export_dense_slots_loop(header.first_identity, header.slot_count, slots, 0u64, output_pairs, 0u64)
+        true -> export_dense_slots_loop(header, slots, 0u64, output_pairs, 0u64)
     }
 }
 
@@ -490,18 +500,18 @@ machine compare_occupied_streams(
     right_slot_count: u64,
     right_slots: @[DenseIdSlot],
     right_cursor: u64,
-    remaining_steps: u64
+    remaining_entries: u64
 ) -> bool
     requires left_cursor <= left_slot_count && left_slot_count <= left_slots.length
     requires right_cursor <= right_slot_count && right_slot_count <= right_slots.length
-    terminates by remaining_steps
+    terminates by remaining_entries
 {
     let next_left: u64 = find_next_occupied_slot(left_slots, left_slot_count, left_cursor);
     let next_right: u64 = find_next_occupied_slot(right_slots, right_slot_count, right_cursor);
     match next_left == left_slot_count && next_right == right_slot_count {
-        true -> true,
+        true -> remaining_entries == 0u64,
         false ->
-            match remaining_steps > 0u64 && next_left < left_slot_count && next_right < right_slot_count {
+            match remaining_entries > 0u64 && next_left < left_slot_count && next_right < right_slot_count {
                 false -> false,
                 true ->
                     match left_first_identity <= MAXIMUM_U64 - next_left && right_first_identity <= MAXIMUM_U64 - next_right {
@@ -523,7 +533,7 @@ machine compare_occupied_streams(
                                         right_slot_count,
                                         right_slots,
                                         next_right + 1u64,
-                                        remaining_steps - 1u64
+                                        remaining_entries - 1u64
                                     )
                             }
                         }
@@ -554,7 +564,7 @@ public machine dense_id_map_equals_canonical(
                         right_header.slot_count,
                         right_slots,
                         0u64,
-                        left_header.slot_count
+                        left_header.entry_count
                     )
             }
     }

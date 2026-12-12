@@ -2123,6 +2123,26 @@ public machine test_layout_shapes_repeated_stride_and_byte_fields(
     require_true(byte_field_kind.found && byte_field_kind.shape_kind == |layout_base|::SHAPE_KIND_BYTE_SEQUENCE && byte_field_kind.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BOUNDED_OWNED
         && byte_field_kind.byte_capacity == 10u64);
 
+    // An in-range field index cannot make an unknown storage tag a field projection.
+    let invalid_storage: |storage_projection|::ProjectedStorage = |storage_projection|::ProjectedStorage {
+        storage_kind: 255u8,
+        type_identity: 0u64,
+        field_row_index: 1u64
+    };
+    require_true(!|storage_projection|::projected_storage_shape_kind(invalid_storage, @type_rows[..], 9u64, @field_rows[..]).found);
+    let invalid_declaration: |storage_projection|::DeclarationResolveResult = |storage_projection|::projected_storage_declaration(
+        invalid_storage,
+        6u64,
+        false,
+        0u64,
+        |storage_projection|::LEAF_MODE_DESCRIPTOR,
+        |layout_base|::ACCESS_NONE,
+        @type_rows[..],
+        9u64,
+        @field_rows[..]
+    );
+    require_true(invalid_declaration.status == |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE);
+
     // 7. runtime_descriptor_projection normalizes BorrowedView { SharedBorrow } to BorrowedView { ACCESS_NONE } (type 8), while canonical runtime_projection rejects inline byte sequence.
     let descriptor_projection: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_descriptor_projection(
         @type_rows[..],

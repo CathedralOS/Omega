@@ -1246,7 +1246,7 @@ public machine projected_storage_shape_kind(
             }
         },
         false ->
-            match projected.field_row_index < field_rows.length {
+            match projected.storage_kind == PROJECTED_STORAGE_FIELD && projected.field_row_index < field_rows.length {
                 false -> ShapeKindLookupResult {
                         found: false,
                         shape_kind: 0u8,
@@ -1513,7 +1513,7 @@ public machine projected_storage_declaration(
                                 type_identity: projected.type_identity
                             },
                         false ->
-                            match projected.field_row_index < field_rows.length {
+                            match projected.storage_kind == PROJECTED_STORAGE_FIELD && projected.field_row_index < field_rows.length {
                                 false ->
                                     DeclarationResolveResult {
                                         status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
