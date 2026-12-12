@@ -38,11 +38,9 @@ pub(super) fn complete_arguments(
         .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
     };
     let (supplied, evidence) = supplied.split_at(prefix_count);
-    let original_equations = type_equations::classify_type_equations(
-        syntax,
-        &all_parameters,
-        &syntax.items.requirement_facts(declaration.contracts),
-    );
+    let requirements = syntax.items.requirement_facts(declaration.contracts);
+    let original_equations =
+        type_equations::classify_type_equations(syntax, &all_parameters, &requirements);
     if supplied.len() > all_parameters.len() {
         return Err(Diagnostic::error(
             "machine equation application supplies too many static arguments",
@@ -50,68 +48,62 @@ pub(super) fn complete_arguments(
         .with_source_span(target.source_span())
         .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
     }
-    let mut all_names = all_parameters
-        .iter()
-        .map(|parameter| parameter.name.as_str(syntax).to_owned())
-        .collect::<Vec<_>>();
-    all_names.extend(
-        declaration
-            .conformance_bounds
-            .iter()
-            .map(|bound| bound.binder.as_str(syntax).to_owned()),
-    );
-    let signature_mentions = syntax_items(syntax)
-        .state_handles(declaration.states)
-        .first()
-        .map(|entry| syntax.items.state(*entry))
-        .into_iter()
-        .flat_map(|entry| {
-            syntax_items(syntax)
-                .state_parameters(entry.parameters)
-                .iter()
-                .map(|parameter| syntax.items.state_parameter(*parameter).type_reference)
-                .chain(std::iter::once(entry.return_type))
-        })
-        .chain(result_type)
-        .flat_map(|reference| type_reference_parameter_mentions(syntax, reference, &all_names))
-        .collect::<Vec<_>>();
-    for (index, name) in all_names.iter().enumerate() {
-        if all_parameters.get(index).is_some_and(|parameter| {
-            matches!(
+    let has_non_equation_binders = !declaration.conformance_bounds.is_empty()
+        || all_parameters.iter().any(|parameter| {
+            !matches!(
                 parameter.kind,
                 TypeParameterKind::Type
                     | TypeParameterKind::Const { .. }
                     | TypeParameterKind::Value { .. }
             )
-        }) {
-            continue;
-        }
-        if signature_mentions.contains(&index)
-            || original_equations
+        });
+    if has_non_equation_binders {
+        let mut all_names =
+            Vec::with_capacity(all_parameters.len() + declaration.conformance_bounds.len());
+        all_names.extend(
+            all_parameters
                 .iter()
-                .any(|equation| equation.mentions_parameter(syntax, &all_names, index))
-        {
-            return Err(Diagnostic::error(format!(
-            "machine structural inference cannot replace non-type binder `{name}` with a global declaration"
-        ))
-        .with_source_span(target.source_span())
-        .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
-        }
-    }
-    let mut equation_positions = Vec::new();
-    for (index, parameter) in all_parameters.iter().enumerate() {
-        if matches!(
-            parameter.kind,
-            TypeParameterKind::Type
-                | TypeParameterKind::Const { .. }
-                | TypeParameterKind::Value { .. }
-        ) {
-            equation_positions.push(index);
-        } else {
-            if index >= supplied.len() {
+                .map(|parameter| parameter.name.as_str(syntax).to_owned()),
+        );
+        all_names.extend(
+            declaration
+                .conformance_bounds
+                .iter()
+                .map(|bound| bound.binder.as_str(syntax).to_owned()),
+        );
+        let signature_mentions = syntax_items(syntax)
+            .state_handles(declaration.states)
+            .first()
+            .map(|entry| syntax.items.state(*entry))
+            .into_iter()
+            .flat_map(|entry| {
+                syntax_items(syntax)
+                    .state_parameters(entry.parameters)
+                    .iter()
+                    .map(|parameter| syntax.items.state_parameter(*parameter).type_reference)
+                    .chain(std::iter::once(entry.return_type))
+            })
+            .chain(result_type)
+            .flat_map(|reference| type_reference_parameter_mentions(syntax, reference, &all_names))
+            .collect::<Vec<_>>();
+        for (index, name) in all_names.iter().enumerate() {
+            if all_parameters.get(index).is_some_and(|parameter| {
+                matches!(
+                    parameter.kind,
+                    TypeParameterKind::Type
+                        | TypeParameterKind::Const { .. }
+                        | TypeParameterKind::Value { .. }
+                )
+            }) {
+                continue;
+            }
+            if signature_mentions.contains(&index)
+                || original_equations
+                    .iter()
+                    .any(|equation| equation.mentions_parameter(syntax, &all_names, index))
+            {
                 return Err(Diagnostic::error(format!(
-                    "machine equation application requires an explicit argument for `{}`",
-                    all_names[index]
+                    "machine structural inference cannot replace non-type binder `{name}` with a global declaration"
                 ))
                 .with_source_span(target.source_span())
                 .with_refusal_kind(
@@ -120,28 +112,52 @@ pub(super) fn complete_arguments(
             }
         }
     }
-    let parameters = equation_positions
-        .iter()
-        .map(|index| all_parameters[*index].clone())
-        .collect::<Vec<_>>();
-    let mut first = Handle::invalid();
-    for parameter in &parameters {
-        let handle = syntax.items.append_type_parameter(parameter.clone());
-        if !first.is_valid() {
-            first = handle;
+    let mut equation_positions = Vec::with_capacity(all_parameters.len());
+    for (index, parameter) in all_parameters.iter().enumerate() {
+        if matches!(
+            parameter.kind,
+            TypeParameterKind::Type
+                | TypeParameterKind::Const { .. }
+                | TypeParameterKind::Value { .. }
+        ) {
+            equation_positions.push(index);
+        } else if index >= supplied.len() {
+            return Err(Diagnostic::error(format!(
+                "machine equation application requires an explicit argument for `{}`",
+                parameter.name.as_str(syntax)
+            ))
+            .with_source_span(target.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
         }
     }
-    let equation_span = arena::HandleSpan::from_parts_or_empty(first, parameters.len() as u32);
-    let equations = type_equations::classify_type_equations(
-        syntax,
-        &parameters,
-        &syntax.items.requirement_facts(declaration.contracts),
-    );
+    let (parameters, equation_span, equations) = if equation_positions.len() == all_parameters.len()
+    {
+        (
+            all_parameters,
+            declaration.type_parameters,
+            original_equations,
+        )
+    } else {
+        let parameters = equation_positions
+            .iter()
+            .map(|index| all_parameters[*index].clone())
+            .collect::<Vec<_>>();
+        let mut first = Handle::invalid();
+        for parameter in &parameters {
+            let handle = syntax.items.append_type_parameter(parameter.clone());
+            if !first.is_valid() {
+                first = handle;
+            }
+        }
+        let equation_span = arena::HandleSpan::from_parts_or_empty(first, parameters.len() as u32);
+        let equations = type_equations::classify_type_equations(syntax, &parameters, &requirements);
+        (parameters, equation_span, equations)
+    };
     let parameter_names = parameters
         .iter()
         .map(|parameter| parameter.name.as_str(syntax).to_owned())
         .collect::<Vec<_>>();
-    let mut const_parameter_types = Vec::new();
+    let mut const_parameter_types = Vec::with_capacity(parameters.len());
     for parameter in &parameters {
         const_parameter_types.push(match parameter.kind {
             TypeParameterKind::Type => None,
@@ -158,7 +174,7 @@ pub(super) fn complete_arguments(
             }
         });
     }
-    let mut arguments = Vec::new();
+    let mut arguments = Vec::with_capacity(supplied.len().min(parameters.len()));
     for (index, parameter) in equation_positions.iter().zip(&parameters) {
         let Some(argument) = supplied.get(*index) else {
             break;

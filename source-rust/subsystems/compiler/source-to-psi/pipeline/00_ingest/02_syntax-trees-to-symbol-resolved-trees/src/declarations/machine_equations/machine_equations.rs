@@ -179,11 +179,18 @@ pub(crate) fn machine_type_equations(
     syntax: &SyntaxTrees,
     machine: &Machine,
 ) -> Vec<type_equations::TypeEquation> {
+    if machine.type_parameters.is_empty() {
+        return Vec::new();
+    }
+    let requirements = syntax.items.requirement_facts(machine.contracts);
+    if requirements.is_empty() {
+        return Vec::new();
+    }
     type_equations::classify_machine_equations(
         syntax,
         syntax.items.type_parameters(machine.type_parameters),
         &machine.lifetime_parameters,
-        &syntax.items.requirement_facts(machine.contracts),
+        &requirements,
     )
 }
 
@@ -195,12 +202,33 @@ pub(crate) fn validate_declarations(
         let Some(machine) = item.as_machine() else {
             continue;
         };
-        let equations = machine_type_equations(syntax, machine);
-        if !equations.is_empty() {
+        if machine.type_parameters.is_empty() {
+            continue;
+        }
+        let requirements = syntax.items.requirement_facts(machine.contracts);
+        if requirements.is_empty() {
+            continue;
+        }
+        let parameters = syntax.items.type_parameters(machine.type_parameters);
+        let classified = type_equations::classify_type_equations(syntax, parameters, &requirements);
+        if classified.is_empty() {
+            continue;
+        }
+        let binders = parameters
+            .iter()
+            .map(|parameter| &parameter.name)
+            .chain(&machine.lifetime_parameters)
+            .map(|name| name.as_str(syntax).to_owned())
+            .collect::<Vec<_>>();
+        let has_structural = classified
+            .iter()
+            .any(|equation| equation.defines_structure(syntax, &binders));
+        if has_structural {
             if (machine.spelling.is_some() || !machine.satisfies.is_empty())
-                && equations
-                    .iter()
-                    .any(type_equations::TypeEquation::requires_argument_recovery)
+                && classified.iter().any(|equation| {
+                    equation.defines_structure(syntax, &binders)
+                        && equation.requires_argument_recovery()
+                })
             {
                 return Err(vec![
                     Diagnostic::error("machine structural equations currently require explicit calls; operator and conformance supplies retain undisclosed equations")
@@ -210,17 +238,15 @@ pub(crate) fn validate_declarations(
                         ),
                 ]);
             }
-            for equation in equations {
-                equation
-                    .validate_kind("machine")
-                    .map_err(|error| vec![error])?;
+            for equation in &classified {
+                if equation.defines_structure(syntax, &binders) {
+                    equation
+                        .validate_kind("machine")
+                        .map_err(|error| vec![error])?;
+                }
             }
         }
-        for equation in type_equations::classify_type_equations(
-            syntax,
-            syntax.items.type_parameters(machine.type_parameters),
-            &syntax.items.requirement_facts(machine.contracts),
-        ) {
+        for equation in &classified {
             equation
                 .reject_unclosed_names(syntax, selection)
                 .map_err(|error| {
@@ -460,16 +486,20 @@ impl CompletionScan {
         let Some(index) = callee else {
             return Ok(None);
         };
-        if !completes_call(
-            trees,
-            &self.binders,
-            &self.declares_recovery,
-            index,
-            arguments,
-        )? {
+        if !self.declares_recovery.get(index).copied().unwrap_or(false) {
             return Ok(None);
         }
-        require_closed_selected_arguments(&self.binders, trees, arguments)?;
+        let closure = classify_selected_arguments(&self.binders, trees, arguments);
+        let complete_tuple = supplies_complete_tuple(trees, index, arguments);
+        if complete_tuple && closure == ArgumentClosure::ConstBinder {
+            return Err(open_caller_binder());
+        }
+        if complete_tuple && closure == ArgumentClosure::TypeBinder {
+            return Ok(None);
+        }
+        if closure != ArgumentClosure::Closed {
+            return Err(open_caller_binder());
+        }
         Ok(Some(index))
     }
 
@@ -622,9 +652,15 @@ pub(crate) fn complete(
         )?;
         completed_type_roots.extend(roots);
     }
+    if completed_type_roots.is_empty() {
+        return Ok(());
+    }
     let mut positions = Vec::new();
     for &root in &completed_type_roots {
         super::generic_data::collect_type_positions(syntax, root, &mut positions, false);
+    }
+    if positions.is_empty() {
+        return Ok(());
     }
     // A completed argument follows the authored rule: only an application of
     // a template with type equations becomes an instance. Materializing
@@ -643,36 +679,6 @@ pub(crate) fn complete(
 }
 
 /*
-    Whether a call's static arguments go through equation completion.
-
-    A machine whose `requires` facts define a type binder completes every
-    call whose selected arguments are closed, including a partial tuple that
-    still has to recover an omitted binder. A complete tuple that only
-    forwards open type binders stays with the later type-predicate check:
-    `fixed_vec_field<Kind, i32, 4>` is valid on the arm that already has
-    `Kind == FixedVec<i32, 4>`. A complete tuple that forwards an open const
-    or value binder is rejected here. Structural matching must not read that
-    binder as a same-named closed declaration (`const Count` beside
-    `relay<const Count>`).
-*/
-fn completes_call(
-    trees: &SymbolResolvedTrees,
-    binders: &BinderClosures,
-    declares_recovery: &[bool],
-    index: usize,
-    arguments: &[crate::source_resolved::expression::StaticMachineArgument],
-) -> Result<bool, Vec<Diagnostic>> {
-    if !declares_recovery.get(index).copied().unwrap_or(false) {
-        return Ok(false);
-    }
-    let closure = classify_selected_arguments(binders, trees, arguments);
-    if supplies_complete_tuple(trees, index, arguments) && closure == ArgumentClosure::ConstBinder {
-        return Err(open_caller_binder());
-    }
-    Ok(closure != ArgumentClosure::TypeBinder || !supplies_complete_tuple(trees, index, arguments))
-}
-
-/*
     Every type equation among a machine's `requires` facts, closed definitions
     included; completion solves omitted arguments from all of them.
 */
@@ -680,10 +686,17 @@ fn requirement_equations(
     syntax: &SyntaxTrees,
     machine: &Machine,
 ) -> Vec<type_equations::TypeEquation> {
+    if machine.type_parameters.is_empty() {
+        return Vec::new();
+    }
+    let requirements = syntax.items.requirement_facts(machine.contracts);
+    if requirements.is_empty() {
+        return Vec::new();
+    }
     type_equations::classify_type_equations(
         syntax,
         syntax.items.type_parameters(machine.type_parameters),
-        &syntax.items.requirement_facts(machine.contracts),
+        &requirements,
     )
 }
 
@@ -694,23 +707,6 @@ fn supplies_complete_tuple(
 ) -> bool {
     let machine = &trees.machines[index];
     arguments.len() == machine.type_parameters.count() as usize + machine.conformance_bounds.len()
-}
-
-/*
-    Syntax identity must not reinterpret an exact caller binder as a same-named
-    global declaration. Inspect the selected type tree before structural matching;
-    this is a closedness fence, not a second equation or type inference solver.
-*/
-fn require_closed_selected_arguments(
-    binders: &BinderClosures,
-    trees: &SymbolResolvedTrees,
-    arguments: &[crate::source_resolved::expression::StaticMachineArgument],
-) -> Result<(), Vec<Diagnostic>> {
-    if classify_selected_arguments(binders, trees, arguments) == ArgumentClosure::Closed {
-        Ok(())
-    } else {
-        Err(open_caller_binder())
-    }
 }
 
 fn open_caller_binder() -> Vec<Diagnostic> {
@@ -787,27 +783,32 @@ fn classify_selected_arguments(
     arguments: &[crate::source_resolved::expression::StaticMachineArgument],
 ) -> ArgumentClosure {
     let mut closure = ArgumentClosure::Closed;
-    let mut pending = Vec::new();
     for argument in arguments {
         closure = closure.join(binder_closure(binders, trees, argument.symbol));
+        if closure == ArgumentClosure::ConstBinder {
+            return closure;
+        }
         if let Some(application) = &argument.application {
             closure = closure.join(classify_selected_arguments(
                 binders,
                 trees,
                 &application.arguments,
             ));
+            if closure == ArgumentClosure::ConstBinder {
+                return closure;
+            }
         }
         if argument.type_reference.is_valid() {
-            pending.push(argument.type_reference);
+            closure = closure.join(classify_type_reference(
+                binders,
+                trees,
+                trees.child_type_reference(argument.type_reference),
+                0,
+            ));
+            if closure == ArgumentClosure::ConstBinder {
+                return closure;
+            }
         }
-    }
-    for handle in pending {
-        closure = closure.join(classify_type_reference(
-            binders,
-            trees,
-            trees.child_type_reference(handle),
-            0,
-        ));
     }
     closure
 }
@@ -851,8 +852,13 @@ fn classify_signature_inputs(
         return ArgumentClosure::ConstBinder;
     }
     let mut closure = ArgumentClosure::Closed;
+    let mut bound = if inputs.types.is_empty() {
+        Vec::new()
+    } else {
+        inherited.to_vec()
+    };
     for (scope, reference) in &inputs.types {
-        let mut bound = inherited.to_vec();
+        bound.truncate(inherited.len());
         bound.extend(inputs.bound_symbols(*scope));
         closure = closure.join(classify_scoped_type_reference(
             binders,
@@ -862,10 +868,16 @@ fn classify_signature_inputs(
             true,
             depth + 1,
         ));
+        if closure == ArgumentClosure::ConstBinder {
+            return closure;
+        }
     }
     for (scope, symbol) in &inputs.symbols {
         if !inputs.is_bound(*scope, *symbol) && !inherited.contains(symbol) {
             closure = closure.join(binder_closure(binders, trees, *symbol));
+            if closure == ArgumentClosure::ConstBinder {
+                return closure;
+            }
         }
     }
     closure

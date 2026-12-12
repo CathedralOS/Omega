@@ -1,0 +1,8 @@
+use machine_equations_test.omg as metest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_machine_equations" };
+    _ = builder.tests.group::<|metest|::MachineEquationsTests::run>();
+}

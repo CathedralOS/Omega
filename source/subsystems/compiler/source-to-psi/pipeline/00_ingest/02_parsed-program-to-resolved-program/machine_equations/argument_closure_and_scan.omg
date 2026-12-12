@@ -1,0 +1,549 @@
+// Stage 02 machine structural-equation call scan, argument closure lattice,
+// non-call selection checks, and completion parameter-position planning.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/declarations/machine_equations/{machine_equations.rs,completion.rs}.
+
+public const ME_ABSENT: u32 = 4294967295u32;
+
+public const CLOSURE_CLOSED: u32 = 0u32;
+public const CLOSURE_TYPE_BINDER: u32 = 1u32;
+public const CLOSURE_CONST_BINDER: u32 = 2u32;
+
+public const SYM_KIND_OTHER: u32 = 0u32;
+public const SYM_KIND_TYPE_PARAM: u32 = 1u32;
+public const SYM_KIND_VALUE_PARAM: u32 = 2u32;
+public const SYM_KIND_CONST_DECL: u32 = 3u32;
+public const SYM_KIND_MACHINE: u32 = 4u32;
+
+public const TREF_UNIT: u32 = 0u32;
+public const TREF_NAMED: u32 = 1u32;
+public const TREF_ALIAS_USE: u32 = 2u32;
+public const TREF_REFERENCE: u32 = 3u32;
+public const TREF_SLICE: u32 = 4u32;
+public const TREF_FIXED_ARRAY: u32 = 5u32;
+public const TREF_GENERIC: u32 = 6u32;
+public const TREF_CONSTRAINED: u32 = 7u32;
+
+public const LEN_LITERAL: u32 = 0u32;
+public const LEN_CONST_PARAM: u32 = 1u32;
+public const LEN_EXPRESSION: u32 = 2u32;
+
+public const PARAM_KIND_TYPE: u32 = 0u32;
+public const PARAM_KIND_CONST: u32 = 1u32;
+public const PARAM_KIND_VALUE: u32 = 2u32;
+public const PARAM_KIND_MACHINE: u32 = 3u32;
+
+public const CALL_DECISION_SKIP: u32 = 0u32;
+public const CALL_DECISION_COMPLETE: u32 = 1u32;
+public const CALL_DECISION_ERR_OPEN_BINDER: u32 = 2u32;
+public const CALL_DECISION_ERR_NONCALL_ARG: u32 = 3u32;
+
+public const PLAN_OK: u32 = 0u32;
+public const PLAN_ERR_MISSING_EVIDENCE: u32 = 1u32;
+public const PLAN_ERR_TOO_MANY_ARGS: u32 = 2u32;
+public const PLAN_ERR_MISSING_NON_EQ_ARG: u32 = 3u32;
+public const PLAN_ERR_MENTIONED_NON_EQ: u32 = 4u32;
+
+public data SymbolEntry [copy] {
+    kind: u32;
+    binder_closure: u32;
+    has_structural_equations: bool;
+}
+
+public data StaticArgNode [copy] {
+    symbol: u32;
+    type_ref: u32;
+    child_arg_start: u32;
+    child_arg_count: u32;
+}
+
+public data ResolvedTypeRefNode [copy] {
+    kind: u32;
+    symbol: u32;
+    child_ref: u32;
+    length_kind: u32;
+    length_symbol: u32;
+    arg_start: u32;
+    arg_count: u32;
+}
+
+public data ClosureWorkItem [copy] {
+    is_type_ref: bool;
+    handle: u32;
+}
+
+public data MachineParamSpec [copy] {
+    kind: u32;
+    mentioned_in_signature_or_eq: bool;
+}
+
+public data PositionPlanResult [copy] {
+    status: u32;
+    prefix_count: u64;
+    equation_param_count: u64;
+    all_positions_direct: bool;
+    offending_index: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+public machine join_closure(
+    left: u32,
+    right: u32
+) -> u32 {
+    match left == CLOSURE_CONST_BINDER || right == CLOSURE_CONST_BINDER {
+        true -> CLOSURE_CONST_BINDER,
+        false ->
+            match left == CLOSURE_TYPE_BINDER || right == CLOSURE_TYPE_BINDER {
+                true -> CLOSURE_TYPE_BINDER,
+                false -> CLOSURE_CLOSED
+            }
+    }
+}
+
+machine symbol_binder_closure(
+    symbols: @[SymbolEntry],
+    sym_handle: u32
+) -> u32 {
+    let idx: u64 = sym_handle as u64;
+    match sym_handle == ME_ABSENT || idx >= symbols.length {
+        true -> CLOSURE_CLOSED,
+        false -> {
+            let entry: SymbolEntry = symbols[idx];
+            match entry.kind {
+                1u32 -> entry.binder_closure,
+                2u32 -> CLOSURE_CONST_BINDER,
+                _ -> CLOSURE_CLOSED
+            }
+        }
+    }
+}
+
+machine push_closure_item(
+    worklist: @mutable [ClosureWorkItem],
+    work_len: u64,
+    is_type_ref: bool,
+    handle: u32
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+{
+    match handle != ME_ABSENT && work_len < worklist.length {
+        true -> {
+            worklist[work_len] = ClosureWorkItem { is_type_ref: is_type_ref, handle: handle };
+            work_len + 1u64
+        },
+        false -> work_len
+    }
+}
+
+machine push_span_items(
+    handles: @[u32],
+    start: u64,
+    count: u64,
+    is_type_ref: bool,
+    worklist: @mutable [ClosureWorkItem],
+    work_len: u64
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+{
+    push_step(handles, start, count, 0u64, is_type_ref, worklist, work_len)
+
+    machine push_step(
+        handles: @[u32],
+        start: u64,
+        count: u64,
+        offset: u64,
+        is_type_ref: bool,
+        worklist: @mutable [ClosureWorkItem],
+        work_len: u64
+    ) -> u64
+        requires offset <= count && work_len <= worklist.length
+        ensures result <= worklist.length
+        terminates by count - offset
+    {
+        match offset == count {
+            true -> work_len,
+            false -> {
+                let pos: u64 = start +% offset;
+                let next_len: u64 = match pos < handles.length {
+                    true -> push_closure_item(worklist, work_len, is_type_ref, handles[pos]),
+                    false -> work_len
+                };
+                push_step(handles, start, count, offset + 1u64, is_type_ref, worklist, next_len)
+            }
+        }
+    }
+}
+
+// Classify a call's selected static arguments into Closed / TypeBinder / ConstBinder.
+// Short-circuits immediately when ConstBinder is reached (absorbing top of the lattice).
+public machine classify_selected_arguments(
+    root_arg_start: u32,
+    root_arg_count: u32,
+    arg_handles: @[u32],
+    args: @[StaticArgNode],
+    type_refs: @[ResolvedTypeRefNode],
+    type_arg_handles: @[u32],
+    symbols: @[SymbolEntry],
+    worklist: @mutable [ClosureWorkItem],
+    step_budget: u64
+) -> u32 {
+    let seeded: u64 = push_span_items(arg_handles, root_arg_start as u64, root_arg_count as u64, false, worklist, 0u64);
+    drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, seeded, CLOSURE_CLOSED, step_budget)
+
+    machine drain(
+        args: @[StaticArgNode],
+        arg_handles: @[u32],
+        type_refs: @[ResolvedTypeRefNode],
+        type_arg_handles: @[u32],
+        symbols: @[SymbolEntry],
+        worklist: @mutable [ClosureWorkItem],
+        work_len: u64,
+        acc: u32,
+        budget: u64
+    ) -> u32
+        requires work_len <= worklist.length
+        terminates by budget
+    {
+        match acc == CLOSURE_CONST_BINDER || work_len == 0u64 || budget == 0u64 {
+            true -> acc,
+            false -> {
+                let top_idx: u64 = work_len - 1u64;
+                let item: ClosureWorkItem = worklist[top_idx];
+                match item.is_type_ref {
+                    false -> {
+                        let ai: u64 = item.handle as u64;
+                        match ai >= args.length {
+                            true -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, acc, budget - 1u64),
+                            false -> {
+                                let arg: StaticArgNode = args[ai];
+                                let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, arg.symbol));
+                                let l1: u64 = push_span_items(arg_handles, arg.child_arg_start as u64, arg.child_arg_count as u64, false, worklist, top_idx);
+                                let next_len: u64 = push_closure_item(worklist, l1, true, arg.type_ref);
+                                drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, next_acc, budget - 1u64)
+                            }
+                        }
+                    },
+                    true -> {
+                        let ti: u64 = item.handle as u64;
+                        match ti >= type_refs.length {
+                            true -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, acc, budget - 1u64),
+                            false -> {
+                                let tref: ResolvedTypeRefNode = type_refs[ti];
+                                match tref.kind {
+                                    1u32 -> {
+                                        let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, tref.symbol));
+                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, next_acc, budget - 1u64)
+                                    },
+                                    2u32 -> {
+                                        let next_len: u64 = push_closure_item(worklist, top_idx, true, tref.child_ref);
+                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, acc, budget - 1u64)
+                                    },
+                                    3u32 -> {
+                                        let next_len: u64 = push_closure_item(worklist, top_idx, true, tref.child_ref);
+                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, acc, budget - 1u64)
+                                    },
+                                    4u32 -> {
+                                        let next_len: u64 = push_closure_item(worklist, top_idx, true, tref.child_ref);
+                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, acc, budget - 1u64)
+                                    },
+                                    5u32 -> {
+                                        let extent: u32 = match tref.length_kind {
+                                            0u32 -> CLOSURE_CLOSED,
+                                            1u32 -> {
+                                                let li: u64 = tref.length_symbol as u64;
+                                                let is_const_decl: bool = tref.length_symbol != ME_ABSENT && li < symbols.length && symbols[li].kind == SYM_KIND_CONST_DECL;
+                                                match is_const_decl {
+                                                    true -> CLOSURE_CLOSED,
+                                                    false -> {
+                                                        let bc: u32 = symbol_binder_closure(symbols, tref.length_symbol);
+                                                        match bc == CLOSURE_CLOSED {
+                                                            true -> CLOSURE_CONST_BINDER,
+                                                            false -> bc
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> CLOSURE_CONST_BINDER
+                                        };
+                                        let next_acc: u32 = join_closure(acc, extent);
+                                        let next_len: u64 = push_closure_item(worklist, top_idx, true, tref.child_ref);
+                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, next_acc, budget - 1u64)
+                                    },
+                                    6u32 -> {
+                                        let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, tref.symbol));
+                                        let next_len: u64 = push_span_items(
+                                            type_arg_handles,
+                                            tref.arg_start as u64,
+                                            tref.arg_count as u64,
+                                            true,
+                                            worklist,
+                                            top_idx
+                                        );
+                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, next_acc, budget - 1u64)
+                                    },
+                                    7u32 -> {
+                                        let l1: u64 = push_span_items(type_arg_handles, tref.arg_start as u64, tref.arg_count as u64, true, worklist, top_idx);
+                                        let next_len: u64 = push_closure_item(worklist, l1, true, tref.child_ref);
+                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, acc, budget - 1u64)
+                                    },
+                                    _ -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, acc, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass call completion decision mirroring CompletionScan::call + completes_call
+// + require_closed_selected_arguments without scanning selected arguments twice.
+public machine decide_call_completion(
+    callee_declares_recovery: bool,
+    callee_complete_arity: u64,
+    callee_params: @[MachineParamSpec],
+    root_arg_start: u32,
+    root_arg_count: u32,
+    arg_handles: @[u32],
+    args: @[StaticArgNode],
+    type_refs: @[ResolvedTypeRefNode],
+    type_arg_handles: @[u32],
+    symbols: @[SymbolEntry],
+    worklist: @mutable [ClosureWorkItem],
+    step_budget: u64
+) -> u32 {
+    let bad_arg: bool = has_unsolved_noncall_machine_arg(callee_params, root_arg_start as u64, root_arg_count as u64, 0u64, arg_handles, args, symbols);
+    match bad_arg {
+        true -> CALL_DECISION_ERR_NONCALL_ARG,
+        false ->
+            match !callee_declares_recovery {
+                true -> CALL_DECISION_SKIP,
+                false -> {
+                    let closure: u32 = classify_selected_arguments(
+                        root_arg_start,
+                        root_arg_count,
+                        arg_handles,
+                        args,
+                        type_refs,
+                        type_arg_handles,
+                        symbols,
+                        worklist,
+                        step_budget
+                    );
+                    let is_complete: bool = (root_arg_count as u64) == callee_complete_arity;
+                    match is_complete && closure == CLOSURE_CONST_BINDER {
+                        true -> CALL_DECISION_ERR_OPEN_BINDER,
+                        false ->
+                            match is_complete && closure == CLOSURE_TYPE_BINDER {
+                                true -> CALL_DECISION_SKIP,
+                                false ->
+                                    match closure == CLOSURE_CLOSED {
+                                        true -> CALL_DECISION_COMPLETE,
+                                        false -> CALL_DECISION_ERR_OPEN_BINDER
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine has_unsolved_noncall_machine_arg(
+        callee_params: @[MachineParamSpec],
+        start: u64,
+        count: u64,
+        offset: u64,
+        arg_handles: @[u32],
+        args: @[StaticArgNode],
+        symbols: @[SymbolEntry]
+    ) -> bool
+        requires offset <= count
+        terminates by count - offset
+    {
+        match offset == count {
+            true -> false,
+            false -> {
+                let pos: u64 = start +% offset;
+                let fills_req: bool = offset < callee_params.length && callee_params[offset].kind == PARAM_KIND_MACHINE;
+                let rejected: bool = match !fills_req && pos < arg_handles.length {
+                    true -> {
+                        let ai: u64 = arg_handles[pos] as u64;
+                        match ai < args.length {
+                            true -> {
+                                let si: u64 = args[ai].symbol as u64;
+                                args[ai].symbol != ME_ABSENT && si < symbols.length && symbols[si].kind == SYM_KIND_MACHINE && symbols[si].has_structural_equations
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                };
+                match rejected {
+                    true -> true,
+                    false -> has_unsolved_noncall_machine_arg(callee_params, start, count, offset + 1u64, arg_handles, args, symbols)
+                }
+            }
+        }
+    }
+}
+
+// Binary search over sorted `call_callees` to decide whether a standalone Name
+// expression selecting a structural-equation machine must be refused.
+public machine is_standalone_noncall_machine_selection(
+    expr_key: u64,
+    selected_symbol: u32,
+    sorted_call_callees: @[u64],
+    symbols: @[SymbolEntry]
+) -> bool {
+    let si: u64 = selected_symbol as u64;
+    let is_eq_machine: bool = selected_symbol != ME_ABSENT && si < symbols.length && symbols[si].kind == SYM_KIND_MACHINE && symbols[si].has_structural_equations;
+    match !is_eq_machine {
+        true -> false,
+        false -> !contains_sorted_u64(sorted_call_callees, expr_key)
+    }
+
+    machine contains_sorted_u64(
+        sorted: @[u64],
+        target: u64
+    ) -> bool {
+        bsearch(sorted, target, 0u64, sorted.length, 65u64)
+    }
+
+    machine bsearch(
+        sorted: @[u64],
+        target: u64,
+        lo: u64,
+        hi: u64,
+        steps: u64
+    ) -> bool
+        requires lo <= hi && hi <= sorted.length
+        terminates by steps
+    {
+        match lo == hi || steps == 0u64 {
+            true -> false,
+            false -> {
+                let span: u64 = hi - lo;
+                let half: u64 = span / 2u64;
+                match half < span {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let val: u64 = sorted[mid];
+                        match val == target {
+                            true -> true,
+                            false ->
+                                match val < target {
+                                    true -> bsearch(sorted, target, mid + 1u64, hi, steps - 1u64),
+                                    false -> bsearch(sorted, target, lo, mid, steps - 1u64)
+                                }
+                        }
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Plan equation parameter positions for machine call completion, detecting the
+// zero-clone fast path when every parameter is a Type/Const/Value binder.
+public machine plan_equation_positions(
+    all_params: @[MachineParamSpec],
+    supplied_len: u64,
+    evidence_count: u64,
+    out_positions: @mutable [u32]
+) -> PositionPlanResult {
+    match supplied_len < evidence_count {
+        true ->
+            PositionPlanResult {
+                status: PLAN_ERR_MISSING_EVIDENCE,
+                prefix_count: 0u64,
+                equation_param_count: 0u64,
+                all_positions_direct: false,
+                offending_index: ME_ABSENT
+            },
+        false -> {
+            let prefix_count: u64 = supplied_len - evidence_count;
+            match prefix_count > all_params.length {
+                true ->
+                    PositionPlanResult {
+                        status: PLAN_ERR_TOO_MANY_ARGS,
+                        prefix_count: prefix_count,
+                        equation_param_count: 0u64,
+                        all_positions_direct: false,
+                        offending_index: ME_ABSENT
+                    },
+                false -> scan(all_params, prefix_count, 0u64, out_positions, 0u64)
+            }
+        }
+    }
+
+    machine scan(
+        all_params: @[MachineParamSpec],
+        prefix_count: u64,
+        idx: u64,
+        out_positions: @mutable [u32],
+        eq_count: u64
+    ) -> PositionPlanResult
+        requires idx <= all_params.length && eq_count <= idx
+        terminates by all_params.length - idx
+    {
+        match idx == all_params.length {
+            true ->
+                PositionPlanResult {
+                    status: PLAN_OK,
+                    prefix_count: prefix_count,
+                    equation_param_count: eq_count,
+                    all_positions_direct: eq_count == all_params.length,
+                    offending_index: ME_ABSENT
+                },
+            false -> {
+                let spec: MachineParamSpec = all_params[idx];
+                let is_eq_param: bool = spec.kind == PARAM_KIND_TYPE || spec.kind == PARAM_KIND_CONST || spec.kind == PARAM_KIND_VALUE;
+                match is_eq_param {
+                    true -> {
+                        let _written: u64 = match eq_count < out_positions.length {
+                            true -> {
+                                out_positions[eq_count] = clamp_u64_to_u32(idx);
+                                eq_count + 1u64
+                            },
+                            false -> eq_count
+                        };
+                        scan(all_params, prefix_count, idx + 1u64, out_positions, eq_count + 1u64)
+                    },
+                    false ->
+                        match spec.mentioned_in_signature_or_eq {
+                            true ->
+                                PositionPlanResult {
+                                    status: PLAN_ERR_MENTIONED_NON_EQ,
+                                    prefix_count: prefix_count,
+                                    equation_param_count: eq_count,
+                                    all_positions_direct: false,
+                                    offending_index: clamp_u64_to_u32(idx)
+                                },
+                            false ->
+                                match idx >= prefix_count {
+                                    true ->
+                                        PositionPlanResult {
+                                            status: PLAN_ERR_MISSING_NON_EQ_ARG,
+                                            prefix_count: prefix_count,
+                                            equation_param_count: eq_count,
+                                            all_positions_direct: false,
+                                            offending_index: clamp_u64_to_u32(idx)
+                                        },
+                                    false -> scan(all_params, prefix_count, idx + 1u64, out_positions, eq_count)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
