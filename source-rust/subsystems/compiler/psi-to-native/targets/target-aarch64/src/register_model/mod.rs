@@ -38,6 +38,7 @@ pub use call_keys::{
     aarch64_register_aggregate_return_keys, aarch64_register_unit_call_keys,
 };
 pub use constraint_catalog::aarch64_register_constraint_catalog_for;
+pub(crate) use constraint_catalog::canonical_aarch64_register_constraint_catalog;
 pub use constraint_catalog::{
     Aarch64RegisterConstraintCatalogValidationError, aarch64_register_constraint_catalog,
     prepare_aarch64_register_constraint_catalog, validate_aarch64_register_constraint_catalog,

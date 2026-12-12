@@ -97,7 +97,7 @@ pub fn selected_system_call_effects(
     if i64::from_le_bytes(immediate) != number {
         return None;
     }
-    let catalog = crate::x86_64_register_constraint_catalog_for(physical);
+    let catalog = crate::register_model::canonical_x86_64_register_constraint_catalog();
     let keys = crate::x86_64_linux_system_call_keys();
     let row = catalog.row_matching(&keys, operand_views, operand_accesses)?;
     Some(MachineEncodedEffects::supervisor_call_v1(row))

@@ -341,11 +341,20 @@ machine operands_strictly_sorted(
     }
 }
 
-machine find_operand_sorted(
+public machine find_operand_sorted(
     ops: @[RegisterOperandConstraint],
     target: u16
 ) -> u64 {
-    bsearch(ops, target, 0u64, ops.length)
+    let direct_index: u64 = target as u64;
+    transition direct_index < ops.length {
+        true -> {
+            transition ops[direct_index].operand == target {
+                true -> direct_index,
+                _ -> bsearch(ops, target, 0u64, ops.length)
+            }
+        },
+        _ -> bsearch(ops, target, 0u64, ops.length)
+    }
 
     machine bsearch(
         ops: @[RegisterOperandConstraint],
@@ -382,6 +391,90 @@ machine find_operand_sorted(
                 }
             },
             _ -> ops.length
+        }
+    }
+}
+
+public machine find_row_matching_sorted(
+    constraints: @[RegisterInstructionConstraint],
+    operand_pool: @[RegisterOperandConstraint],
+    keys: @[RegisterConstraintKey],
+    views: @[u16],
+    accesses: @[u8]
+) -> u64 {
+    transition views.length != accesses.length || keys.length == 0u64 {
+        true -> constraints.length,
+        _ -> walk_keys(constraints, operand_pool, keys, views, accesses, 0u64, constraints.length)
+    }
+
+    machine operands_match(
+        row_operands: @[RegisterOperandConstraint],
+        views: @[u16],
+        accesses: @[u8],
+        operand_index: u64
+    ) -> bool
+        requires row_operands.length == views.length && row_operands.length == accesses.length && operand_index <= row_operands.length
+        terminates by row_operands.length - operand_index
+    {
+        transition operand_index < row_operands.length {
+            true -> {
+                let row_operand: RegisterOperandConstraint = row_operands[operand_index];
+                let matches_entry: bool = row_operand.has_fixed_view && row_operand.fixed_view == views[operand_index] && row_operand.access == accesses[operand_index];
+                transition matches_entry {
+                    true -> operands_match(row_operands, views, accesses, operand_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine row_matches_operands(
+        row: RegisterInstructionConstraint,
+        operand_pool: @[RegisterOperandConstraint],
+        views: @[u16],
+        accesses: @[u8]
+    ) -> bool
+        requires views.length == accesses.length
+    {
+        transition row.operands.start <= row.operands.end && row.operands.end <= operand_pool.length {
+            true -> {
+                let row_operands: @[RegisterOperandConstraint] = operand_pool[row.operands.start..row.operands.end];
+                transition row_operands.length == views.length {
+                    true -> operands_match(row_operands, views, accesses, 0u64),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine walk_keys(
+        constraints: @[RegisterInstructionConstraint],
+        operand_pool: @[RegisterOperandConstraint],
+        keys: @[RegisterConstraintKey],
+        views: @[u16],
+        accesses: @[u8],
+        key_index: u64,
+        best_row_index: u64
+    ) -> u64
+        requires views.length == accesses.length && key_index <= keys.length && best_row_index <= constraints.length
+        terminates by keys.length - key_index
+    {
+        transition key_index < keys.length {
+            true -> {
+                let candidate_row_index: u64 = find_constraint_by_key_sorted(constraints, keys[key_index]);
+                let next_best_row_index: u64 = match candidate_row_index < best_row_index {
+                    true ->
+                        match row_matches_operands(constraints[candidate_row_index], operand_pool, views, accesses) {
+                            true -> candidate_row_index,
+                            _ -> best_row_index
+                        },
+                    _ -> best_row_index
+                };
+                walk_keys(constraints, operand_pool, keys, views, accesses, key_index + 1u64, next_best_row_index)
+            },
+            _ -> best_row_index
         }
     }
 }

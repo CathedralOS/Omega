@@ -138,7 +138,7 @@ pub fn selected_system_call_effects(
     if bytes[16..] != [0x01, 0x00, 0x00, 0xd4] || decoded_number != number as u64 {
         return None;
     }
-    let catalog = crate::aarch64_register_constraint_catalog(physical);
+    let catalog = crate::register_model::canonical_aarch64_register_constraint_catalog();
     let keys = crate::aarch64_linux_system_call_keys();
     let row = catalog.row_matching(&keys, operand_views, operand_accesses)?;
     Some(MachineEncodedEffects::supervisor_call_v1(row))

@@ -290,3 +290,76 @@ fn validated_lookup_preserves_full_keys_missing_rows_and_revalidated_snapshots()
     assert!(empty.constraint(appended_key).is_none());
     assert!(replacement.constraint(appended_key).is_some());
 }
+
+#[test]
+fn prepared_row_matching_and_operand_direct_fast_path_agree_with_linear_scan() {
+    let model = validated_miniature_model();
+    let mut raw = miniature_catalog();
+    let mut base_row = raw.constraints[0].clone();
+    let first_view = &model.model().views[0];
+    let fixed_view = first_view.id;
+    let access = crate::RegisterOperandAccess::Use;
+    base_row.operands = vec![crate::RegisterOperandConstraint {
+        operand: 0,
+        access,
+        class: first_view.class,
+        fixed_view: Some(fixed_view),
+        tied_to: None,
+        early_clobber: false,
+    }];
+
+    // Verify direct-index fast path and sparse fallback on `RegisterInstructionConstraint::operand`.
+    assert_eq!(base_row.operand(0), Some(&base_row.operands[0]));
+    let mut sparse_row = base_row.clone();
+    sparse_row.operands[0].operand = 4;
+    assert_eq!(sparse_row.operand(0), None);
+    assert_eq!(sparse_row.operand(4), Some(&sparse_row.operands[0]));
+
+    let key_a = crate::RegisterConstraintKey::system_call(1);
+    let key_b = crate::RegisterConstraintKey::system_call(2);
+    let key_c = crate::RegisterConstraintKey::system_call(3);
+    let mut row_a = base_row.clone();
+    row_a.id = RegisterConstraintId(0);
+    row_a.key = key_a;
+    let mut row_b = base_row.clone();
+    row_b.id = RegisterConstraintId(1);
+    row_b.key = key_b;
+    let mut row_c = base_row;
+    row_c.id = RegisterConstraintId(2);
+    row_c.key = key_c;
+    row_c.operands[0].access = crate::RegisterOperandAccess::Def;
+
+    raw.required = vec![key_a, key_b, key_c];
+    raw.constraints = vec![row_a, row_b, row_c];
+    let prepared = validate_register_constraint_catalog(raw, &model).unwrap();
+
+    // Unsorted query keys still return the earliest matching row in catalog order.
+    let unsorted_keys = [key_c, key_b, key_a];
+    assert_eq!(
+        prepared.row_matching(&unsorted_keys, &[fixed_view], &[access]),
+        prepared
+            .catalog()
+            .row_matching(&unsorted_keys, &[fixed_view], &[access])
+    );
+    assert_eq!(
+        prepared
+            .row_matching(&unsorted_keys, &[fixed_view], &[access])
+            .map(|row| row.key),
+        Some(key_a)
+    );
+    assert_eq!(
+        prepared
+            .row_matching(
+                &[key_c, key_a],
+                &[fixed_view],
+                &[crate::RegisterOperandAccess::Def],
+            )
+            .map(|row| row.key),
+        Some(key_c)
+    );
+    assert_eq!(prepared.row_matching(&[], &[fixed_view], &[access]), None);
+    assert_eq!(
+        prepared.row_matching(&unsorted_keys, &[fixed_view], &[]),
+        None
+    );
+}

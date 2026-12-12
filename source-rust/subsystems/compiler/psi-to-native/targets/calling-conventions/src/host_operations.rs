@@ -15,27 +15,41 @@ use layout_plans::LayoutPlacementReport;
 use semantic_vocabulary::{AuthoredBitFragment, AuthoredBitFragments};
 use target::NormalizedForeignLocator;
 
-fn interned_names() -> &'static std::sync::Mutex<Vec<&'static str>> {
+struct CustomNameInterner {
+    names: Vec<&'static str>,
+    by_name: std::collections::HashMap<&'static str, u32>,
+}
+
+fn interned_names() -> &'static std::sync::Mutex<CustomNameInterner> {
     use std::sync::{Mutex, OnceLock};
-    static NAMES: OnceLock<Mutex<Vec<&'static str>>> = OnceLock::new();
-    NAMES.get_or_init(|| Mutex::new(Vec::new()))
+    static NAMES: OnceLock<Mutex<CustomNameInterner>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        Mutex::new(CustomNameInterner {
+            names: Vec::new(),
+            by_name: std::collections::HashMap::new(),
+        })
+    })
 }
 
 fn intern_custom_name(name: &str) -> u32 {
-    let mut names = interned_names()
+    let mut table = interned_names()
         .lock()
         .expect("custom-name interner poisoned");
-    if let Some(index) = names.iter().position(|existing| *existing == name) {
-        return index as u32;
+    if let Some(&name_index) = table.by_name.get(name) {
+        return name_index;
     }
-    names.push(Box::leak(name.to_string().into_boxed_str()));
-    (names.len() - 1) as u32
+    let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
+    let name_index = table.names.len() as u32;
+    table.names.push(leaked);
+    table.by_name.insert(leaked, name_index);
+    name_index
 }
 
 fn custom_name(index: u32) -> &'static str {
     interned_names()
         .lock()
         .expect("custom-name interner poisoned")
+        .names
         .get(index as usize)
         .copied()
         .unwrap_or("<custom>")
