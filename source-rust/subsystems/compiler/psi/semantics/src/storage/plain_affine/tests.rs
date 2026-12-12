@@ -2775,6 +2775,42 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
 }
 
 #[test]
+fn whole_and_nested_field_scopes_preserve_reverse_declaration_order() {
+    use terminal_psi::{
+        StructuralPathSegment as Path, StructuralTypeShape, TerminalIdentityIndex as Identity,
+    };
+    let mut types = reconvergence_types();
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields.reverse();
+    let root = StructuralTypeId::new(1).unwrap();
+    let field_path = |identity| Path::Field(Identity(identity));
+    let selected = [
+        vec![field_path(1)],
+        vec![field_path(2), field_path(3)],
+        vec![field_path(2), field_path(4)],
+    ];
+    let moved = [vec![field_path(2), field_path(4)]];
+    assert_eq!(
+        crate::partial_affine_residuals_in_regions(&types, root, &moved, &selected, 2).unwrap(),
+        [
+            (selected[0].clone(), StructuralTypeId::new(2).unwrap()),
+            (selected[1].clone(), StructuralTypeId::new(3).unwrap()),
+        ]
+    );
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &moved, &selected, 1).is_none()
+    );
+    let whole = [vec![field_path(1)], vec![field_path(2)]];
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &whole, &selected, 0)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn scoped_cleanup_does_not_inspect_an_unrequested_erased_field() {
     use terminal_psi::{
         BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
@@ -2808,6 +2844,9 @@ fn scoped_cleanup_does_not_inspect_an_unrequested_erased_field() {
         ),]
     );
     let erased = vec![vec![Path::Field(Identity(50))]];
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &erased, &erased, 0).is_none()
+    );
     assert!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &erased, 1).is_none(),
         "scoping cannot create runtime custody for an erased field"

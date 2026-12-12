@@ -493,13 +493,22 @@ public machine sum_and_mixed_residuals(
         reaches none
         terminates by remaining_fields
     {
-        transition remaining_fields > 0u64 {
-            true -> {
-                let field_index: u64 = remaining_fields - 1u64;
-                let field_bit: u64 = |core|::bit_u64(field_index);
-                let in_scope: bool = (!has_regions) || ((region_mask & field_bit) != 0u64);
-                transition !in_scope {
-                    true ->
+        let position: u64 = |core|::next_cleanup_field(fields, remaining_fields, moved_mask, has_regions, region_mask);
+        transition {
+            position > remaining_fields -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
+            position > 0u64 -> {
+                let index: u64 = position - 1u64;
+                let field: |core|::RecordFieldDesc = fields[index];
+                transition {
+                    field.is_erased -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
+                    emitted_count == max_residuals -> |core|::ResidualResult { status: |core|::PART_ERR_LIMIT, count: emitted_count },
+                    _ -> {
+                        output_residuals[emitted_count] = SumResidualItem {
+                            is_payload_field: is_payload_field,
+                            case_id: case_id,
+                            field_id: field.field_id,
+                            child_type: field.child_type
+                        };
                         emit_fields_reverse(
                             fields,
                             is_payload_field,
@@ -509,56 +518,9 @@ public machine sum_and_mixed_residuals(
                             region_mask,
                             max_residuals,
                             output_residuals,
-                            field_index,
-                            emitted_count
-                        ),
-                    _ -> {
-                        let descriptor: |core|::RecordFieldDesc = fields[field_index];
-                        transition descriptor.is_erased {
-                            true -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
-                            _ -> {
-                                transition (!descriptor.has_structural_child) || ((moved_mask & field_bit) != 0u64) {
-                                    true ->
-                                        emit_fields_reverse(
-                                            fields,
-                                            is_payload_field,
-                                            case_id,
-                                            moved_mask,
-                                            has_regions,
-                                            region_mask,
-                                            max_residuals,
-                                            output_residuals,
-                                            field_index,
-                                            emitted_count
-                                        ),
-                                    _ -> {
-                                        transition emitted_count < max_residuals {
-                                            false -> |core|::ResidualResult { status: |core|::PART_ERR_LIMIT, count: emitted_count },
-                                            _ -> {
-                                                output_residuals[emitted_count] = SumResidualItem {
-                                                    is_payload_field: is_payload_field,
-                                                    case_id: case_id,
-                                                    field_id: descriptor.field_id,
-                                                    child_type: descriptor.child_type
-                                                };
-                                                emit_fields_reverse(
-                                                    fields,
-                                                    is_payload_field,
-                                                    case_id,
-                                                    moved_mask,
-                                                    has_regions,
-                                                    region_mask,
-                                                    max_residuals,
-                                                    output_residuals,
-                                                    field_index,
-                                                    emitted_count + 1u64
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                            index,
+                            emitted_count + 1u64
+                        )
                     }
                 }
             },

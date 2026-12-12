@@ -147,6 +147,46 @@ public machine test_record_and_array_residuals()
     require_true(vacant.status == |pa|::PART_OK && vacant.count == 0u64);
 }
 
+public machine test_sparse_field_cleanup()
+    satisfies PartialAffineTests::run
+    crashes? Trap
+{
+    mutable fields: [|pa|::RecordFieldDesc; 64];
+    fields[0] = |pa|::RecordFieldDesc {
+        field_id: 90u64,
+        is_erased: false,
+        has_structural_child: true,
+        child_type: 100u64
+    };
+    fields[31] = |pa|::RecordFieldDesc {
+        field_id: 50u64,
+        is_erased: true,
+        has_structural_child: true,
+        child_type: 200u64
+    };
+    fields[63] = |pa|::RecordFieldDesc {
+        field_id: 10u64,
+        is_erased: false,
+        has_structural_child: true,
+        child_type: 300u64
+    };
+    mutable output: [|pa|::ResidualItem; 2];
+    let last: u64 = |pa|::bit_u64(63u64);
+    let erased: u64 = |pa|::bit_u64(31u64);
+    let scope: u64 = last | 1u64;
+    let both: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 64u64, 0u64, true, scope, 2u64, @mutable output[..]);
+    require_true(both.status == |pa|::PART_OK && both.count == 2u64);
+    require_true(output[0].seg_id == 10u64 && output[1].seg_id == 90u64);
+    let clipped: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 32u64, 0u64, true, scope, 2u64, @mutable output[..]);
+    require_true(clipped.status == |pa|::PART_OK && clipped.count == 1u64 && output[0].seg_id == 90u64);
+    let moved: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 64u64, scope, true, scope, 0u64, @mutable output[..]);
+    require_true(moved.status == |pa|::PART_OK && moved.count == 0u64);
+    let invalid: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 64u64, erased, true, erased, 0u64, @mutable output[..]);
+    require_true(invalid.status == |pa|::PART_ERR_INVALID && invalid.count == 0u64);
+    let limited: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 64u64, 0u64, true, last | erased, 0u64, @mutable output[..]);
+    require_true(limited.status == |pa|::PART_ERR_LIMIT && limited.count == 0u64);
+}
+
 public machine test_array_residual_mask_boundaries()
     satisfies PartialAffineTests::run
     crashes? Trap

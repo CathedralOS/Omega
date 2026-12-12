@@ -170,6 +170,54 @@ public machine is_prefix_free_sorted(
     }
 }
 
+machine last_requested_field(
+    field_count: u64,
+    has_regions: bool,
+    region_mask: u64
+) -> u64
+    requires field_count <= 64u64
+    reaches none
+{
+    match has_regions && field_count > 0u64 {
+        true -> {
+            let declared: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 >>(64u64 - field_count);
+            let requested: u64 = region_mask & declared;
+            match requested == 0u64 {
+                true -> 0u64,
+                false -> 64u64 - (|integer|::leading_zeros_u64(requested) % 64u64)
+            }
+        },
+        false -> field_count
+    }
+}
+
+/// One-based position of the next field needing cleanup or an erasure
+/// check. Zero ends the walk. A move cannot hide an erased field in scope.
+public machine next_cleanup_field(
+    fields: @[RecordFieldDesc],
+    field_count: u64,
+    moved_mask: u64,
+    has_regions: bool,
+    region_mask: u64
+) -> u64
+    requires field_count <= 64u64 && field_count <= fields.length
+    reaches none
+    terminates by field_count
+{
+    let position: u64 = last_requested_field(field_count, has_regions, region_mask);
+    transition position > 0u64 && position <= field_count {
+        true -> {
+            let index: u64 = position - 1u64;
+            let field: RecordFieldDesc = fields[index];
+            transition field.is_erased || (field.has_structural_child && (moved_mask & bit_u64(index)) == 0u64) {
+                true -> position,
+                _ -> next_cleanup_field(fields, index, moved_mask, has_regions, region_mask)
+            }
+        },
+        _ -> position
+    }
+}
+
 /// 1:1 port of reverse-declaration-order record field residual partitioning
 /// (`fields_residuals` for direct whole-field moves and optional scoped regions).
 /// - `moved_mask`: bit `i` set if field `i` was moved out completely.
@@ -178,61 +226,49 @@ public machine is_prefix_free_sorted(
 ///   an erased field in scope returns `PART_ERR_INVALID`.
 public machine record_field_residuals(
     fields: @[RecordFieldDesc],
-    num_fields: u64,
+    field_count: u64,
     moved_mask: u64,
     has_regions: bool,
     region_mask: u64,
     max_residuals: u64,
-    out: @mutable [ResidualItem]
+    output: @mutable [ResidualItem]
 ) -> ResidualResult
-    requires num_fields <= 64u64 && num_fields <= fields.length && max_residuals <= out.length
+    requires field_count <= 64u64 && field_count <= fields.length && max_residuals <= output.length
 {
-    match num_fields == 0u64 {
+    match field_count == 0u64 {
         true -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
-        _ -> walk_rev(fields, moved_mask, has_regions, region_mask, max_residuals, out, num_fields, 0u64)
+        _ -> emit_fields(fields, moved_mask, has_regions, region_mask, max_residuals, output, field_count, 0u64)
     }
 
-    machine walk_rev(
+    machine emit_fields(
         fields: @[RecordFieldDesc],
         moved_mask: u64,
         has_regions: bool,
         region_mask: u64,
         max_residuals: u64,
-        out: @mutable [ResidualItem],
-        rem: u64,
+        output: @mutable [ResidualItem],
+        remaining_fields: u64,
         emitted: u64
     ) -> ResidualResult
-        requires rem <= 64u64 && rem <= fields.length && max_residuals <= out.length && emitted <= max_residuals
-        terminates by rem
+        requires remaining_fields <= 64u64 && remaining_fields <= fields.length && max_residuals <= output.length && emitted <= max_residuals
+        terminates by remaining_fields
     {
-        transition rem > 0u64 {
-            true -> {
-                let idx: u64 = rem - 1u64;
-                let bit: u64 = bit_u64(idx);
-                let in_scope: bool = !has_regions || ((region_mask & bit) != 0u64);
-                match !in_scope {
-                    true -> walk_rev(fields, moved_mask, has_regions, region_mask, max_residuals, out, idx, emitted),
+        let position: u64 = next_cleanup_field(fields, remaining_fields, moved_mask, has_regions, region_mask);
+        transition {
+            position > remaining_fields -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
+            position > 0u64 -> {
+                let index: u64 = position - 1u64;
+                let field: RecordFieldDesc = fields[index];
+                transition {
+                    field.is_erased -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
+                    emitted == max_residuals -> ResidualResult { status: PART_ERR_LIMIT, count: emitted },
                     _ -> {
-                        let f: RecordFieldDesc = fields[idx];
-                        match f.is_erased {
-                            true -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
-                            _ ->
-                                match !f.has_structural_child || ((moved_mask & bit) != 0u64) {
-                                    true -> walk_rev(fields, moved_mask, has_regions, region_mask, max_residuals, out, idx, emitted),
-                                    _ ->
-                                        match emitted < max_residuals {
-                                            false -> ResidualResult { status: PART_ERR_LIMIT, count: emitted },
-                                            _ -> {
-                                                out[emitted] = ResidualItem {
-                                                    seg_kind: SEG_FIELD,
-                                                    seg_id: f.field_id,
-                                                    child_type: f.child_type
-                                                };
-                                                walk_rev(fields, moved_mask, has_regions, region_mask, max_residuals, out, idx, emitted + 1u64)
-                                            }
-                                        }
-                                }
-                        }
+                        output[emitted] = ResidualItem {
+                            seg_kind: SEG_FIELD,
+                            seg_id: field.field_id,
+                            child_type: field.child_type
+                        };
+                        emit_fields(fields, moved_mask, has_regions, region_mask, max_residuals, output, index, emitted + 1u64)
                     }
                 }
             },
