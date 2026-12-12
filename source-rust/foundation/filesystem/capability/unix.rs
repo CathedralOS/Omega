@@ -320,14 +320,15 @@ impl Iterator for ReadDirInner {
                     Some(Err(read_error))
                 };
             }
-            // SAFETY: `raw_entry` is valid until the next `readdir` call; copy name immediately.
+            // SAFETY: `raw_entry` is valid until the next `readdir` call; skip `.`/`..`
+            // before allocating a heap copy of the entry name.
             let (name_bytes, d_type) = unsafe {
-                let entry_name = CStr::from_ptr((*raw_entry).d_name.as_ptr());
-                (entry_name.to_bytes().to_vec(), (*raw_entry).d_type)
+                let entry_name = CStr::from_ptr((*raw_entry).d_name.as_ptr()).to_bytes();
+                if entry_name == b"." || entry_name == b".." {
+                    continue;
+                }
+                (entry_name.to_vec(), (*raw_entry).d_type)
             };
-            if name_bytes == b"." || name_bytes == b".." {
-                continue;
-            }
             return Some(Ok(DirEntryInner {
                 parent: Arc::clone(&self.parent),
                 name: OsString::from_vec(name_bytes),
@@ -395,6 +396,14 @@ impl DirInner {
         Ok(Self {
             fd: dup_fd(self.fd.as_raw_fd())?,
         })
+    }
+
+    pub(super) fn sync_all(&self) -> io::Result<()> {
+        // SAFETY: `self.fd` is a live open directory descriptor owned by `self`
+        // for the duration of this call; `ManuallyDrop` ensures we do not close it.
+        let borrowed =
+            std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(self.fd.as_raw_fd()) });
+        borrowed.sync_all()
     }
 
     fn walk_parents(&self, parents: &[&OsStr]) -> io::Result<DirectoryDescriptor<'_>> {

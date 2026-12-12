@@ -777,6 +777,10 @@ impl DirInner {
         })
     }
 
+    pub(super) fn sync_all(&self) -> io::Result<()> {
+        Ok(())
+    }
+
     fn open_child_dir(
         parent: RawHandle,
         name: &OsStr,
