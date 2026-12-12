@@ -1,0 +1,415 @@
+// In-process WebAssembly Component Model binary structural validator
+// (`\0asm\x0d\x00\x01\x00`), zero-copy extern name decoding + UTF-8 check,
+// component/core index-space bounds checking, and recursive embedded CoreModule
+// binary validation via `validator_binary.omg`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/wasm/src/validate/component_validator.rs`
+// 1:1 with zero heap allocation and proved totality.
+
+use component_model.omg as cm;
+use leb128.omg as leb;
+use validator_binary.omg as vb;
+
+public const COMP_VAL_OK: u8 = 0u8;
+public const COMP_VAL_ERR_SHORT_HEADER: u8 = 1u8;
+public const COMP_VAL_ERR_BAD_HEADER: u8 = 2u8;
+public const COMP_VAL_ERR_BAD_SECTION_ID: u8 = 3u8;
+public const COMP_VAL_ERR_BAD_LEB128: u8 = 4u8;
+public const COMP_VAL_ERR_SECTION_TRUNCATED: u8 = 5u8;
+public const COMP_VAL_ERR_BAD_EXTERN_NAME_TAG: u8 = 6u8;
+public const COMP_VAL_ERR_BAD_UTF8_NAME: u8 = 7u8;
+public const COMP_VAL_ERR_NO_CORE_MODULE: u8 = 8u8;
+public const COMP_VAL_ERR_INVALID_CORE_MODULE: u8 = 9u8;
+public const COMP_VAL_ERR_INVALID_EXTERN_KIND: u8 = 10u8;
+public const COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS: u8 = 11u8;
+
+public data ComponentValidationResult [copy] {
+    status: u8;
+    error_offset: u64;
+    section_count: u64;
+    core_module_count: u32;
+    custom_section_count: u32;
+}
+
+public data ComponentExternNameResult [copy] {
+    status: u8;
+    name_kind: u8;
+    start_offset: u64;
+    byte_length: u64;
+    next_cursor: u64;
+}
+
+public data ComponentExternIndexResult [copy] {
+    status: u8;
+    sort_kind: u8;
+    item_index: u32;
+    next_cursor: u64;
+}
+
+public machine validate_component_header(
+    bytes: @[u8],
+    byte_length: u64
+) -> u8 {
+    match (byte_length > bytes.length) || (byte_length < 8u64) {
+        true -> COMP_VAL_ERR_SHORT_HEADER,
+        _ ->
+            match (bytes[0u64] == |cm|::COMPONENT_MAGIC_0) && (bytes[1u64] == |cm|::COMPONENT_MAGIC_1) && (bytes[2u64] == |cm|::COMPONENT_MAGIC_2)
+                    && (bytes[3u64] == |cm|::COMPONENT_MAGIC_3) && (bytes[4u64] == |cm|::COMPONENT_VERSION_0) && (bytes[5u64] == |cm|::COMPONENT_VERSION_1)
+                    && (bytes[6u64] == |cm|::COMPONENT_VERSION_2) && (bytes[7u64] == |cm|::COMPONENT_VERSION_3) {
+                true -> COMP_VAL_OK,
+                _ -> COMP_VAL_ERR_BAD_HEADER
+            }
+    }
+}
+
+public machine read_component_extern_name_span(
+    bytes: @[u8],
+    start_cursor: u64,
+    end_limit: u64
+) -> ComponentExternNameResult {
+    match (start_cursor >= end_limit) || (end_limit > bytes.length) {
+        true ->
+            ComponentExternNameResult {
+                status: COMP_VAL_ERR_SECTION_TRUNCATED,
+                name_kind: 0u8,
+                start_offset: start_cursor,
+                byte_length: 0u64,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let tag: u8 = bytes[start_cursor];
+            match (tag != |cm|::EXTERN_NAME_KEBAB) && (tag != |cm|::EXTERN_NAME_INTERFACE) {
+                true ->
+                    ComponentExternNameResult {
+                        status: COMP_VAL_ERR_BAD_EXTERN_NAME_TAG,
+                        name_kind: tag,
+                        start_offset: start_cursor,
+                        byte_length: 0u64,
+                        next_cursor: start_cursor
+                    },
+                _ -> {
+                    let name_res: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@bytes[0..end_limit], start_cursor + 1u64);
+                    match name_res.status != |leb|::CODEC_OK {
+                        true ->
+                            ComponentExternNameResult {
+                                status: COMP_VAL_ERR_BAD_UTF8_NAME,
+                                name_kind: tag,
+                                start_offset: start_cursor,
+                                byte_length: 0u64,
+                                next_cursor: start_cursor
+                            },
+                        _ ->
+                            ComponentExternNameResult {
+                                status: COMP_VAL_OK,
+                                name_kind: tag,
+                                start_offset: name_res.start_offset,
+                                byte_length: name_res.byte_length,
+                                next_cursor: name_res.next_cursor
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_component_extern_kind_index(
+    bytes: @[u8],
+    start_cursor: u64,
+    end_limit: u64,
+    spaces: |cm|::ComponentIndexSpaces,
+    component_count: u32,
+    value_count: u32
+) -> ComponentExternIndexResult {
+    match (start_cursor >= end_limit) || (end_limit > bytes.length) {
+        true -> ComponentExternIndexResult {
+                status: COMP_VAL_ERR_SECTION_TRUNCATED,
+                sort_kind: 0u8,
+                item_index: 0u32,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let sort: u8 = bytes[start_cursor];
+            match sort == |cm|::COMP_SORT_CORE {
+                true ->
+                    match start_cursor + 1u64 >= end_limit {
+                        true ->
+                            ComponentExternIndexResult {
+                                status: COMP_VAL_ERR_SECTION_TRUNCATED,
+                                sort_kind: sort,
+                                item_index: 0u32,
+                                next_cursor: start_cursor
+                            },
+                        _ -> {
+                            let core_sort: u8 = bytes[start_cursor + 1u64];
+                            match core_sort != |cm|::CORE_SORT_MODULE {
+                                true ->
+                                    ComponentExternIndexResult {
+                                        status: COMP_VAL_ERR_INVALID_EXTERN_KIND,
+                                        sort_kind: sort,
+                                        item_index: 0u32,
+                                        next_cursor: start_cursor + 1u64
+                                    },
+                                _ -> check_index(bytes, start_cursor + 2u64, end_limit, sort, spaces.next_core_module)
+                            }
+                        }
+                    },
+                _ ->
+                    match sort == |cm|::COMP_SORT_FUNC {
+                        true -> check_index(bytes, start_cursor + 1u64, end_limit, sort, spaces.next_func),
+                        _ ->
+                            match sort == |cm|::COMP_SORT_VALUE {
+                                true -> check_index(bytes, start_cursor + 1u64, end_limit, sort, value_count),
+                                _ ->
+                                    match sort == |cm|::COMP_SORT_TYPE {
+                                        true -> check_index(bytes, start_cursor + 1u64, end_limit, sort, spaces.next_type),
+                                        _ ->
+                                            match sort == |cm|::COMP_SORT_COMPONENT {
+                                                true -> check_index(bytes, start_cursor + 1u64, end_limit, sort, component_count),
+                                                _ ->
+                                                    match sort == |cm|::COMP_SORT_INSTANCE {
+                                                        true -> check_index(bytes, start_cursor + 1u64, end_limit, sort, spaces.next_instance),
+                                                        _ ->
+                                                            ComponentExternIndexResult {
+                                                                status: COMP_VAL_ERR_INVALID_EXTERN_KIND,
+                                                                sort_kind: sort,
+                                                                item_index: 0u32,
+                                                                next_cursor: start_cursor
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine check_index(
+        buf: @[u8],
+        idx_cursor: u64,
+        limit_end: u64,
+        sort_kind: u8,
+        space_limit: u32
+    ) -> ComponentExternIndexResult {
+        match limit_end > buf.length {
+            true -> ComponentExternIndexResult {
+                    status: COMP_VAL_ERR_SECTION_TRUNCATED,
+                    sort_kind: sort_kind,
+                    item_index: 0u32,
+                    next_cursor: idx_cursor
+                },
+            _ -> {
+                let idx_dec: |leb|::DecodeU32Result = |leb|::decode_u32(@buf[0..limit_end], idx_cursor);
+                match idx_dec.status != |leb|::CODEC_OK {
+                    true -> ComponentExternIndexResult {
+                            status: COMP_VAL_ERR_BAD_LEB128,
+                            sort_kind: sort_kind,
+                            item_index: 0u32,
+                            next_cursor: idx_cursor
+                        },
+                    _ ->
+                        match idx_dec.value >= space_limit {
+                            true ->
+                                ComponentExternIndexResult {
+                                    status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
+                                    sort_kind: sort_kind,
+                                    item_index: idx_dec.value,
+                                    next_cursor: idx_dec.next_cursor
+                                },
+                            _ ->
+                                ComponentExternIndexResult {
+                                    status: COMP_VAL_OK,
+                                    sort_kind: sort_kind,
+                                    item_index: idx_dec.value,
+                                    next_cursor: idx_dec.next_cursor
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_component_binary_structure(
+    bytes: @[u8],
+    byte_length: u64
+) -> ComponentValidationResult {
+    let header_status: u8 = validate_component_header(bytes, byte_length);
+    match header_status != COMP_VAL_OK {
+        true ->
+            ComponentValidationResult {
+                status: header_status,
+                error_offset: 0u64,
+                section_count: 0u64,
+                core_module_count: 0u32,
+                custom_section_count: 0u32
+            },
+        _ ->
+            match (byte_length > bytes.length) || (byte_length < 8u64) {
+                true ->
+                    ComponentValidationResult {
+                        status: COMP_VAL_ERR_SHORT_HEADER,
+                        error_offset: 0u64,
+                        section_count: 0u64,
+                        core_module_count: 0u32,
+                        custom_section_count: 0u32
+                    },
+                _ -> step(bytes, byte_length, 8u64, byte_length - 8u64, 0u64, 0u32, 0u32)
+            }
+    }
+
+    machine step(
+        buf: @[u8],
+        end_limit: u64,
+        cursor: u64,
+        budget: u64,
+        section_count: u64,
+        core_modules: u32,
+        custom_sections: u32
+    ) -> ComponentValidationResult
+        terminates by budget
+    {
+        transition (cursor >= end_limit) || (budget == 0u64) {
+            true ->
+                match cursor != end_limit {
+                    true ->
+                        ComponentValidationResult {
+                            status: COMP_VAL_ERR_SECTION_TRUNCATED,
+                            error_offset: cursor,
+                            section_count: section_count,
+                            core_module_count: core_modules,
+                            custom_section_count: custom_sections
+                        },
+                    _ ->
+                        match core_modules == 0u32 {
+                            true ->
+                                ComponentValidationResult {
+                                    status: COMP_VAL_ERR_NO_CORE_MODULE,
+                                    error_offset: 0u64,
+                                    section_count: section_count,
+                                    core_module_count: 0u32,
+                                    custom_section_count: custom_sections
+                                },
+                            _ ->
+                                ComponentValidationResult {
+                                    status: COMP_VAL_OK,
+                                    error_offset: 0u64,
+                                    section_count: section_count,
+                                    core_module_count: core_modules,
+                                    custom_section_count: custom_sections
+                                }
+                        }
+                },
+            _ ->
+                match (cursor < buf.length) && (end_limit <= buf.length) {
+                    false ->
+                        ComponentValidationResult {
+                            status: COMP_VAL_ERR_SECTION_TRUNCATED,
+                            error_offset: cursor,
+                            section_count: section_count,
+                            core_module_count: core_modules,
+                            custom_section_count: custom_sections
+                        },
+                    _ -> {
+                        let sec_id: u8 = buf[cursor];
+                        match sec_id > |cm|::COMP_SECTION_EXPORT {
+                            true ->
+                                ComponentValidationResult {
+                                    status: COMP_VAL_ERR_BAD_SECTION_ID,
+                                    error_offset: cursor,
+                                    section_count: section_count,
+                                    core_module_count: core_modules,
+                                    custom_section_count: custom_sections
+                                },
+                            _ -> {
+                                let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(@buf[0..end_limit], cursor + 1u64);
+                                match len_dec.status != |leb|::CODEC_OK {
+                                    true ->
+                                        ComponentValidationResult {
+                                            status: COMP_VAL_ERR_BAD_LEB128,
+                                            error_offset: cursor,
+                                            section_count: section_count,
+                                            core_module_count: core_modules,
+                                            custom_section_count: custom_sections
+                                        },
+                                    _ -> {
+                                        let payload_start: u64 = len_dec.next_cursor;
+                                        let payload_len: u64 = len_dec.value as u64;
+                                        match (payload_start > end_limit) || (payload_len > end_limit - payload_start) {
+                                            true ->
+                                                ComponentValidationResult {
+                                                    status: COMP_VAL_ERR_SECTION_TRUNCATED,
+                                                    error_offset: cursor,
+                                                    section_count: section_count,
+                                                    core_module_count: core_modules,
+                                                    custom_section_count: custom_sections
+                                                },
+                                            _ -> {
+                                                let slack: u64 = (end_limit - payload_start) - payload_len;
+                                                let sec_end: u64 = end_limit - slack;
+                                                let next_sections: u64 = match section_count < 0xFFFFFFFFFFFFFFFFu64 {
+                                                    true -> section_count + 1u64,
+                                                    _ -> section_count
+                                                };
+                                                match sec_id == |cm|::COMP_SECTION_CUSTOM {
+                                                    true -> {
+                                                        // Custom section must start with a valid UTF-8 name.
+                                                        let name_dec: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@buf[0..sec_end], payload_start);
+                                                        match name_dec.status != |leb|::CODEC_OK {
+                                                            true ->
+                                                                ComponentValidationResult {
+                                                                    status: COMP_VAL_ERR_BAD_UTF8_NAME,
+                                                                    error_offset: payload_start,
+                                                                    section_count: section_count,
+                                                                    core_module_count: core_modules,
+                                                                    custom_section_count: custom_sections
+                                                                },
+                                                            _ -> {
+                                                                let next_custom: u32 = match custom_sections < 0xFFFFFFFFu32 {
+                                                                    true -> custom_sections + 1u32,
+                                                                    _ -> custom_sections
+                                                                };
+                                                                step(buf, end_limit, sec_end, budget - 1u64, next_sections, core_modules, next_custom)
+                                                            }
+                                                        }
+                                                    },
+                                                    _ ->
+                                                        match sec_id == |cm|::COMP_SECTION_CORE_MODULE {
+                                                            true -> {
+                                                                // Recursively validate embedded core Wasm binary structure zero-copy.
+                                                                let core_scan: |vb|::SectionScanResult = |vb|::scan_wasm_sections(
+                                                                    @buf[payload_start..sec_end],
+                                                                    payload_len
+                                                                );
+                                                                match core_scan.status != |vb|::VALIDATE_OK {
+                                                                    true ->
+                                                                        ComponentValidationResult {
+                                                                            status: COMP_VAL_ERR_INVALID_CORE_MODULE,
+                                                                            error_offset: payload_start,
+                                                                            section_count: section_count,
+                                                                            core_module_count: core_modules,
+                                                                            custom_section_count: custom_sections
+                                                                        },
+                                                                    _ -> {
+                                                                        let next_mods: u32 = match core_modules < 0xFFFFFFFFu32 {
+                                                                            true -> core_modules + 1u32,
+                                                                            _ -> core_modules
+                                                                        };
+                                                                        step(buf, end_limit, sec_end, budget - 1u64, next_sections, next_mods, custom_sections)
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ -> step(buf, end_limit, sec_end, budget - 1u64, next_sections, core_modules, custom_sections)
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
