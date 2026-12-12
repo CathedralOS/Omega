@@ -11902,6 +11902,165 @@ machine main() -> u8 {
     )
 
 
+def wide_sum_ceiling_and_mutable_midpoint_cases():
+    pos_src = rb"""
+const WIDE_CAP: u64 = 1000000000000u64;
+
+data ChunkState [copy] {
+    next_index: u64;
+    item_count: u64;
+    step: u64;
+}
+
+machine do_add_u64(a: u64, b: u64) -> u64
+    requires a <= 18446744073709551615u64 - b
+{
+    a + b
+}
+
+machine sat_add_u64(a: u64, b: u64) -> u64 {
+    transition a <= 18446744073709551615u64 - b {
+        true -> do_add_u64(a, b),
+        _ -> 18446744073709551615u64
+    }
+}
+
+machine do_add_u32(a: u32, b: u32) -> u32
+    requires a <= 4294967295u32 - b
+{
+    a + b
+}
+
+machine sat_add_u32(a: u32, b: u32) -> u32 {
+    transition a <= 4294967295u32 - b {
+        true -> do_add_u32(a, b),
+        _ -> 4294967295u32
+    }
+}
+
+machine need_u64_below_max(a: u64, b: u64) -> u64
+    requires a + b <= 18446744073709551614u64
+{
+    (a + b) + 1u64
+}
+
+machine strict_wide_forward(a: u64, b: u64) -> u64
+    requires a + b < 18446744073709551615u64
+{
+    need_u64_below_max(a, b)
+}
+
+machine const_wide_sum(a: u64, b: u64) -> u64
+    requires a + b <= WIDE_CAP
+{
+    (a + b) + 1u64
+}
+
+machine claim_chunk(state: @mutable ChunkState) -> u64 {
+    let start_index: u64 = state.next_index;
+    match start_index >= state.item_count {
+        true -> state.item_count,
+        _ -> {
+            let eff: u64 = match state.step == 0u64 {
+                true -> 1u64,
+                _ -> state.step
+            };
+            let rem: u64 = state.item_count - start_index;
+            let take: u64 = match eff < rem {
+                true -> eff,
+                _ -> rem
+            };
+            let end_index: u64 = start_index + take;
+            state.next_index = end_index;
+            end_index
+        }
+    }
+}
+
+machine midpoint_mutable_upper(state: @mutable ChunkState) -> u64 {
+    let start_index: u64 = state.next_index;
+    match start_index < state.item_count {
+        true -> {
+            let rem: u64 = state.item_count - start_index;
+            let half: u64 = rem / 2u64;
+            start_index + half
+        },
+        _ -> start_index
+    }
+}
+
+machine main() -> u8 {
+    let s1: u64 = sat_add_u64(18446744073709551600u64, 15u64);
+    let s2: u64 = sat_add_u64(18446744073709551600u64, 20u64);
+    let s3: u32 = sat_add_u32(4294967290u32, 5u32);
+    let s4: u64 = strict_wide_forward(1000000000000u64, 5u64);
+    let s5: u64 = const_wide_sum(500000000000u64, 499999999999u64);
+    mutable st: ChunkState = ChunkState { next_index: 10u64, item_count: 50u64, step: 12u64 };
+    let e1: u64 = claim_chunk(@mutable st);
+    let mid: u64 = midpoint_mutable_upper(@mutable st);
+    transition (s1 == 18446744073709551615u64) &&
+        (s2 == 18446744073709551615u64) &&
+        (s3 == 4294967295u32) &&
+        (s4 == 1000000000006u64) &&
+        (s5 == 1000000000000u64) &&
+        (e1 == 22u64) &&
+        (mid == 36u64) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "wide-sum-ceiling-unguarded-call-refused",
+            b"machine do_add(a: u64, b: u64) -> u64 requires a <= 18446744073709551615u64 - b { a + b }\nmachine bad(a: u64, b: u64) -> u64 { do_add(a, b) }\nmachine main() -> u8 { transition bad(1u64, 2u64) == 3u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"do_add(a, b)",
+        ),
+        neg_case(
+            "wide-sum-ceiling-looser-bound-refused",
+            b"machine need(a: u64, b: u64) -> u64 requires a + b <= 18446744073709551614u64 { a + b }\nmachine bad(a: u64, b: u64) -> u64 requires a <= 18446744073709551615u64 - b { need(a, b) }\nmachine main() -> u8 { transition bad(1u64, 2u64) == 3u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need(a, b)",
+        ),
+        neg_case(
+            "wide-sum-ceiling-u64-max-plus-one-refused",
+            b"machine bad(a: u64, b: u64) -> u64 requires a <= 18446744073709551615u64 - b { (a + b) + 1u64 }\nmachine main() -> u8 { transition bad(1u64, 2u64) == 4u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "mutable-midpoint-mutable-lower-refused",
+            b"data S [copy] { next_index: u64; item_count: u64; }\nmachine bad(state: @mutable S) -> u64 {\n    match state.next_index < state.item_count {\n        true -> {\n            let rem: u64 = state.item_count - state.next_index;\n            state.next_index = 18446744073709551615u64;\n            state.next_index + rem\n        },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { mutable s: S = S { next_index: 1u64, item_count: 5u64 }; transition bad(@mutable s) == 5u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"+ rem",
+        ),
+        neg_case(
+            "mutable-midpoint-mutated-upper-as-live-bound-refused",
+            b"data S [copy] { next_index: u64; item_count: u64; step: u64; }\nmachine need_le(a: u64, b: u64) -> u64 requires a <= b { a }\nmachine bad(state: @mutable S) -> u64 {\n    let start_index: u64 = state.next_index;\n    match start_index < state.item_count {\n        true -> {\n            let rem: u64 = state.item_count - start_index;\n            let take: u64 = match state.step < rem { true -> state.step, _ -> rem };\n            state.item_count = 0u64;\n            need_le(start_index + take, state.item_count)\n        },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { mutable s: S = S { next_index: 1u64, item_count: 5u64, step: 2u64 }; transition bad(@mutable s) == 3u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"need_le(start_index + take, state.item_count)",
+        ),
+        neg_case(
+            "mutable-midpoint-unbounded-match-arm-refused",
+            b"data S [copy] { next_index: u64; item_count: u64; step: u64; }\nmachine bad(state: @mutable S) -> u64 {\n    let start_index: u64 = state.next_index;\n    match start_index < state.item_count {\n        true -> {\n            let rem: u64 = state.item_count - start_index;\n            let take: u64 = match state.step < rem { true -> state.step, _ -> state.step };\n            start_index + take\n        },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 { mutable s: S = S { next_index: 1u64, item_count: 5u64, step: 2u64 }; transition bad(@mutable s) == 3u64 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"+ take",
+        ),
+    ]
+
+    return (
+        [("wide-sum-ceiling-and-mutable-midpoint", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -12136,6 +12295,10 @@ if __name__ == "__main__":
     rl_pr77_pos, rl_pr77_neg = result_field_lower_pair_bool_match_and_match_step_cases()
     programs.extend(rl_pr77_pos)
     refusals.extend(rl_pr77_neg)
+    wm_pr78_pos, wm_pr78_neg = wide_sum_ceiling_and_mutable_midpoint_cases()
+    programs.extend(wm_pr78_pos)
+    refusals.extend(wm_pr78_neg)
     run_cases(__doc__, programs, refusals)
+
 
 

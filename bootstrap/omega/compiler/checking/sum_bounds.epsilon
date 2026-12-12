@@ -341,8 +341,10 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     }
     machine const_resolved(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, const_idx: i32) {
         transition (const_idx >= 0) && (self.const_types[const_idx] == kind) &&
-            (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= strict) {
-            true -> retain(left, loff, lfield, right, roff, rfield, self.const_lows[const_idx] - strict)
+            ((kind == 64) || (self.const_highs[const_idx] == 0)) &&
+            ((strict == 0) || (self.const_lows[const_idx] != 0) || (self.const_highs[const_idx] != 0)) {
+            true -> retain_strict(strict, left, loff, lfield, right, roff, rfield,
+                self.const_lows[const_idx], self.const_highs[const_idx])
             _ -> unsupported()
         }
     }
@@ -373,12 +375,20 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     }
     machine scan_at(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, value: OmegaExpressionSyntax) {
         self.scan_integer(source, value, kind);
-        transition (self.literal_status == 1) && (self.literal_high == 0) && (self.literal_value >= strict) {
-            true -> retain(left, loff, lfield, right, roff, rfield, self.literal_value - strict)
+        transition ((self.literal_status == 1) || ((self.literal_status == 5) && (kind == 64))) &&
+            ((kind == 64) || (self.literal_high == 0)) &&
+            ((strict == 0) || (self.literal_value != 0) || (self.literal_high != 0)) {
+            true -> retain_strict(strict, left, loff, lfield, right, roff, rfield, self.literal_value, self.literal_high)
             _ -> unsupported()
         }
     }
-    machine retain(left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, maximum: i32) {
+    machine retain_strict(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, low: i32, high: i32) {
+        transition strict {
+            0 -> retain(left, loff, lfield, right, roff, rfield, low, high)
+            _ -> retain(left, loff, lfield, right, roff, rfield, omega_previous_limb(low), omega_previous_high(low, high))
+        }
+    }
+    machine retain(left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, maximum: i32, cap_high: i32) {
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SumCeiling;
         self.entry_bounds[self.bound_total].root = left;
         self.entry_bounds[self.bound_total].offset = loff;
@@ -387,6 +397,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         self.entry_bounds[self.bound_total].right_offset = roff;
         self.entry_bounds[self.bound_total].right_field = rfield;
         self.entry_bounds[self.bound_total].maximum = maximum;
+        self.entry_bounds[self.bound_total].ceiling_high = cap_high;
         self.bound_total = self.bound_total + 1;
         return 1;
     }
@@ -545,12 +556,17 @@ machine OmegaScalarCompiler::guard_sum_ceiling_at(@mutable self, left: i32, left
 
 machine OmegaScalarCompiler::preserved_sum_ceiling(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, right: i32, maximum: i32, guard: i32, truth: i32) -> i32 {
-    return self.preserved_sum_ceiling_at(source, state, before, left, -1, -1, right, -1, -1, maximum, guard, truth);
+    return self.preserved_sum_ceiling_at(source, state, before, left, -1, -1, right, -1, -1, maximum, 0, guard, truth);
+}
+
+machine OmegaScalarCompiler::preserved_sum_ceiling_wide(@mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32) -> i32 {
+    return self.preserved_sum_ceiling_at(source, state, before, left, -1, -1, right, -1, -1, maximum, cap_high, guard, truth);
 }
 
 machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, left_off: i32, left_field: i32, right: i32, right_off: i32, right_field: i32,
-    maximum: i32, guard: i32, truth: i32) -> i32 {
+    maximum: i32, cap_high: i32, guard: i32, truth: i32) -> i32 {
     transition self.bound_count[state] > 0 { true -> resolve_left() _ -> return 0 }
     machine resolve_left() {
         transition left_field >= 0 {
@@ -713,7 +729,7 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         }
     }
     machine pair_field(a: i32, a_off: i32, a_fld: i32, a_before: i32, b: i32, b_off: i32, b_fld: i32, b_before: i32, index: i32, bound: OmegaEntryBound) {
-        transition (bound.maximum <= maximum) &&
+        transition (omega_word_at_most(bound.maximum, bound.ceiling_high, maximum, cap_high) == 1) &&
             ((((a == bound.root) && (a_off == bound.offset) && (a_fld == bound.field) &&
                (b == bound.right) && (b_off == bound.right_offset) && (b_fld == bound.right_field) &&
                (self.preserve_entry_place(state, a_before, bound.root, bound.offset) == 1) &&
@@ -730,14 +746,16 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         // Addition is monotone in both unsigned operands. When one operand is
         // strictly below its paired bound endpoint, the sum is strictly below
         // bound.maximum (at most bound.maximum - 1).
-        let slack: i32 = bound.maximum - maximum;
-        transition (a_fld < 0) && (b_fld < 0) && (slack <= 1) &&
+        let direct_fit: i32 = omega_word_at_most(bound.maximum, bound.ceiling_high, maximum, cap_high);
+        let strict_fit: i32 = (direct_fit == 0) && ((bound.maximum != 0) || (bound.ceiling_high != 0)) &&
+            (omega_word_at_most(omega_previous_limb(bound.maximum), omega_previous_high(bound.maximum, bound.ceiling_high), maximum, cap_high) == 1);
+        transition (a_fld < 0) && (b_fld < 0) && ((direct_fit == 1) || (strict_fit == 1)) &&
             (self.preserve_entry_place(state, before, bound.root, bound.offset) == 1) &&
             (self.preserve_entry_place(state, before, bound.right, bound.right_offset) == 1) &&
             ((self.sum_operands_fit(source, state, before, a, a_off, b, b_off,
-                bound.root, bound.offset, bound.right, bound.right_offset, slack > 0, guard, truth) == 1) ||
+                bound.root, bound.offset, bound.right, bound.right_offset, strict_fit, guard, truth) == 1) ||
              (self.sum_operands_fit(source, state, before, b, b_off, a, a_off,
-                bound.root, bound.offset, bound.right, bound.right_offset, slack > 0, guard, truth) == 1)) {
+                bound.root, bound.offset, bound.right, bound.right_offset, strict_fit, guard, truth) == 1)) {
             true -> return 1
             _ -> next(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index + 1)
         }
@@ -760,17 +778,17 @@ machine OmegaScalarCompiler::sum_operands_fit(@mutable self, source: @[u8], stat
 
 machine OmegaScalarCompiler::prove_sum_ceiling(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, right: i32, maximum: i32, guard: i32, truth: i32) -> i32 {
-    return self.prove_sum_ceiling_at(source, state, before, left, 0, -1, right, 0, -1, maximum, guard, truth);
+    return self.prove_sum_ceiling_at(source, state, before, left, 0, -1, right, 0, -1, maximum, 0, guard, truth);
 }
 
 machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, left_off: i32, left_field: i32, right: i32, right_off: i32, right_field: i32,
-    maximum: i32, guard: i32, truth: i32) -> i32 {
-    transition (self.guard_implies(OmegaGuardGoal::SumCeilingAt(left, left_off, left_field, right, right_off, right_field, maximum, 0), guard, truth) == 1) ||
-        (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::SumCeilingAt(left, left_off, left_field, right, right_off, right_field, maximum, 0)) == 1) ||
-        (self.preserved_sum_ceiling_at(source, state, before, left, left_off, left_field, right, right_off, right_field, maximum, guard, truth) == 1) ||
+    maximum: i32, cap_high: i32, guard: i32, truth: i32) -> i32 {
+    transition (self.guard_implies(OmegaGuardGoal::SumCeilingAt(left, left_off, left_field, right, right_off, right_field, maximum, cap_high), guard, truth) == 1) ||
+        (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::SumCeilingAt(left, left_off, left_field, right, right_off, right_field, maximum, cap_high)) == 1) ||
+        (self.preserved_sum_ceiling_at(source, state, before, left, left_off, left_field, right, right_off, right_field, maximum, cap_high, guard, truth) == 1) ||
         ((left_off <= 0) && (left_field < 0) && (right_off <= 0) && (right_field < 0) &&
-            (self.prove_sum_split_conservation(source, state, before, left, right, maximum, guard, truth) == 1)) {
+            (self.prove_sum_split_conservation(source, state, before, left, right, maximum, cap_high, guard, truth) == 1)) {
         true -> return 1
         _ -> amount(left, left_off, left_field, right, right_off, right_field, 1)
     }
@@ -788,57 +806,83 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
     }
     machine known_slice(count: i32, other: i32, other_off: i32, other_fld: i32, swap: i32) {
         transition count >= 0 {
-            true -> remaining(count, other, other_off, other_fld)
+            true -> remaining_wide(count, 0, other, other_off, other_fld)
             _ -> alternate(swap)
         }
     }
     machine literal_val(value: i32, other: i32, other_off: i32, other_fld: i32, swap: i32) {
         transition self.value_kinds[value] {
-            OmegaCheckedValueKind::Literal -> remaining(self.value_payloads[value], other, other_off, other_fld)
+            OmegaCheckedValueKind::Literal -> remaining_lit(self.value_payloads[value], other, other_off, other_fld)
+            OmegaCheckedValueKind::WideLiteral -> remaining_wide(self.value_payloads[value], self.wide_literal_highs[value], other, other_off, other_fld)
             _ -> alternate(swap)
+        }
+    }
+    machine remaining_lit(value: i32, other: i32, other_off: i32, other_fld: i32) {
+        transition value >= 0 {
+            true -> remaining_wide(value, 0, other, other_off, other_fld)
+            _ -> return 0
         }
     }
     machine alternate(swap: i32) {
         transition swap { 1 -> amount(right, right_off, right_field, left, left_off, left_field, 0) _ -> return 0 }
     }
-    machine remaining(value: i32, other: i32, other_off: i32, other_fld: i32) {
-        transition (value >= 0) && (value <= maximum) {
-            true -> other_ceiling(other, other_off, other_fld, maximum - value)
+    machine remaining_wide(vlow: i32, vhigh: i32, other: i32, other_off: i32, other_fld: i32) {
+        transition omega_word_at_most(vlow, vhigh, maximum, cap_high) == 1 {
+            true -> remaining_diff(omega_u64_sub_wide(OmegaWordUpper::AtMost(maximum, cap_high), vlow, vhigh), other, other_off, other_fld)
             _ -> return 0
         }
     }
-    machine other_ceiling(other: i32, other_off: i32, other_fld: i32, ceiling: i32) {
+    machine remaining_diff(diff: OmegaWordUpper, other: i32, other_off: i32, other_fld: i32) {
+        transition diff {
+            OmegaWordUpper::AtMost{low, high} -> other_ceiling(other, other_off, other_fld, low, high)
+            _ -> return 0
+        }
+    }
+    machine other_ceiling(other: i32, other_off: i32, other_fld: i32, ceil_low: i32, ceil_high: i32) {
         transition other_fld >= 0 {
-            true -> other_field_ceiling(other, other_off, other_fld, ceiling)
-            _ -> other_non_field_ceiling(other, other_off, ceiling)
+            true -> other_field_ceiling(other, other_off, other_fld, ceil_low, ceil_high)
+            _ -> other_non_field_ceiling(other, other_off, ceil_low, ceil_high)
         }
     }
-    machine other_field_ceiling(other: i32, other_off: i32, other_fld: i32, ceiling: i32) {
+    machine other_field_ceiling(other: i32, other_off: i32, other_fld: i32, ceil_low: i32, ceil_high: i32) {
         transition self.value_kinds[other] {
             OmegaCheckedValueKind::ForwardedReference ->
-                return self.prove_place_bound(source, state, before, self.value_payloads[other], other_off, other_fld, 64, 0, ceiling, guard, truth)
-            OmegaCheckedValueKind::Borrow -> other_field_borrow(self.value_payloads[other], other_off, other_fld, ceiling)
+                other_field_check(self.value_payloads[other], other_off, other_fld, ceil_low, ceil_high)
+            OmegaCheckedValueKind::Borrow -> other_field_borrow(self.value_payloads[other], other_off, other_fld, ceil_low, ceil_high)
             _ -> return 0
         }
     }
-    machine other_field_borrow(place: i32, other_off: i32, other_fld: i32, ceiling: i32) {
-        return self.prove_place_bound(source, state, before, self.place_roots[place], self.place_offsets[place] + other_off, other_fld, 64, 0, ceiling, guard, truth);
+    machine other_field_borrow(place: i32, other_off: i32, other_fld: i32, ceil_low: i32, ceil_high: i32) {
+        transition true {
+            true -> other_field_check(self.place_roots[place], self.place_offsets[place] + other_off, other_fld, ceil_low, ceil_high)
+        }
     }
-    machine other_non_field_ceiling(other: i32, other_off: i32, ceiling: i32) {
+    machine other_field_check(root: i32, off: i32, other_fld: i32, ceil_low: i32, ceil_high: i32) {
+        transition (ceil_high == 0) && (ceil_low >= 0) {
+            true -> return self.prove_place_bound(source, state, before, root, off, other_fld, 64, 0, ceil_low, guard, truth)
+            _ -> return self.prove_word_place(source, state, before, root, off, other_fld, 64, ceil_low, ceil_high, guard, truth)
+        }
+    }
+    machine other_non_field_ceiling(other: i32, other_off: i32, ceil_low: i32, ceil_high: i32) {
         transition other_off {
-            8 -> other_slice_ceiling(other, ceiling)
-            _ -> return self.prove_word_ceiling(source, state, before, other, ceiling, 0, guard, truth)
+            8 -> other_slice_ceiling(other, ceil_low, ceil_high)
+            _ -> return self.prove_word_ceiling(source, state, before, other, ceil_low, ceil_high, guard, truth)
         }
     }
-    machine other_slice_ceiling(other: i32, ceiling: i32) {
+    machine other_slice_ceiling(other: i32, ceil_low: i32, ceil_high: i32) {
         transition self.value_kinds[other] {
-            OmegaCheckedValueKind::ForwardedReference ->
-                return self.prove_place_bound(source, state, before, self.value_payloads[other], 8, -1, 64, 0, ceiling, guard, truth)
-            _ -> other_slice_known(self.known_slice_length(source, other), ceiling)
+            OmegaCheckedValueKind::ForwardedReference -> other_slice_ref(self.value_payloads[other], ceil_low, ceil_high)
+            _ -> other_slice_known(self.known_slice_length(source, other), ceil_low, ceil_high)
         }
     }
-    machine other_slice_known(count: i32, ceiling: i32) {
-        return (count >= 0) && (count <= ceiling);
+    machine other_slice_ref(slot: i32, ceil_low: i32, ceil_high: i32) {
+        transition (ceil_high == 0) && (ceil_low >= 0) {
+            true -> return self.prove_place_bound(source, state, before, slot, 8, -1, 64, 0, ceil_low, guard, truth)
+            _ -> return self.prove_word_place(source, state, before, slot, 8, -1, 64, ceil_low, ceil_high, guard, truth)
+        }
+    }
+    machine other_slice_known(count: i32, ceil_low: i32, ceil_high: i32) {
+        return (count >= 0) && (omega_word_at_most(count, 0, ceil_low, ceil_high) == 1);
     }
 }
 
@@ -856,7 +900,7 @@ machine OmegaScalarCompiler::same_split_delta(@mutable self, state: i32, a: i32,
 // when {d1, d2} matches {s1, s2}, because every add/sub already passed exactness.
 machine OmegaScalarCompiler::prove_sum_split_conservation(
     @mutable self, source: @[u8], state: i32, before: i32,
-    left: i32, right: i32, maximum: i32, guard: i32, truth: i32
+    left: i32, right: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32
 ) -> i32 {
     transition true { true -> try_pair(left, right, 1) }
     machine try_pair(add_expr: i32, sub_expr: i32, retry: i32) {
@@ -910,14 +954,14 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
     }
     machine cancel_one_right(a_row: OmegaBinaryExpressionSyntax, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
         transition (self.same_split_delta(state, a_row.right, b_row.right) == 1) &&
-            (self.sum_pair_proved(source, state, before, a_row.left, b_row.left, maximum, guard, truth) == 1) {
+            (self.sum_pair_proved(source, state, before, a_row.left, b_row.left, maximum, cap_high, guard, truth) == 1) {
             true -> return 1
             _ -> cancel_one_left(a_row, b_row, retry)
         }
     }
     machine cancel_one_left(a_row: OmegaBinaryExpressionSyntax, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
         transition (self.same_split_delta(state, a_row.left, b_row.right) == 1) &&
-            (self.sum_pair_proved(source, state, before, a_row.right, b_row.left, maximum, guard, truth) == 1) {
+            (self.sum_pair_proved(source, state, before, a_row.right, b_row.left, maximum, cap_high, guard, truth) == 1) {
             true -> return 1
             _ -> peel_two_sub(a_row, b_row, self.immutable_value_source(b_row.left), retry)
         }
@@ -968,7 +1012,7 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
     machine match_two_right(a2_row: OmegaBinaryExpressionSyntax, d2: i32, b_base: i32, s1: i32, s2: i32, retry: i32) {
         transition (((self.same_split_delta(state, a2_row.right, s1) == 1) && (self.same_split_delta(state, d2, s2) == 1)) ||
             ((self.same_split_delta(state, a2_row.right, s2) == 1) && (self.same_split_delta(state, d2, s1) == 1))) &&
-            (self.sum_pair_proved(source, state, before, a2_row.left, b_base, maximum, guard, truth) == 1) {
+            (self.sum_pair_proved(source, state, before, a2_row.left, b_base, maximum, cap_high, guard, truth) == 1) {
             true -> return 1
             _ -> match_two_left(a2_row, d2, b_base, s1, s2, retry)
         }
@@ -976,7 +1020,7 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
     machine match_two_left(a2_row: OmegaBinaryExpressionSyntax, d2: i32, b_base: i32, s1: i32, s2: i32, retry: i32) {
         transition (((self.same_split_delta(state, a2_row.left, s1) == 1) && (self.same_split_delta(state, d2, s2) == 1)) ||
             ((self.same_split_delta(state, a2_row.left, s2) == 1) && (self.same_split_delta(state, d2, s1) == 1))) &&
-            (self.sum_pair_proved(source, state, before, a2_row.right, b_base, maximum, guard, truth) == 1) {
+            (self.sum_pair_proved(source, state, before, a2_row.right, b_base, maximum, cap_high, guard, truth) == 1) {
             true -> return 1
             _ -> fallback(retry)
         }
@@ -991,10 +1035,10 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
 
 machine OmegaScalarCompiler::sum_pair_proved(
     @mutable self, source: @[u8], state: i32, before: i32,
-    a: i32, b: i32, maximum: i32, guard: i32, truth: i32
+    a: i32, b: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32
 ) -> i32 {
-    return (self.guard_implies(OmegaGuardGoal::SumCeilingAt(a, 0, -1, b, 0, -1, maximum, 0), guard, truth) == 1) ||
-        (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::SumCeilingAt(a, 0, -1, b, 0, -1, maximum, 0)) == 1) ||
-        (self.preserved_sum_ceiling_at(source, state, before, a, 0, -1, b, 0, -1, maximum, guard, truth) == 1);
+    return (self.guard_implies(OmegaGuardGoal::SumCeilingAt(a, 0, -1, b, 0, -1, maximum, cap_high), guard, truth) == 1) ||
+        (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::SumCeilingAt(a, 0, -1, b, 0, -1, maximum, cap_high)) == 1) ||
+        (self.preserved_sum_ceiling_at(source, state, before, a, 0, -1, b, 0, -1, maximum, cap_high, guard, truth) == 1);
 }
 

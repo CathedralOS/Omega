@@ -2727,6 +2727,20 @@ machine OmegaScalarCompiler::check_value(
         transition self.preserved_sum_ceiling(source, state_index, before, row.left, row.right, 2147483647,
             self.value_guard.condition, self.value_guard.truth) {
             1 -> retain(OmegaCheckedValueKind::WidthBoundArithmetic, 31)
+            _ -> wide_sum_ceiling(row, width)
+        }
+    }
+    machine wide_sum_ceiling(row: OmegaBinaryExpressionSyntax, width: i32) {
+        transition width {
+            32 -> wide_sum_ceiling_check(row, width, -1, 0)
+            64 -> wide_sum_ceiling_check(row, width, -1, -1)
+            _ -> relational_ceiling(row, width)
+        }
+    }
+    machine wide_sum_ceiling_check(row: OmegaBinaryExpressionSyntax, width: i32, max_low: i32, max_high: i32) {
+        transition self.preserved_sum_ceiling_wide(source, state_index, before, row.left, row.right, max_low, max_high,
+            self.value_guard.condition, self.value_guard.truth) {
+            1 -> retain(OmegaCheckedValueKind::WidthBoundArithmetic, width)
             _ -> relational_ceiling(row, width)
         }
     }
