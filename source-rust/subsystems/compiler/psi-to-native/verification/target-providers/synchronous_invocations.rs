@@ -167,6 +167,101 @@ struct RowComposition<'plan> {
     edges: Vec<(usize, Option<usize>)>,
 }
 
+struct PlanApplicationIndex<'plan> {
+    by_receiver_app: Vec<(&'plan str, usize)>,
+    by_unparam_trait: Vec<(&'plan str, usize)>,
+    by_any_trait: Vec<(&'plan str, usize)>,
+}
+
+impl<'plan> PlanApplicationIndex<'plan> {
+    fn build(selected: &[&'plan ProviderPlan]) -> Self {
+        let mut by_receiver_app = Vec::new();
+        let mut by_unparam_trait = Vec::new();
+        let mut by_any_trait = Vec::new();
+        for (plan_index, &plan) in selected.iter().enumerate() {
+            let schema = &plan.schema;
+            by_any_trait.push((
+                schema.identity_text(schema.declaration.trait_name),
+                plan_index,
+            ));
+            for receiver in &schema.declaration.receiver_applications {
+                by_receiver_app.push((schema.identity_text(receiver.application), plan_index));
+                let trait_text = schema.identity_text(receiver.trait_name);
+                by_any_trait.push((trait_text, plan_index));
+                if receiver.argument_identities.is_empty()
+                    && receiver.lifetime_argument_identities.is_empty()
+                {
+                    by_unparam_trait.push((trait_text, plan_index));
+                }
+            }
+        }
+        by_receiver_app.sort_unstable();
+        by_receiver_app.dedup();
+        by_unparam_trait.sort_unstable();
+        by_unparam_trait.dedup();
+        by_any_trait.sort_unstable();
+        by_any_trait.dedup();
+        Self {
+            by_receiver_app,
+            by_unparam_trait,
+            by_any_trait,
+        }
+    }
+
+    fn collect_candidates(&self, invoked: &SynchronousBoundaryTarget, scratch: &mut Vec<usize>) {
+        scratch.clear();
+        let push_range = |table: &[(&str, usize)], key: &str, out: &mut Vec<usize>| {
+            let start = table.partition_point(|&(text, _)| text < key);
+            for &(_, idx) in table[start..].iter().take_while(|&&(text, _)| text == key) {
+                out.push(idx);
+            }
+        };
+        match invoked {
+            SynchronousBoundaryTarget::Selected { .. } => {}
+            SynchronousBoundaryTarget::Application {
+                declaration,
+                application: Some(application),
+                ..
+            } => {
+                push_range(&self.by_receiver_app, application, scratch);
+                push_range(&self.by_unparam_trait, declaration, scratch);
+                if scratch.len() > 1 {
+                    scratch.sort_unstable();
+                    scratch.dedup();
+                }
+            }
+            SynchronousBoundaryTarget::Application {
+                declaration,
+                application: None,
+                ..
+            } => {
+                push_range(&self.by_any_trait, declaration, scratch);
+            }
+        }
+    }
+
+    fn match_plans<'a>(
+        &self,
+        selected: &[&'a ProviderPlan],
+        invoked: &SynchronousBoundaryTarget,
+        scratch: &mut Vec<usize>,
+    ) -> (Option<(usize, &'a ProviderPlan)>, usize) {
+        self.collect_candidates(invoked, scratch);
+        let mut first_match: Option<(usize, &'a ProviderPlan)> = None;
+        let mut match_count = 0usize;
+        for &index in scratch.iter() {
+            let target = selected[index];
+            if invoked.matches_application(target) {
+                if first_match.is_none() {
+                    first_match = Some((index, target));
+                }
+                match_count += 1;
+            }
+        }
+        (first_match, match_count)
+    }
+}
+
 pub(crate) fn validate_selected_synchronous_composition<'plan>(
     selected_plans: impl IntoIterator<Item = &'plan ProviderPlan>,
     precomputed_digests: Option<&[build_providers::plans::ProviderPlanDigest]>,
@@ -179,6 +274,8 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
     let selected = exact_selected_synchronous_plans(selected_plans)?;
     let mut plans_by_digest: Option<Vec<(build_providers::plans::ProviderPlanDigest, usize)>> =
         None;
+    let mut plans_by_application: Option<PlanApplicationIndex<'plan>> = None;
+    let mut app_candidate_scratch: Vec<usize> = Vec::new();
     let mut plan_edges = vec![Vec::<usize>::new(); selected.len()];
     let mut rows_by_plan: Vec<Vec<RowComposition<'plan>>> =
         selected.iter().map(|_| Vec::new()).collect();
@@ -208,18 +305,53 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
             )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
             continue;
         }
+        let methods_by_key = (source.rows.len() > 4 && source.schema.declaration.methods.len() > 4)
+            .then(|| {
+                let mut rows: Vec<_> = source
+                    .schema
+                    .declaration
+                    .methods
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, method)| (method.name.as_str(), method.requirement_identity, idx))
+                    .collect();
+                rows.sort_unstable_by_key(|&(name, req, idx)| (name, req, idx));
+                rows
+            });
         for binding in &source.rows {
             let mut first_method = None;
             let mut method_count = 0usize;
-            for method in &source.schema.declaration.methods {
-                if source
-                    .schema
-                    .row_binds_method(binding, method, &source.identities)
+            if let Some(ref method_index) = methods_by_key {
+                if binding.declared_requirement_identity.is_valid()
+                    && let Some(req_id) = source.schema.declaration.identities.id_at(
+                        source
+                            .identities
+                            .text(binding.declared_requirement_identity),
+                    )
                 {
-                    if first_method.is_none() {
-                        first_method = Some(method);
+                    let key = (binding.method.as_str(), req_id);
+                    let start = method_index.partition_point(|&(name, req, _)| (name, req) < key);
+                    for &(_, _, idx) in method_index[start..]
+                        .iter()
+                        .take_while(|&&(name, req, _)| (name, req) == key)
+                    {
+                        if first_method.is_none() {
+                            first_method = Some(&source.schema.declaration.methods[idx]);
+                        }
+                        method_count += 1;
                     }
-                    method_count += 1;
+                }
+            } else {
+                for method in &source.schema.declaration.methods {
+                    if source
+                        .schema
+                        .row_binds_method(binding, method, &source.identities)
+                    {
+                        if first_method.is_none() {
+                            first_method = Some(method);
+                        }
+                        method_count += 1;
+                    }
                 }
             }
             let Some(method) = first_method.filter(|_| method_count == 1) else {
@@ -317,12 +449,24 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                         }
                     }
                     SynchronousBoundaryTarget::Application { .. } => {
-                        for (index, &target) in selected.iter().enumerate() {
-                            if invoked.matches_application(target) {
-                                if first_match.is_none() {
-                                    first_match = Some((index, target));
+                        if selected.len() > 4 {
+                            let app_index = plans_by_application
+                                .get_or_insert_with(|| PlanApplicationIndex::build(&selected));
+                            let (matched, count) = app_index.match_plans(
+                                &selected,
+                                &invoked,
+                                &mut app_candidate_scratch,
+                            );
+                            first_match = matched;
+                            match_count = count;
+                        } else {
+                            for (index, &target) in selected.iter().enumerate() {
+                                if invoked.matches_application(target) {
+                                    if first_match.is_none() {
+                                        first_match = Some((index, target));
+                                    }
+                                    match_count += 1;
                                 }
-                                match_count += 1;
                             }
                         }
                     }
@@ -573,7 +717,7 @@ fn exact_selected_synchronous_plans<'plan>(
         selected.push(plan);
     }
 
-    let mut seen_schemas = Vec::new();
+    let mut seen_schemas = Vec::with_capacity(selected.len());
     for plan in &selected {
         if plan
             .schema
@@ -587,14 +731,16 @@ fn exact_selected_synchronous_plans<'plan>(
             continue;
         }
         let schema_identity = plan.schema.selection_slot_identity();
-        if seen_schemas.contains(&schema_identity) {
-            diagnostics.push(diagnostics::Diagnostic::error(format!(
-                "selected synchronous-invocation schema `{}` is realized by more than one selected ProviderPlan",
-                plan.schema.identity_text(plan.schema.declaration.trait_name),
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
-            continue;
+        match seen_schemas.binary_search(&schema_identity) {
+            Ok(_) => {
+                diagnostics.push(diagnostics::Diagnostic::error(format!(
+                    "selected synchronous-invocation schema `{}` is realized by more than one selected ProviderPlan",
+                    plan.schema.identity_text(plan.schema.declaration.trait_name),
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
+                continue;
+            }
+            Err(pos) => seen_schemas.insert(pos, schema_identity),
         }
-        seen_schemas.push(schema_identity);
     }
 
     if diagnostics.is_empty() {
@@ -647,4 +793,135 @@ fn exact_authored_invocations(
             )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use build_providers::plans::{
+        ProviderIdentityTable, ServiceReceiverApplication, ServiceSchema, ServiceSurface,
+    };
+    use semantic_vocabulary::PackageKeyIdentity;
+
+    fn plan_with_receivers(
+        name: &str,
+        root_trait: &str,
+        root_pkg: Option<PackageKeyIdentity>,
+        receivers: &[(&str, &str, Option<PackageKeyIdentity>, bool)],
+    ) -> ProviderPlan {
+        let mut ids = ProviderIdentityTable::default();
+        let trait_name = ids.intern(root_trait);
+        let arg = ids.intern("u64");
+        let receiver_applications = receivers
+            .iter()
+            .map(|&(app, tr, pkg, has_arg)| ServiceReceiverApplication {
+                application: ids.intern(app),
+                trait_name: ids.intern(tr),
+                trait_package_identity: pkg,
+                argument_identities: if has_arg { vec![arg] } else { vec![] },
+                lifetime_argument_identities: vec![],
+                requirement_identities: vec![],
+            })
+            .collect();
+        ProviderPlan {
+            name: name.to_owned(),
+            schema: ServiceSchema::from_declaration(std::sync::Arc::new(ServiceSurface {
+                trait_name,
+                trait_package_identity: root_pkg,
+                receiver_applications,
+                identities: ids,
+                ..ServiceSurface::default()
+            })),
+            ..ProviderPlan::default()
+        }
+    }
+
+    #[test]
+    fn plan_application_index_matches_linear_scan_across_all_query_shapes() {
+        let pkg_a = PackageKeyIdentity::from_digest([1u8; 32]).unwrap();
+        let pkg_b = PackageKeyIdentity::from_digest([2u8; 32]).unwrap();
+        let p0 = plan_with_receivers(
+            "p0",
+            "Alpha",
+            Some(pkg_a),
+            &[("Alpha", "Alpha", Some(pkg_a), false)],
+        );
+        let p1 = plan_with_receivers(
+            "p1",
+            "Beta",
+            Some(pkg_a),
+            &[
+                ("Beta", "Beta", Some(pkg_a), false),
+                ("Shared<u64>", "Shared", Some(pkg_a), true),
+            ],
+        );
+        let p2 = plan_with_receivers(
+            "p2",
+            "Gamma",
+            Some(pkg_b),
+            &[("Alpha", "Alpha", Some(pkg_b), false)],
+        );
+        let p3 = plan_with_receivers(
+            "p3",
+            "Delta",
+            None,
+            &[("Unparam", "Shared", Some(pkg_b), false)],
+        );
+        let p4 = plan_with_receivers("p4", "BareOnly", Some(pkg_a), &[]);
+        let selected: Vec<&ProviderPlan> = vec![&p0, &p1, &p2, &p3, &p4];
+        let index = PlanApplicationIndex::build(&selected);
+        let mut scratch = Vec::new();
+
+        let queries = [
+            SynchronousBoundaryTarget::Application {
+                declaration: "Alpha".into(),
+                package: None,
+                application: Some("Alpha".into()),
+            },
+            SynchronousBoundaryTarget::Application {
+                declaration: "Alpha".into(),
+                package: Some(pkg_b),
+                application: Some("Alpha".into()),
+            },
+            SynchronousBoundaryTarget::Application {
+                declaration: "Shared".into(),
+                package: None,
+                application: Some("Shared<u64>".into()),
+            },
+            SynchronousBoundaryTarget::Application {
+                declaration: "Shared".into(),
+                package: Some(pkg_a),
+                application: None,
+            },
+            SynchronousBoundaryTarget::Application {
+                declaration: "BareOnly".into(),
+                package: Some(pkg_a),
+                application: None,
+            },
+            SynchronousBoundaryTarget::Application {
+                declaration: "Missing".into(),
+                package: None,
+                application: Some("Missing".into()),
+            },
+        ];
+
+        for query in &queries {
+            let (indexed_first, indexed_count) = index.match_plans(&selected, query, &mut scratch);
+            let mut linear_first = None;
+            let mut linear_count = 0usize;
+            for (i, &target) in selected.iter().enumerate() {
+                if query.matches_application(target) {
+                    if linear_first.is_none() {
+                        linear_first = Some((i, target));
+                    }
+                    linear_count += 1;
+                }
+            }
+            assert_eq!(indexed_count, linear_count);
+            assert_eq!(
+                indexed_first.map(|(i, p)| (i, p.name.as_str())),
+                linear_first.map(|(i, p)| (i, p.name.as_str()))
+            );
+        }
+    }
 }
