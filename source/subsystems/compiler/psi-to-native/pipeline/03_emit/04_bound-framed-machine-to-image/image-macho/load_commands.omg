@@ -1,7 +1,6 @@
 // Mach-O 64-bit header, segment, dynamic-linking, and LINKEDIT load command emitters.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/dyld_linking/load_commands/{header,segments,dynamic_linking,linkedit}.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
 use isa.omg as misa;
 use code_signature.omg as cs;
 use plan.omg as mplan;
@@ -82,11 +81,10 @@ machine write_le_u32_at(
     ensures result == pos + 4u64
     reaches none
 {
-    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
-    out[pos] = b[0];
-    out[pos + 1u64] = b[1];
-    out[pos + 2u64] = b[2];
-    out[pos + 3u64] = b[3];
+    out[pos] = (v & 0xffu32) as u8;
+    out[pos + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
+    out[pos + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
+    out[pos + 3u64] = ((v >> 24u32) & 0xffu32) as u8;
     pos + 4u64
 }
 
@@ -99,15 +97,14 @@ machine write_le_u64_at(
     ensures result == pos + 8u64
     reaches none
 {
-    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
-    out[pos] = b[0];
-    out[pos + 1u64] = b[1];
-    out[pos + 2u64] = b[2];
-    out[pos + 3u64] = b[3];
-    out[pos + 4u64] = b[4];
-    out[pos + 5u64] = b[5];
-    out[pos + 6u64] = b[6];
-    out[pos + 7u64] = b[7];
+    out[pos] = (v & 0xffu64) as u8;
+    out[pos + 1u64] = ((v >> 8u64) & 0xffu64) as u8;
+    out[pos + 2u64] = ((v >> 16u64) & 0xffu64) as u8;
+    out[pos + 3u64] = ((v >> 24u64) & 0xffu64) as u8;
+    out[pos + 4u64] = ((v >> 32u64) & 0xffu64) as u8;
+    out[pos + 5u64] = ((v >> 40u64) & 0xffu64) as u8;
+    out[pos + 6u64] = ((v >> 48u64) & 0xffu64) as u8;
+    out[pos + 7u64] = ((v >> 56u64) & 0xffu64) as u8;
     pos + 8u64
 }
 
@@ -125,18 +122,18 @@ machine write_zero_bytes(
 
     machine loop(
         out: @mutable [u8],
-        dst_pos: u64,
+        base: u64,
         i: u64,
         count: u64
     )
-        requires i <= count && dst_pos <= out.length
+        requires base <= out.length && count <= out.length - base && i <= count
         reaches none
         terminates by count - i
     {
-        transition i < count && dst_pos < out.length {
+        transition i < count {
             true -> {
-                out[dst_pos] = 0u8;
-                loop (out, dst_pos + 1u64, i + 1u64, count)
+                out[base + i] = 0u8;
+                loop (out, base, i + 1u64, count)
             },
             _ -> {
             }
@@ -153,26 +150,27 @@ machine write_fixed_string_16_at(
     ensures result == pos + 16u64
     reaches none
 {
-    loop (out, pos, text, 0u64);
+    loop (out, pos, text, 0u64, 16u64);
     pos + 16u64
 
     machine loop(
         out: @mutable [u8],
-        dst_pos: u64,
+        base: u64,
         text: @[u8],
-        i: u64
+        i: u64,
+        len: u64
     )
-        requires i <= 16u64 && dst_pos <= out.length
+        requires base <= out.length && len <= out.length - base && i <= len
         reaches none
-        terminates by 16u64 - i
+        terminates by len - i
     {
-        transition i < 16u64 && dst_pos < out.length {
+        transition i < len {
             true -> {
-                out[dst_pos] = match i < text.length {
+                out[base + i] = match i < text.length {
                     true -> text[i],
                     false -> 0u8
                 };
-                loop (out, dst_pos + 1u64, text, i + 1u64)
+                loop (out, base, text, i + 1u64, len)
             },
             _ -> {
             }
@@ -194,18 +192,18 @@ machine copy_bytes_at(
 
     machine loop(
         out: @mutable [u8],
-        dst_pos: u64,
+        base: u64,
         src: @[u8],
         i: u64
     )
-        requires i <= src.length && dst_pos <= out.length
+        requires base <= out.length && src.length <= out.length - base && i <= src.length
         reaches none
         terminates by src.length - i
     {
-        transition i < src.length && dst_pos < out.length {
+        transition i < src.length {
             true -> {
-                out[dst_pos] = src[i];
-                loop (out, dst_pos + 1u64, src, i + 1u64)
+                out[base + i] = src[i];
+                loop (out, base, src, i + 1u64)
             },
             _ -> {
             }

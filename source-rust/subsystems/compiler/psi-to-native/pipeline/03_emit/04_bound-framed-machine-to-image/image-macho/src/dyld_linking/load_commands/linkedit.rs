@@ -1,24 +1,32 @@
-use crate::file_layout::bytes::{write_reserved_u32s, write_u32};
 use crate::file_layout::constants::{
     MACHO_CODE_SIGNATURE_COMMAND_SIZE, MACHO_DYLD_INFO_COMMAND_SIZE, MACHO_DYSYMTAB_COMMAND_SIZE,
     MACHO_SYMTAB_COMMAND_SIZE,
 };
+
+#[inline]
+fn put_u32(buf: &mut [u8], offset: usize, value: u32) {
+    buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
 
 pub(crate) fn write_macho_code_signature_command(
     bytes: &mut Vec<u8>,
     code_signature_offset: usize,
     code_signature_size: usize,
 ) {
-    write_u32(bytes, 0x1d);
-    write_u32(bytes, MACHO_CODE_SIGNATURE_COMMAND_SIZE as u32);
-    write_u32(
-        bytes,
+    let mut buf = [0u8; MACHO_CODE_SIGNATURE_COMMAND_SIZE];
+    put_u32(&mut buf, 0, 0x1d);
+    put_u32(&mut buf, 4, MACHO_CODE_SIGNATURE_COMMAND_SIZE as u32);
+    put_u32(
+        &mut buf,
+        8,
         u32::try_from(code_signature_offset).expect("Mach-O code signature offset overflow"),
     );
-    write_u32(
-        bytes,
+    put_u32(
+        &mut buf,
+        12,
         u32::try_from(code_signature_size).expect("Mach-O code signature size overflow"),
     );
+    bytes.extend_from_slice(&buf);
 }
 
 pub(crate) fn write_macho_symtab_command(
@@ -28,38 +36,43 @@ pub(crate) fn write_macho_symtab_command(
     stroff: usize,
     strsize: usize,
 ) {
-    write_u32(bytes, 0x2);
-    write_u32(bytes, MACHO_SYMTAB_COMMAND_SIZE as u32);
-    if nsyms == 0 {
-        write_reserved_u32s(bytes, 4);
-    } else {
-        write_u32(
-            bytes,
+    let mut buf = [0u8; MACHO_SYMTAB_COMMAND_SIZE];
+    put_u32(&mut buf, 0, 0x2);
+    put_u32(&mut buf, 4, MACHO_SYMTAB_COMMAND_SIZE as u32);
+    if nsyms != 0 {
+        put_u32(
+            &mut buf,
+            8,
             u32::try_from(symoff).expect("Mach-O symoff overflow"),
         );
-        write_u32(bytes, u32::try_from(nsyms).expect("Mach-O nsyms overflow"));
-        write_u32(
-            bytes,
+        put_u32(
+            &mut buf,
+            12,
+            u32::try_from(nsyms).expect("Mach-O nsyms overflow"),
+        );
+        put_u32(
+            &mut buf,
+            16,
             u32::try_from(stroff).expect("Mach-O stroff overflow"),
         );
-        write_u32(
-            bytes,
+        put_u32(
+            &mut buf,
+            20,
             u32::try_from(strsize).expect("Mach-O strsize overflow"),
         );
     }
+    bytes.extend_from_slice(&buf);
 }
 
 pub(crate) fn write_macho_dysymtab_command(bytes: &mut Vec<u8>, nlocalsym: usize) {
-    write_u32(bytes, 0xb);
-    write_u32(bytes, MACHO_DYSYMTAB_COMMAND_SIZE as u32);
+    let mut buf = [0u8; MACHO_DYSYMTAB_COMMAND_SIZE];
     let n = u32::try_from(nlocalsym).expect("Mach-O nlocalsym overflow");
-    write_u32(bytes, 0); // ilocalsym
-    write_u32(bytes, n); // nlocalsym
-    write_u32(bytes, n); // iextdefsym
-    write_u32(bytes, 0); // nextdefsym
-    write_u32(bytes, n); // iundefsym
-    write_u32(bytes, 0); // nundefsym
-    write_reserved_u32s(bytes, 12);
+    put_u32(&mut buf, 0, 0xb);
+    put_u32(&mut buf, 4, MACHO_DYSYMTAB_COMMAND_SIZE as u32);
+    put_u32(&mut buf, 12, n); // nlocalsym
+    put_u32(&mut buf, 16, n); // iextdefsym
+    put_u32(&mut buf, 24, n); // iundefsym
+    bytes.extend_from_slice(&buf);
 }
 
 pub(crate) fn write_macho_dyld_info_command(
@@ -69,35 +82,47 @@ pub(crate) fn write_macho_dyld_info_command(
     bind_offset: usize,
     bind_size: usize,
 ) {
-    write_u32(bytes, 0x8000_0022);
-    write_u32(bytes, MACHO_DYLD_INFO_COMMAND_SIZE as u32);
-    write_u32(
-        bytes,
+    let mut buf = [0u8; MACHO_DYLD_INFO_COMMAND_SIZE];
+    put_u32(&mut buf, 0, 0x8000_0022);
+    put_u32(&mut buf, 4, MACHO_DYLD_INFO_COMMAND_SIZE as u32);
+    put_u32(
+        &mut buf,
+        8,
         u32::try_from(rebase_offset).expect("Mach-O rebase offset overflow"),
     );
-    write_u32(
-        bytes,
+    put_u32(
+        &mut buf,
+        12,
         u32::try_from(rebase_size).expect("Mach-O rebase size overflow"),
     );
-    write_u32(
-        bytes,
+    put_u32(
+        &mut buf,
+        16,
         u32::try_from(bind_offset).expect("Mach-O bind offset overflow"),
     );
-    write_u32(
-        bytes,
+    put_u32(
+        &mut buf,
+        20,
         u32::try_from(bind_size).expect("Mach-O bind size overflow"),
     );
-    write_reserved_u32s(bytes, 6);
+    bytes.extend_from_slice(&buf);
 }
 
 pub(crate) fn write_macho_exports_trie_command(bytes: &mut Vec<u8>, offset: usize, size: usize) {
-    write_u32(bytes, 0x8000_0033);
-    write_u32(bytes, 16);
-    write_u32(
-        bytes,
+    let mut buf = [0u8; 16];
+    put_u32(&mut buf, 0, 0x8000_0033);
+    put_u32(&mut buf, 4, 16);
+    put_u32(
+        &mut buf,
+        8,
         u32::try_from(offset).expect("Mach-O export trie offset"),
     );
-    write_u32(bytes, u32::try_from(size).expect("Mach-O export trie size"));
+    put_u32(
+        &mut buf,
+        12,
+        u32::try_from(size).expect("Mach-O export trie size"),
+    );
+    bytes.extend_from_slice(&buf);
 }
 
 #[cfg(test)]
