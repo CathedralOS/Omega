@@ -148,6 +148,39 @@ impl ServiceSchema {
         }
     }
 
+    fn sorted_calling_applications(&self) -> Option<Vec<&ServiceCallingApplication>> {
+        (self.calling_applications.len() > 8 && self.declaration.methods.len() > 1).then(|| {
+            let mut indexed: Vec<&ServiceCallingApplication> =
+                self.calling_applications.iter().collect();
+            indexed.sort_unstable_by(|left, right| {
+                left.requirement
+                    .cmp(&right.requirement)
+                    .then_with(|| left.abi.cmp(&right.abi))
+            });
+            indexed
+        })
+    }
+
+    fn calling_slice_for_requirement<'a, 'b>(
+        indexed: &'b [&'a ServiceCallingApplication],
+        requirement: ProviderIdentityId,
+    ) -> &'b [&'a ServiceCallingApplication] {
+        let start = indexed.partition_point(|app| app.requirement < requirement);
+        let len = indexed[start..].partition_point(|app| app.requirement == requirement);
+        &indexed[start..start + len]
+    }
+
+    fn calling_slices_match(
+        left: &[&ServiceCallingApplication],
+        right: &[&ServiceCallingApplication],
+        agreement: CallingAgreement,
+    ) -> bool {
+        left.len() == right.len()
+            && left.iter().zip(right.iter()).all(|(left, right)| {
+                left.abi == right.abi && left.plan.agrees_with(&right.plan, agreement)
+            })
+    }
+
     fn calling_matches_with_scratch<'a>(
         &'a self,
         requirement: ProviderIdentityId,
@@ -162,13 +195,7 @@ impl ServiceSchema {
         }
         self.calling_for_requirement_into(requirement, left_buffer);
         other.calling_for_requirement_into(other_requirement, right_buffer);
-        left_buffer.len() == right_buffer.len()
-            && left_buffer
-                .iter()
-                .zip(right_buffer.iter())
-                .all(|(left, right)| {
-                    left.abi == right.abi && left.plan.agrees_with(&right.plan, agreement)
-                })
+        Self::calling_slices_match(left_buffer, right_buffer, agreement)
     }
 
     pub fn identity_text(&self, identity: ProviderIdentityId) -> &str {
@@ -195,17 +222,56 @@ impl ServiceSchema {
     }
 
     pub fn validate_calling_applications(&self) -> Result<(), &'static str> {
-        for (position, application) in self.calling_applications.iter().enumerate() {
-            if !application.requirement.is_valid()
-                || !self
+        let sorted_method_requirements = (self.calling_applications.len() > 8
+            && self.declaration.methods.len() > 8)
+            .then(|| {
+                let mut reqs: Vec<_> = self
                     .declaration
                     .methods
                     .iter()
-                    .any(|method| method.requirement_identity == application.requirement)
-                || self.calling_applications[..position]
+                    .map(|method| method.requirement_identity)
+                    .collect();
+                if !reqs.is_sorted() {
+                    reqs.sort_unstable();
+                }
+                reqs
+            });
+        let earliest_duplicate_abi = if self.calling_applications.len() > 8 {
+            let mut ordered: Vec<usize> = (0..self.calling_applications.len()).collect();
+            ordered.sort_unstable_by(|&a, &b| {
+                self.calling_applications[a]
+                    .abi
+                    .cmp(&self.calling_applications[b].abi)
+                    .then_with(|| a.cmp(&b))
+            });
+            let mut earliest: Option<usize> = None;
+            for pair in ordered.windows(2) {
+                if self.calling_applications[pair[0]].abi == self.calling_applications[pair[1]].abi
+                {
+                    let duplicate = pair[1];
+                    earliest = Some(earliest.map_or(duplicate, |prev| prev.min(duplicate)));
+                }
+            }
+            Some(earliest)
+        } else {
+            None
+        };
+        for (position, application) in self.calling_applications.iter().enumerate() {
+            let has_method = match &sorted_method_requirements {
+                Some(reqs) => reqs.binary_search(&application.requirement).is_ok(),
+                None => self
+                    .declaration
+                    .methods
                     .iter()
-                    .any(|previous| previous.abi == application.abi)
-            {
+                    .any(|method| method.requirement_identity == application.requirement),
+            };
+            let duplicate_abi = match earliest_duplicate_abi {
+                Some(earliest) => earliest == Some(position),
+                None => self.calling_applications[..position]
+                    .iter()
+                    .any(|previous| previous.abi == application.abi),
+            };
+            if !application.requirement.is_valid() || !has_method || duplicate_abi {
                 return Err(
                     "internal compiler error: calling evidence has a foreign or duplicate requirement ID",
                 );
@@ -228,12 +294,24 @@ impl ServiceSchema {
 
     pub fn identity_digest(&self) -> ServiceSchemaDigest {
         let mut encoder = ProviderPlanDigestEncoder::for_service_schema();
-        let mut calling_buf = Vec::new();
-        self.declaration
-            .encode_contract(&mut encoder, |method, encoder| {
-                self.calling_for_requirement_into(method.requirement_identity, &mut calling_buf);
-                encoder.calling_applications(&calling_buf);
-            });
+        if let Some(indexed) = self.sorted_calling_applications() {
+            self.declaration
+                .encode_contract(&mut encoder, |method, encoder| {
+                    let apps =
+                        Self::calling_slice_for_requirement(&indexed, method.requirement_identity);
+                    encoder.calling_applications(apps);
+                });
+        } else {
+            let mut calling_buf = Vec::new();
+            self.declaration
+                .encode_contract(&mut encoder, |method, encoder| {
+                    self.calling_for_requirement_into(
+                        method.requirement_identity,
+                        &mut calling_buf,
+                    );
+                    encoder.calling_applications(&calling_buf);
+                });
+        }
         ServiceSchemaDigest::from_digest(encoder.finish())
     }
 
@@ -251,6 +329,31 @@ impl PartialEq for ServiceSchema {
         }
         if self.calling_applications.is_empty() {
             return true;
+        }
+        if let (Some(left_indexed), Some(right_indexed)) = (
+            self.sorted_calling_applications(),
+            other.sorted_calling_applications(),
+        ) {
+            return self
+                .declaration
+                .methods
+                .iter()
+                .zip(&other.declaration.methods)
+                .all(|(left, right)| {
+                    let left_apps = Self::calling_slice_for_requirement(
+                        &left_indexed,
+                        left.requirement_identity,
+                    );
+                    let right_apps = Self::calling_slice_for_requirement(
+                        &right_indexed,
+                        right.requirement_identity,
+                    );
+                    Self::calling_slices_match(
+                        left_apps,
+                        right_apps,
+                        CallingAgreement::ExactApplication,
+                    )
+                });
         }
         let mut left_buffer = Vec::new();
         let mut right_buffer = Vec::new();
@@ -333,29 +436,99 @@ impl ServiceSchema {
         ) {
             return false;
         }
-        application.requirement_identities.iter().all(|identity| {
-            let Some(method) = self
+        let use_method_indices = application.requirement_identities.len() > 8
+            && (self.declaration.methods.len() > 8 || other.declaration.methods.len() > 8);
+        let self_methods_by_id = use_method_indices.then(|| {
+            let mut indexed: Vec<(ProviderIdentityId, &ServiceMethod)> = self
                 .declaration
                 .methods
                 .iter()
-                .find(|method| method.requirement_identity == *identity)
-            else {
+                .map(|method| (method.requirement_identity, method))
+                .collect();
+            if !indexed.is_sorted_by_key(|(id, _)| *id) {
+                indexed.sort_unstable_by_key(|(id, _)| *id);
+            }
+            indexed
+        });
+        let other_methods_by_text = use_method_indices.then(|| {
+            let mut indexed: Vec<(&str, &ServiceMethod)> = other
+                .declaration
+                .methods
+                .iter()
+                .map(|method| (other.identity_text(method.requirement_identity), method))
+                .collect();
+            if !indexed.is_sorted_by_key(|(text, _)| *text) {
+                indexed.sort_unstable_by_key(|(text, _)| *text);
+            }
+            indexed
+        });
+        let left_calling_index = if use_method_indices {
+            self.sorted_calling_applications()
+        } else {
+            None
+        };
+        let right_calling_index = if use_method_indices {
+            other.sorted_calling_applications()
+        } else {
+            None
+        };
+        application.requirement_identities.iter().all(|identity| {
+            let Some(method) = (match &self_methods_by_id {
+                Some(indexed) => {
+                    let start = indexed.partition_point(|(id, _)| *id < *identity);
+                    indexed
+                        .get(start)
+                        .filter(|(id, _)| *id == *identity)
+                        .map(|(_, method)| *method)
+                }
+                None => self
+                    .declaration
+                    .methods
+                    .iter()
+                    .find(|method| method.requirement_identity == *identity),
+            }) else {
                 return false;
             };
-            other.declaration.methods.iter().any(|other_method| {
-                method.eq_in(
+            let mut matches_other = |other_method: &ServiceMethod| {
+                if !method.eq_in(
                     &self.declaration.identities,
                     other_method,
                     &other.declaration.identities,
-                ) && self.calling_matches_with_scratch(
-                    method.requirement_identity,
-                    other,
-                    other_method.requirement_identity,
-                    agreement,
-                    left_buffer,
-                    right_buffer,
-                )
-            })
+                ) {
+                    return false;
+                }
+                if let (Some(left_idx), Some(right_idx)) =
+                    (&left_calling_index, &right_calling_index)
+                {
+                    let left_apps =
+                        Self::calling_slice_for_requirement(left_idx, method.requirement_identity);
+                    let right_apps = Self::calling_slice_for_requirement(
+                        right_idx,
+                        other_method.requirement_identity,
+                    );
+                    Self::calling_slices_match(left_apps, right_apps, agreement)
+                } else {
+                    self.calling_matches_with_scratch(
+                        method.requirement_identity,
+                        other,
+                        other_method.requirement_identity,
+                        agreement,
+                        left_buffer,
+                        right_buffer,
+                    )
+                }
+            };
+            match &other_methods_by_text {
+                Some(indexed) => {
+                    let req_text = self.identity_text(method.requirement_identity);
+                    let start = indexed.partition_point(|(text, _)| *text < req_text);
+                    indexed[start..]
+                        .iter()
+                        .take_while(|(text, _)| *text == req_text)
+                        .any(|(_, other_method)| matches_other(other_method))
+                }
+                None => other.declaration.methods.iter().any(matches_other),
+            }
         })
     }
 
@@ -670,5 +843,86 @@ mod tests {
         let mut foreign = first;
         foreign.calling_applications[0].requirement = ProviderIdentityId::from_index(u32::MAX);
         assert!(foreign.validate_calling_applications().is_err());
+    }
+
+    #[test]
+    fn large_schema_indexed_validation_digest_eq_and_receiver_matching_agree() {
+        let build_large = |promise_byte: u8, reverse_apps: bool| {
+            let mut identities = ProviderIdentityTable::default();
+            let trait_name = identities.intern("LargeTrait");
+            let app_name = identities.intern("LargeTrait");
+            let mut methods = Vec::new();
+            let mut req_ids = Vec::new();
+            let mut calling_applications = Vec::new();
+            for idx in 0..12u32 {
+                let req_str = format!("LargeTrait::op_{idx:02}");
+                let req_id = identities.intern(&req_str);
+                req_ids.push(req_id);
+                methods.push(ServiceMethod {
+                    name: format!("op_{idx:02}"),
+                    requirement_owner: "LargeTrait".into(),
+                    requirement_identity: req_id,
+                    terminates_guarantee: true,
+                    ..ServiceMethod::default()
+                });
+                calling_applications.push(ServiceCallingApplication {
+                    requirement: req_id,
+                    abi: semantic_vocabulary::CallingAbiIdentity {
+                        requirement_identity: req_str,
+                        declaring_application: "LargeTrait".into(),
+                        operands: Vec::new(),
+                    },
+                    plan: ServiceCallingPlan {
+                        report_fingerprint: u64::from(idx) + 1,
+                        commitment: BoundaryCallingPlanCommitment::from_digest([idx as u8 + 1; 32]),
+                        promise: BoundaryCallingPlanPromise::from_digest([promise_byte; 32]),
+                    },
+                });
+            }
+            if reverse_apps {
+                calling_applications.reverse();
+            }
+            ServiceSchema {
+                declaration: std::sync::Arc::new(ServiceSurface {
+                    trait_name,
+                    identities,
+                    trait_package_identity: None,
+                    receiver_applications: vec![ServiceReceiverApplication {
+                        application: app_name,
+                        trait_name,
+                        trait_package_identity: None,
+                        argument_identities: Vec::new(),
+                        lifetime_argument_identities: Vec::new(),
+                        requirement_identities: req_ids,
+                    }],
+                    methods,
+                }),
+                calling_applications,
+            }
+        };
+
+        let left = build_large(7, false);
+        let reversed = build_large(7, true);
+        let different = build_large(9, false);
+        assert_eq!(left.validate_calling_applications(), Ok(()));
+        assert_eq!(reversed.validate_calling_applications(), Ok(()));
+        assert_eq!(left, reversed);
+        assert_eq!(left.identity_digest(), reversed.identity_digest());
+        assert!(left.shares_receiver_application(&reversed));
+        assert!(left.supplies_receiver_schema(&reversed));
+        assert_ne!(left, different);
+        assert!(!left.shares_receiver_application(&different));
+
+        // Duplicate ABI at index 3 fires even when a later entry at index 9 has an empty commitment.
+        let mut dup_before_empty = left.clone();
+        dup_before_empty.calling_applications[3] = dup_before_empty.calling_applications[1].clone();
+        dup_before_empty.calling_applications[9].plan.commitment =
+            BoundaryCallingPlanCommitment::from_digest([0; 32]);
+        assert_eq!(
+            dup_before_empty.validate_calling_applications(),
+            Err(
+                "internal compiler error: calling evidence has a foreign or duplicate requirement ID"
+            )
+        );
     }
 }
