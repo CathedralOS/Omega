@@ -34,19 +34,19 @@ pub struct Candidate {
     pub unproved_case: Option<crate::descriptor_results::DescriptorCasePredicate>,
 }
 
-/// Flat sorted per-position reference-end candidates table.
-///
-/// Replaces `BTreeMap<DescriptorPosition, Vec<Candidate>>` with contiguous
-/// sorted storage built in ascending position order and queried by binary search.
+/// One packed release list per machine. Each sorted position stores the
+/// exclusive end of its group, so adjacent positions share a boundary.
 #[derive(Debug, Default, PartialEq)]
 pub struct Candidates {
-    entries: Vec<(DescriptorPosition, Vec<Candidate>)>,
+    entries: Vec<(DescriptorPosition, usize)>,
+    releases: Vec<Candidate>,
 }
 
 impl Candidates {
     pub const fn new() -> Self {
         Self {
             entries: Vec::new(),
+            releases: Vec::new(),
         }
     }
 
@@ -85,22 +85,34 @@ impl Candidates {
         }
     }
 
-    pub fn get(&self, position: &DescriptorPosition) -> Option<&Vec<Candidate>> {
-        self.find_position(*position)
-            .ok()
-            .map(|index| &self.entries[index].1)
+    fn start(&self, index: usize) -> usize {
+        self.entries[..index].last().map_or(0, |&(_, end)| end)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&DescriptorPosition, &Vec<Candidate>)> {
-        self.entries.iter().map(|(key, value)| (key, value))
+    fn group(&self, index: usize) -> (&DescriptorPosition, &[Candidate]) {
+        let (position, end) = &self.entries[index];
+        (position, &self.releases[self.start(index)..*end])
+    }
+
+    pub fn get(&self, position: &DescriptorPosition) -> Option<&[Candidate]> {
+        self.find_position(*position)
+            .ok()
+            .map(|index| self.group(index).1)
+    }
+
+    pub fn iter(&self) -> CandidateGroups<'_> {
+        CandidateGroups {
+            table: self,
+            indices: 0..self.len(),
+        }
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &DescriptorPosition> {
         self.entries.iter().map(|(key, _)| key)
     }
 
-    pub fn values(&self) -> impl Iterator<Item = &Vec<Candidate>> {
-        self.entries.iter().map(|(_, value)| value)
+    pub fn values(&self) -> impl Iterator<Item = &[Candidate]> {
+        self.iter().map(|(_, group)| group)
     }
 
     pub fn insert(
@@ -108,48 +120,40 @@ impl Candidates {
         position: DescriptorPosition,
         candidates: Vec<Candidate>,
     ) -> Option<Vec<Candidate>> {
-        if let Some((last_key, last_group)) = self.entries.last_mut() {
-            match (*last_key).cmp(&position) {
-                std::cmp::Ordering::Less => {
-                    self.entries.push((position, candidates));
-                    return None;
-                }
-                std::cmp::Ordering::Equal => {
-                    return Some(std::mem::replace(last_group, candidates));
-                }
-                std::cmp::Ordering::Greater => {}
-            }
-        }
-        match self.find_position(position) {
-            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, candidates)),
-            Err(index) => {
-                self.entries.insert(index, (position, candidates));
-                None
-            }
-        }
+        self.releases.extend(candidates);
+        self.finish_group(position, false)
     }
 
-    fn push_group(&mut self, position: DescriptorPosition, mut group: Vec<Candidate>) {
-        if group.is_empty() {
-            return;
+    /// Publish the releases just written to the tail. The compiler emits
+    /// positions in order, so only out-of-order edits move later groups.
+    fn finish_group(
+        &mut self,
+        position: DescriptorPosition,
+        append: bool,
+    ) -> Option<Vec<Candidate>> {
+        let previous_len = self.start(self.len());
+        let added = self.releases.len() - previous_len;
+        if append && added == 0 {
+            return None;
         }
-        if let Some((last_key, last_group)) = self.entries.last_mut() {
-            match (*last_key).cmp(&position) {
-                std::cmp::Ordering::Less => {
-                    self.entries.push((position, group));
-                    return;
-                }
-                std::cmp::Ordering::Equal => {
-                    last_group.append(&mut group);
-                    return;
-                }
-                std::cmp::Ordering::Greater => {}
+        let (index, replaced) = match self.find_position(position) {
+            Ok(index) => (index, !append),
+            Err(index) => {
+                let start = self.start(index);
+                self.entries.insert(index, (position, start));
+                (index, false)
             }
+        };
+        let end = self.entries[index].1;
+        let offset = if replaced { self.start(index) } else { end };
+        let removed = replaced.then(|| self.releases.drain(offset..end).collect());
+        if end < previous_len && added > 0 {
+            self.releases[offset..].rotate_right(added);
         }
-        match self.find_position(position) {
-            Ok(index) => self.entries[index].1.append(&mut group),
-            Err(index) => self.entries.insert(index, (position, group)),
+        for (_, boundary) in &mut self.entries[index..] {
+            *boundary = *boundary - (end - offset) + added;
         }
+        removed
     }
 }
 
@@ -169,26 +173,91 @@ impl<const N: usize> From<[(DescriptorPosition, Vec<Candidate>); N]> for Candida
     }
 }
 
-impl IntoIterator for Candidates {
-    type Item = (DescriptorPosition, Vec<Candidate>);
-    type IntoIter = std::vec::IntoIter<Self::Item>;
+/// Borrowed groups point directly into the machine's packed release list.
+pub struct CandidateGroups<'a> {
+    table: &'a Candidates,
+    indices: std::ops::Range<usize>,
+}
 
-    fn into_iter(self) -> Self::IntoIter {
-        self.entries.into_iter()
+impl<'a> Iterator for CandidateGroups<'a> {
+    type Item = (&'a DescriptorPosition, &'a [Candidate]);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.indices.next().map(|index| self.table.group(index))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.indices.size_hint()
     }
 }
 
+impl DoubleEndedIterator for CandidateGroups<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.indices
+            .next_back()
+            .map(|index| self.table.group(index))
+    }
+}
+
+impl ExactSizeIterator for CandidateGroups<'_> {}
+
 impl<'a> IntoIterator for &'a Candidates {
-    type Item = (&'a DescriptorPosition, &'a Vec<Candidate>);
-    type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, (DescriptorPosition, Vec<Candidate>)>,
-        fn(
-            &'a (DescriptorPosition, Vec<Candidate>),
-        ) -> (&'a DescriptorPosition, &'a Vec<Candidate>),
-    >;
+    type Item = (&'a DescriptorPosition, &'a [Candidate]);
+    type IntoIter = CandidateGroups<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.iter().map(|(key, value)| (key, value))
+        self.iter()
+    }
+}
+
+/// Materialize owned groups only when a consumer takes ownership of them.
+pub struct OwnedCandidateGroups {
+    entries: std::vec::IntoIter<(DescriptorPosition, usize)>,
+    releases: std::vec::IntoIter<Candidate>,
+    start: usize,
+}
+
+impl Iterator for OwnedCandidateGroups {
+    type Item = (DescriptorPosition, Vec<Candidate>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (position, end) = self.entries.next()?;
+        let count = end - self.start;
+        self.start = end;
+        Some((position, self.releases.by_ref().take(count).collect()))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.entries.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for OwnedCandidateGroups {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let (position, end) = self.entries.next_back()?;
+        let start = self
+            .entries
+            .as_slice()
+            .last()
+            .map_or(self.start, |&(_, end)| end);
+        let mut group: Vec<_> = self.releases.by_ref().rev().take(end - start).collect();
+        group.reverse();
+        Some((position, group))
+    }
+}
+
+impl ExactSizeIterator for OwnedCandidateGroups {}
+
+impl IntoIterator for Candidates {
+    type Item = (DescriptorPosition, Vec<Candidate>);
+    type IntoIter = OwnedCandidateGroups;
+
+    fn into_iter(self) -> Self::IntoIter {
+        OwnedCandidateGroups {
+            entries: self.entries.into_iter(),
+            releases: self.releases.into_iter(),
+            start: 0,
+        }
     }
 }
 
@@ -2544,26 +2613,22 @@ fn machine_candidates(
             .get(at, &predecessors)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let ordered = if dependencies_here.is_empty() {
-            selected
-                .drain(..)
-                .map(|(_, candidate)| candidate.expect("unpruned reference end"))
-                .collect()
-        } else {
-            release_order
-                .order(&mut selected, dependencies_here)
-                .ok_or_else(|| {
-                    let fallback_operation =
-                        cyclic_birth_operation(machine, &retained_inputs, &selected);
-                    Error::at_position(
-                        machine,
-                        at,
-                        fallback_operation,
-                        "reference disposition has cyclic descriptor-storage ancestry",
-                    )
-                })?
-        };
-        candidates.push_group(at, ordered);
+        if dependencies_here.is_empty() {
+            candidates.releases.extend(
+                selected
+                    .drain(..)
+                    .map(|(_, candidate)| candidate.expect("unpruned reference end")),
+            );
+        } else if !release_order.emit(&mut selected, dependencies_here, &mut candidates.releases) {
+            let fallback_operation = cyclic_birth_operation(machine, &retained_inputs, &selected);
+            return Err(Error::at_position(
+                machine,
+                at,
+                fallback_operation,
+                "reference disposition has cyclic descriptor-storage ancestry",
+            ));
+        }
+        candidates.finish_group(at, true);
     }
     Ok(candidates)
 }
@@ -2591,11 +2656,12 @@ impl ReleaseOrder {
     }
 
     /// On a cycle, leave the blocked candidates in place for the diagnostic.
-    fn order(
+    fn emit(
         &mut self,
         selected: &mut [(DescriptorLocation, Option<Candidate>)],
         dependencies: &[(DescriptorLocation, DescriptorLocation)],
-    ) -> Option<Vec<Candidate>> {
+        ordered: &mut Vec<Candidate>,
+    ) -> bool {
         self.slots.clear();
         self.slots.resize(selected.len(), ReleaseSlot::default());
         self.parents.clear();
@@ -2652,7 +2718,8 @@ impl ReleaseOrder {
             }
         }
         let mut ready = BinaryHeap::from(std::mem::take(&mut self.work));
-        let mut ordered = Vec::with_capacity(remaining);
+        let start = ordered.len();
+        ordered.reserve(remaining);
         while let Some(Reverse(child)) = ready.pop() {
             ordered.push(selected[child].1.take().expect("selected reference end"));
             for &parent in &self.parents[self.parent_range(child)] {
@@ -2666,7 +2733,11 @@ impl ReleaseOrder {
             }
         }
         self.work = ready.into_vec();
-        (ordered.len() == remaining).then_some(ordered)
+        if ordered.len() - start != remaining {
+            ordered.truncate(start);
+            return false;
+        }
+        true
     }
 }
 
@@ -3192,32 +3263,32 @@ mod tests {
     fn release_order_reuses_scratch_for_branches_pruned_ancestors_and_cycles() {
         let mut order = ReleaseOrder::default();
         let dependency = |(child, parent)| (release_location(child), release_location(parent));
-        let places = |ordered: Vec<Candidate>| {
+        let mut ordered = Vec::new();
+        let places = |ordered: &[Candidate]| {
             ordered
-                .into_iter()
+                .iter()
                 .map(|candidate| candidate.argument.place.get())
                 .collect::<Vec<_>>()
         };
         let branches = [(2, 1), (3, 1), (4, 2), (5, 3), (6, 3)].map(dependency);
-        let ordered = order.order(&mut release_candidates(6), &branches).unwrap();
-        assert_eq!(places(ordered), [4, 2, 5, 6, 3, 1]);
+        assert!(order.emit(&mut release_candidates(6), &branches, &mut ordered));
+        assert_eq!(places(&ordered), [4, 2, 5, 6, 3, 1]);
 
         // Place 7 survives. Its two parents and the cycle above them must
         // survive too, while the independent pair still ends child first.
         let retained = [(1, 2), (2, 1), (3, 1), (4, 2), (6, 5), (7, 3), (7, 4)].map(dependency);
-        let ordered = order.order(&mut release_candidates(6), &retained).unwrap();
-        assert_eq!(places(ordered), [6, 5]);
+        assert!(order.emit(&mut release_candidates(6), &retained, &mut ordered));
+        assert_eq!(places(&ordered[6..]), [6, 5]);
 
         let mut selected = release_candidates(3);
         let cycle = [(1, 2), (2, 1)].map(dependency);
-        assert!(order.order(&mut selected, &cycle).is_none());
+        assert!(!order.emit(&mut selected, &cycle, &mut ordered));
+        assert_eq!(places(&ordered), [4, 2, 5, 6, 3, 1, 6, 5]);
         assert!(selected[0].1.is_some() && selected[1].1.is_some() && selected[2].1.is_none());
 
         let shared_child = [(3, 1), (3, 2)].map(dependency);
-        let ordered = order
-            .order(&mut release_candidates(3), &shared_child)
-            .unwrap();
-        assert_eq!(places(ordered), [3, 1, 2]);
+        assert!(order.emit(&mut release_candidates(3), &shared_child, &mut ordered));
+        assert_eq!(places(&ordered[8..]), [3, 1, 2]);
     }
 
     fn block_edge(
@@ -3901,8 +3972,10 @@ mod tests {
             table.get(&(second_block, 1)).unwrap()[0].argument.place,
             PlaceId::new(3).unwrap()
         );
-        table.push_group((second_block, 1), vec![make(4)]);
-        table.push_group((first_block, 0), vec![make(5)]);
+        table.releases.push(make(4));
+        table.finish_group((second_block, 1), true);
+        table.releases.push(make(5));
+        table.finish_group((first_block, 0), true);
         assert_eq!(
             table.keys().copied().collect::<Vec<_>>(),
             vec![(first_block, 0), (first_block, 3), (second_block, 1)]
@@ -3911,5 +3984,34 @@ mod tests {
         assert_eq!(table.find_position((first_block, 0)), Ok(0));
         assert_eq!(table.find_position((second_block, 0)), Err(2));
         assert_eq!(table.find_position((second_block, 2)), Err(3));
+
+        // Appending in the middle moves subsequent groups intact. Replacing
+        // with an empty group keeps the key, while an empty append is a no-op.
+        table.releases.extend([make(6), make(7)]);
+        table.finish_group((first_block, 3), true);
+        assert_eq!(
+            table.get(&(first_block, 3)).unwrap(),
+            [make(1), make(6), make(7)]
+        );
+        let old = table.insert((first_block, 3), Vec::new());
+        assert_eq!(old.unwrap(), [make(1), make(6), make(7)]);
+        table.finish_group((second_block, 2), true);
+        assert_eq!(table.len(), 3);
+        assert_eq!(table.get(&(first_block, 3)).unwrap(), []);
+        assert_eq!(table.get(&(second_block, 1)).unwrap(), [make(3), make(4)]);
+        assert_eq!(table.iter().next_back().unwrap().1, [make(3), make(4)]);
+        assert_eq!(
+            table.values().map(<[_]>::len).collect::<Vec<_>>(),
+            [1, 0, 2]
+        );
+
+        let mut groups = table.into_iter();
+        assert_eq!(groups.next().unwrap(), ((first_block, 0), vec![make(5)]));
+        assert_eq!(
+            groups.next_back().unwrap(),
+            ((second_block, 1), vec![make(3), make(4)])
+        );
+        assert_eq!(groups.next().unwrap(), ((first_block, 3), vec![]));
+        assert_eq!(groups.len(), 0);
     }
 }

@@ -1248,8 +1248,8 @@ public machine order_reference_ends_heap(
     }
 }
 
-// 1:1 Omega port of `Candidates` flat sorted per-position table (`insert` / `push_group`
-// with O(1) ascending-tail fast path and binary-search lookup).
+// Sorted positions share a packed list of release slots. Each entry records
+// an exclusive end, matching Rust's Candidates table.
 
 public data PositionKey [copy] {
     block_id: u64;
@@ -1258,7 +1258,7 @@ public data PositionKey [copy] {
 
 public data CandidateEntry [copy] {
     position: PositionKey;
-    candidate_count: u64;
+    candidate_end: u64;
 }
 
 public data PositionLookup [copy] {
@@ -1270,6 +1270,7 @@ public data TableInsertResult [copy] {
     entry_count: u64;
     entry_index: u64;
     replaced: bool;
+    applied: bool;
 }
 
 public machine position_compare(
@@ -1364,101 +1365,193 @@ machine shift_candidate_entries_right(
     }
 }
 
-// Mirrors `Candidates::insert` (when `append_counts == false`) and
-// `Candidates::push_group` (when `append_counts == true`) with O(1) ascending-tail
-// fast path before binary search.
-public machine candidates_upsert_position(
-    entries: @mutable [CandidateEntry],
-    entry_count: u64,
-    target: PositionKey,
-    candidate_count: u64,
-    append_counts: bool
-) -> TableInsertResult
-    requires entry_count <= entries.length
-    ensures result.entry_count <= entries.length
+// A group's half-open span starts at the preceding exclusive end.
+public machine candidate_start(
+    entries: @[CandidateEntry],
+    index: u64
+) -> u64
+    requires index <= entries.length
 {
-    transition entry_count > 0u64 {
+    match index > 0u64 {
+        true -> entries[index - 1u64].candidate_end,
+        false -> 0u64
+    }
+}
+
+// Copy rightward moves from the back and leftward moves from the front.
+machine move_candidate_tail(
+    releases: @mutable [u64],
+    source: u64,
+    destination: u64,
+    count: u64,
+    cursor: u64
+)
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor < count && source != destination {
         true -> {
-            let tail_index: u64 = entry_count - 1u64;
-            let tail_order: i32 = position_compare(entries[tail_index].position, target);
-            transition tail_order < 0i32 {
+            let offset: u64 = match destination < source {
+                true -> cursor,
+                false -> count - 1u64 - cursor
+            };
+            transition source < releases.length && destination < releases.length && offset < releases.length - source && offset < releases.length - destination {
                 true -> {
-                    transition entry_count < entries.length {
+                    let read_index: u64 = source + offset;
+                    let write_index: u64 = destination + offset;
+                    match read_index < releases.length && write_index < releases.length {
                         true -> {
-                            entries[entry_count] = CandidateEntry { position: target, candidate_count: candidate_count };
-                            TableInsertResult {
-                                entry_count: entry_count + 1u64,
-                                entry_index: entry_count,
-                                replaced: false
-                            }
-                        },
-                        false -> TableInsertResult {
-                                entry_count: entry_count,
-                                entry_index: tail_index,
-                                replaced: false
-                            }
-                    }
-                },
-                false -> {
-                    transition tail_order == 0i32 {
-                        true -> {
-                            let merged_count: u64 = match append_counts {
-                                true -> entries[tail_index].candidate_count +% candidate_count,
-                                false -> candidate_count
-                            };
-                            entries[tail_index] = CandidateEntry { position: target, candidate_count: merged_count };
-                            TableInsertResult {
-                                entry_count: entry_count,
-                                entry_index: tail_index,
-                                replaced: true
-                            }
+                            releases[write_index] = releases[read_index];
                         },
                         false -> {
-                            let lookup: PositionLookup = candidates_find_position(@entries[..], entry_count, target);
-                            transition lookup.found && lookup.entry_index < entry_count {
-                                true -> {
-                                    let merged_count: u64 = match append_counts {
-                                        true -> entries[lookup.entry_index].candidate_count +% candidate_count,
-                                        false -> candidate_count
-                                    };
-                                    entries[lookup.entry_index] = CandidateEntry { position: target, candidate_count: merged_count };
-                                    TableInsertResult {
-                                        entry_count: entry_count,
-                                        entry_index: lookup.entry_index,
-                                        replaced: true
-                                    }
-                                },
-                                false -> {
-                                    transition entry_count < entries.length && lookup.entry_index <= entry_count {
-                                        true -> {
-                                            shift_candidate_entries_right(entries, lookup.entry_index, entry_count);
-                                            entries[lookup.entry_index] = CandidateEntry { position: target, candidate_count: candidate_count };
-                                            TableInsertResult {
-                                                entry_count: entry_count + 1u64,
-                                                entry_index: lookup.entry_index,
-                                                replaced: false
-                                            }
-                                        },
-                                        false -> TableInsertResult {
-                                                entry_count: entry_count,
-                                                entry_index: entry_count,
-                                                replaced: false
-                                            }
-                                    }
-                                }
-                            }
                         }
+                    };
+                    move_candidate_tail(releases, source, destination, count, cursor + 1u64)
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine write_candidates(
+    releases: @mutable [u64],
+    group: @[u64],
+    destination: u64,
+    index: u64
+)
+    requires index <= group.length
+    terminates by group.length - index
+{
+    transition index < group.length && destination < releases.length {
+        true -> {
+            releases[destination] = group[index];
+            write_candidates(releases, group, destination + 1u64, index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Later boundaries move by the same amount as their payloads. The caller
+// checks the capacity of the entire packed list before writing any slot.
+machine rebase_candidate_ends(
+    entries: @mutable [CandidateEntry],
+    count: u64,
+    index: u64,
+    removed: u64,
+    added: u64
+)
+    requires count <= entries.length && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        true -> {
+            let end: u64 = entries[index].candidate_end;
+            entries[index].candidate_end = end -% removed +% added;
+            rebase_candidate_ends(entries, count, index + 1u64, removed, added)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine candidate_write_position(
+    entries: @[CandidateEntry],
+    count: u64,
+    target: PositionKey
+) -> PositionLookup
+    requires count <= entries.length
+    ensures result.entry_index <= count
+{
+    transition count > 0u64 {
+        true -> {
+            let tail: u64 = count - 1u64;
+            let order: i32 = position_compare(entries[tail].position, target);
+            transition order < 0i32 {
+                true -> PositionLookup { found: false, entry_index: count },
+                _ -> {
+                    transition order == 0i32 {
+                        true -> PositionLookup { found: true, entry_index: tail },
+                        _ -> candidates_find_position(entries, count, target)
                     }
                 }
             }
         },
-        false -> {
-            transition entry_count < entries.length {
+        _ -> PositionLookup { found: false, entry_index: 0u64 }
+    }
+}
+
+// Pack the ordered slot IDs returned by reference-end ordering. An empty
+// append is a no-op. An empty replacement keeps the position addressable.
+public machine candidates_upsert_position(
+    entries: @mutable [CandidateEntry],
+    entry_count: u64,
+    releases: @mutable [u64],
+    target: PositionKey,
+    group: @[u64],
+    append: bool
+) -> TableInsertResult
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    let lookup: PositionLookup = candidate_write_position(@entries[..], entry_count, target);
+    let index: u64 = lookup.entry_index;
+    let refused: TableInsertResult = TableInsertResult {
+        entry_count: entry_count,
+        entry_index: index,
+        replaced: false,
+        applied: false
+    };
+    let found: bool = lookup.found && index < entry_count;
+    let start: u64 = candidate_start(@entries[..], index);
+    let end: u64 = match index < entry_count && lookup.found {
+        true -> entries[index].candidate_end,
+        false -> start
+    };
+    let offset: u64 = match append {
+        true -> end,
+        false -> start
+    };
+    let used: u64 = candidate_start(@entries[..], entry_count);
+    transition (append && group.length == 0u64) || (!found && entry_count == entries.length) {
+        true -> refused,
+        _ -> {
+            transition offset <= end && end <= used && used <= releases.length && offset <= releases.length && group.length <= releases.length - offset {
                 true -> {
-                    entries[0u64] = CandidateEntry { position: target, candidate_count: candidate_count };
-                    TableInsertResult { entry_count: 1u64, entry_index: 0u64, replaced: false }
+                    let tail: u64 = used - end;
+                    let new_end: u64 = offset + group.length;
+                    transition new_end <= releases.length && tail <= releases.length - new_end && index <= entry_count && index < entries.length {
+                        true -> {
+                            move_candidate_tail(releases, end, new_end, tail, 0u64);
+                            write_candidates(releases, group, offset, 0u64);
+                            let next_count: u64 = match !found && entry_count < entries.length {
+                                true -> {
+                                    shift_candidate_entries_right(entries, index, entry_count);
+                                    entry_count + 1u64
+                                },
+                                false -> entry_count
+                            };
+                            entries[index] = CandidateEntry { position: target, candidate_end: new_end };
+                            match index + 1u64 < next_count && next_count <= entries.length {
+                                true -> rebase_candidate_ends(entries, next_count, index + 1u64, end - offset, group.length),
+                                false -> {
+                                }
+                            };
+                            TableInsertResult {
+                                entry_count: next_count,
+                                entry_index: index,
+                                replaced: found,
+                                applied: true
+                            }
+                        },
+                        _ -> refused
+                    }
                 },
-                false -> TableInsertResult { entry_count: 0u64, entry_index: 0u64, replaced: false }
+                _ -> refused
             }
         }
     }

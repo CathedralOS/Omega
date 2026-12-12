@@ -437,7 +437,7 @@ fn right_distributivity_regroups_under_the_associativity_law_of_its_conformance(
     // The one assumption is associativity of the operation the law's
     // statement adds with. The body never names it; the proof term does.
     let closure = proof_admission::proof_evidence_assumption_closure(arena, &checked.proof_evidence);
-    let [assumed] = closure.iter().copied().collect::<Vec<_>>()[..] else {
+    let [assumed] = closure[..] else {
         panic!("one assumption: {closure:?}")
     };
     let (plus, shape) = operand_law(arena, declarations[assumed as usize].ty)
