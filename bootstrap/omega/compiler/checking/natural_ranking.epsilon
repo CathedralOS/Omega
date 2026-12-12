@@ -763,7 +763,7 @@ machine OmegaScalarCompiler::terminal_rank_change(
         _ -> ready(current)
     }
     machine try_inherit(current: i32) {
-        let inherited: i32 = self.try_inherit_helper_rank(source, caller, target, before, first, count);
+        let inherited: i32 = self.try_inherit_helper_rank(source, caller, target, before, first, count, guard, truth);
         transition inherited >= 0 {
             true -> ready(current)
             _ -> ready(current)
@@ -781,7 +781,7 @@ machine OmegaScalarCompiler::terminal_rank_change(
             (self.rank_scales[caller] == self.rank_scales[target]) &&
             (self.preserve_entry_place(caller, before, current, 0) == 1) {
             true -> combine(self.base_rank_change(source, caller, target, before, first, count, guard, truth,
-                self.immutable_value_source(self.parser.call_arguments[first + offset]), current,
+                self.parser.call_arguments[first + offset], current,
                 self.rank_kinds[caller]),
                 self.rank_scales[caller], self.rank_offsets[caller], self.rank_offsets[target])
             _ -> return OmegaRankChange::Unknown
@@ -823,8 +823,9 @@ machine OmegaScalarCompiler::terminal_rank_change(
 machine OmegaScalarCompiler::base_rank_change(
     @mutable self, source: @[u8], caller: i32, target: i32, before: i32,
     first: i32, count: i32, guard: i32, truth: i32,
-    arg_value: i32, entry_slot: i32, rank_kind: i32
+    actual: i32, entry_slot: i32, rank_kind: i32
 ) -> OmegaRankChange {
+    let arg_value: i32 = self.immutable_value_source(actual);
     transition rank_kind {
         0 -> descending(arg_value, entry_slot)
         1 -> increasing_const(arg_value, entry_slot, self.rank_limits[caller])
@@ -842,8 +843,8 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine descending(value: i32, current: i32) {
         transition self.value_kinds[value] {
-            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]], current)
-            OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)
+            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]], current, actual)
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, actual)
             OmegaCheckedValueKind::WordOperation -> word_shrink(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)
             OmegaCheckedValueKind::Place -> equal(value, current)
             _ -> return OmegaRankChange::Unknown
@@ -867,8 +868,7 @@ machine OmegaScalarCompiler::base_rank_change(
     machine divide_descent(row: OmegaBinaryExpressionSyntax, current: i32) {
         // For unsigned `current >= 1` and `d >= 2`, `current / d < current`.
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
-            ((self.interval_literal(row.right) >= 2) ||
-             (self.prove_bound(source, caller, before, row.right, 2, -1, guard, truth) == 1)) &&
+            (self.rank_step_floor(source, caller, before, actual, row.right, 2, guard, truth) == 1) &&
             (self.prove_bound(source, caller, before, row.left, 1, -1, guard, truth) == 1) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
@@ -877,16 +877,15 @@ machine OmegaScalarCompiler::base_rank_change(
     machine shift_descent(row: OmegaBinaryExpressionSyntax, current: i32) {
         // For unsigned `current >= 1` and `k >= 1`, `current >> k < current`.
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
-            ((self.interval_literal(row.right) >= 1) ||
-             (self.prove_bound(source, caller, before, row.right, 1, -1, guard, truth) == 1)) &&
+            (self.rank_step_floor(source, caller, before, actual, row.right, 1, guard, truth) == 1) &&
             (self.prove_bound(source, caller, before, row.left, 1, -1, guard, truth) == 1) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine word_difference(row: OmegaBinaryExpressionSyntax, current: i32) {
+    machine word_difference(row: OmegaBinaryExpressionSyntax, current: i32, raw: i32) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Subtract -> difference(row, current)
+            OmegaBinaryOperatorKind::Subtract -> difference(row, current, raw)
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -896,10 +895,9 @@ machine OmegaScalarCompiler::base_rank_change(
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine difference(row: OmegaBinaryExpressionSyntax, current: i32) {
+    machine difference(row: OmegaBinaryExpressionSyntax, current: i32, raw: i32) {
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
-            ((self.interval_literal(row.right) > 0) ||
-             (self.prove_bound(source, caller, before, row.right, 1, -1, guard, truth) == 1)) {
+            (self.rank_step_floor(source, caller, before, raw, row.right, 1, guard, truth) == 1) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
@@ -933,7 +931,7 @@ machine OmegaScalarCompiler::base_rank_change(
         }
     }
     machine increasing_const_add(row: OmegaBinaryExpressionSyntax, current: i32, limit: i32) {
-        transition (limit > 0) && (self.rank_positive_step(source, caller, before, row, current, guard, truth) == 1) &&
+        transition (limit > 0) && (self.rank_positive_step(source, caller, before, actual, row, current, guard, truth) == 1) &&
             (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, limit - 1, guard, truth) == 1) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
@@ -975,9 +973,10 @@ machine OmegaScalarCompiler::base_rank_change(
         }
     }
     machine decreasing_limit_actual(limit_value: i32, caller_limit: i32) {
+        let raw: i32 = self.parser.call_arguments[first + (self.rank_limits[target] - self.state_first_parameter(target))];
         transition self.value_kinds[limit_value] {
-            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[limit_value]], caller_limit)
-            OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[limit_value].payload0], caller_limit)
+            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[limit_value]], caller_limit, raw)
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[limit_value].payload0], caller_limit, raw)
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -997,7 +996,7 @@ machine OmegaScalarCompiler::base_rank_change(
         }
     }
     machine increasing_param_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_limit: i32) {
-        transition (self.rank_positive_step(source, caller, before, row, current, guard, truth) == 1) &&
+        transition (self.rank_positive_step(source, caller, before, actual, row, current, guard, truth) == 1) &&
             (self.parameter_order(source, caller, before, current, 0, caller_limit, 0, guard, truth, 1) == 1) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
@@ -1045,7 +1044,7 @@ machine OmegaScalarCompiler::base_rank_change(
         }
     }
     machine increasing_slice_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_slice: i32) {
-        transition (self.rank_positive_step(source, caller, before, row, current, guard, truth) == 1) &&
+        transition (self.rank_positive_step(source, caller, before, actual, row, current, guard, truth) == 1) &&
             (self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
@@ -1108,7 +1107,7 @@ machine OmegaScalarCompiler::base_rank_change(
     machine increasing_record_add(
         row: OmegaBinaryExpressionSyntax, current: i32, caller_rec: i32, caller_off: i32, caller_field: i32
     ) {
-        transition (self.rank_positive_step(source, caller, before, row, current, guard, truth) == 1) &&
+        transition (self.rank_positive_step(source, caller, before, actual, row, current, guard, truth) == 1) &&
             ((self.parameter_order(source, caller, before, current, 0, caller_rec, caller_off, guard, truth, 1) == 1) ||
              ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::PlaceOrder(current, 0, -1, caller_rec, caller_off, caller_field, 1), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(caller, before, OmegaGuardGoal::PlaceOrder(current, 0, -1, caller_rec, caller_off, caller_field, 1)) == 1)) {
@@ -1130,10 +1129,12 @@ machine OmegaScalarCompiler::guard_diff_rank(
 
 // A total nested helper state inside a ranked machine can inherit the caller's
 // natural rank when the call forwards the rank subject (and any limit/slice)
-// unchanged and the helper's own entry requirements establish well-foundedness.
+// unchanged or proves a strict decrease of a plain descending natural.
+// The helper's own entry requirements must establish well-foundedness.
 // Every edge inside the SCC is still checked independently against the rank.
 machine OmegaScalarCompiler::try_inherit_helper_rank(
-    @mutable self, source: @[u8], caller: i32, target: i32, before: i32, first: i32, count: i32
+    @mutable self, source: @[u8], caller: i32, target: i32, before: i32, first: i32, count: i32,
+    guard: i32, truth: i32
 ) -> i32 {
     let current: i32 = self.rank_slots[caller];
     let kind: i32 = self.rank_kinds[caller];
@@ -1152,7 +1153,35 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
         transition off < count {
             true -> check_subject(cur, rkind, clim, tf, off,
                 self.immutable_value_source(self.parser.call_arguments[first + off]))
+            _ -> try_descent(cur, rkind, tf)
+        }
+    }
+    // Prefer unchanged forwarding. A plain descending natural also stays
+    // well-founded when the caller spends fuel before entering the helper.
+    // Use the normal edge proof, including the initializer of a saved step.
+    machine try_descent(cur: i32, rkind: i32, tf: i32) {
+        transition rkind {
+            0 -> candidate(cur, tf, 0)
             _ -> return 0
+        }
+    }
+    machine candidate(cur: i32, tf: i32, off: i32) {
+        transition off < count {
+            true -> candidate_type(cur, tf, off)
+            _ -> return 0
+        }
+    }
+    machine candidate_type(cur: i32, tf: i32, off: i32) {
+        transition self.parameter_types[tf + off] == self.parameter_types[cur] {
+            true -> descent(cur, tf, off)
+            _ -> candidate(cur, tf, off + 1)
+        }
+    }
+    machine descent(cur: i32, tf: i32, off: i32) {
+        transition self.base_rank_change(source, caller, target, before, first, count, guard, truth,
+            self.parser.call_arguments[first + off], cur, 0) {
+            OmegaRankChange::Strict -> commit(tf + off, 0, -1)
+            _ -> candidate(cur, tf, off + 1)
         }
     }
     machine check_subject(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32, arg: i32) {
@@ -1249,6 +1278,35 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
     }
 }
 
+// A copied step such as `let next = x / k` reads k at the initializer.
+// A later guard on a reassigned k cannot prove that the saved step shrinks.
+// Follow the same whole-local chain as immutable_value_source, stopping at
+// the statement that evaluated the arithmetic, even through multiple copies.
+machine OmegaScalarCompiler::rank_step_floor(
+    @mutable self, source: @[u8], caller: i32, before: i32, actual: i32,
+    operand: i32, minimum: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.interval_literal(operand) >= minimum {
+        true -> return 1
+        _ -> check(actual, self.immutable_value_source(actual))
+    }
+    machine check(value: i32, origin: i32) {
+        transition (value == origin) || (self.stable_bound_argument(caller, operand) == 1) {
+            true -> return self.prove_bound(source, caller, before, operand, minimum, -1, guard, truth)
+            _ -> snapshot(value, origin)
+        }
+    }
+    machine snapshot(value: i32, origin: i32) {
+        let slot: i32 = self.place_roots[value] - 16384;
+        let init: i32 = self.parser.local_data_statements[slot].initial_value;
+        transition init == origin {
+            true -> return self.prove_bound(source, caller, self.local_befores[slot], operand, minimum, -1,
+                self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot])
+            _ -> snapshot(init, origin)
+        }
+    }
+}
+
 // Proves `expr >= current + strict` through chains of checked Exact unsigned
 // additions and immutable local snapshots.
 machine OmegaScalarCompiler::rank_at_least_entry(
@@ -1281,8 +1339,7 @@ machine OmegaScalarCompiler::rank_at_least_entry(
         }
     }
     machine add(row: OmegaBinaryExpressionSyntax) {
-        let right_pos: i32 = (self.interval_literal(row.right) > 0) ||
-            (self.prove_bound(source, caller, before, row.right, 1, -1, guard, truth) == 1);
+        let right_pos: i32 = self.rank_step_floor(source, caller, before, expr, row.right, 1, guard, truth);
         transition (right_pos == 1) &&
             (self.rank_at_least_entry(source, caller, before, row.left, current, guard, truth, 0, depth + 1) == 1) {
             true -> return 1
@@ -1290,8 +1347,7 @@ machine OmegaScalarCompiler::rank_at_least_entry(
         }
     }
     machine try_left(row: OmegaBinaryExpressionSyntax) {
-        let left_pos: i32 = (self.interval_literal(row.left) > 0) ||
-            (self.prove_bound(source, caller, before, row.left, 1, -1, guard, truth) == 1);
+        let left_pos: i32 = self.rank_step_floor(source, caller, before, expr, row.left, 1, guard, truth);
         transition (left_pos == 1) &&
             (self.rank_at_least_entry(source, caller, before, row.right, current, guard, truth, 0, depth + 1) == 1) {
             true -> return 1
@@ -1308,13 +1364,11 @@ machine OmegaScalarCompiler::rank_at_least_entry(
 
 machine OmegaScalarCompiler::rank_positive_step(
     @mutable self, source: @[u8], caller: i32, before: i32,
-    row: OmegaBinaryExpressionSyntax, current: i32, guard: i32, truth: i32
+    actual: i32, row: OmegaBinaryExpressionSyntax, current: i32, guard: i32, truth: i32
 ) -> i32 {
-    return (((self.interval_literal(row.right) > 0) ||
-             (self.prove_bound(source, caller, before, row.right, 1, -1, guard, truth) == 1)) &&
+    return ((self.rank_step_floor(source, caller, before, actual, row.right, 1, guard, truth) == 1) &&
             (self.rank_at_least_entry(source, caller, before, row.left, current, guard, truth, 0, 0) == 1)) ||
-        (((self.interval_literal(row.left) > 0) ||
-          (self.prove_bound(source, caller, before, row.left, 1, -1, guard, truth) == 1)) &&
+        ((self.rank_step_floor(source, caller, before, actual, row.left, 1, guard, truth) == 1) &&
          (self.rank_at_least_entry(source, caller, before, row.right, current, guard, truth, 0, 0) == 1)) ||
         (self.rank_at_least_entry(source, caller, before, row.left, current, guard, truth, 1, 0) == 1) ||
         (self.rank_at_least_entry(source, caller, before, row.right, current, guard, truth, 1, 0) == 1);

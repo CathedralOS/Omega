@@ -1,0 +1,9 @@
+machine main() -> u8 terminates? {
+    left(false)
+    machine left(done: bool) -> u8 terminates? {
+        transition done { true -> 42, _ -> right() }
+    }
+    machine right() -> u8 terminates? {
+        transition { _ -> left(true) }
+    }
+}

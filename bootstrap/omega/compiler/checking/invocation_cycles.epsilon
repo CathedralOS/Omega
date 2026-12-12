@@ -129,8 +129,9 @@ machine OmegaScalarCompiler::check_invocation_cycles(@mutable self) -> i32 {
         }
     }
     machine unranked(index: i32, row: OmegaStateInvocation, total: i32) {
-        transition ((row.retains_caller == 1) || (row.ordinary_call == 1) || (self.state_owners[row.caller] != self.state_owners[row.target])) &&
-            ((row.retains_caller == 1) || (total == 1)) {
+        // A tail transfer can reuse the frame, but still needs progress.
+        // Without a rank every member of this component must opt out.
+        transition (row.retains_caller == 1) || (total == 1) {
             true -> unproved(row.coordinate)
             _ -> check(index + 1)
         }
