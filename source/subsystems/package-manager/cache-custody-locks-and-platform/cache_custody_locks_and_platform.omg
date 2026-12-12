@@ -76,7 +76,9 @@ public machine verify_owner_and_mode(
 machine cap_u64(
     value: u64,
     limit: u64
-) -> u64 {
+) -> u64
+    ensures result <= limit
+{
     transition (value > limit) {
         true -> limit,
         false -> value
@@ -96,12 +98,12 @@ machine min_u64(
 machine scan_acl_tags_loop(
     tags: @[u64; 8],
     count: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= count, count <= 8u64
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> ACL_OK,
         false -> {
             let tag: u64 = tags[idx];
@@ -109,7 +111,7 @@ machine scan_acl_tags_loop(
                 true -> ACL_ERR_ALLOW_ENTRY,
                 false -> {
                     transition (tag == ACL_TAG_DENY) {
-                        true -> scan_acl_tags_loop(tags, count, idx + 1u64, rem - 1u64),
+                        true -> scan_acl_tags_loop(tags, count, idx + 1u64),
                         false -> ACL_ERR_UNKNOWN_TAG
                     }
                 }
@@ -127,7 +129,7 @@ public machine verify_extended_acl_tags(
         false -> ACL_OK,
         true -> {
             let count: u64 = cap_u64(raw_count, 8u64);
-            scan_acl_tags_loop(tags, count, 0u64, 8u64)
+            scan_acl_tags_loop(tags, count, 0u64)
         }
     }
 }
@@ -176,12 +178,12 @@ machine lock_wait_loop(
     total_sleep_ms: u64,
     acquire_overhead_ms: u64,
     timeout_ms: u64,
-    poll_interval_ms: u64,
-    rem: u64
+    poll_interval_ms: u64
 ) -> LockWaitOutcome
-    terminates by rem
+    requires idx <= count, count <= 8u64
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> LockWaitOutcome {
                 status: LOCK_WAIT_TIMED_OUT,
                 attempts: idx,
@@ -238,8 +240,7 @@ machine lock_wait_loop(
                                         (total_sleep_ms & 65535u64) + sleep_ms,
                                         acquire_overhead_ms,
                                         timeout_ms,
-                                        poll_interval_ms,
-                                        rem - 1u64
+                                        poll_interval_ms
                                     )
                                 }
                             }
@@ -259,5 +260,5 @@ public machine plan_lock_wait_within_timeout(
     poll_interval_ms: u64
 ) -> LockWaitOutcome {
     let count: u64 = cap_u64(raw_count, 8u64);
-    lock_wait_loop(outcomes, count, 0u64, 0u64, 0u64, acquire_overhead_ms, timeout_ms, poll_interval_ms, 8u64)
+    lock_wait_loop(outcomes, count, 0u64, 0u64, 0u64, acquire_overhead_ms, timeout_ms, poll_interval_ms)
 }
