@@ -135,8 +135,11 @@ pub(crate) fn partition_root_and_callback_bindings(
         .symbols
         .toolchain_source_identities()
         .map_err(|reason| {
-        vec![Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)]
-    })?;
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+            ]
+        })?;
     let mut bindings: Vec<PrivateCallbackSlotBinding> = Vec::with_capacity(callback_requests.len());
     let mut diagnostics = Vec::new();
     for request in callback_requests {
@@ -196,11 +199,17 @@ fn resolve_private_callback_binding(
         .filter(|conformance| typed.symbols.symbol_source_is_selected(conformance.symbol))
         .filter(|conformance| slot_scope.contains(typed, conformance.symbol, conformance.is_public))
         .collect::<Vec<_>>();
-    if slot_candidates
-        .iter()
-        .any(|c| typed.symbols.display_path(c.symbol, "::") == slot_scope.path)
-    {
-        slot_candidates.retain(|c| typed.symbols.display_path(c.symbol, "::") == slot_scope.path);
+    if slot_candidates.len() > 1 {
+        let exact_matches = slot_candidates
+            .iter()
+            .copied()
+            .filter(|conformance| {
+                typed.symbols.display_path(conformance.symbol, "::") == slot_scope.path
+            })
+            .collect::<Vec<_>>();
+        if !exact_matches.is_empty() {
+            slot_candidates = exact_matches;
+        }
     }
     let conformance = match slot_candidates.as_slice() {
         [conformance] => *conformance,
@@ -277,12 +286,17 @@ fn resolve_private_callback_binding(
                 .filter(|machine| typed.symbols.symbol_source_is_selected(machine.symbol))
                 .filter(|machine| impl_scope.contains(typed, machine.symbol, machine.is_public))
                 .collect::<Vec<_>>();
-            if candidates
-                .iter()
-                .any(|m| typed.symbols.display_path(m.symbol, "::") == impl_scope.path)
-            {
-                candidates
-                    .retain(|m| typed.symbols.display_path(m.symbol, "::") == impl_scope.path);
+            if candidates.len() > 1 {
+                let exact_matches = candidates
+                    .iter()
+                    .copied()
+                    .filter(|machine| {
+                        typed.symbols.display_path(machine.symbol, "::") == impl_scope.path
+                    })
+                    .collect::<Vec<_>>();
+                if !exact_matches.is_empty() {
+                    candidates = exact_matches;
+                }
             }
             match candidates.as_slice() {
                 [machine] => (implementation.clone(), machine.symbol),
@@ -449,7 +463,7 @@ pub(crate) fn validate_foreign_callable_contracts(
             accepted,
             module,
             export.symbol,
-            &export.declaration_path,
+            || std::borrow::Cow::Borrowed(export.declaration_path.as_str()),
             "exported foreign function",
             export.source_span,
         ) {
@@ -466,7 +480,7 @@ pub(crate) fn validate_foreign_callable_contracts(
             accepted,
             module,
             binding.implementation_symbol,
-            &binding.implementation_path,
+            || std::borrow::Cow::Borrowed(binding.implementation_path.as_str()),
             "private callback",
             binding.source_span,
         ) {
@@ -480,7 +494,6 @@ pub(crate) fn validate_foreign_callable_contracts(
                 continue;
             }
             checked.push(relocation.target_symbol);
-            let label = typed.symbols.display_path(relocation.target_symbol, "::");
             let span = typed
                 .symbols
                 .symbol_provenance_source_span(relocation.target_symbol)
@@ -489,7 +502,11 @@ pub(crate) fn validate_foreign_callable_contracts(
                 accepted,
                 module,
                 relocation.target_symbol,
-                &label,
+                || {
+                    std::borrow::Cow::Owned(
+                        typed.symbols.display_path(relocation.target_symbol, "::"),
+                    )
+                },
                 "private callback",
                 span,
             ) {
@@ -504,15 +521,16 @@ pub(crate) fn validate_foreign_callable_contracts(
     Ok(())
 }
 
-fn check_foreign_callable_contract(
+fn check_foreign_callable_contract<'a>(
     accepted: &AcceptedTerminalSource,
     module: &terminal_psi::TerminalModule,
     symbol: SymbolHandle,
-    label: &str,
+    label: impl FnOnce() -> std::borrow::Cow<'a, str>,
     role: &str,
     source_span: SourceSpan,
 ) -> Result<(), Diagnostic> {
     let Some(machine_id) = accepted.machine_of(symbol) else {
+        let label = label();
         return Err(Diagnostic::error(format!(
             "internal compiler error: {role} `{label}` is missing from the lowered Psi program"
         ))
@@ -520,6 +538,7 @@ fn check_foreign_callable_contract(
         .with_source_span(source_span));
     };
     let Some(machine) = module.machine(machine_id) else {
+        let label = label();
         return Err(Diagnostic::error(format!(
             "{role} `{label}` lost its checked Terminal machine record"
         ))
@@ -531,6 +550,7 @@ fn check_foreign_callable_contract(
         .iter()
         .any(|bucket| bucket.cause != CrashCause::Abort)
     {
+        let label = label();
         return Err(Diagnostic::error(format!(
             "{role} `{label}` may unwind a non-abort Omega crash (`Trap`) across foreign frames; declare `crashes none` or abort-only boundary handling"
         ))
@@ -538,6 +558,7 @@ fn check_foreign_callable_contract(
         .with_source_span(source_span));
     }
     if machine.published_may_suspend {
+        let label = label();
         return Err(Diagnostic::error(format!(
             "{role} `{label}` may suspend, which is forbidden across a foreign C ABI entry"
         ))
@@ -583,11 +604,13 @@ pub(crate) fn materialize_exported_constants(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    objects.sort_by(|left, right| {
-        left.target
-            .cmp(&right.target)
-            .then_with(|| left.declaration_path.cmp(&right.declaration_path))
-    });
+    if objects.len() > 1 {
+        objects.sort_by(|left, right| {
+            left.target
+                .cmp(&right.target)
+                .then_with(|| left.declaration_path.cmp(&right.declaration_path))
+        });
+    }
     Ok((objects, callback_roots))
 }
 
@@ -693,7 +716,9 @@ fn encode_exported_constant(
     encoder
         .encode_plan_laid_storage(0, underlying, &decoded, 0)
         .map_err(refuse)?;
-    relocations.sort_by_key(|reloc| reloc.offset);
+    if relocations.len() > 1 && !relocations.is_sorted_by_key(|reloc| reloc.offset) {
+        relocations.sort_by_key(|reloc| reloc.offset);
+    }
     Ok(PreparedExportedDataObject {
         target: target_name.to_owned(),
         declaration_path: declaration_path.to_owned(),
@@ -714,10 +739,7 @@ fn resolve_private_callback_machine_from_providers(
         if selection.target.is_some_and(|selected| selected != target) {
             continue;
         }
-        let Some(conformance) = program
-            .conformances()
-            .iter()
-            .find(|conformance| conformance.symbol == selection.provider_type.symbol)
+        let Some(conformance) = program.conformance_by_symbol(selection.provider_type.symbol)
         else {
             continue;
         };
@@ -891,7 +913,7 @@ impl LayoutByteEncoder<'_> {
         // `Build::select_provider::<Boundary, Provider>`.
         for demand in &geometry.private_callback_demands {
             let slot_symbol = demand.slot_application.application.declaration;
-            let slot_name = self.typed.symbols.display_path(slot_symbol, "::");
+            let slot_name = || self.typed.symbols.display_path(slot_symbol, "::");
             let bound_by_slot = self
                 .callback_bindings
                 .iter()
@@ -915,23 +937,27 @@ impl LayoutByteEncoder<'_> {
                     if binding.implementation_symbol != provider_machine =>
                 {
                     return Err(format!(
-                        "exported layout `{}` `PrivateCallbackSlot` `{slot_name}` has competing `Build::bind` and `Build::select_provider` callback bindings",
-                        self.declaration_path
+                        "exported layout `{}` `PrivateCallbackSlot` `{}` has competing `Build::bind` and `Build::select_provider` callback bindings",
+                        self.declaration_path,
+                        slot_name()
                     ));
                 }
                 (Some(binding), _) => binding.implementation_symbol,
                 (None, Some(provider_machine)) => provider_machine,
                 (None, None) => {
                     return Err(format!(
-                        "exported layout `{}` requires `PrivateCallbackSlot` `{slot_name}` (`{}`), which is not bound by `Build::bind` or `Build::select_provider`",
-                        self.declaration_path, demand.callback_requirement_identity
+                        "exported layout `{}` requires `PrivateCallbackSlot` `{}` (`{}`), which is not bound by `Build::bind` or `Build::select_provider`",
+                        self.declaration_path,
+                        slot_name(),
+                        demand.callback_requirement_identity
                     ));
                 }
             };
             let [LayoutPlacementReport::At { offset }] = demand.placements.as_slice() else {
                 return Err(format!(
-                    "exported layout `{}` splits or misplaces `PrivateCallbackSlot` `{slot_name}`; shared-library relocations require one 8-byte `FieldPlan::At` pointer slot",
-                    self.declaration_path
+                    "exported layout `{}` splits or misplaces `PrivateCallbackSlot` `{}`; shared-library relocations require one 8-byte `FieldPlan::At` pointer slot",
+                    self.declaration_path,
+                    slot_name()
                 ));
             };
             if self.target_facts.pointer_size != 8 {
@@ -945,7 +971,8 @@ impl LayoutByteEncoder<'_> {
                 .ok_or("private callback slot offset overflows")?;
             if end > size {
                 return Err(format!(
-                    "private callback slot `{slot_name}` at offset {offset} exceeds the {size}-byte layout"
+                    "private callback slot `{}` at offset {offset} exceeds the {size}-byte layout",
+                    slot_name()
                 ));
             }
             let abs_offset = base_offset

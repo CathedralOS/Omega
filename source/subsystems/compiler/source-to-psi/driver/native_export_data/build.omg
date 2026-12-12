@@ -1,0 +1,8 @@
+use native_export_data_test.omg as export_data_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_native_export_data" };
+    _ = builder.tests.group::<|export_data_tests|::CompilerDriverNativeExportDataTests::run>();
+}

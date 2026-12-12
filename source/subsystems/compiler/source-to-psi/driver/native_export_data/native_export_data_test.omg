@@ -1,0 +1,172 @@
+use layout_byte_encoder.omg as encoder_mod;
+use native_export_contracts.omg as contracts_mod;
+
+public trait CompilerDriverNativeExportDataTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_native_export_const_callable_and_callback_contracts()
+    satisfies CompilerDriverNativeExportDataTests::run
+    crashes? Trap
+{
+    let valid_const: |contracts_mod|::ExportedDataConstCheck = |contracts_mod|::ExportedDataConstCheck {
+        has_const_declaration: true,
+        carrier_valid: true,
+        is_unrestricted_multiplicity: true,
+        has_underlying_type: true,
+        is_layout_storage: true,
+        has_closed_data_definition: true,
+        data_type_parameter_count: 0u64
+    };
+    require_true(|contracts_mod|::validate_exported_data_const(valid_const) == |contracts_mod|::EXPORT_OK);
+
+    let open_generic: |contracts_mod|::ExportedDataConstCheck = |contracts_mod|::ExportedDataConstCheck {
+        has_const_declaration: true,
+        carrier_valid: true,
+        is_unrestricted_multiplicity: true,
+        has_underlying_type: true,
+        is_layout_storage: true,
+        has_closed_data_definition: true,
+        data_type_parameter_count: 1u64
+    };
+    require_true(|contracts_mod|::validate_exported_data_const(open_generic) == |contracts_mod|::EXPORT_OPEN_GENERIC_RECORD);
+
+    require_true(|contracts_mod|::needs_data_only_shared_library_anchor(true, 1u64, 0u64));
+    require_true(!|contracts_mod|::needs_data_only_shared_library_anchor(false, 1u64, 0u64));
+    require_true(!|contracts_mod|::needs_data_only_shared_library_anchor(true, 1u64, 1u64));
+
+    let ok_causes: [u8; 1] = [|contracts_mod|::CRASH_CAUSE_ABORT];
+    let trap_causes: [u8; 2] = [
+        |contracts_mod|::CRASH_CAUSE_ABORT,
+        |contracts_mod|::CRASH_CAUSE_TRAP
+    ];
+    let clean_callable: |contracts_mod|::ForeignCallableCheck = |contracts_mod|::ForeignCallableCheck {
+        lowered_machine_present: true,
+        terminal_machine_present: true,
+        may_suspend: false
+    };
+    let suspending_callable: |contracts_mod|::ForeignCallableCheck = |contracts_mod|::ForeignCallableCheck {
+        lowered_machine_present: true,
+        terminal_machine_present: true,
+        may_suspend: true
+    };
+    require_true(|contracts_mod|::check_foreign_callable_contract(clean_callable, ok_causes[0u64..1u64]) == |contracts_mod|::FOREIGN_CALLABLE_OK);
+    require_true(|contracts_mod|::check_foreign_callable_contract(clean_callable, trap_causes[0u64..2u64]) == |contracts_mod|::FOREIGN_CALLABLE_NON_ABORT_CRASH);
+    require_true(|contracts_mod|::check_foreign_callable_contract(suspending_callable, ok_causes[0u64..1u64]) == |contracts_mod|::FOREIGN_CALLABLE_MAY_SUSPEND);
+
+    let good_callback: |contracts_mod|::PrivateCallbackDemandCheck = |contracts_mod|::PrivateCallbackDemandCheck {
+        has_slot_binding: true,
+        slot_selection_matches: true,
+        slot_binding_symbol_id: 42u64,
+        has_provider_binding: true,
+        provider_binding_symbol_id: 42u64,
+        placement_count: 1u64,
+        placement_is_at: true,
+        placement_offset: 8u64,
+        pointer_size: 8u64,
+        layout_byte_size: 16u64
+    };
+    let resolved: |contracts_mod|::PrivateCallbackTargetOutcome = |contracts_mod|::resolve_private_callback_target(good_callback);
+    require_true(resolved.status == |contracts_mod|::CALLBACK_TARGET_OK && resolved.target_symbol_id == 42u64);
+
+    let competing: |contracts_mod|::PrivateCallbackDemandCheck = |contracts_mod|::PrivateCallbackDemandCheck {
+        has_slot_binding: true,
+        slot_selection_matches: true,
+        slot_binding_symbol_id: 42u64,
+        has_provider_binding: true,
+        provider_binding_symbol_id: 43u64,
+        placement_count: 1u64,
+        placement_is_at: true,
+        placement_offset: 8u64,
+        pointer_size: 8u64,
+        layout_byte_size: 16u64
+    };
+    require_true(|contracts_mod|::resolve_private_callback_target(competing).status == |contracts_mod|::CALLBACK_COMPETING_BINDINGS);
+
+    let overflow_slot: |contracts_mod|::PrivateCallbackDemandCheck = |contracts_mod|::PrivateCallbackDemandCheck {
+        has_slot_binding: true,
+        slot_selection_matches: true,
+        slot_binding_symbol_id: 42u64,
+        has_provider_binding: false,
+        provider_binding_symbol_id: 0u64,
+        placement_count: 1u64,
+        placement_is_at: true,
+        placement_offset: 12u64,
+        pointer_size: 8u64,
+        layout_byte_size: 16u64
+    };
+    require_true(|contracts_mod|::resolve_private_callback_target(overflow_slot).status == |contracts_mod|::CALLBACK_EXCEEDS_LAYOUT_SIZE);
+}
+
+public machine test_layout_byte_encoder_endianness_and_bitfields()
+    satisfies CompilerDriverNativeExportDataTests::run
+    crashes? Trap
+{
+    mutable buffer: |encoder_mod|::ExportedByteBuffer = |encoder_mod|::ExportedByteBuffer {
+        length: 16u64,
+        bytes: [
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8,
+            238u8
+        ]
+    };
+
+    // 1-byte write at 0 must not clobber byte 1
+    require_true(|encoder_mod|::write_unsigned_bytes(@mutable buffer, 0u64, 1u64, true, 90u64) == |encoder_mod|::ENCODE_OK);
+    require_true(buffer.bytes[0u64] == 90u8 && buffer.bytes[1u64] == 238u8);
+
+    // 4-byte little-endian write of 0x12345678 at offset 4
+    require_true(|encoder_mod|::write_unsigned_bytes(@mutable buffer, 4u64, 4u64, true, 305419896u64) == |encoder_mod|::ENCODE_OK);
+    require_true(buffer.bytes[4u64] == 120u8);
+    require_true(buffer.bytes[5u64] == 86u8);
+    require_true(buffer.bytes[6u64] == 52u8);
+    require_true(buffer.bytes[7u64] == 18u8);
+
+    // 4-byte big-endian write of 0x11223344 at offset 8
+    require_true(|encoder_mod|::write_unsigned_bytes(@mutable buffer, 8u64, 4u64, false, 287454020u64) == |encoder_mod|::ENCODE_OK);
+    require_true(buffer.bytes[8u64] == 17u8);
+    require_true(buffer.bytes[9u64] == 34u8);
+    require_true(buffer.bytes[10u64] == 51u8);
+    require_true(buffer.bytes[11u64] == 68u8);
+
+    // Bitfield write: 12-bit value 0x0abc at destination_lsb=4 in 32-bit LE container at offset 12
+    // Preserves low nibble 0xe (14) and high bits 0xeeee.
+    require_true(|encoder_mod|::write_bitfield_value(@mutable buffer, 12u64, 32u64, true, 4u64, 0u64, 12u64, 2748u64) == |encoder_mod|::ENCODE_OK);
+    // Low byte: (0xc << 4) | 0xe = 0xce = 206; second byte: 0xab = 171; high bytes stay 0xee = 238
+    require_true(buffer.bytes[12u64] == 206u8);
+    require_true(buffer.bytes[13u64] == 171u8);
+    require_true(buffer.bytes[14u64] == 238u8);
+    require_true(buffer.bytes[15u64] == 238u8);
+
+    // Out-of-bounds write refused
+    require_true(|encoder_mod|::write_unsigned_bytes(@mutable buffer, 14u64, 4u64, true, 1u64) == |encoder_mod|::ENCODE_OUT_OF_BOUNDS);
+}

@@ -1,0 +1,200 @@
+/*
+source-to-psi/driver/native_export_data/native_export_contracts.omg:
+1:1 Omega port of exported data-const validation, foreign callable contract
+checking (no unwinding Trap crash routes, no suspension), pure-data shared
+library anchor admission, and PrivateCallbackSlot binding / relocation
+resolution from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_export_data.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const EXPORT_OK: u8 = 0u8;
+public const EXPORT_MISSING_CONST_DECL: u8 = 1u8;
+public const EXPORT_RESTRICTED_MULTIPLICITY: u8 = 2u8;
+public const EXPORT_MISSING_UNDERLYING_TYPE: u8 = 3u8;
+public const EXPORT_NOT_LAYOUT_STORAGE: u8 = 4u8;
+public const EXPORT_NOT_CLOSED_RECORD: u8 = 5u8;
+public const EXPORT_OPEN_GENERIC_RECORD: u8 = 6u8;
+
+public const FOREIGN_CALLABLE_OK: u8 = 0u8;
+public const FOREIGN_CALLABLE_MISSING_LOWERED: u8 = 1u8;
+public const FOREIGN_CALLABLE_MISSING_TERMINAL: u8 = 2u8;
+public const FOREIGN_CALLABLE_NON_ABORT_CRASH: u8 = 3u8;
+public const FOREIGN_CALLABLE_MAY_SUSPEND: u8 = 4u8;
+
+public const CALLBACK_TARGET_OK: u8 = 0u8;
+public const CALLBACK_SLOT_SELECTION_MISMATCH: u8 = 1u8;
+public const CALLBACK_COMPETING_BINDINGS: u8 = 2u8;
+public const CALLBACK_UNBOUND: u8 = 3u8;
+public const CALLBACK_MISPLACED_PLACEMENT: u8 = 4u8;
+public const CALLBACK_NON_64BIT_POINTER: u8 = 5u8;
+public const CALLBACK_EXCEEDS_LAYOUT_SIZE: u8 = 6u8;
+
+public const CRASH_CAUSE_ABORT: u8 = 0u8;
+public const CRASH_CAUSE_TRAP: u8 = 1u8;
+
+public data ExportedDataConstCheck [copy] {
+    has_const_declaration: bool;
+    carrier_valid: bool;
+    is_unrestricted_multiplicity: bool;
+    has_underlying_type: bool;
+    is_layout_storage: bool;
+    has_closed_data_definition: bool;
+    data_type_parameter_count: u64;
+}
+
+public data ForeignCallableCheck [copy] {
+    lowered_machine_present: bool;
+    terminal_machine_present: bool;
+    may_suspend: bool;
+}
+
+public data PrivateCallbackDemandCheck [copy] {
+    has_slot_binding: bool;
+    slot_selection_matches: bool;
+    slot_binding_symbol_id: u64;
+    has_provider_binding: bool;
+    provider_binding_symbol_id: u64;
+    placement_count: u64;
+    placement_is_at: bool;
+    placement_offset: u64;
+    pointer_size: u64;
+    layout_byte_size: u64;
+}
+
+public data PrivateCallbackTargetOutcome [copy] {
+    status: u8;
+    target_symbol_id: u64;
+}
+
+// Mirrors `validate_exported_data_const`.
+public machine validate_exported_data_const(
+    check: ExportedDataConstCheck
+) -> u8
+    reaches none
+{
+    match !check.has_const_declaration {
+        true -> EXPORT_MISSING_CONST_DECL,
+        false ->
+            match !check.carrier_valid || !check.is_unrestricted_multiplicity {
+                true -> EXPORT_RESTRICTED_MULTIPLICITY,
+                false ->
+                    match !check.has_underlying_type {
+                        true -> EXPORT_MISSING_UNDERLYING_TYPE,
+                        false ->
+                            match !check.is_layout_storage {
+                                true -> EXPORT_NOT_LAYOUT_STORAGE,
+                                false ->
+                                    match !check.has_closed_data_definition {
+                                        true -> EXPORT_NOT_CLOSED_RECORD,
+                                        false ->
+                                            match check.data_type_parameter_count > 0u64 {
+                                                true -> EXPORT_OPEN_GENERIC_RECORD,
+                                                false -> EXPORT_OK
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `ensure_data_only_shared_library_anchor` trigger condition.
+public machine needs_data_only_shared_library_anchor(
+    export_machines_empty: bool,
+    export_constant_count: u64,
+    callback_binding_count: u64
+) -> bool
+    reaches none
+{
+    export_machines_empty && export_constant_count > 0u64 && callback_binding_count == 0u64
+}
+
+// Mirrors `check_foreign_callable_contract`.
+public machine check_foreign_callable_contract(
+    check: ForeignCallableCheck,
+    crash_causes: @[u8]
+) -> u8
+    reaches none
+{
+    match !check.lowered_machine_present {
+        true -> FOREIGN_CALLABLE_MISSING_LOWERED,
+        false ->
+            match !check.terminal_machine_present {
+                true -> FOREIGN_CALLABLE_MISSING_TERMINAL,
+                false ->
+                    match has_non_abort_crash(crash_causes, 0u64) {
+                        true -> FOREIGN_CALLABLE_NON_ABORT_CRASH,
+                        false ->
+                            match check.may_suspend {
+                                true -> FOREIGN_CALLABLE_MAY_SUSPEND,
+                                false -> FOREIGN_CALLABLE_OK
+                            }
+                    }
+            }
+    }
+
+    machine has_non_abort_crash(
+        crash_causes: @[u8],
+        cause_index: u64
+    ) -> bool
+        reaches none
+        requires cause_index <= crash_causes.length
+        terminates by crash_causes.length - cause_index
+    {
+        match cause_index == crash_causes.length {
+            true -> false,
+            false ->
+                match crash_causes[cause_index] != CRASH_CAUSE_ABORT {
+                    true -> true,
+                    false -> has_non_abort_crash(crash_causes, cause_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `encode_plan_laid_storage`'s `PrivateCallbackSlot` resolution and
+// relocation placement validation.
+public machine resolve_private_callback_target(
+    demand: PrivateCallbackDemandCheck
+) -> PrivateCallbackTargetOutcome
+    reaches none
+{
+    match demand.has_slot_binding && !demand.slot_selection_matches {
+        true -> PrivateCallbackTargetOutcome {
+                status: CALLBACK_SLOT_SELECTION_MISMATCH,
+                target_symbol_id: 0u64
+            },
+        false ->
+            match demand.has_slot_binding && demand.has_provider_binding && demand.slot_binding_symbol_id != demand.provider_binding_symbol_id {
+                true -> PrivateCallbackTargetOutcome { status: CALLBACK_COMPETING_BINDINGS, target_symbol_id: 0u64 },
+                false -> {
+                    let has_target: bool = demand.has_slot_binding || demand.has_provider_binding;
+                    let target_symbol_id: u64 = match demand.has_slot_binding {
+                        true -> demand.slot_binding_symbol_id,
+                        false -> demand.provider_binding_symbol_id
+                    };
+                    match !has_target {
+                        true -> PrivateCallbackTargetOutcome { status: CALLBACK_UNBOUND, target_symbol_id: 0u64 },
+                        false ->
+                            match demand.placement_count != 1u64 || !demand.placement_is_at {
+                                true -> PrivateCallbackTargetOutcome { status: CALLBACK_MISPLACED_PLACEMENT, target_symbol_id: 0u64 },
+                                false ->
+                                    match demand.pointer_size != 8u64 {
+                                        true -> PrivateCallbackTargetOutcome { status: CALLBACK_NON_64BIT_POINTER, target_symbol_id: 0u64 },
+                                        false ->
+                                            match demand.layout_byte_size < 8u64 || demand.placement_offset > demand.layout_byte_size - 8u64 {
+                                                true -> PrivateCallbackTargetOutcome { status: CALLBACK_EXCEEDS_LAYOUT_SIZE, target_symbol_id: 0u64 },
+                                                false -> PrivateCallbackTargetOutcome {
+                                                        status: CALLBACK_TARGET_OK,
+                                                        target_symbol_id: target_symbol_id
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
