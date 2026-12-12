@@ -673,7 +673,7 @@ impl TerminalExecution<'_> {
         argument: &StructuralArgument,
         selected: &TerminalStructuralValue,
     ) -> Result<ByteSequenceBinding, TerminalInterpretError> {
-        if let Some(source) = self.byte_descriptor_source(argument, selected)? {
+        if let Some(source) = self.byte_descriptor_source(argument, selected, false)? {
             return match source {
                 ByteDescriptorSource::Stored(binding) => Ok(binding),
                 ByteDescriptorSource::CapturedReferent(binding) => {
@@ -726,17 +726,28 @@ impl TerminalExecution<'_> {
         selected: &TerminalStructuralValue,
     ) -> Result<Option<ByteSequenceBinding>, TerminalInterpretError> {
         Ok(self
-            .byte_descriptor_source(argument, selected)?
+            .byte_descriptor_source(argument, selected, false)?
             .map(|source| match source {
                 ByteDescriptorSource::Stored(binding)
                 | ByteDescriptorSource::CapturedReferent(binding) => binding,
             }))
     }
 
+    pub(crate) fn require_released_byte_descriptor(
+        &self,
+        argument: &StructuralArgument,
+        selected: &TerminalStructuralValue,
+    ) -> Result<(), TerminalInterpretError> {
+        self.byte_descriptor_source(argument, selected, true)?
+            .map(|_| ())
+            .ok_or(malformed())
+    }
+
     fn byte_descriptor_source(
         &self,
         argument: &StructuralArgument,
         selected: &TerminalStructuralValue,
+        releasing: bool,
     ) -> Result<Option<ByteDescriptorSource>, TerminalInterpretError> {
         if argument.access == StructuralAccess::WriteOnlyBorrow
             || !self
@@ -842,7 +853,11 @@ impl TerminalExecution<'_> {
             )?;
             let field = live_field_by_identity(fields, *identity).ok_or(malformed())?;
             if field.field_type.byte_sequence_carrier().is_some() {
-                let (cell, _) = self.readable_byte_field(argument.place, prefix, field.id)?;
+                let (cell, _) = if releasing {
+                    self.released_byte_field(argument.place, prefix, field.id)?
+                } else {
+                    self.readable_byte_field(argument.place, prefix, field.id)?
+                };
                 let bytes = self.structural_byte_sequence_fields.require(&cell)?;
                 return Ok(Some(ByteDescriptorSource::Stored(
                     bytes.clone().with_descriptor_home(selected.clone()),

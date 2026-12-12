@@ -1540,12 +1540,7 @@ impl TerminalExecution<'_> {
         };
         let view = declaration.shape.is_view_descriptor();
         if declaration.shape.is_borrowed_byte_carrier() {
-            if self
-                .retained_byte_descriptor_binding(&argument, &carrier)?
-                .is_none()
-            {
-                return Err(malformed());
-            }
+            self.require_released_byte_descriptor(&argument, &carrier)?;
         } else if view {
             self.element_view_argument(&argument, &carrier)?;
         } else {
