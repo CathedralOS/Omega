@@ -402,7 +402,7 @@ public machine proof_evidence_type_signature_prefix(
     let top0: u64 = copy_roots(ctx, @mutable pending[..], 0u64);
     pending[top0] = expected;
     mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    walk(terms, eff, decls, ind_meta, @mutable pending[..], top0 + 1u64, @mutable visited[..], 0u64, 512u32)
+    walk(terms, eff, decls, ind_meta, @mutable pending[..], top0 + 1u64, @mutable visited[..], 0u64, 256u64)
 
     machine zero_u32_128(
         buf: @mutable [u32],
@@ -478,34 +478,40 @@ public machine proof_evidence_type_signature_prefix(
         top: u64,
         visited: @mutable [u64],
         required: u64,
-        fuel: u32
+        rem_unvisited: u64
     ) -> PrefixTrimResult
-        requires eff <= terms.length && ind_meta.length == decls.length && pending.length == 128u64 && top <= 128u64 && visited.length == 4u64
-        terminates by fuel
+        requires eff <= terms.length
+            && ind_meta.length == decls.length
+            && pending.length == 128u64
+            && top <= 128u64
+            && visited.length == 4u64
+            && rem_unvisited <= 256u64
+        terminates by 129u64 * rem_unvisited + top
     {
-        transition fuel == 0u32 {
-            true -> PrefixTrimResult {
-                    status: |tc|::TYPE_ERR_STEP_CEILING,
-                    required_prefix: required
-                },
-            _ ->
-                match top == 0u64 {
-                    true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
+        match top == 0u64 {
+            true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
+            _ -> {
+                let nt: u64 = top - 1u64;
+                let h: u32 = pending[nt];
+                let hi: u64 = h as u64;
+                match hi >= eff || hi >= 256u64 {
+                    true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
                     _ -> {
-                        let nt: u64 = top - 1u64;
-                        let h: u32 = pending[nt];
-                        let hi: u64 = h as u64;
-                        match hi >= eff || hi >= 256u64 {
+                        let word: u64 = hi / 64u64;
+                        let bit: u64 = 1u64 << (hi % 64u64);
+                        match word >= 4u64 {
                             true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
-                            _ -> {
-                                let word: u64 = hi / 64u64;
-                                let bit: u64 = 1u64 << (hi % 64u64);
-                                match word >= 4u64 {
-                                    true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
+                            _ ->
+                                match (visited[word] & bit) != 0u64 {
+                                    true -> walk(terms, eff, decls, ind_meta, pending, nt, visited, required, rem_unvisited),
                                     _ ->
-                                        match (visited[word] & bit) != 0u64 {
-                                            true -> walk(terms, eff, decls, ind_meta, pending, nt, visited, required, fuel - 1u32),
+                                        match rem_unvisited == 0u64 {
+                                            true -> PrefixTrimResult {
+                                                    status: |tc|::TYPE_ERR_STEP_CEILING,
+                                                    required_prefix: required
+                                                },
                                             _ -> {
+                                                let next_rem: u64 = rem_unvisited - 1u64;
                                                 visited[word] = visited[word] | bit;
                                                 let node: |tw|::TermNode = terms[hi];
                                                 match node.tag == |tw|::TERM_DUMMY {
@@ -555,23 +561,13 @@ public machine proof_evidence_type_signature_prefix(
                                                                                             nt + 2u64,
                                                                                             visited,
                                                                                             req2,
-                                                                                            fuel - 1u32
+                                                                                            next_rem
                                                                                         )
                                                                                     }
                                                                                 },
                                                                             _ -> {
                                                                                 pending[nt] = row.ty;
-                                                                                walk(
-                                                                                    terms,
-                                                                                    eff,
-                                                                                    decls,
-                                                                                    ind_meta,
-                                                                                    pending,
-                                                                                    nt + 1u64,
-                                                                                    visited,
-                                                                                    req2,
-                                                                                    fuel - 1u32
-                                                                                )
+                                                                                walk(terms, eff, decls, ind_meta, pending, nt + 1u64, visited, req2, next_rem)
                                                                             }
                                                                         }
                                                                     }
@@ -587,7 +583,15 @@ public machine proof_evidence_type_signature_prefix(
                                                                         },
                                                                     _ -> {
                                                                         let new_top: u64 = push_children(node, 0u64, cc, pending, nt);
-                                                                        walk(terms, eff, decls, ind_meta, pending, new_top, visited, required, fuel - 1u32)
+                                                                        match 129u64 * next_rem + new_top < 129u64 * rem_unvisited + top {
+                                                                            false ->
+                                                                                PrefixTrimResult {
+                                                                                    status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                                                                    required_prefix: required
+                                                                                },
+                                                                            _ ->
+                                                                                walk(terms, eff, decls, ind_meta, pending, new_top, visited, required, next_rem)
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -596,10 +600,10 @@ public machine proof_evidence_type_signature_prefix(
                                             }
                                         }
                                 }
-                            }
                         }
                     }
                 }
+            }
         }
     }
 }

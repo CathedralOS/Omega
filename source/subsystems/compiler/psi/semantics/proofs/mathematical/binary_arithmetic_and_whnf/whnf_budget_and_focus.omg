@@ -77,79 +77,78 @@ machine try_direct_redex(
     }
 }
 
-machine whnf_unwind_step(
+machine whnf_step(
     nodes: @[TermNode],
     frames: @mutable [u32],
+    cap: u64,
     sp: u64,
+    focusing: bool,
     current: u32,
-    budget: u32,
-    fuel: u64
+    budget: u64,
+    pot: u64
 ) -> WhnfResult
-    requires sp <= frames.length
-    terminates by fuel
+    requires cap <= frames.length && cap <= 65536u64 && sp <= cap && budget <= 4294967295u64 && pot <= 131073u64
+    terminates by 131074u64 * budget + pot
 {
-    match fuel == 0u64 {
-        true -> WhnfResult { status: 1u8, term: current, remaining_steps: budget },
+    match focusing {
+        true -> {
+            let c64: u64 = current as u64;
+            match c64 >= nodes.length {
+                true -> WhnfResult { status: 2u8, term: current, remaining_steps: budget as u32 },
+                false -> {
+                    let focus: FocusResult = weak_head_focus(nodes[c64]);
+                    match focus.has_focus {
+                        true ->
+                            match sp >= cap || pot == 0u64 {
+                                true -> WhnfResult { status: 3u8, term: current, remaining_steps: budget as u32 },
+                                false -> {
+                                    frames[sp] = current;
+                                    whnf_step(nodes, frames, cap, sp + 1u64, true, focus.child, budget, pot - 1u64)
+                                }
+                            },
+                        false ->
+                            match 131074u64 * budget + sp < 131074u64 * budget + pot {
+                                true -> whnf_step(nodes, frames, cap, sp, false, current, budget, sp),
+                                false -> WhnfResult { status: 3u8, term: current, remaining_steps: budget as u32 }
+                            }
+                    }
+                }
+            }
+        },
         false ->
             match sp == 0u64 {
-                true -> WhnfResult { status: 0u8, term: current, remaining_steps: budget },
+                true -> WhnfResult { status: 0u8, term: current, remaining_steps: budget as u32 },
                 false -> {
                     let top: u64 = sp - 1u64;
                     let parent_id: u32 = frames[top];
                     let p64: u64 = parent_id as u64;
                     let c64: u64 = current as u64;
                     match p64 >= nodes.length || c64 >= nodes.length {
-                        true -> WhnfResult { status: 2u8, term: current, remaining_steps: budget },
+                        true -> WhnfResult { status: 2u8, term: current, remaining_steps: budget as u32 },
                         false -> {
                             let redex: DirectRedex = try_direct_redex(nodes[p64], nodes[c64]);
                             match redex.matched {
                                 true ->
-                                    match budget == 0u32 {
+                                    match budget == 0u64 {
                                         true -> WhnfResult { status: 1u8, term: current, remaining_steps: 0u32 },
-                                        false -> whnf_focus_step(nodes, frames, top, redex.next_term, budget - 1u32, fuel - 1u64)
+                                        false -> {
+                                            let next_pot: u64 = 65537u64 + (cap - top);
+                                            match next_pot <= 131073u64 && 131074u64 * (budget - 1u64) + next_pot < 131074u64 * budget + pot {
+                                                true -> whnf_step(nodes, frames, cap, top, true, redex.next_term, budget - 1u64, next_pot),
+                                                false -> WhnfResult { status: 3u8, term: current, remaining_steps: budget as u32 }
+                                            }
+                                        }
                                     },
-                                false -> whnf_unwind_step(nodes, frames, top, parent_id, budget, fuel - 1u64)
+                                false ->
+                                    match pot == 0u64 {
+                                        true -> WhnfResult { status: 3u8, term: current, remaining_steps: budget as u32 },
+                                        false -> whnf_step(nodes, frames, cap, top, false, parent_id, budget, pot - 1u64)
+                                    }
                             }
                         }
                     }
                 }
             }
-    }
-}
-
-machine whnf_focus_step(
-    nodes: @[TermNode],
-    frames: @mutable [u32],
-    sp: u64,
-    current: u32,
-    budget: u32,
-    fuel: u64
-) -> WhnfResult
-    requires sp <= frames.length
-    terminates by fuel
-{
-    match fuel == 0u64 {
-        true -> WhnfResult { status: 1u8, term: current, remaining_steps: budget },
-        false -> {
-            let c64: u64 = current as u64;
-            match c64 >= nodes.length {
-                true -> WhnfResult { status: 2u8, term: current, remaining_steps: budget },
-                false -> {
-                    let focus: FocusResult = weak_head_focus(nodes[c64]);
-                    match focus.has_focus {
-                        true ->
-                            match sp >= frames.length {
-                                true -> WhnfResult { status: 3u8, term: current, remaining_steps: budget },
-                                false -> {
-                                    frames[sp] = current;
-                                    whnf_focus_step(nodes, frames, sp + 1u64, focus.child, budget, fuel - 1u64)
-                                }
-                            },
-                        false -> whnf_unwind_step(nodes, frames, sp, current, budget, fuel - 1u64)
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -166,7 +165,13 @@ public machine whnf_reduce_closed(
             let first_focus: FocusResult = weak_head_focus(nodes[r64]);
             match first_focus.has_focus {
                 false -> WhnfResult { status: 0u8, term: root, remaining_steps: budget_steps },
-                true -> whnf_focus_step(nodes, frames, 0u64, root, budget_steps, 128u64)
+                true -> {
+                    let cap: u64 = match frames.length <= 65536u64 {
+                        true -> frames.length,
+                        false -> 65536u64
+                    };
+                    whnf_step(nodes, frames, cap, 0u64, true, root, budget_steps as u64, 65537u64 + cap)
+                }
             }
         }
     }
