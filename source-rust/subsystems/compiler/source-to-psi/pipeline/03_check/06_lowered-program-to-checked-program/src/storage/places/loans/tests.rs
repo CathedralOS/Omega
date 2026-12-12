@@ -162,6 +162,35 @@ machine entry(rows: @mutable [Row], index: u64, flag: bool) -> u64 {
 }
 
 #[test]
+fn returning_a_second_indexed_reference_preserves_its_element_selection() {
+    let source = r#"
+data Row { value: u64; }
+data Group { rows: [Row; 8]; }
+data Table { groups: [Group; 8]; }
+
+machine get(group: @Group, index: u64) -> @Row
+    requires index < 8
+{
+    (@group.rows[index])
+}
+machine read(row: @Row) -> u64 {
+    row.value
+}
+machine entry(table: @Table, outer: u64, inner: u64) -> u64
+    requires outer < 8 && inner < 8
+{
+    let row: @Row = get(@table.groups[outer], inner);
+    read(row)
+}
+"#;
+    let verdict = judge_entry(source);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "following an element returned by an indexed caller: {verdict:?}"
+    );
+}
+
+#[test]
 fn reborrowing_nested_field_windows_preserves_the_caller_index() {
     let source = r#"
 data Row { bytes: [u8; 8]; length: u64; }
