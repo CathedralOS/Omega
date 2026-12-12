@@ -21,6 +21,96 @@ machine expect(
     }
 }
 
+// Slot 0 inherits every later service. Each later service inherits
+// its predecessors except slot 0, so there are 190 edges and no cycle.
+machine fill_dense_hierarchy(
+    services: @mutable [|bs|::ServiceDeclRow],
+    slot: u64,
+    earlier_parents: u64
+) -> u64
+    requires services.length == 20u64 && slot > 0u64 && slot <= 20u64
+    terminates by 20u64 - slot
+{
+    transition slot < 20u64 {
+        true -> {
+            services[slot] = |bs|::ServiceDeclRow {
+                service_id: (slot + 1u64) as u32,
+                parents_mask: earlier_parents
+            };
+            fill_dense_hierarchy(services, slot + 1u64, earlier_parents | (1u64 << slot))
+        },
+        _ -> earlier_parents
+    }
+}
+
+machine dense_service_hierarchy_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    mutable services: [|bs|::ServiceDeclRow; 20];
+    let parents: u64 = fill_dense_hierarchy(@mutable services[..], 1u64, 0u64);
+    services[0u64] = |bs|::ServiceDeclRow { service_id: 1u32, parents_mask: parents };
+    expect(|bs|::validate_service_hierarchy(@services[..], 20u64) == |bs|::BS_OK);
+    services[1u64].parents_mask = 1u64;
+    expect(|bs|::validate_service_hierarchy(@services[..], 20u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
+}
+
+machine fill_forward_chain(
+    services: @mutable [|bs|::ServiceDeclRow],
+    slot: u64
+) -> u64
+    requires services.length >= 64u64 && slot <= 63u64
+    terminates by 63u64 - slot
+{
+    transition slot < 63u64 {
+        true -> {
+            services[slot] = |bs|::ServiceDeclRow {
+                service_id: (slot + 1u64) as u32,
+                parents_mask: 1u64 << (slot + 1u64)
+            };
+            fill_forward_chain(services, slot + 1u64)
+        },
+        _ -> {
+            services[63u64] = |bs|::ServiceDeclRow { service_id: 64u32, parents_mask: 0u64 };
+            slot
+        }
+    }
+}
+
+machine full_width_service_mask_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    mutable services: [|bs|::ServiceDeclRow; 65];
+    _ = fill_forward_chain(@mutable services[..], 0u64);
+    let all_services: u64 = 18446744073709551615u64;
+    expect(|bs|::validate_service_hierarchy(@services[..], 64u64) == |bs|::BS_OK);
+    expect(|bs|::validate_service_contract_mask(@services[..], 64u64, all_services) == |bs|::BS_OK);
+    expect(|bs|::validate_service_contract_mask(@services[..], 64u64, 1u64 << 63u64) == |bs|::BS_OK);
+    expect(|bs|::validate_service_hierarchy(@services[..], 65u64) == |bs|::BS_ERR_CAPACITY);
+    expect(|bs|::validate_service_contract_mask(@services[..], 65u64, 0u64) == |bs|::BS_ERR_CAPACITY);
+    services[63u64].parents_mask = 1u64;
+    expect(|bs|::validate_service_hierarchy(@services[..], 64u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
+}
+
+machine service_masks_respect_active_slots_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    mutable services: [|bs|::ServiceDeclRow; 2];
+    expect(|bs|::validate_service_hierarchy(@services[..], 0u64) == |bs|::BS_OK);
+    expect(|bs|::validate_service_contract_mask(@services[..], 0u64, 0u64) == |bs|::BS_OK);
+    expect(|bs|::validate_service_contract_mask(@services[..], 0u64, 1u64) == |bs|::BS_ERR_BAD_CONTRACT_ROW);
+    expect(|bs|::validate_service_hierarchy(@services[..], 1u64) == |bs|::BS_ERR_NON_CANONICAL_IDS);
+    services[0u64] = |bs|::ServiceDeclRow { service_id: 1u32, parents_mask: 2u64 };
+    expect(|bs|::validate_service_hierarchy(@services[..], 1u64) == |bs|::BS_ERR_BAD_CONTRACT_ROW);
+    expect(|bs|::validate_service_contract_mask(@services[..], 1u64, 3u64) == |bs|::BS_ERR_BAD_CONTRACT_ROW);
+    services[1u64].service_id = 1u32;
+    expect(|bs|::validate_service_hierarchy(@services[..], 2u64) == |bs|::BS_ERR_NON_CANONICAL_IDS);
+    services[0u64].parents_mask = 1u64;
+    expect(|bs|::validate_service_hierarchy(@services[..], 1u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
+}
+
 machine body_services_inheritance_cycle_and_worklist_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
