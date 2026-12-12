@@ -56,7 +56,8 @@ struct ExecutionRows {
     main: Arc<ReachableCallableInvocations>,
     entries: Vec<(MachineId, Arc<ReachableCallableInvocations>)>,
     main_bytes: Vec<u8>,
-    entry_bytes: Vec<Vec<u8>>,
+    entry_byte_offsets: Vec<usize>,
+    entry_bytes: Vec<u8>,
 }
 
 impl NativeExecutionFacts {
@@ -88,7 +89,9 @@ impl NativeExecutionFacts {
         }
         let main_bytes = psi_declaration_encoding::invocations::encode_callable_invocations(&main)
             .map_err(NativeExecutionFactsError::Wire)?;
-        let mut entry_bytes = Vec::with_capacity(entries.len());
+        let mut entry_byte_offsets = Vec::with_capacity(entries.len() + 1);
+        entry_byte_offsets.push(0);
+        let mut entry_bytes = Vec::new();
         for (entry, summary) in &entries {
             validate_summary(summary)?;
             if summary.roots.binary_search(entry).is_err() {
@@ -96,16 +99,18 @@ impl NativeExecutionFacts {
                     "callable entry summary omits its own entry",
                 ));
             }
-            entry_bytes.push(
+            let encoded =
                 psi_declaration_encoding::invocations::encode_callable_invocations(summary)
-                    .map_err(NativeExecutionFactsError::Wire)?,
-            );
+                    .map_err(NativeExecutionFactsError::Wire)?;
+            entry_bytes.extend_from_slice(&encoded);
+            entry_byte_offsets.push(entry_bytes.len());
         }
         let rows = ExecutionRows {
             roots,
             main,
             entries,
             main_bytes,
+            entry_byte_offsets,
             entry_bytes,
         };
         let mut digest = DomainDigestEncoder::new(b"");
@@ -217,16 +222,12 @@ fn validate_summary(
 }
 
 fn encoded_len(rows: &ExecutionRows) -> usize {
-    let entries_bytes: usize = rows
-        .entry_bytes
-        .iter()
-        .map(|bytes| 8 + 8 + bytes.len())
-        .sum();
+    let entries_bytes = rows.entries.len() * (8 + 8) + rows.entry_bytes.len();
     NATIVE_EXECUTION_FACTS_DOMAIN.len()
         + 32
         + 2
         + 32
-        + 8
+        + 4
         + 32
         + 40
         + 8
@@ -248,7 +249,10 @@ fn encode(rows: &ExecutionRows, mut write: impl FnMut(&[u8])) {
     write(&(rows.main_bytes.len() as u64).to_le_bytes());
     write(&rows.main_bytes);
     write(&(rows.entries.len() as u64).to_le_bytes());
-    for ((entry, _), bytes) in rows.entries.iter().zip(&rows.entry_bytes) {
+    for (entry_index, (entry, _)) in rows.entries.iter().enumerate() {
+        let byte_start = rows.entry_byte_offsets[entry_index];
+        let byte_end = rows.entry_byte_offsets[entry_index + 1];
+        let bytes = &rows.entry_bytes[byte_start..byte_end];
         write(&entry.get().to_le_bytes());
         write(&(bytes.len() as u64).to_le_bytes());
         write(bytes);
