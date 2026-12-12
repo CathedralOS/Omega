@@ -8,7 +8,7 @@ use machine_code::physical_stack::{
     PhysicalStackFunction, PhysicalStackProgram,
 };
 use selected_instructions::{
-    MachineEncodedStackEffect, SelectedCallTarget, SelectedInstructionKind,
+    MachineEncodedStackEffect, SelectedCallTarget, SelectedInstructionKind, terminator_instruction,
 };
 use semantic_vocabulary::InvocationSite;
 use target::Architecture;
@@ -42,6 +42,30 @@ pub fn plan_physical_stack_program_for_entry(
     // rosters in one order, and frame layout derives its rows from the
     // allocated roster in that order, so row `index` of each names one machine.
     let layouts = &frame.frame.plan().functions;
+    let functions_sorted_by_machine = program.functions.iter().is_sorted_by_key(|row| row.machine);
+    let has_retained_function = |target: semantic_vocabulary::MachineId| -> bool {
+        let probe = target.get().saturating_sub(1) as usize;
+        if let Some(function) = program.functions.get(probe)
+            && function.machine == target
+        {
+            return true;
+        }
+        if functions_sorted_by_machine {
+            let mut lo = 0usize;
+            let mut hi = program.functions.len();
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                match program.functions[mid].machine.cmp(&target) {
+                    std::cmp::Ordering::Equal => return true,
+                    std::cmp::Ordering::Less => lo = mid + 1,
+                    std::cmp::Ordering::Greater => hi = mid,
+                }
+            }
+            false
+        } else {
+            program.function(target).is_some()
+        }
+    };
     let mut functions = Vec::with_capacity(program.functions.len());
     for (index, function) in program.functions.iter().enumerate() {
         let layout = layouts
@@ -80,7 +104,7 @@ pub fn plan_physical_stack_program_for_entry(
             sorted.sort_by_key(|call| call.instruction);
             sorted
         });
-        let mut calls = Vec::new();
+        let mut calls = Vec::with_capacity(function.calls.len());
         for instruction in function.instructions_and_terminators() {
             let Some(selected_target) = instruction.kind.call_target() else {
                 continue;
@@ -153,7 +177,7 @@ pub fn plan_physical_stack_program_for_entry(
                     _ => return Err("physical call changed its retained target"),
                 };
             for &target in targets {
-                if program.function(target).is_none() {
+                if !has_retained_function(target) {
                     return Err("physical stack call target has no retained function");
                 }
                 calls.push(PhysicalStackCall {
@@ -164,14 +188,25 @@ pub fn plan_physical_stack_program_for_entry(
                 local = local.max(edge_caller_live_bytes);
             }
         }
-        let roster = if function.normalized_foreign_calls.is_empty() {
-            SelectedInstructionRoster::default()
+        let roster = if function.normalized_foreign_calls.len() <= 4 {
+            None
         } else {
-            SelectedInstructionRoster::new(function.blocks.iter())
+            Some(SelectedInstructionRoster::new(function.blocks.iter()))
         };
         let mut foreign_calls = Vec::with_capacity(function.normalized_foreign_calls.len());
         for call in &function.normalized_foreign_calls {
-            if !roster.contains(call.instruction) {
+            let retained = if let Some(roster) = roster.as_ref() {
+                roster.contains(call.instruction)
+            } else {
+                function
+                    .blocks
+                    .instruction_block(call.instruction)
+                    .is_some()
+                    || function.blocks.iter().any(|block| {
+                        terminator_instruction(&block.terminator).id == call.instruction
+                    })
+            };
+            if !retained {
                 return Err("physical foreign call has no retained instruction");
             }
             let binding = &call.call.binding;

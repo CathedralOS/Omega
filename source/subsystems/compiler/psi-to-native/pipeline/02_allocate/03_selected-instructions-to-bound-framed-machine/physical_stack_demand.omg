@@ -1,0 +1,707 @@
+// Physical stack demand projection from allocated instructions, frame geometry,
+// and closed call contracts.
+// Mirrors `src/frame_planning/stack_demand/physical.rs` 1:1.
+
+use instruction_roster.omg as ir;
+
+public const STACK_OK: u8 = 0u8;
+public const STACK_ERR_FRAME_EXCEEDS_U32: u8 = 1u8;
+public const STACK_ERR_PEAK_OVERFLOW: u8 = 2u8;
+public const STACK_ERR_CALL_OVERFLOW: u8 = 3u8;
+public const STACK_ERR_NO_CALL_CONTRACT: u8 = 4u8;
+public const STACK_ERR_CHANGED_TARGET: u8 = 5u8;
+public const STACK_ERR_LOST_REACHED_CALLABLE: u8 = 6u8;
+public const STACK_ERR_UNRESOLVED_CALLABLE: u8 = 7u8;
+public const STACK_ERR_MISSING_TARGET_FUNCTION: u8 = 8u8;
+public const STACK_ERR_FOREIGN_MISSING_INST: u8 = 9u8;
+public const STACK_ERR_FOREIGN_OVERFLOW: u8 = 10u8;
+public const STACK_ERR_FOREIGN_EXCEEDS_U32: u8 = 11u8;
+public const STACK_ERR_INSTALLED_CALLABLE: u8 = 12u8;
+public const STACK_ERR_OUTPUT_CAPACITY: u8 = 13u8;
+
+public const CALL_KIND_NONE: u8 = 0u8;
+public const CALL_KIND_MACHINE: u8 = 1u8;
+public const CALL_KIND_CALLABLE: u8 = 2u8;
+
+public const OWNER_OPERATION: u8 = 0u8;
+public const OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
+public const OWNER_EXTERNAL_COMPLETION: u8 = 2u8;
+public const OWNER_CLEANUP_ACTION: u8 = 3u8;
+public const OWNER_INSTALLATION: u8 = 4u8;
+
+public const U32_MAX_U64: u64 = 4294967295u64;
+
+public data SelectedCallInstRow [copy] {
+    instruction_id: u32;
+    call_kind: u8;
+    is_tail_call: bool;
+    selected_target_or_contract: u64;
+}
+
+public data CallContractRow [copy] {
+    instruction_id: u32;
+    call_kind: u8;
+    owner_kind: u8;
+    owner_id: u64;
+    target_or_contract: u64;
+    callable_targets_resolved: bool;
+    callable_site_present: bool;
+    callable_targets_start: u64;
+    callable_targets_len: u64;
+}
+
+public data ForeignCallInputRow [copy] {
+    instruction_id: u32;
+    is_system_call: bool;
+}
+
+public data PhysicalStackCallOut [copy] {
+    target_machine: u64;
+    owner_kind: u8;
+    owner_id: u64;
+    caller_live_bytes: u32;
+}
+
+public data PhysicalForeignStackOut [copy] {
+    instruction_id: u32;
+    caller_live_bytes: u32;
+}
+
+public data FunctionStackPlanResult [copy] {
+    error: u8;
+    local_bytes: u32;
+    call_count: u64;
+    foreign_call_count: u64;
+}
+
+public machine architecture_linkage_bytes(
+    is_x86_64: bool
+) -> u32 {
+    match is_x86_64 {
+        true -> 8u32,
+        _ -> 0u32
+    }
+}
+
+public machine is_sorted_machine_ids(
+    machine_ids: @[u64]
+) -> bool {
+    transition machine_ids.length <= 1u64 {
+        true -> true,
+        _ -> check_loop(machine_ids, 1u64)
+    }
+
+    machine check_loop(
+        ids: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            true ->
+                match ids[idx - 1u64] > ids[idx] {
+                    true -> false,
+                    _ -> check_loop(ids, idx + 1u64)
+                },
+            _ -> true
+        }
+    }
+}
+
+machine bsearch_machine_id(
+    ids: @[u64],
+    target: u64,
+    lo: u64,
+    span: u64
+) -> bool
+    requires lo <= ids.length && span <= ids.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= ids.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u64 = ids[mid];
+                    match cur == target {
+                        true -> true,
+                        _ ->
+                            match cur < target {
+                                true -> {
+                                    let rem: u64 = span - half;
+                                    transition rem >= 1u64 {
+                                        true -> bsearch_machine_id(ids, target, mid + 1u64, rem - 1u64),
+                                        _ -> false
+                                    }
+                                },
+                                _ -> bsearch_machine_id(ids, target, lo, half)
+                            }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine linear_has_machine_id(
+    ids: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= ids.length
+    terminates by ids.length - idx
+{
+    transition idx < ids.length {
+        true ->
+            match ids[idx] == target {
+                true -> true,
+                _ -> linear_has_machine_id(ids, target, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+// O(1) dense probe, O(log F) binary search when sorted, linear fallback otherwise.
+public machine has_retained_function(
+    machine_ids: @[u64],
+    sorted: bool,
+    target: u64
+) -> bool {
+    match target > 0u64 {
+        true -> {
+            let probe: u64 = target -1u64;
+            transition probe < machine_ids.length {
+                true ->
+                    match machine_ids[probe] == target {
+                        true -> true,
+                        _ ->
+                            match sorted {
+                                true -> bsearch_machine_id(machine_ids, target, 0u64, machine_ids.length),
+                                _ -> linear_has_machine_id(machine_ids, target, 0u64)
+                            }
+                    },
+                _ ->
+                    match sorted {
+                        true -> bsearch_machine_id(machine_ids, target, 0u64, machine_ids.length),
+                        _ -> linear_has_machine_id(machine_ids, target, 0u64)
+                    }
+            }
+        },
+        _ ->
+            match sorted {
+                true -> bsearch_machine_id(machine_ids, target, 0u64, machine_ids.length),
+                _ -> linear_has_machine_id(machine_ids, target, 0u64)
+            }
+    }
+}
+
+// Lower-bound lookup in `contracts` sorted by `instruction_id`.
+machine find_call_contract(
+    contracts: @[CallContractRow],
+    inst_id: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= contracts.length && span <= contracts.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= contracts.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match contracts[mid].instruction_id < inst_id {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem >= 1u64 {
+                                true -> find_call_contract(contracts, inst_id, mid + 1u64, rem - 1u64),
+                                _ -> lo
+                            }
+                        },
+                        _ -> find_call_contract(contracts, inst_id, lo, half)
+                    }
+                },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine emit_target_list(
+    machine_ids: @[u64],
+    machines_sorted: bool,
+    targets: @[u64],
+    idx: u64,
+    owner_kind: u8,
+    owner_id: u64,
+    edge_caller_live_bytes: u32,
+    out_calls: @mutable [PhysicalStackCallOut],
+    out_idx: u64,
+    local: u32
+) -> FunctionStackPlanResult
+    requires idx <= targets.length && out_idx <= out_calls.length
+    terminates by targets.length - idx
+{
+    transition idx < targets.length {
+        true -> {
+            let tgt: u64 = targets[idx];
+            match !has_retained_function(machine_ids, machines_sorted, tgt) {
+                true -> FunctionStackPlanResult {
+                        error: STACK_ERR_MISSING_TARGET_FUNCTION,
+                        local_bytes: local,
+                        call_count: out_idx,
+                        foreign_call_count: 0u64
+                    },
+                _ -> {
+                    transition out_idx < out_calls.length {
+                        true -> {
+                            out_calls[out_idx] = PhysicalStackCallOut {
+                                target_machine: tgt,
+                                owner_kind: owner_kind,
+                                owner_id: owner_id,
+                                caller_live_bytes: edge_caller_live_bytes
+                            };
+                            let next_local: u32 = match edge_caller_live_bytes > local {
+                                true -> edge_caller_live_bytes,
+                                _ -> local
+                            };
+                            emit_target_list(
+                                machine_ids,
+                                machines_sorted,
+                                targets,
+                                idx + 1u64,
+                                owner_kind,
+                                owner_id,
+                                edge_caller_live_bytes,
+                                out_calls,
+                                out_idx + 1u64,
+                                next_local
+                            )
+                        },
+                        _ -> FunctionStackPlanResult {
+                                error: STACK_ERR_OUTPUT_CAPACITY,
+                                local_bytes: local,
+                                call_count: out_idx,
+                                foreign_call_count: 0u64
+                            }
+                    }
+                }
+            }
+        },
+        _ -> FunctionStackPlanResult {
+                error: STACK_OK,
+                local_bytes: local,
+                call_count: out_idx,
+                foreign_call_count: 0u64
+            }
+    }
+}
+
+machine process_calls_loop(
+    machine_ids: @[u64],
+    machines_sorted: bool,
+    function_reached: bool,
+    caller_live_bytes: u32,
+    insts: @[SelectedCallInstRow],
+    contracts_sorted: @[CallContractRow],
+    callable_targets_pool: @[u64],
+    idx: u64,
+    out_calls: @mutable [PhysicalStackCallOut],
+    out_idx: u64,
+    local: u32
+) -> FunctionStackPlanResult
+    requires idx <= insts.length && out_idx <= out_calls.length
+    terminates by insts.length - idx
+{
+    transition idx < insts.length {
+        true -> {
+            let inst: SelectedCallInstRow = insts[idx];
+            match inst.call_kind == CALL_KIND_NONE {
+                true ->
+                    process_calls_loop(
+                        machine_ids,
+                        machines_sorted,
+                        function_reached,
+                        caller_live_bytes,
+                        insts,
+                        contracts_sorted,
+                        callable_targets_pool,
+                        idx + 1u64,
+                        out_calls,
+                        out_idx,
+                        local
+                    ),
+                _ -> {
+                    let edge_live: u32 = match inst.is_tail_call {
+                        true -> 0u32,
+                        _ -> caller_live_bytes
+                    };
+                    let c_idx: u64 = find_call_contract(contracts_sorted, inst.instruction_id, 0u64, contracts_sorted.length);
+                    transition c_idx < contracts_sorted.length {
+                        true -> {
+                            let c: CallContractRow = contracts_sorted[c_idx];
+                            match c.instruction_id != inst.instruction_id {
+                                true ->
+                                    FunctionStackPlanResult {
+                                        error: STACK_ERR_NO_CALL_CONTRACT,
+                                        local_bytes: local,
+                                        call_count: out_idx,
+                                        foreign_call_count: 0u64
+                                    },
+                                _ ->
+                                    match c.call_kind != inst.call_kind || c.target_or_contract != inst.selected_target_or_contract {
+                                        true ->
+                                            FunctionStackPlanResult {
+                                                error: STACK_ERR_CHANGED_TARGET,
+                                                local_bytes: local,
+                                                call_count: out_idx,
+                                                foreign_call_count: 0u64
+                                            },
+                                        _ ->
+                                            match c.call_kind == CALL_KIND_MACHINE {
+                                                true ->
+                                                    match !has_retained_function(machine_ids, machines_sorted, c.target_or_contract) {
+                                                        true ->
+                                                            FunctionStackPlanResult {
+                                                                error: STACK_ERR_MISSING_TARGET_FUNCTION,
+                                                                local_bytes: local,
+                                                                call_count: out_idx,
+                                                                foreign_call_count: 0u64
+                                                            },
+                                                        _ -> {
+                                                            transition out_idx < out_calls.length {
+                                                                true -> {
+                                                                    out_calls[out_idx] = PhysicalStackCallOut {
+                                                                        target_machine: c.target_or_contract,
+                                                                        owner_kind: c.owner_kind,
+                                                                        owner_id: c.owner_id,
+                                                                        caller_live_bytes: edge_live
+                                                                    };
+                                                                    let next_local: u32 = match edge_live > local {
+                                                                        true -> edge_live,
+                                                                        _ -> local
+                                                                    };
+                                                                    process_calls_loop(
+                                                                        machine_ids,
+                                                                        machines_sorted,
+                                                                        function_reached,
+                                                                        caller_live_bytes,
+                                                                        insts,
+                                                                        contracts_sorted,
+                                                                        callable_targets_pool,
+                                                                        idx + 1u64,
+                                                                        out_calls,
+                                                                        out_idx + 1u64,
+                                                                        next_local
+                                                                    )
+                                                                },
+                                                                _ ->
+                                                                    FunctionStackPlanResult {
+                                                                        error: STACK_ERR_OUTPUT_CAPACITY,
+                                                                        local_bytes: local,
+                                                                        call_count: out_idx,
+                                                                        foreign_call_count: 0u64
+                                                                    }
+                                                            }
+                                                        }
+                                                    },
+                                                _ ->
+                                                    // CALL_KIND_CALLABLE
+                                                    match c.owner_kind == OWNER_INSTALLATION {
+                                                        true ->
+                                                            FunctionStackPlanResult {
+                                                                error: STACK_ERR_INSTALLED_CALLABLE,
+                                                                local_bytes: local,
+                                                                call_count: out_idx,
+                                                                foreign_call_count: 0u64
+                                                            },
+                                                        _ ->
+                                                            match !c.callable_site_present {
+                                                                true ->
+                                                                    match function_reached {
+                                                                        true ->
+                                                                            FunctionStackPlanResult {
+                                                                                error: STACK_ERR_LOST_REACHED_CALLABLE,
+                                                                                local_bytes: local,
+                                                                                call_count: out_idx,
+                                                                                foreign_call_count: 0u64
+                                                                            },
+                                                                        _ ->
+                                                                            process_calls_loop(
+                                                                                machine_ids,
+                                                                                machines_sorted,
+                                                                                function_reached,
+                                                                                caller_live_bytes,
+                                                                                insts,
+                                                                                contracts_sorted,
+                                                                                callable_targets_pool,
+                                                                                idx + 1u64,
+                                                                                out_calls,
+                                                                                out_idx,
+                                                                                local
+                                                                            )
+                                                                    },
+                                                                _ ->
+                                                                    match !c.callable_targets_resolved {
+                                                                        true ->
+                                                                            FunctionStackPlanResult {
+                                                                                error: STACK_ERR_UNRESOLVED_CALLABLE,
+                                                                                local_bytes: local,
+                                                                                call_count: out_idx,
+                                                                                foreign_call_count: 0u64
+                                                                            },
+                                                                        _ -> {
+                                                                            let t_start: u64 = c.callable_targets_start;
+                                                                            let t_len: u64 = c.callable_targets_len;
+                                                                            let pool_len: u64 = callable_targets_pool.length;
+                                                                            transition t_start <= pool_len && t_len <= pool_len - t_start {
+                                                                                true -> {
+                                                                                    let tgt_end: u64 = t_start + t_len;
+                                                                                    let tgt_slice: @[u64] = @callable_targets_pool[t_start..tgt_end];
+                                                                                    let emitted: FunctionStackPlanResult = emit_target_list(
+                                                                                        machine_ids,
+                                                                                        machines_sorted,
+                                                                                        tgt_slice,
+                                                                                        0u64,
+                                                                                        c.owner_kind,
+                                                                                        c.owner_id,
+                                                                                        edge_live,
+                                                                                        out_calls,
+                                                                                        out_idx,
+                                                                                        local
+                                                                                    );
+                                                                                    transition emitted.error == STACK_OK && emitted.call_count <= out_calls.length {
+                                                                                        true ->
+                                                                                            process_calls_loop(
+                                                                                                machine_ids,
+                                                                                                machines_sorted,
+                                                                                                function_reached,
+                                                                                                caller_live_bytes,
+                                                                                                insts,
+                                                                                                contracts_sorted,
+                                                                                                callable_targets_pool,
+                                                                                                idx + 1u64,
+                                                                                                out_calls,
+                                                                                                emitted.call_count,
+                                                                                                emitted.local_bytes
+                                                                                            ),
+                                                                                        _ -> emitted
+                                                                                    }
+                                                                                },
+                                                                                _ ->
+                                                                                    FunctionStackPlanResult {
+                                                                                        error: STACK_ERR_UNRESOLVED_CALLABLE,
+                                                                                        local_bytes: local,
+                                                                                        call_count: out_idx,
+                                                                                        foreign_call_count: 0u64
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        },
+                        _ -> FunctionStackPlanResult {
+                                error: STACK_ERR_NO_CALL_CONTRACT,
+                                local_bytes: local,
+                                call_count: out_idx,
+                                foreign_call_count: 0u64
+                            }
+                    }
+                }
+            }
+        },
+        _ -> FunctionStackPlanResult {
+                error: STACK_OK,
+                local_bytes: local,
+                call_count: out_idx,
+                foreign_call_count: 0u64
+            }
+    }
+}
+
+machine process_foreign_calls_loop(
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    linkage: u32,
+    roster_rows: @[|ir|::RosterRow],
+    roster_meta: |ir|::RosterMeta,
+    foreign_inputs: @[ForeignCallInputRow],
+    idx: u64,
+    out_foreign: @mutable [PhysicalForeignStackOut],
+    local_bytes: u32,
+    call_count: u64
+) -> FunctionStackPlanResult
+    requires idx <= foreign_inputs.length && foreign_inputs.length <= out_foreign.length
+    terminates by foreign_inputs.length - idx
+{
+    transition idx < foreign_inputs.length {
+        true -> {
+            let fc: ForeignCallInputRow = foreign_inputs[idx];
+            match !|ir|::roster_contains(roster_rows, roster_meta, fc.instruction_id) {
+                true ->
+                    FunctionStackPlanResult {
+                        error: STACK_ERR_FOREIGN_MISSING_INST,
+                        local_bytes: local_bytes,
+                        call_count: call_count,
+                        foreign_call_count: idx
+                    },
+                _ ->
+                    match frame_size_bytes < red_zone_resident_bytes {
+                        true ->
+                            FunctionStackPlanResult {
+                                error: STACK_ERR_FOREIGN_OVERFLOW,
+                                local_bytes: local_bytes,
+                                call_count: call_count,
+                                foreign_call_count: idx
+                            },
+                        _ -> {
+                            let base: u64 = frame_size_bytes - red_zone_resident_bytes;
+                            let link_add: u64 = match fc.is_system_call {
+                                true -> 0u64,
+                                _ -> linkage as u64
+                            };
+                            match link_add > 18446744073709551615u64 - base {
+                                true ->
+                                    FunctionStackPlanResult {
+                                        error: STACK_ERR_FOREIGN_OVERFLOW,
+                                        local_bytes: local_bytes,
+                                        call_count: call_count,
+                                        foreign_call_count: idx
+                                    },
+                                _ -> {
+                                    let committed: u64 = base + link_add;
+                                    match committed > U32_MAX_U64 {
+                                        true ->
+                                            FunctionStackPlanResult {
+                                                error: STACK_ERR_FOREIGN_EXCEEDS_U32,
+                                                local_bytes: local_bytes,
+                                                call_count: call_count,
+                                                foreign_call_count: idx
+                                            },
+                                        _ -> {
+                                            out_foreign[idx] = PhysicalForeignStackOut {
+                                                instruction_id: fc.instruction_id,
+                                                caller_live_bytes: committed as u32
+                                            };
+                                            process_foreign_calls_loop(
+                                                frame_size_bytes,
+                                                red_zone_resident_bytes,
+                                                linkage,
+                                                roster_rows,
+                                                roster_meta,
+                                                foreign_inputs,
+                                                idx + 1u64,
+                                                out_foreign,
+                                                local_bytes,
+                                                call_count
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> FunctionStackPlanResult {
+                error: STACK_OK,
+                local_bytes: local_bytes,
+                call_count: call_count,
+                foreign_call_count: idx
+            }
+    }
+}
+
+// Mirrors per-function planning inside `plan_physical_stack_program_for_entry`.
+public machine plan_function_physical_stack(
+    is_x86_64: bool,
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    temporary_bytes: u32,
+    function_reached: bool,
+    machine_ids: @[u64],
+    machines_sorted: bool,
+    insts: @[SelectedCallInstRow],
+    contracts_sorted: @[CallContractRow],
+    callable_targets_pool: @[u64],
+    roster_rows: @[|ir|::RosterRow],
+    roster_meta: |ir|::RosterMeta,
+    foreign_inputs: @[ForeignCallInputRow],
+    out_calls: @mutable [PhysicalStackCallOut],
+    out_foreign: @mutable [PhysicalForeignStackOut]
+) -> FunctionStackPlanResult
+    requires foreign_inputs.length <= out_foreign.length
+{
+    match frame_size_bytes > U32_MAX_U64 {
+        true -> FunctionStackPlanResult {
+                error: STACK_ERR_FRAME_EXCEEDS_U32,
+                local_bytes: 0u32,
+                call_count: 0u64,
+                foreign_call_count: 0u64
+            },
+        _ -> {
+            let frame_bytes: u32 = frame_size_bytes as u32;
+            let linkage: u32 = architecture_linkage_bytes(is_x86_64);
+            match temporary_bytes > 4294967295u32 - frame_bytes {
+                true -> FunctionStackPlanResult {
+                        error: STACK_ERR_PEAK_OVERFLOW,
+                        local_bytes: 0u32,
+                        call_count: 0u64,
+                        foreign_call_count: 0u64
+                    },
+                _ ->
+                    match linkage > 4294967295u32 - frame_bytes {
+                        true -> FunctionStackPlanResult {
+                                error: STACK_ERR_CALL_OVERFLOW,
+                                local_bytes: 0u32,
+                                call_count: 0u64,
+                                foreign_call_count: 0u64
+                            },
+                        _ -> {
+                            let init_local: u32 = frame_bytes + temporary_bytes;
+                            let caller_live_bytes: u32 = frame_bytes + linkage;
+                            let calls_res: FunctionStackPlanResult = process_calls_loop(
+                                machine_ids,
+                                machines_sorted,
+                                function_reached,
+                                caller_live_bytes,
+                                insts,
+                                contracts_sorted,
+                                callable_targets_pool,
+                                0u64,
+                                out_calls,
+                                0u64,
+                                init_local
+                            );
+                            match calls_res.error != STACK_OK {
+                                true -> calls_res,
+                                _ ->
+                                    process_foreign_calls_loop(
+                                        frame_size_bytes,
+                                        red_zone_resident_bytes,
+                                        linkage,
+                                        roster_rows,
+                                        roster_meta,
+                                        foreign_inputs,
+                                        0u64,
+                                        out_foreign,
+                                        calls_res.local_bytes,
+                                        calls_res.call_count
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

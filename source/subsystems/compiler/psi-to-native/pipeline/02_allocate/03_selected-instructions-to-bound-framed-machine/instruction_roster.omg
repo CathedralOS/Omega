@@ -1,0 +1,431 @@
+// Find a function's selected instructions by id without rescanning its blocks.
+// Mirrors `src/frame_planning/instruction_roster/mod.rs` 1:1.
+
+public data RosterRow [copy] {
+    instruction_id: u32;
+    block_index: u32;
+    row_index: u32;
+    terminator: bool;
+}
+
+public data RosterMeta [copy] {
+    len: u64;
+    has_dense_base: bool;
+    dense_base: u32;
+    unique_ids: bool;
+}
+
+public data RosterRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data RosterMatch [copy] {
+    found: bool;
+    block_index: u32;
+    row_index: u32;
+    terminator: bool;
+}
+
+machine scan_sorted_and_unique(
+    rows: @[RosterRow],
+    len: u64,
+    idx: u64,
+    prev_id: u32,
+    sorted: bool,
+    unique_ids: bool
+) -> u8
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    // Returns bitmask: bit 0 = sorted, bit 1 = unique_ids.
+    transition idx < len {
+        true -> {
+            let cur_id: u32 = rows[idx].instruction_id;
+            let next_sorted: bool = sorted && cur_id >= prev_id;
+            let next_unique: bool = unique_ids && cur_id > prev_id;
+            scan_sorted_and_unique(rows, len, idx + 1u64, cur_id, next_sorted, next_unique)
+        },
+        _ -> {
+            let s_bit: u8 = match sorted {
+                true -> 1u8,
+                _ -> 0u8
+            };
+            let u_bit: u8 = match unique_ids {
+                true -> 2u8,
+                _ -> 0u8
+            };
+            s_bit | u_bit
+        }
+    }
+}
+
+// Stable insertion sort by `instruction_id` (preserves block order for duplicate ids).
+machine insert_row_stable(
+    rows: @mutable [RosterRow],
+    pos: u64,
+    key: RosterRow
+)
+    requires pos < rows.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev: RosterRow = rows[pos - 1u64];
+            match prev.instruction_id > key.instruction_id {
+                true -> {
+                    rows[pos] = prev;
+                    insert_row_stable(rows, pos - 1u64, key)
+                },
+                _ -> {
+                    rows[pos] = key;
+                }
+            }
+        },
+        _ -> {
+            rows[0u64] = key;
+        }
+    }
+}
+
+machine stable_sort_rows_loop(
+    rows: @mutable [RosterRow],
+    len: u64,
+    idx: u64
+)
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let key: RosterRow = rows[idx];
+            insert_row_stable(rows, idx, key);
+            stable_sort_rows_loop(rows, len, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine check_unique_sorted(
+    rows: @[RosterRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len && idx > 0u64 {
+        true ->
+            match rows[idx - 1u64].instruction_id == rows[idx].instruction_id {
+                true -> false,
+                _ -> check_unique_sorted(rows, len, idx + 1u64)
+            },
+        _ -> true
+    }
+}
+
+// Mirrors `SelectedInstructionRoster::new`: detects already-sorted/unique rows,
+// stably sorts if needed, and computes `dense_base` for O(1) direct indexing.
+public machine build_instruction_roster(
+    rows: @mutable [RosterRow],
+    len: u64
+) -> RosterMeta
+    requires len <= rows.length
+{
+    transition len == 0u64 {
+        true -> RosterMeta {
+                len: 0u64,
+                has_dense_base: false,
+                dense_base: 0u32,
+                unique_ids: true
+            },
+        _ -> {
+            let first_id: u32 = rows[0u64].instruction_id;
+            let flags: u8 = scan_sorted_and_unique(rows, len, 1u64, first_id, true, true);
+            let was_sorted: bool = (flags & 1u8) != 0u8;
+            let unique_ids: bool = match was_sorted {
+                true -> (flags & 2u8) != 0u8,
+                _ -> {
+                    stable_sort_rows_loop(rows, len, 1u64);
+                    check_unique_sorted(rows, len, 1u64)
+                }
+            };
+            let sorted_first: u32 = rows[0u64].instruction_id;
+            let sorted_last: u32 = rows[len - 1u64].instruction_id;
+            let is_dense: bool = unique_ids && sorted_last >= sorted_first && ((sorted_last - sorted_first) as u64) + 1u64 == len;
+            RosterMeta {
+                len: len,
+                has_dense_base: is_dense,
+                dense_base: match is_dense {
+                    true -> sorted_first,
+                    _ -> 0u32
+                },
+                unique_ids: unique_ids
+            }
+        }
+    }
+}
+
+machine partition_point_rows(
+    rows: @[RosterRow],
+    len: u64,
+    target_id: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires len <= rows.length && lo <= len && span <= len - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= len - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match rows[mid].instruction_id < target_id {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem >= 1u64 {
+                                true -> partition_point_rows(rows, len, target_id, mid + 1u64, rem - 1u64),
+                                _ -> lo
+                            }
+                        },
+                        _ -> partition_point_rows(rows, len, target_id, lo, half)
+                    }
+                },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine count_equal_ids(
+    rows: @[RosterRow],
+    len: u64,
+    target_id: u32,
+    idx: u64
+) -> u64
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true ->
+            match rows[idx].instruction_id == target_id {
+                true -> count_equal_ids(rows, len, target_id, idx + 1u64),
+                _ -> idx
+            },
+        _ -> idx
+    }
+}
+
+// Mirrors `SelectedInstructionRoster::rows(id)`: O(1) dense lookup, O(log N)
+// unique binary search, or lower-bound range scan for duplicate ids.
+public machine roster_rows_range(
+    rows: @[RosterRow],
+    meta: RosterMeta,
+    id: u32
+) -> RosterRange {
+    let eff_len: u64 = match meta.len <= rows.length {
+        true -> meta.len,
+        _ -> rows.length
+    };
+    match meta.has_dense_base {
+        true ->
+            match id >= meta.dense_base {
+                true -> {
+                    let offset: u64 = (id - meta.dense_base) as u64;
+                    transition offset < eff_len {
+                        true -> RosterRange { start: offset, end: offset + 1u64 },
+                        _ -> RosterRange { start: 0u64, end: 0u64 }
+                    }
+                },
+                _ -> RosterRange { start: 0u64, end: 0u64 }
+            },
+        _ -> {
+            let start: u64 = partition_point_rows(rows, eff_len, id, 0u64, eff_len);
+            transition start < eff_len {
+                true ->
+                    match rows[start].instruction_id == id {
+                        true ->
+                            match meta.unique_ids {
+                                true -> RosterRange { start: start, end: start + 1u64 },
+                                _ -> RosterRange {
+                                        start: start,
+                                        end: count_equal_ids(rows, eff_len, id, start + 1u64)
+                                    }
+                            },
+                        _ -> RosterRange { start: start, end: start }
+                    },
+                _ -> RosterRange { start: start, end: start }
+            }
+        }
+    }
+}
+
+public machine roster_contains(
+    rows: @[RosterRow],
+    meta: RosterMeta,
+    id: u32
+) -> bool {
+    let r: RosterRange = roster_rows_range(rows, meta, id);
+    r.start < r.end
+}
+
+public machine roster_instruction_or_terminator(
+    rows: @[RosterRow],
+    meta: RosterMeta,
+    id: u32
+) -> RosterMatch {
+    let r: RosterRange = roster_rows_range(rows, meta, id);
+    transition r.start < r.end && r.start < rows.length {
+        true -> {
+            let row: RosterRow = rows[r.start];
+            RosterMatch {
+                found: true,
+                block_index: row.block_index,
+                row_index: row.row_index,
+                terminator: row.terminator
+            }
+        },
+        _ -> RosterMatch {
+                found: false,
+                block_index: 0u32,
+                row_index: 0u32,
+                terminator: false
+            }
+    }
+}
+
+machine find_first_body_row(
+    rows: @[RosterRow],
+    idx: u64,
+    end: u64
+) -> RosterMatch
+    requires end <= rows.length && idx <= end
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let row: RosterRow = rows[idx];
+            match !row.terminator {
+                true -> RosterMatch {
+                        found: true,
+                        block_index: row.block_index,
+                        row_index: row.row_index,
+                        terminator: false
+                    },
+                _ -> find_first_body_row(rows, idx + 1u64, end)
+            }
+        },
+        _ -> RosterMatch {
+                found: false,
+                block_index: 0u32,
+                row_index: 0u32,
+                terminator: false
+            }
+    }
+}
+
+public machine roster_body_instruction(
+    rows: @[RosterRow],
+    meta: RosterMeta,
+    id: u32
+) -> RosterMatch {
+    let r: RosterRange = roster_rows_range(rows, meta, id);
+    transition r.start <= r.end && r.end <= rows.length {
+        true -> find_first_body_row(rows, r.start, r.end),
+        _ -> RosterMatch {
+                found: false,
+                block_index: 0u32,
+                row_index: 0u32,
+                terminator: false
+            }
+    }
+}
+
+public machine roster_unique(
+    rows: @[RosterRow],
+    meta: RosterMeta,
+    id: u32
+) -> RosterMatch {
+    let r: RosterRange = roster_rows_range(rows, meta, id);
+    transition r.start < r.end && r.end == r.start + 1u64 && r.start < rows.length {
+        true -> {
+            let row: RosterRow = rows[r.start];
+            RosterMatch {
+                found: true,
+                block_index: row.block_index,
+                row_index: row.row_index,
+                terminator: row.terminator
+            }
+        },
+        _ -> RosterMatch {
+                found: false,
+                block_index: 0u32,
+                row_index: 0u32,
+                terminator: false
+            }
+    }
+}
+
+machine find_unique_body_row(
+    rows: @[RosterRow],
+    idx: u64,
+    end: u64,
+    seen: bool,
+    found_row: RosterMatch
+) -> RosterMatch
+    requires end <= rows.length && idx <= end
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let row: RosterRow = rows[idx];
+            match !row.terminator {
+                true ->
+                    match seen {
+                        true -> RosterMatch {
+                                found: false,
+                                block_index: 0u32,
+                                row_index: 0u32,
+                                terminator: false
+                            },
+                        _ ->
+                            find_unique_body_row(
+                                rows,
+                                idx + 1u64,
+                                end,
+                                true,
+                                RosterMatch {
+                                    found: true,
+                                    block_index: row.block_index,
+                                    row_index: row.row_index,
+                                    terminator: false
+                                }
+                            )
+                    },
+                _ -> find_unique_body_row(rows, idx + 1u64, end, seen, found_row)
+            }
+        },
+        _ -> found_row
+    }
+}
+
+public machine roster_unique_body_instruction(
+    rows: @[RosterRow],
+    meta: RosterMeta,
+    id: u32
+) -> RosterMatch {
+    let r: RosterRange = roster_rows_range(rows, meta, id);
+    transition r.start <= r.end && r.end <= rows.length {
+        true -> find_unique_body_row(rows, r.start, r.end, false, RosterMatch { found: false, block_index: 0u32, row_index: 0u32, terminator: false }),
+        _ -> RosterMatch {
+                found: false,
+                block_index: 0u32,
+                row_index: 0u32,
+                terminator: false
+            }
+    }
+}

@@ -1,5 +1,7 @@
+use instruction_roster.omg as ir;
 use invariants.omg as inv;
 use physical_facts.omg as pf;
+use physical_stack_demand.omg as psd;
 
 public trait AllocateRegistersTests {
     machine run()
@@ -144,4 +146,243 @@ public machine test_frame_layout_and_physical_facts()
     require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_ok[..]) == |pf|::HW_ENTRY_OK);
     require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_ret[..]) == |pf|::HW_ENTRY_ERR_ORDINARY_RETURN);
     require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_none[..]) == |pf|::HW_ENTRY_ERR_NO_PRIVILEGED_STOP);
+}
+
+public machine test_instruction_roster_dense_sparse_and_duplicates()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    // 1. Dense sorted roster (ids 10, 11, 12) -> O(1) dense_base fast path.
+    mutable dense_rows: [|ir|::RosterRow; 3] = [
+        |ir|::RosterRow {
+            instruction_id: 10u32,
+            block_index: 0u32,
+            row_index: 0u32,
+            terminator: false
+        },
+        |ir|::RosterRow {
+            instruction_id: 11u32,
+            block_index: 0u32,
+            row_index: 1u32,
+            terminator: false
+        },
+        |ir|::RosterRow {
+            instruction_id: 12u32,
+            block_index: 0u32,
+            row_index: 2u32,
+            terminator: true
+        }
+    ];
+    let dense_meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable dense_rows[..], 3u64);
+    require_ok(dense_meta.has_dense_base && dense_meta.dense_base == 10u32 && dense_meta.unique_ids);
+    require_ok(|ir|::roster_contains(@dense_rows[..], dense_meta, 11u32));
+    require_ok(!|ir|::roster_contains(@dense_rows[..], dense_meta, 9u32));
+    require_ok(!|ir|::roster_contains(@dense_rows[..], dense_meta, 13u32));
+    let m12: |ir|::RosterMatch = |ir|::roster_unique(@dense_rows[..], dense_meta, 12u32);
+    require_ok(m12.found && m12.terminator && m12.row_index == 2u32);
+    require_ok(!|ir|::roster_body_instruction(@dense_rows[..], dense_meta, 12u32).found);
+
+    // 2. Unsorted roster with duplicate id (5 appears as terminator in block 0, body in block 1).
+    mutable dup_rows: [|ir|::RosterRow; 4] = [
+        |ir|::RosterRow {
+            instruction_id: 20u32,
+            block_index: 0u32,
+            row_index: 0u32,
+            terminator: false
+        },
+        |ir|::RosterRow {
+            instruction_id: 5u32,
+            block_index: 0u32,
+            row_index: 1u32,
+            terminator: true
+        },
+        |ir|::RosterRow {
+            instruction_id: 5u32,
+            block_index: 1u32,
+            row_index: 0u32,
+            terminator: false
+        },
+        |ir|::RosterRow {
+            instruction_id: 12u32,
+            block_index: 1u32,
+            row_index: 1u32,
+            terminator: true
+        }
+    ];
+    let dup_meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable dup_rows[..], 4u64);
+    require_ok(!dup_meta.has_dense_base && !dup_meta.unique_ids);
+    // First match preserves block order (block 0 terminator).
+    let first5: |ir|::RosterMatch = |ir|::roster_instruction_or_terminator(@dup_rows[..], dup_meta, 5u32);
+    require_ok(first5.found && first5.block_index == 0u32 && first5.terminator);
+    // body_instruction skips terminator and finds block 1 body row.
+    let body5: |ir|::RosterMatch = |ir|::roster_body_instruction(@dup_rows[..], dup_meta, 5u32);
+    require_ok(body5.found && body5.block_index == 1u32 && !body5.terminator);
+    // unique fails for duplicated id 5, but unique_body_instruction succeeds since only 1 body row has id 5.
+    require_ok(!|ir|::roster_unique(@dup_rows[..], dup_meta, 5u32).found);
+    let ubody5: |ir|::RosterMatch = |ir|::roster_unique_body_instruction(@dup_rows[..], dup_meta, 5u32);
+    require_ok(ubody5.found && ubody5.block_index == 1u32);
+    let u20: |ir|::RosterMatch = |ir|::roster_unique(@dup_rows[..], dup_meta, 20u32);
+    require_ok(u20.found && u20.block_index == 0u32 && u20.row_index == 0u32);
+}
+
+public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    // Sparse sorted machine roster: [2, 5, 9].
+    let machines: [u64; 3] = [2u64, 5u64, 9u64];
+    require_ok(|psd|::is_sorted_machine_ids(@machines[..]));
+    require_ok(|psd|::has_retained_function(@machines[..], true, 5u64));
+    require_ok(!|psd|::has_retained_function(@machines[..], true, 4u64));
+
+    mutable roster_rows: [|ir|::RosterRow; 4] = [
+        |ir|::RosterRow {
+            instruction_id: 1u32,
+            block_index: 0u32,
+            row_index: 0u32,
+            terminator: false
+        },
+        |ir|::RosterRow {
+            instruction_id: 2u32,
+            block_index: 0u32,
+            row_index: 1u32,
+            terminator: false
+        },
+        |ir|::RosterRow {
+            instruction_id: 3u32,
+            block_index: 0u32,
+            row_index: 2u32,
+            terminator: false
+        },
+        |ir|::RosterRow {
+            instruction_id: 4u32,
+            block_index: 0u32,
+            row_index: 3u32,
+            terminator: true
+        }
+    ];
+    let roster_meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable roster_rows[..], 4u64);
+
+    // Inst 1: direct call to machine 5 (x86_64 linkage=8 -> caller_live=40).
+    // Inst 2: resolved callable to machines [2, 9] (caller_live=40).
+    // Inst 3: foreign call (non-syscall: frame 32 - red_zone 16 + linkage 8 = 24).
+    // Inst 4: tail call to machine 5 (edge caller_live = 0).
+    let insts: [|psd|::SelectedCallInstRow; 4] = [
+        |psd|::SelectedCallInstRow {
+            instruction_id: 1u32,
+            call_kind: |psd|::CALL_KIND_MACHINE,
+            is_tail_call: false,
+            selected_target_or_contract: 5u64
+        },
+        |psd|::SelectedCallInstRow {
+            instruction_id: 2u32,
+            call_kind: |psd|::CALL_KIND_CALLABLE,
+            is_tail_call: false,
+            selected_target_or_contract: 77u64
+        },
+        |psd|::SelectedCallInstRow {
+            instruction_id: 3u32,
+            call_kind: |psd|::CALL_KIND_NONE,
+            is_tail_call: false,
+            selected_target_or_contract: 0u64
+        },
+        |psd|::SelectedCallInstRow {
+            instruction_id: 4u32,
+            call_kind: |psd|::CALL_KIND_MACHINE,
+            is_tail_call: true,
+            selected_target_or_contract: 5u64
+        }
+    ];
+    let contracts: [|psd|::CallContractRow; 3] = [
+        |psd|::CallContractRow {
+            instruction_id: 1u32,
+            call_kind: |psd|::CALL_KIND_MACHINE,
+            owner_kind: |psd|::OWNER_OPERATION,
+            owner_id: 10u64,
+            target_or_contract: 5u64,
+            callable_targets_resolved: false,
+            callable_site_present: false,
+            callable_targets_start: 0u64,
+            callable_targets_len: 0u64
+        },
+        |psd|::CallContractRow {
+            instruction_id: 2u32,
+            call_kind: |psd|::CALL_KIND_CALLABLE,
+            owner_kind: |psd|::OWNER_OPERATION,
+            owner_id: 11u64,
+            target_or_contract: 77u64,
+            callable_targets_resolved: true,
+            callable_site_present: true,
+            callable_targets_start: 0u64,
+            callable_targets_len: 2u64
+        },
+        |psd|::CallContractRow {
+            instruction_id: 4u32,
+            call_kind: |psd|::CALL_KIND_MACHINE,
+            owner_kind: |psd|::OWNER_OPERATION,
+            owner_id: 12u64,
+            target_or_contract: 5u64,
+            callable_targets_resolved: false,
+            callable_site_present: false,
+            callable_targets_start: 0u64,
+            callable_targets_len: 0u64
+        }
+    ];
+    let target_pool: [u64; 2] = [2u64, 9u64];
+    let foreign_in: [|psd|::ForeignCallInputRow; 2] = [
+        |psd|::ForeignCallInputRow { instruction_id: 3u32, is_system_call: false },
+        |psd|::ForeignCallInputRow { instruction_id: 3u32, is_system_call: true }
+    ];
+    mutable out_calls: [|psd|::PhysicalStackCallOut; 8];
+    mutable out_foreign: [|psd|::PhysicalForeignStackOut; 4];
+
+    let res: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack(
+        true,
+        32u64,
+        16u64,
+        4u32,
+        true,
+        @machines[..],
+        true,
+        @insts[..],
+        @contracts[..],
+        @target_pool[..],
+        @roster_rows[..],
+        roster_meta,
+        @foreign_in[..],
+        @mutable out_calls[..],
+        @mutable out_foreign[..]
+    );
+    // local = max(32 + 4 = 36, caller_live = 32 + 8 = 40) = 40; 4 calls emitted (1 + 2 + 1).
+    require_ok(res.error == |psd|::STACK_OK);
+    require_ok(res.local_bytes == 40u32);
+    require_ok(res.call_count == 4u64);
+    require_ok(res.foreign_call_count == 2u64);
+    require_ok(out_calls[0u64].target_machine == 5u64 && out_calls[0u64].caller_live_bytes == 40u32);
+    require_ok(out_calls[1u64].target_machine == 2u64 && out_calls[2u64].target_machine == 9u64);
+    require_ok(out_calls[3u64].target_machine == 5u64 && out_calls[3u64].caller_live_bytes == 0u32);
+    // Non-syscall foreign: 32 - 16 + 8 = 24; syscall foreign: 32 - 16 + 0 = 16.
+    require_ok(out_foreign[0u64].caller_live_bytes == 24u32);
+    require_ok(out_foreign[1u64].caller_live_bytes == 16u32);
+
+    // Missing foreign instruction is rejected cleanly.
+    let bad_foreign: [|psd|::ForeignCallInputRow; 1] = [|psd|::ForeignCallInputRow { instruction_id: 99u32, is_system_call: false }];
+    let bad_res: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack(
+        false,
+        32u64,
+        0u64,
+        0u32,
+        true,
+        @machines[..],
+        true,
+        @insts[..],
+        @contracts[..],
+        @target_pool[..],
+        @roster_rows[..],
+        roster_meta,
+        @bad_foreign[..],
+        @mutable out_calls[..],
+        @mutable out_foreign[..]
+    );
+    require_ok(bad_res.error == |psd|::STACK_ERR_FOREIGN_MISSING_INST);
 }
