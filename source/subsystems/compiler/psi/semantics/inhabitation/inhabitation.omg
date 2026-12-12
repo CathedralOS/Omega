@@ -99,7 +99,6 @@ public machine find_type_index(
 data Propagation {
     type_empty: [bool; 64];
     cases_left: [u8; 64];
-    case_owner: [u8; 128];
     queue: [u8; 64];
     first_link: [u16; 64];
     previous_link: [u16; 256];
@@ -252,6 +251,7 @@ public machine solve_inhabitation(
     }
 
     machine notify_case(
+        owner: u64,
         case_index: u64,
         propagation: @mutable Propagation,
         case_empty: @mutable [bool],
@@ -262,13 +262,11 @@ public machine solve_inhabitation(
         ensures result <= MAX_TYPES
     {
         transition {
-            case_index >= MAX_CASES -> queue_length,
+            owner >= MAX_TYPES || case_index >= MAX_CASES -> queue_length,
             case_empty[case_index] -> queue_length,
             _ -> {
                 case_empty[case_index] = true;
-                let owner: u64 = propagation.case_owner[case_index] as u64;
                 transition {
-                    owner >= MAX_TYPES -> queue_length,
                     propagation.cases_left[owner] == 0u8 -> queue_length,
                     _ -> {
                         let remaining: u8 = propagation.cases_left[owner] - 1u8;
@@ -306,10 +304,9 @@ public machine solve_inhabitation(
                     false -> queue_length,
                     _ -> {
                         let slot: u64 = base_case + case_index;
-                        propagation.case_owner[slot] = owner as u8;
                         case_empty[slot] = false;
                         let next_length: u64 = match (excluded_mask & bit_u64(case_index)) != 0u64 {
-                            true -> notify_case(slot, propagation, case_empty, queue_length),
+                            true -> notify_case(owner, slot, propagation, case_empty, queue_length),
                             _ -> queue_length
                         };
                         init_cases_for_type(owner, base_case, count, excluded_mask, propagation, case_empty, case_index + 1u64, next_length)
@@ -379,7 +376,7 @@ public machine solve_inhabitation(
                 let first: u64 = first_case[edge.owner_idx] as u64;
                 let end: u64 = first_case[edge.owner_idx + 1u64] as u64;
                 match edge.case_idx < MAX_CASES && first + edge.case_idx < end {
-                    true -> notify_case(first + edge.case_idx, propagation, case_empty, queue_length),
+                    true -> notify_case(edge.owner_idx, first + edge.case_idx, propagation, case_empty, queue_length),
                     false -> queue_length
                 }
             }
