@@ -53,19 +53,49 @@ pub fn object_symbol_handle_by_import_locator(
     }
 }
 
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+#[inline]
+fn write_decimal_u64(mut value: u64, dst: &mut [u8]) -> usize {
+    let mut digits = [0u8; 20];
+    let mut len = 0usize;
+    loop {
+        digits[len] = b'0' + (value % 10) as u8;
+        value /= 10;
+        len += 1;
+        if value == 0 {
+            break;
+        }
+    }
+    for index in 0..len {
+        dst[index] = digits[len - 1 - index];
+    }
+    len
+}
+
 pub fn private_function_symbol_name(identity: MachineFunctionIdentity) -> Option<String> {
+    const PREFIX: &[u8; 18] = b"__omega_callback_v";
     let placement = identity.callback_thunk_placement_index()?;
     let caller = identity.caller();
-    Some(format!(
-        "__omega_callback_v{}_{}_p{}",
-        caller.vocabulary_marker.get(),
-        caller.program_fingerprint,
-        placement,
-    ))
+    // Max length: 18 (prefix) + 5 (u16) + 1 ('_') + 64 (hex) + 2 ("_p") + 20 (u64) = 110.
+    let mut buf = [0u8; 110];
+    buf[..18].copy_from_slice(PREFIX);
+    let mut pos = 18 + write_decimal_u64(u64::from(caller.vocabulary_marker.get()), &mut buf[18..]);
+    buf[pos] = b'_';
+    pos += 1;
+    for &byte in caller.program_fingerprint.as_bytes() {
+        buf[pos] = HEX[(byte >> 4) as usize];
+        buf[pos + 1] = HEX[(byte & 0x0f) as usize];
+        pos += 2;
+    }
+    buf[pos] = b'_';
+    buf[pos + 1] = b'p';
+    pos += 2;
+    pos += write_decimal_u64(placement as u64, &mut buf[pos..]);
+    Some(String::from_utf8(buf[..pos].to_vec()).expect("ASCII callback symbol name"))
 }
 
 pub fn normalized_foreign_import_symbol_name(locator: &NormalizedForeignLocator) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     const PREFIX: &[u8; 23] = b"__omega_foreign_import_";
     let mut symbol_name_bytes = [0u8; 39];
     symbol_name_bytes[..23].copy_from_slice(PREFIX);
@@ -84,7 +114,6 @@ pub fn normalized_import_symbol_name(locator: target::NormalizedImportLocatorRef
             normalized_foreign_import_symbol_name(locator)
         }
         target::NormalizedImportLocatorRef::Component(locator) => {
-            const HEX: &[u8; 16] = b"0123456789abcdef";
             const PREFIX: &[u8; 25] = b"__omega_component_import_";
             let mut symbol_name_bytes = [0u8; 89];
             symbol_name_bytes[..25].copy_from_slice(PREFIX);

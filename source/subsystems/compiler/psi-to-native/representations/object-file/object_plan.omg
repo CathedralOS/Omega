@@ -185,11 +185,37 @@ public machine digest32_cmp(
     }
 }
 
-machine copy_digests(
+machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine copy_digests_is_sorted(
     dst: @mutable [[u8; 32]],
     src: @[[u8; 32]],
-    i: u64
-)
+    i: u64,
+    sorted: bool
+) -> bool
     requires src.length <= dst.length
     requires i <= src.length
     terminates by src.length - i
@@ -197,10 +223,13 @@ machine copy_digests(
     transition i < src.length {
         true -> {
             dst[i] = src[i];
-            copy_digests(dst, src, i + 1u64)
+            let next_sorted: bool = match sorted && i > 0u64 {
+                true -> digest32_cmp(@src[i - 1u64], @src[i]) <= 0i8,
+                _ -> sorted
+            };
+            copy_digests_is_sorted(dst, src, i + 1u64, next_sorted)
         },
-        _ -> {
-        }
+        _ -> sorted
     }
 }
 
@@ -279,14 +308,14 @@ machine digests_equal_and_strictly_increasing(
     {
         transition i < a.length {
             true ->
-                match digest32_cmp(@a[i], @b[i]) == 0i8 {
+                match digest32_eq(@a[i], @b[i]) {
                     true -> {
-                        let dup: bool = match i > 0u64 {
-                            true -> digest32_cmp(@a[i - 1u64], @a[i]) == 0i8,
-                            _ -> false
+                        let strictly_inc: bool = match i > 0u64 {
+                            true -> digest32_cmp(@a[i - 1u64], @a[i]) < 0i8,
+                            _ -> true
                         };
-                        match dup {
-                            true -> false,
+                        match strictly_inc {
+                            false -> false,
                             _ -> walk(a, b, i + 1u64)
                         }
                     },
@@ -326,22 +355,27 @@ machine u64_slices_eq(
     }
 }
 
-machine copy_u64s(
+machine copy_u64s_is_sorted(
     dst: @mutable [u64],
     src: @[u64],
-    i: u64
-)
+    i: u64,
+    sorted: bool
+) -> bool
     requires src.length <= dst.length
     requires i <= src.length
     terminates by src.length - i
 {
     transition i < src.length {
         true -> {
-            dst[i] = src[i];
-            copy_u64s(dst, src, i + 1u64)
+            let v: u64 = src[i];
+            dst[i] = v;
+            let next_sorted: bool = match sorted && i > 0u64 {
+                true -> src[i - 1u64] <= v,
+                _ -> sorted
+            };
+            copy_u64s_is_sorted(dst, src, i + 1u64, next_sorted)
         },
-        _ -> {
-        }
+        _ -> sorted
     }
 }
 
@@ -401,7 +435,7 @@ machine sort_u64s(
 }
 
 // Mirrors `ObjectPlan::check_bindings`, including single-import and already-sorted
-// private-reference fast paths and duplicate import digest rejection.
+// fast paths and duplicate import digest rejection.
 public machine check_bindings(
     encoded_import_digests: @[[u8; 32]],
     symbol_import_digests: @[[u8; 32]],
@@ -418,23 +452,39 @@ public machine check_bindings(
             let imp_status: u8 = match n_imp {
                 0u64 -> BINDINGS_OK,
                 1u64 ->
-                    match digest32_cmp(@encoded_import_digests[0u64], @symbol_import_digests[0u64]) == 0i8 {
+                    match digest32_eq(@encoded_import_digests[0u64], @symbol_import_digests[0u64]) {
                         true -> BINDINGS_OK,
                         _ -> BINDINGS_ERR_IMPORTS_MISMATCH
                     },
                 _ ->
-                    match n_imp <= scratch_enc.length && n_imp <= scratch_sym.length {
-                        false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
-                        true -> {
-                            copy_digests(@mutable scratch_enc[0u64..n_imp], encoded_import_digests, 0u64);
-                            copy_digests(@mutable scratch_sym[0u64..n_imp], symbol_import_digests, 0u64);
-                            sort_digests(@mutable scratch_enc[0u64..n_imp]);
-                            sort_digests(@mutable scratch_sym[0u64..n_imp]);
-                            match digests_equal_and_strictly_increasing(@scratch_enc[0u64..n_imp], @scratch_sym[0u64..n_imp]) {
-                                true -> BINDINGS_OK,
-                                _ -> BINDINGS_ERR_IMPORTS_MISMATCH
+                    match digests_equal_and_strictly_increasing(encoded_import_digests, symbol_import_digests) {
+                        true -> BINDINGS_OK,
+                        _ ->
+                            match n_imp <= scratch_enc.length && n_imp <= scratch_sym.length {
+                                false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
+                                true -> {
+                                    let enc_sorted: bool = copy_digests_is_sorted(@mutable scratch_enc[0u64..n_imp], encoded_import_digests, 0u64, true);
+                                    let sym_sorted: bool = copy_digests_is_sorted(@mutable scratch_sym[0u64..n_imp], symbol_import_digests, 0u64, true);
+                                    match !enc_sorted {
+                                        true -> {
+                                            sort_digests(@mutable scratch_enc[0u64..n_imp]);
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                    match !sym_sorted {
+                                        true -> {
+                                            sort_digests(@mutable scratch_sym[0u64..n_imp]);
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                    match digests_equal_and_strictly_increasing(@scratch_enc[0u64..n_imp], @scratch_sym[0u64..n_imp]) {
+                                        true -> BINDINGS_OK,
+                                        _ -> BINDINGS_ERR_IMPORTS_MISMATCH
+                                    }
+                                }
                             }
-                        }
                     }
             };
             match imp_status == BINDINGS_OK {
@@ -459,11 +509,16 @@ public machine check_bindings(
                         match n_ref <= scratch_refs.length {
                             false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
                             true -> {
-                                copy_u64s(@mutable scratch_refs[0u64..n_ref], function_ref_hashes, 0u64);
-                                sort_u64s(@mutable scratch_refs[0u64..n_ref]);
-                                match u64_slices_eq(@scratch_refs[0u64..n_ref], expected_private_refs) {
-                                    true -> BINDINGS_OK,
-                                    _ -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH
+                                let already_sorted: bool = copy_u64s_is_sorted(@mutable scratch_refs[0u64..n_ref], function_ref_hashes, 0u64, true);
+                                match already_sorted {
+                                    true -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH,
+                                    _ -> {
+                                        sort_u64s(@mutable scratch_refs[0u64..n_ref]);
+                                        match u64_slices_eq(@scratch_refs[0u64..n_ref], expected_private_refs) {
+                                            true -> BINDINGS_OK,
+                                            _ -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH
+                                        }
+                                    }
                                 }
                             }
                         }
