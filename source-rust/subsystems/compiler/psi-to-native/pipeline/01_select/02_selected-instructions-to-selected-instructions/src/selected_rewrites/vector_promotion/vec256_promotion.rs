@@ -781,7 +781,7 @@ fn compute_wide_chunk_liveness(
         for &b_idx in cfg.rpo.iter().rev() {
             let row_base = b_idx * words_per_block;
             out.copy_from_slice(&edge_read_bits[row_base..row_base + words_per_block]);
-            for &(_, succ) in &cfg.succs[b_idx] {
+            for &(_, succ) in cfg.succs(b_idx) {
                 let succ_base = succ * words_per_block;
                 for word_index in 0..words_per_block {
                     out[word_index] |= live_in[succ_base + word_index];
@@ -984,7 +984,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             continue;
         }
         let succs = terminator_successors(&function.blocks[p].terminator);
-        for &(edge_ord, s) in &cfg.succs[p] {
+        for &(edge_ord, s) in cfg.succs(p) {
             let Some(edge) = succs.get(edge_ord) else {
                 continue;
             };
@@ -999,7 +999,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             if cfg.reachable[s]
                 && s != entry_idx
                 && s != p
-                && cfg.incoming_edges[s].len() == 1
+                && cfg.incoming_edges(s).len() == 1
                 && structural_ok
             {
                 inherits_from_pred[s] = Some(p);
@@ -1034,7 +1034,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             if !cfg.reachable[b]
                 || b == entry_idx
                 || inherits_from_pred[b].is_some()
-                || cfg.incoming_edges[b].is_empty()
+                || cfg.incoming_edges(b).is_empty()
                 || cfg.in_call_cycle[b]
             {
                 continue;
@@ -1045,7 +1045,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             let source_block = function.blocks[b].source_block();
             let mut base_len: Option<usize> = None;
             let mut edges_ok = true;
-            for &(p, edge_ord) in &cfg.incoming_edges[b] {
+            for &(p, edge_ord) in cfg.incoming_edges(b) {
                 let succs = terminator_successors(&function.blocks[p].terminator);
                 let Some(edge) = succs.get(edge_ord) else {
                     edges_ok = false;
@@ -2008,12 +2008,12 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
 
         inheriting_succs.clear();
         inheriting_succs.extend(
-            cfg.succs[block_idx]
+            cfg.succs(block_idx)
                 .iter()
                 .filter_map(|&(_, s)| (inherits_from_pred[s] == Some(block_idx)).then_some(s)),
         );
-        let all_succs_inherit = !cfg.succs[block_idx].is_empty()
-            && inheriting_succs.len() == cfg.succs[block_idx].len();
+        let all_succs_inherit = !cfg.succs(block_idx).is_empty()
+            && inheriting_succs.len() == cfg.succs(block_idx).len();
 
         if all_succs_inherit {
             let saved = SavedVectorState {
@@ -2035,7 +2035,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             // 1. Resolve incoming vector BlockParameter arguments for every promoted successor.
             let mut resolved_edges: Vec<(usize, Vec<(&WideBlockParameter, VirtualRegisterId)>)> =
                 Vec::new();
-            for &(edge_ord, succ_idx) in &cfg.succs[block_idx] {
+            for &(edge_ord, succ_idx) in cfg.succs(block_idx) {
                 if block_vector_parameters[succ_idx].is_empty() {
                     continue;
                 }
@@ -2096,7 +2096,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     let mut needs_flush = sorted_set_contains(edge_read_slots, slot);
                     if !needs_flush {
                         if let Ok(ci) = chunks.binary_search(&(slot, offset)) {
-                            for &(_, succ_idx) in &cfg.succs[block_idx] {
+                            for &(_, succ_idx) in cfg.succs(block_idx) {
                                 if inherits_from_pred[succ_idx] == Some(block_idx) {
                                     continue;
                                 }
@@ -2109,7 +2109,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                     break;
                                 }
                             }
-                        } else if cfg.succs[block_idx]
+                        } else if cfg
+                            .succs(block_idx)
                             .iter()
                             .any(|&(_, s)| inherits_from_pred[s] != Some(block_idx))
                         {
