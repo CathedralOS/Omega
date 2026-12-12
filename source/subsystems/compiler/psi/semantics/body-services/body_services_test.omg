@@ -118,6 +118,30 @@ public machine test_all_three_machine_service_graphs()
     require_true(check_service_graphs(0u64));
 }
 
+public machine test_contract_row_checks_order_before_parent_membership()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    let services: [|bs|::ServiceNode; 4] = [
+        |bs|::ServiceNode { id: 10u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 20u64, parent_start: 0u64, parent_len: 1u64 },
+        |bs|::ServiceNode { id: 30u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 40u64, parent_start: 1u64, parent_len: 1u64 }
+    ];
+    let parent_pool: [u64; 2] = [0u64, 2u64];
+    // Parent 10 is present, but the row is out of order.
+    let misplaced_parent: [u64; 3] = [20u64, 30u64, 10u64];
+    require_true(|bs|::validate_service_row(@services[..], @parent_pool[..], @misplaced_parent[..]) == |bs|::ROW_ERR_NOT_CANONICAL);
+    let duplicate: [u64; 2] = [99u64, 99u64];
+    require_true(|bs|::validate_service_row(@services[..], @parent_pool[..], @duplicate[..]) == |bs|::ROW_ERR_NOT_CANONICAL);
+
+    // Service 30 occupies declaration slot 2 and row slot 0.
+    let subset: [u64; 2] = [30u64, 40u64];
+    require_true(|bs|::validate_service_row(@services[..], @parent_pool[..], @subset[..]) == |bs|::ROW_OK);
+    let missing: [u64; 3] = [10u64, 20u64, 40u64];
+    require_true(|bs|::validate_service_row(@services[..], @parent_pool[..], @missing[..]) == |bs|::ROW_ERR_MISSING_PARENT);
+}
+
 public machine test_cycle_through_a_parent_with_a_pending_sibling()
     satisfies BodyServicesTests::run
     crashes? Trap
@@ -341,6 +365,9 @@ public machine test_dense_lookups_predecessors_and_union_fast_paths()
     // Dense and sparse machine lookups.
     let dense_machines: [u64; 3] = [1u64, 2u64, 3u64];
     require_true(|bs|::lookup_machine_pos(@dense_machines[..], 2u64) == 1u64);
+    require_true(|bs|::lookup_machine_pos(@dense_machines[1u64..3u64], 2u64) == 0u64);
+    require_true(|bs|::lookup_machine_pos(@dense_machines[1u64..3u64], 1u64) == 2u64);
+    require_true(|bs|::lookup_machine_pos(@dense_machines[0u64..0u64], 1u64) == 0u64);
     require_true(|bs|::lookup_machine_pos(@dense_machines[..], 9u64) == 3u64);
     let sparse_machines: [u64; 3] = [5u64, 12u64, 40u64];
     require_true(|bs|::lookup_machine_pos(@sparse_machines[..], 12u64) == 1u64);

@@ -13,21 +13,23 @@ pub struct BodyServiceReaches {
     machines: Vec<MachineId>,
     rows: Vec<Vec<ServiceId>>,
 }
+
+fn machine_position(machines: &[MachineId], machine: MachineId) -> Option<usize> {
+    if let Some(slot) = machine
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && machines.get(slot) == Some(&machine)
+    {
+        return Some(slot);
+    }
+    machines.binary_search(&machine).ok()
+}
+
 impl BodyServiceReaches {
     pub fn get(&self, machine: MachineId) -> Result<&[ServiceId]> {
-        let position = machine
-            .get()
-            .checked_sub(1)
-            .and_then(|slot| usize::try_from(slot).ok())
-            .filter(|&slot| self.machines.get(slot) == Some(&machine))
-            .map_or_else(
-                || {
-                    self.machines
-                        .binary_search(&machine)
-                        .map_err(|_| "body service summary has no such machine")
-                },
-                Ok,
-            )?;
+        let position = machine_position(&self.machines, machine)
+            .ok_or("body service summary has no such machine")?;
         Ok(&self.rows[position])
     }
 }
@@ -127,6 +129,23 @@ impl<'module> ServiceParents<'module> {
             return &[];
         }
         &self.slots[self.offsets[slot]..self.offsets[slot + 1]]
+    }
+
+    fn validate_row(&self, row: &[ServiceId]) -> Result<()> {
+        // Every parent search relies on the entire row being canonical.
+        if row.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err("body service contract row is not canonical");
+        }
+        for &service in row {
+            let slot = self.position(service)?;
+            for &parent in self.parents(slot) {
+                let parent_id = self.services[parent].id;
+                if row.get(parent) != Some(&parent_id) && row.binary_search(&parent_id).is_err() {
+                    return Err("body service contract row omits an inherited parent");
+                }
+            }
+        }
+        Ok(())
     }
 
     // Retain a cursor per active service. Pending siblings stay in the pool.
@@ -250,41 +269,15 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         .iter()
         .map(|machine| machine.id)
         .collect::<Vec<_>>();
-    let machine_position = |machine: MachineId| {
-        if let Some(slot) = machine
-            .get()
-            .checked_sub(1)
-            .and_then(|slot| usize::try_from(slot).ok())
-            && machines.get(slot) == Some(&machine)
-        {
-            return Ok(slot);
-        }
-        machines
-            .binary_search(&machine)
-            .map_err(|_| "body service edge names an absent machine")
+    let callee_position = |machine| {
+        machine_position(&machines, machine).ok_or("body service edge names an absent machine")
     };
     let service_parents = ServiceParents::new(&module.interfaces.services)?;
-    let validate_row = |row: &[ServiceId]| -> Result<()> {
-        if row.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return Err("body service contract row is not canonical");
-        }
-        for service in row {
-            let position = service_parents.position(*service)?;
-            if module.interfaces.services[position]
-                .parents
-                .iter()
-                .any(|parent| row.binary_search(parent).is_err())
-            {
-                return Err("body service contract row omits an inherited parent");
-            }
-        }
-        Ok(())
-    };
     for boundary in &module.interfaces.boundary_machines {
-        validate_row(&boundary.published_service_ceiling)?;
+        service_parents.validate_row(&boundary.published_service_ceiling)?;
     }
     for contract in &module.execution.callables.contracts {
-        validate_row(&contract.envelope.service_reach)?;
+        service_parents.validate_row(&contract.envelope.service_reach)?;
     }
     let program = program()?;
     let program = program.values();
@@ -310,7 +303,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             match invocation.target {
                 CallableInvocationTarget::Machine(callee) => {
                     program.validate_actuals(machine.id, callee, invocation)?;
-                    let callee = machine_position(callee)?;
+                    let callee = callee_position(callee)?;
                     if callee != position && predecessors[callee].last() != Some(&position) {
                         predecessors[callee].push(position);
                     }
@@ -355,7 +348,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                         && let Ok(index) =
                             installed.binary_search_by_key(&boundary.id, |(id, _)| *id)
                     {
-                        let callee = machine_position(installed[index].1)?;
+                        let callee = callee_position(installed[index].1)?;
                         if callee != position && predecessors[callee].last() != Some(&position) {
                             predecessors[callee].push(position);
                         }
@@ -547,6 +540,41 @@ mod tests {
                 assert_eq!(services.as_ptr(), allocation);
             }
         }
+    }
+
+    #[test]
+    fn machine_lookup_checks_identity_at_the_dense_slot() {
+        let [first, second, third] = [1, 2, 3].map(|id| MachineId::new(id).unwrap());
+        assert_eq!(machine_position(&[first, second, third], second), Some(1));
+        assert_eq!(machine_position(&[second, third], second), Some(0));
+        assert_eq!(machine_position(&[second, third], first), None);
+        assert_eq!(machine_position(&[], first), None);
+    }
+
+    #[test]
+    fn contract_row_checks_order_before_parent_membership() {
+        let services = [
+            service(10, &[]),
+            service(20, &[10]),
+            service(30, &[]),
+            service(40, &[30]),
+        ];
+        let graph = ServiceParents::new(&services).unwrap();
+        let [first, second, third, fourth] = services.each_ref().map(|service| service.id);
+        let absent = ServiceId::new(99).unwrap();
+        let unordered = Err("body service contract row is not canonical");
+        assert_eq!(graph.validate_row(&[second, third, first]), unordered);
+        assert_eq!(graph.validate_row(&[absent, absent]), unordered);
+        assert_eq!(
+            graph.validate_row(&[absent]),
+            Err("body service row names an absent service")
+        );
+        assert_eq!(graph.validate_row(&[first, second]), Ok(()));
+        assert_eq!(graph.validate_row(&[third, fourth]), Ok(()));
+        assert_eq!(
+            graph.validate_row(&[first, second, fourth]),
+            Err("body service contract row omits an inherited parent")
+        );
     }
 
     #[test]

@@ -290,152 +290,95 @@ public machine validate_service_dag(
     }
 }
 
-// Binary search in a strictly ascending u64 slice.
-machine bsearch_u64_loop(
-    items: @[u64],
-    target: u64,
-    lo: u64,
-    hi: u64
-) -> bool
-    requires lo <= hi && hi <= items.length
-    terminates by hi - lo
+// An empty interval returns its end. Both halves of a nonempty
+// interval must be strictly smaller for the next search step.
+machine search_middle(
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end
+    ensures result == end || (start <= result && result < end && result - start < end - start && end - (result + 1u64) < end - start)
 {
-    match lo == hi {
-        true -> false,
-        false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match lo <= mid && mid < hi {
-                false -> false,
-                true ->
-                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                        false -> false,
-                        true -> {
-                            let v: u64 = items[mid];
-                            match v == target {
-                                true -> true,
-                                false ->
-                                    match v < target {
-                                        true -> bsearch_u64_loop(items, target, mid + 1u64, hi),
-                                        false -> bsearch_u64_loop(items, target, lo, mid)
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
+    let middle: u64 = start + ((end - start) / 2u64);
+    match start <= middle && middle < end && middle - start < end - start && end - (middle + 1u64) < end - start {
+        true -> middle,
+        false -> end
     }
 }
 
 machine find_service_pos(
     services: @[ServiceNode],
     target_id: u64,
-    lo: u64,
-    hi: u64
+    start: u64,
+    end: u64
 ) -> u64
-    requires lo <= hi && hi <= services.length
-    terminates by hi - lo
+    requires start <= end && end <= services.length
+    terminates by end - start
 {
-    match lo == hi {
-        true -> services.length,
-        false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match lo <= mid && mid < hi {
-                false -> services.length,
-                true ->
-                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                        false -> services.length,
-                        true -> {
-                            let v: u64 = services[mid].id;
-                            match v == target_id {
-                                true -> mid,
-                                false ->
-                                    match v < target_id {
-                                        true -> find_service_pos(services, target_id, mid + 1u64, hi),
-                                        false -> find_service_pos(services, target_id, lo, mid)
-                                    }
-                            }
-                        }
+    let middle: u64 = search_middle(start, end);
+    transition middle < end {
+        true -> {
+            let candidate: u64 = services[middle].id;
+            transition candidate == target_id {
+                true -> middle,
+                _ -> {
+                    transition candidate < target_id {
+                        true -> find_service_pos(services, target_id, middle + 1u64, end),
+                        _ -> find_service_pos(services, target_id, start, middle)
                     }
+                }
             }
-        }
+        },
+        _ -> services.length
     }
 }
 
-// O(1) dense 1-based probe with binary-search fallback for service coordinates.
+// Dense IDs are one-based. A sparse ID may sit elsewhere in the table.
 public machine lookup_service_pos(
     services: @[ServiceNode],
     target_id: u64
 ) -> u64 {
-    match target_id > 0u64 {
-        true -> {
-            let slot: u64 = target_id - 1u64;
-            match slot < services.length {
-                true ->
-                    match services[slot].id == target_id {
-                        true -> slot,
-                        false -> find_service_pos(services, target_id, 0u64, services.length)
-                    },
-                false -> find_service_pos(services, target_id, 0u64, services.length)
-            }
-        },
+    match target_id > 0u64 && target_id <= services.length && services[target_id - 1u64].id == target_id {
+        true -> target_id - 1u64,
         false -> find_service_pos(services, target_id, 0u64, services.length)
     }
 }
 
-machine find_u64_pos(
+machine find_id_position(
     items: @[u64],
-    target: u64,
-    lo: u64,
-    hi: u64
+    target_id: u64,
+    start: u64,
+    end: u64
 ) -> u64
-    requires lo <= hi && hi <= items.length
-    terminates by hi - lo
+    requires start <= end && end <= items.length
+    terminates by end - start
 {
-    match lo == hi {
-        true -> items.length,
-        false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match lo <= mid && mid < hi {
-                false -> items.length,
-                true ->
-                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                        false -> items.length,
-                        true -> {
-                            let v: u64 = items[mid];
-                            match v == target {
-                                true -> mid,
-                                false ->
-                                    match v < target {
-                                        true -> find_u64_pos(items, target, mid + 1u64, hi),
-                                        false -> find_u64_pos(items, target, lo, mid)
-                                    }
-                            }
-                        }
+    let middle: u64 = search_middle(start, end);
+    transition middle < end {
+        true -> {
+            let candidate: u64 = items[middle];
+            transition candidate == target_id {
+                true -> middle,
+                _ -> {
+                    transition candidate < target_id {
+                        true -> find_id_position(items, target_id, middle + 1u64, end),
+                        _ -> find_id_position(items, target_id, start, middle)
                     }
+                }
             }
-        }
+        },
+        _ -> items.length
     }
 }
 
-// O(1) dense 1-based probe with binary-search fallback for machine coordinates
-// (mirrors BodyServiceReaches::get and machine_position in body_services.rs).
+// Dense IDs are one-based. A sparse ID may sit elsewhere in the table.
 public machine lookup_machine_pos(
     machines: @[u64],
     target_id: u64
 ) -> u64 {
-    match target_id > 0u64 {
-        true -> {
-            let slot: u64 = target_id - 1u64;
-            match slot < machines.length {
-                true ->
-                    match machines[slot] == target_id {
-                        true -> slot,
-                        false -> find_u64_pos(machines, target_id, 0u64, machines.length)
-                    },
-                false -> find_u64_pos(machines, target_id, 0u64, machines.length)
-            }
-        },
-        false -> find_u64_pos(machines, target_id, 0u64, machines.length)
+    match target_id > 0u64 && target_id <= machines.length && machines[target_id - 1u64] == target_id {
+        true -> target_id - 1u64,
+        false -> find_id_position(machines, target_id, 0u64, machines.length)
     }
 }
 
@@ -564,83 +507,92 @@ public machine union_sorted_u64(
     }
 }
 
+// Positions in a contract row may differ from the declaration slots.
+// Probe the parent slot first, then search the canonical row for its ID.
 machine check_row_parents_present(
     services: @[ServiceNode],
     parent_pool: @[u64],
     row: @[u64],
     start: u64,
-    len: u64,
-    offset: u64
+    remaining: u64
 ) -> bool
-    requires offset <= len
-    terminates by len - offset
+    terminates by remaining
 {
-    match offset == len {
-        true -> true,
-        false ->
-            match start <= parent_pool.length && offset < parent_pool.length - start {
-                false -> false,
+    transition remaining > 0u64 && start < parent_pool.length {
+        true -> {
+            let parent: u64 = parent_pool[start];
+            transition parent < services.length {
                 true -> {
-                    let parent_pos: u64 = parent_pool[start + offset];
-                    match parent_pos < services.length {
-                        false -> false,
-                        true -> {
-                            let parent_id: u64 = services[parent_pos].id;
-                            match bsearch_u64_loop(row, parent_id, 0u64, row.length) {
-                                false -> false,
-                                true -> check_row_parents_present(services, parent_pool, row, start, len, offset + 1u64)
-                            }
-                        }
+                    let parent_id: u64 = services[parent].id;
+                    transition (parent < row.length && row[parent] == parent_id) || find_id_position(row, parent_id, 0u64, row.length) < row.length {
+                        true -> check_row_parents_present(services, parent_pool, row, start + 1u64, remaining - 1u64),
+                        _ -> false
                     }
-                }
+                },
+                _ -> false
             }
-    }
-}
-
-machine validate_row_loop(
-    services: @[ServiceNode],
-    parent_pool: @[u64],
-    row: @[u64],
-    idx: u64
-) -> u8
-    requires idx <= row.length
-    terminates by row.length - idx
-{
-    match idx == row.length {
-        true -> ROW_OK,
-        false -> {
-            let cur_id: u64 = row[idx];
-            let order_ok: bool = match idx == 0u64 {
-                true -> true,
-                false -> row[idx - 1u64] < cur_id
-            };
-            match !order_ok {
-                true -> ROW_ERR_NOT_CANONICAL,
-                false -> {
-                    let pos: u64 = lookup_service_pos(services, cur_id);
-                    match pos < services.length {
-                        false -> ROW_ERR_ABSENT_SERVICE,
-                        true -> {
-                            let node: ServiceNode = services[pos];
-                            match check_row_parents_present(services, parent_pool, row, node.parent_start, node.parent_len, 0u64) {
-                                false -> ROW_ERR_MISSING_PARENT,
-                                true -> validate_row_loop(services, parent_pool, row, idx + 1u64)
-                            }
-                        }
-                    }
-                }
-            }
+        },
+        _ -> {
+            remaining == 0u64
         }
     }
 }
 
-// Mirrors validate_row in body_services.rs lines 157-172.
+machine check_row_membership(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    row: @[u64],
+    index: u64
+) -> u8
+    requires index <= row.length
+    terminates by row.length - index
+{
+    transition index < row.length {
+        true -> {
+            let slot: u64 = lookup_service_pos(services, row[index]);
+            transition slot < services.length {
+                true -> {
+                    let node: ServiceNode = services[slot];
+                    transition check_row_parents_present(services, parent_pool, row, node.parent_start, node.parent_len) {
+                        true -> check_row_membership(services, parent_pool, row, index + 1u64),
+                        _ -> ROW_ERR_MISSING_PARENT
+                    }
+                },
+                _ -> ROW_ERR_ABSENT_SERVICE
+            }
+        },
+        _ -> ROW_OK
+    }
+}
+
+machine row_is_canonical(
+    row: @[u64],
+    remaining: u64
+) -> bool
+    requires remaining <= row.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        true -> {
+            transition row[remaining - 2u64] < row[remaining - 1u64] {
+                true -> row_is_canonical(row, remaining - 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Check the entire row before any parent lookup can binary-search it.
 public machine validate_service_row(
     services: @[ServiceNode],
     parent_pool: @[u64],
     row: @[u64]
 ) -> u8 {
-    validate_row_loop(services, parent_pool, row, 0u64)
+    match row_is_canonical(row, row.length) {
+        true -> check_row_membership(services, parent_pool, row, 0u64),
+        false -> ROW_ERR_NOT_CANONICAL
+    }
 }
 
 // Mark each service when it enters the stack. Shared ancestors then need
