@@ -300,20 +300,6 @@ pub(super) fn prepare_selected(
 pub(super) fn prepare_applied_implementation_arguments(
     program: &mut TypedTrees,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
-    use crate::source_state::data::TypeParameterKind;
-    use crate::source_state::types::TypeReferenceNode;
-
-    let is_implementation_binder =
-        |program: &TypedTrees, declaring_trait: symbols::SymbolHandle, kind: &TypeParameterKind| {
-            match kind {
-                TypeParameterKind::Implementation => true,
-                TypeParameterKind::Const { type_reference } => program
-                    .static_record_schema(*type_reference, declaring_trait)
-                    .is_some(),
-                _ => false,
-            }
-        };
-
     let mut targets = Vec::new();
     for trait_def in program.traits() {
         let owner = trait_def.symbol;
@@ -325,30 +311,15 @@ pub(super) fn prepare_applied_implementation_arguments(
             let Some(parent_def) = program.trait_definition_by_symbol(parent.symbol) else {
                 continue;
             };
-            let parameters = program.trait_type_parameters(parent_def);
-            let arguments = program
-                .type_reference_table
-                .type_reference_handles(parent.arguments);
-            for (parameter, &argument) in parameters.iter().zip(arguments.iter()) {
-                if !is_implementation_binder(program, parent_def.symbol, &parameter.kind) {
-                    continue;
-                }
-                if let TypeReferenceNode::Generic {
-                    base_symbol,
-                    lifetime_arguments,
-                    ..
-                } = program.type_reference_table.type_reference(argument)
-                    && lifetime_arguments.is_empty()
-                    && program.conformance_by_symbol(*base_symbol).is_some()
-                    && crate::source_state::domain::index_argument_is_closed_with_substitutions(
-                        program,
-                        argument,
-                        &[],
-                    )
-                {
-                    targets.push((owner, *base_symbol, argument));
-                }
-            }
+            collect_applied_implementation_targets(
+                program,
+                owner,
+                parent_def,
+                program
+                    .type_reference_table
+                    .type_reference_handles(parent.arguments),
+                &mut targets,
+            );
         }
     }
     for conformance in program.conformances() {
@@ -356,30 +327,15 @@ pub(super) fn prepare_applied_implementation_arguments(
         let Some(trait_def) = program.trait_definition_by_symbol(conformance.trait_symbol) else {
             continue;
         };
-        let parameters = program.trait_type_parameters(trait_def);
-        let arguments = program
-            .type_reference_table
-            .type_reference_handles(conformance.arguments);
-        for (parameter, &argument) in parameters.iter().zip(arguments.iter()) {
-            if !is_implementation_binder(program, trait_def.symbol, &parameter.kind) {
-                continue;
-            }
-            if let TypeReferenceNode::Generic {
-                base_symbol,
-                lifetime_arguments,
-                ..
-            } = program.type_reference_table.type_reference(argument)
-                && lifetime_arguments.is_empty()
-                && program.conformance_by_symbol(*base_symbol).is_some()
-                && crate::source_state::domain::index_argument_is_closed_with_substitutions(
-                    program,
-                    argument,
-                    &[],
-                )
-            {
-                targets.push((owner, *base_symbol, argument));
-            }
-        }
+        collect_applied_implementation_targets(
+            program,
+            owner,
+            trait_def,
+            program
+                .type_reference_table
+                .type_reference_handles(conformance.arguments),
+            &mut targets,
+        );
     }
 
     for (owner, declaration, argument_ref) in targets {
@@ -394,6 +350,60 @@ pub(super) fn prepare_applied_implementation_arguments(
         }
     }
     Ok(())
+}
+
+fn collect_applied_implementation_targets(
+    program: &TypedTrees,
+    owner: symbols::SymbolHandle,
+    declaring_trait: &crate::source_state::trait_definition::TraitDefinition,
+    arguments: &[crate::source_state::types::TypeReferenceHandle],
+    targets: &mut Vec<(
+        symbols::SymbolHandle,
+        symbols::SymbolHandle,
+        crate::source_state::types::TypeReferenceHandle,
+    )>,
+) {
+    use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::types::TypeReferenceNode;
+
+    let parameters = program.trait_type_parameters(declaring_trait);
+    for (parameter, &argument) in parameters.iter().zip(arguments.iter()) {
+        // Check cheap node and parameter-kind filters before static_record_schema
+        // or recursive argument-closure scans.
+        let TypeReferenceNode::Generic {
+            base_symbol,
+            lifetime_arguments,
+            ..
+        } = program.type_reference_table.type_reference(argument)
+        else {
+            continue;
+        };
+        if !lifetime_arguments.is_empty() {
+            continue;
+        }
+        let const_schema_type = match &parameter.kind {
+            TypeParameterKind::Implementation => None,
+            TypeParameterKind::Const { type_reference } => Some(*type_reference),
+            _ => continue,
+        };
+        if program.conformance_by_symbol(*base_symbol).is_none() {
+            continue;
+        }
+        if let Some(type_reference) = const_schema_type
+            && program
+                .static_record_schema(type_reference, declaring_trait.symbol)
+                .is_none()
+        {
+            continue;
+        }
+        if crate::source_state::domain::index_argument_is_closed_with_substitutions(
+            program,
+            argument,
+            &[],
+        ) {
+            targets.push((owner, *base_symbol, argument));
+        }
+    }
 }
 
 fn prepare_one_applied_implementation_argument(

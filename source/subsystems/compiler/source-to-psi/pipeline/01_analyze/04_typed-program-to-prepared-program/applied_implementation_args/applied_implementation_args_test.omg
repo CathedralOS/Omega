@@ -1,0 +1,253 @@
+use applied_implementation_args.omg as impl_args;
+
+public data Trap {}
+
+public trait Stage04AppliedImplementationArgsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_collect_applied_implementation_targets_filters_cheap_cases_first()
+    satisfies Stage04AppliedImplementationArgsTests::run
+    crashes? Trap
+{
+    let parameters: [|impl_args|::ParameterSlot; 5] = [
+        |impl_args|::ParameterSlot {
+            kind: |impl_args|::PARAMETER_KIND_TYPE,
+            has_static_record_schema: false
+        },
+        |impl_args|::ParameterSlot {
+            kind: |impl_args|::PARAMETER_KIND_IMPLEMENTATION,
+            has_static_record_schema: false
+        },
+        |impl_args|::ParameterSlot {
+            kind: |impl_args|::PARAMETER_KIND_CONST,
+            has_static_record_schema: true
+        },
+        |impl_args|::ParameterSlot {
+            kind: |impl_args|::PARAMETER_KIND_CONST,
+            has_static_record_schema: false
+        },
+        |impl_args|::ParameterSlot {
+            kind: |impl_args|::PARAMETER_KIND_IMPLEMENTATION,
+            has_static_record_schema: false
+        }
+    ];
+    let type_refs: [|impl_args|::TypeRefDescriptor; 6] = [
+        // 0: non-generic named type -> rejected immediately
+        |impl_args|::TypeRefDescriptor {
+            kind: |impl_args|::TYPE_REF_NAMED,
+            base_symbol: 10u64,
+            lifetime_count: 0u64,
+            is_conformance_symbol: true,
+            is_closed_argument: true
+        },
+        // 1: closed generic conformance with no lifetimes -> accepted for Implementation binder
+        |impl_args|::TypeRefDescriptor {
+            kind: |impl_args|::TYPE_REF_GENERIC,
+            base_symbol: 20u64,
+            lifetime_count: 0u64,
+            is_conformance_symbol: true,
+            is_closed_argument: true
+        },
+        // 2: closed generic conformance with no lifetimes -> accepted for Const static-record schema binder
+        |impl_args|::TypeRefDescriptor {
+            kind: |impl_args|::TYPE_REF_GENERIC,
+            base_symbol: 30u64,
+            lifetime_count: 0u64,
+            is_conformance_symbol: true,
+            is_closed_argument: true
+        },
+        // 3: has lifetimes -> rejected before conformance/schema checks
+        |impl_args|::TypeRefDescriptor {
+            kind: |impl_args|::TYPE_REF_GENERIC,
+            base_symbol: 40u64,
+            lifetime_count: 1u64,
+            is_conformance_symbol: true,
+            is_closed_argument: true
+        },
+        // 4: open generic conformance -> rejected at closure check
+        |impl_args|::TypeRefDescriptor {
+            kind: |impl_args|::TYPE_REF_GENERIC,
+            base_symbol: 50u64,
+            lifetime_count: 0u64,
+            is_conformance_symbol: true,
+            is_closed_argument: false
+        },
+        // 5: generic non-conformance -> rejected
+        |impl_args|::TypeRefDescriptor {
+            kind: |impl_args|::TYPE_REF_GENERIC,
+            base_symbol: 60u64,
+            lifetime_count: 0u64,
+            is_conformance_symbol: false,
+            is_closed_argument: true
+        }
+    ];
+    let argument_handles: [u64; 7] = [
+        // Header 0 (trait parent edge): pairs with parameters[0..5]
+        0u64,
+        1u64,
+        2u64,
+        2u64,
+        4u64,
+        // Header 1 (conformance header): pairs with parameters[1..3]
+        3u64,
+        5u64
+    ];
+    let headers: [|impl_args|::ApplicationHeader; 2] = [
+        |impl_args|::ApplicationHeader {
+            owner_symbol: 100u64,
+            parameter_start: 0u64,
+            parameter_count: 5u64,
+            argument_start: 0u64,
+            argument_count: 5u64
+        },
+        |impl_args|::ApplicationHeader {
+            owner_symbol: 200u64,
+            parameter_start: 1u64,
+            parameter_count: 2u64,
+            argument_start: 5u64,
+            argument_count: 2u64
+        }
+    ];
+    mutable targets: [|impl_args|::AppliedImplementationTarget; 4] = [
+        |impl_args|::AppliedImplementationTarget {
+            owner_symbol: 0u64,
+            declaration_symbol: 0u64,
+            argument_ref_index: 0u64
+        },
+        |impl_args|::AppliedImplementationTarget {
+            owner_symbol: 0u64,
+            declaration_symbol: 0u64,
+            argument_ref_index: 0u64
+        },
+        |impl_args|::AppliedImplementationTarget {
+            owner_symbol: 0u64,
+            declaration_symbol: 0u64,
+            argument_ref_index: 0u64
+        },
+        |impl_args|::AppliedImplementationTarget {
+            owner_symbol: 0u64,
+            declaration_symbol: 0u64,
+            argument_ref_index: 0u64
+        }
+    ];
+    let found_count: u64 = |impl_args|::collect_all_applied_implementation_targets(
+        @headers[0u64..2u64],
+        @parameters[0u64..5u64],
+        @argument_handles[0u64..7u64],
+        @type_refs[0u64..6u64],
+        @mutable targets[0u64..4u64]
+    );
+    assert_true(found_count == 2u64);
+    assert_true(targets[0u64].owner_symbol == 100u64);
+    assert_true(targets[0u64].declaration_symbol == 20u64);
+    assert_true(targets[0u64].argument_ref_index == 1u64);
+    assert_true(targets[1u64].owner_symbol == 100u64);
+    assert_true(targets[1u64].declaration_symbol == 30u64);
+    assert_true(targets[1u64].argument_ref_index == 2u64);
+}
+
+public machine test_capture_matching_and_missing_owned_row_dedup()
+    satisfies Stage04AppliedImplementationArgsTests::run
+    crashes? Trap
+{
+    let captures: [|impl_args|::CaptureSummary; 3] = [
+        |impl_args|::CaptureSummary {
+            declaration_symbol: 10u64,
+            identity_hash: 111u64,
+            lexical_owner: 1u64
+        },
+        |impl_args|::CaptureSummary {
+            declaration_symbol: 20u64,
+            identity_hash: 222u64,
+            lexical_owner: 2u64
+        },
+        |impl_args|::CaptureSummary {
+            declaration_symbol: 20u64,
+            identity_hash: 222u64,
+            lexical_owner: 2u64
+        }
+    ];
+    let none_match: |impl_args|::CaptureMatchResult = |impl_args|::find_existing_capture(@captures[0u64..3u64], 10u64, 999u64, 1u64);
+    assert_true(none_match.status == |impl_args|::CAPTURE_MATCH_NONE);
+
+    let unique_match: |impl_args|::CaptureMatchResult = |impl_args|::find_existing_capture(@captures[0u64..3u64], 10u64, 111u64, 1u64);
+    assert_true(unique_match.status == |impl_args|::CAPTURE_MATCH_UNIQUE);
+    assert_true(unique_match.capture_index == 0u64);
+
+    let ambiguous_match: |impl_args|::CaptureMatchResult = |impl_args|::find_existing_capture(@captures[0u64..3u64], 20u64, 222u64, 2u64);
+    assert_true(ambiguous_match.status == |impl_args|::CAPTURE_MATCH_AMBIGUOUS);
+
+    // Unsorted + duplicate missing owned rows must be sorted and deduplicated.
+    let rows: [|impl_args|::ProviderRowEntry; 6] = [
+        |impl_args|::ProviderRowEntry {
+            owns_realization: true,
+            already_captured: false,
+            realization_symbol: 30u64
+        },
+        |impl_args|::ProviderRowEntry {
+            owns_realization: false,
+            already_captured: false,
+            realization_symbol: 5u64
+        },
+        |impl_args|::ProviderRowEntry {
+            owns_realization: true,
+            already_captured: false,
+            realization_symbol: 10u64
+        },
+        |impl_args|::ProviderRowEntry {
+            owns_realization: true,
+            already_captured: true,
+            realization_symbol: 15u64
+        },
+        |impl_args|::ProviderRowEntry {
+            owns_realization: true,
+            already_captured: false,
+            realization_symbol: 30u64
+        },
+        |impl_args|::ProviderRowEntry {
+            owns_realization: true,
+            already_captured: false,
+            realization_symbol: 20u64
+        }
+    ];
+    mutable missing: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let unique_count: u64 = |impl_args|::collect_unique_missing_owned_rows(@rows[0u64..6u64], @mutable missing[0u64..6u64]);
+    assert_true(unique_count == 3u64);
+    assert_true(missing[0u64] == 10u64);
+    assert_true(missing[1u64] == 20u64);
+    assert_true(missing[2u64] == 30u64);
+
+    // Strictly sorted missing owned rows hit the fast path directly.
+    let sorted_rows: [|impl_args|::ProviderRowEntry; 2] = [
+        |impl_args|::ProviderRowEntry {
+            owns_realization: true,
+            already_captured: false,
+            realization_symbol: 7u64
+        },
+        |impl_args|::ProviderRowEntry {
+            owns_realization: true,
+            already_captured: false,
+            realization_symbol: 9u64
+        }
+    ];
+    let sorted_count: u64 = |impl_args|::collect_unique_missing_owned_rows(@sorted_rows[0u64..2u64], @mutable missing[0u64..6u64]);
+    assert_true(sorted_count == 2u64);
+    assert_true(missing[0u64] == 7u64);
+    assert_true(missing[1u64] == 9u64);
+}

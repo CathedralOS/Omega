@@ -1,0 +1,8 @@
+use applied_implementation_args_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_applied_implementation_args" };
+    _ = builder.tests.group::<|test|::Stage04AppliedImplementationArgsTests::run>();
+}
