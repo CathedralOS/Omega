@@ -132,6 +132,106 @@ public machine test_two_tier_root_solver_and_dominators()
     require_true(!|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 0u64, 4u64));
 }
 
+public machine test_worklist_roots_and_euler_dominators()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    mutable slots: [|sp|::SlotDescriptor; 4];
+    slots[0u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: false,
+        edge_start: 0u32,
+        edge_count: 2u32
+    };
+    slots[1u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: false,
+        edge_start: 2u32,
+        edge_count: 2u32
+    };
+    slots[2u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: true,
+        edge_start: 4u32,
+        edge_count: 2u32
+    };
+    slots[3u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: false,
+        edge_start: 6u32,
+        edge_count: 1u32
+    };
+    mutable edges: [|sp|::SlotEdge; 7];
+    edges[0u64] = |sp|::SlotEdge { kind: |sp|::EDGE_INVARIANT, target_id: 77u32 };
+    edges[1u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
+    edges[2u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
+    edges[3u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 1u32 };
+    edges[4u64] = |sp|::SlotEdge { kind: |sp|::EDGE_OPAQUE, target_id: 0u32 };
+    edges[5u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 3u32 };
+    edges[6u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 2u32 };
+
+    mutable wl_pass1: [|sp|::RootLatticeValue; 4];
+    mutable wl_pass2: [|sp|::RootLatticeValue; 4];
+    mutable wl_anchor: [bool; 4];
+    mutable consumer_counts: [u64; 4];
+    mutable consumer_offsets: [u64; 5];
+    mutable consumer_targets: [u64; 7];
+    mutable worklist: [u64; 16];
+    mutable in_worklist: [bool; 4];
+    |sp|::solve_two_tier_roots_worklist(
+        @slots[..],
+        @edges[..],
+        @mutable wl_pass1[..],
+        @mutable wl_pass2[..],
+        @mutable wl_anchor[..],
+        @mutable consumer_counts[..],
+        @mutable consumer_offsets[..],
+        @mutable consumer_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(wl_pass2[0u64].tag == |sp|::LATTICE_INVARIANT && wl_pass2[0u64].root_id == 77u32);
+    require_true(wl_pass2[1u64].tag == |sp|::LATTICE_INVARIANT && wl_pass2[1u64].root_id == 77u32);
+    require_true(wl_pass2[2u64].tag == |sp|::LATTICE_ANCHOR && wl_pass2[2u64].root_id == 2u32);
+    require_true(wl_pass2[3u64].tag == |sp|::LATTICE_ANCHOR && wl_pass2[3u64].root_id == 2u32);
+    require_true(wl_anchor[2u64] && !wl_anchor[3u64]);
+}
+
+public machine test_euler_dominators_match_bitset()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    let idom: [u64; 5] = [0u64, 0u64, 0u64, 0u64, |sp|::UNREACHABLE_DOM_BLOCK];
+    mutable child_counts: [u64; 5];
+    mutable child_offsets: [u64; 6];
+    mutable child_targets: [u64; 5];
+    mutable dom_tin: [u64; 5];
+    mutable dom_tout: [u64; 5];
+    mutable walk_nodes: [u64; 5];
+    mutable walk_cursors: [u64; 5];
+    let visited: u64 = |sp|::build_dominators_euler_from_idom(
+        @idom[..],
+        0u64,
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    );
+    require_true(visited == 4u64);
+    require_true(|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 0u64, 3u64));
+    require_true(!|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
+    require_true(!|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 2u64, 3u64));
+    require_true(!|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 0u64, 4u64));
+    require_true(!|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 4u64, 4u64));
+}
+
 public machine test_noop_edge_clearing_and_invariance_rules()
     satisfies SharedParametersTests::run
     crashes? Trap

@@ -112,10 +112,9 @@ pub(crate) fn share(
         let Lattice::Single(Root::Invariant(inv)) = roots[slot_idx] else {
             continue;
         };
-        if let Some((_, members)) = promote_groups.iter_mut().find(|(key, _)| *key == inv) {
-            members.push(slot_idx);
-        } else {
-            promote_groups.push((inv, vec![slot_idx]));
+        match promote_groups.binary_search_by_key(&inv, |(key, _)| *key) {
+            Ok(group_index) => promote_groups[group_index].1.push(slot_idx),
+            Err(insert_index) => promote_groups.insert(insert_index, (inv, vec![slot_idx])),
         }
         promoted_slots[slot_idx] = true;
     }
@@ -780,6 +779,41 @@ fn analyze_slots(
     }
 }
 
+fn build_slot_consumer_csr(analysis: &SlotAnalysis) -> (Vec<u32>, Vec<usize>) {
+    let slot_count = analysis.slots.len();
+    let mut consumer_counts = vec![0u32; slot_count];
+    for (dst_slot, slot) in analysis.slots.iter().enumerate() {
+        for &edge in &slot.incoming {
+            if let EdgeSource::BlockSlot(src_slot) = edge
+                && src_slot != dst_slot
+                && src_slot < slot_count
+            {
+                consumer_counts[src_slot] += 1;
+            }
+        }
+    }
+    let mut consumer_offsets = vec![0u32; slot_count + 1];
+    for slot_index in 0..slot_count {
+        consumer_offsets[slot_index + 1] =
+            consumer_offsets[slot_index] + consumer_counts[slot_index];
+    }
+    consumer_counts.copy_from_slice(&consumer_offsets[..slot_count]);
+    let mut consumer_targets = vec![0usize; consumer_offsets[slot_count] as usize];
+    for (dst_slot, slot) in analysis.slots.iter().enumerate() {
+        for &edge in &slot.incoming {
+            if let EdgeSource::BlockSlot(src_slot) = edge
+                && src_slot != dst_slot
+                && src_slot < slot_count
+            {
+                let write_pos = consumer_counts[src_slot] as usize;
+                consumer_targets[write_pos] = dst_slot;
+                consumer_counts[src_slot] += 1;
+            }
+        }
+    }
+    (consumer_offsets, consumer_targets)
+}
+
 fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
     let n = analysis.slots.len();
     // Pass 1: find function-invariant single-root equivalence classes.
@@ -806,33 +840,65 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
         }
     }
 
+    let mut consumer_csr: Option<(Vec<u32>, Vec<usize>)> = None;
+    let mut worklist: Vec<usize> = Vec::new();
+    let mut in_worklist: Vec<bool> = Vec::new();
+
     if has_pass1_non_bottom && has_any_invariant_edge {
-        loop {
-            let mut changed = false;
-            for (i, slot) in analysis.slots.iter().enumerate() {
-                if pass1[i] == Lattice::Bottom {
-                    continue;
-                }
-                let mut next = Lattice::Top;
-                for &edge in &slot.incoming {
-                    let contrib = match edge {
-                        EdgeSource::Invariant(inv) => Lattice::Single(Root::Invariant(inv)),
-                        EdgeSource::BlockSlot(j) if j == i => Lattice::Top,
-                        EdgeSource::BlockSlot(j) => pass1[j],
-                        EdgeSource::Opaque => Lattice::Bottom,
-                    };
-                    next = next.meet(contrib);
-                    if next == Lattice::Bottom {
-                        break;
+        let (consumer_offsets, consumer_targets) =
+            consumer_csr.get_or_insert_with(|| build_slot_consumer_csr(analysis));
+        in_worklist.resize(n, false);
+        for (slot_index, slot) in analysis.slots.iter().enumerate() {
+            if pass1[slot_index] == Lattice::Bottom {
+                let start = consumer_offsets[slot_index] as usize;
+                let end = consumer_offsets[slot_index + 1] as usize;
+                for &dst_slot in &consumer_targets[start..end] {
+                    if pass1[dst_slot] != Lattice::Bottom && !in_worklist[dst_slot] {
+                        in_worklist[dst_slot] = true;
+                        worklist.push(dst_slot);
                     }
                 }
-                if next != pass1[i] {
-                    pass1[i] = next;
-                    changed = true;
+            } else if !in_worklist[slot_index]
+                && slot
+                    .incoming
+                    .iter()
+                    .any(|edge| matches!(edge, EdgeSource::Invariant(_)))
+            {
+                in_worklist[slot_index] = true;
+                worklist.push(slot_index);
+            }
+        }
+        let mut head = 0usize;
+        while head < worklist.len() {
+            let slot_index = worklist[head];
+            head += 1;
+            in_worklist[slot_index] = false;
+            if pass1[slot_index] == Lattice::Bottom {
+                continue;
+            }
+            let mut next = Lattice::Top;
+            for &edge in &analysis.slots[slot_index].incoming {
+                let contrib = match edge {
+                    EdgeSource::Invariant(inv) => Lattice::Single(Root::Invariant(inv)),
+                    EdgeSource::BlockSlot(j) if j == slot_index => Lattice::Top,
+                    EdgeSource::BlockSlot(j) => pass1[j],
+                    EdgeSource::Opaque => Lattice::Bottom,
+                };
+                next = next.meet(contrib);
+                if next == Lattice::Bottom {
+                    break;
                 }
             }
-            if !changed {
-                break;
+            if next != pass1[slot_index] {
+                pass1[slot_index] = next;
+                let start = consumer_offsets[slot_index] as usize;
+                let end = consumer_offsets[slot_index + 1] as usize;
+                for &dst_slot in &consumer_targets[start..end] {
+                    if pass1[dst_slot] != Lattice::Bottom && !in_worklist[dst_slot] {
+                        in_worklist[dst_slot] = true;
+                        worklist.push(dst_slot);
+                    }
+                }
             }
         }
     }
@@ -868,34 +934,60 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
     }
 
     if has_any_anchor && has_propagatable_pass2 {
-        loop {
-            let mut changed = false;
-            for (i, slot) in analysis.slots.iter().enumerate() {
-                if is_anchor[i]
-                    || pass2[i] == Lattice::Bottom
-                    || matches!(pass2[i], Lattice::Single(Root::Invariant(_)))
-                {
-                    continue;
-                }
-                let mut next = Lattice::Top;
-                for &edge in &slot.incoming {
-                    let contrib = match edge {
-                        EdgeSource::BlockSlot(j) if j == i => Lattice::Top,
-                        EdgeSource::BlockSlot(j) => pass2[j],
-                        _ => Lattice::Bottom,
-                    };
-                    next = next.meet(contrib);
-                    if next == Lattice::Bottom {
-                        break;
-                    }
-                }
-                if next != pass2[i] {
-                    pass2[i] = next;
-                    changed = true;
+        let (consumer_offsets, consumer_targets) =
+            consumer_csr.get_or_insert_with(|| build_slot_consumer_csr(analysis));
+        worklist.clear();
+        if in_worklist.is_empty() {
+            in_worklist.resize(n, false);
+        }
+        let is_propagatable = |slot_index: usize, state: &[Lattice]| -> bool {
+            !is_anchor[slot_index]
+                && state[slot_index] != Lattice::Bottom
+                && !matches!(state[slot_index], Lattice::Single(Root::Invariant(_)))
+        };
+        for src_slot in 0..n {
+            if pass2[src_slot] == Lattice::Top {
+                continue;
+            }
+            let start = consumer_offsets[src_slot] as usize;
+            let end = consumer_offsets[src_slot + 1] as usize;
+            for &dst_slot in &consumer_targets[start..end] {
+                if is_propagatable(dst_slot, &pass2) && !in_worklist[dst_slot] {
+                    in_worklist[dst_slot] = true;
+                    worklist.push(dst_slot);
                 }
             }
-            if !changed {
-                break;
+        }
+        let mut head = 0usize;
+        while head < worklist.len() {
+            let slot_index = worklist[head];
+            head += 1;
+            in_worklist[slot_index] = false;
+            if !is_propagatable(slot_index, &pass2) {
+                continue;
+            }
+            let mut next = Lattice::Top;
+            for &edge in &analysis.slots[slot_index].incoming {
+                let contrib = match edge {
+                    EdgeSource::BlockSlot(j) if j == slot_index => Lattice::Top,
+                    EdgeSource::BlockSlot(j) => pass2[j],
+                    _ => Lattice::Bottom,
+                };
+                next = next.meet(contrib);
+                if next == Lattice::Bottom {
+                    break;
+                }
+            }
+            if next != pass2[slot_index] {
+                pass2[slot_index] = next;
+                let start = consumer_offsets[slot_index] as usize;
+                let end = consumer_offsets[slot_index + 1] as usize;
+                for &dst_slot in &consumer_targets[start..end] {
+                    if is_propagatable(dst_slot, &pass2) && !in_worklist[dst_slot] {
+                        in_worklist[dst_slot] = true;
+                        worklist.push(dst_slot);
+                    }
+                }
             }
         }
     }
@@ -1577,26 +1669,162 @@ fn is_whole_value_invariant_source(
 }
 
 struct Dominators {
-    /// `dom[b]` holds the bitset of block indices that dominate block `b`.
-    words_per_block: usize,
-    bits: Vec<u64>,
-    reachable: Vec<bool>,
+    /// Euler-tour entry/exit timestamps on the dominator tree (`0` for unreachable blocks).
+    dom_tin: Vec<u32>,
+    dom_tout: Vec<u32>,
 }
 
 impl Dominators {
     fn dominates(&self, dominator: usize, node: usize) -> bool {
-        if !self.reachable[node] {
+        if dominator >= self.dom_tin.len() || node >= self.dom_tin.len() {
             return false;
         }
-        let word = dominator / 64;
-        let mask = 1u64 << (dominator % 64);
-        (self.bits[node * self.words_per_block + word] & mask) != 0
+        let dom_in = self.dom_tin[dominator];
+        let node_in = self.dom_tin[node];
+        dom_in != 0
+            && node_in != 0
+            && dom_in <= node_in
+            && self.dom_tout[node] <= self.dom_tout[dominator]
     }
+}
+
+fn compute_dominators_from_csr(
+    block_count: usize,
+    entry_idx: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    pred_offsets: &[usize],
+    pred_targets: &[usize],
+) -> Dominators {
+    if block_count == 0 || entry_idx >= block_count {
+        return Dominators {
+            dom_tin: vec![0u32; block_count],
+            dom_tout: vec![0u32; block_count],
+        };
+    }
+
+    // Iterative postorder DFS from entry to build RPO without deep recursion.
+    let mut visited = vec![false; block_count];
+    let mut postorder = Vec::with_capacity(block_count);
+    let mut dfs_stack: Vec<(usize, usize)> = Vec::with_capacity(block_count.min(64));
+    visited[entry_idx] = true;
+    dfs_stack.push((entry_idx, 0));
+    while let Some((node, next_edge)) = dfs_stack.pop() {
+        let succ_start = succ_offsets[node];
+        let succ_end = succ_offsets[node + 1];
+        if succ_start + next_edge < succ_end {
+            dfs_stack.push((node, next_edge + 1));
+            let target = succ_targets[succ_start + next_edge];
+            if !visited[target] {
+                visited[target] = true;
+                dfs_stack.push((target, 0));
+            }
+        } else {
+            postorder.push(node);
+        }
+    }
+    postorder.reverse();
+    let rpo = postorder;
+    if rpo.len() <= 1 {
+        let mut dom_tin = vec![0u32; block_count];
+        let mut dom_tout = vec![0u32; block_count];
+        dom_tin[entry_idx] = 1;
+        dom_tout[entry_idx] = 1;
+        return Dominators { dom_tin, dom_tout };
+    }
+
+    let mut rpo_num = vec![usize::MAX; block_count];
+    for (order, &node) in rpo.iter().enumerate() {
+        rpo_num[node] = order;
+    }
+
+    // Cooper-Harvey-Kennedy iterative immediate dominators in O(B) space.
+    let mut idom = vec![usize::MAX; block_count];
+    idom[entry_idx] = entry_idx;
+    let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
+        while a != b {
+            while rpo_num[a] > rpo_num[b] {
+                a = idom[a];
+            }
+            while rpo_num[b] > rpo_num[a] {
+                b = idom[b];
+            }
+        }
+        a
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &block in rpo.iter().skip(1) {
+            let mut new_idom = usize::MAX;
+            for &pred in &pred_targets[pred_offsets[block]..pred_offsets[block + 1]] {
+                if idom[pred] != usize::MAX {
+                    new_idom = if new_idom == usize::MAX {
+                        pred
+                    } else {
+                        intersect(pred, new_idom, &idom)
+                    };
+                }
+            }
+            if new_idom != usize::MAX && idom[block] != new_idom {
+                idom[block] = new_idom;
+                changed = true;
+            }
+        }
+    }
+
+    // Build flat CSR dominator-tree children and compute Euler-tour intervals for O(1) queries.
+    let mut child_counts = vec![0u32; block_count];
+    for (block_index, &dom) in idom.iter().enumerate() {
+        if block_index != entry_idx && dom != usize::MAX {
+            child_counts[dom] += 1;
+        }
+    }
+    let mut child_offsets = vec![0u32; block_count + 1];
+    for block_index in 0..block_count {
+        child_offsets[block_index + 1] = child_offsets[block_index] + child_counts[block_index];
+    }
+    child_counts.copy_from_slice(&child_offsets[..block_count]);
+    let mut child_targets = vec![0usize; child_offsets[block_count] as usize];
+    for (block_index, &dom) in idom.iter().enumerate() {
+        if block_index != entry_idx && dom != usize::MAX {
+            let write_pos = child_counts[dom] as usize;
+            child_targets[write_pos] = block_index;
+            child_counts[dom] += 1;
+        }
+    }
+
+    let mut dom_tin = vec![0u32; block_count];
+    let mut dom_tout = vec![0u32; block_count];
+    let mut timer = 0u32;
+    dfs_stack.clear();
+    dfs_stack.push((entry_idx, 0));
+    while let Some((node, next_child)) = dfs_stack.pop() {
+        if next_child == 0 {
+            timer += 1;
+            dom_tin[node] = timer;
+        }
+        let child_start = child_offsets[node] as usize;
+        let child_end = child_offsets[node + 1] as usize;
+        if child_start + next_child < child_end {
+            dfs_stack.push((node, next_child + 1));
+            dfs_stack.push((child_targets[child_start + next_child], 0));
+        } else {
+            dom_tout[node] = timer;
+        }
+    }
+
+    Dominators { dom_tin, dom_tout }
 }
 
 fn compute_dominators(function: &SelectedFunction) -> Dominators {
     let n = function.blocks.len();
-    let words = n.div_ceil(64).max(1);
+    if n == 0 {
+        return Dominators {
+            dom_tin: Vec::new(),
+            dom_tout: Vec::new(),
+        };
+    }
     let max_id = function
         .blocks
         .iter()
@@ -1645,105 +1873,14 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
         }
     }
 
-    // BFS reachability from entry.
-    let mut reachable = vec![false; n];
-    let mut queue = Vec::with_capacity(n);
-    if n > 0 {
-        reachable[entry_idx] = true;
-        queue.push(entry_idx);
-        let mut head = 0;
-        while head < queue.len() {
-            let u = queue[head];
-            head += 1;
-            for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
-                if !reachable[v] {
-                    reachable[v] = true;
-                    queue.push(v);
-                }
-            }
-        }
-    }
-
-    let mut bits = vec![u64::MAX; n * words];
-    if n > 0 {
-        // Entry is dominated only by itself.
-        for w in 0..words {
-            bits[entry_idx * words + w] = 0;
-        }
-        bits[entry_idx * words + (entry_idx / 64)] = 1u64 << (entry_idx % 64);
-    }
-
-    if words == 1 {
-        loop {
-            let mut changed = false;
-            for &b in &queue {
-                if b == entry_idx {
-                    continue;
-                }
-                let mut acc = u64::MAX;
-                let mut any_reachable_pred = false;
-                for &p in &pred_targets[pred_offsets[b]..pred_offsets[b + 1]] {
-                    if reachable[p] {
-                        acc &= bits[p];
-                        any_reachable_pred = true;
-                    }
-                }
-                if !any_reachable_pred {
-                    continue;
-                }
-                acc |= 1u64 << b;
-                if bits[b] != acc {
-                    bits[b] = acc;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-    } else {
-        let mut tmp = vec![0u64; words];
-        loop {
-            let mut changed = false;
-            for &b in &queue {
-                if b == entry_idx {
-                    continue;
-                }
-                let mut first = true;
-                for &p in &pred_targets[pred_offsets[b]..pred_offsets[b + 1]] {
-                    if !reachable[p] {
-                        continue;
-                    }
-                    if first {
-                        tmp.copy_from_slice(&bits[p * words..(p + 1) * words]);
-                        first = false;
-                    } else {
-                        for w in 0..words {
-                            tmp[w] &= bits[p * words + w];
-                        }
-                    }
-                }
-                if first {
-                    continue;
-                }
-                tmp[b / 64] |= 1u64 << (b % 64);
-                let dst = &mut bits[b * words..(b + 1) * words];
-                if dst != tmp.as_slice() {
-                    dst.copy_from_slice(&tmp);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-    }
-
-    Dominators {
-        words_per_block: words,
-        bits,
-        reachable,
-    }
+    compute_dominators_from_csr(
+        n,
+        entry_idx,
+        &succ_offsets,
+        &succ_targets,
+        &pred_offsets,
+        &pred_targets,
+    )
 }
 
 /// Dissolves each owned copy whose source parameter and result are never
@@ -3137,5 +3274,34 @@ mod tests {
             b2_succs[0].structural_bindings[0].transport,
             SelectedStructuralTransport::Unused
         ));
+    }
+
+    #[test]
+    fn dominators_euler_handles_diamond_loop_and_unreachable_blocks() {
+        // CFG: 0 -> {1, 2}, 1 -> {3}, 2 -> {3}, 3 -> {4, 5}, 4 -> {3}, block 6 unreachable.
+        let succ_offsets = [0, 2, 3, 4, 6, 7, 7, 7];
+        let succ_targets = [1, 2, 3, 3, 4, 5, 3];
+        let pred_offsets = [0, 0, 1, 2, 5, 6, 7, 7];
+        let pred_targets = [0, 0, 1, 2, 4, 3, 3];
+        let dom = compute_dominators_from_csr(
+            7,
+            0,
+            &succ_offsets,
+            &succ_targets,
+            &pred_offsets,
+            &pred_targets,
+        );
+        for target in 0..6 {
+            assert!(dom.dominates(0, target));
+        }
+        assert!(dom.dominates(3, 4));
+        assert!(dom.dominates(3, 5));
+        assert!(!dom.dominates(1, 3));
+        assert!(!dom.dominates(2, 3));
+        assert!(!dom.dominates(4, 5));
+        assert!(!dom.dominates(3, 0));
+        assert!(!dom.dominates(0, 6));
+        assert!(!dom.dominates(6, 6));
+        assert!(!dom.dominates(6, 0));
     }
 }
