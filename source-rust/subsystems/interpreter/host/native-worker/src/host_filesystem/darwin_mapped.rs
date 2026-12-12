@@ -354,7 +354,6 @@ impl DarwinFilesystem {
     }
 
     pub fn open(&mut self, dir: i32, path: &CStr, flags: i32, mode: u16) -> io::Result<i32> {
-        let entry = self.entry(dir, path)?;
         let supported = libc::O_ACCMODE
             | libc::O_CREAT
             | libc::O_EXCL
@@ -369,6 +368,7 @@ impl DarwinFilesystem {
         if flags & !supported != 0 {
             return Err(io::ErrorKind::Unsupported.into());
         }
+        let entry = self.entry(dir, path)?;
         if flags & (libc::O_ACCMODE | libc::O_CREAT | libc::O_TRUNC | libc::O_APPEND) != 0 {
             entry.writable()?;
         }
@@ -500,8 +500,8 @@ impl DarwinFilesystem {
 
     pub fn rename(&self, from: &CStr, to: &CStr) -> io::Result<()> {
         let from_entry = self.entry(libc::AT_FDCWD, from)?;
-        let to_entry = self.entry(libc::AT_FDCWD, to)?;
         from_entry.mutable_name()?;
+        let to_entry = self.entry(libc::AT_FDCWD, to)?;
         to_entry.mutable_name()?;
         if from_entry.mapping != to_entry.mapping {
             return Err(io::Error::from_raw_os_error(libc::EXDEV));
@@ -518,8 +518,8 @@ impl DarwinFilesystem {
 
     pub fn link(&self, from: &CStr, to: &CStr) -> io::Result<()> {
         let from_entry = self.entry(libc::AT_FDCWD, from)?;
-        let to_entry = self.entry(libc::AT_FDCWD, to)?;
         from_entry.mutable_name()?;
+        let to_entry = self.entry(libc::AT_FDCWD, to)?;
         to_entry.mutable_name()?;
         if from_entry.mapping != to_entry.mapping {
             return Err(io::Error::from_raw_os_error(libc::EXDEV));
@@ -574,10 +574,10 @@ impl DarwinFilesystem {
     }
 
     pub fn fstatat(&self, dir: i32, path: &CStr, out: &mut [u8], flags: i32) -> io::Result<()> {
-        let entry = self.entry(dir, path)?;
         if out.len() < size_of::<libc::stat>() || flags & !libc::AT_SYMLINK_NOFOLLOW != 0 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        let entry = self.entry(dir, path)?;
         let metadata = entry.lstat()?;
         // Following a leaf symlink would let it leave the granted tree.
         if flags == 0 && metadata.st_mode & libc::S_IFMT == libc::S_IFLNK {
