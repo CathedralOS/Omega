@@ -1,0 +1,294 @@
+/*
+source-to-psi/driver/declaration_usage_and_native_exports/native_exports.omg:
+1:1 Omega port of native export resolution (scope matching, >1-candidate exact
+path narrowing, synthetic zero-width span fallback, and target deduplication)
+from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/product_policy.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const EXPORT_KIND_MACHINE: u8 = 0u8;
+public const EXPORT_KIND_CONST: u8 = 1u8;
+
+public const EXPORT_RESOLVE_MACHINE: u8 = 0u8;
+public const EXPORT_RESOLVE_CONST: u8 = 1u8;
+public const EXPORT_RESOLVE_MISSING: u8 = 2u8;
+public const EXPORT_RESOLVE_AMBIGUOUS: u8 = 3u8;
+public const EXPORT_RESOLVE_CONST_INVALID: u8 = 4u8;
+
+public data NativeExportCandidate [copy] {
+    kind: u8;
+    symbol_id: u64;
+    is_selected: bool;
+    is_authored_origin: bool;
+    in_scope: bool;
+    display_path_id: u64;
+    leaf_name_id: u64;
+    const_layout_valid: bool;
+}
+
+public data NativeExportQuery [copy] {
+    scope_path_id: u64;
+    raw_path_id: u64;
+    raw_leaf_name_id: u64;
+    starts_with_pipe: bool;
+    has_separator: bool;
+    is_synthetic_empty_span: bool;
+}
+
+public data NativeExportResolution [copy] {
+    status: u8;
+    symbol_id: u64;
+}
+
+public machine resolve_native_export(
+    query: NativeExportQuery,
+    candidates: @[NativeExportCandidate]
+) -> NativeExportResolution
+    reaches none
+{
+    let scope_count: u64 = count_scoped(candidates, 0u64, 0u64);
+    match scope_count == 1u64 {
+        true -> pick_single_scoped(candidates, 0u64),
+        false ->
+            match scope_count > 1u64 {
+                true -> {
+                    let exact_scoped_count: u64 = count_exact_scoped(candidates, query.scope_path_id, 0u64, 0u64);
+                    match exact_scoped_count == 1u64 {
+                        true -> pick_single_exact_scoped(candidates, query.scope_path_id, 0u64),
+                        false -> NativeExportResolution { status: EXPORT_RESOLVE_AMBIGUOUS, symbol_id: 0u64 }
+                    }
+                },
+                false ->
+                    match !query.starts_with_pipe && query.is_synthetic_empty_span {
+                        false -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
+                        true -> {
+                            let exact_fallback_count: u64 = count_fallback_exact(candidates, query.raw_path_id, 0u64, 0u64);
+                            match exact_fallback_count == 1u64 {
+                                true -> pick_single_fallback_exact(candidates, query.raw_path_id, 0u64),
+                                false ->
+                                    match exact_fallback_count > 1u64 {
+                                        true -> NativeExportResolution { status: EXPORT_RESOLVE_AMBIGUOUS, symbol_id: 0u64 },
+                                        false ->
+                                            match query.has_separator {
+                                                true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
+                                                false -> {
+                                                    let leaf_count: u64 = count_fallback_leaf(candidates, query.raw_leaf_name_id, 0u64, 0u64);
+                                                    match leaf_count == 1u64 {
+                                                        true -> pick_single_fallback_leaf(candidates, query.raw_leaf_name_id, 0u64),
+                                                        false ->
+                                                            match leaf_count == 0u64 {
+                                                                true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
+                                                                false -> NativeExportResolution { status: EXPORT_RESOLVE_AMBIGUOUS, symbol_id: 0u64 }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine classify_winner(
+        winner: NativeExportCandidate
+    ) -> NativeExportResolution
+        reaches none
+    {
+        match winner.kind == EXPORT_KIND_MACHINE {
+            true -> NativeExportResolution { status: EXPORT_RESOLVE_MACHINE, symbol_id: winner.symbol_id },
+            false ->
+                match winner.const_layout_valid {
+                    true -> NativeExportResolution { status: EXPORT_RESOLVE_CONST, symbol_id: winner.symbol_id },
+                    false -> NativeExportResolution {
+                            status: EXPORT_RESOLVE_CONST_INVALID,
+                            symbol_id: winner.symbol_id
+                        }
+                }
+        }
+    }
+
+    machine count_scoped(
+        candidates: @[NativeExportCandidate],
+        candidate_index: u64,
+        matched_count: u64
+    ) -> u64
+        reaches none
+        requires candidate_index <= candidates.length
+        requires matched_count <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true -> matched_count,
+            false -> {
+                let row: NativeExportCandidate = candidates[candidate_index];
+                let hit: bool = row.is_selected && row.is_authored_origin && row.in_scope;
+                let next_count: u64 = match hit && matched_count < candidates.length {
+                    true -> matched_count + 1u64,
+                    false -> matched_count
+                };
+                count_scoped(candidates, candidate_index + 1u64, next_count)
+            }
+        }
+    }
+
+    machine pick_single_scoped(
+        candidates: @[NativeExportCandidate],
+        candidate_index: u64
+    ) -> NativeExportResolution
+        reaches none
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
+            false -> {
+                let row: NativeExportCandidate = candidates[candidate_index];
+                match row.is_selected && row.is_authored_origin && row.in_scope {
+                    true -> classify_winner(row),
+                    false -> pick_single_scoped(candidates, candidate_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine count_exact_scoped(
+        candidates: @[NativeExportCandidate],
+        scope_path_id: u64,
+        candidate_index: u64,
+        matched_count: u64
+    ) -> u64
+        reaches none
+        requires candidate_index <= candidates.length
+        requires matched_count <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true -> matched_count,
+            false -> {
+                let row: NativeExportCandidate = candidates[candidate_index];
+                let hit: bool = row.is_selected && row.is_authored_origin && row.in_scope && row.display_path_id == scope_path_id;
+                let next_count: u64 = match hit && matched_count < candidates.length {
+                    true -> matched_count + 1u64,
+                    false -> matched_count
+                };
+                count_exact_scoped(candidates, scope_path_id, candidate_index + 1u64, next_count)
+            }
+        }
+    }
+
+    machine pick_single_exact_scoped(
+        candidates: @[NativeExportCandidate],
+        scope_path_id: u64,
+        candidate_index: u64
+    ) -> NativeExportResolution
+        reaches none
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
+            false -> {
+                let row: NativeExportCandidate = candidates[candidate_index];
+                match row.is_selected && row.is_authored_origin && row.in_scope && row.display_path_id == scope_path_id {
+                    true -> classify_winner(row),
+                    false -> pick_single_exact_scoped(candidates, scope_path_id, candidate_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine count_fallback_exact(
+        candidates: @[NativeExportCandidate],
+        raw_path_id: u64,
+        candidate_index: u64,
+        matched_count: u64
+    ) -> u64
+        reaches none
+        requires candidate_index <= candidates.length
+        requires matched_count <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true -> matched_count,
+            false -> {
+                let row: NativeExportCandidate = candidates[candidate_index];
+                let hit: bool = row.is_selected && row.is_authored_origin && row.display_path_id == raw_path_id;
+                let next_count: u64 = match hit && matched_count < candidates.length {
+                    true -> matched_count + 1u64,
+                    false -> matched_count
+                };
+                count_fallback_exact(candidates, raw_path_id, candidate_index + 1u64, next_count)
+            }
+        }
+    }
+
+    machine pick_single_fallback_exact(
+        candidates: @[NativeExportCandidate],
+        raw_path_id: u64,
+        candidate_index: u64
+    ) -> NativeExportResolution
+        reaches none
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
+            false -> {
+                let row: NativeExportCandidate = candidates[candidate_index];
+                match row.is_selected && row.is_authored_origin && row.display_path_id == raw_path_id {
+                    true -> classify_winner(row),
+                    false -> pick_single_fallback_exact(candidates, raw_path_id, candidate_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine count_fallback_leaf(
+        candidates: @[NativeExportCandidate],
+        leaf_name_id: u64,
+        candidate_index: u64,
+        matched_count: u64
+    ) -> u64
+        reaches none
+        requires candidate_index <= candidates.length
+        requires matched_count <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true -> matched_count,
+            false -> {
+                let row: NativeExportCandidate = candidates[candidate_index];
+                let hit: bool = row.is_selected && row.is_authored_origin && row.leaf_name_id == leaf_name_id;
+                let next_count: u64 = match hit && matched_count < candidates.length {
+                    true -> matched_count + 1u64,
+                    false -> matched_count
+                };
+                count_fallback_leaf(candidates, leaf_name_id, candidate_index + 1u64, next_count)
+            }
+        }
+    }
+
+    machine pick_single_fallback_leaf(
+        candidates: @[NativeExportCandidate],
+        leaf_name_id: u64,
+        candidate_index: u64
+    ) -> NativeExportResolution
+        reaches none
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
+            false -> {
+                let row: NativeExportCandidate = candidates[candidate_index];
+                match row.is_selected && row.is_authored_origin && row.leaf_name_id == leaf_name_id {
+                    true -> classify_winner(row),
+                    false -> pick_single_fallback_leaf(candidates, leaf_name_id, candidate_index + 1u64)
+                }
+            }
+        }
+    }
+}

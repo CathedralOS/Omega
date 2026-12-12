@@ -1,0 +1,8 @@
+use declaration_usage_and_native_exports_test.omg as usage_export_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_declaration_usage_and_native_exports" };
+    _ = builder.tests.group::<|usage_export_tests|::CompilerDriverDeclarationUsageAndNativeExportsTests::run>();
+}

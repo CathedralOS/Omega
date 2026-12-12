@@ -1,0 +1,163 @@
+use declaration_usage.omg as usage;
+use native_exports.omg as exports;
+
+public trait CompilerDriverDeclarationUsageAndNativeExportsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declaration_classification_and_linear_sorted_merge()
+    satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
+    crashes? Trap
+{
+    let private_machine: |usage|::DeclarationClassificationInput = |usage|::DeclarationClassificationInput {
+        is_valid_symbol: true,
+        is_authored_origin: true,
+        in_subject_scope: true,
+        has_visibility: true,
+        is_public: false,
+        is_top_level: true,
+        declaration_kind: |usage|::DECL_KIND_MACHINE,
+        is_provider_defaults_machine: false
+    };
+    require_true(|usage|::classify_declaration_for_usage(private_machine) == |usage|::CANDIDATE_TRACK_PRIVATE);
+
+    mutable provider_defaults_machine: |usage|::DeclarationClassificationInput = private_machine;
+    provider_defaults_machine.is_provider_defaults_machine = true;
+    require_true(|usage|::classify_declaration_for_usage(provider_defaults_machine) == |usage|::CANDIDATE_IGNORE);
+
+    mutable public_const: |usage|::DeclarationClassificationInput = private_machine;
+    public_const.is_public = true;
+    public_const.declaration_kind = |usage|::DECL_KIND_CONST;
+    require_true(|usage|::classify_declaration_for_usage(public_const) == |usage|::CANDIDATE_ROOT);
+
+    // Interleaved two-pointer sorted merge ORs `is_used` on equal keys
+    let left: [|usage|::UsageAdvisoryRow; 2] = [
+        |usage|::UsageAdvisoryRow {
+            key: |usage|::AdvisoryIdentityKey { path_id: 1u64, byte_offset: 10u64, source_digest_id: 100u64 },
+            declaration_kind: |usage|::DECL_KIND_MACHINE,
+            name_id: 1u64,
+            is_used: false
+        },
+        |usage|::UsageAdvisoryRow {
+            key: |usage|::AdvisoryIdentityKey { path_id: 3u64, byte_offset: 30u64, source_digest_id: 100u64 },
+            declaration_kind: |usage|::DECL_KIND_CONST,
+            name_id: 3u64,
+            is_used: true
+        }
+    ];
+    let right: [|usage|::UsageAdvisoryRow; 3] = [
+        |usage|::UsageAdvisoryRow {
+            key: |usage|::AdvisoryIdentityKey { path_id: 2u64, byte_offset: 20u64, source_digest_id: 100u64 },
+            declaration_kind: |usage|::DECL_KIND_DATA,
+            name_id: 2u64,
+            is_used: false
+        },
+        |usage|::UsageAdvisoryRow {
+            key: |usage|::AdvisoryIdentityKey { path_id: 3u64, byte_offset: 30u64, source_digest_id: 100u64 },
+            declaration_kind: |usage|::DECL_KIND_CONST,
+            name_id: 3u64,
+            is_used: false
+        },
+        |usage|::UsageAdvisoryRow {
+            key: |usage|::AdvisoryIdentityKey { path_id: 4u64, byte_offset: 40u64, source_digest_id: 100u64 },
+            declaration_kind: |usage|::DECL_KIND_DOMAIN,
+            name_id: 4u64,
+            is_used: true
+        }
+    ];
+    mutable merged: |usage|::MergedUsageTable;
+    require_true(|usage|::merge_sorted_usage_advisories(left[0u64..2u64], right[0u64..3u64], @mutable merged));
+    require_true(merged.count == 4u64 && !merged.overflowed);
+    require_true(merged.rows[0u64].key.path_id == 1u64 && !merged.rows[0u64].is_used);
+    require_true(merged.rows[1u64].key.path_id == 2u64 && !merged.rows[1u64].is_used);
+    require_true(merged.rows[2u64].key.path_id == 3u64 && merged.rows[2u64].is_used);
+    require_true(merged.rows[3u64].key.path_id == 4u64 && merged.rows[3u64].is_used);
+    require_true(|usage|::count_unused_warnings(@merged) == 2u64);
+}
+
+public machine test_native_export_resolution_narrowing_and_synthetic_fallback()
+    satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
+    crashes? Trap
+{
+    let candidates: [|exports|::NativeExportCandidate; 2] = [
+        |exports|::NativeExportCandidate {
+            kind: |exports|::EXPORT_KIND_MACHINE,
+            symbol_id: 10u64,
+            is_selected: true,
+            is_authored_origin: true,
+            in_scope: true,
+            display_path_id: 500u64,
+            leaf_name_id: 77u64,
+            const_layout_valid: false
+        },
+        |exports|::NativeExportCandidate {
+            kind: |exports|::EXPORT_KIND_CONST,
+            symbol_id: 20u64,
+            is_selected: true,
+            is_authored_origin: true,
+            in_scope: true,
+            display_path_id: 501u64,
+            leaf_name_id: 77u64,
+            const_layout_valid: true
+        }
+    ];
+
+    // Exact path disambiguates when >1 scoped candidates match
+    let exact_query: |exports|::NativeExportQuery = |exports|::NativeExportQuery {
+        scope_path_id: 501u64,
+        raw_path_id: 501u64,
+        raw_leaf_name_id: 77u64,
+        starts_with_pipe: false,
+        has_separator: true,
+        is_synthetic_empty_span: false
+    };
+    let const_res: |exports|::NativeExportResolution = |exports|::resolve_native_export(exact_query, candidates[0u64..2u64]);
+    require_true(const_res.status == |exports|::EXPORT_RESOLVE_CONST && const_res.symbol_id == 20u64);
+
+    // Negative twin 1: multiple scoped candidates with no exact path match remain ambiguous
+    let ambiguous_query: |exports|::NativeExportQuery = |exports|::NativeExportQuery {
+        scope_path_id: 999u64,
+        raw_path_id: 999u64,
+        raw_leaf_name_id: 77u64,
+        starts_with_pipe: false,
+        has_separator: false,
+        is_synthetic_empty_span: false
+    };
+    let amb_res: |exports|::NativeExportResolution = |exports|::resolve_native_export(ambiguous_query, candidates[0u64..2u64]);
+    require_true(amb_res.status == |exports|::EXPORT_RESOLVE_AMBIGUOUS);
+
+    // Synthetic empty-span fallback resolves by bare leaf when unambiguous
+    let out_of_scope: [|exports|::NativeExportCandidate; 1] = [|exports|::NativeExportCandidate { kind: |exports|::EXPORT_KIND_MACHINE, symbol_id: 30u64, is_selected: true, is_authored_origin: true, in_scope: false, display_path_id: 600u64, leaf_name_id: 88u64, const_layout_valid: false }];
+    let fallback_query: |exports|::NativeExportQuery = |exports|::NativeExportQuery {
+        scope_path_id: 999u64,
+        raw_path_id: 88u64,
+        raw_leaf_name_id: 88u64,
+        starts_with_pipe: false,
+        has_separator: false,
+        is_synthetic_empty_span: true
+    };
+    let fallback_res: |exports|::NativeExportResolution = |exports|::resolve_native_export(fallback_query, out_of_scope[0u64..1u64]);
+    require_true(fallback_res.status == |exports|::EXPORT_RESOLVE_MACHINE && fallback_res.symbol_id == 30u64);
+
+    // Negative twin 2: non-synthetic span does not trigger fallback
+    mutable non_synth: |exports|::NativeExportQuery = fallback_query;
+    non_synth.is_synthetic_empty_span = false;
+    let miss_res: |exports|::NativeExportResolution = |exports|::resolve_native_export(non_synth, out_of_scope[0u64..1u64]);
+    require_true(miss_res.status == |exports|::EXPORT_RESOLVE_MISSING);
+}
