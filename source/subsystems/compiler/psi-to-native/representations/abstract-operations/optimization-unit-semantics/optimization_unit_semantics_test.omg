@@ -1,5 +1,6 @@
 use storage_and_access.omg as sa;
 use results_and_case_conditions.omg as rc;
+use cleanup_and_callable_contracts.omg as ccc;
 
 public data OusTestBufs {
     memo: |sa|::LoanFreedomMemo;
@@ -416,4 +417,122 @@ public machine test_case_conditions_and_sorted_kv_tables(
     require_ok(l20.some && l20.value == 9u64);
     require_ok(l10.some && l10.value == 2u64);
     require_ok(!l99.some);
+}
+
+public machine test_cleanup_and_callable_contracts(
+    _bufs: @mutable OusTestBufs
+)
+    satisfies OptimizationUnitSemanticsTests::run
+    crashes? Trap
+{
+    let callees: [|ccc|::CleanupCalleeSummary; 2] = [
+        |ccc|::CleanupCalleeSummary {
+            machine_id: 70u64,
+            returns_unit: true,
+            scalar_parameter_count: 0u64,
+            structural_parameter_count: 1u64,
+            first_formal_position: 0u64,
+            first_formal_type_id: 12u64,
+            first_formal_access: |sa|::ACCESS_OWNED,
+            first_formal_multiplicity: |sa|::MULT_AFFINE
+        },
+        |ccc|::CleanupCalleeSummary {
+            machine_id: 71u64,
+            returns_unit: false,
+            scalar_parameter_count: 0u64,
+            structural_parameter_count: 1u64,
+            first_formal_position: 0u64,
+            first_formal_type_id: 12u64,
+            first_formal_access: |sa|::ACCESS_OWNED,
+            first_formal_multiplicity: |sa|::MULT_AFFINE
+        }
+    ];
+    let ok_cleanup: |ccc|::OwnedCleanupActionSummary = |ccc|::OwnedCleanupActionSummary {
+        structural_type_id: 12u64,
+        declaration_identity: 500u64,
+        has_nominal_cleanup: true,
+        nominal_declaration_identity: 500u64,
+        nominal_cleanup_machine_id: 70u64,
+        cleanup_machine_id: 70u64,
+        subject_access: |sa|::ACCESS_OWNED,
+        path_contains_referent: false,
+        has_nonzero_claim_transfer_index: false,
+        tip_structural_type_id: 12u64,
+        declared_owned_multiplicity: |sa|::MULT_AFFINE
+    };
+    require_ok(|ccc|::validate_owned_cleanup_contract(ok_cleanup, @callees[..]) == |ccc|::CLEANUP_CONTRACT_OK);
+
+    let bad_referent: |ccc|::OwnedCleanupActionSummary = |ccc|::OwnedCleanupActionSummary {
+        structural_type_id: 12u64,
+        declaration_identity: 500u64,
+        has_nominal_cleanup: true,
+        nominal_declaration_identity: 500u64,
+        nominal_cleanup_machine_id: 70u64,
+        cleanup_machine_id: 70u64,
+        subject_access: |sa|::ACCESS_OWNED,
+        path_contains_referent: true,
+        has_nonzero_claim_transfer_index: false,
+        tip_structural_type_id: 12u64,
+        declared_owned_multiplicity: |sa|::MULT_AFFINE
+    };
+    require_ok(|ccc|::validate_owned_cleanup_contract(bad_referent, @callees[..]) == |ccc|::CLEANUP_ERR_REFERENT_PATH);
+
+    let bad_callee_ret: |ccc|::OwnedCleanupActionSummary = |ccc|::OwnedCleanupActionSummary {
+        structural_type_id: 12u64,
+        declaration_identity: 500u64,
+        has_nominal_cleanup: true,
+        nominal_declaration_identity: 500u64,
+        nominal_cleanup_machine_id: 71u64,
+        cleanup_machine_id: 71u64,
+        subject_access: |sa|::ACCESS_OWNED,
+        path_contains_referent: false,
+        has_nonzero_claim_transfer_index: false,
+        tip_structural_type_id: 12u64,
+        declared_owned_multiplicity: |sa|::MULT_AFFINE
+    };
+    require_ok(|ccc|::validate_owned_cleanup_contract(bad_callee_ret, @callees[..]) == |ccc|::CLEANUP_ERR_CALLEE_LOOKUP_OR_SIGNATURE);
+
+    let params: [|ccc|::ArrivalParameterRow; 1] = [|ccc|::ArrivalParameterRow { place_id: 1u64, structural_type_id: 10u64, multiplicity: |sa|::MULT_UNRESTRICTED, access: |sa|::ACCESS_SHARED_BORROW }];
+    let nodes: [|ccc|::BlockNodeSourceRow; 3] = [
+        |ccc|::BlockNodeSourceRow {
+            node_kind: |ccc|::SOURCE_NODE_BYTE_SEQUENCE_LITERAL,
+            place_id: 2u64,
+            structural_type_id: 20u64,
+            multiplicity: |sa|::MULT_UNRESTRICTED,
+            access: |sa|::ACCESS_SHARED_BORROW,
+            contract_valid: true
+        },
+        |ccc|::BlockNodeSourceRow {
+            node_kind: |ccc|::SOURCE_NODE_TRIVIAL_AFFINE_LOCAL,
+            place_id: 3u64,
+            structural_type_id: 30u64,
+            multiplicity: |sa|::MULT_AFFINE,
+            access: |sa|::ACCESS_OWNED,
+            contract_valid: true
+        },
+        |ccc|::BlockNodeSourceRow {
+            node_kind: |ccc|::SOURCE_NODE_STRUCTURAL_RESULT,
+            place_id: 3u64,
+            structural_type_id: 31u64,
+            multiplicity: |sa|::MULT_UNRESTRICTED,
+            access: |sa|::ACCESS_MUTABLE_BORROW,
+            contract_valid: true
+        }
+    ];
+    let r_param: |ccc|::ResolvedSourceContract = |ccc|::resolve_structural_source_contract(@params[..], @nodes[..], 1u64);
+    require_ok(r_param.found && r_param.structural_type_id == 10u64 && r_param.access == |sa|::ACCESS_SHARED_BORROW);
+    let r_lit: |ccc|::ResolvedSourceContract = |ccc|::resolve_structural_source_contract(@params[..], @nodes[..], 2u64);
+    require_ok(r_lit.found && r_lit.structural_type_id == 20u64 && r_lit.access == |sa|::ACCESS_SHARED_BORROW);
+    // Structural result takes precedence over trivial affine local in single-pass resolution.
+    let r_result: |ccc|::ResolvedSourceContract = |ccc|::resolve_structural_source_contract(@params[..], @nodes[..], 3u64);
+    require_ok(r_result.found && r_result.structural_type_id == 31u64 && r_result.access == |sa|::ACCESS_MUTABLE_BORROW);
+
+    require_ok(|ccc|::classify_callable_definition_kind(true, false, false, false) == |ccc|::CALLABLE_DEF_CONSTRUCTED);
+    require_ok(|ccc|::classify_callable_definition_kind(false, true, true, true) == |ccc|::CALLABLE_DEF_OPENED_STORED);
+    require_ok(|ccc|::classify_callable_definition_kind(false, false, true, false) == |ccc|::CALLABLE_DEF_PRIMARY_INVOCATION);
+    require_ok(|ccc|::classify_callable_definition_kind(false, false, false, true) == |ccc|::CALLABLE_DEF_STORED);
+    require_ok(|ccc|::classify_callable_definition_kind(false, false, false, false) == |ccc|::CALLABLE_DEF_UNSUPPORTED);
+    require_ok(|ccc|::classify_callable_invocation_site(true, false) == |ccc|::INVOCATION_SITE_INVOKE_NO_NORMAL);
+    require_ok(|ccc|::classify_callable_invocation_site(false, true) == |ccc|::INVOCATION_SITE_EXTERNAL_COMPLETION);
+    require_ok(|ccc|::classify_callable_invocation_site(false, false) == |ccc|::INVOCATION_SITE_OPERATION);
 }
