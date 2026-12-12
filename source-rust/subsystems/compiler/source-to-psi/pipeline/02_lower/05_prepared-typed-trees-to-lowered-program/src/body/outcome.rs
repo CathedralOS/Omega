@@ -324,42 +324,55 @@ impl<'b> Walk<'b> {
         bodies: &IdTable<MachineId, Body>,
         components: &Components,
     ) -> Checked<()> {
-        let mut stale = vec![false; bodies.len()];
-        let mut refused = vec![false; bodies.len()];
+        #[derive(Clone, Copy, PartialEq)]
+        enum VisitState {
+            Pending,
+            Settled,
+            Refused,
+        }
+
+        // Components partition the machine table. Each cycle starts with
+        // every member pending. Acyclic members need only a single visit.
+        let mut states: Box<[VisitState]> = Box::default();
         let mut refusal: Option<(MachineId, Refusal)> = None;
         for (members, cyclic) in components.callee_first() {
-            let mut pending = members.len();
-            for &member in members {
-                stale[index(member)] = true;
+            if cyclic && states.is_empty() {
+                states = vec![VisitState::Pending; bodies.len()].into_boxed_slice();
             }
+            let mut pending = members.len();
             while pending > 0 {
                 for &machine in members {
-                    let this = index(machine);
-                    if !std::mem::replace(&mut stale[this], false) {
-                        continue;
+                    if pending == 0 {
+                        break;
+                    }
+                    let member = index(machine);
+                    if cyclic {
+                        if states[member] != VisitState::Pending {
+                            continue;
+                        }
+                        states[member] = VisitState::Settled;
                     }
                     pending -= 1;
                     let body =
                         terminal_check_tables::row(bodies, machine, machine, Construct::Machine)?;
                     match self.visit(machine, body) {
-                        Ok(changed) => {
-                            if !(changed && cyclic) {
-                                continue;
-                            }
-                            for caller in components.callers(this) {
-                                if components.same_component(caller, this)
-                                    && !refused[caller]
-                                    && !std::mem::replace(&mut stale[caller], true)
+                        Ok(true) if cyclic => {
+                            for caller in components.callers(member) {
+                                if components.same_component(caller, member)
+                                    && states[caller] == VisitState::Settled
                                 {
+                                    states[caller] = VisitState::Pending;
                                     pending += 1;
                                 }
                             }
                         }
-                        // A refused body keeps the row it had; the program is
-                        // refused, and the rest is walked only to choose the
-                        // lowest refusing machine.
+                        Ok(_) => {}
+                        // Keep the previous row and continue only to select
+                        // the lowest refusing machine.
                         Err(error) => {
-                            refused[this] = true;
+                            if cyclic {
+                                states[member] = VisitState::Refused;
+                            }
                             if refusal.as_ref().is_none_or(|(first, _)| machine < *first) {
                                 refusal = Some((machine, error));
                             }
