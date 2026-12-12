@@ -1,0 +1,691 @@
+// 1:1 port of pure const-argument carrier eligibility, predicate detection,
+// array-extent carrier inference, pending-argument admission, and single-pass
+// owner/holder collection from
+// `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/arguments.rs`.
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+public const CARRIER_NAMED: u8 = 0u8;
+public const CARRIER_GENERIC: u8 = 1u8;
+public const CARRIER_FIXED_ARRAY: u8 = 2u8;
+public const CARRIER_OTHER: u8 = 3u8;
+
+public const SUB_TYPE_REF: u8 = 0u8;
+public const SUB_NAMED_SYMBOL: u8 = 1u8;
+
+public const EXTENT_BINARY: u8 = 0u8;
+public const EXTENT_INTEGER: u8 = 1u8;
+public const EXTENT_CONST_NAME: u8 = 2u8;
+public const EXTENT_OTHER: u8 = 3u8;
+
+public const EXTENT_OK_EXPLICIT: u8 = 0u8;
+public const EXTENT_OK_INFERRED: u8 = 1u8;
+public const EXTENT_OK_DEFAULT_U64: u8 = 2u8;
+public const EXTENT_UNSUPPORTED: u8 = 3u8;
+
+public data CarrierNode [copy] {
+    kind: u8;
+    has_domains: bool;
+    domains_closed: bool;
+    symbol: u32;
+    is_builtin_int: bool;
+    is_builtin_bool: bool;
+    is_canonical_supported: bool;
+    is_closed_data: bool;
+    has_requires_facts: bool;
+    has_closed_array_len: bool;
+    element_index: u64;
+    field_start: u64;
+    field_end: u64;
+}
+
+public data CarrierSubRow [copy] {
+    param_symbol: u32;
+    binding_kind: u8;
+    target_ref: u64;
+    target_symbol: u32;
+    target_valid_non_tparam: bool;
+    target_is_builtin_int: bool;
+    target_is_builtin_bool: bool;
+    target_has_named_ref: bool;
+    target_named_ref: u64;
+}
+
+public data CarrierResolution [copy] {
+    supported: bool;
+    requires_checked_eval: bool;
+}
+
+public data PendingArgInfo [copy] {
+    argument_id: u64;
+    type_ref_valid: bool;
+    is_unevaluated: bool;
+    is_const_expr_literal: bool;
+    has_materialization_source: bool;
+    is_closed_argument: bool;
+    is_pending_range_endpoint: bool;
+    has_existing_recipe: bool;
+}
+
+public data ExtentExprNode [copy] {
+    kind: u8;
+    left_child: u64;
+    right_child: u64;
+    has_landing: bool;
+    carrier_symbol: u32;
+    carrier_domain: u32;
+}
+
+public data ExtentCarrierResult [copy] {
+    status: u8;
+    carrier_symbol: u32;
+    carrier_domain: u32;
+}
+
+public data OwnerDeclRow [copy] {
+    is_valid: bool;
+    refusal_decl: u32;
+    is_demanded: bool;
+}
+
+public data OwnerCollectResult [copy] {
+    found_owner: bool;
+    owner: u32;
+    holder_count: u64;
+}
+
+// 1:1 port of `carrier_requires_predicate_check` via an explicit bounded stack
+// and visited-node accounting (zero fuel).
+public machine carrier_requires_predicate_check(
+    nodes: @[CarrierNode],
+    field_refs: @[u64],
+    root: u64
+) -> bool
+    requires nodes.length <= 64u64
+    reaches none
+{
+    match root >= nodes.length {
+        true -> false,
+        false -> {
+            mutable stack: [u64; 64];
+            mutable visited: [u8; 64];
+            zero_u8(@mutable visited, 0u64, nodes.length);
+            stack[0u64] = root;
+            walk(nodes, field_refs, @mutable stack, @mutable visited, 1u64, nodes.length)
+        }
+    }
+
+    machine zero_u8(
+        buf: @mutable [u8; 64],
+        idx: u64,
+        len: u64
+    )
+        requires len <= 64u64
+        requires idx <= len
+        reaches none
+        terminates by len - idx
+    {
+        match idx == len {
+            true -> {
+            },
+            false -> {
+                buf[idx] = 0u8;
+                zero_u8(buf, idx + 1u64, len)
+            }
+        }
+    }
+
+    machine push_fields(
+        stack: @mutable [u64; 64],
+        sp: u64,
+        refs: @[u64],
+        cur: u64,
+        end: u64
+    ) -> u64
+        requires sp <= 64u64
+        requires cur <= end
+        requires end <= refs.length
+        ensures result <= 64u64
+        reaches none
+        terminates by end - cur
+    {
+        match cur == end || sp == 64u64 {
+            true -> sp,
+            false -> {
+                stack[sp] = refs[cur];
+                push_fields(stack, sp + 1u64, refs, cur + 1u64, end)
+            }
+        }
+    }
+
+    machine walk(
+        nodes: @[CarrierNode],
+        field_refs: @[u64],
+        stack: @mutable [u64; 64],
+        visited: @mutable [u8; 64],
+        sp: u64,
+        rem_unvisited: u64
+    ) -> bool
+        requires nodes.length <= 64u64
+        requires sp <= 64u64
+        requires rem_unvisited <= 64u64
+        reaches none
+        terminates by 65u64 * rem_unvisited + sp
+    {
+        match sp == 0u64 {
+            true -> false,
+            false -> {
+                let next_sp: u64 = sp - 1u64;
+                let idx: u64 = stack[next_sp];
+                match idx >= nodes.length {
+                    true -> walk(nodes, field_refs, stack, visited, next_sp, rem_unvisited),
+                    false ->
+                        match visited[idx] != 0u8 {
+                            true -> walk(nodes, field_refs, stack, visited, next_sp, rem_unvisited),
+                            false -> {
+                                let n: CarrierNode = nodes[idx];
+                                match n.has_domains {
+                                    true -> true,
+                                    false ->
+                                        match rem_unvisited == 0u64 {
+                                            true -> false,
+                                            false -> {
+                                                visited[idx] = 1u8;
+                                                match n.kind == CARRIER_FIXED_ARRAY {
+                                                    true -> {
+                                                        stack[next_sp] = n.element_index;
+                                                        walk(nodes, field_refs, stack, visited, next_sp + 1u64, rem_unvisited - 1u64)
+                                                    },
+                                                    false ->
+                                                        match (n.kind == CARRIER_NAMED || n.kind == CARRIER_GENERIC) && n.is_closed_data {
+                                                            false -> walk(nodes, field_refs, stack, visited, next_sp, rem_unvisited - 1u64),
+                                                            true ->
+                                                                match n.has_requires_facts {
+                                                                    true -> true,
+                                                                    false ->
+                                                                        match n.field_start <= n.field_end && n.field_end <= field_refs.length {
+                                                                            false -> walk(nodes, field_refs, stack, visited, next_sp, rem_unvisited - 1u64),
+                                                                            true -> {
+                                                                                let pushed_sp: u64 = push_fields(
+                                                                                    stack,
+                                                                                    next_sp,
+                                                                                    field_refs,
+                                                                                    n.field_start,
+                                                                                    n.field_end
+                                                                                );
+                                                                                match 65u64 * (rem_unvisited - 1u64) + pushed_sp < 65u64 * rem_unvisited + sp {
+                                                                                    false -> false,
+                                                                                    true ->
+                                                                                        walk(nodes, field_refs, stack, visited, pushed_sp, rem_unvisited - 1u64)
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine find_sub_row(
+    subs: @[CarrierSubRow],
+    sym: u32,
+    idx: u64
+) -> u64
+    requires idx <= subs.length
+    ensures result <= subs.length
+    reaches none
+    terminates by subs.length - idx
+{
+    match idx == subs.length {
+        true -> idx,
+        false ->
+            match subs[idx].param_symbol == sym {
+                true -> idx,
+                false -> find_sub_row(subs, sym, idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `resolved_const_carrier`.
+public machine resolve_const_carrier(
+    nodes: @[CarrierNode],
+    field_refs: @[u64],
+    subs: @[CarrierSubRow],
+    carrier: u64,
+    allow_aggregate: bool
+) -> CarrierResolution
+    requires nodes.length <= 64u64
+    reaches none
+{
+    walk(nodes, field_refs, subs, carrier, allow_aggregate, false, true, nodes.length + 1u64)
+
+    machine walk(
+        nodes: @[CarrierNode],
+        field_refs: @[u64],
+        subs: @[CarrierSubRow],
+        cur: u64,
+        allow_agg: bool,
+        acc_requires: bool,
+        use_subs: bool,
+        rem_hops: u64
+    ) -> CarrierResolution
+        requires nodes.length <= 64u64
+        requires rem_hops <= 65u64
+        reaches none
+        terminates by rem_hops
+    {
+        match rem_hops == 0u64 || cur >= nodes.length {
+            true -> CarrierResolution { supported: false, requires_checked_eval: false },
+            false -> {
+                let n: CarrierNode = nodes[cur];
+                match n.has_domains && !n.domains_closed {
+                    true -> CarrierResolution { supported: false, requires_checked_eval: false },
+                    false -> {
+                        let req_here: bool = acc_requires || n.has_domains;
+                        match n.kind == CARRIER_NAMED {
+                            true -> {
+                                let sub_pos: u64 = match use_subs {
+                                    true -> find_sub_row(subs, n.symbol, 0u64),
+                                    false -> subs.length
+                                };
+                                match sub_pos < subs.length {
+                                    true -> {
+                                        let sub: CarrierSubRow = subs[sub_pos];
+                                        match sub.binding_kind == SUB_TYPE_REF {
+                                            true -> walk(nodes, field_refs, subs, sub.target_ref, allow_agg, req_here, false, rem_hops - 1u64),
+                                            false ->
+                                                match !sub.target_valid_non_tparam {
+                                                    true -> CarrierResolution { supported: false, requires_checked_eval: false },
+                                                    false ->
+                                                        match sub.target_is_builtin_int || (allow_agg && sub.target_is_builtin_bool) {
+                                                            true -> CarrierResolution { supported: true, requires_checked_eval: req_here },
+                                                            false ->
+                                                                match allow_agg && sub.target_has_named_ref && sub.target_named_ref < nodes.length
+                                                                        && nodes[sub.target_named_ref].is_canonical_supported {
+                                                                    true -> {
+                                                                        let pred: bool = carrier_requires_predicate_check(
+                                                                            nodes,
+                                                                            field_refs,
+                                                                            sub.target_named_ref
+                                                                        );
+                                                                        CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
+                                                                    },
+                                                                    false -> CarrierResolution { supported: false, requires_checked_eval: false }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    },
+                                    false ->
+                                        match n.is_builtin_int || (allow_agg && n.is_builtin_bool) {
+                                            true -> CarrierResolution { supported: true, requires_checked_eval: req_here },
+                                            false ->
+                                                match allow_agg && n.is_canonical_supported {
+                                                    true -> {
+                                                        let pred: bool = carrier_requires_predicate_check(nodes, field_refs, cur);
+                                                        CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
+                                                    },
+                                                    false -> CarrierResolution { supported: false, requires_checked_eval: false }
+                                                }
+                                        }
+                                }
+                            },
+                            false ->
+                                match n.kind == CARRIER_GENERIC && allow_agg {
+                                    true ->
+                                        match n.is_canonical_supported {
+                                            true -> {
+                                                let pred: bool = carrier_requires_predicate_check(nodes, field_refs, cur);
+                                                CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
+                                            },
+                                            false -> CarrierResolution { supported: false, requires_checked_eval: false }
+                                        },
+                                    false ->
+                                        match n.kind == CARRIER_FIXED_ARRAY && allow_agg && n.has_closed_array_len {
+                                            true -> walk(nodes, field_refs, subs, n.element_index, true, req_here, use_subs, rem_hops - 1u64),
+                                            false -> CarrierResolution { supported: false, requires_checked_eval: false }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_u64(
+    items: @[u64],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    reaches none
+    terminates by items.length - idx
+{
+    match idx == items.length {
+        true -> false,
+        false ->
+            match items[idx] == needle {
+                true -> true,
+                false -> contains_u64(items, needle, idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `pending_argument` admission rules.
+public machine admit_pending_argument(
+    info: PendingArgInfo,
+    carrier_res: CarrierResolution,
+    known_args: @[u64]
+) -> bool
+    reaches none
+{
+    match !info.type_ref_valid || !carrier_res.supported {
+        true -> false,
+        false -> {
+            let needs_eval: bool = info.is_unevaluated || (carrier_res.requires_checked_eval && info.is_const_expr_literal && !info.has_materialization_source
+                && info.is_closed_argument);
+            match !needs_eval {
+                true -> false,
+                false -> !info.is_pending_range_endpoint && !info.has_existing_recipe && !contains_u64(known_args, info.argument_id, 0u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `array_extent_carrier` (explicit type fast path or subtree agreement).
+public machine infer_array_extent_carrier(
+    has_explicit_carrier: bool,
+    explicit_symbol: u32,
+    explicit_domain: u32,
+    exprs: @[ExtentExprNode],
+    root: u64
+) -> ExtentCarrierResult
+    requires exprs.length <= 64u64
+    reaches none
+{
+    match has_explicit_carrier {
+        true -> ExtentCarrierResult {
+                status: EXTENT_OK_EXPLICIT,
+                carrier_symbol: explicit_symbol,
+                carrier_domain: explicit_domain
+            },
+        false ->
+            match root >= exprs.length {
+                true -> ExtentCarrierResult {
+                        status: EXTENT_UNSUPPORTED,
+                        carrier_symbol: INVALID_SYMBOL,
+                        carrier_domain: 0u32
+                    },
+                false -> {
+                    mutable stack: [u64; 64];
+                    mutable visited: [u8; 64];
+                    zero_u8(@mutable visited, 0u64, exprs.length);
+                    stack[0u64] = root;
+                    walk(exprs, @mutable stack, @mutable visited, 1u64, exprs.length, false, INVALID_SYMBOL, 0u32)
+                }
+            }
+    }
+
+    machine zero_u8(
+        buf: @mutable [u8; 64],
+        idx: u64,
+        len: u64
+    )
+        requires len <= 64u64
+        requires idx <= len
+        reaches none
+        terminates by len - idx
+    {
+        match idx == len {
+            true -> {
+            },
+            false -> {
+                buf[idx] = 0u8;
+                zero_u8(buf, idx + 1u64, len)
+            }
+        }
+    }
+
+    machine walk(
+        exprs: @[ExtentExprNode],
+        stack: @mutable [u64; 64],
+        visited: @mutable [u8; 64],
+        sp: u64,
+        rem_unvisited: u64,
+        has_carrier: bool,
+        cur_sym: u32,
+        cur_dom: u32
+    ) -> ExtentCarrierResult
+        requires exprs.length <= 64u64
+        requires sp <= 64u64
+        requires rem_unvisited <= 64u64
+        reaches none
+        terminates by 65u64 * rem_unvisited + sp
+    {
+        match sp == 0u64 {
+            true ->
+                match has_carrier {
+                    true -> ExtentCarrierResult {
+                            status: EXTENT_OK_INFERRED,
+                            carrier_symbol: cur_sym,
+                            carrier_domain: cur_dom
+                        },
+                    false -> ExtentCarrierResult {
+                            status: EXTENT_OK_DEFAULT_U64,
+                            carrier_symbol: INVALID_SYMBOL,
+                            carrier_domain: 0u32
+                        }
+                },
+            false -> {
+                let next_sp: u64 = sp - 1u64;
+                let idx: u64 = stack[next_sp];
+                match idx >= exprs.length {
+                    true -> ExtentCarrierResult {
+                            status: EXTENT_UNSUPPORTED,
+                            carrier_symbol: INVALID_SYMBOL,
+                            carrier_domain: 0u32
+                        },
+                    false ->
+                        match visited[idx] != 0u8 {
+                            true -> walk(exprs, stack, visited, next_sp, rem_unvisited, has_carrier, cur_sym, cur_dom),
+                            false ->
+                                match rem_unvisited == 0u64 {
+                                    true -> ExtentCarrierResult {
+                                            status: EXTENT_UNSUPPORTED,
+                                            carrier_symbol: INVALID_SYMBOL,
+                                            carrier_domain: 0u32
+                                        },
+                                    false -> {
+                                        visited[idx] = 1u8;
+                                        let node: ExtentExprNode = exprs[idx];
+                                        match node.kind == EXTENT_BINARY {
+                                            true ->
+                                                match next_sp + 2u64 <= 64u64 {
+                                                    false ->
+                                                        ExtentCarrierResult {
+                                                            status: EXTENT_UNSUPPORTED,
+                                                            carrier_symbol: INVALID_SYMBOL,
+                                                            carrier_domain: 0u32
+                                                        },
+                                                    true -> {
+                                                        stack[next_sp] = node.right_child;
+                                                        stack[next_sp + 1u64] = node.left_child;
+                                                        walk(exprs, stack, visited, next_sp + 2u64, rem_unvisited - 1u64, has_carrier, cur_sym, cur_dom)
+                                                    }
+                                                },
+                                            false ->
+                                                match node.kind == EXTENT_INTEGER && !node.has_landing {
+                                                    true -> walk(exprs, stack, visited, next_sp, rem_unvisited - 1u64, has_carrier, cur_sym, cur_dom),
+                                                    false ->
+                                                        match (node.kind == EXTENT_INTEGER || node.kind == EXTENT_CONST_NAME) && node.carrier_symbol != INVALID_SYMBOL {
+                                                            false ->
+                                                                ExtentCarrierResult {
+                                                                    status: EXTENT_UNSUPPORTED,
+                                                                    carrier_symbol: INVALID_SYMBOL,
+                                                                    carrier_domain: 0u32
+                                                                },
+                                                            true ->
+                                                                match has_carrier && (cur_sym != node.carrier_symbol || cur_dom != node.carrier_domain) {
+                                                                    true ->
+                                                                        ExtentCarrierResult {
+                                                                            status: EXTENT_UNSUPPORTED,
+                                                                            carrier_symbol: INVALID_SYMBOL,
+                                                                            carrier_domain: 0u32
+                                                                        },
+                                                                    false ->
+                                                                        walk(
+                                                                            exprs,
+                                                                            stack,
+                                                                            visited,
+                                                                            next_sp,
+                                                                            rem_unvisited - 1u64,
+                                                                            true,
+                                                                            node.carrier_symbol,
+                                                                            node.carrier_domain
+                                                                        )
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine insert_sorted_u32(
+    buf: @mutable [u32],
+    len: u64,
+    val: u32
+) -> u64
+    requires len <= buf.length
+    ensures result <= buf.length
+    reaches none
+{
+    let pos: u64 = lower_bound(buf, 0u64, len, val);
+    match pos < len && buf[pos] == val {
+        true -> len,
+        false ->
+            match len < buf.length {
+                false -> len,
+                true -> {
+                    shift_right(buf, len, pos);
+                    buf[pos] = val;
+                    len + 1u64
+                }
+            }
+    }
+
+    machine lower_bound(
+        arr: @[u32],
+        lo: u64,
+        hi: u64,
+        target: u32
+    ) -> u64
+        requires hi <= arr.length
+        requires lo <= hi
+        ensures result <= hi
+        reaches none
+        terminates by hi - lo
+    {
+        match lo == hi {
+            true -> lo,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    false -> lo,
+                    true ->
+                        match arr[mid] < target {
+                            true -> lower_bound(arr, mid + 1u64, hi, target),
+                            false -> lower_bound(arr, lo, mid, target)
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        arr: @mutable [u32],
+        cur: u64,
+        stop: u64
+    )
+        requires cur < arr.length
+        requires stop <= cur
+        reaches none
+        terminates by cur - stop
+    {
+        match cur == stop {
+            true -> {
+            },
+            false -> {
+                arr[cur] = arr[cur - 1u64];
+                shift_right(arr, cur - 1u64, stop)
+            }
+        }
+    }
+}
+
+// 1:1 port of the single-pass owner & sorted-holder collection in `Arguments::demanded`.
+public machine collect_job_holders_and_owner(
+    owners: @[OwnerDeclRow],
+    out_holders: @mutable [u32]
+) -> OwnerCollectResult
+    reaches none
+{
+    walk(owners, out_holders, 0u64, 0u64, false, INVALID_SYMBOL)
+
+    machine walk(
+        rows: @[OwnerDeclRow],
+        out_holders: @mutable [u32],
+        idx: u64,
+        h_len: u64,
+        found_owner: bool,
+        owner: u32
+    ) -> OwnerCollectResult
+        requires idx <= rows.length
+        requires h_len <= out_holders.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx == rows.length {
+            true -> OwnerCollectResult { found_owner: found_owner, owner: owner, holder_count: h_len },
+            false -> {
+                let row: OwnerDeclRow = rows[idx];
+                match !row.is_valid {
+                    true -> walk(rows, out_holders, idx + 1u64, h_len, found_owner, owner),
+                    false -> {
+                        let next_h: u64 = insert_sorted_u32(out_holders, h_len, row.refusal_decl);
+                        match !found_owner && row.is_demanded {
+                            true -> walk(rows, out_holders, idx + 1u64, next_h, true, row.refusal_decl),
+                            false -> walk(rows, out_holders, idx + 1u64, next_h, found_owner, owner)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the array-extent deferral check in `Arguments::evaluate_job`.
+public machine should_defer_array_extent(
+    is_array_extent: bool,
+    uses_target_layout: bool,
+    dispatch_independent: bool
+) -> bool
+    reaches none
+{
+    is_array_extent && (uses_target_layout || !dispatch_independent)
+}
