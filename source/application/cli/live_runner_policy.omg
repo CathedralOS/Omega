@@ -209,6 +209,7 @@ public machine report_load_fail(
     path: @[u8],
     stage: u8,
     is_sum_case_call: bool,
+    failure: |lr_hlp|::CompilerFailure,
     ts: @|lex|::TokenStream,
     prog: @|pops|::ProgramArena
 )
@@ -225,7 +226,7 @@ public machine report_load_fail(
     cs_z.err_pos = 0;
     transition {
         stage == |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION -> |lr_hlp|::report_err_simple("check", path, "math kernel proof evidence verification failed"),
-        stage == |loader|::LOAD_ERR_INDEX -> |lr_hlp|::report_err_compiler_fail("load", path, "index", ts, prog, @ir_z, @cs_z),
+        stage == |loader|::LOAD_ERR_INDEX -> |lr_hlp|::report_err_compiler_fail("load", path, "index", failure.code, failure.position, ts, prog, @ir_z, @cs_z),
         stage == |loader|::LOAD_ERR_IO_READ -> |lr_hlp|::report_err_simple("io", path, "cannot read source file"),
         stage == |loader|::LOAD_ERR_BUILD_PARSE && is_sum_case_call -> {
             |stderr_svc|::ErrorConsole::write("error: check ");
@@ -281,7 +282,16 @@ public machine report_load_fail_pool(
             |lr_hlp|::write_err_u64(position.col as u64);
             |stderr_svc|::ErrorConsole::write_line("");
         },
-        _ -> report_load_fail(path, stage, pool.err_is_sum_case_call, ts, prog)
+        _ -> {
+            let failure: |lr_hlp|::CompilerFailure = |lr_hlp|::load_failure(ts, prog);
+            let site: |diag|::SourceSite = |lr_hlp|::project_site(pool, failure.position);
+            report_load_fail(path, stage, pool.err_is_sum_case_call, |lr_hlp|::CompilerFailure { code: failure.code, position: site.offset }, ts, prog);
+            match stage == |loader|::LOAD_ERR_INDEX && site.found {
+                true -> |lr_hlp|::write_project_site(pool, site.file, failure.position),
+                _ -> {
+                }
+            };
+        }
     }
 
     machine write_pool_span(
@@ -313,68 +323,7 @@ public machine report_load_fail_pool(
         |stderr_svc|::ErrorConsole::write("` supplies `");
         write_pool_span(pool, pool.err_dep_rel_s, pool.err_dep_rel_l, "unknown");
         |stderr_svc|::ErrorConsole::write_line("`");
-        report_import_site(pool);
-    }
-
-    machine report_import_site(
-        pool: @|pl_pool|::ProjectPool
-    )
-        reaches |process_authority|::StandardError
-        terminates?
-    {
-        let file: u64 = pool.err_file_idx;
-        transition file < |pl_pool|::MAX_LOADED_FILES && pool.err_dep_site > 0 {
-            true -> write_import_site(pool, file),
-            _ -> {
-            }
-        }
-    }
-
-    machine write_import_site(
-        pool: @|pl_pool|::ProjectPool,
-        file: u64
-    )
-        requires file < |pl_pool|::MAX_LOADED_FILES
-        reaches |process_authority|::StandardError
-        terminates?
-    {
-        let start: u64 = pool.file_src_start[file];
-        let site: u64 = pool.err_dep_site;
-        let pkg: u64 = pool.file_pkg[file] as u64;
-        let rel_start: u64 = pool.file_path_start[file];
-        let rel_len: u64 = pool.file_path_len[file];
-        transition start <= site && site < |pl_pool|::POOL_CAP && pkg < |pl_pool|::MAX_PKG_ROOTS && rel_start <= |pl_pool|::POOL_CAP && rel_len <= |pl_pool|::POOL_CAP - rel_start {
-            true -> {
-                let pos: |diag|::LineSpan = |diag|::resolve_line_col(@pool.buf[start..site + 1], site - start);
-                let dir_start: u64 = pool.pkg_dir_start[pkg];
-                let dir_len: u64 = pool.pkg_dir_len[pkg];
-                let dir_end: u64 = match dir_start <= |pl_pool|::POOL_CAP && dir_len <= |pl_pool|::POOL_CAP && dir_len <= |pl_pool|::POOL_CAP - dir_start {
-                    true -> dir_start + dir_len,
-                    _ -> dir_start
-                };
-                |stderr_svc|::ErrorConsole::write("  at ");
-                match dir_start < dir_end && dir_end <= |pl_pool|::POOL_CAP {
-                    true -> {
-                        |stderr_svc|::ErrorConsole::write(@pool.buf[dir_start..dir_end]);
-                        match pool.buf[dir_end - 1] != 47 {
-                            true -> |stderr_svc|::ErrorConsole::write("/"),
-                            _ -> {
-                            }
-                        };
-                    },
-                    _ -> {
-                    }
-                };
-                |stderr_svc|::ErrorConsole::write(@pool.buf[rel_start..rel_start + rel_len]);
-                |stderr_svc|::ErrorConsole::write(":");
-                |lr_hlp|::write_err_u64(pos.line as u64);
-                |stderr_svc|::ErrorConsole::write(":");
-                |lr_hlp|::write_err_u64(pos.col as u64);
-                |stderr_svc|::ErrorConsole::write_line("");
-            },
-            _ -> {
-            }
-        }
+        |lr_hlp|::write_project_site(pool, pool.err_file_idx, pool.err_dep_site);
     }
 
     machine report_git_source(
@@ -1509,7 +1458,7 @@ machine find_hosted_entry(
 
 public machine os_handle_check_loaded(
     path: @[u8],
-    src: @[u8],
+    pool: @|pl_pool|::ProjectPool,
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
@@ -1517,9 +1466,11 @@ public machine os_handle_check_loaded(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
+    requires pool.len <= |pl_pool|::POOL_CAP
     reaches |process_authority|::StandardError
     terminates?
 {
+    let src: @[u8] = @pool.buf[0..pool.len];
     mutable ep_cnt: u64 = 0;
     mutable ep_pos: u64 = 0;
     let entry_ok: bool = !pol.is_build_entry || |bchk|::check_hosted_program_entry_params(
@@ -1543,7 +1494,7 @@ public machine os_handle_check_loaded(
             report_entry_params_err(path, src, declaration.name_start, declaration.name_len, hosted_params, declaration.name_start)
         },
         _ -> {
-            let ok: bool = run_pass3_leaf(path, src, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
+            let ok: bool = run_pass3_leaf(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
             match ok {
                 true -> 0,
                 false -> 1
@@ -1577,7 +1528,7 @@ public machine os_handle_check_loaded(
     }
     machine run_pass3_leaf(
         path: @[u8],
-        src: @[u8],
+        pool: @|pl_pool|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
@@ -1585,9 +1536,11 @@ public machine os_handle_check_loaded(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
+        requires pool.len <= |pl_pool|::POOL_CAP
         reaches |process_authority|::StandardError
         terminates?
     {
+        let src: @[u8] = @pool.buf[0..pool.len];
         mutable ir: |psi|::TerminalMachine;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
@@ -1630,8 +1583,7 @@ public machine os_handle_check_loaded(
         match ok {
             true -> true,
             _ -> {
-                |lr_hlp|::report_err_compiler_fail("--check", path, "check", ts, prog, @ir, @cs);
-                |lr_hlp|::report_err_source_context(src, prog, @ir, @cs);
+                |lr_hlp|::report_project_failure("--check", path, "check", pool, ts, prog, @ir, @cs);
                 match pol.dump_psi {
                     true -> |lr_hlp|::report_err_psi_dump(@ir, @cs),
                     _ -> {
@@ -1975,7 +1927,7 @@ public machine os_exec_psi_module_with_host(
 public machine os_handle_emit_psi_loaded(
     path: @[u8],
     out_path: @[u8],
-    src: @[u8],
+    pool: @|pl_pool|::ProjectPool,
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
@@ -1986,10 +1938,12 @@ public machine os_handle_emit_psi_loaded(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
+    requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
     reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
+    let src: @[u8] = @pool.buf[0..pool.len];
     mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable ef: |sa_cor|::ExclFacts;
@@ -2033,7 +1987,7 @@ public machine os_handle_emit_psi_loaded(
     let ok: bool = ok0 && excl_rc == 0;
     transition {
         !ok -> {
-            |lr_hlp|::report_err_compiler_fail("--emit-psi", path, "psi", ts, prog, @ir, @cs);
+            |lr_hlp|::report_project_failure("--emit-psi", path, "psi", pool, ts, prog, @ir, @cs);
             1
         },
         has_max_out && publication.bytes.len > max_out -> {
@@ -2085,17 +2039,19 @@ public machine os_handle_emit_psi_loaded(
 
 public machine os_handle_psi_inspect_machine_loaded(
     path: @[u8],
-    src: @[u8],
+    pool: @|pl_pool|::ProjectPool,
     want_name: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
+    requires pool.len <= |pl_pool|::POOL_CAP
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError
     terminates?
 {
+    let src: @[u8] = @pool.buf[0..pool.len];
     let did: u64 = |lr_hlp|::find_machine_decl_by_name(src, prog, want_name);
     transition did > 0 {
-        true -> inspect_leaf(path, src, want_name, did, ts, prog),
+        true -> inspect_leaf(path, pool, want_name, did, ts, prog),
         _ -> {
             |lr_hlp|::report_err_simple("psi inspect", want_name, "machine not found in program");
             1
@@ -2103,15 +2059,17 @@ public machine os_handle_psi_inspect_machine_loaded(
     }
     machine inspect_leaf(
         path: @[u8],
-        src: @[u8],
+        pool: @|pl_pool|::ProjectPool,
         want_name: @[u8],
         did: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
+        requires pool.len <= |pl_pool|::POOL_CAP
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         terminates?
     {
+        let src: @[u8] = @pool.buf[0..pool.len];
         mutable ir: |psi|::TerminalMachine;
         mutable cs: |cst|::CheckState;
         mutable pm: |pw_cod|::PsiModule;
@@ -2125,7 +2083,7 @@ public machine os_handle_psi_inspect_machine_loaded(
         transition ok {
             true -> print_summary(want_name, did, @pm),
             _ -> {
-                |lr_hlp|::report_err_compiler_fail("psi inspect", path, "psi", ts, prog, @ir, @cs);
+                |lr_hlp|::report_project_failure("psi inspect", path, "psi", pool, ts, prog, @ir, @cs);
                 1
             }
         }
@@ -2159,7 +2117,7 @@ public machine os_handle_psi_inspect_machine_loaded(
 public machine os_handle_build_loaded(
     path: @[u8],
     out_path: @[u8],
-    src: @[u8],
+    pool: @|pl_pool|::ProjectPool,
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
@@ -2170,10 +2128,12 @@ public machine os_handle_build_loaded(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
+    requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
     reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
+    let src: @[u8] = @pool.buf[0..pool.len];
     let eff_target: u8 = match target == |cli|::TGT_NONE {
         true -> |cli|::TGT_WINDOWS_X86_64,
         _ -> target
@@ -2250,7 +2210,7 @@ public machine os_handle_build_loaded(
             1
         },
         _ -> {
-            |lr_hlp|::report_err_compiler_fail("build", path, "emit", ts, prog, @ir, @cs);
+            |lr_hlp|::report_project_failure("build", path, "emit", pool, ts, prog, @ir, @cs);
             1
         }
     }

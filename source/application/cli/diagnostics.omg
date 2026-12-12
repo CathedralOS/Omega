@@ -48,6 +48,44 @@ public data DiagBuffer {
     ok: bool;
 }
 
+// The loader retains direct inputs as disjoint byte ranges. A position in
+// metadata, an empty range or an unowned gap has no source location.
+public data SourceSite [copy] {
+    found: bool;
+    file: u64;
+    offset: u64;
+}
+
+public machine resolve_source_site(
+    starts: @[u64],
+    lengths: @[u64],
+    count: u64,
+    position: u64
+) -> SourceSite {
+    transition count <= starts.length && count <= lengths.length {
+        true -> walk(starts, lengths, count, position, 0),
+        _ -> SourceSite { offset: position, .. }
+    }
+
+    machine walk(
+        starts: @[u64],
+        lengths: @[u64],
+        count: u64,
+        position: u64,
+        file: u64
+    ) -> SourceSite
+        requires count <= starts.length, count <= lengths.length, file <= count
+        terminates by count - file
+    {
+        transition {
+            file >= count -> SourceSite { offset: position, .. },
+            file < starts.length && file < lengths.length && starts[file] <= position && position - starts[file] < lengths[file] ->
+                SourceSite { found: true, file: file, offset: position - starts[file] },
+            _ -> walk(starts, lengths, count, position, file + 1)
+        }
+    }
+}
+
 // --- Zero-Allocation Byte-Offset -> Line/Col Resolver (LF & CRLF) ---
 
 public machine resolve_line_col(
