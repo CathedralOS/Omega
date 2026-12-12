@@ -164,50 +164,53 @@ impl<K: U32Id> FromIterator<K> for DenseIdSet<K> {
     }
 }
 
-/// Generation-stamped map that also tracks inserted values for `is_empty()` and `.values()`.
+/// Generation-stamped map backed by a dense value table for O(1) insert,
+/// O(1) overwrite, O(1) lookup, `is_empty()`, and `.values()`.
 struct TrackedVregMap<V> {
-    inner: StampMap<V>,
-    entries: Vec<(VirtualRegisterId, V)>,
+    slot_by_vreg: StampMap<usize>,
+    values: Vec<V>,
 }
 
 impl<V: Copy> TrackedVregMap<V> {
     #[inline]
     fn new() -> Self {
         Self {
-            inner: StampMap::new(),
-            entries: Vec::new(),
+            slot_by_vreg: StampMap::new(),
+            values: Vec::new(),
         }
     }
 
     #[inline]
     fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.values.is_empty()
     }
 
     #[inline]
     fn insert(&mut self, key: VirtualRegisterId, value: V) {
-        if self.inner.insert(key.0, value).is_some() {
-            if let Some(slot) = self.entries.iter_mut().find(|(k, _)| *k == key) {
-                slot.1 = value;
-            }
+        if let Some(&slot_index) = self.slot_by_vreg.get(key.0) {
+            self.values[slot_index] = value;
         } else {
-            self.entries.push((key, value));
+            let slot_index = self.values.len();
+            self.values.push(value);
+            self.slot_by_vreg.insert(key.0, slot_index);
         }
     }
 
     #[inline]
     fn get(&self, key: &VirtualRegisterId) -> Option<&V> {
-        self.inner.get(key.0)
+        self.slot_by_vreg
+            .get(key.0)
+            .map(|&slot_index| &self.values[slot_index])
     }
 
     #[inline]
     fn contains_key(&self, key: &VirtualRegisterId) -> bool {
-        self.inner.contains_key(key.0)
+        self.slot_by_vreg.contains_key(key.0)
     }
 
     #[inline]
     fn values(&self) -> impl Iterator<Item = &V> {
-        self.entries.iter().map(|(_, v)| v)
+        self.values.iter()
     }
 }
 

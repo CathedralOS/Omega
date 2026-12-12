@@ -38,6 +38,32 @@ public machine key_eq(
     a.kind == b.kind && a.base == b.base && a.byte_offset == b.byte_offset && a.imm_val == b.imm_val && a.reg_class == b.reg_class && a.scalar_type == b.scalar_type
 }
 
+public machine key_lt(
+    a: PureKey,
+    b: PureKey
+) -> bool {
+    match a.kind != b.kind {
+        true -> a.kind < b.kind,
+        false ->
+            match a.base != b.base {
+                true -> a.base < b.base,
+                false ->
+                    match a.byte_offset != b.byte_offset {
+                        true -> a.byte_offset < b.byte_offset,
+                        false ->
+                            match a.imm_val != b.imm_val {
+                                true -> a.imm_val < b.imm_val,
+                                false ->
+                                    match a.reg_class != b.reg_class {
+                                        true -> a.reg_class < b.reg_class,
+                                        false -> a.scalar_type < b.scalar_type
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 public data SeenEntry [copy] {
     key: PureKey;
     vreg: u64;
@@ -294,72 +320,85 @@ machine extract_pure_key(
     }
 }
 
-machine find_seen_within_dist(
+machine lower_bound_seen(
     seen: @[SeenEntry],
     seen_len: u64,
-    needle: PureKey,
-    cur_idx: u64,
-    max_dist: u64,
-    seen_index: u64
-) -> u64
-    requires seen_index <= seen.length
-    terminates by seen.length - seen_index
-{
-    transition seen_index >= seen_len || seen_index >= seen.length {
-        true -> |los|::EMPTY_IDX,
-        false -> {
-            let e: SeenEntry = seen[seen_index];
-            let within: bool = e.inst_idx <= cur_idx && (cur_idx - e.inst_idx) <= max_dist;
-            transition key_eq(e.key, needle) && within {
-                true -> seen_index,
-                false -> find_seen_within_dist(seen, seen_len, needle, cur_idx, max_dist, seen_index + 1u64)
+    needle: PureKey
+) -> u64 {
+    let limit: u64 = match seen_len <= seen.length {
+        true -> seen_len,
+        false -> seen.length
+    };
+    search_loop(seen, needle, 0u64, limit)
+
+    machine search_loop(
+        rows: @[SeenEntry],
+        target: PureKey,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires low_index <= rows.length && span_length <= rows.length - low_index
+        ensures result <= rows.length
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= rows.length - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match key_lt(rows[mid_index].key, target) {
+                                    true -> search_loop(rows, target, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_loop(rows, target, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-machine find_seen_key(
-    seen: @[SeenEntry],
-    seen_len: u64,
-    needle: PureKey,
-    seen_index: u64
-) -> u64
-    requires seen_index <= seen.length
-    terminates by seen.length - seen_index
+machine shift_seen_right(
+    seen: @mutable [SeenEntry],
+    insert_pos: u64,
+    cursor_index: u64
+)
+    requires insert_pos <= cursor_index && cursor_index < seen.length
+    terminates by cursor_index - insert_pos
 {
-    transition seen_index >= seen_len || seen_index >= seen.length {
-        true -> |los|::EMPTY_IDX,
+    transition cursor_index > insert_pos {
+        true -> {
+            seen[cursor_index] = seen[cursor_index - 1u64];
+            shift_seen_right(seen, insert_pos, cursor_index - 1u64)
+        },
         false -> {
-            transition key_eq(seen[seen_index].key, needle) {
-                true -> seen_index,
-                false -> find_seen_key(seen, seen_len, needle, seen_index + 1u64)
-            }
         }
     }
 }
 
-machine upsert_seen(
+machine insert_seen_at_sorted(
     seen: @mutable [SeenEntry],
     seen_len: u64,
+    insert_pos: u64,
     k: PureKey,
     dst: u64,
     inst_index: u64
 ) -> u64 {
-    let pos: u64 = find_seen_key(seen, seen_len, k, 0u64);
-    transition pos != |los|::EMPTY_IDX && pos < seen.length {
+    match seen_len < seen.length && insert_pos <= seen_len {
         true -> {
-            seen[pos] = SeenEntry { key: k, vreg: dst, inst_idx: inst_index };
-            seen_len
+            shift_seen_right(seen, insert_pos, seen_len);
+            seen[insert_pos] = SeenEntry { key: k, vreg: dst, inst_idx: inst_index };
+            seen_len + 1u64
         },
-        false -> {
-            transition seen_len < seen.length {
-                true -> {
-                    seen[seen_len] = SeenEntry { key: k, vreg: dst, inst_idx: inst_index };
-                    seen_len + 1u64
-                },
-                false -> seen_len
-            }
-        }
+        false -> seen_len
     }
 }
 
@@ -466,36 +505,60 @@ machine cse_scan_block_loop(
                             ),
                         false -> {
                             let local_ok: bool = is_local_only_in_block(use_scope, use_block, ext.dst, block_idx) && !ins.other_origin_dep;
-                            let hit_pos: u64 = find_seen_within_dist(seen, st.seen_len, ext.key, inst_index, ext.max_dist, 0u64);
-                            transition local_ok && hit_pos != |los|::EMPTY_IDX && hit_pos < seen.length && ext.dst < repl_map.length {
+                            let slot_pos: u64 = lower_bound_seen(seen, st.seen_len, ext.key);
+                            let exact_hit: bool = slot_pos < st.seen_len && slot_pos < seen.length && key_eq(seen[slot_pos].key, ext.key);
+                            transition exact_hit && slot_pos < seen.length {
                                 true -> {
-                                    let prev: SeenEntry = seen[hit_pos];
-                                    repl_map[ext.dst] = prev.vreg;
-                                    delete_flags[inst_index] = true;
-                                    let next_prov: u64 = push_prov_move(prov_moves, st.prov_count, inst_index, prev.inst_idx);
-                                    let next_rc: u64 = sat_inc_u64(st.repl_count);
-                                    cse_scan_block_loop(
-                                        block_idx,
-                                        insts,
-                                        inst_count,
-                                        is_multi_def,
-                                        vreg_meta,
-                                        use_scope,
-                                        use_block,
-                                        seen,
-                                        repl_map,
-                                        delete_flags,
-                                        prov_moves,
-                                        inst_index + 1u64,
-                                        ScanBlockState {
-                                            seen_len: st.seen_len,
-                                            repl_count: next_rc,
-                                            prov_count: next_prov
+                                    let prev: SeenEntry = seen[slot_pos];
+                                    let within: bool = prev.inst_idx <= inst_index && (inst_index - prev.inst_idx) <= ext.max_dist;
+                                    transition local_ok && within && ext.dst < repl_map.length {
+                                        true -> {
+                                            repl_map[ext.dst] = prev.vreg;
+                                            delete_flags[inst_index] = true;
+                                            let next_prov: u64 = push_prov_move(prov_moves, st.prov_count, inst_index, prev.inst_idx);
+                                            let next_rc: u64 = sat_inc_u64(st.repl_count);
+                                            cse_scan_block_loop(
+                                                block_idx,
+                                                insts,
+                                                inst_count,
+                                                is_multi_def,
+                                                vreg_meta,
+                                                use_scope,
+                                                use_block,
+                                                seen,
+                                                repl_map,
+                                                delete_flags,
+                                                prov_moves,
+                                                inst_index + 1u64,
+                                                ScanBlockState {
+                                                    seen_len: st.seen_len,
+                                                    repl_count: next_rc,
+                                                    prov_count: next_prov
+                                                }
+                                            )
+                                        },
+                                        false -> {
+                                            seen[slot_pos] = SeenEntry { key: ext.key, vreg: ext.dst, inst_idx: inst_index };
+                                            cse_scan_block_loop(
+                                                block_idx,
+                                                insts,
+                                                inst_count,
+                                                is_multi_def,
+                                                vreg_meta,
+                                                use_scope,
+                                                use_block,
+                                                seen,
+                                                repl_map,
+                                                delete_flags,
+                                                prov_moves,
+                                                inst_index + 1u64,
+                                                st
+                                            )
                                         }
-                                    )
+                                    }
                                 },
                                 false -> {
-                                    let next_seen: u64 = upsert_seen(seen, st.seen_len, ext.key, ext.dst, inst_index);
+                                    let next_seen: u64 = insert_seen_at_sorted(seen, st.seen_len, slot_pos, ext.key, ext.dst, inst_index);
                                     cse_scan_block_loop(
                                         block_idx,
                                         insts,
