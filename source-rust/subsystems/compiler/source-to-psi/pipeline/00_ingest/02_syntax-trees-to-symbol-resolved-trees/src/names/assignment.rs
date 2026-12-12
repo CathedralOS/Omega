@@ -31,49 +31,47 @@ use type_references::{assign_generic_application_origin_symbols, assign_type_ref
 */
 fn assign_program_symbols(
     program: &mut SymbolResolvedTrees,
-    symbols: &SymbolTable,
     generic_origin_frontier: usize,
     storage: crate::lowering::lowerer::StorageWatermarks,
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     runtime_callable_contracts: &[crate::source_resolved::callable_values::RuntimeCallableContractHandle],
 ) -> (Option<scopes::DeclarationScopeIndex>, Vec<Diagnostic>) {
-    let mut diagnostics = assign_top_level_symbols(program, symbols);
+    let mut diagnostics = with_borrowed_symbols(program, |program, symbols| {
+        assign_top_level_symbols(program, symbols)
+    });
     // Parameter symbols exist after declaration assignment. A witness is a child of its
     // exact binding, and becomes visible only to that binding's lexical successors.
-    let symbols_with_openings = if program
+    if program
         .tables
         .declarations
         .child_type_references
         .package_openings
         .len()
         > storage.package_openings
-    {
-        if let Err(error) = symbol_table::bind_package_openings(
+        && let Err(error) = symbol_table::bind_package_openings(
             program,
             storage.state_parameters,
             storage.state_statements,
             storage.package_openings,
-        ) {
-            diagnostics.push(error);
-            return (None, diagnostics);
-        }
-        Some(program.symbols.clone())
-    } else {
-        None
-    };
-    let symbols = symbols_with_openings.as_ref().unwrap_or(symbols);
+        )
+    {
+        diagnostics.push(error);
+        return (None, diagnostics);
+    }
     if let Err(error) = runtime_callable_scopes.bind_program(program) {
         diagnostics.push(error);
         return (None, diagnostics);
     }
-    assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
     let mut callable_openings = runtime_callable_types::CallableOpenings::default();
-    assign_type_reference_symbols(program, symbols, &mut callable_openings);
+    with_borrowed_symbols(program, |program, symbols| {
+        assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
+        assign_type_reference_symbols(program, symbols, &mut callable_openings);
+    });
     // `DeclarationScopeIndex` reads resolved declaration type references
     // (`domain.target_type` for `DomainDefinition::index_binders`,
     // `conformance.trait_symbol`, and `row.declaring_trait`), so it must be
     // built after `assign_type_reference_symbols` settles those headers.
-    let declaration_scopes = match scopes::DeclarationScopeIndex::build(program, symbols) {
+    let declaration_scopes = match scopes::DeclarationScopeIndex::build(program, &program.symbols) {
         Ok(scopes) => scopes,
         Err(errors) => {
             diagnostics.extend(errors);
@@ -89,38 +87,44 @@ fn assign_program_symbols(
         diagnostics.extend(errors);
         return (None, diagnostics);
     }
-    if let Err(errors) = runtime_callable_types::assign_signatures(
-        program,
-        symbols,
-        runtime_callable_contracts,
-        &callable_openings,
-        Some(&declaration_scopes.declaration_type_scopes),
-    ) {
-        diagnostics.extend(errors);
+    let completed = with_borrowed_symbols(program, |program, symbols| {
+        if let Err(errors) = runtime_callable_types::assign_signatures(
+            program,
+            symbols,
+            runtime_callable_contracts,
+            &callable_openings,
+            Some(&declaration_scopes.declaration_type_scopes),
+        ) {
+            diagnostics.extend(errors);
+            return false;
+        }
+        type_references::assign_declaration_type_value_expression_symbols(
+            program,
+            symbols,
+            &declaration_scopes,
+        );
+        mathematical::assign_mathematical_expression_symbols(program, symbols);
+        measures::assign_measure_expression_symbols(program, symbols, &declaration_scopes);
+        if let Err(errors) = assign_contract_reference_symbols(
+            program,
+            symbols,
+            runtime_callable_contracts,
+            &callable_openings,
+            true,
+            Some(&declaration_scopes),
+        ) {
+            diagnostics.extend(errors);
+        }
+        assign_domain_fact_symbols(program, symbols);
+        if let Err(errors) =
+            assign_machine_signature_reference_symbols(program, symbols, Some(&declaration_scopes))
+        {
+            diagnostics.extend(errors);
+        }
+        true
+    });
+    if !completed {
         return (None, diagnostics);
-    }
-    type_references::assign_declaration_type_value_expression_symbols(
-        program,
-        symbols,
-        &declaration_scopes,
-    );
-    mathematical::assign_mathematical_expression_symbols(program, symbols);
-    measures::assign_measure_expression_symbols(program, symbols, &declaration_scopes);
-    if let Err(errors) = assign_contract_reference_symbols(
-        program,
-        symbols,
-        runtime_callable_contracts,
-        &callable_openings,
-        true,
-        Some(&declaration_scopes),
-    ) {
-        diagnostics.extend(errors);
-    }
-    assign_domain_fact_symbols(program, symbols);
-    if let Err(errors) =
-        assign_machine_signature_reference_symbols(program, symbols, Some(&declaration_scopes))
-    {
-        diagnostics.extend(errors);
     }
     (Some(declaration_scopes), diagnostics)
 }
@@ -157,10 +161,8 @@ fn assign_symbols(
     program.symbols = symbols;
     let runtime_callable_contracts = symbol_table::append_runtime_callable_symbols(program, 0);
     crate::lowering::operand_owners::bind_program(program, operand_bindings)?;
-    let symbols = program.symbols.clone();
     let (declaration_scopes, diagnostics) = assign_program_symbols(
         program,
-        &symbols,
         generic_origin_frontier,
         crate::lowering::lowerer::StorageWatermarks::default(),
         runtime_callable_scopes,
@@ -216,10 +218,8 @@ fn assign_symbols_against_resolved_base(
     let runtime_callable_contracts =
         symbol_table::append_runtime_callable_symbols(program, storage.runtime_callable_contracts);
     crate::lowering::operand_owners::bind_program(program, operand_bindings)?;
-    let symbols = program.symbols.clone();
     let (declaration_scopes, diagnostics) = assign_program_symbols(
         program,
-        &symbols,
         generic_origin_frontier,
         storage,
         runtime_callable_scopes,
