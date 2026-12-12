@@ -1,5 +1,6 @@
 use bound_stack_and_trait_rewrite.omg as bstr;
 use declared_types.omg as dt;
+use static_operands_fast_paths.omg as sofp;
 
 public trait DeclaredTypesTests {
     machine run()
@@ -327,4 +328,47 @@ public machine test_trait_const_param_promotion_plan()
     assert_true(actions1[0u64] == |bstr|::TRAIT_PARAM_ACTION_KEEP);
     assert_true(actions1[1u64] == |bstr|::TRAIT_PARAM_ACTION_PROMOTE_NAMED);
     assert_true(actions1[2u64] == |bstr|::TRAIT_PARAM_ACTION_PROMOTE_GENERIC);
+}
+
+public machine test_static_operands_call_and_pattern_prechecks()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    let empty: [bool; 0] = [];
+    assert_true(
+        match |sofp|::plan_call_static_arguments(@empty[..]) {
+            |sofp|::CallStaticArgPlan::SkipEmpty -> true,
+            _ -> false
+        }
+    );
+    let all_types: [bool; 2] = [true, true];
+    assert_true(
+        match |sofp|::plan_call_static_arguments(@all_types[..]) {
+            |sofp|::CallStaticArgPlan::ExpandTypeRefsOnly -> true,
+            _ -> false
+        }
+    );
+    let mixed: [bool; 2] = [true, false];
+    assert_true(
+        match |sofp|::plan_call_static_arguments(@mixed[..]) {
+            |sofp|::CallStaticArgPlan::CloneAndRewriteIfChanged -> true,
+            _ -> false
+        }
+    );
+
+    let none_applied: [bool; 3] = [false, false, false];
+    assert_true(!|sofp|::has_applied_destructure_pattern(@none_applied[..]));
+    let one_applied: [bool; 3] = [false, true, false];
+    assert_true(|sofp|::has_applied_destructure_pattern(@one_applied[..]));
+}
+
+public machine test_static_operands_predicate_alias_gate()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    assert_true(!|sofp|::predicate_alias_needs_expansion(false, 1u64, false, true));
+    assert_true(!|sofp|::predicate_alias_needs_expansion(true, 0u64, false, true));
+    assert_true(!|sofp|::predicate_alias_needs_expansion(true, 2u64, true, true));
+    assert_true(!|sofp|::predicate_alias_needs_expansion(true, 2u64, false, false));
+    assert_true(|sofp|::predicate_alias_needs_expansion(true, 2u64, false, true));
 }
