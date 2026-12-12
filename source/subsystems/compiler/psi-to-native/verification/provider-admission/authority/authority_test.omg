@@ -645,6 +645,20 @@ machine test_bounded_file_handle_release_lattice_and_refinement(
     // FILE_FLAG_DELETE_ON_CLOSE bit clear check.
     assert_true(|pphr|::proves_delete_on_close_clear(|pphr|::FILE_FLAG_DELETE_ON_CLOSE));
     assert_true(!|pphr|::proves_delete_on_close_clear(0u64));
+
+    // Sorted worklist alias propagation across chain, fan-out, cycle, and unrelated values.
+    let alias_edges: [|pphr|::AliasFlowEdge; 6] = [
+        |pphr|::AliasFlowEdge { source_value: 1u64, target_value: 2u64 },
+        |pphr|::AliasFlowEdge { source_value: 1u64, target_value: 4u64 },
+        |pphr|::AliasFlowEdge { source_value: 2u64, target_value: 3u64 },
+        |pphr|::AliasFlowEdge { source_value: 3u64, target_value: 4u64 },
+        |pphr|::AliasFlowEdge { source_value: 4u64, target_value: 1u64 },
+        |pphr|::AliasFlowEdge { source_value: 5u64, target_value: 6u64 }
+    ];
+    // Expected mask for {1, 2, 3, 4}: (1<<1)|(1<<2)|(1<<3)|(1<<4) = 2 + 4 + 8 + 16 = 30.
+    assert_true(|pphr|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[..]) == 30u64);
+    assert_true(|pphr|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[0u64..0u64]) == 2u64);
+
     let unused_dig: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
     assert_true(!|mech|::digest32_eq(@unused_dig, @|mech|::zero_digest32()));
 }
