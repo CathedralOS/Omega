@@ -1,0 +1,551 @@
+// Stage 07 (`07_checked-program-to-psi`) package-review numeric requirements.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/package_review.rs`.
+//
+// Adopts the same strictly-sorted root fast path, empty-root short-circuit,
+// O(log N) binary search over sorted numeric boundaries, and early saturation
+// stop once all declared numeric primitives in the module are covered.
+
+public const REVIEW_OK: u64 = 0u64;
+public const REVIEW_ERR_MISSING_MACHINE_TABLE: u64 = 1u64;
+
+public const EXECUTION_OTHER: u64 = 0u64;
+public const EXECUTION_NUMERIC_PRIMITIVE: u64 = 1u64;
+
+public const CALLEE_OTHER: u64 = 0u64;
+public const CALLEE_DECLARED_BOUNDARY: u64 = 1u64;
+
+public data BoundaryExecutionRow [copy] {
+    boundary_id: u64;
+    execution_kind: u64;
+}
+
+public data MachineInvocationSpan [copy] {
+    machine_id: u64;
+    invocation_start: u64;
+    invocation_count: u64;
+}
+
+public data InvocationCalleeRow [copy] {
+    callee_kind: u64;
+    boundary_id: u64;
+}
+
+public data NumericRequirementsResult [copy] {
+    status: u64;
+    demanded_count: u64;
+}
+
+machine is_strictly_increasing_u64_loop(
+    values: @[u64],
+    value_count: u64,
+    current_index: u64
+) -> bool
+    requires value_count <= values.length
+    requires current_index > 0u64
+    requires current_index <= value_count
+    terminates by value_count - current_index
+{
+    match current_index < value_count {
+        false -> true,
+        true ->
+            match values[current_index - 1u64] < values[current_index] {
+                false -> false,
+                true -> is_strictly_increasing_u64_loop(values, value_count, current_index + 1u64)
+            }
+    }
+}
+
+machine is_sorted_u64_loop(
+    values: @[u64],
+    value_count: u64,
+    current_index: u64
+) -> bool
+    requires value_count <= values.length
+    requires current_index > 0u64
+    requires current_index <= value_count
+    terminates by value_count - current_index
+{
+    match current_index < value_count {
+        false -> true,
+        true ->
+            match values[current_index - 1u64] > values[current_index] {
+                true -> false,
+                false -> is_sorted_u64_loop(values, value_count, current_index + 1u64)
+            }
+    }
+}
+
+machine shift_u64_right(
+    values: @mutable [u64],
+    insert_position: u64,
+    value: u64
+)
+    requires insert_position < values.length
+    terminates by insert_position
+{
+    match insert_position == 0u64 {
+        true -> {
+            values[0u64] = value;
+        },
+        false -> {
+            let previous_index: u64 = insert_position - 1u64;
+            let previous_value: u64 = values[previous_index];
+            match previous_value > value {
+                true -> {
+                    values[insert_position] = previous_value;
+                    shift_u64_right(values, previous_index, value)
+                },
+                false -> {
+                    values[insert_position] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    values: @mutable [u64],
+    value_count: u64,
+    current_index: u64
+)
+    requires value_count <= values.length
+    requires current_index <= value_count
+    terminates by value_count - current_index
+{
+    match current_index < value_count {
+        false -> {
+        },
+        true -> {
+            let current_value: u64 = values[current_index];
+            shift_u64_right(values, current_index, current_value);
+            sort_u64_loop(values, value_count, current_index + 1u64)
+        }
+    }
+}
+
+machine sort_u64_guarded(
+    values: @mutable [u64],
+    value_count: u64
+)
+    requires value_count <= values.length
+{
+    match value_count <= 1u64 {
+        true -> {
+        },
+        false ->
+            match is_sorted_u64_loop(values, value_count, 1u64) {
+                true -> {
+                },
+                false -> sort_u64_loop(values, value_count, 1u64)
+            }
+    }
+}
+
+machine dedup_u64_loop(
+    values: @mutable [u64],
+    value_count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires value_count <= values.length
+    requires read_index <= value_count
+    requires write_count > 0u64
+    requires write_count <= read_index
+    ensures result <= value_count
+    terminates by value_count - read_index
+{
+    match read_index < value_count {
+        false -> write_count,
+        true -> {
+            let candidate_value: u64 = values[read_index];
+            let last_kept: u64 = values[write_count - 1u64];
+            match last_kept == candidate_value {
+                true -> dedup_u64_loop(values, value_count, read_index + 1u64, write_count),
+                false -> {
+                    values[write_count] = candidate_value;
+                    dedup_u64_loop(values, value_count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine copy_u64_loop(
+    source: @[u64],
+    source_count: u64,
+    source_index: u64,
+    dest: @mutable [u64],
+    dest_offset: u64
+) -> u64
+    requires source_count <= source.length
+    requires source_index <= source_count
+    requires dest_offset <= dest.length
+    ensures result <= dest.length
+    terminates by source_count - source_index
+{
+    match source_index < source_count && dest_offset < dest.length {
+        false -> dest_offset,
+        true -> {
+            dest[dest_offset] = source[source_index];
+            copy_u64_loop(source, source_count, source_index + 1u64, dest, dest_offset + 1u64)
+        }
+    }
+}
+
+public machine canonicalize_review_roots(
+    has_entry: bool,
+    entry_machine_id: u64,
+    provider_bodies: @[u64],
+    provider_body_count: u64,
+    out_roots: @mutable [u64]
+) -> u64
+    requires provider_body_count <= provider_bodies.length
+    ensures result <= out_roots.length
+{
+    let after_entry: u64 = match has_entry && out_roots.length > 0u64 {
+        true -> {
+            out_roots[0u64] = entry_machine_id;
+            1u64
+        },
+        false -> 0u64
+    };
+    let raw_count: u64 = copy_u64_loop(provider_bodies, provider_body_count, 0u64, out_roots, after_entry);
+    match raw_count <= 1u64 {
+        true -> raw_count,
+        false ->
+            match is_strictly_increasing_u64_loop(out_roots, raw_count, 1u64) {
+                true -> raw_count,
+                false -> {
+                    sort_u64_loop(out_roots, raw_count, 1u64);
+                    dedup_u64_loop(out_roots, raw_count, 1u64, 1u64)
+                }
+            }
+    }
+}
+
+machine binary_search_u64_index_loop(
+    sorted_values: @[u64],
+    low_index: u64,
+    remaining_span: u64,
+    target_value: u64
+) -> u64
+    requires low_index <= sorted_values.length
+    requires remaining_span <= sorted_values.length - low_index
+    ensures result <= sorted_values.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> sorted_values.length,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < sorted_values.length - low_index {
+                false -> sorted_values.length,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_value: u64 = sorted_values[mid_index];
+                    match mid_value == target_value {
+                        true -> mid_index,
+                        false ->
+                            match mid_value < target_value {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= sorted_values.length && right_span <= sorted_values.length - next_low {
+                                        true -> binary_search_u64_index_loop(sorted_values, next_low, right_span, target_value),
+                                        false -> sorted_values.length
+                                    }
+                                },
+                                false -> binary_search_u64_index_loop(sorted_values, low_index, half_span, target_value)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_numeric_boundaries_loop(
+    boundaries: @[BoundaryExecutionRow],
+    boundary_count: u64,
+    boundary_index: u64,
+    numeric_scratch: @mutable [u64],
+    written_count: u64
+) -> u64
+    requires boundary_count <= boundaries.length
+    requires boundary_index <= boundary_count
+    requires written_count <= numeric_scratch.length
+    ensures result <= numeric_scratch.length
+    terminates by boundary_count - boundary_index
+{
+    match boundary_index < boundary_count {
+        false -> written_count,
+        true -> {
+            let row: BoundaryExecutionRow = boundaries[boundary_index];
+            match row.execution_kind == EXECUTION_NUMERIC_PRIMITIVE && written_count < numeric_scratch.length {
+                true -> {
+                    numeric_scratch[written_count] = row.boundary_id;
+                    collect_numeric_boundaries_loop(boundaries, boundary_count, boundary_index + 1u64, numeric_scratch, written_count + 1u64)
+                },
+                false -> collect_numeric_boundaries_loop(boundaries, boundary_count, boundary_index + 1u64, numeric_scratch, written_count)
+            }
+        }
+    }
+}
+
+machine clear_seen_loop(
+    seen_flags: @mutable [bool],
+    flag_count: u64,
+    flag_index: u64
+)
+    requires flag_count <= seen_flags.length
+    requires flag_index <= flag_count
+    terminates by flag_count - flag_index
+{
+    match flag_index < flag_count {
+        false -> {
+        },
+        true -> {
+            seen_flags[flag_index] = false;
+            clear_seen_loop(seen_flags, flag_count, flag_index + 1u64)
+        }
+    }
+}
+
+machine find_machine_span_loop(
+    machine_spans: @[MachineInvocationSpan],
+    span_count: u64,
+    span_index: u64,
+    target_machine_id: u64
+) -> u64
+    requires span_count <= machine_spans.length
+    requires span_index <= span_count
+    ensures result <= span_count
+    terminates by span_count - span_index
+{
+    match span_index < span_count {
+        false -> span_count,
+        true ->
+            match machine_spans[span_index].machine_id == target_machine_id {
+                true -> span_index,
+                false -> find_machine_span_loop(machine_spans, span_count, span_index + 1u64, target_machine_id)
+            }
+    }
+}
+
+machine scan_machine_invocations_loop(
+    invocations: @[InvocationCalleeRow],
+    invocation_end: u64,
+    invocation_index: u64,
+    sorted_numeric: @[u64],
+    numeric_count: u64,
+    seen_numeric: @mutable [bool],
+    out_demanded: @mutable [u64],
+    demanded_count: u64
+) -> u64
+    requires invocation_end <= invocations.length
+    requires invocation_index <= invocation_end
+    requires numeric_count <= sorted_numeric.length
+    requires numeric_count <= seen_numeric.length
+    requires demanded_count <= out_demanded.length
+    ensures result <= out_demanded.length
+    terminates by invocation_end - invocation_index
+{
+    match invocation_index < invocation_end && demanded_count < numeric_count {
+        false -> demanded_count,
+        true -> {
+            let call: InvocationCalleeRow = invocations[invocation_index];
+            match call.callee_kind == CALLEE_DECLARED_BOUNDARY {
+                false ->
+                    scan_machine_invocations_loop(
+                        invocations,
+                        invocation_end,
+                        invocation_index + 1u64,
+                        sorted_numeric,
+                        numeric_count,
+                        seen_numeric,
+                        out_demanded,
+                        demanded_count
+                    ),
+                true -> {
+                    let numeric_slot: u64 = binary_search_u64_index_loop(sorted_numeric, 0u64, numeric_count, call.boundary_id);
+                    match numeric_slot < numeric_count {
+                        false ->
+                            scan_machine_invocations_loop(
+                                invocations,
+                                invocation_end,
+                                invocation_index + 1u64,
+                                sorted_numeric,
+                                numeric_count,
+                                seen_numeric,
+                                out_demanded,
+                                demanded_count
+                            ),
+                        true ->
+                            match !seen_numeric[numeric_slot] && demanded_count < out_demanded.length {
+                                true -> {
+                                    seen_numeric[numeric_slot] = true;
+                                    out_demanded[demanded_count] = call.boundary_id;
+                                    scan_machine_invocations_loop(
+                                        invocations,
+                                        invocation_end,
+                                        invocation_index + 1u64,
+                                        sorted_numeric,
+                                        numeric_count,
+                                        seen_numeric,
+                                        out_demanded,
+                                        demanded_count + 1u64
+                                    )
+                                },
+                                false ->
+                                    scan_machine_invocations_loop(
+                                        invocations,
+                                        invocation_end,
+                                        invocation_index + 1u64,
+                                        sorted_numeric,
+                                        numeric_count,
+                                        seen_numeric,
+                                        out_demanded,
+                                        demanded_count
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_reached_machines_loop(
+    reached_machines: @[u64],
+    reached_count: u64,
+    reached_index: u64,
+    machine_spans: @[MachineInvocationSpan],
+    span_count: u64,
+    invocations: @[InvocationCalleeRow],
+    sorted_numeric: @[u64],
+    numeric_count: u64,
+    seen_numeric: @mutable [bool],
+    out_demanded: @mutable [u64],
+    demanded_count: u64
+) -> NumericRequirementsResult
+    requires reached_count <= reached_machines.length
+    requires reached_index <= reached_count
+    requires span_count <= machine_spans.length
+    requires numeric_count <= sorted_numeric.length
+    requires numeric_count <= seen_numeric.length
+    requires demanded_count <= out_demanded.length
+    ensures result.demanded_count <= out_demanded.length
+    terminates by reached_count - reached_index
+{
+    match reached_index < reached_count && demanded_count < numeric_count {
+        false -> NumericRequirementsResult { status: REVIEW_OK, demanded_count: demanded_count },
+        true -> {
+            let machine_id: u64 = reached_machines[reached_index];
+            let span_index: u64 = find_machine_span_loop(machine_spans, span_count, 0u64, machine_id);
+            match span_index < span_count {
+                false -> NumericRequirementsResult {
+                        status: REVIEW_ERR_MISSING_MACHINE_TABLE,
+                        demanded_count: 0u64
+                    },
+                true -> {
+                    let span: MachineInvocationSpan = machine_spans[span_index];
+                    match span.invocation_start <= invocations.length && span.invocation_count <= invocations.length - span.invocation_start {
+                        false -> NumericRequirementsResult {
+                                status: REVIEW_ERR_MISSING_MACHINE_TABLE,
+                                demanded_count: 0u64
+                            },
+                        true -> {
+                            let next_demanded: u64 = scan_machine_invocations_loop(
+                                invocations,
+                                span.invocation_start + span.invocation_count,
+                                span.invocation_start,
+                                sorted_numeric,
+                                numeric_count,
+                                seen_numeric,
+                                out_demanded,
+                                demanded_count
+                            );
+                            walk_reached_machines_loop(
+                                reached_machines,
+                                reached_count,
+                                reached_index + 1u64,
+                                machine_spans,
+                                span_count,
+                                invocations,
+                                sorted_numeric,
+                                numeric_count,
+                                seen_numeric,
+                                out_demanded,
+                                next_demanded
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_numeric_requirements(
+    root_count: u64,
+    boundaries: @[BoundaryExecutionRow],
+    boundary_count: u64,
+    has_closure: bool,
+    reached_machines: @[u64],
+    reached_count: u64,
+    machine_spans: @[MachineInvocationSpan],
+    span_count: u64,
+    invocations: @[InvocationCalleeRow],
+    numeric_scratch: @mutable [u64],
+    seen_numeric: @mutable [bool],
+    out_demanded: @mutable [u64]
+) -> NumericRequirementsResult
+    requires boundary_count <= boundaries.length
+    requires reached_count <= reached_machines.length
+    requires span_count <= machine_spans.length
+    requires numeric_scratch.length <= seen_numeric.length
+    ensures result.demanded_count <= out_demanded.length
+{
+    match root_count == 0u64 {
+        true -> NumericRequirementsResult { status: REVIEW_OK, demanded_count: 0u64 },
+        false -> {
+            let numeric_count: u64 = collect_numeric_boundaries_loop(boundaries, boundary_count, 0u64, numeric_scratch, 0u64);
+            match numeric_count == 0u64 {
+                true -> NumericRequirementsResult { status: REVIEW_OK, demanded_count: 0u64 },
+                false -> {
+                    sort_u64_guarded(numeric_scratch, numeric_count);
+                    match has_closure {
+                        false -> {
+                            let copied: u64 = copy_u64_loop(numeric_scratch, numeric_count, 0u64, out_demanded, 0u64);
+                            NumericRequirementsResult { status: REVIEW_OK, demanded_count: copied }
+                        },
+                        true -> {
+                            clear_seen_loop(seen_numeric, numeric_count, 0u64);
+                            let walked: NumericRequirementsResult = walk_reached_machines_loop(
+                                reached_machines,
+                                reached_count,
+                                0u64,
+                                machine_spans,
+                                span_count,
+                                invocations,
+                                numeric_scratch,
+                                numeric_count,
+                                seen_numeric,
+                                out_demanded,
+                                0u64
+                            );
+                            match walked.status == REVIEW_OK {
+                                false -> walked,
+                                true -> {
+                                    sort_u64_guarded(out_demanded, walked.demanded_count);
+                                    walked
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

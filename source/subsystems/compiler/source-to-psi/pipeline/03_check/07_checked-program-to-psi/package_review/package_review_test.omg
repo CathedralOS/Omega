@@ -1,0 +1,219 @@
+// Parity and behavioral tests for `stage07_package_review`.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/package_review.rs`.
+
+use package_review.omg as rev;
+
+public data Trap {}
+
+public trait Stage07PackageReviewTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_canonicalize_review_roots_sorted_and_unsorted()
+    satisfies Stage07PackageReviewTests::run
+    crashes? Trap
+{
+    let empty_providers: [u64; 1] = [0u64];
+    mutable out_roots: [u64; 8];
+    let empty_count: u64 = |rev|::canonicalize_review_roots(false, 0u64, @empty_providers[..], 0u64, @mutable out_roots[..]);
+    require_true(empty_count == 0u64);
+
+    let sorted_providers: [u64; 2] = [2u64, 5u64];
+    let sorted_count: u64 = |rev|::canonicalize_review_roots(true, 1u64, @sorted_providers[..], 2u64, @mutable out_roots[..]);
+    require_true(sorted_count == 3u64);
+    require_true(out_roots[0u64] == 1u64);
+    require_true(out_roots[1u64] == 2u64);
+    require_true(out_roots[2u64] == 5u64);
+
+    let unsorted_providers: [u64; 4] = [2u64, 4u64, 2u64, 1u64];
+    let dedup_count: u64 = |rev|::canonicalize_review_roots(true, 4u64, @unsorted_providers[..], 4u64, @mutable out_roots[..]);
+    require_true(dedup_count == 3u64);
+    require_true(out_roots[0u64] == 1u64);
+    require_true(out_roots[1u64] == 2u64);
+    require_true(out_roots[2u64] == 4u64);
+}
+
+public machine test_numeric_requirements_fallback_without_closure()
+    satisfies Stage07PackageReviewTests::run
+    crashes? Trap
+{
+    let boundaries: [|rev|::BoundaryExecutionRow; 3] = [
+        |rev|::BoundaryExecutionRow {
+            boundary_id: 9u64,
+            execution_kind: |rev|::EXECUTION_NUMERIC_PRIMITIVE
+        },
+        |rev|::BoundaryExecutionRow { boundary_id: 4u64, execution_kind: |rev|::EXECUTION_OTHER },
+        |rev|::BoundaryExecutionRow {
+            boundary_id: 2u64,
+            execution_kind: |rev|::EXECUTION_NUMERIC_PRIMITIVE
+        }
+    ];
+    let reached: [u64; 1] = [1u64];
+    let spans: [|rev|::MachineInvocationSpan; 1] = [|rev|::MachineInvocationSpan { machine_id: 1u64, invocation_start: 0u64, invocation_count: 0u64 }];
+    let calls: [|rev|::InvocationCalleeRow; 1] = [|rev|::InvocationCalleeRow { callee_kind: |rev|::CALLEE_OTHER, boundary_id: 0u64 }];
+    mutable numeric_scratch: [u64; 8];
+    mutable seen_numeric: [bool; 8];
+    mutable out_demanded: [u64; 8];
+
+    // Without an exact call closure, all declared numeric boundaries are returned sorted.
+    let res_fallback: |rev|::NumericRequirementsResult = |rev|::compute_numeric_requirements(
+        1u64,
+        @boundaries[..],
+        3u64,
+        false,
+        @reached[..],
+        0u64,
+        @spans[..],
+        1u64,
+        @calls[..],
+        @mutable numeric_scratch[..],
+        @mutable seen_numeric[..],
+        @mutable out_demanded[..]
+    );
+    require_true(res_fallback.status == |rev|::REVIEW_OK);
+    require_true(res_fallback.demanded_count == 2u64);
+    require_true(out_demanded[0u64] == 2u64);
+    require_true(out_demanded[1u64] == 9u64);
+
+    // Empty root set returns 0 immediately.
+    let res_empty: |rev|::NumericRequirementsResult = |rev|::compute_numeric_requirements(
+        0u64,
+        @boundaries[..],
+        3u64,
+        false,
+        @reached[..],
+        0u64,
+        @spans[..],
+        1u64,
+        @calls[..],
+        @mutable numeric_scratch[..],
+        @mutable seen_numeric[..],
+        @mutable out_demanded[..]
+    );
+    require_true(res_empty.status == |rev|::REVIEW_OK);
+    require_true(res_empty.demanded_count == 0u64);
+}
+
+public machine test_numeric_requirements_with_closure_saturation_and_missing_table()
+    satisfies Stage07PackageReviewTests::run
+    crashes? Trap
+{
+    let boundaries: [|rev|::BoundaryExecutionRow; 3] = [
+        |rev|::BoundaryExecutionRow {
+            boundary_id: 10u64,
+            execution_kind: |rev|::EXECUTION_NUMERIC_PRIMITIVE
+        },
+        |rev|::BoundaryExecutionRow {
+            boundary_id: 5u64,
+            execution_kind: |rev|::EXECUTION_NUMERIC_PRIMITIVE
+        },
+        |rev|::BoundaryExecutionRow { boundary_id: 7u64, execution_kind: |rev|::EXECUTION_OTHER }
+    ];
+    let spans: [|rev|::MachineInvocationSpan; 2] = [
+        |rev|::MachineInvocationSpan {
+            machine_id: 1u64,
+            invocation_start: 0u64,
+            invocation_count: 3u64
+        },
+        |rev|::MachineInvocationSpan {
+            machine_id: 2u64,
+            invocation_start: 3u64,
+            invocation_count: 1u64
+        }
+    ];
+    let calls: [|rev|::InvocationCalleeRow; 4] = [
+        |rev|::InvocationCalleeRow {
+            callee_kind: |rev|::CALLEE_DECLARED_BOUNDARY,
+            boundary_id: 10u64
+        },
+        |rev|::InvocationCalleeRow {
+            callee_kind: |rev|::CALLEE_DECLARED_BOUNDARY,
+            boundary_id: 7u64
+        },
+        |rev|::InvocationCalleeRow {
+            callee_kind: |rev|::CALLEE_DECLARED_BOUNDARY,
+            boundary_id: 10u64
+        },
+        |rev|::InvocationCalleeRow {
+            callee_kind: |rev|::CALLEE_DECLARED_BOUNDARY,
+            boundary_id: 5u64
+        }
+    ];
+    mutable numeric_scratch: [u64; 8];
+    mutable seen_numeric: [bool; 8];
+    mutable out_demanded: [u64; 8];
+
+    // Reaching only machine 1 discovers only numeric boundary 10 (deduplicated, skipping non-numeric 7).
+    let reached_one: [u64; 1] = [1u64];
+    let res_one: |rev|::NumericRequirementsResult = |rev|::compute_numeric_requirements(
+        1u64,
+        @boundaries[..],
+        3u64,
+        true,
+        @reached_one[..],
+        1u64,
+        @spans[..],
+        2u64,
+        @calls[..],
+        @mutable numeric_scratch[..],
+        @mutable seen_numeric[..],
+        @mutable out_demanded[..]
+    );
+    require_true(res_one.status == |rev|::REVIEW_OK);
+    require_true(res_one.demanded_count == 1u64);
+    require_true(out_demanded[0u64] == 10u64);
+
+    // Reaching machines 1, 2 saturates all declared numeric boundaries (5 and 10), stopping before machine 99.
+    let reached_saturated: [u64; 3] = [1u64, 2u64, 99u64];
+    let res_sat: |rev|::NumericRequirementsResult = |rev|::compute_numeric_requirements(
+        2u64,
+        @boundaries[..],
+        3u64,
+        true,
+        @reached_saturated[..],
+        3u64,
+        @spans[..],
+        2u64,
+        @calls[..],
+        @mutable numeric_scratch[..],
+        @mutable seen_numeric[..],
+        @mutable out_demanded[..]
+    );
+    require_true(res_sat.status == |rev|::REVIEW_OK);
+    require_true(res_sat.demanded_count == 2u64);
+    require_true(out_demanded[0u64] == 5u64);
+    require_true(out_demanded[1u64] == 10u64);
+
+    // Reaching an unknown machine before saturation reports REVIEW_ERR_MISSING_MACHINE_TABLE.
+    let reached_missing: [u64; 2] = [1u64, 99u64];
+    let res_missing: |rev|::NumericRequirementsResult = |rev|::compute_numeric_requirements(
+        2u64,
+        @boundaries[..],
+        3u64,
+        true,
+        @reached_missing[..],
+        2u64,
+        @spans[..],
+        2u64,
+        @calls[..],
+        @mutable numeric_scratch[..],
+        @mutable seen_numeric[..],
+        @mutable out_demanded[..]
+    );
+    require_true(res_missing.status == |rev|::REVIEW_ERR_MISSING_MACHINE_TABLE);
+}
