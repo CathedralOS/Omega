@@ -257,10 +257,17 @@ fn computation_reach(
     start: &[SymbolHandle],
     visited_stamp: &mut Vec<u32>,
     stamp: u32,
-) -> (Vec<SymbolHandle>, Vec<SymbolHandle>) {
-    let mut pending = start.to_vec();
-    let mut described = Vec::new();
-    let mut source = Vec::new();
+    pending: &mut Vec<SymbolHandle>,
+    described: &mut Vec<SymbolHandle>,
+    source: &mut Vec<SymbolHandle>,
+) -> Vec<SymbolHandle> {
+    pending.clear();
+    described.clear();
+    source.clear();
+    if start.is_empty() {
+        return Vec::new();
+    }
+    pending.extend_from_slice(start);
     let mut executed = Vec::new();
     // Drain executed dependencies before described ones. A declaration reached
     // both ways is visited once, with all of its computational dependencies.
@@ -300,13 +307,13 @@ fn computation_reach(
             }
         }
     }
-    if !source.is_sorted_by_key(|symbol| key(*symbol)) {
+    if source.len() > 1 && !source.is_sorted_by_key(|symbol| key(*symbol)) {
         source.sort_unstable_by_key(|symbol| key(*symbol));
     }
-    if !executed.is_sorted_by_key(|symbol| key(*symbol)) {
+    if executed.len() > 1 && !executed.is_sorted_by_key(|symbol| key(*symbol)) {
         executed.sort_unstable_by_key(|symbol| key(*symbol));
     }
-    (source, executed)
+    executed
 }
 
 /// Evaluates every value of `kinds` once, each after the values it waits for.
@@ -340,6 +347,9 @@ pub(super) fn settle_in_demand_order(
     }
     let mut visited_stamp = vec![0u32; program.symbols.symbols().nodes().len()];
     let mut stamp = 0u32;
+    let mut pending_scratch = Vec::new();
+    let mut described_scratch = Vec::new();
+    let mut source_scratch = Vec::new();
     let mut reads = Vec::with_capacity(places.len());
     for &(kind, value) in &places {
         stamp = stamp.wrapping_add(1);
@@ -347,14 +357,17 @@ pub(super) fn settle_in_demand_order(
             visited_stamp.fill(0);
             stamp = 1;
         }
-        let (source, executed) = computation_reach(
+        let executed = computation_reach(
             program,
             &dependencies,
             kinds[kind].roots(value),
             &mut visited_stamp,
             stamp,
+            &mut pending_scratch,
+            &mut described_scratch,
+            &mut source_scratch,
         );
-        kinds[kind].reaches(program, value, &source);
+        kinds[kind].reaches(program, value, &source_scratch);
         reads.push(executed);
     }
     let mut order = {

@@ -72,15 +72,25 @@ impl DemandOrder {
             waits_for_itself.len(),
             "every value says whether it waits for itself"
         );
-        let mut held = holders
-            .iter()
-            .enumerate()
-            .flat_map(|(value, holders)| {
-                holders
-                    .iter()
-                    .map(move |holder| (key(*holder), value as u32))
-            })
-            .collect::<Vec<_>>();
+        let held_count: usize = holders.iter().map(|entries| entries.len()).sum();
+        if held_count == 0 {
+            return Self {
+                waiting_for: vec![0; count],
+                need_starts: vec![0; count + 1],
+                needs: Vec::new(),
+                reader_starts: vec![0; count + 1],
+                readers: Vec::new(),
+                settled: vec![false; count],
+                ready: (0..count as u32).collect(),
+                unsettled: count,
+            };
+        }
+        let mut held = Vec::with_capacity(held_count);
+        for (value, value_holders) in holders.iter().enumerate() {
+            for holder in *value_holders {
+                held.push((key(*holder), value as u32));
+            }
+        }
         held.sort_unstable();
         held.dedup();
         let mut need_starts = Vec::with_capacity(count + 1);
@@ -103,15 +113,17 @@ impl DemandOrder {
                     }
                 }
             }
-            needs[first..].sort_unstable();
-            let mut kept = first;
-            for index in first..needs.len() {
-                if index == first || needs[index] != needs[kept - 1] {
-                    needs[kept] = needs[index];
-                    kept += 1;
+            if needs.len() - first > 1 {
+                needs[first..].sort_unstable();
+                let mut kept = first;
+                for index in first..needs.len() {
+                    if index == first || needs[index] != needs[kept - 1] {
+                        needs[kept] = needs[index];
+                        kept += 1;
+                    }
                 }
+                needs.truncate(kept);
             }
-            needs.truncate(kept);
             for &needed in &needs[first..] {
                 reader_counts[needed as usize] += 1;
             }
@@ -119,13 +131,15 @@ impl DemandOrder {
         need_starts.push(needs.len() as u32);
         let mut reader_starts = Vec::with_capacity(count + 1);
         let mut total = 0u32;
-        for &readers in &reader_counts {
+        for slot in &mut reader_counts {
             reader_starts.push(total);
-            total += readers;
+            let readers_for_value = *slot;
+            *slot = total;
+            total += readers_for_value;
         }
         reader_starts.push(total);
         let mut readers = vec![0u32; total as usize];
-        let mut next = reader_starts[..count].to_vec();
+        let mut next = reader_counts;
         let mut waiting_for = Vec::with_capacity(count);
         for value in 0..count {
             let row = &needs[need_starts[value] as usize..need_starts[value + 1] as usize];
@@ -166,7 +180,9 @@ impl DemandOrder {
         if self.ready.is_empty() {
             return Round::NoFirstStep(self.circle());
         }
-        self.ready.sort_unstable();
+        if self.ready.len() > 1 && !self.ready.is_sorted() {
+            self.ready.sort_unstable();
+        }
         let round = self
             .ready
             .drain(..)
