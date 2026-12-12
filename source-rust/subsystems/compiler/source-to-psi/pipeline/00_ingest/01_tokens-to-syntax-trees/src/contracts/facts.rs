@@ -20,18 +20,13 @@ fn copy_item_path_to_expression_path(
     span: HandleSpan<Identifier>,
 ) -> HandleSpan<Identifier> {
     let mut copy = arena::HandleSpan::empty();
-    let members = syntax_trees
-        .tables
-        .items
-        .identifier_path_members(span)
-        .to_vec();
+    let tables = &mut syntax_trees.tables;
 
-    for member in members {
+    for member in tables.items.identifier_path_members(span) {
         copy.push_contiguous(
-            syntax_trees
-                .tables
+            tables
                 .expressions
-                .append_identifier_path_member(member),
+                .append_identifier_path_member(member.clone()),
         );
     }
 
@@ -158,6 +153,7 @@ fn parse_fact_list<'tokens, 'source>(
         };
         input = rest;
 
+        let mut already_terminated = false;
         if input.at_contextual("in") {
             input = input.take_contextual("in")?;
             if begins_domain_membership(input, |end| is_terminator(end, false))? {
@@ -168,9 +164,10 @@ fn parse_fact_list<'tokens, 'source>(
                     parse_domain_argument_handles(syntax_trees, domain_argument_start(rest)?)?;
                 input = rest;
 
-                if !input.at_punctuation(PunctuationKind::Ampersand)
-                    && !input.at_punctuation(PunctuationKind::Pipe)
-                {
+                if !matches!(
+                    input.first_punctuation(),
+                    Some(PunctuationKind::Ampersand | PunctuationKind::Pipe)
+                ) {
                     let handle = syntax_trees.items.append_proof_fact(ProofFact::Membership(
                         ProofMembershipFact {
                             value,
@@ -181,24 +178,48 @@ fn parse_fact_list<'tokens, 'source>(
                     authored_facts.push_contiguous(handle);
                     facts.push_contiguous(handle);
                 } else {
+                    const INLINE_MEMBERSHIP_CHAIN_CAPACITY: usize = 4;
+                    type DomainEntry = (
+                        BinaryOperator,
+                        HandleSpan<Identifier>,
+                        HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+                    );
                     let mut saw_pipe = false;
-                    let mut membership_domains =
-                        vec![(BinaryOperator::And, first_domain, first_arguments)];
+                    let mut inline_entries: [DomainEntry; INLINE_MEMBERSHIP_CHAIN_CAPACITY] = [
+                        (BinaryOperator::And, first_domain, first_arguments),
+                        (
+                            BinaryOperator::And,
+                            HandleSpan::empty(),
+                            HandleSpan::empty(),
+                        ),
+                        (
+                            BinaryOperator::And,
+                            HandleSpan::empty(),
+                            HandleSpan::empty(),
+                        ),
+                        (
+                            BinaryOperator::And,
+                            HandleSpan::empty(),
+                            HandleSpan::empty(),
+                        ),
+                    ];
+                    let mut inline_count: usize = 1;
+                    let mut overflow_entries: Vec<DomainEntry> = Vec::new();
 
-                    while input.at_punctuation(PunctuationKind::Ampersand)
-                        || input.at_punctuation(PunctuationKind::Pipe)
-                    {
-                        let (operator, rest) = if input.at_punctuation(PunctuationKind::Ampersand) {
-                            (
+                    while let Some(punctuation) = input.first_punctuation() {
+                        let (operator, rest) = match punctuation {
+                            PunctuationKind::Ampersand => (
                                 BinaryOperator::And,
                                 input.take_punctuation(PunctuationKind::Ampersand, "&")?,
-                            )
-                        } else {
-                            saw_pipe = true;
-                            (
-                                BinaryOperator::Or,
-                                input.take_punctuation(PunctuationKind::Pipe, "|")?,
-                            )
+                            ),
+                            PunctuationKind::Pipe => {
+                                saw_pipe = true;
+                                (
+                                    BinaryOperator::Or,
+                                    input.take_punctuation(PunctuationKind::Pipe, "|")?,
+                                )
+                            }
+                            _ => break,
                         };
                         let (domain, rest) = parse_path_handle_span(rest, |member| {
                             syntax_trees.items.append_identifier_path_member(member)
@@ -208,13 +229,17 @@ fn parse_fact_list<'tokens, 'source>(
                             domain_argument_start(rest)?,
                         )?;
                         input = rest;
-                        membership_domains.push((operator, domain, domain_arguments));
+                        let entry = (operator, domain, domain_arguments);
+                        if inline_count < INLINE_MEMBERSHIP_CHAIN_CAPACITY {
+                            inline_entries[inline_count] = entry;
+                            inline_count += 1;
+                        } else {
+                            overflow_entries.push(entry);
+                        }
                     }
 
                     if saw_pipe {
-                        let mut domains = membership_domains.into_iter();
-                        let (_, initial_domain, initial_arguments) =
-                            domains.next().expect("membership domain list is non-empty");
+                        let (_, initial_domain, initial_arguments) = inline_entries[0];
                         let initial_expression_domain =
                             copy_item_path_to_expression_path(syntax_trees, initial_domain);
                         let mut chain_expression = syntax_trees.expressions.insert(
@@ -224,7 +249,10 @@ fn parse_fact_list<'tokens, 'source>(
                                 domain_arguments: initial_arguments,
                             }),
                         );
-                        for (operator, domain, domain_arguments) in domains {
+                        for &(operator, domain, domain_arguments) in inline_entries[1..inline_count]
+                            .iter()
+                            .chain(overflow_entries.iter())
+                        {
                             let expression_domain =
                                 copy_item_path_to_expression_path(syntax_trees, domain);
                             let membership = syntax_trees.expressions.insert(
@@ -250,7 +278,10 @@ fn parse_fact_list<'tokens, 'source>(
                         authored_facts.push_contiguous(handle);
                         facts.push_contiguous(handle);
                     } else {
-                        for (_, domain, domain_arguments) in membership_domains {
+                        for &(_, domain, domain_arguments) in inline_entries[..inline_count]
+                            .iter()
+                            .chain(overflow_entries.iter())
+                        {
                             let handle = syntax_trees.items.append_proof_fact(
                                 ProofFact::Membership(ProofMembershipFact {
                                     value,
@@ -268,15 +299,19 @@ fn parse_fact_list<'tokens, 'source>(
                     syntax_trees,
                     input,
                 )?;
-                let (end_inclusive, rest) = if rest.at_punctuation(PunctuationKind::DotDotEqual) {
-                    (
+                let (end_inclusive, rest) = match rest.first_punctuation() {
+                    Some(PunctuationKind::DotDotEqual) => (
                         true,
                         rest.take_punctuation(PunctuationKind::DotDotEqual, "..=")?,
-                    )
-                } else if rest.at_punctuation(PunctuationKind::DotDot) {
-                    (false, rest.take_punctuation(PunctuationKind::DotDot, "..")?)
-                } else {
-                    return Err(rest.error_here("`in` range proof facts require a range separator"));
+                    ),
+                    Some(PunctuationKind::DotDot) => {
+                        (false, rest.take_punctuation(PunctuationKind::DotDot, "..")?)
+                    }
+                    _ => {
+                        return Err(
+                            rest.error_here("`in` range proof facts require a range separator")
+                        );
+                    }
                 };
                 let (end, rest) = parse_expression_handle_without_struct_literals_or_membership(
                     syntax_trees,
@@ -292,22 +327,27 @@ fn parse_fact_list<'tokens, 'source>(
                 facts.push_contiguous(handle);
             }
         } else {
-            let expression = if input.at_name_like() && !is_terminator(input, false) {
-                let (predicate, rest) = input.take_identifier()?;
-                input = rest;
-                syntax_trees
-                    .expressions
-                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-                        callee: ExpressionHandle::invalid(),
-                        target_is_static: false,
-                        receiver: value,
-                        target: predicate,
-                        lifetime_arguments: Box::default(),
-                        machine_arguments: Box::default(),
-                        arguments: HandleSpan::empty(),
-                        evidence_arguments: Box::default(),
-                        operational_acknowledgement: Default::default(),
-                    })))
+            let expression = if input.at_name_like() {
+                if is_terminator(input, false) {
+                    already_terminated = true;
+                    value
+                } else {
+                    let (predicate, rest) = input.take_identifier()?;
+                    input = rest;
+                    syntax_trees
+                        .expressions
+                        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                            callee: ExpressionHandle::invalid(),
+                            target_is_static: false,
+                            receiver: value,
+                            target: predicate,
+                            lifetime_arguments: Box::default(),
+                            machine_arguments: Box::default(),
+                            arguments: HandleSpan::empty(),
+                            evidence_arguments: Box::default(),
+                            operational_acknowledgement: Default::default(),
+                        })))
+                }
             } else {
                 value
             };
@@ -326,22 +366,27 @@ fn parse_fact_list<'tokens, 'source>(
             );
         }
 
-        if is_terminator(input, false) {
+        if already_terminated || is_terminator(input, false) {
             continue;
-        } else if input.at_punctuation(PunctuationKind::Semicolon) {
-            let after = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-            if machine_final_semicolon
-                && (starts_following_item(syntax_trees, after) || after.is_empty())
-            {
-                break;
+        }
+        match input.first_punctuation() {
+            Some(PunctuationKind::Semicolon) => {
+                let after = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                if machine_final_semicolon
+                    && (after.is_empty() || starts_following_item(syntax_trees, after))
+                {
+                    break;
+                }
+                after_separator = true;
+                input = after;
             }
-            after_separator = true;
-            input = after;
-        } else if input.at_punctuation(PunctuationKind::Comma) {
-            after_separator = true;
-            input = input.take_punctuation(PunctuationKind::Comma, ",")?;
-        } else {
-            return Err(input.error_here("expected `;`, `,`, or end of proof facts"));
+            Some(PunctuationKind::Comma) => {
+                after_separator = true;
+                input = input.take_punctuation(PunctuationKind::Comma, ",")?;
+            }
+            _ => {
+                return Err(input.error_here("expected `;`, `,`, or end of proof facts"));
+            }
         }
     }
 

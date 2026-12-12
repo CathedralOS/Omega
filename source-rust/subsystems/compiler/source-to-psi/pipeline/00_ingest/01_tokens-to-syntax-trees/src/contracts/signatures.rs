@@ -8,8 +8,10 @@ use tokens::{KeywordKind, PunctuationKind};
 
 fn signature_clause_boundary(input: Input<'_, '_>) -> bool {
     if input.is_empty()
-        || input.at_punctuation(PunctuationKind::Semicolon)
-        || input.at_punctuation(PunctuationKind::LeftBrace)
+        || matches!(
+            input.first_punctuation(),
+            Some(PunctuationKind::Semicolon | PunctuationKind::LeftBrace)
+        )
     {
         return true;
     }
@@ -22,6 +24,12 @@ fn signature_clause_boundary(input: Input<'_, '_>) -> bool {
         _ => false,
     }
 }
+
+const DEFAULT_SIGNATURE_CONTRACT_AXES: language_core::CallableContractAxes =
+    match language_core::CallableContractAxes::from_clauses(false, true, false) {
+        Ok(axes) => axes,
+        Err(_) => unreachable!(),
+    };
 
 pub(crate) struct SignatureClauses {
     pub service_reaches: HandleSpan<syntax_trees::types::TypeReferenceHandle>,
@@ -41,11 +49,42 @@ pub(crate) struct SignatureClauses {
     pub contract_axes: language_core::CallableContractAxes,
 }
 
+impl SignatureClauses {
+    #[inline]
+    fn empty() -> Self {
+        Self {
+            service_reaches: HandleSpan::empty(),
+            service_reach_keyword_source_spans: Vec::new(),
+            service_reach_is_installation_bound: false,
+            invokes: HandleSpan::empty(),
+            suspends_keyword_source_spans: Vec::new(),
+            blocks_keyword_source_spans: Vec::new(),
+            suspends: false,
+            blocks: false,
+            suspend_modality: language_core::OperationalModality::Never,
+            block_modality: language_core::OperationalModality::Never,
+            admitted_same_stack_bytes: 0,
+            contracts: HandleSpan::empty(),
+            terminates_guarantee: true,
+            contract_axes: DEFAULT_SIGNATURE_CONTRACT_AXES,
+        }
+    }
+}
+
 pub(crate) fn parse_signature_clauses<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
     type_parameters: HandleSpan<syntax_trees::item::TypeParameter>,
 ) -> Result<(SignatureClauses, Input<'tokens, 'source>), crate::errors::parse_error::ParseError> {
+    if input.is_empty()
+        || matches!(
+            input.first_punctuation(),
+            Some(PunctuationKind::LeftBrace | PunctuationKind::Semicolon)
+        )
+    {
+        return Ok((SignatureClauses::empty(), input));
+    }
+
     let mut service_reaches = Vec::new();
     let mut service_reach_keyword_source_spans = Vec::new();
     let mut service_reach_is_installation_bound = false;
@@ -58,12 +97,15 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
     let mut block_modality = language_core::OperationalModality::Never;
     let mut admitted_same_stack_bytes = 0;
     let mut contracts = Vec::new();
+    let mut has_crash_routes = false;
     let mut terminates_guarantee = true;
     let mut terminates_question_declared = false;
 
-    while !input.at_punctuation(PunctuationKind::Semicolon)
-        && !input.at_punctuation(PunctuationKind::LeftBrace)
-        && !input.is_empty()
+    while !input.is_empty()
+        && !matches!(
+            input.first_punctuation(),
+            Some(PunctuationKind::Semicolon | PunctuationKind::LeftBrace)
+        )
     {
         if input.at_punctuation(PunctuationKind::RightBrace) {
             return Err(input.expected_one_of_here(&["`;`", "`{`"]));
@@ -136,6 +178,7 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                 let cause = crate::contracts::effects::parse_crash_cause(&cause, after_cause)?;
                 let (facts, rest) =
                     parse_proof_facts_until(syntax_trees, after_cause, signature_clause_boundary)?;
+                has_crash_routes = true;
                 contracts.push(CapabilityContract {
                     kind: CapabilityContractKind::Crashes { cause, modality },
                     keyword_source_span,
@@ -234,25 +277,37 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
         ]));
     }
 
-    let has_crash_routes = contracts.iter().any(|contract: &CapabilityContract| {
-        matches!(contract.kind, CapabilityContractKind::Crashes { .. })
-    });
     let contract_axes = language_core::CallableContractAxes::from_clauses(
         !service_reach_keyword_source_spans.is_empty(),
         !has_crash_routes,
         has_crash_routes,
     )
     .map_err(|message| input.error_here(message))?;
+    let service_reaches = if service_reaches.is_empty() {
+        HandleSpan::empty()
+    } else {
+        syntax_trees
+            .type_references
+            .insert_type_reference_handles(service_reaches)
+    };
+    let invokes = if invokes.is_empty() {
+        HandleSpan::empty()
+    } else {
+        syntax_trees
+            .type_references
+            .insert_type_reference_handles(invokes)
+    };
+    let contracts = if contracts.is_empty() {
+        HandleSpan::empty()
+    } else {
+        crate::contracts::effects::publish_capability_contracts(syntax_trees, contracts)
+    };
     Ok((
         SignatureClauses {
-            service_reaches: syntax_trees
-                .type_references
-                .insert_type_reference_handles(service_reaches),
+            service_reaches,
             service_reach_keyword_source_spans,
             service_reach_is_installation_bound,
-            invokes: syntax_trees
-                .type_references
-                .insert_type_reference_handles(invokes),
+            invokes,
             suspends_keyword_source_spans,
             blocks_keyword_source_spans,
             suspends,
@@ -260,10 +315,7 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
             suspend_modality,
             block_modality,
             admitted_same_stack_bytes,
-            contracts: crate::contracts::effects::publish_capability_contracts(
-                syntax_trees,
-                contracts,
-            ),
+            contracts,
             terminates_guarantee,
             contract_axes,
         },
