@@ -7196,3 +7196,30 @@ machine check_indexed_field_released(
     let input: @[u8] = "data Entry [copy] { number: u64; kind: u64; } data Schema [copy] { fields: [Entry; 32]; } machine observe(kind: @u64) {} machine touch(schema: @mutable Schema) {} machine pick(schema: @mutable Schema, index: u64) requires index < 32 { let saved: @u64 = @schema.fields[index].kind; observe(saved); touch(schema); }";
     require_true(check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.ok);
 }
+
+machine check_arm_indexed_stores(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let case_direct: @[u8] = "data Item [copy] { key:u64; } machine f(xs:@mutable [Item],i:u64,flag:bool) requires i < xs.length { xs[i].key = 9u64; }";
+    require_true(compile_and_check_mono(case_direct, ts, prog, mono, ir, cs));
+    let case_branch: @[u8] = "data Item [copy] { key:u64; } machine f(xs:@mutable [Item],i:u64,flag:bool) requires i < xs.length { match flag { true -> { xs[i].key = 9u64; }, _ -> {} }; }";
+    require_true(compile_and_check_mono(case_branch, ts, prog, mono, ir, cs));
+    let case_nested: @[u8] = "data Item [copy] { key:u64; } machine f(xs:@mutable [Item],i:u64,flag:bool) requires i < xs.length { match flag { true -> { match flag { true -> { xs[i].key = 9u64; }, _ -> {} }; }, _ -> {} }; }";
+    require_true(compile_and_check_mono(case_nested, ts, prog, mono, ir, cs));
+    let case_deep: @[u8] = "data Item [copy] { key:u64; } machine f(xs:@mutable [Item],i:u64,flag:bool) requires i < xs.length { match flag { true -> { match flag { true -> { match flag { true -> { xs[i].key = 9u64; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }";
+    require_true(compile_and_check_mono(case_deep, ts, prog, mono, ir, cs));
+    let case_wrong: @[u8] = "data Item [copy] { key:u64; } machine f(xs:@mutable [Item],i:u64,flag:bool) requires i < xs.length { match flag { true -> { xs[i].key = true; }, _ -> {} }; }";
+    require_true(!compile_and_check_mono(case_wrong, ts, prog, mono, ir, cs));
+    let case_missing: @[u8] = "data Item [copy] { key:u64; } machine f(xs:@mutable [Item],i:u64,flag:bool) requires i < xs.length { match flag { true -> { xs[i].absent = 9u64; }, _ -> {} }; }";
+    require_true(!compile_and_check_mono(case_missing, ts, prog, mono, ir, cs));
+    let case_shared: @[u8] = "data Item [copy] { key:u64; } machine f(xs:@[Item],i:u64,flag:bool) requires i < xs.length { match flag { true -> { xs[i].key = 9u64; }, _ -> {} }; }";
+    require_true(!compile_and_check_mono(case_shared, ts, prog, mono, ir, cs));
+}
