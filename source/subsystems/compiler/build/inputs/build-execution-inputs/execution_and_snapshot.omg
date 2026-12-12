@@ -1,0 +1,309 @@
+// Pre-execution Build inputs, snapshot request defaults, canonical product
+// source directory validation, and unique Build entry admission.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/`:
+//   - `execution_inputs.rs`
+//   - `snapshot_request.rs`
+//   - `build_admission.rs`
+
+public const NETWORK_OFFLINE: u8 = 0u8;
+public const NETWORK_GRANTED: u8 = 1u8;
+
+public const CAPTURE_REQUIRED_SOURCES: u8 = 0u8;
+public const CAPTURE_PACKAGE_INVENTORY: u8 = 1u8;
+public const CAPTURE_SCOPED: u8 = 2u8;
+
+public const MODE_PURE: u8 = 0u8;
+public const MODE_GRANTED: u8 = 1u8;
+
+public const ADMIT_OK: u8 = 0u8;
+public const ADMIT_ERR_NO_MATCH: u8 = 1u8;
+public const ADMIT_ERR_AMBIGUOUS: u8 = 2u8;
+public const ADMIT_ERR_INVALID_PRODUCT_DIR: u8 = 3u8;
+
+public data BuildNetworkState [copy] {
+    kind: u8;
+    has_peer: bool;
+    peer_id: u64;
+}
+
+public data BuildSnapshotState [copy] {
+    capture_kind: u8;
+    has_delegated_fs: bool;
+    has_product_source_dir: bool;
+    required_output_count: u64;
+}
+
+public data BuildExecutionState [copy] {
+    has_diagnostic_output_bytes: bool;
+    diagnostic_output_bytes: u64;
+    network: BuildNetworkState;
+    has_profile: bool;
+    profile_id: u16;
+    has_snapshot: bool;
+    snapshot: BuildSnapshotState;
+    dependency_activation: bool;
+}
+
+public data BuildExecutionContractView [copy] {
+    has_diagnostic_output_bytes: bool;
+    diagnostic_output_bytes: u64;
+    has_profile: bool;
+    profile_id: u16;
+    has_snapshot: bool;
+    snapshot: BuildSnapshotState;
+}
+
+public data TypedMachineCandidate [copy] {
+    symbol_id: u64;
+    source_is_selected: bool;
+    has_source_span: bool;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data BuildMachineSelectResult [copy] {
+    status: u8;
+    symbol_id: u64;
+}
+
+// Mirrors `BuildNetworkInvocation::is_granted`.
+public machine network_is_granted(
+    net: BuildNetworkState
+) -> bool {
+    net.kind == NETWORK_GRANTED
+}
+
+// Mirrors `BuildSnapshotRequest::for_activation`.
+public machine snapshot_for_activation(
+    dependency_activation: bool
+) -> BuildSnapshotState {
+    let cap: u8 = match dependency_activation {
+        true -> CAPTURE_PACKAGE_INVENTORY,
+        _ -> CAPTURE_REQUIRED_SOURCES
+    };
+    BuildSnapshotState {
+        capture_kind: cap,
+        has_delegated_fs: false,
+        has_product_source_dir: false,
+        required_output_count: 0u64
+    }
+}
+
+// Mirrors `BuildExecutionInputs::contract`.
+public machine project_execution_contract(
+    inputs: BuildExecutionState
+) -> BuildExecutionContractView {
+    BuildExecutionContractView {
+        has_diagnostic_output_bytes: inputs.has_diagnostic_output_bytes,
+        diagnostic_output_bytes: inputs.diagnostic_output_bytes,
+        has_profile: inputs.has_profile,
+        profile_id: inputs.profile_id,
+        has_snapshot: inputs.has_snapshot,
+        snapshot: inputs.snapshot
+    }
+}
+
+// Mirrors `BuildExecutionInputs::checks_whole_subject_first`.
+public machine checks_whole_subject_first(
+    dependency_activation: bool,
+    has_package_inputs: bool,
+    has_anonymous: bool,
+    anonymous_has_build_owner: bool
+) -> bool {
+    !dependency_activation && !has_package_inputs && has_anonymous && !anonymous_has_build_owner
+}
+
+// Mirrors `BuildExecutionInputs::resolve_compilation_defaults`.
+public machine resolve_compilation_defaults(
+    inputs: BuildExecutionState,
+    host_profile_supported: bool,
+    host_profile_id: u16,
+    has_root_canonical_metadata: bool,
+    has_anonymous_source: bool
+) -> BuildExecutionState {
+    mutable out: BuildExecutionState = inputs;
+    transition !out.has_profile && host_profile_supported {
+        true -> {
+            out.has_profile = true;
+            out.profile_id = host_profile_id;
+            finish_snapshot(out, has_root_canonical_metadata, has_anonymous_source)
+        },
+        _ -> finish_snapshot(out, has_root_canonical_metadata, has_anonymous_source)
+    }
+    machine finish_snapshot(
+        cur: BuildExecutionState,
+        has_root_meta: bool,
+        has_anon: bool
+    ) -> BuildExecutionState {
+        mutable res: BuildExecutionState = cur;
+        transition !res.has_snapshot && (has_anon || has_root_meta) {
+            true -> {
+                res.has_snapshot = true;
+                res.snapshot = snapshot_for_activation(res.dependency_activation);
+                res
+            },
+            _ -> res
+        }
+    }
+}
+
+// Mirrors `canonical_filesystem_metadata_path_is_canonical(dir, true)` used by
+// `BuildSnapshotRequest::with_product_source_directory`:
+// - empty slice is allowed (selects staging root)
+// - must not start or end with `/`
+// - must not contain `\\` or NUL (`0u8`)
+// - must not contain empty segment `//`, `.`, or `..`.
+public machine product_source_dir_is_canonical(
+    bytes: @[u8]
+) -> bool {
+    transition bytes.length == 0u64 {
+        true -> true,
+        _ -> {
+            transition bytes[0u64] == 47u8 || bytes[bytes.length - 1u64] == 47u8 {
+                true -> false,
+                _ -> walk(bytes, 0u64, 0u64)
+            }
+        }
+    }
+    machine segment_ok(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    ) -> bool
+        requires start <= end
+        requires end <= bytes.length
+    {
+        let seg_len: u64 = end - start;
+        transition seg_len == 0u64 {
+            true -> false,
+            _ -> {
+                transition start < bytes.length {
+                    false -> false,
+                    true -> {
+                        transition seg_len == 1u64 {
+                            true -> {
+                                bytes[start] != 46u8
+                            },
+                            _ -> {
+                                transition seg_len == 2u64 {
+                                    true -> {
+                                        let p1: u64 = start + 1u64;
+                                        transition p1 < bytes.length {
+                                            true -> {
+                                                !(bytes[start] == 46u8 && bytes[p1] == 46u8)
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine walk(
+        bytes: @[u8],
+        idx: u64,
+        seg_start: u64
+    ) -> bool
+        requires seg_start <= idx
+        requires idx <= bytes.length
+        terminates by bytes.length - idx
+    {
+        transition idx == bytes.length {
+            true -> segment_ok(bytes, seg_start, idx),
+            _ -> {
+                let b: u8 = bytes[idx];
+                transition b == 0u8 || b == 92u8 {
+                    true -> false,
+                    _ -> {
+                        transition b == 47u8 {
+                            true -> {
+                                transition !segment_ok(bytes, seg_start, idx) {
+                                    true -> false,
+                                    _ -> walk(bytes, idx + 1u64, idx + 1u64)
+                                }
+                            },
+                            _ -> walk(bytes, idx + 1u64, seg_start)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `BuildSnapshotRequest::with_product_source_directory`.
+public machine validate_product_source_dir(
+    bytes: @[u8]
+) -> u8 {
+    transition product_source_dir_is_canonical(bytes) {
+        true -> ADMIT_OK,
+        _ -> ADMIT_ERR_INVALID_PRODUCT_DIR
+    }
+}
+
+// Mirrors `build_admission.rs::select_build_machine`: requires exactly one
+// selected typed machine matching `entry`'s source span.
+public machine select_unique_build_machine(
+    candidates: @[TypedMachineCandidate],
+    cand_len: u64,
+    expected_source_id: u64,
+    expected_span_start: u64,
+    expected_span_end: u64
+) -> BuildMachineSelectResult
+    requires cand_len <= candidates.length
+{
+    walk(candidates, cand_len, expected_source_id, expected_span_start, expected_span_end, 0u64, false, 0u64)
+    machine walk(
+        candidates: @[TypedMachineCandidate],
+        cand_len: u64,
+        src_id: u64,
+        s_start: u64,
+        s_end: u64,
+        idx: u64,
+        found_one: bool,
+        matched_sym: u64
+    ) -> BuildMachineSelectResult
+        requires cand_len <= candidates.length
+        requires idx <= cand_len
+        terminates by cand_len - idx
+    {
+        transition idx == cand_len {
+            true -> {
+                transition found_one {
+                    true -> BuildMachineSelectResult { status: ADMIT_OK, symbol_id: matched_sym },
+                    _ -> BuildMachineSelectResult { status: ADMIT_ERR_NO_MATCH, symbol_id: 0u64 }
+                }
+            },
+            _ -> {
+                let c: TypedMachineCandidate = candidates[idx];
+                let matches: bool = c.source_is_selected && c.has_source_span && c.source_id == src_id && c.span_start == s_start && c.span_end == s_end;
+                transition !matches {
+                    true -> walk(candidates, cand_len, src_id, s_start, s_end, idx + 1u64, found_one, matched_sym),
+                    _ -> {
+                        transition found_one {
+                            true -> BuildMachineSelectResult { status: ADMIT_ERR_AMBIGUOUS, symbol_id: 0u64 },
+                            _ -> walk(candidates, cand_len, src_id, s_start, s_end, idx + 1u64, true, c.symbol_id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `build_admission.rs::admit_build_machine_with_timings` execution mode selection.
+public machine decide_build_execution_mode(
+    filesystem_reachable: bool
+) -> u8 {
+    transition filesystem_reachable {
+        true -> MODE_GRANTED,
+        _ -> MODE_PURE
+    }
+}

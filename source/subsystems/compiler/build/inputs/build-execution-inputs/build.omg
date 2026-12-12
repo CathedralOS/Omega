@@ -1,0 +1,8 @@
+use build_execution_inputs_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_inputs_build_execution_inputs" };
+    _ = builder.tests.group::<|test|::BuildExecutionInputsTests::run>();
+}

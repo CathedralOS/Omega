@@ -1,0 +1,201 @@
+// Normalized restricted build-host request projection from
+// `BuildMachineFilesystemScope` before execution.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/restricted_requests.rs`.
+
+use execution_and_snapshot.omg as es;
+
+public const BUILD_SOURCE_ROOT_ID: u64 = 1u64;
+public const BUILD_OUTPUT_ROOT_ID: u64 = 2u64;
+
+public const FS_ACCESS_REAL_SCOPED: u8 = 0u8;
+public const FS_ACCESS_REAL_SCOPED_SPONSORED: u8 = 1u8;
+public const FS_ACCESS_CAPTURED_SCOPED: u8 = 2u8;
+public const FS_ACCESS_REAL_UNSCOPED: u8 = 3u8;
+public const FS_ACCESS_VIRTUAL: u8 = 4u8;
+
+public const RESTRICTED_OP_NONE: u8 = 0u8;
+public const RESTRICTED_OP_SCOPED_FS: u8 = 1u8;
+public const RESTRICTED_OP_UNSCOPED_FS: u8 = 2u8;
+
+public const GRANT_ROOT_SOURCE_INVENTORY: u8 = 0u8;
+public const GRANT_ROOT_STAGED_OUTPUT: u8 = 1u8;
+public const GRANT_ROOT_OTHER: u8 = 2u8;
+
+public const REQ_OK: u8 = 0u8;
+public const REQ_ERR_CAPACITY: u8 = 1u8;
+
+public data FilesystemGrantRootRow [copy] {
+    root_identity: u64;
+    has_canonical_metadata: bool;
+}
+
+public data RestrictedGrantRow [copy] {
+    root_kind: u8;
+    other_identity: u64;
+    has_canonical_metadata: bool;
+    has_captured_inventory: bool;
+    captured_inventory_id: u64;
+}
+
+public data RestrictedRequestOutcome [copy] {
+    status: u8;
+    has_request: bool;
+    operation: u8;
+    read_grant_count: u64;
+    write_grant_count: u64;
+    has_fs_sponsor: bool;
+    has_eval_sponsor: bool;
+    artifact_only: bool;
+    profile_id: u16;
+}
+
+public machine classify_grant_root(
+    row: FilesystemGrantRootRow,
+    has_scope_captured: bool,
+    scope_captured_id: u64
+) -> RestrictedGrantRow {
+    transition row.root_identity == BUILD_SOURCE_ROOT_ID {
+        true ->
+            RestrictedGrantRow {
+                root_kind: GRANT_ROOT_SOURCE_INVENTORY,
+                other_identity: 0u64,
+                has_canonical_metadata: row.has_canonical_metadata,
+                has_captured_inventory: has_scope_captured,
+                captured_inventory_id: scope_captured_id
+            },
+        _ -> {
+            transition row.root_identity == BUILD_OUTPUT_ROOT_ID {
+                true ->
+                    RestrictedGrantRow {
+                        root_kind: GRANT_ROOT_STAGED_OUTPUT,
+                        other_identity: 0u64,
+                        has_canonical_metadata: row.has_canonical_metadata,
+                        has_captured_inventory: false,
+                        captured_inventory_id: 0u64
+                    },
+                _ ->
+                    RestrictedGrantRow {
+                        root_kind: GRANT_ROOT_OTHER,
+                        other_identity: row.root_identity,
+                        has_canonical_metadata: row.has_canonical_metadata,
+                        has_captured_inventory: false,
+                        captured_inventory_id: 0u64
+                    }
+            }
+        }
+    }
+}
+
+machine map_grants(
+    src: @[FilesystemGrantRootRow],
+    src_len: u64,
+    has_scope_captured: bool,
+    scope_captured_id: u64,
+    out: @mutable [RestrictedGrantRow],
+    idx: u64
+) -> u8
+    requires src_len <= src.length
+    requires src_len <= out.length
+    requires idx <= src_len
+    terminates by src_len - idx
+{
+    transition idx == src_len {
+        true -> REQ_OK,
+        _ -> {
+            out[idx] = classify_grant_root(src[idx], has_scope_captured, scope_captured_id);
+            map_grants(src, src_len, has_scope_captured, scope_captured_id, out, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `BuildMachineFilesystemScope::restricted_build_requests`.
+public machine project_restricted_build_request(
+    execution_mode: u8,
+    is_private_snapshot: bool,
+    fs_access_kind: u8,
+    has_fs_sponsor: bool,
+    has_eval_sponsor: bool,
+    artifact_only: bool,
+    profile_id: u16,
+    has_scope_captured: bool,
+    scope_captured_id: u64,
+    captured_source_inventory_id: u64,
+    read_roots: @[FilesystemGrantRootRow],
+    read_len: u64,
+    write_roots: @[FilesystemGrantRootRow],
+    write_len: u64,
+    out_reads: @mutable [RestrictedGrantRow],
+    out_writes: @mutable [RestrictedGrantRow]
+) -> RestrictedRequestOutcome
+    requires read_len <= read_roots.length
+    requires write_len <= write_roots.length
+{
+    mutable res: RestrictedRequestOutcome;
+    res.profile_id = profile_id;
+    res.artifact_only = artifact_only;
+    res.has_eval_sponsor = has_eval_sponsor;
+    transition execution_mode != |es|::MODE_GRANTED || is_private_snapshot || fs_access_kind == FS_ACCESS_VIRTUAL {
+        true -> {
+            res.status = REQ_OK;
+            res.has_request = false;
+            res.operation = RESTRICTED_OP_NONE;
+            res
+        },
+        _ -> {
+            transition fs_access_kind == FS_ACCESS_REAL_UNSCOPED {
+                true -> {
+                    res.status = REQ_OK;
+                    res.has_request = true;
+                    res.operation = RESTRICTED_OP_UNSCOPED_FS;
+                    res.read_grant_count = 0u64;
+                    res.write_grant_count = 0u64;
+                    res.has_fs_sponsor = false;
+                    res
+                },
+                _ -> {
+                    let needs_extra_read: bool = fs_access_kind == FS_ACCESS_CAPTURED_SCOPED;
+                    let total_reads_ok: bool = match needs_extra_read {
+                        true -> read_len < out_reads.length,
+                        _ -> read_len <= out_reads.length
+                    };
+                    transition !total_reads_ok || write_len > out_writes.length {
+                        true -> {
+                            res.status = REQ_ERR_CAPACITY;
+                            res
+                        },
+                        _ -> {
+                            _ = map_grants(read_roots, read_len, has_scope_captured, scope_captured_id, out_reads, 0u64);
+                            _ = map_grants(write_roots, write_len, has_scope_captured, scope_captured_id, out_writes, 0u64);
+                            res.status = REQ_OK;
+                            res.has_request = true;
+                            res.operation = RESTRICTED_OP_SCOPED_FS;
+                            res.write_grant_count = write_len;
+                            res.has_fs_sponsor = match fs_access_kind == FS_ACCESS_REAL_SCOPED {
+                                true -> false,
+                                _ -> has_fs_sponsor
+                            };
+                            transition needs_extra_read && read_len < out_reads.length {
+                                true -> {
+                                    out_reads[read_len] = RestrictedGrantRow {
+                                        root_kind: GRANT_ROOT_SOURCE_INVENTORY,
+                                        other_identity: 0u64,
+                                        has_canonical_metadata: true,
+                                        has_captured_inventory: true,
+                                        captured_inventory_id: captured_source_inventory_id
+                                    };
+                                    res.read_grant_count = read_len + 1u64;
+                                    res
+                                },
+                                _ -> {
+                                    res.read_grant_count = read_len;
+                                    res
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
