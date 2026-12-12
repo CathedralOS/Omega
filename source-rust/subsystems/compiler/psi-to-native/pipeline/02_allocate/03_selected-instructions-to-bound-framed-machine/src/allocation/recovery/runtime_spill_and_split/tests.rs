@@ -7340,3 +7340,92 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
         .replace_shared(0, recovered.function);
     assign(&env, &selected).expect("the rewritten program assigns all 17 vector homes");
 }
+
+#[test]
+fn x86_incoming_stack_arg_load_rematerializes_without_spill_slot_across_live_flags() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let gpr_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let incoming_slot = FrameStorageSlotId::Incoming {
+        parameter_index: 6,
+        abi_stack_byte_offset: 0,
+    };
+
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let load_id = body.push(
+        SelectedInstructionKind::Load64Frame {
+            slot: incoming_slot,
+            byte_offset: 0,
+        },
+        keys.load64_frame.unwrap(),
+        &[0],
+    );
+    body.push(
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(0),
+        },
+        keys.compare_i64_immediate,
+        &[0],
+    );
+    body.push(
+        SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+        keys.add_i64_immediate,
+        &[0, 1],
+    );
+    body.push(
+        SelectedInstructionKind::MaterializeBooleanEqual,
+        keys.materialize_boolean,
+        &[2],
+    );
+    let registers = vec![
+        VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: load_id,
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        scratch(1, gpr_class, unsigned(64)),
+        scratch(2, gpr_class, unsigned(64)),
+    ];
+    let selected = program(&environment, Vec::new(), registers, body, Vec::new());
+    let remat = rematerialize_selected_runtime_value(
+        &selected,
+        0,
+        VirtualRegisterId(0),
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .expect("incoming stack-arg Load64Frame must rematerialize cleanly across live flags");
+    assert!(
+        remat.selected_plan().functions[0]
+            .contracts
+            .local_storage_slots
+            .is_empty(),
+        "rematerializing an incoming stack arg must not allocate a local spill slot"
+    );
+    let incoming_loads = remat.selected_plan().functions[0].blocks[0]
+        .instructions
+        .iter()
+        .filter(|inst| {
+            inst.kind
+                == SelectedInstructionKind::Load64Frame {
+                    slot: incoming_slot,
+                    byte_offset: 0,
+                }
+        })
+        .count();
+    assert!(
+        incoming_loads >= 3,
+        "expected incoming stack-arg load rematerialized before uses, got {incoming_loads}"
+    );
+    assign(&environment, &remat).expect("home assignment succeeds after incoming arg remat");
+}
