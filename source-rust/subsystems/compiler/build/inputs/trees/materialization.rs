@@ -97,15 +97,15 @@ pub(crate) fn checked_retained_commitment(
         if let Some(separator) = entry.relative_path.iter().rposition(|byte| *byte == b'/') {
             let parent = &entry.relative_path[..separator];
             if last_verified_parent != Some(parent) {
-                let has_directory_parent = entries[..entry_index]
-                    .binary_search_by(|candidate| candidate.relative_path.as_slice().cmp(parent))
-                    .ok()
-                    .is_some_and(|parent_index| {
-                        matches!(
-                            entries[parent_index].kind,
-                            RetainedStagedOutputEntryKind::Directory
-                        )
-                    });
+                let has_directory_parent = lookup_sorted_by(&entries[..entry_index], |candidate| {
+                    candidate.relative_path.as_slice().cmp(parent)
+                })
+                .is_some_and(|parent_index| {
+                    matches!(
+                        entries[parent_index].kind,
+                        RetainedStagedOutputEntryKind::Directory
+                    )
+                });
                 if !has_directory_parent {
                     return Err(materialization_error(format!(
                         "retained staged-output entry `{}` has a missing or non-directory parent",
@@ -148,6 +148,34 @@ pub(crate) fn checked_retained_commitment(
             "retained staged-output tree exceeds its {MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES}-byte unique-content ceiling"
         ))
     })
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
 }
 
 #[cfg(test)]

@@ -234,7 +234,7 @@ impl BuildStagedOutputTree {
                 directory.escape_ascii()
             )));
         }
-        let start = self.entries.partition_point(|entry| {
+        let start = first_sorted_index_by(&self.entries, |entry| {
             let path = entry.relative_path.as_slice();
             match path.get(..directory.len()) {
                 Some(head) => match head.cmp(directory) {
@@ -326,10 +326,9 @@ impl BuildStagedOutputTree {
     }
 
     pub fn sealed_entry(&self, relative_path: &[u8]) -> Option<BuildStagedOutputEntry<'_>> {
-        let index = self
-            .entries
-            .binary_search_by(|entry| entry.relative_path.as_slice().cmp(relative_path))
-            .ok()?;
+        let index = lookup_sorted_by(&self.entries, |entry| {
+            entry.relative_path.as_slice().cmp(relative_path)
+        })?;
         let entry = &self.entries[index];
         let kind = match &entry.kind {
             RetainedStagedOutputEntryKind::Directory => BuildStagedOutputEntryKind::Directory,
@@ -356,15 +355,15 @@ impl BuildStagedOutputTree {
         let mut staged: Vec<(&[u8], Option<RetainedStagedOutputEntryKind>)> =
             Vec::with_capacity(files.len());
         for &(name, staged_file) in files {
-            let index = self
-                .entries
-                .binary_search_by(|entry| entry.relative_path.as_slice().cmp(staged_file))
-                .map_err(|_| {
-                    diagnostics(format!(
-                        "selected build output `{}` is absent from the retained tree",
-                        String::from_utf8_lossy(staged_file)
-                    ))
-                })?;
+            let index = lookup_sorted_by(&self.entries, |entry| {
+                entry.relative_path.as_slice().cmp(staged_file)
+            })
+            .ok_or_else(|| {
+                diagnostics(format!(
+                    "selected build output `{}` is absent from the retained tree",
+                    String::from_utf8_lossy(staged_file)
+                ))
+            })?;
             let kind = &self.entries[index].kind;
             if !matches!(
                 kind,
@@ -590,6 +589,54 @@ pub(crate) fn diagnostics(message: impl Into<String>) -> Vec<Diagnostic> {
         Diagnostic::error(message)
             .with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid),
     ]
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
 }
 
 #[cfg(test)]

@@ -357,7 +357,51 @@ public machine contains_required_member(
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
 {
-    search(pool, rows, target.start, target.len, 0u64, len)
+    match len == 0u64 {
+        true -> false,
+        false -> {
+            let f_start: u64 = rows[0u64].path.start;
+            let f_len: u64 = rows[0u64].path.len;
+            match f_start <= pool.length && f_len <= pool.length - f_start {
+                true -> {
+                    let f_ord: i8 = compare_row_paths_at(pool, f_start, f_len, target.start, target.len, 0u64);
+                    match f_ord == 0i8 {
+                        true -> true,
+                        false ->
+                            match f_ord > 0i8 {
+                                true -> false,
+                                false -> {
+                                    let last_index: u64 = len - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let l_start: u64 = rows[last_index].path.start;
+                                            let l_len: u64 = rows[last_index].path.len;
+                                            match l_start <= pool.length && l_len <= pool.length - l_start {
+                                                true -> {
+                                                    let l_ord: i8 = compare_row_paths_at(pool, l_start, l_len, target.start, target.len, 0u64);
+                                                    match l_ord == 0i8 {
+                                                        true -> true,
+                                                        false ->
+                                                            match l_ord < 0i8 {
+                                                                true -> false,
+                                                                false ->
+                                                                    last_index > 1u64 && search(pool, rows, target.start, target.len, 1u64, last_index - 1u64)
+                                                            }
+                                                    }
+                                                },
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
 
     machine search(
         p: @[u8],

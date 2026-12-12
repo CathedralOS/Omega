@@ -302,7 +302,45 @@ machine lower_bound_subtree_entry(
 ) -> u64
     ensures result <= entries.length
 {
-    bsearch(entries, paths, target, 0u64, entries.length)
+    match entries.length == 0u64 {
+        true -> 0u64,
+        false ->
+            match entry_at_precedes_subtree(entries, paths, 0u64, target) {
+                false -> 0u64,
+                true -> {
+                    let last_index: u64 = entries.length - 1u64;
+                    match last_index == 0u64 {
+                        true -> 1u64,
+                        false ->
+                            match entry_at_precedes_subtree(entries, paths, last_index, target) {
+                                true -> entries.length,
+                                false ->
+                                    match last_index == 1u64 || entry_at_precedes_subtree(entries, paths, last_index - 1u64, target) {
+                                        true -> last_index,
+                                        false -> bsearch(entries, paths, target, 1u64, last_index)
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine entry_at_precedes_subtree(
+        ents: @[|sot|::TreeEntryRef],
+        pbuf: @[u8],
+        idx: u64,
+        q: @[u8]
+    ) -> bool
+        requires idx < ents.length
+    {
+        let entry: |sot|::TreeEntryRef = ents[idx];
+        let ps: u64 = entry.path_start;
+        let pl: u64 = entry.path_len;
+        match ps <= pbuf.length && pl <= pbuf.length - ps {
+            true -> entry_precedes_subtree(pbuf[ps..ps + pl], q),
+            false -> false
+        }
+    }
 
     machine entry_precedes_subtree(
         member: @[u8],
