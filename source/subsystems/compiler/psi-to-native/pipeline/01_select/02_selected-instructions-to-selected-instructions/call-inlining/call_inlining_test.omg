@@ -556,3 +556,41 @@ public machine test_eligibility_joins_demotion_and_safety()
     require_true(|elig|::can_copy_value(@caps, |elig|::SCALAR_INTEGER, 5));
     require_true(!|elig|::can_copy_value(@caps, |elig|::SCALAR_FLOAT32, 3));
 }
+
+public machine test_callee_cycles_csr_and_sparse_block_params()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Single-block acyclic callee: pred_counts = [0], cycle_mask = 0.
+    let single_offsets: [u64; 2] = [0u64, 0u64];
+    let single_targets: [u64; 0] = [];
+    mutable single_preds: [u64; 1] = [9u64];
+    let single_cycles: u64 = |elig|::compute_callee_cycles_csr(1u64, @single_offsets[..], @single_targets[..], @mutable single_preds[..]);
+    require_true(single_cycles == 0u64 && single_preds[0u64] == 0u64);
+
+    // 2. Single-block self-loop callee: pred_counts = [1], cycle_mask = 1.
+    let self_offsets: [u64; 2] = [0u64, 1u64];
+    let self_targets: [u64; 1] = [0u64];
+    let self_cycles: u64 = |elig|::compute_callee_cycles_csr(1u64, @self_offsets[..], @self_targets[..], @mutable single_preds[..]);
+    require_true(self_cycles == 1u64 && single_preds[0u64] == 1u64);
+
+    // 3. 4-block CFG: B0 -> B1 -> {B2, B3}; B2 -> B1 (2-block cycle {B1, B2}); B3 exit.
+    let cfg_offsets: [u64; 5] = [0u64, 1u64, 3u64, 4u64, 4u64];
+    let cfg_targets: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
+    mutable cfg_preds: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let cfg_cycles: u64 = |elig|::compute_callee_cycles_csr(4u64, @cfg_offsets[..], @cfg_targets[..], @mutable cfg_preds[..]);
+    require_true(cfg_cycles == ((1u64 << 1u64) | (1u64 << 2u64)));
+    require_true(cfg_preds[0u64] == 0u64 && cfg_preds[1u64] == 2u64 && cfg_preds[2u64] == 1u64 && cfg_preds[3u64] == 1u64);
+
+    // 4. Sparse sorted (block_index, register_index) block-parameter counts.
+    let params: [|elig|::SparseBlockParamEntry; 3] = [
+        |elig|::SparseBlockParamEntry { block_index: 1u64, register_index: 4u64 },
+        |elig|::SparseBlockParamEntry { block_index: 1u64, register_index: 9u64 },
+        |elig|::SparseBlockParamEntry { block_index: 3u64, register_index: 12u64 }
+    ];
+    require_true(|elig|::count_sparse_block_params(@params[..], 0u64) == 0u64);
+    require_true(|elig|::count_sparse_block_params(@params[..], 1u64) == 2u64);
+    require_true(|elig|::count_sparse_block_params(@params[..], 2u64) == 0u64);
+    require_true(|elig|::count_sparse_block_params(@params[..], 3u64) == 1u64);
+    require_true(|elig|::count_sparse_block_params(@params[..], 7u64) == 0u64);
+}
