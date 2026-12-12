@@ -158,10 +158,9 @@ impl BvaCache {
 
 /// Intra-block scalar constant and u12 immediate folding for three-address targets (AArch64):
 /// - `MultiplyI64` / `WrappingAddI64` / `WrappingSubtractI64` / `ByteViewAddress` on two constants -> `MaterializeI64`
-/// - `WrappingAddI64` / `ByteViewAddress` with u12 constant -> `CopyI64` (0) or `AddressOffset`
-/// - `WrappingSubtractI64` with u12 constant -> `CopyI64` (0) or `WrappingSubtractI64Immediate`
-/// - `ExactAddI64` / `ExactSubtractI64` with u12 constant -> `ExactAddI64Immediate` / `ExactSubtractI64Immediate`
-/// - `CompareI64` with 0 or u12 constant -> `CompareI64Zero` / `CompareI64Immediate`
+/// - Fold arithmetic and comparisons when the target admits the immediate.
+///   This includes Arm64's 12-bit field shifted left by 12. Zero can use
+///   a copy or zero comparison. Wrapping adds can use an address offset.
 /// - 64-bit register shifts whose count is `BitwiseAndI64Mask { width: 6 }` (`& 63`) -> elide redundant mask
 pub(super) fn fold_scalar_immediates(
     function: &mut SelectedFunction,
@@ -1942,6 +1941,25 @@ pub(super) fn fold_scalar_immediates(
                                     inst,
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                                consts.remove(&dst);
+                                continue;
+                            } else if arch == target::Architecture::Aarch64
+                                && c > 4095
+                                && matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)
+                                && environment.admits_scalar_unsigned_immediate(c)
+                                && let Some(row) = add_imm_row
+                                && is_untied(row, 2)
+                            {
+                                // Keep page-sized scalar sums visible as arithmetic to the DAG.
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::WrappingAddI64Immediate {
+                                        offset: c as i32,
+                                    },
+                                    keys.add_i64_immediate,
                                     row,
                                     &[base, dst],
                                 );

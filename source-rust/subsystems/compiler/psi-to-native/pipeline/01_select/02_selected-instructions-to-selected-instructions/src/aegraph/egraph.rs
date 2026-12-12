@@ -54,10 +54,10 @@ pub(crate) enum ENode {
     Mul(EClassId, EClassId),
     /// A product with the sign-extended factor carried by x86-64 IMUL.
     MulImm(EClassId, i32),
-    /// x86-64 `WrappingAddI64Immediate { offset }` (`lea dst, [src + offset]`).
+    /// Signed offset, encoded by x86-64 LEA or Arm64 ADD/SUB.
     AddImm(EClassId, i32),
-    /// `WrappingSubtractI64Immediate { immediate }` (`sub dst, src, #imm`, `0..=4095`).
-    SubImm(EClassId, u16),
+    /// Semantic magnitude, including the full Arm64 shifted immediate.
+    SubImm(EClassId, u32),
     /// `AddShiftedLeftI64 { shift }`: `base + (index << shift)`.
     /// AArch64: `shift in 1..=63`; x86-64: `shift in 1..=3`.
     AddShiftedLeft {

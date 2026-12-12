@@ -1111,7 +1111,7 @@ public machine detect_foldable_consts(
         let ins: |psi|::Inst = ir.insts[d];
         let bits: u64 = const_signed_bits(ins);
         let fits: bool = ins.op == |psi|::OP_CONST_INT && (val_flags[v] & VF_PIN_STACK) == 0 && match arch == ARCH_A64 {
-            true -> fits_a64_uimm12(bits),
+            true -> fits_a64_uimm12(bits) || ((bits & 4095) == 0 && fits_a64_uimm12(bits >> 12u64)),
             _ -> fits_simm32(bits)
         };
         val_flags[v] = match fits {

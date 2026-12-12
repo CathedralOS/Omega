@@ -219,6 +219,22 @@ impl PartialEq for TargetRegisterEnvironmentParts {
 
 impl Eq for TargetRegisterEnvironmentParts {}
 
+/// Shared by scalar folding, graph admission and graph rewrites.
+pub fn admits_scalar_unsigned_immediate(architecture: Architecture, immediate: u64) -> bool {
+    match architecture {
+        Architecture::X86_64 => immediate <= i32::MAX as u64,
+        Architecture::Aarch64 => {
+            target_aarch64::form_effects::add_sub_immediate_field(immediate).is_some()
+        }
+        Architecture::Wasm32 | Architecture::Wasm64 => false,
+    }
+}
+
+pub fn admits_scalar_add_offset(architecture: Architecture, offset: i32) -> bool {
+    architecture == Architecture::X86_64
+        || admits_scalar_unsigned_immediate(architecture, u64::from(offset.unsigned_abs()))
+}
+
 impl ValidatedTargetRegisterEnvironment {
     fn new(
         target: NativeTarget,
@@ -274,11 +290,7 @@ impl ValidatedTargetRegisterEnvironment {
     }
 
     pub fn admits_scalar_unsigned_immediate(&self, immediate: u64) -> bool {
-        match self.parts.target.architecture {
-            Architecture::X86_64 => immediate <= i32::MAX as u64,
-            Architecture::Aarch64 => immediate <= 4095,
-            Architecture::Wasm32 | Architecture::Wasm64 => false,
-        }
+        admits_scalar_unsigned_immediate(self.parts.target.architecture, immediate)
     }
 
     pub fn physical(&self) -> &ValidatedPhysicalRegisterModel {

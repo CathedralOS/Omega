@@ -47,6 +47,80 @@ fn fact() -> AcceptedObligationFactIdentity {
     AcceptedObligationFactIdentity::from_bytes([3; 32])
 }
 
+// GNU as 2.42, little endian. Assemble ADD x2,x1,#value, SUB x2,x1,#value
+// and CMP x0,#value in order for each unshifted value, then each nonzero
+// shifted value. The optional .text section enables a byte-for-byte replay.
+#[test]
+fn add_sub_compare_match_gnu_as_for_both_immediate_ranges() {
+    let physical = phys();
+    let arithmetic = vs(physical, &["x1", "x2"]);
+    let comparison = vs(physical, &["x0"]);
+    let mut actual = Vec::with_capacity(8191 * 12);
+    for value in (0..=4095_u128).chain((1..=4095_u128).map(|field| field << 12)) {
+        let immediate = IntegerValue::Unsigned(value);
+        let add = Kind::ExactAddI64Immediate {
+            immediate,
+            obligation: ob(),
+            accepted_fact: fact(),
+        };
+        let subtract = Kind::WrappingSubtractI64Immediate { immediate };
+        let compare = Kind::CompareI64Immediate { immediate };
+        for (kind, family, registers) in [
+            (add, Fam::ExactAddI64Immediate, &arithmetic),
+            (subtract, Fam::WrappingSubtractI64Immediate, &arithmetic),
+            (compare, Fam::CompareI64Immediate, &comparison),
+        ] {
+            let encoded =
+                encode_aarch64_selected_form(physical, kind, key(family), registers).unwrap();
+            assert_eq!(encoded.bytes().len(), 4);
+            actual.extend_from_slice(encoded.bytes());
+        }
+    }
+    if let Some(path) = std::env::var_os("OMEGA_AARCH64_GNU_IMMEDIATES") {
+        let reference = std::fs::read(path).unwrap();
+        assert_eq!(actual.len(), reference.len());
+        for (index, (bytes, expected)) in actual
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(reference.as_chunks::<4>().0)
+            .enumerate()
+        {
+            assert_eq!(bytes, expected, "GNU as word {index}");
+        }
+    }
+    let checksum = actual.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    assert_eq!(checksum, 0x8b5c_934b_0eb5_78c9);
+    for value in [4097, 8191, 4096 << 12, u128::MAX] {
+        let kind = Kind::WrappingSubtractI64Immediate {
+            immediate: IntegerValue::Unsigned(value),
+        };
+        assert!(
+            encode_aarch64_selected_form(
+                physical,
+                kind,
+                key(Fam::WrappingSubtractI64Immediate),
+                &arithmetic
+            )
+            .is_err()
+        );
+    }
+    for offset in [4097, -4097, i32::MIN] {
+        let kind = Kind::WrappingAddI64Immediate { offset };
+        assert!(
+            encode_aarch64_selected_form(
+                physical,
+                kind,
+                key(Fam::WrappingAddI64Immediate),
+                &arithmetic
+            )
+            .is_err()
+        );
+    }
+}
+
 #[test]
 fn scalar_forms_match_golden_words_and_reject_bit_flips() {
     let extend_thirteen = |sign| {
@@ -135,6 +209,12 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         (Kind::ExactAddI64Immediate { immediate: IntegerValue::Unsigned(16), obligation: ob(), accepted_fact: fact() }, Fam::ExactAddI64Immediate, &["x1", "x2"], &[0x9100_4022], false),
         (Kind::ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(16), obligation: ob(), accepted_fact: fact() }, Fam::ExactSubtractI64Immediate, &["x1", "x2"], &[0xd100_4022], false),
         (Kind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(55) }, Fam::WrappingSubtractI64Immediate, &["x1", "x2"], &[0xd100_dc22], false),
+        (Kind::ExactAddI64Immediate { immediate: IntegerValue::Unsigned(4096), obligation: ob(), accepted_fact: fact() }, Fam::ExactAddI64Immediate, &["x1", "x2"], &[0x9140_0422], false),
+        (Kind::ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(4095 << 12), obligation: ob(), accepted_fact: fact() }, Fam::ExactSubtractI64Immediate, &["x1", "x2"], &[0xd17f_fc22], false),
+        (Kind::WrappingAddI64Immediate { offset: 42 << 12 }, Fam::WrappingAddI64Immediate, &["x30", "x30"], &[0x9140_abde], false),
+        (Kind::WrappingAddI64Immediate { offset: -(42 << 12) }, Fam::WrappingAddI64Immediate, &["x1", "x2"], &[0xd140_a822], false),
+        (Kind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(4096) }, Fam::WrappingSubtractI64Immediate, &["x1", "x2"], &[0xd140_0422], false),
+        (Kind::CompareI64Immediate { immediate: IntegerValue::Unsigned(4095 << 12) }, Fam::CompareI64Immediate, &["x0"], &[0xf17f_fc1f], true),
         (Kind::ExactDivideU64 { obligation: ob(), accepted_fact: fact() }, Fam::ExactDivideU64, &["x9", "x10", "x11"], &[0x9aca_092b], false),
         (Kind::MultiplyHighU64, Fam::MultiplyHighU64, &["x9", "x10", "x11"], &[0x9bca_7d2b], false),
         (Kind::MultiplyHighI64, Fam::MultiplyHighI64, &["x9", "x10", "x11"], &[0x9b4a_7d2b], false),
@@ -201,7 +281,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         encode_aarch64_selected_form(
             p,
             Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(4096)
+                immediate: IntegerValue::Unsigned(4097)
             },
             key(Fam::CompareI64Immediate),
             &vs(p, &["x0"])

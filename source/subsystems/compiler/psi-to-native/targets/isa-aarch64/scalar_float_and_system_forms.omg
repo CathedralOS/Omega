@@ -510,11 +510,25 @@ public machine append_canonical_materialization(
 // Simple scalar integer forms (`core_encoding/selected_forms.rs`)
 // ---------------------------------------------------------------------------
 
+machine push_arithmetic_immediate(
+    out: @mutable [u8],
+    base: u32,
+    value: u32
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    transition {
+        value <= 4095u32 -> push_w(out, 0u64, base | (value << 10u32)),
+        value <= 16773120u32 && (value & 4095u32) == 0u32 -> push_w(out, 0u64, base | 0x00400000u32 | ((value >> 12u32) << 10u32)),
+        _ -> fail_at(0u64)
+    }
+}
+
 public machine encode_simple_scalar_form(
     kind: u8,
     op1: u32,
     op2: u32,
-    imm_or_cond: u16,
+    imm_or_cond: u32,
     aux_u8: u8,
     r0: u8,
     r1: u8,
@@ -529,25 +543,24 @@ public machine encode_simple_scalar_form(
             transition {
                 kind == SIMPLE_FIXED -> push_w(out, 0u64, op1),
                 kind == SIMPLE_CSET ->
-                    match imm_or_cond < 16u16 {
+                    match imm_or_cond < 16u32 {
                         true -> push_w(out, 0u64, word_cset(r0, imm_or_cond as u8)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_CSEL ->
-                    match imm_or_cond < 16u16 {
+                    match imm_or_cond < 16u32 {
                         true -> push_w(out, 0u64, |sfe|::word_csel(r2, r0, r1, imm_or_cond as u8)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_RR -> push_w(out, 0u64, word_rr(op1, r1, r0)),
                 kind == SIMPLE_ROR64 ->
-                    match imm_or_cond >= 1u16 && imm_or_cond <= 63u16 {
-                        true ->
-                            push_w(out, 0u64, 2478833664u32 | ((r0 as u32) << 16u32) | ((imm_or_cond as u32) << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
+                    match imm_or_cond >= 1u32 && imm_or_cond <= 63u32 {
+                        true -> push_w(out, 0u64, 2478833664u32 | ((r0 as u32) << 16u32) | (imm_or_cond << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_ROR32 ->
-                    match imm_or_cond >= 1u16 && imm_or_cond <= 31u16 {
-                        true -> push_w(out, 0u64, 327155712u32 | ((r0 as u32) << 16u32) | ((imm_or_cond as u32) << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
+                    match imm_or_cond >= 1u32 && imm_or_cond <= 31u32 {
+                        true -> push_w(out, 0u64, 327155712u32 | ((r0 as u32) << 16u32) | (imm_or_cond << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_RR2 -> push_w2(out, 0u64, word_rr(op1, r1, r0), word_rr(op2, r1, r1)),
@@ -558,30 +571,21 @@ public machine encode_simple_scalar_form(
                     },
                 kind == SIMPLE_RM_RD -> push_w(out, 0u64, op1 | ((r0 as u32) << 16u32) | (r1 as u32)),
                 kind == SIMPLE_CMP0 -> push_w(out, 0u64, |sfe|::word_cmp_imm(true, r0, 0u16)),
-                kind == SIMPLE_CMP_IMM ->
-                    match imm_or_cond <= 4095u16 {
-                        true -> push_w(out, 0u64, |sfe|::word_cmp_imm(true, r0, imm_or_cond)),
-                        _ -> fail_at(0u64)
-                    },
+                kind == SIMPLE_CMP_IMM -> push_arithmetic_immediate(out, |sfe|::word_cmp_imm(true, r0, 0u16), imm_or_cond),
                 kind == SIMPLE_CMP_REG -> push_w(out, 0u64, |sfe|::word_cmp_reg(r0, r1)),
                 kind == SIMPLE_CCMP_REG ->
-                    match imm_or_cond < 16u16 && aux_u8 <= 15u8 {
-                        true ->
-                            push_w(
-                                out,
-                                0u64,
-                                4198498304u32 | ((r1 as u32) << 16u32) | ((imm_or_cond as u32) << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)
-                            ),
+                    match imm_or_cond < 16u32 && aux_u8 <= 15u8 {
+                        true -> push_w(out, 0u64, 4198498304u32 | ((r1 as u32) << 16u32) | (imm_or_cond << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_CCMP_IMM ->
-                    match imm_or_cond < 16u16 && aux_u8 <= 15u8 && op1 <= 31u32 {
-                        true -> push_w(out, 0u64, 4198500352u32 | (op1 << 16u32) | ((imm_or_cond as u32) << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)),
+                    match imm_or_cond < 16u32 && aux_u8 <= 15u8 && op1 <= 31u32 {
+                        true -> push_w(out, 0u64, 4198500352u32 | (op1 << 16u32) | (imm_or_cond << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_RRI12 ->
-                    match imm_or_cond <= 4095u16 {
-                        true -> push_w(out, 0u64, |sfe|::word_rri12(op1, r1, r0, imm_or_cond)),
+                    match imm_or_cond <= 4095u32 || op1 == 0x91000000u32 || op1 == 0xD1000000u32 {
+                        true -> push_arithmetic_immediate(out, |sfe|::word_rri12(op1, r1, r0, 0u16), imm_or_cond),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_RRR -> push_w(out, 0u64, |sfe|::word_rrr(op1, r2, r0, r1)),

@@ -80,6 +80,18 @@ pub(crate) fn cached_units() -> &'static FormEffectUnits {
     })
 }
 
+/// Bits 22..10 of ADD, SUB and CMP immediate, including the shift selector.
+/// Prefer the unshifted spelling for zero.
+pub const fn add_sub_immediate_field(value: u64) -> Option<u16> {
+    if value <= 4095 {
+        Some(value as u16)
+    } else if value <= 4095 << 12 && value.is_multiple_of(4096) {
+        Some(0x1000 | (value >> 12) as u16)
+    } else {
+        None
+    }
+}
+
 pub const fn address_word_count(amount: u64) -> u64 {
     let pages = (amount >> 12).div_ceil(4095);
     if amount & 4095 != 0 || amount == 0 {
