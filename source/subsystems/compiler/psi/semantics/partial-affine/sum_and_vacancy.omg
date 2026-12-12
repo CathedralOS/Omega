@@ -9,7 +9,7 @@ partitioning from `source-rust/subsystems/compiler/psi/semantics/src/structural/
 use {omega}/language/core/numeric/integer.omg;
 use partial_affine.omg as core;
 
-public const MAX_SEGMENT_BUFFER: u64 = 256u64;
+public const MAX_SEGMENT_BUFFER: u64 = |core|::MAX_SEGMENT_BUFFER;
 public const MAX_SUM_CASES: u64 = 64u64;
 
 public const VACANCY_REFUSED_OVERLAP: u32 = 0u32;
@@ -40,41 +40,6 @@ public data SumResidualItem [copy] {
     child_type: u64;
 }
 
-machine compare_u32(
-    left: u32,
-    right: u32
-) -> i8
-    reaches none
-{
-    transition left < right {
-        true -> -1i8,
-        _ -> {
-            transition left > right {
-                true -> 1i8,
-                _ -> 0i8
-            }
-        }
-    }
-}
-
-machine compare_u64(
-    left: u64,
-    right: u64
-) -> i8
-    reaches none
-{
-    transition left < right {
-        true -> -1i8,
-        _ -> {
-            transition left > right {
-                true -> 1i8,
-                _ -> 0i8
-            }
-        }
-    }
-}
-
-/// Lexicographic comparison over flat `PathSlice` entries backed by `segments`.
 public machine compare_path_slices(
     segments: @[|core|::PathSeg],
     left: |core|::PathSlice,
@@ -83,62 +48,9 @@ public machine compare_path_slices(
     requires segments.length <= MAX_SEGMENT_BUFFER
     reaches none
 {
-    let left_start: u64 = left.start;
-    let left_length: u64 = left.len;
-    let right_start: u64 = right.start;
-    let right_length: u64 = right.len;
-    let shared_length: u64 = match left_length <= right_length {
-        true -> left_length,
-        false -> right_length
-    };
-    transition left_start <= MAX_SEGMENT_BUFFER && right_start <= MAX_SEGMENT_BUFFER && shared_length <= MAX_SEGMENT_BUFFER && left_start + shared_length <= segments.length
-            && right_start + shared_length <= segments.length {
-        false -> 0i8,
-        _ -> compare_segments(segments, left_start, right_start, left_length, right_length, shared_length, 0u64)
-    }
-
-    machine compare_segments(
-        segments: @[|core|::PathSeg],
-        left_start: u64,
-        right_start: u64,
-        left_length: u64,
-        right_length: u64,
-        shared_length: u64,
-        segment_index: u64
-    ) -> i8
-        requires segments.length <= MAX_SEGMENT_BUFFER
-            && left_start <= MAX_SEGMENT_BUFFER
-            && right_start <= MAX_SEGMENT_BUFFER
-            && shared_length <= MAX_SEGMENT_BUFFER
-            && left_start + shared_length <= segments.length
-            && right_start + shared_length <= segments.length
-            && segment_index <= shared_length
-        reaches none
-        terminates by shared_length - segment_index
-    {
-        transition segment_index < shared_length {
-            true -> {
-                let left_segment: |core|::PathSeg = segments[left_start + segment_index];
-                let right_segment: |core|::PathSeg = segments[right_start + segment_index];
-                let kind_order: i8 = compare_u32(left_segment.kind, right_segment.kind);
-                transition kind_order != 0i8 {
-                    true -> kind_order,
-                    _ -> {
-                        let identity_order: i8 = compare_u64(left_segment.id, right_segment.id);
-                        transition identity_order != 0i8 {
-                            true -> identity_order,
-                            _ -> compare_segments(segments, left_start, right_start, left_length, right_length, shared_length, segment_index + 1u64)
-                        }
-                    }
-                }
-            },
-            _ -> compare_u64(left_length, right_length)
-        }
-    }
+    |core|::compare_paths(segments, left, right).order
 }
 
-/// 1:1 port of `partition_slices`'s O(N) strict-order and prefix-free check:
-/// `paths.windows(2).all(|pair| pair[0] < pair[1] && !pair[1].starts_with(pair[0]))`.
 public machine is_strictly_sorted_prefix_free(
     segments: @[|core|::PathSeg],
     paths: @[|core|::PathSlice]
@@ -146,34 +58,7 @@ public machine is_strictly_sorted_prefix_free(
     requires segments.length <= MAX_SEGMENT_BUFFER
     reaches none
 {
-    transition paths.length <= 1u64 {
-        true -> true,
-        _ -> check_adjacent_pairs(segments, paths, 1u64)
-    }
-
-    machine check_adjacent_pairs(
-        segments: @[|core|::PathSeg],
-        paths: @[|core|::PathSlice],
-        pair_index: u64
-    ) -> bool
-        requires segments.length <= MAX_SEGMENT_BUFFER && pair_index >= 1u64 && pair_index <= paths.length
-        reaches none
-        terminates by paths.length - pair_index
-    {
-        transition pair_index < paths.length {
-            true -> {
-                let previous_path: |core|::PathSlice = paths[pair_index - 1u64];
-                let current_path: |core|::PathSlice = paths[pair_index];
-                let strictly_increasing: bool = compare_path_slices(segments, previous_path, current_path) < 0i8;
-                let overlaps_prefix: bool = |core|::path_starts_with(segments, current_path, previous_path);
-                transition strictly_increasing && (!overlaps_prefix) {
-                    true -> check_adjacent_pairs(segments, paths, pair_index + 1u64),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
+    |core|::is_prefix_free_sorted(segments, paths)
 }
 
 /// Returns true when either path is a prefix of the other (static path overlap).
@@ -185,7 +70,7 @@ public machine static_paths_overlap(
     requires segments.length <= MAX_SEGMENT_BUFFER
     reaches none
 {
-    |core|::path_starts_with(segments, left, right) || |core|::path_starts_with(segments, right, left)
+    |core|::compare_paths(segments, left, right).prefix_overlap
 }
 
 /// Invalid spans, missing ancestors and competing cases prevent a

@@ -4,6 +4,8 @@
 
 use {omega}/language/core/numeric/integer.omg;
 
+public const MAX_SEGMENT_BUFFER: u64 = 256u64;
+
 public const SEG_FIELD: u32 = 0u32;
 public const SEG_FIXED_INDEX: u32 = 1u32;
 public const SEG_CASE: u32 = 2u32;
@@ -42,46 +44,45 @@ public data ResidualResult [copy] {
 }
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         _ -> 0u64
     }
 }
 
-/// Returns true iff every segment in `segs[p.start .. p.start + p.len]` is a
-/// valid partial-affine segment (`Field`, `FixedIndex`, or `Case`).
+/// Accept an empty root only at a valid buffer position.
 public machine is_partial_affine_path_syntax(
-    segs: @[PathSeg],
-    p: PathSlice,
+    segments: @[PathSeg],
+    path: PathSlice,
     allow_empty: bool
 ) -> bool
-    requires segs.length <= 256u64
+    requires segments.length <= MAX_SEGMENT_BUFFER
+    reaches none
 {
-    match p.len == 0u64 {
-        true -> allow_empty,
-        _ ->
-            match p.start <= 256u64 && p.len <= 256u64 && p.start + p.len <= segs.length {
-                false -> false,
-                _ -> check(segs, p.start, p.len, 0u64)
-            }
+    transition {
+        path.start > segments.length -> false,
+        path.len > segments.length - path.start -> false,
+        path.len == 0u64 -> allow_empty,
+        _ -> check_segments(segments, path, 0u64)
     }
 
-    machine check(
-        segs: @[PathSeg],
-        start: u64,
-        len: u64,
-        i: u64
+    machine check_segments(
+        segments: @[PathSeg],
+        path: PathSlice,
+        depth: u64
     ) -> bool
-        requires segs.length <= 256u64 && start <= 256u64 && len <= 256u64 && start + len <= segs.length && i <= len
-        terminates by len - i
+        requires segments.length <= MAX_SEGMENT_BUFFER
+        requires path.start <= segments.length && path.len <= segments.length - path.start && depth <= path.len
+        reaches none
+        terminates by path.len - depth
     {
-        transition i < len {
+        transition depth < path.len {
             true -> {
-                let s: PathSeg = segs[start + i];
-                match s.kind == SEG_FIELD || s.kind == SEG_FIXED_INDEX || s.kind == SEG_CASE {
-                    true -> check(segs, start, len, i + 1u64),
+                let kind: u32 = segments[path.start + depth].kind;
+                transition kind == SEG_FIELD || kind == SEG_FIXED_INDEX || kind == SEG_CASE {
+                    true -> check_segments(segments, path, depth + 1u64),
                     _ -> false
                 }
             },
@@ -90,81 +91,126 @@ public machine is_partial_affine_path_syntax(
     }
 }
 
-/// Returns true iff `path` starts with `prefix`.
+// StructuralPathSegment orders a case before common fields. The stored
+// segment tags have a different order and remain unchanged.
+machine segment_rank(
+    kind: u32
+) -> u32
+    reaches none
+{
+    transition {
+        kind == SEG_CASE -> 0u32,
+        kind == SEG_FIELD -> 1u32,
+        kind == SEG_FIXED_INDEX -> 2u32,
+        _ -> kind
+    }
+}
+
+public data PathComparison [copy] {
+    order: i8;
+    prefix_overlap: bool;
+}
+
+/// Zero means an invalid span. For valid paths, prefix_overlap records
+/// whether either path is a prefix of the other, including equality.
+public machine compare_paths(
+    segments: @[PathSeg],
+    left: PathSlice,
+    right: PathSlice
+) -> PathComparison
+    requires segments.length <= MAX_SEGMENT_BUFFER
+    reaches none
+{
+    let invalid: PathComparison = PathComparison { order: 0i8, prefix_overlap: false };
+    transition {
+        left.start > segments.length || right.start > segments.length -> invalid,
+        left.len > segments.length - left.start || right.len > segments.length - right.start -> invalid,
+        _ -> compare_segments(segments, left, right, 0u64)
+    }
+
+    machine compare_segments(
+        segments: @[PathSeg],
+        left: PathSlice,
+        right: PathSlice,
+        depth: u64
+    ) -> PathComparison
+        requires segments.length <= MAX_SEGMENT_BUFFER
+        requires left.start <= segments.length && left.len <= segments.length - left.start
+        requires right.start <= segments.length && right.len <= segments.length - right.start
+        requires depth <= left.len && depth <= right.len
+        reaches none
+        terminates by left.len - depth
+    {
+        transition {
+            depth == left.len && depth == right.len -> PathComparison { order: 0i8, prefix_overlap: true },
+            depth == left.len -> PathComparison { order: -1i8, prefix_overlap: true },
+            depth == right.len -> PathComparison { order: 1i8, prefix_overlap: true },
+            _ -> {
+                let previous: PathSeg = segments[left.start + depth];
+                let current: PathSeg = segments[right.start + depth];
+                transition {
+                    previous.kind == current.kind && previous.id == current.id -> compare_segments(segments, left, right, depth + 1u64),
+                    previous.kind == current.kind -> {
+                        let order: i8 = match previous.id < current.id {
+                            true -> -1i8,
+                            false -> 1i8
+                        };
+                        PathComparison { order: order, prefix_overlap: false }
+                    },
+                    segment_rank(previous.kind) < segment_rank(current.kind) -> PathComparison { order: -1i8, prefix_overlap: false },
+                    _ -> PathComparison { order: 1i8, prefix_overlap: false }
+                }
+            }
+        }
+    }
+}
+
 public machine path_starts_with(
-    segs: @[PathSeg],
+    segments: @[PathSeg],
     path: PathSlice,
     prefix: PathSlice
 ) -> bool
-    requires segs.length <= 256u64
+    requires segments.length <= MAX_SEGMENT_BUFFER
+    reaches none
 {
-    match prefix.len > path.len {
-        true -> false,
-        _ ->
-            match path.start <= 256u64 && path.len <= 256u64 && path.start + path.len <= segs.length && prefix.start <= 256u64 && prefix.len <= 256u64
-                    && path.start + prefix.len <= segs.length && prefix.start + prefix.len <= segs.length {
-                false -> false,
-                _ -> eq_prefix(segs, path.start, prefix.start, prefix.len, 0u64)
-            }
-    }
-
-    machine eq_prefix(
-        segs: @[PathSeg],
-        a_start: u64,
-        b_start: u64,
-        len: u64,
-        i: u64
-    ) -> bool
-        requires segs.length <= 256u64
-            && a_start <= 256u64
-            && b_start <= 256u64
-            && len <= 256u64
-            && a_start + len <= segs.length
-            && b_start + len <= segs.length
-            && i <= len
-        terminates by len - i
-    {
-        transition i < len {
-            true -> {
-                let sa: PathSeg = segs[a_start + i];
-                let sb: PathSeg = segs[b_start + i];
-                match sa.kind == sb.kind && sa.id == sb.id {
-                    true -> eq_prefix(segs, a_start, b_start, len, i + 1u64),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
+    prefix.len <= path.len && compare_paths(segments, path, prefix).prefix_overlap
 }
 
-/// O(N) prefix-free validation for strictly lexicographically sorted path slices,
-/// matching `partition_slices` in `partial_affine.rs`.
+/// A pair is strictly ordered and disjoint only if a segment differs
+/// before the end of the shorter path.
 public machine is_prefix_free_sorted(
-    segs: @[PathSeg],
+    segments: @[PathSeg],
     paths: @[PathSlice]
 ) -> bool
-    requires segs.length <= 256u64
+    requires segments.length <= MAX_SEGMENT_BUFFER
+    reaches none
 {
-    match paths.length <= 1u64 {
-        true -> true,
-        _ -> scan(segs, paths, 1u64)
+    transition {
+        paths.length == 0u64 -> true,
+        paths.length == 1u64 -> {
+            let path: PathSlice = paths[0u64];
+            path.start <= segments.length && path.len <= segments.length - path.start
+        },
+        _ -> scan(segments, paths, 1u64)
     }
 
     machine scan(
-        segs: @[PathSeg],
+        segments: @[PathSeg],
         paths: @[PathSlice],
-        i: u64
+        path_index: u64
     ) -> bool
-        requires segs.length <= 256u64 && i >= 1u64 && i <= paths.length
-        terminates by paths.length - i
+        requires segments.length <= MAX_SEGMENT_BUFFER && path_index >= 1u64 && path_index <= paths.length
+        reaches none
+        terminates by paths.length - path_index
     {
-        transition i < paths.length {
-            true ->
-                match path_starts_with(segs, paths[i], paths[i - 1u64]) {
-                    true -> false,
-                    _ -> scan(segs, paths, i + 1u64)
-                },
+        transition path_index < paths.length {
+            true -> {
+                let comparison: PathComparison = compare_paths(segments, paths[path_index - 1u64], paths[path_index]);
+                transition comparison.order < 0i8 && !comparison.prefix_overlap {
+                    true -> scan(segments, paths, path_index + 1u64),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
