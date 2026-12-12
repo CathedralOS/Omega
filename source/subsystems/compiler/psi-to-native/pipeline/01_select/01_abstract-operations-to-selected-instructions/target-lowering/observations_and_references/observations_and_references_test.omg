@@ -275,6 +275,24 @@ public machine test_observations_and_shared_owner_byte_views()
     require_true(|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 22u64, kind: |oar|::SCALAR_BOOL_IMM, payload: 1u64 }));
     require_true(!|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 22u64, kind: |oar|::SCALAR_BOOL_IMM, payload: 0u64 }));
     require_true(|oar|::scalar_values_get(@sv, 22u64).kind == |oar|::SCALAR_BOOL_IMM);
+
+    // Out-of-order overflow inserts stay sorted for binary search and removal.
+    require_true(|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 40u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 400u64 }));
+    require_true(|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 15u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 150u64 }));
+    require_true(|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 30u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 300u64 }));
+    require_true(!|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 30u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 999u64 }));
+    require_true(sv.overflow_count == 3u64 && sv.overflow[0u64].value_id == 15u64 && sv.overflow[1u64].value_id == 30u64 && sv.overflow[2u64].value_id == 40u64);
+    require_true(|oar|::scalar_values_get(@sv, 30u64).payload == 300u64);
+    require_true(|oar|::scalar_values_get(@sv, 15u64).payload == 150u64);
+    require_true(|oar|::scalar_values_get(@sv, 40u64).payload == 400u64);
+
+    let removed_mid: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted(@mutable sv, 30u64);
+    require_true(removed_mid.value_id == 30u64 && removed_mid.payload == 300u64 && sv.overflow_count == 2u64);
+    require_true(|oar|::scalar_values_get(@sv, 30u64).kind == |oar|::SCALAR_NONE);
+    require_true(sv.overflow[0u64].value_id == 15u64 && sv.overflow[1u64].value_id == 40u64);
+    let removed_missing: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted(@mutable sv, 30u64);
+    require_true(removed_missing.kind == |oar|::SCALAR_NONE);
+
     let removed: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted(@mutable sv, 22u64);
     require_true(removed.value_id == 22u64 && !sv.has_inserted);
 
