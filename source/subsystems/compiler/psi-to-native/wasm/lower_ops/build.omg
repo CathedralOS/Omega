@@ -1,0 +1,8 @@
+use lower_ops_test.omg as lower_ops_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_wasm_lower_ops" };
+    _ = builder.tests.group::<|lower_ops_tests|::BackendWasmLowerOpsTests::run>();
+}
