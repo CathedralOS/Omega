@@ -248,7 +248,7 @@ fn escape_literals_have_a_fixed_inner_count_while_borrowed_lengths_vary() {
     let fixed = inspect("escape_lines");
     assert!(
         fixed.contains("fixed inner traversal")
-            && fixed.contains("at most 2 visits per outer iteration"),
+            && fixed.contains("inner visit bound 2 per outer iteration"),
         "{fixed}"
     );
     assert!(!fixed.contains("repeated traversal"), "{fixed}");
@@ -260,7 +260,7 @@ fn escape_literals_have_a_fixed_inner_count_while_borrowed_lengths_vary() {
     assert!(!variable.contains("fixed inner"), "{variable}");
     let mixed = inspect("mixed_copies");
     assert!(
-        mixed.contains("at most 1 visits") && mixed.contains("at most 4 visits"),
+        mixed.contains("inner visit bound 1") && mixed.contains("inner visit bound 4"),
         "{mixed}"
     );
     compare("mixed_copies(3);", false);
@@ -268,4 +268,55 @@ fn escape_literals_have_a_fixed_inner_count_while_borrowed_lengths_vary() {
     let medium = compare("escape_lines(8);", false);
     let large = compare("escape_lines(16);", false);
     assert_eq!(large - medium, 2 * (medium - small));
+}
+
+#[test]
+fn compare_roots_requires_complete_matching_evidence() {
+    let fixture = Path::new(FIXTURE);
+    let same = omega(
+        fixture,
+        &[
+            "source",
+            "complexity",
+            "--compare",
+            "build.omg",
+            "--machine",
+            "repeated",
+        ],
+    );
+    assert!(same.contains("Unchanged advisory evidence"), "{same}");
+    let scratch = TemporaryDirectory::create("compare-roots", false).unwrap();
+    let root = scratch.path();
+    fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
+    let source = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    fs::write(
+        root.join("main.omg"),
+        source.replace("owners <= 32", "owners <= 64"),
+    )
+    .unwrap();
+    for (machine, reason) in [
+        ("repeated", "work ceiling increased"),
+        ("missing", "incomplete analysis"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(root)
+            .args(["source", "complexity", "--machine", machine, "--compare"])
+            .arg(fixture.join("build.omg"))
+            .arg("build.omg")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{text} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            text.contains(&format!("Review required · {reason}")),
+            "{text}"
+        );
+        assert_eq!(text.matches("Advisory Psi").count(), 2, "{text}");
+    }
 }

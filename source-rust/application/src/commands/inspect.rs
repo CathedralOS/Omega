@@ -26,20 +26,34 @@ pub(crate) fn complexity(
     arguments: crate::arguments::source::ComplexityArguments,
     diagnostics: DiagnosticOutput,
 ) {
-    let inspection = crate::inspection::inspect_source(
-        &arguments.root_path,
-        arguments.target_name.as_deref(),
-        arguments.machine.as_deref(),
-    )
-    .unwrap_or_else(|error| std::process::exit(inspection_error_exit_status(&error, diagnostics)));
-    print!(
-        "{}",
-        omega_source::complexity::report(
+    // Publish sequentially so a comparison retains only one module at a time.
+    let inspect = |root: &Path| {
+        let inspection = crate::inspection::inspect_source(
+            root,
+            arguments.target_name.as_deref(),
+            arguments.machine.as_deref(),
+        )
+        .unwrap_or_else(|error| {
+            std::process::exit(inspection_error_exit_status(&error, diagnostics))
+        });
+        omega_source::complexity::analyze(
             inspection.artifact.semantic_module(),
             arguments.budget,
             arguments.analysis_limit,
         )
-    );
+    };
+    let baseline = arguments.compare.as_deref().map(inspect);
+    let current = inspect(&arguments.root_path);
+    if let Some(previous) = baseline {
+        println!("Baseline\n{}Current\n{}", previous.text(), current.text());
+        if let Some(reason) = current.review_against(&previous) {
+            println!("Review required · {reason}");
+            std::process::exit(1);
+        }
+        println!("Unchanged advisory evidence");
+    } else {
+        print!("{}", current.text());
+    }
 }
 
 pub(crate) fn run(arguments: InspectTerminalArguments, diagnostics: DiagnosticOutput) {

@@ -195,7 +195,7 @@ impl Analysis<'_> {
                 self.note(&format!("triangular visits at {at} ≤ choose({outer}, 2) · maximum {count} unordered distinct index pairs (separate from scheduled work)"));
             } else if extent.is_constant() {
                 let product = outer.times(extent)?;
-                self.note(&format!("fixed inner traversal at {at} ≤ {outer} × {extent} (at most {extent} visits per outer iteration, maximum {} visits per site)", maximum(&product)));
+                self.note(&format!("fixed inner traversal at {at} ≤ {outer} × {extent} (inner visit bound {extent} per outer iteration, maximum {} visits per site)", maximum(&product)));
             } else {
                 let product = outer.times(extent)?;
                 self.note(&format!(
@@ -210,6 +210,52 @@ impl Analysis<'_> {
 
 /// Analyze a published entry. The analysis limit pays for exploration, not Psi execution.
 pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Option<u64>) -> String {
+    analyze(module, budget, analysis_limit).text
+}
+
+/// A rendered report with a comparison boundary before the exploration counter.
+/// Only complete evidence can compare unchanged. The schedule, selected entry,
+/// call sites, expression, maximum and optional budget all participate.
+pub struct Report {
+    text: String,
+    evidence_end: usize,
+    conclusion: Conclusion,
+}
+
+#[derive(Clone, Copy)]
+enum Conclusion {
+    Numeric(u64),
+    Symbolic,
+    Incomplete,
+}
+
+impl Report {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Return a review reason. This compares evidence, not elapsed time.
+    pub fn review_against(&self, baseline: &Self) -> Option<&'static str> {
+        use Conclusion::*;
+        match (baseline.conclusion, self.conclusion) {
+            (Incomplete, _) | (_, Incomplete) => Some("incomplete analysis"),
+            (Numeric(a), Numeric(b)) if b > a => Some("work ceiling increased"),
+            (Numeric(a), Numeric(b)) if b < a => Some("work ceiling decreased"),
+            (Symbolic, Numeric(_)) | (Numeric(_), Symbolic) => Some("numeric coverage changed"),
+            _ if baseline.text[..baseline.evidence_end] != self.text[..self.evidence_end] => {
+                Some("entry, attribution or expression changed")
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Analyze once and retain the result for comparison after releasing the module.
+pub fn analyze(
+    module: &TerminalModule,
+    budget: Option<u64>,
+    analysis_limit: Option<u64>,
+) -> Report {
     let limit = analysis_limit.unwrap_or(DEFAULT_LIMIT).min(2_000_000);
     let mut analysis = Analysis {
         module,
@@ -228,11 +274,21 @@ pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Opti
     );
     let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
         output.push_str("Unknown: no executable entry. Select --machine.\n");
-        return output;
+        return Report {
+            text: output,
+            evidence_end: 0,
+            conclusion: Conclusion::Incomplete,
+        };
     };
     analysis.chain = analysis.name(entry);
     let _ = writeln!(output, "Entry {}", analysis.chain);
     let result = analysis.invoke(entry, &[], &[], 0).and_then(Paths::total);
+    let conclusion = match &result {
+        Ok(bound) if analysis.notes.len() < 8192 => bound
+            .maximum
+            .map_or(Conclusion::Symbolic, Conclusion::Numeric),
+        _ => Conclusion::Incomplete,
+    };
     match result {
         Ok(bound) => {
             output.push_str(&analysis.notes);
@@ -274,10 +330,15 @@ pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Opti
             let _ = writeln!(output, "{message} at {}", analysis.chain);
         }
     }
+    let evidence_end = output.len();
     let _ = writeln!(
         output,
         "Analysis steps {} of {limit}",
         limit - analysis.fuel.0
     );
-    output
+    Report {
+        text: output,
+        evidence_end,
+        conclusion,
+    }
 }

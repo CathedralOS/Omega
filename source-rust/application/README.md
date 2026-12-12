@@ -128,8 +128,8 @@ it. Flat `install`/`update`, action-first `audit`, and
 `inspect-terminal` are rejected, not aliases.
 The CLI passes the named path to the source subsystem. Its parse action checks the file with the compiler’s lexer and parser. Imported files may be absent.
 `omega source complexity <root.omg>` [reports logical work](../subsystems/source/complexity/README.md)
-for the published entry. Select another entry with `--machine`. Only an explicit
-`--budget` requests a comparison. This advisory command has no effect on
+for the published entry. Select another entry with `--machine`. Use `--budget` for a work threshold or
+`--compare <baseline.omg>` to compare two source roots. This advisory command has no effect on
 compiler decisions.
 
 `omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>` runs checked semantic rewrite rules (`redundant-call-markers`, `redundant-terminates`, `redundant-effect-clauses`, `redundant-invokes`), re-checks the edited source set in staging before touching disk, and commits edits transactionally. Kept file names such as
@@ -180,7 +180,7 @@ omega psi inspect --machine <qualified> [--target <name>] <root.omg>
 omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]
 omega source parse [--] <file>
 omega source format [--check] [--] <path>...
-omega source complexity [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>
+omega source complexity [--compare <baseline.omg>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>
 omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>
 omega packages audit --kind <local|git> <locator> [--rev <rev>]
 omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...

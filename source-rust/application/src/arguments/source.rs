@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 const PARSE: &str = "usage: omega source parse [--] <file>";
 const FORMAT: &str = "usage: omega source format [--check] [--] <path>...";
-const SOURCE: &str = "usage: omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source complexity [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
+const SOURCE: &str = "usage: omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source complexity [--compare <baseline.omg>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
 const REWRITE: &str = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:\n  redundant-call-markers - remove redundant suspends/blocks call-site acknowledgements\n  redundant-terminates - remove unnecessary terminates? clauses on private terminating machines\n  redundant-effect-clauses - remove unnecessary crashes?/blocks?/suspends? clauses on private machines\n  redundant-invokes - remove unnecessary invokes clauses on private machines";
 
 pub(super) fn parse(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
@@ -15,7 +15,7 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Invocation, UsageError>
         Some("format") => format_files(arguments),
         Some("complexity") => Ok(super::finish_subcommand(
             complexity(arguments),
-            "usage: omega source complexity [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>",
+            "usage: omega source complexity [--compare <baseline.omg>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>",
             Invocation::Complexity,
         )?),
         Some("rewrite") => rewrite_source(arguments),
@@ -31,6 +31,7 @@ pub(crate) struct ComplexityArguments {
     pub target_name: Option<String>,
     pub budget: Option<u64>,
     pub analysis_limit: Option<u64>,
+    pub compare: Option<PathBuf>,
 }
 
 fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, String> {
@@ -39,9 +40,13 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
     let mut target = None;
     let mut budget = None;
     let mut analysis_limit = None;
+    let mut compare = None;
     while let Some(argument) = arguments.next_argument() {
         match argument.to_str() {
             Some("--help" | "-h") => return Ok(None),
+            Some("--compare") => super::set_once(&mut compare, "--compare", || {
+                super::take_value(arguments, "--compare").map(PathBuf::from)
+            })?,
             Some(flag @ ("--machine" | "--target")) => {
                 let slot = if flag == "--machine" {
                     &mut machine
@@ -71,6 +76,7 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
         target_name: target,
         budget,
         analysis_limit,
+        compare,
     }))
 }
 
