@@ -2063,6 +2063,29 @@ machine lower_qualified_integer_operands(
     require_true(!|chk|::check_machine(program, ir, @mutable checker) && checker.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine lower_qualified_case_arguments(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Event { case Tick(n: i32 in |numeric_policy|::Saturating); case Stop; } machine apply(a: Event) {} machine main() { apply(Event::Tick { n: 1 as + |numeric_policy|::Saturating }); apply(Event::Tick { n: -1 as + |numeric_policy|::Saturating }); }";
+    require_true(|index|::scan_file(valid, tokens, program));
+    require_true(|index|::resolve_layouts(valid, program));
+    let valid_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(valid, program, mono, valid_id, tokens, ir) && ir.ok);
+
+    let wrong_width: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Event { case Tick(n: i32 in |numeric_policy|::Saturating); case Stop; } machine apply(a: Event) {} machine main() { apply(Event::Tick { n: 1u64 as + |numeric_policy|::Saturating }); }";
+    require_true(|index|::scan_file(wrong_width, tokens, program));
+    require_true(|index|::resolve_layouts(wrong_width, program));
+    let invalid_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(wrong_width, program, mono, invalid_id, tokens, ir) && !ir.ok);
+}
+
 machine lower_numeric_policy_before_arm_list(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

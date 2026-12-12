@@ -1514,7 +1514,10 @@ public machine lower_acyclic_pratt_from(
             || (is_qual_const && i < 4089 && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_AS);
         let is_neg_cast: bool = i < 4092 && k0 == |lex|::TOK_MINUS && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_AS;
         let is_var_in_expr: bool = stk.sp > 0 && (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_WRITE || k0 == |lex|::TOK_DATA || k0 == |lex|::TOK_BLOCKS);
-        let a_exp: u16 = match is_cast || is_neg_cast || is_var_in_expr {
+        // Integer leaves use the contextual carrier for an explicit domain
+        // addition. The leaf still discards it for a conversion or removal.
+        let integer_leaf: bool = k0 == |lex|::TOK_INT || (k0 == |lex|::TOK_MINUS && k1 == |lex|::TOK_INT);
+        let a_exp: u16 = match ((is_cast || is_neg_cast) && !integer_leaf) || is_var_in_expr {
             true -> |psi|::TY_NONE,
             _ ->
                 match stk.sp == 0 {
@@ -1526,7 +1529,7 @@ public machine lower_acyclic_pratt_from(
                     _ -> |llfp|::current_expected_ty(prog, stk, outer_exp)
                 }
         };
-        let eff_a_exp: u16 = match k0 == |lex|::TOK_INT {
+        let eff_a_exp: u16 = match integer_leaf {
             true -> |llfp|::integer_literal_carrier(src, prog, ts, i, base, a_exp, ir),
             _ -> a_exp
         };
