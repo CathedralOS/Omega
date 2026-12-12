@@ -1428,7 +1428,10 @@ public machine pool_has_loaded_system_dep(
     {
         let ns: u64 = pool.pkg_name_start[p];
         let nl: u64 = pool.pkg_name_len[p];
-        let is_sys: bool = pool.pkg_is_bundled[p] != 0 && nl == 6 && ns <= 262144 && 6 <= 262144 - ns && slice_eq(@pool.buf[ns..ns + 6], "system");
+        let is_sys: bool = pool.pkg_is_bundled[p] != 0 && nl == 6 && ns <= |pl_pool|::POOL_CAP && 6 <= |pl_pool|::POOL_CAP - ns && slice_eq(
+            @pool.buf[ns..ns + 6],
+            "system"
+        );
         transition is_sys && root_imports_sys_pkg(pool, p as u16, 0) {
             true -> true,
             _ -> walk_p(pool, p + 1)
@@ -1516,7 +1519,7 @@ public machine pool_has_core_unsafe(
     {
         let ps: u64 = pool.file_path_start[f];
         let pl: u64 = pool.file_path_len[f];
-        let hit: bool = pool.file_pkg[f] == |arena|::PKG_OMEGA && pl == 31 && ps <= 262144 && 31 <= 262144 - ps && slice_eq(
+        let hit: bool = pool.file_pkg[f] == |arena|::PKG_OMEGA && pl == 31 && ps <= |pl_pool|::POOL_CAP && 31 <= |pl_pool|::POOL_CAP - ps && slice_eq(
             @pool.buf[ps..ps + 31],
             "language/core/memory/unsafe.omg"
         );
@@ -3335,7 +3338,7 @@ public machine is_entry_decl(
     let es: u64 = pool.entry_name_start;
     let el: u64 = pool.entry_name_len;
     transition {
-        el > 0 && es <= 262144 && el <= 262144 - es && d.name_start <= src.length && d.name_len <= src.length - d.name_start ->
+        el > 0 && es <= |pl_pool|::POOL_CAP && el <= |pl_pool|::POOL_CAP - es && d.name_start <= src.length && d.name_len <= src.length - d.name_start ->
             slice_eq(@src[d.name_start..d.name_start + d.name_len], @pool.buf[es..es + el]),
         d.name_start <= src.length && d.name_len <= src.length - d.name_start ->
             (slice_eq(@src[d.name_start..d.name_start + d.name_len], "entry_start") || slice_eq(@src[d.name_start..d.name_start + d.name_len], "main")),
@@ -3422,181 +3425,6 @@ public machine stream_sym_intern(
         link.decl_emitted[nid] = 0;
         link.sym_buckets[h] = nid as u16;
         nid as u32
-    }
-}
-public data PolSavedImports {
-    starts: [u64; 128];
-    ends: [u64; 128];
-    count: u64;
-}
-
-public machine pol_copy_span_to_meta(
-    pool: @mutable |pl_pool|::ProjectPool,
-    src_s: u64,
-    src_l: u64
-) -> u64
-    terminates?
-{
-    let dst: u64 = pool.meta_len;
-    let limit: u64 = |pl_pool|::metadata_limit(pool);
-    transition {
-        src_l == 0 -> 0,
-        src_s < 32768 && src_l <= 32768 - src_s -> src_s,
-        src_s <= 262144 && src_l <= 262144 - src_s && dst <= 32768 && src_l <= 32768 - dst && dst <= limit && src_l <= limit - dst ->
-            do_cp(pool, src_s, src_l, dst),
-        _ -> 262144
-    }
-    machine do_cp(
-        pool: @mutable |pl_pool|::ProjectPool,
-        src_s: u64,
-        src_l: u64,
-        dst: u64
-    ) -> u64
-        requires src_s <= 262144, src_l <= 262144 - src_s, dst <= 32768, src_l <= 32768 - dst
-        terminates?
-    {
-        cp_loop(pool, src_s, src_l, dst, 0);
-        pool.meta_len = dst + src_l;
-        dst
-    }
-    machine cp_loop(
-        pool: @mutable |pl_pool|::ProjectPool,
-        src_s: u64,
-        src_l: u64,
-        dst: u64,
-        i: u64
-    )
-        requires src_s <= 262144, src_l <= 262144 - src_s, dst <= 32768, src_l <= 32768 - dst
-        terminates?
-    {
-        transition i < src_l {
-            true -> step(pool, src_s, src_l, dst, i),
-            _ -> {
-            }
-        }
-    }
-    machine step(
-        pool: @mutable |pl_pool|::ProjectPool,
-        src_s: u64,
-        src_l: u64,
-        dst: u64,
-        i: u64
-    )
-        requires src_s <= 262144, src_l <= 262144 - src_s, dst <= 32768, src_l <= 32768 - dst, i < src_l
-        terminates?
-    {
-        pool.buf[dst + i] = pool.buf[src_s + i];
-        transition {
-            _ -> cp_loop(pool, src_s, src_l, dst, i + 1)
-        }
-    }
-}
-
-public machine fill_win_p2(
-    pool: @mutable |pl_pool|::ProjectPool,
-    file: |fs|::File,
-    start: u64,
-    out_len: @mutable u64,
-    out_eof: @mutable bool
-) -> bool
-    requires start <= 229376
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-    terminates?
-{
-    transition start >= 229376 {
-        true -> {
-            $out_len = start;
-            $out_eof = false;
-            true
-        },
-        _ -> blocks? step_rd(pool, file, start, out_len, out_eof)
-    }
-    machine step_rd(
-        pool: @mutable |pl_pool|::ProjectPool,
-        file: |fs|::File,
-        cur: u64,
-        out_len: @mutable u64,
-        out_eof: @mutable bool
-    ) -> bool
-        requires cur < 229376
-        blocks?
-        reaches |fsauth|::FilesystemContentRead
-        terminates?
-    {
-        let cap: u64 = 229376 - cur;
-        let want: u64 = match cap > 32768 {
-            true -> 32768,
-            _ -> cap
-        };
-        let lo: u64 = 32768 + cur;
-        transition want <= cap && lo <= 262144 && want <= 262144 - lo {
-            true -> blocks? do_rd(pool, file, cur, want, lo, lo + want, out_len, out_eof),
-            _ -> false
-        }
-    }
-    machine do_rd(
-        pool: @mutable |pl_pool|::ProjectPool,
-        file: |fs|::File,
-        cur: u64,
-        want: u64,
-        lo: u64,
-        hi: u64,
-        out_len: @mutable u64,
-        out_eof: @mutable bool
-    ) -> bool
-        requires cur < 229376, want <= 229376 - cur, lo <= hi, hi <= 262144
-        blocks?
-        reaches |fsauth|::FilesystemContentRead
-        terminates?
-    {
-        let r: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[lo..hi], want);
-        transition r {
-            |fs|::IoResult::Ok { count } -> {
-                match count == 0 {
-                    true -> {
-                        $out_len = cur;
-                        $out_eof = true;
-                        true
-                    },
-                    _ ->
-                        match count <= want && count <= 229376 - cur {
-                            true -> blocks? fill_win_p2(pool, file, cur + count, out_len, out_eof),
-                            _ -> false
-                        }
-                }
-            },
-            _ -> false
-        }
-    }
-}
-public machine shift_win_p2(
-    pool: @mutable |pl_pool|::ProjectPool,
-    src_s: u64,
-    n: u64,
-    i: u64
-)
-    requires src_s <= 262144, n <= 229376, n <= 262144 - src_s
-    terminates?
-{
-    transition i < n && i < 229376 {
-        true -> st_w(pool, src_s, n, i),
-        _ -> {
-        }
-    }
-    machine st_w(
-        pool: @mutable |pl_pool|::ProjectPool,
-        src_s: u64,
-        n: u64,
-        i: u64
-    )
-        requires src_s <= 262144, n <= 229376, n <= 262144 - src_s, i < n, i < 229376
-        terminates?
-    {
-        pool.buf[32768 + i] = pool.buf[src_s + i];
-        transition {
-            _ -> shift_win_p2(pool, src_s, n, i + 1)
-        }
     }
 }
 
