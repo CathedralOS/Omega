@@ -1615,7 +1615,7 @@ public machine build_provider_table(
     }
 
     machine strip_mod_qual(
-        buf: @[u8; 262144],
+        buf: @[u8; |pl_pool|::POOL_CAP],
         s: u64,
         l: u64
     ) -> u64
@@ -1626,7 +1626,7 @@ public machine build_provider_table(
             _ -> s
         }
         machine find_end(
-            buf: @[u8; 262144],
+            buf: @[u8; |pl_pool|::POOL_CAP],
             i: u64,
             e: u64,
             fallback: u64
@@ -1640,7 +1640,7 @@ public machine build_provider_table(
             }
         }
         machine step_fe(
-            buf: @[u8; 262144],
+            buf: @[u8; |pl_pool|::POOL_CAP],
             i: u64,
             e: u64,
             fallback: u64
@@ -3170,7 +3170,7 @@ public machine build_chain_record_visit(
 }
 
 public machine extract_uses_from_tokens(
-    buf: @[u8; 262144],
+    buf: @[u8; |pl_pool|::POOL_CAP],
     ts: @|lex|::TokenStream,
     out: @mutable |pl_pool|::ParsedUseList
 )
@@ -3190,7 +3190,7 @@ public machine find_enclosing_build(
 }
 
 public machine inspect_build_tokens(
-    buf: @[u8; 262144],
+    buf: @[u8; |pl_pool|::POOL_CAP],
     ts: @|lex|::TokenStream,
     uses: @mutable |pl_pool|::BuildUseMap,
     info: @mutable |pl_pool|::BuildParseInfo
@@ -3201,7 +3201,7 @@ public machine inspect_build_tokens(
 }
 
 public machine is_emittable_bundled_rel(
-    buf: @[u8; 262144],
+    buf: @[u8; |pl_pool|::POOL_CAP],
     rel_s: u64,
     rel_l: u64
 ) -> bool
@@ -3211,7 +3211,7 @@ public machine is_emittable_bundled_rel(
 }
 
 public machine is_scannable_omega_rel(
-    buf: @[u8; 262144],
+    buf: @[u8; |pl_pool|::POOL_CAP],
     rel_s: u64,
     rel_l: u64
 ) -> bool
@@ -3307,7 +3307,7 @@ public const MAX_PKG_ROOTS: u64 = |pl_pool|::MAX_PKG_ROOTS;
 public const MAX_SCAN_FAIL_LOG: u64 = |pl_pool|::MAX_SCAN_FAIL_LOG;
 public const META_CAP: u64 = |pl_pool|::META_CAP;
 public machine parse_build_deps_loader(
-    buf: @[u8; 262144],
+    buf: @[u8; |pl_pool|::POOL_CAP],
     ts: @|lex|::TokenStream,
     out: @mutable |sa_cor|::BuildDepList
 ) -> bool

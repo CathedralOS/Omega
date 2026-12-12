@@ -698,7 +698,18 @@ machine g5_uses_and_omega_rel(
     let ok_em_bo: bool = write_pool_src(@mutable pool, r_bo) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, r_bo.length);
     let neg_em_unk: bool = write_pool_src(@mutable pool, r_unk) && !|loader|::is_emittable_bundled_rel(@pool.buf, 0, r_unk.length);
 
-    ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk
+    let integers: @[u8] = "language/core/math/int.omg";
+    let naturals: @[u8] = "language/core/math/nat.omg";
+    let proof_declarations: bool = write_pool_src(@mutable pool, integers) && |loader|::is_scannable_omega_rel(@pool.buf, 0, integers.length)
+        && !|loader|::is_emittable_bundled_rel(@pool.buf, 0, integers.length) && write_pool_src(@mutable pool, naturals) && !|loader|::is_emittable_bundled_rel(
+        @pool.buf,
+        0,
+        naturals.length
+    );
+
+    let full_source_fits: bool = pool.buf.length == |pl_pool|::META_CAP + |pl_pool|::DIRECT_SOURCE_CAP + 1 && |pl_pool|::DIRECT_SOURCE_CAP == 262144
+        && |pl_pool|::STREAM_WIN_CAP == 229376;
+    full_source_fits && ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk && proof_declarations
 
     machine slice_eq(
         a: @[u8],

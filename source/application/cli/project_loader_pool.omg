@@ -18,8 +18,13 @@ use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 
 public const META_CAP: u64 = 32768;
-public const POOL_CAP: u64 = 262144;
-public const STREAM_WIN_CAP: u64 = POOL_CAP - META_CAP;
+// Direct mode owns 256 KiB of source independently of metadata. Reserve
+// one byte for the EOF probe after the last complete direct input.
+public const DIRECT_SOURCE_CAP: u64 = 262144;
+public const POOL_CAP: u64 = META_CAP + DIRECT_SOURCE_CAP + 1;
+// Streaming retains the established 224 KiB batch and retry limits.
+public const STREAM_WIN_CAP: u64 = 229376;
+const PRELUDE_IMAGE_CAP: u64 = POOL_CAP + 1024;
 public const STREAM_READ_CHUNK: u64 = 65536;
 public const STREAM_WIN_CHUNK_LIMIT: u64 = STREAM_WIN_CAP - STREAM_READ_CHUNK;
 public const MAX_PKG_ROOTS: u64 = 32;
@@ -82,10 +87,10 @@ public data SavedImport [copy] {
 }
 
 public data ProjectPool {
-    // Partitioned 256 KiB arena:
+    // Partitioned project arena:
     //   [0 .. META_CAP)        : persistent metadata (pkg names/dirs, file rel paths, entry name)
     //   [META_CAP .. POOL_CAP) : contiguous source bytes (small/medium projects) OR streaming window (large projects)
-    buf: [u8; 262144];
+    buf: [u8; POOL_CAP];
     meta_len: u64;
     retained_constant_bytes: u64; // Array constant spans grow down from META_CAP.
     // These import spans live in the metadata area until the current file finishes.
@@ -562,7 +567,9 @@ public machine pool_read_file_streaming(
             true -> pool.len,
             _ -> META_CAP
         };
-        let use_stream: bool = pool.streaming_mode || start >= POOL_CAP - 16384;
+        // Always try the available tail. A file's actual read decides
+        // whether to spill, even when fewer than 16 KiB remain.
+        let use_stream: bool = pool.streaming_mode || pool.len >= POOL_CAP;
         match use_stream {
             true -> {
                 pool.streaming_mode = true;
@@ -724,7 +731,9 @@ public machine pool_read_file_streaming(
         terminates?
     {
         copy_down_prefix(pool, start, keep, 0);
-        blocks? drain_rest(pool, file, keep, acc, out_start, out_avail_len, out_total_len)
+        // A short tail may end halfway through a use declaration. Continue
+        // filling the prefix before draining any remaining source.
+        blocks? read_stream_chunks(pool, file, keep, acc, out_start, out_avail_len, out_total_len)
     }
     machine copy_down_prefix(
         pool: @mutable ProjectPool,
@@ -1860,6 +1869,9 @@ public machine is_scannable_omega_rel(
         && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg") && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/foundation.omg")
 }
 
+// Only bundled modules with executable implementations enter body lowering.
+// Nat is a proof-only recursive type. IntPair contains Nat and has no runtime
+// layout either. Its declarations remain available to the source index.
 public machine is_emittable_bundled_rel(
     buf: @[u8],
     rel_s: u64,
@@ -1879,7 +1891,6 @@ public machine is_emittable_bundled_rel(
         "language/core/cryptography/sha256.omg"
     ) || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/math.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/types/conversion.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/equality.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/types/option.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/int.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/slice.omg") || buf_span_eq_lit(
         buf,
         rel_s,
@@ -2246,7 +2257,7 @@ machine resolve_with_prelude(
 {
     // The index uses byte offsets into a single source view. Keep authored offsets
     // intact and append the virtual source without reducing the project's source window.
-    mutable image: [u8; 263168];
+    mutable image: [u8; PRELUDE_IMAGE_CAP];
     let source: @[u8] = |prelude|::plan_record();
     let path: @[u8] = "<build-prelude>";
     let authored_end: u64 = pathbuf_append(@mutable image[..], 0, src);
