@@ -879,16 +879,20 @@ machine value_op(
 
 // An observed branch is a wait when its other outcome can return normally.
 // Unknown calls or effects on that path leave the cause unproved.
-machine returns_directly(
+machine returns_directly_step(
     b: @Bodies,
     did: u64,
     pc: u64,
-    fuel: u64
+    visited: @mutable [bool; 2048],
+    rem_unvisited: u64
 ) -> bool
-    terminates by fuel
+    requires rem_unvisited <= 2048
+    terminates by rem_unvisited
 {
-    transition fuel > 0 && did < |arena|::MAX_DECLS && pc > 0 && pc < 2048 && b.entry[did] > 0 && pc >= b.entry[did] && pc <= b.end[did] {
+    transition rem_unvisited > 0 && did < |arena|::MAX_DECLS && pc > 0 && pc < 2048 && !visited[pc] && b.entry[did] > 0 && pc >= b.entry[did]
+            && pc <= b.end[did] {
         true -> {
+            visited[pc] = true;
             let op: |psi|::Inst = b.code[pc];
             let ent: u64 = match op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS {
                 true -> b.entry[op.arg0],
@@ -896,18 +900,27 @@ machine returns_directly(
             };
             transition {
                 op.op == |psi|::OP_RETURN -> true,
-                op.op == |psi|::OP_JUMP -> returns_directly(b, did, op.arg0, fuel - 1),
+                op.op == |psi|::OP_JUMP -> returns_directly_step(b, did, op.arg0, visited, rem_unvisited - 1),
                 // Computing a scalar or reading an argument for the success helper
                 // cannot change the flag or prevent that helper from returning.
                 op.op == |psi|::OP_NOP || op.op == |psi|::OP_CONST_INT || op.op == |psi|::OP_READ || op.op == |psi|::OP_MOVE || op.op == |psi|::OP_ADMIT_DOMAIN || op.op == |psi|::OP_STRIP_DOMAIN || op.op == |psi|::OP_CAST ->
-                    returns_directly(b, did, pc + 1, fuel - 1),
+                    returns_directly_step(b, did, pc + 1, visited, rem_unvisited - 1),
                 op.op == |psi|::OP_CALL && op.type_id == |psi|::TY_UNIT && op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS && op.imm == b.params[op.arg0] && ent > 0 && ent < 2048 && b.code[ent].op == |psi|::OP_RETURN && b.code[ent].arg0 == 0 ->
-                    returns_directly(b, did, pc + 1, fuel - 1),
+                    returns_directly_step(b, did, pc + 1, visited, rem_unvisited - 1),
                 _ -> false
             }
         },
         _ -> false
     }
+}
+
+machine returns_directly(
+    b: @Bodies,
+    did: u64,
+    pc: u64
+) -> bool {
+    mutable visited: [bool; 2048];
+    returns_directly_step(b, did, pc, @mutable visited, 2048)
 }
 
 machine bind_args(
@@ -1683,7 +1696,7 @@ machine path(
             true -> op.imm,
             _ -> op.arg1
         };
-        match cond.observed && other != taken && returns_directly(b, did, other, 32) {
+        match cond.observed && other != taken && returns_directly(b, did, other) {
             true -> {
                 stack.current.wait_branch = true;
             },
