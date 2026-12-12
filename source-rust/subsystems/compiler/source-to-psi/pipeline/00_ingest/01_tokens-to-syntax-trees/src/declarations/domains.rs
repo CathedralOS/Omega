@@ -28,12 +28,12 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         ));
     }
     let file_carrier = input.at_punctuation(PunctuationKind::Pipe);
-    let (target_type, target_label, target_identifier, input) =
+    let (target_type, bracket_target_label, target_identifier, input) =
         if input.at_punctuation(PunctuationKind::LeftBracket) {
             let (handle, input) =
                 crate::types::references::parse_type_reference_handle(syntax_trees, input)?;
             let label = type_reference_target_label(syntax_trees, handle);
-            (handle, label, None, input)
+            (handle, Some(label), None, input)
         } else {
             let (target_name, member, input) = if file_carrier {
                 input.take_file_qualified_head()?
@@ -47,34 +47,24 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
                 input,
                 crate::types::references::TypePosition::WithoutDomainSuffix,
             )?;
-            (
-                handle,
-                member.as_str(syntax_trees).to_owned(),
-                Some(member),
-                input,
-            )
+            (handle, None, Some(member), input)
         };
     let input = input.take_punctuation(PunctuationKind::ColonColon, "::")?;
     let (first_segment, mut input) = input.take_identifier()?;
     let (first_arguments, rest) = parse_domain_argument_handles(syntax_trees, input)?;
-    let mut name_segments = vec![(first_segment, first_arguments)];
     input = rest;
+    let mut extra_segments: Vec<(Identifier, HandleSpan<TypeReferenceHandle>)> = Vec::new();
     while input.at_punctuation(PunctuationKind::ColonColon) {
         let rest = input.take_punctuation(PunctuationKind::ColonColon, "::")?;
         let (segment, rest) = rest.take_identifier()?;
         let (arguments, rest) = parse_domain_argument_handles(syntax_trees, rest)?;
-        name_segments.push((segment, arguments));
+        extra_segments.push((segment, arguments));
         input = rest;
     }
-    let domain_name = name_segments
-        .last()
-        .expect("a domain chain always holds its first segment")
-        .0
-        .clone();
-    let index_arguments = name_segments
-        .last()
-        .expect("a domain chain always holds its first segment")
-        .1;
+    let (domain_name_span, index_arguments) = match extra_segments.last() {
+        Some((segment, arguments)) => (segment.source_span(), *arguments),
+        None => (first_segment.source_span(), first_arguments),
+    };
     if input.at_punctuation(PunctuationKind::LeftParen) {
         return Err(input.error_here(
             "explicit domain subject binders are retired; use `self` in the domain's `requires` predicates",
@@ -82,8 +72,13 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
     }
     let (classification, input) = parse_domain_classification(input)?;
     let (cleanup_selection, input) = parse_cleanup_selection(syntax_trees, input)?;
-    let refinement_parent = if name_segments.len() > 1 {
-        let parent_span = name_segments[name_segments.len() - 2].0.source_span();
+    let refinement_parent = if !extra_segments.is_empty() {
+        let (parent_span, parent_arguments) = if extra_segments.len() == 1 {
+            (first_segment.source_span(), first_arguments)
+        } else {
+            let previous = &extra_segments[extra_segments.len() - 2];
+            (previous.0.source_span(), previous.1)
+        };
         let subject_path = HandleSpan::from_parts(
             syntax_trees
                 .expressions
@@ -91,11 +86,15 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
             1,
         );
         let parent_path = syntax_trees.items.insert_identifier_path_members(
-            target_identifier.iter().cloned().chain(
-                name_segments[..name_segments.len() - 1]
-                    .iter()
-                    .map(|(segment, _)| segment.clone()),
-            ),
+            target_identifier
+                .iter()
+                .cloned()
+                .chain(std::iter::once(first_segment.clone()))
+                .chain(
+                    extra_segments[..extra_segments.len() - 1]
+                        .iter()
+                        .map(|(segment, _)| segment.clone()),
+                ),
         );
         Some((
             ProofMembershipFact {
@@ -104,7 +103,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
                     application: None,
                 }),
                 domain: parent_path,
-                domain_arguments: name_segments[name_segments.len() - 2].1,
+                domain_arguments: parent_arguments,
             },
             parent_span,
         ))
@@ -116,25 +115,36 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         .type_parameters(generic_parameters.type_parameters);
     let fixed_name = file_carrier
         || target_identifier.as_ref().is_some_and(|carrier| {
+            let carrier_name = carrier.as_str(syntax_trees);
             !parameters.iter().any(|parameter| {
                 matches!(parameter.kind, TypeParameterKind::Type)
-                    && parameter.name.as_str(syntax_trees) == carrier.as_str(syntax_trees)
+                    && parameter.name.as_str(syntax_trees) == carrier_name
             })
         });
     // The declaring file exposes Carrier::Domain for a fixed carrier. A
     // carrier supplied by a type parameter is determined at the use.
     let include_target = parameters.is_empty() || fixed_name;
-    let mut qualified_name = String::new();
-    if include_target {
-        qualified_name.push_str(target_label.as_str());
-    }
-    for (segment, _) in &name_segments {
+    let name = if !include_target && extra_segments.is_empty() {
+        first_segment
+    } else {
+        let mut qualified_name = String::new();
+        if include_target {
+            if let Some(label) = bracket_target_label.as_deref() {
+                qualified_name.push_str(label);
+            } else if let Some(carrier) = target_identifier.as_ref() {
+                qualified_name.push_str(carrier.as_str(syntax_trees));
+            }
+        }
         if !qualified_name.is_empty() {
             qualified_name.push_str("::");
         }
-        qualified_name.push_str(segment.as_str(syntax_trees));
-    }
-    let name = Identifier::new(qualified_name, domain_name.source_span());
+        qualified_name.push_str(first_segment.as_str(syntax_trees));
+        for (segment, _) in &extra_segments {
+            qualified_name.push_str("::");
+            qualified_name.push_str(segment.as_str(syntax_trees));
+        }
+        Identifier::new(qualified_name, domain_name_span)
+    };
     let (alias, access_policy, predicate_presence, facts, input) = if input
         .at_punctuation(PunctuationKind::Equal)
     {
@@ -387,6 +397,9 @@ fn parse_domain_access_policy<'tokens, 'source>(
 }
 
 fn at_legacy_authored_route(mut input: Input<'_, '_>) -> bool {
+    if !input.at_identifier() {
+        return false;
+    }
     let Ok((_, rest)) = input.take_identifier() else {
         return false;
     };
@@ -407,8 +420,11 @@ fn at_legacy_authored_route(mut input: Input<'_, '_>) -> bool {
 
 fn parse_authored_route<'tokens, 'source>(
     input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, Vec<Identifier>> {
+) -> ParseResult<'tokens, 'source, Box<[Identifier]>> {
     let (head, mut input) = input.take_path_head()?;
+    if !input.at_path_member() {
+        return Ok((Box::from([head]), input));
+    }
     let mut route = vec![head];
     while input.at_path_member() {
         let member_start = input.take_path_separator()?;
@@ -416,7 +432,7 @@ fn parse_authored_route<'tokens, 'source>(
         route.push(member);
         input = after_member;
     }
-    Ok((route, input))
+    Ok((route.into_boxed_slice(), input))
 }
 
 pub(crate) fn parse_cleanup_selection<'tokens, 'source>(
@@ -454,7 +470,7 @@ fn parse_static_selection<'tokens, 'source>(
     Ok((
         syntax_trees::expression::StaticMachineArgument {
             type_reference: Default::default(),
-            path: path.into_boxed_slice(),
+            path,
             application,
             const_literal: None,
             evidence_projection: None,

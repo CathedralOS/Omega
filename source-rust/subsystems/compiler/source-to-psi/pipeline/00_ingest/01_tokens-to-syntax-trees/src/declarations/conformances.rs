@@ -71,12 +71,13 @@ fn parse_conformance_members<'tokens, 'source>(
             // A selection row fills one slot with an existing machine. It
             // carries no visibility or boundary marker of its own: both
             // belong to the selected declaration.
-            let Ok((declaring_trait, rest)) = input.take_path_head() else {
+            if !input.at_path_head() {
                 return Err(input.error_here(
                     "a named implementation member is an inline `machine` or a selection \
                          row `Trait::member = Existing::machine;`",
                 ));
-            };
+            }
+            let (declaring_trait, rest) = input.take_path_head()?;
             let rest = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
             let (requirement, rest) = rest.take_identifier()?;
             let rest = rest.take_punctuation(PunctuationKind::Equal, "=")?;

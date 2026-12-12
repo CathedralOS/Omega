@@ -1,0 +1,8 @@
+use domain_propositions_and_namespaces_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_domain_propositions_and_namespaces" };
+    _ = builder.tests.group::<|test|::Stage01DomainPropositionsAndNamespacesTests::run>();
+}

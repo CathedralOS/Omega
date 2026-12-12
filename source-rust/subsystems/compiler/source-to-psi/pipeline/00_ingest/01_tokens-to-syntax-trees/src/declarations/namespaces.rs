@@ -25,13 +25,13 @@ fn parse_dot_or_colon_path<'tokens, 'source>(
     path.push_contiguous(append_member(first));
 
     loop {
-        if rest.at_punctuation(PunctuationKind::Dot) {
-            rest = rest.take_punctuation(PunctuationKind::Dot, ".")?;
-        } else if rest.at_punctuation(PunctuationKind::ColonColon) {
-            rest = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
-        } else {
-            break;
-        }
+        rest = match rest.first_punctuation() {
+            Some(PunctuationKind::Dot) => rest.take_punctuation(PunctuationKind::Dot, ".")?,
+            Some(PunctuationKind::ColonColon) => {
+                rest.take_punctuation(PunctuationKind::ColonColon, "::")?
+            }
+            _ => break,
+        };
 
         let (member, next) = rest.take_identifier()?;
         path.push_contiguous(append_member(member));

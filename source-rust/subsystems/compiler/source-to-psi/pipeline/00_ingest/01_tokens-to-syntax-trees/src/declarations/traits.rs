@@ -51,30 +51,29 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
         parse_trait_parents(syntax_trees, input)?
     };
     input = next;
-    if refines.is_some() && input.at_contextual("requires") {
-        return Err(input.error_here(
-            "a transparent refinement takes no `requires` clauses; bounds on its parameters belong to the base trait",
-        ));
-    }
-    let ((), next) = reject_proposition_parameter_contracts(input)?;
-    input = next;
-    let ((), next) = parse_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
-    validate_machine_parameter_contracts(syntax_trees, type_parameters, next)?;
-    input = next;
     let mut requires_facts = arena::HandleSpan::empty();
-    if refines.is_none() {
+    if input.at_contextual("requires") {
+        if refines.is_some() {
+            return Err(input.error_here(
+                "a transparent refinement takes no `requires` clauses; bounds on its parameters belong to the base trait",
+            ));
+        }
+        let ((), next) = reject_proposition_parameter_contracts(input)?;
+        let ((), next) = parse_machine_parameter_contracts(syntax_trees, type_parameters, next)?;
+        input = next;
         while input.at_contextual("requires") {
             input = input.take_contextual("requires")?;
             let (facts, rest) =
                 parse_required_logical_proof_facts_until(syntax_trees, input, |input, _| {
-                    input.at_contextual("requires")
+                    input.is_empty()
                         || input.at_punctuation(PunctuationKind::LeftBrace)
-                        || input.is_empty()
+                        || input.at_contextual("requires")
                 })?;
             requires_facts.extend_contiguous(facts);
             input = rest;
         }
     }
+    validate_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
     let conformance_bounds = generic_parameters.conformance_bounds;
     input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut requires = arena::HandleSpan::empty();
@@ -311,10 +310,10 @@ fn parse_refinement_clause<'tokens, 'source>(
             Some(second_member)
         }
     };
-    if input.at_punctuation(PunctuationKind::LeftParen)
-        || input.at_punctuation(PunctuationKind::Arrow)
-        || input.at_punctuation(PunctuationKind::Less)
-    {
+    if matches!(
+        input.first_punctuation(),
+        Some(PunctuationKind::LeftParen | PunctuationKind::Arrow | PunctuationKind::Less)
+    ) {
         return Err(input.error_here(
             "a refinement clause names an existing base requirement; it declares no parameters, generics, or result",
         ));
@@ -377,9 +376,13 @@ fn parse_refinement_clause<'tokens, 'source>(
                     &mut installation_bound,
                     refinement_reaches_clause_boundary,
                 )?;
-                signature.service_reaches = syntax_trees
-                    .type_references
-                    .insert_type_reference_handles(reaches);
+                signature.service_reaches = if reaches.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    syntax_trees
+                        .type_references
+                        .insert_type_reference_handles(reaches)
+                };
                 signature.contract_axes.reaches = language_core::ReachAxis::Closed;
                 continue;
             }
@@ -435,8 +438,11 @@ fn parse_refinement_clause<'tokens, 'source>(
         }
     }
     let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-    signature.contracts =
-        crate::contracts::effects::publish_capability_contracts(syntax_trees, contracts);
+    signature.contracts = if contracts.is_empty() {
+        HandleSpan::empty()
+    } else {
+        crate::contracts::effects::publish_capability_contracts(syntax_trees, contracts)
+    };
     clauses.push(syntax_trees::item::TraitRefinementClause {
         requirement,
         signature,
@@ -458,9 +464,10 @@ fn refinement_operational_modality<'tokens, 'source>(
 }
 
 fn refinement_reaches_clause_boundary(input: Input<'_, '_>) -> bool {
-    if input.at_punctuation(PunctuationKind::Semicolon)
-        || input.at_punctuation(PunctuationKind::RightBrace)
-    {
+    if matches!(
+        input.first_punctuation(),
+        Some(PunctuationKind::Semicolon | PunctuationKind::RightBrace)
+    ) {
         return true;
     }
     match input.current_word_spelling() {
@@ -575,14 +582,14 @@ fn parse_boundary_parameter_telescope<'tokens, 'source>(
             let (name, input_after_name) = input_after_callback.take_identifier()?;
             let input_after_from = input_after_name.take_contextual("from")?;
             let (binder, rest) = input_after_from.take_identifier()?;
+            let name_str = name.as_str(syntax_trees);
             if native_callback_parameters.iter().any(
                 |prior: &syntax_trees::item::NativeCallbackParameterNode| {
-                    prior.name.as_str(syntax_trees) == name.as_str(syntax_trees)
+                    prior.name.as_str(syntax_trees) == name_str
                 },
             ) {
                 return Err(rest.error_here(format!(
-                    "native callback parameter `{}` is declared more than once",
-                    name.as_str(syntax_trees),
+                    "native callback parameter `{name_str}` is declared more than once",
                 )));
             }
             native_callback_parameters.push(syntax_trees::item::NativeCallbackParameterNode {
@@ -609,7 +616,6 @@ fn parse_boundary_parameter_telescope<'tokens, 'source>(
     }
 
     let input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
-    let parameters = parameters;
     Ok(((parameters, native_callback_parameters), input))
 }
 
