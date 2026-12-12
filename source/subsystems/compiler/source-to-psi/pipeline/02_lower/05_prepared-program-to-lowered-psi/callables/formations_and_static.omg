@@ -1223,3 +1223,39 @@ public machine publish_static_invocations(
         }
     }
 }
+
+public const BINDING_INSERT_TAIL_APPEND: u64 = 0u64;
+public const BINDING_INSERT_TAIL_DUPLICATE: u64 = 1u64;
+public const BINDING_INSERT_BINARY_SEARCH: u64 = 2u64;
+
+// Mirrors the O(1) monotonic-tail fast path in `StaticContracts::insert_record_binding`.
+public machine classify_record_binding_tail_insert(
+    bindings: @[RecordBindingLocation],
+    binding_count: u64,
+    parameter: SymbolKey
+) -> u64
+    requires binding_count <= bindings.length
+{
+    match binding_count == 0u64 {
+        true -> BINDING_INSERT_TAIL_APPEND,
+        false -> {
+            let last_key: SymbolKey = bindings[binding_count - 1u64].parameter;
+            let same: bool = last_key.arena_index == parameter.arena_index && last_key.generation == parameter.generation;
+            let less: bool = last_key.arena_index < parameter.arena_index || (last_key.arena_index == parameter.arena_index && last_key.generation < parameter.generation);
+            match {
+                same -> BINDING_INSERT_TAIL_DUPLICATE,
+                less -> BINDING_INSERT_TAIL_APPEND,
+                _ -> BINDING_INSERT_BINARY_SEARCH
+            }
+        }
+    }
+}
+
+// Mirrors the empty-table early exit in `StaticContracts::publish` that skips
+// identity-builder round-trips when neither schemas nor conformances exist.
+public machine should_publish_static_contracts(
+    schema_count: u64,
+    conformance_count: u64
+) -> bool {
+    schema_count > 0u64 || conformance_count > 0u64
+}

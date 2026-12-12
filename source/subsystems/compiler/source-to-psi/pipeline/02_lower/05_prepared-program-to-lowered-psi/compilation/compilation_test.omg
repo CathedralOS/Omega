@@ -525,6 +525,9 @@ public machine test_identity_table_forwarded_binders_and_laws()
         @mutable out_law_args[..]
     );
     require_true(!empty_res.has_table);
+    require_true(!|idt|::should_run_forwarded_binder_rename(0u64, 3u64));
+    require_true(!|idt|::should_run_forwarded_binder_rename(4u64, 0u64));
+    require_true(|idt|::should_run_forwarded_binder_rename(4u64, 2u64));
 }
 
 public machine test_mathematics_conformance_closure()

@@ -84,26 +84,29 @@ fn of_form(elaboration: &Elaboration, form: (u32, u32)) -> Option<IdentityTable>
     // A call that forwards this form's binder to a callee's states the
     // callee's clauses over the forwarded binder, so the operations the
     // callee's clauses apply are this binder's operations too.
-    for (_, _, from, to) in elaboration.forwarded_binders() {
+    if !table.operations.is_empty() {
         let mut renamed = Vec::new();
-        for applied in &table.operations {
-            if !matches!(
-                applied.declaration,
-                semantic_vocabulary::ClauseDeclaration::Source { supplier, .. }
-                    if supplier == Some(from)
-            ) {
-                continue;
+        for (_, _, from, to) in elaboration.forwarded_binders() {
+            renamed.clear();
+            for applied in &table.operations {
+                if !matches!(
+                    applied.declaration,
+                    semantic_vocabulary::ClauseDeclaration::Source { supplier, .. }
+                        if supplier == Some(from)
+                ) {
+                    continue;
+                }
+                let mut cloned = applied.clone();
+                if let semantic_vocabulary::ClauseDeclaration::Source { supplier, .. } =
+                    &mut cloned.declaration
+                {
+                    *supplier = Some(to);
+                }
+                renamed.push(cloned);
             }
-            let mut cloned = applied.clone();
-            if let semantic_vocabulary::ClauseDeclaration::Source { supplier, .. } =
-                &mut cloned.declaration
-            {
-                *supplier = Some(to);
+            for applied in renamed.drain(..) {
+                operation(&mut table, applied);
             }
-            renamed.push(cloned);
-        }
-        for applied in renamed {
-            operation(&mut table, applied);
         }
     }
     if instances.len() > 1 {
@@ -291,6 +294,7 @@ fn lower_scalar_identity_term(
 
 /// Adds the carriers and operations an Identity names.
 fn add_identity(table: &mut IdentityTable, identity: &ClauseIdentity) {
+    let mut domains = Vec::new();
     for value in &identity.values {
         carrier(table, value.carrier);
         match &value.operand {
@@ -298,19 +302,27 @@ fn add_identity(table: &mut IdentityTable, identity: &ClauseIdentity) {
                 declaration,
                 arguments,
             } => {
-                let domains = arguments
-                    .iter()
-                    .filter_map(|&argument| identity.values.get(argument as usize))
-                    .map(|argument| argument.carrier)
-                    .collect();
-                operation(
-                    table,
-                    IdentityOperation {
-                        declaration: *declaration,
-                        domains,
-                        result: value.carrier,
-                    },
+                domains.clear();
+                domains.extend(
+                    arguments
+                        .iter()
+                        .filter_map(|&argument| identity.values.get(argument as usize))
+                        .map(|argument| argument.carrier),
                 );
+                for &domain in &domains {
+                    carrier(table, domain);
+                }
+                if !table.operations.iter().any(|existing| {
+                    existing.declaration == *declaration
+                        && existing.result == value.carrier
+                        && existing.domains.as_slice() == domains.as_slice()
+                }) {
+                    table.operations.push(IdentityOperation {
+                        declaration: *declaration,
+                        domains: domains.clone(),
+                        result: value.carrier,
+                    });
+                }
             }
             ClauseOperand::Scalar(term) => {
                 carrier(table, ClauseCarrier::Scalar(term.scalar_type()))
@@ -401,8 +413,8 @@ fn law(
     };
     let count = structural + scalars.len();
     let mut formals: Vec<Option<ClauseCarrier>> = vec![None; count];
-    let mut statement = identity.clone();
-    for value in &mut statement.values {
+    let mut rewrites: Vec<(usize, u32)> = Vec::new();
+    for (value_index, value) in identity.values.iter().enumerate() {
         let position = match &value.operand {
             ClauseOperand::Input(input) => {
                 let position = contract
@@ -427,13 +439,18 @@ fn law(
         {
             return None;
         }
-        value.operand = ClauseOperand::Formal(u32::try_from(position).ok()?);
+        rewrites.push((value_index, u32::try_from(position).ok()?));
+    }
+    let formals = formals.into_iter().collect::<Option<Vec<_>>>()?;
+    let mut statement = identity.clone();
+    for (value_index, position) in rewrites {
+        statement.values[value_index].operand = ClauseOperand::Formal(position);
     }
     Some(IdentityLaw {
         instance,
         clause,
         supplier,
-        formals: formals.into_iter().collect::<Option<_>>()?,
+        formals,
         statement,
     })
 }
