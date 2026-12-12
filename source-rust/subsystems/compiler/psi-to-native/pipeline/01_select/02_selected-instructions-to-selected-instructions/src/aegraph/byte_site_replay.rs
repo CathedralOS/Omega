@@ -1,0 +1,490 @@
+//! Reconstruct maximal spans from the admission roster before considering
+//! costs. Never infer the population from the number of price observations.
+#[derive(Default)]
+pub(super) struct Coverage {
+    legacy: bool,
+    serials: Vec<usize>,
+    plans: Vec<Plan>,
+    functions: Vec<Function>,
+    passes: Vec<(usize, Function)>,
+    expected: Vec<Span>,
+    observed: Vec<Span>,
+    totals: [Totals; 2],
+}
+
+#[derive(Default)]
+struct Totals {
+    input: usize,
+    output: usize,
+    visits: usize,
+    admitted: usize,
+    barriers: usize,
+    settlements: usize,
+    unavailable: usize,
+    no_registers: usize,
+    terminators: usize,
+    unvisited_sites: usize,
+    input_functions: usize,
+    unvisited_functions: usize,
+    revisited_functions: usize,
+    input_operations: usize,
+    admitted_operations: usize,
+    surviving_operations: usize,
+}
+
+struct Function {
+    serial: usize,
+    machine: u64,
+    instructions: usize,
+    operations: Vec<u64>,
+}
+
+impl Function {
+    fn new(serial: usize, machine: u64) -> Self {
+        Self {
+            serial,
+            machine,
+            instructions: 0,
+            operations: Vec::new(),
+        }
+    }
+
+    fn deduplicate(&mut self) {
+        self.operations.sort_unstable();
+        self.operations.dedup();
+    }
+}
+
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Span {
+    visit: usize,
+    target: usize,
+    block: usize,
+    start: usize,
+    width: usize,
+}
+
+struct Plan {
+    serial: usize,
+    owner: usize,
+    target: usize,
+    instructions: usize,
+    functions: usize,
+}
+
+const TARGETS: [&str; 2] = ["X86_64", "Aarch64"];
+
+fn target(name: &str) -> usize {
+    TARGETS
+        .iter()
+        .position(|&arch| name == arch)
+        .expect("unknown coverage architecture")
+}
+
+fn kinds<'sites>(
+    sites: &'sites str,
+    function: &'sites mut Function,
+    visit: bool,
+) -> impl Iterator<Item = u8> + 'sites {
+    assert!(sites.is_empty() || sites.ends_with(','));
+    sites.split_terminator(',').map(move |site| {
+        let (kind, ids) = site.split_at(1);
+        let mut numbers = ids.split('.');
+        numbers
+            .next()
+            .unwrap()
+            .parse::<u32>()
+            .expect("instruction id");
+        let kind = kind.as_bytes()[0];
+        function.instructions += 1;
+        for operation in numbers {
+            let operation = operation.parse::<u64>().expect("operation id");
+            if !visit || matches!(kind, b'p' | b'c' | b'r' | b'd') {
+                function.operations.push(operation);
+            }
+        }
+        kind
+    })
+}
+
+impl Coverage {
+    fn visit(&mut self, visit: usize, target: usize, machine: u64, sites: &str) {
+        self.serials.push(visit);
+        let totals = &mut self.totals[target];
+        totals.visits += 1;
+        let mut block = 0;
+        let mut position = 0;
+        let mut reads = false;
+        let mut writes = false;
+        let mut active = false;
+        let mut function = Function::new(visit, machine);
+        for kind in kinds(sites, &mut function, true) {
+            match kind {
+                b'b' => totals.barriers += 1,
+                b's' => totals.settlements += 1,
+                b'u' => totals.unavailable += 1,
+                b'n' => totals.no_registers += 1,
+                b't' => {
+                    totals.terminators += 1;
+                    block += 1;
+                    position = 0;
+                    active = false;
+                    continue;
+                }
+                b'p' | b'r' | b'c' | b'd' => {
+                    let read = matches!(kind, b'r' | b'd');
+                    let write = matches!(kind, b'c' | b'd');
+                    if !active || (read && writes) || (write && reads) {
+                        self.expected.push(Span {
+                            visit,
+                            target,
+                            block,
+                            start: position,
+                            width: 0,
+                        });
+                        active = true;
+                        reads = false;
+                        writes = false;
+                    }
+                    reads |= read;
+                    writes |= write;
+                    self.expected.last_mut().unwrap().width += 1;
+                    totals.admitted += 1;
+                    position += 1;
+                    continue;
+                }
+                _ => panic!("invalid site kind"),
+            }
+            active = false;
+            position += 1;
+        }
+        assert_eq!(position, 0, "unterminated block");
+        function.deduplicate();
+        self.passes.push((target, function));
+    }
+
+    pub(super) fn read<'line>(&mut self, line: &'line str) -> Option<(&'line str, &'line str)> {
+        if let Some(row) = line
+            .strip_prefix("DAGBYTES1 ")
+            .or_else(|| line.strip_prefix("DAGBYTES2 "))
+        {
+            self.legacy = true;
+            return Some(row.split_once(' ').unwrap());
+        }
+        if let Some(row) = line.strip_prefix("DAGBYTES3 ") {
+            let mut fields = row.splitn(6, ' ');
+            let arch = fields.next().unwrap();
+            self.observed.push(Span {
+                target: target(arch),
+                visit: fields.next().unwrap().parse().unwrap(),
+                block: fields.next().unwrap().parse().unwrap(),
+                start: fields.next().unwrap().parse().unwrap(),
+                width: fields.next().unwrap().parse().unwrap(),
+            });
+            return Some((arch, fields.next().unwrap()));
+        }
+        if let Some(row) = line.strip_prefix("DAGSTAGE1 ") {
+            let mut fields = row.split(' ');
+            let serial = fields.next().unwrap().parse().unwrap();
+            self.serials.push(serial);
+            self.plans.push(Plan {
+                serial,
+                owner: fields.next().unwrap().parse().unwrap(),
+                target: target(fields.next().unwrap()),
+                instructions: fields.next().unwrap().parse().unwrap(),
+                functions: fields.next().unwrap().parse().unwrap(),
+            });
+            assert!(fields.next().is_none());
+        } else if let Some(row) = line.strip_prefix("DAGFUNC1 ") {
+            let mut fields = row.split(' ');
+            let serial = fields.next().unwrap().parse().unwrap();
+            let machine = fields.next().unwrap().parse().unwrap();
+            let mut function = Function::new(serial, machine);
+            let mut complete = true;
+            for kind in kinds(fields.next().unwrap(), &mut function, false) {
+                assert!(matches!(kind, b'i' | b't'));
+                complete = kind == b't';
+            }
+            assert!(complete && fields.next().is_none());
+            function.deduplicate();
+            self.functions.push(function);
+        } else if let Some(row) = line.strip_prefix("DAGPASS1 ") {
+            let mut fields = row.split(' ');
+            let serial = fields.next().unwrap().parse().unwrap();
+            let architecture = target(fields.next().unwrap());
+            let machine = fields.next().unwrap().parse::<u64>().expect("machine id");
+            self.visit(serial, architecture, machine, fields.next().unwrap());
+            assert!(fields.next().is_none());
+        } else {
+            assert!(
+                !["DAGBYTES", "DAGSTAGE", "DAGFUNC", "DAGPASS"]
+                    .iter()
+                    .any(|tag| line.contains(tag)),
+                "bad trace record {line}"
+            );
+        }
+        None
+    }
+
+    fn reconcile_plans(&mut self) {
+        self.serials.sort_unstable();
+        assert!(
+            self.serials
+                .iter()
+                .copied()
+                .eq(0..self.plans.len()
+                    + self.totals.iter().map(|total| total.visits).sum::<usize>()),
+            "missing or duplicated census record"
+        );
+        self.functions
+            .sort_unstable_by_key(|function| (function.serial, function.machine));
+        self.plans.sort_unstable_by_key(|plan| plan.serial);
+        let mut functions = self.functions.as_slice();
+        for plan in &self.plans {
+            let (rows, remaining) = functions.split_at(plan.functions);
+            functions = remaining;
+            assert!(rows.iter().all(|row| row.serial == plan.serial));
+            assert!(
+                rows.windows(2)
+                    .all(|pair| pair[0].machine != pair[1].machine),
+                "duplicate function"
+            );
+            assert_eq!(
+                plan.instructions,
+                rows.iter().map(|row| row.instructions).sum::<usize>(),
+                "incomplete selected plan"
+            );
+        }
+        assert!(functions.is_empty());
+    }
+
+    fn compare_operations(&mut self) {
+        self.plans
+            .sort_unstable_by_key(|plan| (plan.owner, plan.serial));
+        assert!(!self.plans.is_empty(), "missing stage boundaries");
+        let mut last_end = [None; 2];
+        let mut assigned = 0;
+        for pair in self.plans.chunk_by(|left, right| left.owner == right.owner) {
+            assert_eq!(pair.len(), 2, "unpaired selected plan");
+            let input = &pair[0];
+            let output = &pair[1];
+            assert_eq!(input.serial, input.owner);
+            assert_eq!(input.target, output.target);
+            // No chronology inside a stage is assumed. Overlapping stages for
+            // one architecture would make the machine IDs ambiguous.
+            assert!(
+                last_end[input.target].is_none_or(|end| end < input.serial),
+                "ambiguous stage"
+            );
+            last_end[input.target] = Some(output.serial);
+            let total = &mut self.totals[input.target];
+            total.input += input.instructions;
+            total.output += output.instructions;
+            total.input_functions += input.functions;
+            let mut visits: Vec<_> = self
+                .passes
+                .iter()
+                .filter_map(|(arch, function)| {
+                    (*arch == input.target
+                        && input.serial < function.serial
+                        && function.serial < output.serial)
+                        .then_some(function)
+                })
+                .collect();
+            assigned += visits.len();
+            visits.sort_unstable_by_key(|function| function.machine);
+            let start = self
+                .functions
+                .partition_point(|function| function.serial < input.serial);
+            for function in &self.functions[start..start + input.functions] {
+                let machine = function.machine;
+                let passes = &visits[visits.partition_point(|pass| pass.machine < machine)
+                    ..visits.partition_point(|pass| pass.machine <= machine)];
+                if passes.is_empty() {
+                    total.unvisited_sites += function.instructions;
+                    total.unvisited_functions += 1;
+                } else if passes.len() > 1 {
+                    total.revisited_functions += 1;
+                }
+                let retained = self
+                    .functions
+                    .binary_search_by_key(&(output.serial, machine), |row| {
+                        (row.serial, row.machine)
+                    })
+                    .ok();
+                for operation in &function.operations {
+                    total.input_operations += 1;
+                    total.admitted_operations += usize::from(
+                        passes
+                            .iter()
+                            .any(|pass| pass.operations.binary_search(operation).is_ok()),
+                    );
+                    total.surviving_operations += usize::from(retained.is_some_and(|index| {
+                        self.functions[index]
+                            .operations
+                            .binary_search(operation)
+                            .is_ok()
+                    }));
+                }
+            }
+        }
+        assert_eq!(assigned, self.passes.len(), "visit outside selected stage");
+    }
+
+    pub(super) fn finish(mut self, require: bool) {
+        if self.serials.is_empty() && self.observed.is_empty() && self.functions.is_empty() {
+            assert!(!require, "missing coverage inventory");
+            return;
+        }
+        assert!(!self.legacy, "mixed trace formats");
+        self.reconcile_plans();
+        self.compare_operations();
+        self.expected.sort_unstable();
+        self.observed.sort_unstable();
+        assert_eq!(self.expected.len(), self.observed.len(), "missing region");
+        for (expected, observed) in self.expected.iter().zip(&self.observed) {
+            assert_eq!(expected, observed, "wrong region identity");
+        }
+        for (name, total) in TARGETS.into_iter().zip(self.totals) {
+            let Totals {
+                input,
+                output,
+                visits,
+                admitted,
+                barriers,
+                settlements,
+                unavailable,
+                no_registers,
+                terminators,
+                unvisited_sites,
+                input_functions,
+                unvisited_functions,
+                revisited_functions,
+                input_operations,
+                admitted_operations,
+                surviving_operations,
+            } = total;
+            if input + output + visits != 0 {
+                eprintln!(
+                    "DAG functions {name} input={input_functions} unvisited={unvisited_functions} revisited={revisited_functions}"
+                );
+                eprintln!(
+                    "DAG provenance {name} unvisited_sites={unvisited_sites} input_operations={input_operations} admitted_operations={admitted_operations} surviving_operations={surviving_operations}"
+                );
+                eprintln!(
+                    "DAG inventory {name} input={input} output={output} visits={visits} admitted={admitted} barriers={barriers} settlements={settlements} unavailable={unavailable} no_registers={no_registers} terminators={terminators}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Coverage;
+
+    fn mixed() -> Coverage {
+        let mut coverage = Coverage::default();
+        for row in [
+            "DAGSTAGE1 0 0 X86_64 7 1",
+            "DAGFUNC1 0 17 i0.1,i1.2,i2.3,i3.4,t4,i5,t6,",
+            "DAGPASS1 1 X86_64 17 b0.1,p1.2,c2.3,r3.4,t4,s5,t6,",
+            "DAGPASS1 2 X86_64 17 b0.1,p1.2,c2.3,r3.4,t4,s5,t6,",
+            "DAGSTAGE1 3 0 X86_64 4 1",
+            "DAGFUNC1 3 17 i0.1,i1.2.3.4,t4,t6,",
+        ] {
+            assert!(coverage.read(row).is_none());
+        }
+        coverage
+    }
+
+    #[test]
+    fn operation_claims_are_scoped_to_the_input_machine_and_counted_once() {
+        let mut coverage = Coverage::default();
+        for row in [
+            "DAGSTAGE1 0 0 Aarch64 5 2",
+            "DAGFUNC1 0 17 i0.1.2,i1.1,t2,",
+            "DAGFUNC1 0 18 i0.1,t1,",
+            "DAGPASS1 1 Aarch64 17 p0.1,b1.2,t2,",
+            "DAGPASS1 2 Aarch64 17 p0.1,t2,",
+            "DAGSTAGE1 3 0 Aarch64 2 1",
+            "DAGFUNC1 3 17 i0.1,t2,",
+        ] {
+            coverage.read(row);
+        }
+        coverage.reconcile_plans();
+        coverage.compare_operations();
+        let total = &coverage.totals[1];
+        assert_eq!(total.input_operations, 3);
+        assert_eq!(total.admitted_operations, 1);
+        assert_eq!(total.surviving_operations, 1);
+        assert_eq!(total.unvisited_sites, 2);
+        assert_eq!(total.unvisited_functions, 1);
+        assert_eq!(total.revisited_functions, 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "incomplete selected plan")]
+    fn omission_of_a_barrier_is_visible_even_without_any_regions() {
+        let mut coverage = Coverage::default();
+        coverage.read("DAGSTAGE1 0 0 Aarch64 2 1");
+        coverage.read("DAGFUNC1 0 17 t1,");
+        coverage.read("DAGSTAGE1 1 0 Aarch64 2 1");
+        coverage.read("DAGFUNC1 1 17 i0,t1,");
+        coverage.finish(true);
+    }
+
+    #[test]
+    fn repeated_visits_and_flag_splits_reconcile_in_any_order() {
+        let mut coverage = mixed();
+        for visit in [2, 1] {
+            for span in ["3 1", "1 2"] {
+                let row = format!("DAGBYTES3 X86_64 {visit} 0 {span} keep 4 4 0 0 Const(1)~1@4");
+                assert_eq!(
+                    coverage.read(&row),
+                    Some(("X86_64", "keep 4 4 0 0 Const(1)~1@4"))
+                );
+            }
+        }
+        let totals = &coverage.totals[0];
+        assert_eq!(
+            (
+                totals.admitted,
+                totals.barriers,
+                totals.settlements,
+                totals.terminators
+            ),
+            (6, 2, 2, 4)
+        );
+        coverage.finish(true);
+    }
+
+    #[test]
+    #[should_panic(expected = "wrong region identity")]
+    fn duplicating_one_visit_cannot_hide_another() {
+        let mut coverage = mixed();
+        for site in ["1 0 1 2", "1 0 3 1", "2 0 1 2", "1 0 3 1"] {
+            coverage.read(&format!(
+                "DAGBYTES3 X86_64 {site} keep 4 4 0 0 Const(1)~1@4"
+            ));
+        }
+        coverage.finish(true);
+    }
+
+    #[test]
+    #[should_panic(expected = "missing coverage inventory")]
+    fn historical_traces_cannot_pass_the_inventory_gate() {
+        let mut coverage = Coverage::default();
+        coverage.read("DAGBYTES2 X86_64 keep 4 4 0 0 Const(1)~1@4");
+        coverage.finish(true);
+    }
+
+    #[test]
+    #[should_panic(expected = "missing or duplicated census record")]
+    fn omitting_a_whole_invocation_breaks_the_sequence() {
+        let mut coverage = Coverage::default();
+        coverage.read("DAGSTAGE1 0 0 X86_64 0 0");
+        coverage.read("DAGSTAGE1 2 0 X86_64 0 0");
+        coverage.finish(true);
+    }
+}

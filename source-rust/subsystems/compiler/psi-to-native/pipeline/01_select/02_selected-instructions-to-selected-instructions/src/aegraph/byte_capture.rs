@@ -159,6 +159,7 @@ impl Capture {
     pub(super) fn finish(
         self,
         arch: Architecture,
+        site: Option<(usize, usize, usize)>,
         original: &[SelectedInstruction],
         rewrite: Option<&[SelectedInstruction]>,
     ) {
@@ -168,6 +169,12 @@ impl Capture {
                 original.iter().map(|row| &row.kind).collect::<Vec<_>>()
             );
         }
-        eprintln!("DAGBYTES2 {arch:?} {}", self.row(arch, original, rewrite));
+        let row = self.row(arch, original, rewrite);
+        if let Some((visit, block, start)) = site {
+            let width = original.len();
+            eprintln!("DAGBYTES3 {arch:?} {visit} {block} {start} {width} {row}");
+        } else {
+            eprintln!("DAGBYTES2 {arch:?} {row}");
+        }
     }
 }

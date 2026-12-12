@@ -37,6 +37,10 @@ mod byte_replay;
 #[cfg(test)]
 mod byte_report;
 #[cfg(test)]
+mod byte_site_replay;
+#[cfg(feature = "dag-bytes")]
+pub(crate) mod byte_sites;
+#[cfg(test)]
 pub(crate) mod cost_calibrator;
 #[cfg(any(test, feature = "dag-profile"))]
 mod dag_oracle;
@@ -117,6 +121,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
         return false;
     }
     let Some(emit_rows) = EmitRows::resolve(environment, keys, arch) else {
+        #[cfg(feature = "dag-bytes")]
+        byte_sites::bypass(arch, function, 'u');
         return false;
     };
 
@@ -127,6 +133,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
         .max()
         .unwrap_or(0);
     if vreg_cap == 0 {
+        #[cfg(feature = "dag-bytes")]
+        byte_sites::bypass(arch, function, 'n');
         return false;
     }
 
@@ -275,6 +283,20 @@ pub(crate) fn optimize_function_aegraph_with_model(
     mem_inst_ids.dedup();
 
     let has_settlements = !function.boundary_settlements.is_empty();
+
+    #[cfg(feature = "dag-bytes")]
+    let visit = byte_sites::inventory(arch, function, |instruction| {
+        is_pure_aegraph_inst(
+            instruction,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &is_edge_transfer_arg,
+            &mem_inst_ids,
+            &protected_foreign_ops,
+            &emit_rows,
+        )
+    });
 
     let mut next_vreg_id = vreg_cap as u32;
     let mut new_scratch_vregs: Vec<VirtualRegister> = Vec::new();
@@ -532,6 +554,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
             #[cfg(feature = "dag-bytes")]
             capture.finish(
                 model.arch,
+                visit.map(|serial| (serial, block_idx, start)),
                 region_slice,
                 selected.as_ref().map(|(rows, _)| rows.as_slice()),
             );
