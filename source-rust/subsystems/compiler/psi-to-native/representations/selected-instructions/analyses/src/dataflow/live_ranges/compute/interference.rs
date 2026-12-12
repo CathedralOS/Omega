@@ -254,7 +254,9 @@ pub(super) fn interference_with_domains(
                 let len = hi - lo;
                 if len > 1 {
                     let slice = &mut partial_intervals[lo..hi];
-                    slice.sort_unstable_by_key(|node| (node.start, node.row));
+                    if !slice.is_sorted_by_key(|node| (node.start, node.row)) {
+                        slice.sort_unstable_by_key(|node| (node.start, node.row));
+                    }
                     if len > LINEAR_SCAN_LIMIT {
                         prepare(slice);
                     }
@@ -361,7 +363,7 @@ pub(super) fn interference_with_domains(
                         }
                     }
                     if !row_highers.is_empty() {
-                        if !rows_sorted {
+                        if !rows_sorted && row_highers.len() > 1 && !row_highers.is_sorted() {
                             row_highers.sort_unstable();
                         }
                         pairs.extend_lower_run_from_slice(range.virtual_register, &row_highers);
@@ -425,7 +427,7 @@ pub(super) fn interference_with_domains(
             let hi = offsets[i + 1] as usize;
             if lo < hi {
                 let slice = &mut intervals[lo..hi];
-                if slice.len() > 1 {
+                if slice.len() > 1 && !slice.is_sorted_by_key(|node| (node.start, node.row)) {
                     slice.sort_unstable_by_key(|node| (node.start, node.row));
                 }
                 prepare(slice);
@@ -471,7 +473,11 @@ pub(super) fn interference_with_domains(
                 }
             }
         }
-        tagged.sort_unstable_by_key(|&(block, node)| (block, node.start, node.row));
+        if tagged.len() > 1
+            && !tagged.is_sorted_by_key(|&(block, node)| (block, node.start, node.row))
+        {
+            tagged.sort_unstable_by_key(|&(block, node)| (block, node.start, node.row));
+        }
         let mut intervals = Vec::with_capacity(tagged.len());
         let mut block_ranges: Vec<(SelectedBlockId, usize, usize)> = Vec::new();
         let mut cursor = 0usize;

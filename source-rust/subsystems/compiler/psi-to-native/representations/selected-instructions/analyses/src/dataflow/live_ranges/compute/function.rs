@@ -28,8 +28,12 @@ pub(crate) fn compute_function(
     let mut observed_values = Vec::new();
     let assembly_view = if let Some(abi) = abi.filter(|abi| abi.assembly_return.is_some()) {
         observed_values.extend(abi.assembly_register_versions.iter().map(|row| row.value));
-        observed_values.sort_unstable();
-        observed_values.dedup();
+        if observed_values.len() > 1 && !observed_values.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !observed_values.is_sorted() {
+                observed_values.sort_unstable();
+            }
+            observed_values.dedup();
+        }
         let view = selected
             .blocks
             .iter()
