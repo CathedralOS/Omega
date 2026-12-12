@@ -112,7 +112,10 @@ impl Expansion<'_, '_> {
             })
             .collect::<crate::tables::HandleSet<ExpressionNode>>();
         let mut expressions = expressions.into_iter().collect::<Vec<_>>();
-        if expressions.len() > 1 {
+        if expressions.len() > 1
+            && !expressions
+                .is_sorted_by_key(|expression| (expression.arena_index(), expression.generation()))
+        {
             expressions.sort_unstable_by_key(|expression| {
                 (expression.arena_index(), expression.generation())
             });

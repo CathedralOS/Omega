@@ -5,8 +5,7 @@ use initializer_leaves_and_normalized_arguments.omg;
 
 public trait Stage02ConstantsNormalizationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -58,7 +57,6 @@ machine assert_equal_u64(
 public machine test_iterative_literal_initializer_validation()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|initializer_destination_and_literals|::LiteralInitializerNode; 4];
     nodes[0u64] = |initializer_destination_and_literals|::LiteralInitializerNode {
@@ -102,7 +100,6 @@ public machine test_iterative_literal_initializer_validation()
 public machine test_destination_propagation_and_name_path_eligibility()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     // Type 0: Constrained -> Type 1: Nominal(42) with field 7 -> Type 2: BuiltinNumeric
     mutable type_nodes: [|initializer_destination_and_literals|::DestinationTypeNode; 3];
@@ -207,7 +204,6 @@ public machine test_destination_propagation_and_name_path_eligibility()
 public machine test_struct_literal_field_roster_validation()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     mutable declared_hashes: [u64; 3];
     declared_hashes[0u64] = 10u64;
@@ -253,7 +249,6 @@ public machine test_struct_literal_field_roster_validation()
 public machine test_scalar_leaf_and_normalized_argument_custody()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(
         |initializer_leaves_and_normalized_arguments|::scalar_leaf_requires_evaluation(
@@ -302,7 +297,6 @@ public machine test_scalar_leaf_and_normalized_argument_custody()
 public machine test_payload_binding_resolution_and_unwrapping()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: Constrained -> 1 (AliasUse -> 2 (Named param 10))
     // Node 3: Named param 20 -> concrete Named 99 (Node 4)
@@ -365,7 +359,6 @@ public machine test_payload_binding_resolution_and_unwrapping()
 public machine test_declaration_integer_chain_validation()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     mutable decls: [|custody_reconciliation_and_payload|::ConstDeclChainNode; 4];
     decls[0u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
@@ -428,7 +421,6 @@ public machine test_declaration_integer_chain_validation()
 public machine test_custody_reconciliation_and_lane_replacement()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     mutable expected: [u64; 3];
     expected[0u64] = 100u64;
@@ -525,7 +517,6 @@ public machine test_custody_reconciliation_and_lane_replacement()
 public machine test_constant_call_target_classification()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     let trait_req: |dependency_traversal_and_classification|::CallDispatchAction = |dependency_traversal_and_classification|::classify_constant_call_target(|dependency_traversal_and_classification|::CallTargetInput {
         symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_STATE,
@@ -575,7 +566,6 @@ public machine test_constant_call_target_classification()
 public machine test_constant_call_queries_and_overload_selection()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(
         |dependency_traversal_and_classification|::classify_constant_call_query(
@@ -653,7 +643,6 @@ public machine test_constant_call_queries_and_overload_selection()
 public machine test_constant_dependency_closure_traversal()
     satisfies Stage02ConstantsNormalizationTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: Expr (initializer op) -> edges [1, 2, 3]
     // Node 1: Data -> edge [4]

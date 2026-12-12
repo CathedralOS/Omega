@@ -186,7 +186,9 @@ impl<'a> Bindings<'a> {
         }
         let proofs = super::static_operands::proof_bindings(templates, &expressions);
         let mut expressions = expressions.into_iter().collect::<Vec<_>>();
-        if expressions.len() > 1 {
+        if expressions.len() > 1
+            && !expressions.is_sorted_by_key(|handle| (handle.arena_index(), handle.generation()))
+        {
             expressions.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
         }
         let parameters = templates.items.type_parameters(self.alias.type_parameters);

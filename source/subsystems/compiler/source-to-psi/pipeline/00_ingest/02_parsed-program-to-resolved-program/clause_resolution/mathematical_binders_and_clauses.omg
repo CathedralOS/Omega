@@ -50,6 +50,27 @@ machine clamp_u64_to_u32(
     }
 }
 
+machine compute_step_budget(
+    initial_depth: u64,
+    node_count: u64,
+    stack_capacity: u64
+) -> u64 {
+    let capped_nodes: u64 = match node_count <= 4294967295u64 {
+        true -> node_count,
+        false -> 4294967295u64
+    };
+    let capped_stack: u64 = match stack_capacity <= 4294967294u64 {
+        true -> stack_capacity,
+        false -> 4294967294u64
+    };
+    let worst_pushes: u64 = capped_nodes * (capped_stack + 1u64);
+    let max_u64: u64 = 18446744073709551615u64;
+    match initial_depth <= max_u64 - worst_pushes {
+        true -> initial_depth + worst_pushes,
+        false -> max_u64
+    }
+}
+
 // Collect local dependent-arrow binder handles in exact traversal order so symbol
 // table installation and write-back stay aligned even when binder names repeat.
 public machine collect_local_arrow_binders(
@@ -57,11 +78,11 @@ public machine collect_local_arrow_binders(
     type_nodes: @[MathematicalTypeNode],
     work_stack: @mutable [u32],
     output_handles: @mutable [u32]
-) -> u32
-    terminates?
-{
+) -> u32 {
+    let stack_capacity: u64 = work_stack.length;
     let initial_depth: u64 = seed_roots(roots, work_stack, 0u64);
-    let collected: u64 = drain_work_stack(type_nodes, work_stack, initial_depth, output_handles, 0u64);
+    let step_budget: u64 = compute_step_budget(initial_depth, type_nodes.length, stack_capacity);
+    let collected: u64 = drain_work_stack(type_nodes, work_stack, initial_depth, output_handles, 0u64, step_budget);
     clamp_u64_to_u32(collected)
 
     machine seed_roots(
@@ -69,13 +90,14 @@ public machine collect_local_arrow_binders(
         work_stack: @mutable [u32],
         root_index: u64
     ) -> u64
-        terminates?
+        requires root_index <= roots.length
+        terminates by roots.length - root_index
     {
         transition root_index >= roots.length || root_index >= work_stack.length {
             true -> root_index,
             false -> {
                 work_stack[root_index] = roots[root_index];
-                seed_roots(roots, work_stack, root_index +% 1u64)
+                seed_roots(roots, work_stack, root_index + 1u64)
             }
         }
     }
@@ -85,20 +107,22 @@ public machine collect_local_arrow_binders(
         work_stack: @mutable [u32],
         stack_depth: u64,
         output_handles: @mutable [u32],
-        write_count: u64
+        write_count: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || remaining_steps == 0u64 {
             true -> write_count,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
+                let next_steps: u64 = remaining_steps - 1u64;
                 transition popped_depth >= work_stack.length {
                     true -> write_count,
                     false -> {
                         let handle: u32 = work_stack[popped_depth];
                         transition (handle as u64) >= type_nodes.length {
-                            true -> drain_work_stack(type_nodes, work_stack, popped_depth, output_handles, write_count),
+                            true -> drain_work_stack(type_nodes, work_stack, popped_depth, output_handles, write_count, next_steps),
                             false -> {
                                 let node: MathematicalTypeNode = type_nodes[handle as u64];
                                 match node.node_kind {
@@ -119,13 +143,13 @@ public machine collect_local_arrow_binders(
                                             },
                                             false -> depth_after_codomain
                                         };
-                                        drain_work_stack(type_nodes, work_stack, depth_after_domain, output_handles, next_write)
+                                        drain_work_stack(type_nodes, work_stack, depth_after_domain, output_handles, next_write, next_steps)
                                     },
                                     2u32 -> {
                                         work_stack[popped_depth] = node.callee_type;
-                                        drain_work_stack(type_nodes, work_stack, popped_depth +% 1u64, output_handles, write_count)
+                                        drain_work_stack(type_nodes, work_stack, popped_depth +% 1u64, output_handles, write_count, next_steps)
                                     },
-                                    _ -> drain_work_stack(type_nodes, work_stack, popped_depth, output_handles, write_count)
+                                    _ -> drain_work_stack(type_nodes, work_stack, popped_depth, output_handles, write_count, next_steps)
                                 }
                             }
                         }
@@ -142,9 +166,10 @@ machine find_innermost_level_binder(
     target_name_hash: u64,
     remaining_count: u64
 ) -> u32
-    terminates?
+    requires remaining_count <= binders.length
+    terminates by remaining_count
 {
-    transition remaining_count == 0u64 || remaining_count > binders.length {
+    transition remaining_count == 0u64 {
         true -> MATH_ABSENT,
         false -> {
             let binder_index: u64 = remaining_count - 1u64;
@@ -165,14 +190,15 @@ public machine bind_sort_level_expression(
     call_arguments: @[u32],
     nodes: @mutable [LevelExpressionNode],
     work_stack: @mutable [u32]
-) -> u32
-    terminates?
-{
-    transition (root_expression as u64) >= nodes.length || work_stack.length == 0u64 {
+) -> u32 {
+    let node_count: u64 = nodes.length;
+    let stack_capacity: u64 = work_stack.length;
+    transition (root_expression as u64) >= node_count || stack_capacity == 0u64 {
         true -> 0u32,
         false -> {
             work_stack[0u64] = root_expression;
-            let resolved_count: u64 = drain_level_stack(binders, call_arguments, nodes, work_stack, 1u64, 0u64);
+            let step_budget: u64 = compute_step_budget(1u64, node_count, stack_capacity);
+            let resolved_count: u64 = drain_level_stack(binders, call_arguments, nodes, work_stack, 1u64, 0u64, step_budget);
             clamp_u64_to_u32(resolved_count)
         }
     }
@@ -184,7 +210,7 @@ public machine bind_sort_level_expression(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by argument_remaining
     {
         transition argument_remaining == 0u64 || argument_offset >= call_arguments.length || stack_depth >= work_stack.length {
             true -> stack_depth,
@@ -201,20 +227,22 @@ public machine bind_sort_level_expression(
         nodes: @mutable [LevelExpressionNode],
         work_stack: @mutable [u32],
         stack_depth: u64,
-        resolved_count: u64
+        resolved_count: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || remaining_steps == 0u64 {
             true -> resolved_count,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
+                let next_steps: u64 = remaining_steps - 1u64;
                 transition popped_depth >= work_stack.length {
                     true -> resolved_count,
                     false -> {
                         let expression_index: u32 = work_stack[popped_depth];
                         transition (expression_index as u64) >= nodes.length {
-                            true -> drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, resolved_count),
+                            true -> drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, resolved_count, next_steps),
                             false -> {
                                 let node: LevelExpressionNode = nodes[expression_index as u64];
                                 match node.node_kind {
@@ -233,7 +261,7 @@ public machine bind_sort_level_expression(
                                             },
                                             false -> resolved_count
                                         };
-                                        drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, next_resolved)
+                                        drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, next_resolved, next_steps)
                                     },
                                     1u32 -> {
                                         nodes[expression_index as u64] = LevelExpressionNode {
@@ -250,7 +278,7 @@ public machine bind_sort_level_expression(
                                             work_stack,
                                             popped_depth
                                         );
-                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, resolved_count +% 1u64)
+                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, resolved_count +% 1u64, next_steps)
                                     },
                                     2u32 -> {
                                         nodes[expression_index as u64] = LevelExpressionNode {
@@ -267,9 +295,9 @@ public machine bind_sort_level_expression(
                                             work_stack,
                                             popped_depth
                                         );
-                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, resolved_count +% 1u64)
+                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, resolved_count +% 1u64, next_steps)
                                     },
-                                    _ -> drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, resolved_count)
+                                    _ -> drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, resolved_count, next_steps)
                                 }
                             }
                         }
