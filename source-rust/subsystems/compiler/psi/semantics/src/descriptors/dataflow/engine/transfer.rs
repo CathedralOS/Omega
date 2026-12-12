@@ -1313,11 +1313,7 @@ impl<'a> DescriptorDataflow<'a> {
                 .owned_slots_indexed(&self.type_index, result.root, ty)
                 .ok_or("the call result's borrowed fields cannot be identified")?;
             after.slots_mut().replace_subtree(result.clone(), None);
-            if !after.contents.is_empty() {
-                after
-                    .contents_mut()
-                    .retain(|query, _| !result.contains(&query.observation()));
-            }
+            after.retire_contents_under(result);
             super::super::case_flow::retire_location(after, result);
         }
         let mut replacements = match &summary.effects {

@@ -672,3 +672,49 @@ public machine test_flat_sorted_contents_map_and_root_range()
     assert_true(|al|::contents_get(@entries[..], kept, 1u64, 5u64).found);
     assert_true(|al|::contents_get(@entries[..], kept, 3u64, 1u64).found);
 }
+
+public machine test_retiring_contents_respects_active_rows_and_extreme_roots()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    let largest: u64 = 18446744073709551615u64;
+    mutable entries: [|al|::ContentsEntry; 6] = [
+        |al|::ContentsEntry { root: 1u64, path_tag: 0u64, known: true, origin_mask: 1u64 },
+        |al|::ContentsEntry {
+            root: 1u64,
+            path_tag: largest,
+            known: false,
+            origin_mask: 0u64
+        },
+        |al|::ContentsEntry { root: 3u64, path_tag: 0u64, known: true, origin_mask: 4u64 },
+        |al|::ContentsEntry {
+            root: largest,
+            path_tag: 0u64,
+            known: true,
+            origin_mask: 8u64
+        },
+        |al|::ContentsEntry {
+            root: largest,
+            path_tag: largest,
+            known: true,
+            origin_mask: 16u64
+        },
+        |al|::ContentsEntry { root: 1u64, path_tag: 7u64, known: true, origin_mask: 32u64 }
+    ];
+    assert_true(|al|::contents_retain_drop_root(@mutable entries[..], 0u64, 1u64) == 0u64);
+    let missing: |al|::ContentsRange = |al|::contents_for_root_range(@entries[..], 5u64, 2u64);
+    assert_true(missing.start == 2u64 && missing.end == 2u64);
+    assert_true(|al|::contents_retain_drop_root(@mutable entries[..], 5u64, 2u64) == 5u64);
+    let last: |al|::ContentsRange = |al|::contents_for_root_range(@entries[..], 5u64, largest);
+    assert_true(last.start == 3u64 && last.end == 5u64);
+    assert_true(|al|::contents_get(@entries[..], 5u64, largest, largest).origin_mask == 16u64);
+
+    let after_first: u64 = |al|::contents_retain_drop_root(@mutable entries[..], 5u64, 1u64);
+    assert_true(after_first == 3u64);
+    assert_true(entries[0u64].root == 3u64 && entries[0u64].origin_mask == 4u64);
+    assert_true(entries[1u64].origin_mask == 8u64 && entries[2u64].origin_mask == 16u64);
+    let after_last: u64 = |al|::contents_retain_drop_root(@mutable entries[..], after_first, largest);
+    assert_true(after_last == 1u64 && entries[0u64].root == 3u64);
+    assert_true(|al|::contents_retain_drop_root(@mutable entries[..], after_last, 3u64) == 0u64);
+    assert_true(entries[5u64].origin_mask == 32u64);
+}

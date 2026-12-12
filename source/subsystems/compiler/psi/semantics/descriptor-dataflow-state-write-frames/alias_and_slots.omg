@@ -521,100 +521,54 @@ public data ContentsUpsertResult [copy] {
     inserted: bool;
 }
 
-machine contents_key_lt(
-    a_root: u64,
-    a_tag: u64,
-    b_root: u64,
-    b_tag: u64
+data ContentsBound [copy] {
+    case BeforeTag(path_tag: u64);
+    case AfterRoot;
+}
+
+// Seek within the active, sorted entries. An upper bound compares
+// roots directly so the largest possible root needs no successor.
+machine contents_bound(
+    entries: @[ContentsEntry],
+    root: u64,
+    bound: ContentsBound,
+    start: u64,
+    span: u64
+) -> u64
+    requires start <= entries.length && span <= entries.length - start
+    ensures result <= entries.length
+    terminates by span
+{
+    transition span > 0u64 {
+        false -> start,
+        true -> {
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= remaining && half < entries.length - start {
+                false -> start,
+                true -> {
+                    let middle: u64 = start + half;
+                    let before: bool = match bound {
+                        ContentsBound::BeforeTag { path_tag as tag } -> contents_key_before(entries[middle].root, entries[middle].path_tag, root, tag),
+                        ContentsBound::AfterRoot -> entries[middle].root <= root
+                    };
+                    transition before {
+                        true -> contents_bound(entries, root, bound, middle + 1u64, remaining - half),
+                        false -> contents_bound(entries, root, bound, start, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contents_key_before(
+    left_root: u64,
+    left_tag: u64,
+    right_root: u64,
+    right_tag: u64
 ) -> bool {
-    a_root < b_root || (a_root == b_root && a_tag < b_tag)
-}
-
-machine contents_lower_bound_loop(
-    entries: @[ContentsEntry],
-    len: u64,
-    root: u64,
-    path_tag: u64,
-    lo: u64,
-    span: u64
-) -> u64
-    requires len <= entries.length
-    requires lo <= len
-    requires span <= len - lo
-    ensures result <= len
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < len - lo {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    let row: ContentsEntry = entries[mid];
-                    match contents_key_lt(row.root, row.path_tag, root, path_tag) {
-                        true -> contents_lower_bound_loop(entries, len, root, path_tag, mid + 1u64, span_m1 - half),
-                        false -> contents_lower_bound_loop(entries, len, root, path_tag, lo, half)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine contents_root_start_loop(
-    entries: @[ContentsEntry],
-    len: u64,
-    root: u64,
-    lo: u64,
-    span: u64
-) -> u64
-    requires len <= entries.length
-    requires lo <= len
-    requires span <= len - lo
-    ensures result <= len
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < len - lo {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    match entries[mid].root < root {
-                        true -> contents_root_start_loop(entries, len, root, mid + 1u64, span_m1 - half),
-                        false -> contents_root_start_loop(entries, len, root, lo, half)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine contents_root_end_loop(
-    entries: @[ContentsEntry],
-    len: u64,
-    root: u64,
-    idx: u64
-) -> u64
-    requires len <= entries.length
-    requires idx <= len
-    ensures result <= len
-    terminates by len - idx
-{
-    match idx < len {
-        false -> idx,
-        true ->
-            match entries[idx].root == root {
-                true -> contents_root_end_loop(entries, len, root, idx + 1u64),
-                false -> idx
-            }
-    }
+    left_root < right_root || (left_root == right_root && left_tag < right_tag)
 }
 
 public machine contents_get(
@@ -625,54 +579,57 @@ public machine contents_get(
 ) -> ContentsHit
     requires len <= entries.length
 {
-    let pos: u64 = contents_lower_bound_loop(entries, len, root, path_tag, 0u64, len);
-    match pos < len {
-        false -> ContentsHit { found: false, idx: pos, known: false, origin_mask: 0u64 },
+    let position: u64 = contents_bound(@entries[..len], root, ContentsBound::BeforeTag { path_tag: path_tag }, 0u64, len);
+    match position < len {
+        false -> ContentsHit { found: false, idx: position, known: false, origin_mask: 0u64 },
         true -> {
-            let row: ContentsEntry = entries[pos];
+            let row: ContentsEntry = entries[position];
             match row.root == root && row.path_tag == path_tag {
                 true -> ContentsHit {
                         found: true,
-                        idx: pos,
+                        idx: position,
                         known: row.known,
                         origin_mask: row.origin_mask
                     },
-                false -> ContentsHit { found: false, idx: pos, known: false, origin_mask: 0u64 }
+                false -> ContentsHit { found: false, idx: position, known: false, origin_mask: 0u64 }
             }
         }
     }
 }
 
-// Mirrors `State::contents_for(root)` using `partition_point` + contiguous scan.
 public machine contents_for_root_range(
     entries: @[ContentsEntry],
-    len: u64,
+    count: u64,
     root: u64
 ) -> ContentsRange
-    requires len <= entries.length
-    ensures result.start <= len
-    ensures result.end <= len
+    requires count <= entries.length
+    ensures result.start <= count && result.end <= count
 {
-    let start: u64 = contents_root_start_loop(entries, len, root, 0u64, len);
-    let end: u64 = contents_root_end_loop(entries, len, root, start);
-    ContentsRange { start: start, end: end }
+    let start: u64 = contents_bound(@entries[..count], root, ContentsBound::BeforeTag { path_tag: 0u64 }, 0u64, count);
+    transition start < count && entries[start].root == root {
+        false -> ContentsRange { start: start, end: start },
+        true -> {
+            let end: u64 = contents_bound(@entries[..count], root, ContentsBound::AfterRoot, start, count - start);
+            ContentsRange { start: start, end: end }
+        }
+    }
 }
 
 machine contents_shift_right(
     entries: @mutable [ContentsEntry],
-    pos: u64,
+    position: u64,
     cursor: u64
 )
-    requires pos <= cursor
+    requires position <= cursor
     requires cursor < entries.length
-    terminates by cursor - pos
+    terminates by cursor - position
 {
-    match cursor > pos {
+    match cursor > position {
         false -> {
         },
         true -> {
             entries[cursor] = entries[cursor - 1u64];
-            contents_shift_right(entries, pos, cursor - 1u64)
+            contents_shift_right(entries, position, cursor - 1u64)
         }
     }
 }
@@ -697,7 +654,7 @@ public machine contents_upsert(
             },
         false -> {
             let last: ContentsEntry = entries[len - 1u64];
-            match contents_key_lt(last.root, last.path_tag, entry.root, entry.path_tag) {
+            match contents_key_before(last.root, last.path_tag, entry.root, entry.path_tag) {
                 true ->
                     match len < entries.length {
                         false -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
@@ -707,20 +664,20 @@ public machine contents_upsert(
                         }
                     },
                 false -> {
-                    let pos: u64 = contents_lower_bound_loop(entries, len, entry.root, entry.path_tag, 0u64, len);
-                    match pos < len && entries[pos].root == entry.root && entries[pos].path_tag == entry.path_tag {
+                    let position: u64 = contents_bound(@entries[..len], entry.root, ContentsBound::BeforeTag { path_tag: entry.path_tag }, 0u64, len);
+                    match position < len && entries[position].root == entry.root && entries[position].path_tag == entry.path_tag {
                         true -> {
-                            let prev: ContentsEntry = entries[pos];
-                            let changed: bool = prev.known != entry.known || prev.origin_mask != entry.origin_mask;
-                            entries[pos] = entry;
+                            let previous: ContentsEntry = entries[position];
+                            let changed: bool = previous.known != entry.known || previous.origin_mask != entry.origin_mask;
+                            entries[position] = entry;
                             ContentsUpsertResult { new_len: len, changed: changed, inserted: false }
                         },
                         false ->
-                            match len < entries.length && pos <= len {
+                            match len < entries.length && position <= len {
                                 false -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
                                 true -> {
-                                    contents_shift_right(entries, pos, len);
-                                    entries[pos] = entry;
+                                    contents_shift_right(entries, position, len);
+                                    entries[position] = entry;
                                     ContentsUpsertResult { new_len: len + 1u64, changed: true, inserted: true }
                                 }
                             }
@@ -741,31 +698,31 @@ public machine contents_insert_or_merge(
     requires len <= entries.length
     ensures result.new_len <= entries.length
 {
-    let pos: u64 = contents_lower_bound_loop(entries, len, entry.root, entry.path_tag, 0u64, len);
-    match pos < len && entries[pos].root == entry.root && entries[pos].path_tag == entry.path_tag {
+    let position: u64 = contents_bound(@entries[..len], entry.root, ContentsBound::BeforeTag { path_tag: entry.path_tag }, 0u64, len);
+    match position < len && entries[position].root == entry.root && entries[position].path_tag == entry.path_tag {
         true -> {
-            let prev: ContentsEntry = entries[pos];
-            match !prev.known {
+            let previous: ContentsEntry = entries[position];
+            match !previous.known {
                 true -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
                 false ->
                     match !entry.known {
                         true -> {
-                            entries[pos] = ContentsEntry {
-                                root: prev.root,
-                                path_tag: prev.path_tag,
+                            entries[position] = ContentsEntry {
+                                root: previous.root,
+                                path_tag: previous.path_tag,
                                 known: false,
                                 origin_mask: 0u64
                             };
                             ContentsUpsertResult { new_len: len, changed: true, inserted: false }
                         },
                         false -> {
-                            let merged: u64 = prev.origin_mask | entry.origin_mask;
-                            match merged == prev.origin_mask {
+                            let merged: u64 = previous.origin_mask | entry.origin_mask;
+                            match merged == previous.origin_mask {
                                 true -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
                                 false -> {
-                                    entries[pos] = ContentsEntry {
-                                        root: prev.root,
-                                        path_tag: prev.path_tag,
+                                    entries[position] = ContentsEntry {
+                                        root: previous.root,
+                                        path_tag: previous.path_tag,
                                         known: true,
                                         origin_mask: merged
                                     };
@@ -777,52 +734,47 @@ public machine contents_insert_or_merge(
             }
         },
         false ->
-            match len < entries.length && pos <= len {
+            match len < entries.length && position <= len {
                 false -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
                 true -> {
-                    contents_shift_right(entries, pos, len);
-                    entries[pos] = entry;
+                    contents_shift_right(entries, position, len);
+                    entries[position] = entry;
                     ContentsUpsertResult { new_len: len + 1u64, changed: true, inserted: true }
                 }
             }
     }
 }
 
-machine contents_retain_drop_root_loop(
-    entries: @mutable [ContentsEntry],
-    len: u64,
-    drop_root: u64,
-    read_idx: u64,
-    write_idx: u64
-) -> u64
-    requires len <= entries.length
-    requires write_idx <= read_idx
-    requires read_idx <= len
-    ensures result <= len
-    terminates by len - read_idx
-{
-    match read_idx < len {
-        false -> write_idx,
-        true -> {
-            let row: ContentsEntry = entries[read_idx];
-            match row.root == drop_root {
-                true -> contents_retain_drop_root_loop(entries, len, drop_root, read_idx + 1u64, write_idx),
-                false -> {
-                    entries[write_idx] = row;
-                    contents_retain_drop_root_loop(entries, len, drop_root, read_idx + 1u64, write_idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
 public machine contents_retain_drop_root(
     entries: @mutable [ContentsEntry],
-    len: u64,
+    count: u64,
     drop_root: u64
 ) -> u64
-    requires len <= entries.length
-    ensures result <= len
+    requires count <= entries.length
+    ensures result <= count
 {
-    contents_retain_drop_root_loop(entries, len, drop_root, 0u64, 0u64)
+    let removed: ContentsRange = contents_for_root_range(@entries[..], count, drop_root);
+    transition removed.start >= removed.end {
+        true -> count,
+        false -> move_suffix(entries, count, removed.end, removed.start)
+    }
+
+    machine move_suffix(
+        entries: @mutable [ContentsEntry],
+        count: u64,
+        source: u64,
+        destination: u64
+    ) -> u64
+        requires destination <= source && source <= count && count <= entries.length
+        ensures result <= count
+        terminates by count - source
+    {
+        transition source < count && destination < count {
+            true -> {
+                entries[destination] = entries[source];
+                move_suffix(entries, count, source + 1u64, destination + 1u64)
+            },
+            false -> destination
+        }
+    }
 }
