@@ -5,8 +5,7 @@ public data Trap {}
 
 public trait Stage05TypingValuesAndOrderTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(

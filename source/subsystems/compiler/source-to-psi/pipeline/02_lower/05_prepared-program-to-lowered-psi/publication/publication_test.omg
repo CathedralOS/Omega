@@ -6,8 +6,7 @@ public data Trap {}
 
 public trait Stage05PublicationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine fail_if(

@@ -5,8 +5,7 @@ public data Trap {}
 
 public trait Stage05QualificationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(

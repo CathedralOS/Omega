@@ -8,8 +8,7 @@ public data Trap {}
 
 public trait Stage05SupplyServicesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect_true(

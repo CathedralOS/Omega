@@ -5,8 +5,7 @@ public data Trap {}
 
 public trait Stage05ReferencesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
