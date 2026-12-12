@@ -318,3 +318,85 @@ public machine test_invalid_update_locations()
         }
     );
 }
+
+public machine test_changed_assignments_keep_missing_slots_and_order()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap
+{
+    let nested: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_2(1u64, 1u64, 2u64), value_tag: 0u64 };
+    let missing: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 0u64 };
+    let last: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 1u64 };
+    let slots: [|ot|::KeyedUpdateRow; 10] = [
+        field(1u64, 0u64),
+        nested,
+        field(3u64, 3u64),
+        field(4u64, 4u64),
+        field(5u64, 5u64),
+        field(6u64, 6u64),
+        field(7u64, 7u64),
+        field(8u64, 8u64),
+        field(9u64, 9u64),
+        last
+    ];
+    let original: [|ot|::KeyedUpdateRow; 11] = [
+        field(1u64, 0u64),
+        field(2u64, 0u64),
+        field(3u64, 3u64),
+        field(4u64, 4u64),
+        field(5u64, 50u64),
+        field(6u64, 6u64),
+        field(7u64, 0u64),
+        field(8u64, 8u64),
+        field(9u64, 9u64),
+        missing,
+        last
+    ];
+    mutable assigned: [|ot|::KeyedUpdateRow; 11] = original;
+    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..0u64]), 0u64));
+    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..0u64], @mutable assigned[..]), 11u64));
+    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..8u64]), 3u64));
+    assert_true(assigned[0u64].location.segs[0u64] == 2u64 && assigned[1u64].value_tag == 50u64 && assigned[2u64].location.segs[0u64] == 7u64);
+
+    assigned = original;
+    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..]), 4u64));
+    assert_true(assigned[0u64].location.segs[0u64] == 2u64 && assigned[0u64].value_tag == 0u64);
+    assert_true(assigned[1u64].location.segs[0u64] == 5u64 && assigned[1u64].value_tag == 50u64);
+    assert_true(assigned[2u64].location.segs[0u64] == 7u64 && assigned[2u64].value_tag == 0u64);
+    assert_true(assigned[3u64].location.root == 2u64 && assigned[3u64].value_tag == 0u64);
+    mutable unchanged: [|ot|::KeyedUpdateRow; 10] = slots;
+    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..], @mutable unchanged[..]), 0u64));
+
+    machine field(
+        identity: u64,
+        value: u64
+    ) -> |ot|::KeyedUpdateRow {
+        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, identity), value_tag: value }
+    }
+}
+
+public machine test_invalid_assignment_runs()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap
+{
+    let first: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(1u64), value_tag: 1u64 };
+    let last: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 2u64 };
+    let slots: [|ot|::KeyedUpdateRow; 1] = [first];
+    mutable assigned: [|ot|::KeyedUpdateRow; 2] = [last, first];
+    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..])));
+    assigned[0u64] = first;
+    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..])));
+    assigned[0u64].location.root = 0u64;
+    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..1u64])));
+    assigned[0u64] = last;
+    assigned[0u64].location.len = 5u64;
+    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..1u64])));
+
+    machine invalid(
+        batch: |ot|::UpdateBatch
+    ) -> bool {
+        match batch {
+            |ot|::UpdateBatch::InvalidLocation -> true,
+            _ -> false
+        }
+    }
+}

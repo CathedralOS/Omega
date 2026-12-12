@@ -409,36 +409,6 @@ public machine sort_and_dedup_last_wins(
         }
     }
 
-    machine lower_bound(
-        rows: @[KeyedUpdateRow],
-        start: u64,
-        span: u64,
-        target: Location4
-    ) -> u64
-        requires start <= rows.length && span <= rows.length - start
-        ensures result <= rows.length
-        terminates by span
-    {
-        transition span == 0u64 {
-            true -> start,
-            false -> {
-                let remaining: u64 = span - 1u64;
-                let half: u64 = span / 2u64;
-                transition half <= remaining && half < rows.length - start {
-                    true -> {
-                        let middle: u64 = start + half;
-                        match location_order(rows[middle].location, target) {
-                            LocationOrder::Before -> lower_bound(rows, middle + 1u64, remaining - half, target),
-                            LocationOrder::After -> lower_bound(rows, start, half, target),
-                            LocationOrder::Equal -> middle
-                        }
-                    },
-                    false -> start
-                }
-            }
-        }
-    }
-
     machine insert_update(
         updates: @mutable [KeyedUpdateRow],
         position: u64,
@@ -457,6 +427,114 @@ public machine sort_and_dedup_last_wins(
                 updates[cursor] = updates[previous];
                 insert_update(updates, position, previous, entry)
             }
+        }
+    }
+}
+
+machine lower_bound(
+    rows: @[KeyedUpdateRow],
+    start: u64,
+    span: u64,
+    target: Location4
+) -> u64
+    requires start <= rows.length && span <= rows.length - start
+    ensures result <= rows.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> start,
+        false -> {
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= remaining && half < rows.length - start {
+                true -> {
+                    let middle: u64 = start + half;
+                    match location_order(rows[middle].location, target) {
+                        LocationOrder::Before -> lower_bound(rows, middle + 1u64, remaining - half, target),
+                        LocationOrder::After -> lower_bound(rows, start, half, target),
+                        LocationOrder::Equal -> middle
+                    }
+                },
+                false -> start
+            }
+        }
+    }
+}
+
+const DIRECT_LOOKUP_LIMIT: u64 = 8u64;
+
+// Slots are the sorted, unique rows from the current state. Assignments
+// arrive in the same order after duplicate origins have been joined.
+// Only a successful result publishes the compacted prefix.
+public machine retain_changed_assignments(
+    slots: @[KeyedUpdateRow],
+    assigned: @mutable [KeyedUpdateRow]
+) -> UpdateBatch {
+    compact(slots, assigned, 0u64, 0u64, 0u64, false)
+
+    machine compact(
+        slots: @[KeyedUpdateRow],
+        assigned: @mutable [KeyedUpdateRow],
+        index: u64,
+        retained: u64,
+        cursor: u64,
+        scanning: bool
+    ) -> UpdateBatch
+        requires retained <= index && index <= assigned.length && cursor <= slots.length
+        terminates by assigned.length - index
+    {
+        transition index == assigned.length {
+            true -> UpdateBatch::Ready { count: retained },
+            false -> {
+                let candidate: KeyedUpdateRow = assigned[index];
+                let location: Location4 = candidate.location;
+                transition {
+                    location.root == 0u64 || location.len > 4u64 -> UpdateBatch::InvalidLocation,
+                    index > 0u64 && location_order(assigned[index - 1u64].location, location) != LocationOrder::Before -> UpdateBatch::InvalidLocation,
+                    _ -> {
+                        let new_root: bool = index == 0u64 || assigned[index - 1u64].location.root != location.root;
+                        let scan_root: bool = match new_root {
+                            true -> long_run(@assigned[index..], location.root),
+                            false -> scanning
+                        };
+                        let position: u64 = match scan_root && !new_root {
+                            true -> advance(slots, cursor, location),
+                            false -> lower_bound(slots, cursor, slots.length - cursor, location)
+                        };
+                        transition {
+                            position < slots.length && slots[position].value_tag == candidate.value_tag && location_order(slots[position].location, location) == LocationOrder::Equal ->
+                                compact(slots, assigned, index + 1u64, retained, position, scan_root),
+                            retained == index -> compact(slots, assigned, index + 1u64, retained + 1u64, position, scan_root),
+                            _ -> {
+                                assigned[retained] = candidate;
+                                compact(slots, assigned, index + 1u64, retained + 1u64, position, scan_root)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine long_run(
+        remaining: @[KeyedUpdateRow],
+        root: u64
+    ) -> bool {
+        remaining.length > DIRECT_LOOKUP_LIMIT && remaining[DIRECT_LOOKUP_LIMIT].location.root == root
+    }
+
+    machine advance(
+        slots: @[KeyedUpdateRow],
+        cursor: u64,
+        location: Location4
+    ) -> u64
+        requires cursor <= slots.length
+        ensures result <= slots.length
+        terminates by slots.length - cursor
+    {
+        match cursor < slots.length && location_order(slots[cursor].location, location) == LocationOrder::Before {
+            true -> advance(slots, cursor + 1u64, location),
+            false -> cursor
         }
     }
 }

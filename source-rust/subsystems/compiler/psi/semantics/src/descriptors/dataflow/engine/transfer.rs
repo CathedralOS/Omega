@@ -4,6 +4,52 @@ use super::super::location_map::{merge_sorted_owned, sort_and_dedup_last_wins};
 use super::state::RootStorage;
 use super::*;
 
+/// The assignments are sorted and unique. Keep a missing slot even when
+/// its incoming value is unknown, since that still creates a new entry.
+fn retain_changed_assignments(
+    slots: &state::Slots,
+    assigned: &mut Vec<(DescriptorLocation, Value)>,
+) {
+    const DIRECT_LOOKUP_LIMIT: usize = 8;
+    if assigned.len() <= DIRECT_LOOKUP_LIMIT {
+        assigned.retain(|(location, value)| slots.get(location) != Some(value));
+        return;
+    }
+
+    let mut retained = 0;
+    let mut index = 0;
+    while index < assigned.len() {
+        let root = assigned[index].0.root;
+        // One lookahead selects a linear merge without counting the entire run.
+        let scan_root = assigned
+            .get(index + DIRECT_LOOKUP_LIMIT)
+            .is_some_and(|(location, _)| location.root == root);
+        let mut existing = slots.values.rows_for_root(root).peekable();
+        let root_absent = existing.peek().is_none();
+        while index < assigned.len() && assigned[index].0.root == root {
+            let (location, value) = &assigned[index];
+            let unchanged = if root_absent {
+                false
+            } else if scan_root {
+                while existing.next_if(|(key, _)| *key < location).is_some() {}
+                existing
+                    .next_if(|(key, _)| *key == location)
+                    .is_some_and(|(_, previous)| previous.as_ref() == value)
+            } else {
+                slots.get(location) == Some(value)
+            };
+            if !unchanged {
+                if retained != index {
+                    assigned.swap(retained, index);
+                }
+                retained += 1;
+            }
+            index += 1;
+        }
+    }
+    assigned.truncate(retained);
+}
+
 impl<'a> DescriptorDataflow<'a> {
     pub(crate) fn initial(&self, machine: &DescriptorMachine) -> Option<State> {
         if let Some(cell) =
@@ -962,59 +1008,12 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
         }
-        let mut filtered_assigned: Vec<(DescriptorLocation, Value)> =
-            Vec::with_capacity(assigned.len());
-        if assigned.len() <= 8 {
-            for (location, value) in assigned {
-                if base.slots.get(&location) != Some(&value) {
-                    filtered_assigned.push((location, value));
-                }
-            }
-        } else {
-            let mut assigned_iter = assigned.into_iter();
-            while !assigned_iter.as_slice().is_empty() {
-                let root = assigned_iter.as_slice()[0].0.root;
-                let run_len = assigned_iter
-                    .as_slice()
-                    .iter()
-                    .take_while(|(loc, _)| loc.root == root)
-                    .count();
-                let mut existing_rows = base.slots.values.rows_for_root(root).peekable();
-                if existing_rows.peek().is_none() {
-                    filtered_assigned.extend(assigned_iter.by_ref().take(run_len));
-                } else if run_len <= 8 {
-                    for (location, value) in assigned_iter.by_ref().take(run_len) {
-                        if base.slots.get(&location) != Some(&value) {
-                            filtered_assigned.push((location, value));
-                        }
-                    }
-                } else {
-                    for (location, value) in assigned_iter.by_ref().take(run_len) {
-                        while let Some(&(existing_loc, _)) = existing_rows.peek() {
-                            if existing_loc < &location {
-                                let _ = existing_rows.next();
-                            } else {
-                                break;
-                            }
-                        }
-                        let matches_existing =
-                            existing_rows
-                                .peek()
-                                .is_some_and(|&(existing_loc, existing_val)| {
-                                    existing_loc == &location && existing_val.as_ref() == &value
-                                });
-                        if !matches_existing {
-                            filtered_assigned.push((location, value));
-                        }
-                    }
-                }
-            }
-        }
+        retain_changed_assignments(&base.slots, &mut assigned);
         let updates = if cleared.is_empty() {
-            filtered_assigned
+            assigned
         } else {
             sort_and_dedup_last_wins(&mut cleared);
-            merge_sorted_owned(cleared, filtered_assigned.into_iter())
+            merge_sorted_owned(cleared, assigned.into_iter())
         };
         if !updates.is_empty() {
             after.slots_mut().insert_sorted_batch(updates);
@@ -2141,7 +2140,7 @@ impl DestinationOverlapTracker {
 }
 
 #[cfg(test)]
-mod overlap_tracker_tests {
+mod transfer_tests {
     use super::*;
     use semantic_vocabulary::{PlaceId, StructuralFieldId};
 
@@ -2156,6 +2155,56 @@ mod overlap_tracker_tests {
                     )
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn assignment_compaction_matches_exact_slot_lookups_in_place() {
+        let mut slots = state::Slots::default();
+        let known = Some(OriginSet::singleton(Origin::Storage(loc(4, &[]))));
+        for field in 1..=24 {
+            let value = if field % 2 == 0 { known.clone() } else { None };
+            slots.insert(loc(1, &[field]), value);
+        }
+        slots.insert(loc(3, &[]), None);
+        slots.insert(loc(3, &[2]), known.clone());
+
+        // Mix a chunked page with the short runs and the absent second root.
+        for field in 1..=48 {
+            slots.insert(loc(9, &[field]), known.clone());
+        }
+
+        let mut batch: Vec<_> = (1..=12)
+            .map(|field| {
+                let value = if field % 3 == 0 { known.clone() } else { None };
+                (loc(1, &[field * 2 - 1]), value)
+            })
+            .collect();
+        batch.extend([
+            (loc(1, &[24]), known.clone()),
+            (loc(1, &[25]), None),
+            (loc(2, &[]), None),
+            (loc(2, &[1]), known.clone()),
+            (loc(3, &[]), None),
+            (loc(3, &[1]), None),
+            (loc(3, &[2]), None),
+        ]);
+        batch.extend((1..=24).map(|field| {
+            let value = if field % 2 == 0 { known.clone() } else { None };
+            (loc(9, &[field * 2]), value)
+        }));
+
+        for length in 0..=batch.len() {
+            let mut assignments = batch[..length].to_vec();
+            let buffer = assignments.as_ptr();
+            let expected: Vec<_> = assignments
+                .iter()
+                .filter(|(location, value)| slots.get(location) != Some(value))
+                .cloned()
+                .collect();
+            retain_changed_assignments(&slots, &mut assignments);
+            assert_eq!(assignments.as_ptr(), buffer);
+            assert_eq!(assignments, expected);
         }
     }
 
