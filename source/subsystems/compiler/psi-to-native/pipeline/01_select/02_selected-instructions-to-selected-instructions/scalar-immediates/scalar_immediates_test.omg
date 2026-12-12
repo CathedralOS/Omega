@@ -1,6 +1,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use scalar_immediates.omg as si;
+use bitwise_and_shift_folds.omg as bsf;
 
 public trait ScalarImmediatesTests {
     machine run()
@@ -147,4 +148,114 @@ public machine test_stamp_table_and_scalar_folding()
     require_true(block2[2u64].op == |si|::OP_CMP_ZERO && block2[2u64].lhs == 0u32);
     let stale: |cb|::OptU64 = |si|::stamp_get(@consts, 1u32);
     require_true(!stale.some);
+}
+
+public machine test_bitwise_zero_extend_and_shift_folds()
+    satisfies ScalarImmediatesTests::run
+    crashes? Trap
+{
+    // BitwiseAndI64 folds: zero, redundant clean-bits copy, u8/u16/u32 zero-extend, width-6 mask, logical imm.
+    let and_zero: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 0u64, false, 64u8, true);
+    require_true(and_zero.rewritten && and_zero.target_op == |bsf|::BIT_OP_MAT_I64 && and_zero.constant_result == 0u64);
+
+    let and_clean_copy: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 255u64, true, 8u8, true);
+    require_true(and_clean_copy.rewritten && and_clean_copy.target_op == |bsf|::BIT_OP_COPY_I64);
+
+    let and_u8: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 255u64, false, 64u8, true);
+    require_true(and_u8.rewritten && and_u8.target_op == |bsf|::BIT_OP_ZERO_EXTEND_U8 && and_u8.result_clean_bits == 8u8);
+
+    let and_mask6: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 63u64, false, 64u8, true);
+    require_true(and_mask6.rewritten && and_mask6.target_op == |bsf|::BIT_OP_AND_MASK && and_mask6.shift_or_width == 6u8 && and_mask6.records_mod64_mask);
+
+    let and_logical: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 240u64, false, 64u8, true);
+    require_true(and_logical.rewritten && and_logical.target_op == |bsf|::BIT_OP_AND_IMM && and_logical.immediate_u64 == 240u64);
+
+    // BitwiseXorI64 / BitwiseOrI64 folds.
+    let xor_zero: |bsf|::RewriteDecision = |bsf|::fold_bitwise_xor_or_with_constant(false, 5u32, 0u64, true);
+    let or_all_ones: |bsf|::RewriteDecision = |bsf|::fold_bitwise_xor_or_with_constant(true, 5u32, 18446744073709551615u64, false);
+    let or_imm: |bsf|::RewriteDecision = |bsf|::fold_bitwise_xor_or_with_constant(true, 5u32, 16u64, true);
+    require_true(xor_zero.rewritten && xor_zero.target_op == |bsf|::BIT_OP_COPY_I64);
+    require_true(or_all_ones.rewritten && or_all_ones.target_op == |bsf|::BIT_OP_MAT_I64 && or_all_ones.constant_result == 18446744073709551615u64);
+    require_true(or_imm.rewritten && or_imm.target_op == |bsf|::BIT_OP_OR_IMM);
+
+    // ZeroExtendU16 constant fold + clean-bits copy elision.
+    let zext_const: |bsf|::RewriteDecision = |bsf|::fold_zero_extend_width(5u32, 16u8, true, 131079u64, false, 64u8);
+    require_true(zext_const.rewritten && zext_const.target_op == |bsf|::BIT_OP_MAT_I64 && zext_const.constant_result == 7u64 && zext_const.result_clean_bits == 3u8);
+    let zext_elide: |bsf|::RewriteDecision = |bsf|::fold_zero_extend_width(5u32, 16u8, false, 0u64, true, 8u8);
+    require_true(zext_elide.rewritten && zext_elide.target_op == |bsf|::BIT_OP_COPY_I64 && zext_elide.result_clean_bits == 8u8);
+
+    // Multiply strength reduction & shift immediate folding + ExtractBitsU64 / RotateRightU64.
+    let mul1: |bsf|::RewriteDecision = |bsf|::fold_multiply_with_constant(4u32, 1u64);
+    let mul16: |bsf|::RewriteDecision = |bsf|::fold_multiply_with_constant(4u32, 16u64);
+    let mul3: |bsf|::RewriteDecision = |bsf|::fold_multiply_with_constant(4u32, 3u64);
+    require_true(mul1.rewritten && mul1.target_op == |bsf|::BIT_OP_COPY_I64);
+    require_true(mul16.rewritten && mul16.target_op == |bsf|::BIT_OP_SHL_IMM && mul16.shift_or_width == 4u8);
+    require_true(!mul3.rewritten);
+
+    let shru56: |bsf|::RewriteDecision = |bsf|::fold_shift_with_constant(|bsf|::SHIFT_KIND_RIGHT_UNSIGNED, 4u32, 56u64);
+    require_true(shru56.rewritten && shru56.target_op == |bsf|::BIT_OP_SHR_U64_IMM && shru56.has_clean_bits && shru56.result_clean_bits == 8u8);
+    require_true(|bsf|::extract_bits_u64_const(0x12345678u64, 8u8, 8u8) == 0x56u64);
+    require_true(|bsf|::rotate_right_u64_const(1u64, 1u8) == 9223372036854775808u64);
+}
+
+public machine test_bva_reassociation_and_provenance_merge()
+    satisfies ScalarImmediatesTests::run
+    crashes? Trap
+{
+    let offsets: [|bsf|::LinearOffsetEntry; 2] = [
+        |bsf|::LinearOffsetEntry {
+            active: true,
+            register_id: 12u32,
+            root_register: 10u32,
+            offset_bytes: 24u64
+        },
+        |bsf|::LinearOffsetEntry {
+            active: true,
+            register_id: 13u32,
+            root_register: 10u32,
+            offset_bytes: 0u64
+        }
+    ];
+    let indexed: [|bsf|::IndexedByteViewEntry; 1] = [|bsf|::IndexedByteViewEntry { active: true, left_register: 2u32, right_register: 10u32, destination_register: 20u32 }];
+
+    // ByteViewAddress(r2, r12) where r12 = r10 + 24 and BVA(r2, r10) = r20 -> AddressOffset(r20, 24).
+    let folded: |bsf|::RewriteDecision = |bsf|::reassociate_byte_view_address(@offsets[..], @indexed[..], 2u32, 12u32, true, |tp|::ARCH_AARCH64);
+    require_true(folded.rewritten && folded.target_op == |bsf|::BIT_OP_ADDR_OFFSET && folded.source_register == 20u32 && folded.immediate_u64 == 24u64);
+
+    // Commuted operand order with offset 0 -> CopyI64(r20).
+    let zero_copy: |bsf|::RewriteDecision = |bsf|::reassociate_byte_view_address(@offsets[..], @indexed[..], 13u32, 2u32, true, |tp|::ARCH_AARCH64);
+    require_true(zero_copy.rewritten && zero_copy.target_op == |bsf|::BIT_OP_COPY_I64 && zero_copy.source_register == 20u32);
+
+    // Impure provenance blocks reassociation.
+    let blocked: |bsf|::RewriteDecision = |bsf|::reassociate_byte_view_address(@offsets[..], @indexed[..], 2u32, 12u32, false, |tp|::ARCH_AARCH64);
+    require_true(!blocked.rewritten);
+
+    // Provenance merge eligibility guards.
+    require_true(|bsf|::should_merge_folded_provenance(|bsf|::ProvenanceFoldEligibility {
+        is_still_used: false,
+        is_multi_def: false,
+        definition_block: 1u32,
+        definition_instruction: 2u32,
+        consumer_block: 1u32,
+        consumer_instruction: 5u32,
+        has_edges_or_obligations: false
+    }));
+    require_true(!|bsf|::should_merge_folded_provenance(|bsf|::ProvenanceFoldEligibility {
+        is_still_used: false,
+        is_multi_def: false,
+        definition_block: 1u32,
+        definition_instruction: 2u32,
+        consumer_block: 2u32,
+        consumer_instruction: 5u32,
+        has_edges_or_obligations: false
+    }));
+    require_true(!|bsf|::should_merge_folded_provenance(|bsf|::ProvenanceFoldEligibility {
+        is_still_used: true,
+        is_multi_def: false,
+        definition_block: 1u32,
+        definition_instruction: 2u32,
+        consumer_block: 1u32,
+        consumer_instruction: 5u32,
+        has_edges_or_obligations: false
+    }));
 }
