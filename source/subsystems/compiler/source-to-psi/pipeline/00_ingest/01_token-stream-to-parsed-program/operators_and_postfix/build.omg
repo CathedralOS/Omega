@@ -1,0 +1,8 @@
+use operators_and_postfix_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_operators_and_postfix" };
+    _ = builder.tests.group::<|test|::Stage01OperatorsAndPostfixTests::run>();
+}
