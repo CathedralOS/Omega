@@ -120,7 +120,11 @@ pub(crate) fn finish_requirement_types(program: &mut typed::TypedTrees) -> Resul
         .runtime_callable_lowering
         .next_pending_applied_requirement()
     {
-        let retained = program.runtime_callable_contracts.get(handle).clone();
+        let requirement_symbol = program
+            .runtime_callable_contracts
+            .get(handle)
+            .signature
+            .symbol;
         let requests = {
             let Some(trait_definition) = program.trait_definition_by_symbol(trait_symbol) else {
                 return Err(Diagnostic::error(
@@ -164,10 +168,10 @@ pub(crate) fn finish_requirement_types(program: &mut typed::TypedTrees) -> Resul
             )
             .expect("trait application scope remains valid");
             program
-                .applied_callable_signature(&scope, retained.signature.symbol)
+                .applied_callable_signature(&scope, requirement_symbol)
                 .or_else(|| {
                     program
-                        .trait_machine_signature(retained.signature.symbol)
+                        .trait_machine_signature(requirement_symbol)
                         .map(|(_, signature)| signature)
                 })
                 .cloned()
@@ -464,27 +468,31 @@ pub(crate) fn prepare_named_value(
         }
     };
     let expected = program.runtime_callable_contract(contract).signature.symbol;
-    let node = program.expression_table.expression(value).clone();
-    if let ExpressionNode::MachineValue(mut bound) = node {
-        if program.trait_machine_signature(expected).is_some() && bound.requirement != expected {
-            return Err(Diagnostic::error(
-                "a named callable type requires a selection bound to that exact requirement",
-            )
-            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
-            .with_source_span(program.expression_table.source_span(value)));
+    let path = match program.expression_table.expression(value) {
+        ExpressionNode::MachineValue(bound) => {
+            if program.trait_machine_signature(expected).is_some() && bound.requirement != expected
+            {
+                return Err(Diagnostic::error(
+                    "a named callable type requires a selection bound to that exact requirement",
+                )
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                .with_source_span(program.expression_table.source_span(value)));
+            }
+            // Widening a bound selection to a structural callable type (or passing
+            // it to the same nominal requirement) updates the destination type
+            // while keeping its exact `(machine, requirement)` route intact.
+            if let ExpressionNode::MachineValue(bound) =
+                program.expression_table.expression_mut(value)
+            {
+                bound.type_reference = destination;
+            }
+            program
+                .expression_table
+                .set_construction_required_type_reference(value, destination);
+            return Ok(true);
         }
-        // Widening a bound selection to a structural callable type (or passing
-        // it to the same nominal requirement) updates the destination type
-        // while keeping its exact `(machine, requirement)` route intact.
-        bound.type_reference = destination;
-        *program.expression_table.expression_mut(value) = ExpressionNode::MachineValue(bound);
-        program
-            .expression_table
-            .set_construction_required_type_reference(value, destination);
-        return Ok(true);
-    }
-    let ExpressionNode::Name(path) = node else {
-        return Ok(false);
+        ExpressionNode::Name(path) => *path,
+        _ => return Ok(false),
     };
     if path.symbol.is_valid()
         && program.const_declaration_by_symbol(path.symbol).is_some()
@@ -511,10 +519,6 @@ pub(crate) fn prepare_named_value(
             .set_construction_required_type_reference(value, destination);
         return Ok(true);
     }
-    let names = program
-        .expression_table
-        .name_path_members(path.members)
-        .to_vec();
     let source = named_value_source(program, &path).map_err(|reason| {
         Diagnostic::error(format!(
             "named machine value has no exact implementation requirement: {reason}"
@@ -771,6 +775,10 @@ pub(crate) fn prepare_named_value(
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
+    let names = program
+        .expression_table
+        .name_path_members(path.members)
+        .to_vec();
     let selected = StaticMachineArgument {
         path: names.into_boxed_slice(),
         symbol: entry.symbol,
@@ -779,14 +787,9 @@ pub(crate) fn prepare_named_value(
     };
     let target = machine.symbol;
     let target_name = machine.name.clone();
-    let lifetime_parameters = machine.lifetime_parameters.clone();
-    let application = program.expression_table.retain_static_machine_application(
-        target,
-        target_name,
-        &static_arguments,
-    );
-    if !lifetime_arguments.is_empty() {
-        let bindings = lifetime_parameters
+    let lifetime_bindings = (!lifetime_arguments.is_empty()).then(|| {
+        machine
+            .lifetime_parameters
             .iter()
             .zip(lifetime_arguments.iter())
             .map(
@@ -795,7 +798,14 @@ pub(crate) fn prepare_named_value(
                     argument: argument.clone(),
                 },
             )
-            .collect::<Vec<_>>();
+            .collect::<Vec<_>>()
+    });
+    let application = program.expression_table.retain_static_machine_application(
+        target,
+        target_name,
+        &static_arguments,
+    );
+    if let Some(bindings) = lifetime_bindings {
         program
             .expression_table
             .set_static_machine_application_lifetimes(application, target, &bindings);
@@ -805,24 +815,32 @@ pub(crate) fn prepare_named_value(
         .static_machine_application_mut(application);
     row.lexical_owner = lexical_owner;
     row.binding_declaration = target;
-    let late_segments = program
+    let mut first_late_segment = None;
+    let mut extra_late_segments = Vec::new();
+    for occurrence in program
         .expression_table
         .authored_selection_occurrences(value)
-        .filter(|occurrence| {
-            program
-                .authored_declaration_selections()
-                .get(*occurrence)
-                .is_some_and(|selection| {
-                    selection.kind()
-                        == crate::declaration_selection::AuthoredDeclarationSelectionKind::StaticPathSegment
-                        && selection.target()
-                            == crate::declaration_selection::AuthoredDeclarationSelectionTarget::LateBound(
-                                crate::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedStaticPathSegment,
-                            )
-                })
-        })
-        .collect::<Vec<_>>();
-    for occurrence in late_segments {
+    {
+        if program
+            .authored_declaration_selections()
+            .get(occurrence)
+            .is_some_and(|selection| {
+                selection.kind()
+                    == crate::declaration_selection::AuthoredDeclarationSelectionKind::StaticPathSegment
+                    && selection.target()
+                        == crate::declaration_selection::AuthoredDeclarationSelectionTarget::LateBound(
+                            crate::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedStaticPathSegment,
+                        )
+            })
+        {
+            if first_late_segment.is_none() {
+                first_late_segment = Some(occurrence);
+            } else {
+                extra_late_segments.push(occurrence);
+            }
+        }
+    }
+    for occurrence in first_late_segment.into_iter().chain(extra_late_segments) {
         program
             .finalize_late_bound_authored_declaration_selection(
                 occurrence,
@@ -1378,22 +1396,40 @@ impl CallInventory<'_> {
             }
         }
     }
-    fn owners(&self, expression: typed::expression::ExpressionHandle) -> Vec<usize> {
+    fn push_ordered_expression(&mut self, expression: typed::expression::ExpressionHandle) {
         if matches!(self.owner, CallOwner::Signature { .. }) {
-            return vec![self.scope];
+            self.ordered.push((
+                self.indexes.scopes.owner(self.scope),
+                CallUse::Expression(expression),
+            ));
+            return;
         }
-        let states = self
-            .indexes
-            .expressions
-            .get(expression)
-            .into_iter()
-            .flat_map(|row| row.state_scopes.iter())
-            .filter(|scope| self.indexes.scopes.owner(*scope).symbol() == self.owner.symbol())
-            .collect::<Vec<_>>();
-        if states.is_empty() {
-            vec![self.scope]
-        } else {
-            states
+        let owner_symbol = self.owner.symbol();
+        let mut pushed = false;
+        if let Some(row) = self.indexes.expressions.get(expression) {
+            let (first, rest) = row.state_scopes.parts();
+            if let Some(scope) = first {
+                let scope_owner = self.indexes.scopes.owner(scope);
+                if scope_owner.symbol() == owner_symbol {
+                    self.ordered
+                        .push((scope_owner, CallUse::Expression(expression)));
+                    pushed = true;
+                }
+            }
+            for &scope in rest {
+                let scope_owner = self.indexes.scopes.owner(scope);
+                if scope_owner.symbol() == owner_symbol {
+                    self.ordered
+                        .push((scope_owner, CallUse::Expression(expression)));
+                    pushed = true;
+                }
+            }
+        }
+        if !pushed {
+            self.ordered.push((
+                self.indexes.scopes.owner(self.scope),
+                CallUse::Expression(expression),
+            ));
         }
     }
 }
@@ -1588,13 +1624,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
             .call_node(expression)
             .is_some_and(|call| call.runtime_call.is_some())
         {
-            let owners = self.owners(expression);
-            self.ordered.extend(owners.into_iter().map(|scope| {
-                (
-                    self.indexes.scopes.owner(scope),
-                    CallUse::Expression(expression),
-                )
-            }));
+            self.push_ordered_expression(expression);
         }
     }
     fn statement_handle(&mut self, statement: typed::statement::StatementHandle) {
@@ -1698,6 +1728,7 @@ pub(crate) fn bind_calls_in_cohort(
     uses.extend(inventory.statements);
     let admission = inventory.admission;
     let mut indexes = inventory.indexes;
+    let mut seen = Vec::new();
     for (owner, site) in uses {
         let binding = match site {
             CallUse::Expression(expression) => program
@@ -1735,7 +1766,7 @@ pub(crate) fn bind_calls_in_cohort(
             .with_source_span(program.expression_table.source_span(binding.callee))
         })?;
         let mut carrier = type_reference;
-        let mut seen = Vec::new();
+        seen.clear();
         let contract = loop {
             if !program
                 .type_reference_table
@@ -1930,6 +1961,8 @@ pub(crate) fn admit_types(
     program: &typed::TypedTrees,
     admission: &RuntimeCallableAdmission,
 ) -> Result<(), Diagnostic> {
+    let mut seen = Vec::new();
+    let mut binders = Vec::new();
     for (scopes, reference) in &admission.types {
         let typed::types::TypeReferenceNode::Callable { contract } =
             program.type_reference_table.type_reference(*reference)
@@ -1947,8 +1980,8 @@ pub(crate) fn admit_types(
         }
         let row = program.runtime_callable_contracts.get(*contract);
         let mut owner = row.lexical_owner;
-        let mut seen = Vec::new();
-        let mut binders = Vec::new();
+        seen.clear();
+        binders.clear();
         while owner.is_valid() {
             if seen.contains(&owner) {
                 return Err(
@@ -2081,14 +2114,15 @@ pub(crate) fn validate_pending_token_shapes(
         let later_key = key(later)?;
         // These are the modes retained in the source token-shape key. Lifetime
         // spelling and callable predicates/effects do not separate overloads.
-        let modes = |declaration: &typed::operator::OperatorDefinition| {
-            program
-                .operator_parameters(declaration)
+        let modes_equal = program
+            .operator_parameters(earlier)
+            .iter()
+            .map(|parameter| (parameter.is_mutable, parameter.is_const))
+            .eq(program
+                .operator_parameters(later)
                 .iter()
-                .map(|parameter| (parameter.is_mutable, parameter.is_const))
-                .collect::<Vec<_>>()
-        };
-        if earlier_key == later_key && modes(earlier) == modes(later) {
+                .map(|parameter| (parameter.is_mutable, parameter.is_const)));
+        if earlier_key == later_key && modes_equal {
             let diagnostic = Diagnostic::error(format!(
                 "`{}` binds the fixed operator token `{}` already bound by `{}` for the \
                  same owner and operand shape ({later_key}); a second spelling needs a \
