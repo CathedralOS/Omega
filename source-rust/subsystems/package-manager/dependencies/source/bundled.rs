@@ -88,11 +88,10 @@ impl BuildSourceAcquisitions<'_> {
             .bundled
             .as_ref()
             .expect("opened the installed package catalog");
-        let directory = catalog
-            .directories
-            .binary_search_by(|(candidate, _)| candidate.cmp(name))
+        let directory = lookup_catalog_name(&catalog.directories, name)
+            .ok()
             .map(|pos| &catalog.directories[pos].1)
-            .map_err(|_| {
+            .ok_or_else(|| {
                 format!(
                     "the installed library does not supply bundled package named {}",
                     name.as_str()
@@ -155,6 +154,63 @@ impl AcquiredBuildSource {
     }
 }
 
+fn lookup_catalog_name(
+    directories: &[(PackageName, SourceRelativePath)],
+    name: &PackageName,
+) -> Result<usize, usize> {
+    let Some((last, _)) = directories.last() else {
+        return Err(0);
+    };
+    let last_index = directories.len() - 1;
+    match last.cmp(name) {
+        std::cmp::Ordering::Less => return Err(directories.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match directories[0].0.cmp(name) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        return Err(1);
+    }
+    match directories[1..last_index].binary_search_by(|(candidate, _)| candidate.cmp(name)) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
+fn lookup_sorted_str(seen: &[std::borrow::Cow<'_, str>], key: &str) -> Result<usize, usize> {
+    let Some(last) = seen.last() else {
+        return Err(0);
+    };
+    let last_index = seen.len() - 1;
+    match last.as_ref().cmp(key) {
+        std::cmp::Ordering::Less => return Err(seen.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match seen[0].as_ref().cmp(key) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        return Err(1);
+    }
+    match seen[1..last_index].binary_search_by(|candidate| candidate.as_ref().cmp(key)) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 fn parse_bundled_catalog(text: &str) -> Result<Vec<(PackageName, SourceRelativePath)>, String> {
     let mut directories: Vec<(PackageName, SourceRelativePath)> = Vec::new();
     let mut seen_paths: Vec<std::borrow::Cow<'_, str>> = Vec::new();
@@ -170,35 +226,25 @@ fn parse_bundled_catalog(text: &str) -> Result<Vec<(PackageName, SourceRelativeP
         } else {
             std::borrow::Cow::Owned(directory.as_str().to_owned())
         };
-        if seen_paths
-            .last()
-            .is_none_or(|last| last.as_ref() < path_key.as_ref())
-        {
-            seen_paths.push(path_key);
-        } else {
-            match seen_paths.binary_search_by(|candidate| candidate.as_ref().cmp(path_key.as_ref()))
-            {
-                Ok(_) => {
-                    return Err(format!(
-                        "duplicate directory or name in bundled package catalog row {}",
-                        row_index + 1
-                    ));
-                }
-                Err(pos) => seen_paths.insert(pos, path_key),
+        match lookup_sorted_str(&seen_paths, path_key.as_ref()) {
+            Ok(_) => {
+                return Err(format!(
+                    "duplicate directory or name in bundled package catalog row {}",
+                    row_index + 1
+                ));
             }
+            Err(pos) if pos == seen_paths.len() => seen_paths.push(path_key),
+            Err(pos) => seen_paths.insert(pos, path_key),
         }
-        if directories.last().is_none_or(|(last, _)| last < &name) {
-            directories.push((name, directory));
-        } else {
-            match directories.binary_search_by(|(candidate, _)| candidate.cmp(&name)) {
-                Ok(_) => {
-                    return Err(format!(
-                        "duplicate directory or name in bundled package catalog row {}",
-                        row_index + 1
-                    ));
-                }
-                Err(pos) => directories.insert(pos, (name, directory)),
+        match lookup_catalog_name(&directories, &name) {
+            Ok(_) => {
+                return Err(format!(
+                    "duplicate directory or name in bundled package catalog row {}",
+                    row_index + 1
+                ));
             }
+            Err(pos) if pos == directories.len() => directories.push((name, directory)),
+            Err(pos) => directories.insert(pos, (name, directory)),
         }
     }
     Ok(directories)

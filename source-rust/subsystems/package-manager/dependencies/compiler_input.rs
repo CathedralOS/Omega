@@ -64,7 +64,7 @@ impl<'closure> PackageCompilationScope<'closure> {
         for custody in closure
             .custodies()
             .iter()
-            .filter(|custody| reachable.binary_search(custody.key()).is_ok())
+            .filter(|custody| contains_sorted_key(reachable, custody.key()))
         {
             let binding = PackageSourceBinding::new(
                 custody.key().identity(),
@@ -116,7 +116,7 @@ impl<'closure> PackageCompilationScope<'closure> {
             .graph()
             .packages()
             .iter()
-            .filter(|package| reachable.binary_search(package.source().key()).is_ok())
+            .filter(|package| contains_sorted_key(reachable, package.source().key()))
         {
             let requester = package.source().key().identity();
             let custody = closure.custody(package.source().key()).ok_or_else(|| {
@@ -189,6 +189,30 @@ impl<'closure> PackageCompilationScope<'closure> {
         PackageCompilationInputs::new(root.identity(), root_role, packages, dependencies)?
             .with_dependency_acquisitions(acquisitions)
     }
+}
+
+fn contains_sorted_key<T: Ord>(sorted: &[T], target: &T) -> bool {
+    let Some(first) = sorted.first() else {
+        return false;
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match sorted[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return false;
+    }
+    sorted[1..last_index].binary_search(target).is_ok()
 }
 
 fn binding_with_canonical_source_metadata(

@@ -205,6 +205,47 @@ machine find_sorted_role_slot(
     }
 }
 
+machine find_sorted_role_slot_fast(
+    seen_roles: @[u64],
+    seen_count: u64,
+    target_role: u64
+) -> u64
+    requires seen_count <= seen_roles.length
+{
+    match seen_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_index: u64 = seen_count - 1u64;
+            let last_role: u64 = seen_roles[last_index];
+            match last_role < target_role {
+                true -> seen_count,
+                false -> {
+                    match last_role == target_role {
+                        true -> last_index,
+                        false -> {
+                            match last_index == 0u64 {
+                                true -> 0u64,
+                                false -> {
+                                    let first_role: u64 = seen_roles[0u64];
+                                    match first_role >= target_role {
+                                        true -> 0u64,
+                                        false -> {
+                                            match last_index == 1u64 {
+                                                true -> 1u64,
+                                                false -> find_sorted_role_slot(seen_roles, seen_count, target_role, 1u64, last_index, last_index - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine shift_roles_right(
     seen_roles: @mutable [u64],
     insert_position: u64,
@@ -233,7 +274,7 @@ machine insert_sorted_role(
 ) -> bool
     requires seen_count < seen_roles.length
 {
-    let raw_slot: u64 = find_sorted_role_slot(seen_roles, seen_count, role, 0u64, seen_count, seen_count);
+    let raw_slot: u64 = find_sorted_role_slot_fast(seen_roles, seen_count, role);
     let insert_position: u64 = match raw_slot <= seen_count {
         true -> raw_slot,
         false -> seen_count
