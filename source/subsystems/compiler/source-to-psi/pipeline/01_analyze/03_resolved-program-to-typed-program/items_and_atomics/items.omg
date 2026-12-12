@@ -62,9 +62,7 @@ public machine bind_cleanup_lifetimes(
     machine_lifetime_params: @[u32],
     authored_lifetime_args: @[u32],
     out_bindings: @mutable [CleanupLifetimeBinding]
-) -> CleanupBindOutcome
-    terminates?
-{
+) -> CleanupBindOutcome {
     match authored_lifetime_args.length == 0u64 {
         true -> CleanupBindOutcome { status: 0u8, bound_count: 0u32, looked_up_machine: false },
         false -> {
@@ -98,7 +96,6 @@ machine write_cleanup_bindings(
     requires params.length == authored_lifetime_args.length
     requires params.length <= out_bindings.length
     requires params.length <= 4294967295u64
-    terminates?
 {
     walk(params, authored_lifetime_args, out_bindings, 0u64)
 
@@ -112,7 +109,7 @@ machine write_cleanup_bindings(
         requires params.length <= out_bindings.length
         requires params.length <= 4294967295u64
         requires pos <= params.length
-        terminates?
+        terminates by params.length - pos
     {
         transition pos < params.length {
             true -> {
@@ -155,9 +152,7 @@ public data ConformanceBindOutcome [copy] {
 machine find_lifetime_ordinal(
     binders: @[u32],
     target: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     walk(binders, target, 0u64)
 
     machine walk(
@@ -166,7 +161,7 @@ machine find_lifetime_ordinal(
         pos: u64
     ) -> u32
         requires pos <= binders.length
-        terminates?
+        terminates by binders.length - pos
     {
         transition pos < binders.length {
             true ->
@@ -188,9 +183,7 @@ public machine validate_conformance_target_and_bind_lifetimes(
     conformance_lifetime_params: @[u32],
     trait_lifetime_args: @[u32],
     out_ordinals: @mutable [u32]
-) -> ConformanceBindOutcome
-    terminates?
-{
+) -> ConformanceBindOutcome {
     match target_is_transparent_refinement {
         true -> ConformanceBindOutcome { status: 1u8, ordinal_count: 0u32 },
         false ->
@@ -212,7 +205,6 @@ machine bind_conformance_ordinals(
 ) -> ConformanceBindOutcome
     requires trait_lifetime_args.length <= out_ordinals.length
     requires trait_lifetime_args.length <= 4294967295u64
-    terminates?
 {
     walk(conformance_lifetime_params, trait_lifetime_args, out_ordinals, 0u64)
 
@@ -225,7 +217,7 @@ machine bind_conformance_ordinals(
         requires trait_lifetime_args.length <= out_ordinals.length
         requires trait_lifetime_args.length <= 4294967295u64
         requires pos <= trait_lifetime_args.length
-        terminates?
+        terminates by trait_lifetime_args.length - pos
     {
         transition pos < trait_lifetime_args.length {
             true -> {

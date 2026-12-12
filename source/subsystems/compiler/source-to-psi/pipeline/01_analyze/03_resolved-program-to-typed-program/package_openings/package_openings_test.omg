@@ -3,8 +3,7 @@ use reborrow_and_call_authority.omg;
 
 public trait Stage03PackageOpeningsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_copy_history_relation_across_assignments_and_join()
     satisfies Stage03PackageOpeningsTests::run
     crashes? Trap
-    terminates?
 {
     // Point 0: Assign place 2 = place 1 (prev: ABSENT)
     // Point 1: Assign place 3 = place 1 (prev: 0)
@@ -99,7 +97,6 @@ public machine test_copy_history_relation_across_assignments_and_join()
 public machine test_opening_survival_and_named_opening_conflicts()
     satisfies Stage03PackageOpeningsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|copy_history_and_invalidation|::opening_survives_invalidation(true, false, true, true), true);
     assert_equal_bool(|copy_history_and_invalidation|::opening_survives_invalidation(false, true, false, false), true);
@@ -118,7 +115,6 @@ public machine test_opening_survival_and_named_opening_conflicts()
 public machine test_closed_call_authority_and_scalar_buffer_peeling()
     satisfies Stage03PackageOpeningsTests::run
     crashes? Trap
-    terminates?
 {
     let clean_callee: |reborrow_and_call_authority|::CallableAuthoritySummary = |reborrow_and_call_authority|::CallableAuthoritySummary {
         is_callable_contract: true,
@@ -180,7 +176,6 @@ public machine test_closed_call_authority_and_scalar_buffer_peeling()
 public machine test_reborrowed_opening_selection_across_arguments()
     satisfies Stage03PackageOpeningsTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|reborrow_and_call_authority|::CallArgumentReborrowRow; 2];
     rows[0u64] = |reborrow_and_call_authority|::CallArgumentReborrowRow {
