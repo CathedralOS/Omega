@@ -5,7 +5,7 @@ for one body at a time to pass through a mutable compiler table. Give each
 expensive, independent unit its own output, then let workers take the largest
 ready units first. Keep the simple sequential path wherever it wins.
 
-**Draft for the Rust compiler.** The observations below refer to
+**Draft for the Rust compiler.** The initial audit used
 [091d61e92ce](https://github.com/CathedralOS/Omega/tree/091d61e92ce/source-rust).
 The experiments propose no change to language semantics, validation scope,
 proof budgets or artifact formats. A large Rust storage rewrite needs [owner
@@ -15,12 +15,25 @@ and measurements settle the remaining experiments. The
 background. The [earlier visual comparison](https://squalr-omega-parallelism.zcanann.chatgpt.site)
 illustrates the ownership idea.
 
-## The decision to make first
+## Decisions after the first measurements
 
-Start with **Psi 04 caller preparation** and **Psi 05 machine lowering**.
-Both expose useful experiments before we change arena ownership. Measure
-resolution and typing on the same runs. Pilot a body split there only if
-the time at stake warrants changing how the compiler stores bodies.
+Keep the import wavefront, worker pool, machine priorities and batch limits.
+In the measured runs, Psi 04 spent most of its caller sharing time in
+nested compiler work. Psi 05 and 06 left little time to recover at the
+ends of their parallel batches. The useful local changes removed work
+around those batches and in earlier serial passes.
+
+| Stage | What the next consumer can use directly |
+| --- | --- |
+| [Psi 02](https://github.com/CathedralOS/Omega/pull/14168) | Resolution borrows pending bodies by position in request order, then compacts the remaining rows in place. |
+| [Psi 03](https://github.com/CathedralOS/Omega/pull/14135) | Typing consumes the source-ordered symbols found during retained declaration validation. |
+| [Psi 05](https://github.com/CathedralOS/Omega/pull/14147) | Each witness job fills its own row. The wave consumes those slots in order without scattering group results. |
+| [Psi 06](https://github.com/CathedralOS/Omega/pull/14062) | The evidence pass builds the final machine table from completed slots in machine order. |
+
+The stage sections below give conditions for reopening each decision.
+Resolution, typing and body discovery still have serial walks. A broader
+split would need a profile showing how much time is in independently
+ready bodies and a way to preserve shared identities without copying arenas.
 
 | Observed limit | First response |
 | --- | --- |
@@ -114,8 +127,29 @@ In particular, the file journal check includes three Product judgments.
   source judgments. The two emission intervals totaled 106 ms. Overlapping
   only those intervals could save at most 50 ms. The x86-64 images were
   byte-identical across all worker counts and the dual-target build.
-  These cases leave large test cohorts and dependency joins open for
-  separate measurement.
+  The file journal build emitted one body object. That leaves little
+  scope here for overlapping root and private object emission.
+
+### Larger batches and dependency joins
+
+At the same revision, a four-worker Foundation build reached 69
+plans and 2,346 comparisons. The comparisons took 59 µs against 65.4 ms
+of judgment. Even this larger group gave little reason to build an index.
+
+With `OMEGA_TEST_TIMINGS=1` and the same settings, run `build --tests`
+on `source/subsystems/compiler/foundation/build.omg`. The 51 registered
+tests passed on Psi and native at one and four workers. Single runs took
+60.62 and 31.18 s, respectively. Selection of 1,230 functions took 383
+and 119 ms. Four workers spent a combined 284 µs setting up catalogs.
+The cohort image interval fell from 5.743 to 3.233 s. It includes ordered
+staging, publication and validation. Isolate copying within that interval
+before trading the worker-sized memory bound for more concurrent images.
+
+The four-worker codegen build spent 4.43 of 8.05 s in the dependency
+join. [The join](../../../source-rust/subsystems/package-manager/project/project.rs)
+can include acquisition, reuse or execution and graph checks. The root
+requested one bundled `system` dependency. There were no siblings to run
+together. Profile the work inside the join before treating it as idle time.
 
 ## What the data should make easy
 
@@ -246,9 +280,10 @@ one ready body or reconciliation costs more than the walk saves.
 ### Psi 03 typing — share signatures and own the body tables
 
 [Typing](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) handles both new declarations and retained
-machines whose bodies were deferred. First measure the cost of locating those
-machines and copying retained storage. For sparse completions try a dense
-list of affected ordinals in source order before changing the representation.
+machines whose bodies were deferred. Validation now records selected
+symbols in source order, so sparse completion skips a second membership
+scan. The cast pass reuses the sorted index. Measure the remaining cost
+of copying retained storage before changing its representation.
 
 For wide batches, freeze signatures and known type identities. Pilot local
 expression and statement rows for already declared bodies, weighted by
@@ -292,20 +327,20 @@ constraints. Reject a design that requires cloning the typed program per job.
 Reading one body can add callees. Once discovery finishes,
 [lowering the discovered bodies](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/elaboration/program.rs) already has
 independent machine jobs when parallelism is enabled and at least 32 bodies
-are present. Try these changes separately, cheapest first.
+are present. Keep that threshold on the evidence above. Revisit these
+choices separately if a different workload exposes a bottleneck.
 
 1. Compare the fixed cutoff with a decision based on total statements and
    the largest body. Try large bodies first on uneven rosters. Compare a
    handful of substantial machines with many small wrappers and check
    31 versus 32 bodies. Keep the cutoff if a better estimate needs a new
    tree walk or fails to improve elapsed time.
-2. [Witness preparation](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) collects stubbed
-   results before dispatching concrete rows in the same wave. Despite the
-   comment above `prepare_witnesses`, both groups can run in parallel
-   internally. If mixed waves leave workers idle, try a single list with a
-   per-row summary choice and original slot. Limit simultaneous concrete
-   closures by memory. Finish the wave in row order before exposing new
-   witnesses. Compare mixed, all-concrete and single-row waves.
+2. [Witness preparation](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs)
+   processes stubbed rows before concrete rows. Both groups can run
+   internally in parallel. A homogeneous wave visits its slots once.
+   A mixed wave visits them twice to preserve the group boundary without
+   building index lists. Consider concurrent groups only if costly mixed
+   waves strand workers and the live closures fit the memory budget.
 3. If reading dominates, isolate a snapshot of ready signatures. Read bodies
    into local rows with ordered lists of discovered callees. The owner
    assigns machine IDs in existing discovery order, resolves scalar
