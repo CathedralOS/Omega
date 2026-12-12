@@ -270,3 +270,104 @@ public machine classify_packed_128_route(
             }
     }
 }
+
+public data WideVectorExecutionTier [copy] {
+    case Avx512Zmm;
+    case Avx2Ymm256;
+    case Vector128Chunks;
+}
+
+public data WideVectorDispatchPlan [copy] {
+    tier: WideVectorExecutionTier;
+    vector_bytes: u64;
+    chunk_count: u64;
+    needs_destructive_accumulator_copy: bool;
+}
+
+// Mirrors fail-fast argument admission in `packed_f32x8`, `packed_int256`, and `packed_integer`.
+public machine validate_packed_argument_preconditions(
+    argument_is_shared_borrow: bool,
+    argument_place_id: u64,
+    result_place_id: u64,
+    actual_byte_size: u64,
+    expected_byte_size: u64
+) -> bool {
+    argument_is_shared_borrow && argument_place_id != result_place_id && actual_byte_size == expected_byte_size
+}
+
+// Mirrors `packed_f32x8.rs::emit_f32x8` + `emit_zmm_operation` tier selection across 256-bit and 512-bit float ops.
+public machine plan_wide_float_dispatch(
+    is_wide_512: bool,
+    input_count: u64,
+    has_avx512f: bool,
+    has_vector256: bool
+) -> WideVectorDispatchPlan {
+    let vector_bytes: u64 = match is_wide_512 {
+        true -> 64u64,
+        false -> 32u64
+    };
+    match is_wide_512 && has_avx512f {
+        true ->
+            WideVectorDispatchPlan {
+                tier: WideVectorExecutionTier::Avx512Zmm,
+                vector_bytes: 64u64,
+                chunk_count: 1u64,
+                needs_destructive_accumulator_copy: input_count == 3u64
+            },
+        false ->
+            match has_vector256 {
+                true ->
+                    WideVectorDispatchPlan {
+                        tier: WideVectorExecutionTier::Avx2Ymm256,
+                        vector_bytes: vector_bytes,
+                        chunk_count: vector_bytes / 32u64,
+                        needs_destructive_accumulator_copy: false
+                    },
+                false ->
+                    WideVectorDispatchPlan {
+                        tier: WideVectorExecutionTier::Vector128Chunks,
+                        vector_bytes: vector_bytes,
+                        chunk_count: vector_bytes / 16u64,
+                        needs_destructive_accumulator_copy: false
+                    }
+            }
+    }
+}
+
+// Mirrors `packed_int256.rs::emit_int256` tier selection across 256-bit and 512-bit integer ops.
+public machine plan_wide_int_dispatch(
+    is_wide_512_usdot: bool,
+    has_avx512_vnni: bool,
+    has_vector256: bool
+) -> WideVectorDispatchPlan {
+    let vector_bytes: u64 = match is_wide_512_usdot {
+        true -> 64u64,
+        false -> 32u64
+    };
+    match is_wide_512_usdot && has_avx512_vnni {
+        true ->
+            WideVectorDispatchPlan {
+                tier: WideVectorExecutionTier::Avx512Zmm,
+                vector_bytes: 64u64,
+                chunk_count: 1u64,
+                needs_destructive_accumulator_copy: true
+            },
+        false ->
+            match has_vector256 {
+                true ->
+                    WideVectorDispatchPlan {
+                        tier: WideVectorExecutionTier::Avx2Ymm256,
+                        vector_bytes: vector_bytes,
+                        chunk_count: vector_bytes / 32u64,
+                        needs_destructive_accumulator_copy: false
+                    },
+                false ->
+                    WideVectorDispatchPlan {
+                        tier: WideVectorExecutionTier::Vector128Chunks,
+                        vector_bytes: vector_bytes,
+                        chunk_count: vector_bytes / 16u64,
+                        needs_destructive_accumulator_copy: false
+                    }
+            }
+    }
+}
