@@ -5127,7 +5127,22 @@ public machine evaluate_layout_constant(
     }
 }
 
-// Standalone acyclic atom lowerer (no parens/match/prefix; postfix `as` handled here).
+machine finish_atom(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    atom: |lcor|::ExprResult,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    transition atom.val_id > 0 && atom.next_tok < 4093 && |lcor|::tok_kind(ts, atom.next_tok) == |lex|::TOK_AS {
+        true -> |lcst|::apply_cast(src, prog, ts, atom, |psi|::TY_NONE, base, ir),
+        _ -> atom
+    }
+}
+
 public machine lower_simple_atom(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -5155,10 +5170,7 @@ public machine lower_simple_atom(
         true -> |llfp|::aggregate_projection(src, prog, @ts.tokens[..], ts.count, i, base, aggregate, base_exp, ir),
         _ -> dispatch_atom(src, prog, mono, prov, ts, i, k0, k1, base, base_exp, ir)
     };
-    transition base_res.val_id > 0 && base_res.next_tok < 4093 && |lcor|::tok_kind(ts, base_res.next_tok) == |lex|::TOK_AS {
-        true -> |lcst|::apply_cast(src, prog, ts, base_res, |psi|::TY_NONE, base, ir),
-        _ -> base_res
-    }
+    finish_atom(src, prog, ts, base_res, base, ir)
     machine dispatch_atom(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -5392,10 +5404,7 @@ public machine lower_simple_atom(
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let b_res: |lcor|::ExprResult = |lcst|::lower_borrow_expr(src, prog, ts, i + 2, base, |psi|::TY_NONE, ir);
-        let c_res: |lcor|::ExprResult = match b_res.val_id > 0 && b_res.next_tok < 4093 && |lcor|::tok_kind(ts, b_res.next_tok) == |lex|::TOK_AS {
-            true -> |lcst|::apply_cast(src, prog, ts, b_res, |psi|::TY_NONE, base, ir),
-            _ -> b_res
-        };
+        let c_res: |lcor|::ExprResult = finish_atom(src, prog, ts, b_res, base, ir);
         let ok_rp: bool = c_res.val_id > 0 && c_res.val_id < |psi|::MAX_VALS && c_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, c_res.next_tok) == |lex|::TOK_RPAREN
             && |psi|::is_borrow_type(c_res.type_id);
         let ety: u16 = match ok_rp {
@@ -6782,17 +6791,12 @@ public machine lower_pratt_expr(
             type_id: state.type_id,
             next_tok: state.tok
         };
-        transition atom.val_id > 0 && atom.next_tok < 4093 && |lcor|::tok_kind(ts, atom.next_tok) == |lex|::TOK_AS {
-            true -> {
-                let cast: |lcor|::ExprResult = |lcst|::apply_cast(src, prog, ts, atom, |psi|::TY_NONE, base, ir);
-                |lcor|::PrattState {
-                    mode: 1,
-                    tok: cast.next_tok,
-                    val_id: cast.val_id,
-                    type_id: cast.type_id
-                }
-            },
-            _ -> state
+        let result: |lcor|::ExprResult = finish_atom(src, prog, ts, atom, base, ir);
+        |lcor|::PrattState {
+            mode: 1,
+            tok: result.next_tok,
+            val_id: result.val_id,
+            type_id: result.type_id
         }
     }
 

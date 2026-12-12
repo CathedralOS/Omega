@@ -166,15 +166,8 @@ machine split(
     terminates?
 {
     let pos: u64 = frame.position;
-    let branch: u64 = match condition > 0 {
-        true -> |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_BOOL, arg0: condition, src_tok: pos,.. }, pos),
-        _ -> 0
-    };
-    let arm: u64 = match branch > 0 && |psi|::close_block(body, branch, pos) {
-        true -> |psi|::open_block(body, pos),
-        _ -> 0
-    };
-    transition arm > 0 && patch(body, branch, arm, on_true) {
+    let branch: u64 = |core|::open_match_arm(body, condition, on_true, pos);
+    transition branch > 0 {
         true -> {
             frame.branch = branch;
             frame.on_true = on_true;
@@ -182,20 +175,6 @@ machine split(
             operand(token)
         },
         _ -> reject(body, pos)
-    }
-}
-
-machine patch(
-    body: @mutable |psi|::TerminalMachine,
-    branch: u64,
-    block: u64,
-    on_true: bool
-) -> bool
-    terminates?
-{
-    match on_true {
-        true -> |psi|::patch_branch_true(body, branch, block),
-        _ -> |psi|::patch_branch_false(body, branch, block)
     }
 }
 
@@ -262,7 +241,7 @@ machine finish_arm(
                     frame.phase = JOINED;
                     |core|::PrattState { mode: 1, tok: token + 1, val_id: result, type_id: ty }
                 },
-                frame.branch != 0 && patch(body, frame.branch, block, !frame.on_true) -> next_arm(source, program, tokens, token, base, frame, body),
+                frame.branch != 0 && |core|::patch_remaining_edge(body, frame.branch, block) -> next_arm(source, program, tokens, token, base, frame, body),
                 _ -> reject(body, pos)
             }
         }

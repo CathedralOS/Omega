@@ -4735,7 +4735,54 @@ public machine is_infix_op_tok(
     infix_bp(k) > 0 || k == |lex|::TOK_AS
 }
 
-// Standalone acyclic reducer for one popped ExprFrame.
+// Preserve the identity of a Boolean scrutinee across every test. The
+// matching edge enters this arm and the other edge stays open until the
+// arm has been lowered. A false pattern needs no second comparison.
+public machine open_match_arm(
+    body: @mutable |psi|::TerminalMachine,
+    condition: u64,
+    on_true: bool,
+    position: u64
+) -> u64
+    terminates?
+{
+    let branch: u64 = match condition > 0 {
+        true -> |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_BOOL, arg0: condition, src_tok: position,.. }, position),
+        _ -> 0
+    };
+    let arm_block: u64 = match branch > 0 && |psi|::close_block(body, branch, position) {
+        true -> |psi|::open_block(body, position),
+        _ -> 0
+    };
+    transition {
+        arm_block == 0 -> 0,
+        on_true && |psi|::patch_branch_true(body, branch, arm_block) -> branch,
+        !on_true && |psi|::patch_branch_false(body, branch, arm_block) -> branch,
+        _ -> 0
+    }
+}
+
+public machine patch_remaining_edge(
+    body: @mutable |psi|::TerminalMachine,
+    branch: u64,
+    target: u64
+) -> bool
+    terminates?
+{
+    transition branch > 0 && branch <= body.inst_count && branch < |psi|::MAX_INSTS {
+        true -> {
+            let split: |psi|::Inst = body.insts[branch];
+            transition {
+                split.op != |psi|::OP_BRANCH -> false,
+                split.arg1 == 0 && split.imm != 0 -> |psi|::patch_branch_true(body, branch, target),
+                split.imm == 0 && split.arg1 != 0 -> |psi|::patch_branch_false(body, branch, target),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 public machine patch_jump_list(
     jmps: @[u16; 256],
     cnt: u64,
