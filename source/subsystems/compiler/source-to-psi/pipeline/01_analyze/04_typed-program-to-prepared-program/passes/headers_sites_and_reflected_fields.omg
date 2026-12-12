@@ -103,9 +103,7 @@ machine conformance_is_demanded(
     conf: ConformanceDecl,
     rows: @[ConformanceRowDecl],
     demanded_mask: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match bit_set(demanded_mask, conf.symbol) {
         true -> true,
         _ -> scan(conf.row_start as u64, conf.row_len as u64, 0u64, rows, demanded_mask)
@@ -119,7 +117,7 @@ machine conformance_is_demanded(
         demanded_mask: u64
     ) -> bool
         requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len
-        terminates?
+        terminates by len - idx
     {
         transition idx < len {
             true -> {
@@ -149,7 +147,6 @@ machine push_conformance_row_requests(
 ) -> u64
     requires start <= 4294967295u64 && len <= 4294967295u64 && req_len <= requests_out.length
     ensures result <= requests_out.length
-    terminates?
 {
     walk(conf_symbol, start, len, 0u64, conf_rows, closed_req_mask, requests_out, req_len)
 
@@ -165,7 +162,7 @@ machine push_conformance_row_requests(
     ) -> u64
         requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len && req_len <= requests_out.length
         ensures result <= requests_out.length
-        terminates?
+        terminates by len - idx
     {
         transition idx < len {
             true -> {
@@ -205,7 +202,6 @@ machine push_machine_edge_requests(
 ) -> u64
     requires start <= 4294967295u64 && len <= 4294967295u64 && req_len <= requests_out.length
     ensures result <= requests_out.length
-    terminates?
 {
     walk(machine_symbol, start, len, 0u64, machine_edges, closed_req_mask, requests_out, req_len)
 
@@ -221,7 +217,7 @@ machine push_machine_edge_requests(
     ) -> u64
         requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len && req_len <= requests_out.length
         ensures result <= requests_out.length
-        terminates?
+        terminates by len - idx
     {
         transition idx < len {
             true -> {
@@ -263,7 +259,6 @@ machine scan_conformances_pass(
 ) -> ConfPassResult
     ensures result.req_len <= requests_out.length
     ensures result.conf_root_len <= conf_roots.length
-    terminates?
 {
     walk(conformances, conf_rows, original_conformances, has_demanded, demanded_mask, closed_req_mask, 0u64, requests_out, 0u64, conf_roots, 0u64)
 
@@ -283,7 +278,7 @@ machine scan_conformances_pass(
         requires ci <= conformances.length && req_len <= requests_out.length && conf_root_len <= conf_roots.length
         ensures result.req_len <= requests_out.length
         ensures result.conf_root_len <= conf_roots.length
-        terminates?
+        terminates by conformances.length - ci
     {
         transition ci < conformances.length {
             true -> {
@@ -360,7 +355,6 @@ machine scan_machines_pass(
     requires req_len <= requests_out.length
     ensures result.request_count <= requests_out.length
     ensures result.root_count <= roots_out.length
-    terminates?
 {
     walk(machines, machine_edges, original_machines, has_demanded, demanded_mask, closed_req_mask, 0u64, requests_out, req_len, roots_out, 0u64)
 
@@ -380,7 +374,7 @@ machine scan_machines_pass(
         requires mi <= machines.length && req_len <= requests_out.length && root_len <= roots_out.length
         ensures result.request_count <= requests_out.length
         ensures result.root_count <= roots_out.length
-        terminates?
+        terminates by machines.length - mi
     {
         transition mi < machines.length {
             true -> {
@@ -447,7 +441,6 @@ machine append_u32_slice(
 ) -> u64
     requires src_len <= src.length && dst_len <= dst.length
     ensures result <= dst.length
-    terminates?
 {
     walk(src, src_len, 0u64, dst, dst_len)
 
@@ -460,7 +453,7 @@ machine append_u32_slice(
     ) -> u64
         requires src_len <= src.length && ki <= src_len && dst_len <= dst.length
         ensures result <= dst.length
-        terminates?
+        terminates by src_len - ki
     {
         transition ki < src_len {
             true -> {
@@ -498,7 +491,6 @@ public machine plan_conformance_headers(
     requires machines.length <= 4294967295u64
     ensures result.request_count <= requests_out.length
     ensures result.root_count <= roots_out.length
-    terminates?
 {
     mutable conf_roots: [u32; 16] = [
         0u32,
@@ -583,7 +575,6 @@ machine seen_contains(
     needle: u32
 ) -> bool
     requires seen_len <= seen.length
-    terminates?
 {
     scan(seen, seen_len, 0u64, needle)
 
@@ -594,7 +585,7 @@ machine seen_contains(
         needle: u32
     ) -> bool
         requires idx <= seen_len && seen_len <= seen.length
-        terminates?
+        terminates by seen_len - idx
     {
         transition idx < seen_len {
             true ->
@@ -613,9 +604,7 @@ public machine is_finite_family_machine_value(
     type_refs: @[|ifam|::TypeRefNode],
     finite_contract_mask: u64,
     carrier: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let c0: u64 = carrier as u64;
     match c0 < type_refs.length {
         false -> false,
@@ -644,7 +633,7 @@ public machine is_finite_family_machine_value(
         steps: u64
     ) -> bool
         requires seen_len <= seen.length && steps <= 8u64
-        terminates?
+        terminates by 8u64 - steps
     {
         transition steps < 8u64 {
             true -> {
@@ -731,7 +720,6 @@ machine record_expr_site(
 ) -> u64
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
 {
     let idx: u64 = handle as u64;
     match idx < exprs.length && out_len < out.length {
@@ -789,7 +777,6 @@ machine scan_stmt_sites_pass(
 ) -> u64
     requires stmts.length <= 4294967295u64
     ensures result <= out.length
-    terminates?
 {
     walk(stmts, exprs, type_refs, finite_contract_mask, 0u64, out, 0u64)
 
@@ -804,7 +791,7 @@ machine scan_stmt_sites_pass(
     ) -> u64
         requires stmts.length <= 4294967295u64 && si <= stmts.length && out_len <= out.length
         ensures result <= out.length
-        terminates?
+        terminates by stmts.length - si
     {
         transition si < stmts.length {
             true -> {
@@ -848,7 +835,6 @@ machine scan_clause_sites_pass(
 ) -> u64
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
 {
     walk(exprs, symbols, machine_summaries, clauses, 0u64, out, out_len)
 
@@ -863,7 +849,7 @@ machine scan_clause_sites_pass(
     ) -> u64
         requires ci <= clauses.length && out_len <= out.length
         ensures result <= out.length
-        terminates?
+        terminates by clauses.length - ci
     {
         transition ci < clauses.length {
             true -> {
@@ -923,7 +909,6 @@ public machine collect_machine_call_sites(
 ) -> u64
     requires stmts.length <= 4294967295u64
     ensures result <= out.length
-    terminates?
 {
     let after_stmts: u64 = scan_stmt_sites_pass(stmts, exprs, type_refs, finite_contract_mask, out);
     scan_clause_sites_pass(exprs, symbols, machine_summaries, clauses, out, after_stmts)
@@ -943,7 +928,6 @@ public machine plan_runtime_argument_prefix(
 ) -> RuntimeArgPlan
     requires binding_kinds.length == binding_exprs.length
     ensures result.promoted_count <= prefix_out.length
-    terminates?
 {
     scan(binding_kinds, binding_exprs, 0u64, prefix_out, 0u64)
 
@@ -956,7 +940,7 @@ public machine plan_runtime_argument_prefix(
     ) -> RuntimeArgPlan
         requires binding_kinds.length == binding_exprs.length && idx <= binding_kinds.length && count <= prefix_out.length
         ensures result.promoted_count <= prefix_out.length
-        terminates?
+        terminates by binding_kinds.length - idx
     {
         transition idx < binding_kinds.length {
             true -> {
@@ -1012,7 +996,6 @@ public machine classify_application_site(
     binding_kinds: @[u8]
 ) -> u8
     requires param_kinds.length == binding_kinds.length
-    terminates?
 {
     match info.selected_otherwise {
         true -> APP_ACTION_SKIP,
@@ -1053,7 +1036,7 @@ public machine classify_application_site(
         has_open: bool
     ) -> u8
         requires param_kinds.length == binding_kinds.length && idx <= param_kinds.length
-        terminates?
+        terminates by param_kinds.length - idx
     {
         transition idx < param_kinds.length {
             true -> {
@@ -1123,9 +1106,7 @@ public data ReflectionSiteMatch [copy] {
 public machine lookup_reflection_target(
     targets: @[ReflectionTargetEntry],
     symbol: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(targets, 0u64, symbol)
 
     machine scan(
@@ -1134,7 +1115,7 @@ public machine lookup_reflection_target(
         symbol: u32
     ) -> u8
         requires idx <= targets.length
-        terminates?
+        terminates by targets.length - idx
     {
         transition idx < targets.length {
             true ->
@@ -1151,9 +1132,7 @@ public machine lookup_reflection_target(
 public machine find_reflection_site(
     stmts: @[StmtNodeRow],
     targets: @[ReflectionTargetEntry]
-) -> ReflectionSiteMatch
-    terminates?
-{
+) -> ReflectionSiteMatch {
     scan(stmts, targets, 0u64)
 
     machine scan(
@@ -1162,7 +1141,7 @@ public machine find_reflection_site(
         idx: u64
     ) -> ReflectionSiteMatch
         requires idx <= stmts.length
-        terminates?
+        terminates by stmts.length - idx
     {
         transition idx < stmts.length {
             true -> {
@@ -1210,7 +1189,6 @@ public machine plan_record_field_expansion(
     included_fields_out: @mutable [u32]
 ) -> RecordExpansionPlan
     ensures result.included_field_count <= included_fields_out.length
-    terminates?
 {
     match is_applied_or_quotient {
         true -> RecordExpansionPlan {
@@ -1266,7 +1244,7 @@ public machine plan_record_field_expansion(
     ) -> RecordExpansionPlan
         requires idx <= members.length && out_len <= included_fields_out.length
         ensures result.included_field_count <= included_fields_out.length
-        terminates?
+        terminates by members.length - idx
     {
         transition idx < members.length {
             true -> {

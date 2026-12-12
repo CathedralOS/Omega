@@ -157,7 +157,6 @@ public machine close_declared_conformance_apps(
 ) -> ConformanceAppCloseResult
     requires conf_len <= conf_table.length
     ensures result.next_table_len <= conf_table.length
-    terminates?
 {
     walk(conf_templates, type_refs, arg_pool, roots, 0u64, conf_table, conf_len, next_gen_sym, 0u32, 0u32)
 
@@ -175,7 +174,7 @@ public machine close_declared_conformance_apps(
     ) -> ConformanceAppCloseResult
         requires i <= roots.length && conf_len <= conf_table.length
         ensures result.next_table_len <= conf_table.length
-        terminates?
+        terminates by roots.length - i
     {
         transition i < roots.length {
             true -> {
@@ -269,9 +268,7 @@ public machine check_callable_param_binding(
     declaration: u32,
     param_kinds: @[u8],
     arg_count: u64
-) -> RequirementBindResult
-    terminates?
-{
+) -> RequirementBindResult {
     match param_kinds.length != arg_count {
         true -> RequirementBindResult {
                 status: REQ_REJECT_ARITY,
@@ -311,7 +308,7 @@ public machine check_callable_param_binding(
         max_kind: u8
     ) -> bool
         requires i <= kinds.length
-        terminates?
+        terminates by kinds.length - i
     {
         transition i < kinds.length {
             true ->
@@ -328,9 +325,7 @@ public machine check_requirement_value_binding(
     declaration: u32,
     param_kinds: @[u8],
     arg_count: u64
-) -> RequirementBindResult
-    terminates?
-{
+) -> RequirementBindResult {
     match all_const_or_value(param_kinds, 0u64) {
         false -> RequirementBindResult {
                 status: REQ_SKIPPED,
@@ -361,7 +356,7 @@ public machine check_requirement_value_binding(
         i: u64
     ) -> bool
         requires i <= kinds.length
-        terminates?
+        terminates by kinds.length - i
     {
         transition i < kinds.length {
             true ->
@@ -380,9 +375,7 @@ public machine check_requirement_value_binding(
 public machine find_provider_method_range(
     rows: @[ProviderMethodRow],
     target_requirement: u32
-) -> ProviderMatchRange
-    terminates?
-{
+) -> ProviderMatchRange {
     let start: u64 = lower_bound(rows, target_requirement, 0u64, rows.length);
     let end: u64 = scan_end(rows, target_requirement, start);
     ProviderMatchRange { start: start, count: end - start }
@@ -395,17 +388,27 @@ public machine find_provider_method_range(
     ) -> u64
         requires lo <= hi && hi <= rows.length
         ensures result <= rows.length
-        terminates?
+        terminates by hi - lo
     {
-        transition lo < hi {
-            true -> {
+        match lo == hi {
+            true -> lo,
+            false -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 match rows[mid].requirement < target {
-                    true -> lower_bound(rows, target, mid + 1u64, hi),
-                    _ -> lower_bound(rows, target, lo, mid)
+                    true -> {
+                        let next_lo: u64 = mid + 1u64;
+                        match hi - next_lo < hi - lo {
+                            true -> lower_bound(rows, target, next_lo, hi),
+                            false -> lo
+                        }
+                    },
+                    false ->
+                        match mid - lo < hi - lo {
+                            true -> lower_bound(rows, target, lo, mid),
+                            false -> lo
+                        }
                 }
-            },
-            _ -> lo
+            }
         }
     }
 
@@ -416,7 +419,7 @@ public machine find_provider_method_range(
     ) -> u64
         requires i <= rows.length
         ensures result >= i && result <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true ->

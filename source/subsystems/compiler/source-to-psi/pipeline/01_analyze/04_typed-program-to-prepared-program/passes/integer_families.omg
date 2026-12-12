@@ -125,7 +125,6 @@ public machine prepare_integer_families_from(
     retained_len: u32
 ) -> IntegerFamilyPrepResult
     requires type_ref_len <= type_refs.length && type_ref_len <= 4294967295u64 && start <= type_ref_len && (retained_len as u64) <= retained.length
-    terminates?
 {
     scan(type_refs, type_ref_len, arg_pool, symbol_families, start, retained, retained_len, 0u32)
 
@@ -140,7 +139,7 @@ public machine prepare_integer_families_from(
         settled: u32
     ) -> IntegerFamilyPrepResult
         requires type_ref_len <= type_refs.length && type_ref_len <= 4294967295u64 && site <= type_ref_len && (ret_len as u64) <= retained.length
-        terminates?
+        terminates by type_ref_len - site
     {
         transition site < type_ref_len {
             true -> {
