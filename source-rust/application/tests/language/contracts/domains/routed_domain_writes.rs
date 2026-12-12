@@ -413,6 +413,52 @@ public machine main() crashes? Trap {{
 }
 
 #[test]
+fn a_provider_read_of_a_returned_record_slice_checks_the_lending_field() {
+    let declarations = DECLARATIONS
+        .replace("WRITERS", "[]")
+        .replace("allow_writers", "allow_readers")
+        .replace("amount: u32;", "entries: [Entry; 2];")
+        .replace("field(Ticket::amount)", "field(Ticket::entries)")
+        .replace("count: u32;", "side: [Entry; 2];");
+    for (field, allowed) in [("side", true), ("ticket.entries", false)] {
+        let source = format!(
+            r#"{declarations}
+public data Entry {{ value: u32; }}
+public data Outcome [copy] {{ case Found; case Missing; }}
+public boundary trait Clock {{ machine find(entries: @[Entry]) -> Outcome reaches none; }}
+public ClockProvider satisfies Clock {{
+    machine find(entries: @[Entry]) -> Outcome {{
+        transition entries.length == 2 && entries[1].value == 9u32 {{
+            true -> Outcome::Found,
+            false -> Outcome::Missing
+        }}
+    }}
+}}
+machine selected(row: @Stub) -> @[Entry] {{ @row.{field}[..] }}
+machine lookup(row: @Stub) -> Outcome {{ Clock::find(selected(row)) }}
+public machine main() crashes? Trap {{
+    let ticket: Ticket in Stamped = stamp(Ticket {{ entries: [Entry {{ value: 2u32 }}, Entry {{ value: 3u32 }}] }});
+    let row: Stub = Stub {{ ticket: move ticket, side: [Entry {{ value: 7u32 }}, Entry {{ value: 9u32 }}] }};
+    transition lookup(@row) {{
+        Outcome::Found -> {{}},
+        Outcome::Missing -> {{ crash Trap; }}
+    }}
+}}"#
+        );
+        let command = if allowed { "run" } else { "--check" };
+        let (ok, report) = project::check(
+            "provider-record-slice",
+            &[("main.omg", &source), ("build.omg", SELECT_CLOCK)],
+            &[command, "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(report.contains("not allowed to read"), "{report}");
+        }
+    }
+}
+
+#[test]
 fn an_owned_boundary_argument_keeps_its_issued_reader_at_the_forwarding_call() {
     let policy = DECLARATIONS
         .replace("data Ticket {", "public data Ticket {")
