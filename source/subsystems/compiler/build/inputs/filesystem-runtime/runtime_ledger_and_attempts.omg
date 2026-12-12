@@ -1,0 +1,1110 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/runtime/runtime.rs`
+// (and its canonical relative-name checks from `filesystem/grants.rs` and `source-acquisition/selection.rs`).
+
+use obligations_and_custody.omg as obl;
+
+public const FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT: u64 = 16777216u64;
+
+public const BUILD_FS_ROOT_SOURCE: u8 = 0u8;
+public const BUILD_FS_ROOT_OUTPUT: u8 = 1u8;
+
+public const OBS_PROVIDER_CAPTURED: u8 = 0u8;
+public const OBS_PROVIDER_REAL_SCOPED: u8 = 1u8;
+
+public const GRANT_ACCESS_READ: u8 = 0u8;
+public const GRANT_ACCESS_WRITE: u8 = 1u8;
+
+public const DIR_ACCESS_READ_ONLY: u8 = 0u8;
+public const DIR_ACCESS_READ_WRITE: u8 = 1u8;
+
+public const RESULT_KIND_SCALAR: u8 = 0u8;
+public const RESULT_KIND_LOGICAL_HANDLE: u8 = 1u8;
+
+public const HANDLE_KIND_DESCRIPTOR: u8 = 0u8;
+public const HANDLE_OUTPUT_CREATED: u8 = 0u8;
+
+public const REFUSAL_REASON_OUTSIDE_GRANTED_ROOTS: u8 = 1u8;
+
+public const RT_DIR_OUTPUT: u8 = 0u8;
+public const RT_DIR_CAPTURED: u8 = 1u8;
+
+public const LEDGER_OK: u8 = 0u8;
+public const LEDGER_ERR_UNKNOWN_ROOT: u8 = 1u8;
+public const LEDGER_ERR_MISSING_SOURCE_BACKING: u8 = 2u8;
+public const LEDGER_ERR_NO_PRIVATE_STAGING: u8 = 3u8;
+public const LEDGER_ERR_NON_CANONICAL_RELATIVE: u8 = 4u8;
+public const LEDGER_ERR_SOURCE_CAPTURE_ABSENT: u8 = 5u8;
+public const LEDGER_ERR_UNKNOWN_INPUT_ROOT: u8 = 6u8;
+public const LEDGER_ERR_CAPTURED_READ_WRITE: u8 = 7u8;
+public const LEDGER_ERR_SIZE_OVERFLOW: u8 = 8u8;
+public const LEDGER_ERR_ALREADY_FAILED: u8 = 9u8;
+public const LEDGER_ERR_ATTEMPT_BUDGET: u8 = 10u8;
+public const LEDGER_ERR_STORAGE_BUDGET: u8 = 11u8;
+public const LEDGER_ERR_NEGATIVE_DESCRIPTOR: u8 = 12u8;
+public const LEDGER_ERR_CAPACITY: u8 = 13u8;
+public const LEDGER_ERR_INVALID_ORDINAL: u8 = 14u8;
+
+public data RuntimeScopeConfig [copy] {
+    has_captured_source: bool;
+    has_live_source: bool;
+    has_private_staging: bool;
+    captured_snapshot_id: u64;
+}
+
+public data InvocationBudgetAccount [copy] {
+    attempts_used: u64;
+    attempt_limit: u64;
+    storage_rows_used: u64;
+    storage_row_limit: u64;
+    storage_bytes_used: u64;
+    storage_byte_limit: u64;
+}
+
+public data RuntimeLedgerState [copy] {
+    scope: RuntimeScopeConfig;
+    account: InvocationBudgetAccount;
+    attempt_count: u64;
+    has_incomplete_attempt: bool;
+    incomplete_attempt: u64;
+    has_refused: bool;
+}
+
+public data OperationAttemptRow [copy] {
+    operation_tag: u8;
+    provider: u8;
+    result_kind: u8;
+    result_scalar: i64;
+    result_handle: u64;
+    post_error: i32;
+    has_authorized: bool;
+    authorized_root: u8;
+    authorized_access: u8;
+    authorized_name: |obl|::TextSpan;
+    has_handle_input: bool;
+    handle_input: u64;
+    has_handle_output: bool;
+    handle_output: u64;
+    handle_output_source: u8;
+    has_grant_refusal: bool;
+    refusal_access: u8;
+    refusal_reason: u8;
+    reserved_rows: u64;
+    reserved_bytes: u64;
+}
+
+public data GrantRootOutcome [copy] {
+    status: u8;
+    meaning: u8;
+}
+
+public data BeginRuntimeOutcome [copy] {
+    status: u8;
+    state: RuntimeLedgerState;
+}
+
+public data SuccessorDirOutcome [copy] {
+    status: u8;
+    relative: |obl|::TextSpan;
+    has_captured: bool;
+    captured_snapshot_id: u64;
+}
+
+public data RuntimeDirOutcome [copy] {
+    status: u8;
+    kind: u8;
+    relative: |obl|::TextSpan;
+    clears_delegated_dirs: bool;
+    captured_snapshot_id: u64;
+}
+
+public data ForwardAccountingOutcome [copy] {
+    status: u8;
+    reserved_rows: u64;
+    reserved_bytes: u64;
+    account: InvocationBudgetAccount;
+}
+
+public data LogicalHandleOutcome [copy] {
+    status: u8;
+    handle: u64;
+}
+
+public data BeginAttemptOutcome [copy] {
+    status: u8;
+    ordinal: u64;
+    state: RuntimeLedgerState;
+}
+
+public data CompleteAttemptOutcome [copy] {
+    status: u8;
+    result_scalar: i64;
+    state: RuntimeLedgerState;
+}
+
+public data CompleteHandleOutcome [copy] {
+    status: u8;
+    descriptor: i32;
+    handle: u64;
+    state: RuntimeLedgerState;
+}
+
+data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+data AccountReserveOutcome [copy] {
+    status: u8;
+    account: InvocationBudgetAccount;
+}
+
+machine select_u64(
+    cond: bool,
+    if_true: u64,
+    if_false: u64
+) -> u64 {
+    transition cond {
+        true -> if_true,
+        false -> if_false
+    }
+}
+
+machine select_u8(
+    cond: bool,
+    if_true: u8,
+    if_false: u8
+) -> u8 {
+    transition cond {
+        true -> if_true,
+        false -> if_false
+    }
+}
+
+machine checked_add_if_ok(
+    prev: CheckedU64,
+    b: u64
+) -> CheckedU64 {
+    transition prev.ok {
+        true -> checked_add_u64(prev.value, b),
+        false -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+machine utf8_valid_b1_3(
+    b0: u8,
+    b1: u8
+) -> bool {
+    transition b0 == 224u8 {
+        true -> {
+            b1 >= 160u8 && b1 <= 191u8
+        },
+        false -> {
+            transition b0 == 237u8 {
+                true -> {
+                    b1 >= 128u8 && b1 <= 159u8
+                },
+                false -> is_utf8_cont(b1)
+            }
+        }
+    }
+}
+
+machine utf8_valid_b1_4(
+    b0: u8,
+    b1: u8
+) -> bool {
+    transition b0 == 240u8 {
+        true -> {
+            b1 >= 144u8 && b1 <= 191u8
+        },
+        false -> {
+            transition b0 == 244u8 {
+                true -> {
+                    b1 >= 128u8 && b1 <= 143u8
+                },
+                false -> is_utf8_cont(b1)
+            }
+        }
+    }
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    transition b <= 18446744073709551615u64 - a {
+        true -> CheckedU64 { ok: true, value: a + b },
+        false -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+public machine grant_root(
+    root_id: u64
+) -> GrantRootOutcome {
+    transition root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY {
+        true -> GrantRootOutcome { status: LEDGER_OK, meaning: BUILD_FS_ROOT_SOURCE },
+        false -> {
+            transition root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY {
+                true -> GrantRootOutcome { status: LEDGER_OK, meaning: BUILD_FS_ROOT_OUTPUT },
+                false -> GrantRootOutcome { status: LEDGER_ERR_UNKNOWN_ROOT, meaning: 0u8 }
+            }
+        }
+    }
+}
+
+public machine begin_filesystem_runtime(
+    scope: RuntimeScopeConfig,
+    account: InvocationBudgetAccount
+) -> BeginRuntimeOutcome {
+    let empty_state: RuntimeLedgerState = RuntimeLedgerState {
+        scope: scope,
+        account: account,
+        attempt_count: 0u64,
+        has_incomplete_attempt: false,
+        incomplete_attempt: 0u64,
+        has_refused: false
+    };
+    transition !scope.has_captured_source && !scope.has_live_source {
+        true -> BeginRuntimeOutcome {
+                status: LEDGER_ERR_MISSING_SOURCE_BACKING,
+                state: empty_state
+            },
+        false -> {
+            transition !scope.has_private_staging {
+                true -> BeginRuntimeOutcome { status: LEDGER_ERR_NO_PRIVATE_STAGING, state: empty_state },
+                false -> BeginRuntimeOutcome { status: LEDGER_OK, state: empty_state }
+            }
+        }
+    }
+}
+
+machine is_ascii_alpha(
+    byte: u8
+) -> bool {
+    (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8)
+}
+
+machine is_utf8_cont(
+    byte: u8
+) -> bool {
+    byte >= 128u8 && byte <= 191u8
+}
+
+public machine is_valid_utf8_span(
+    pool: @[u8],
+    span: |obl|::TextSpan
+) -> bool {
+    transition span.offset <= pool.length && span.len <= pool.length - span.offset {
+        false -> false,
+        true -> scan_utf8(pool, span.offset, span.offset + span.len)
+    }
+}
+
+machine scan_utf8(
+    pool: @[u8],
+    pos: u64,
+    end: u64
+) -> bool
+    requires pos <= end
+    requires end <= pool.length
+    terminates by end - pos
+{
+    transition pos == end {
+        true -> true,
+        false -> {
+            let b0: u8 = pool[pos];
+            let p1: u64 = pos + 1u64;
+            transition b0 < 128u8 {
+                true -> scan_utf8(pool, p1, end),
+                false -> {
+                    transition b0 >= 194u8 && b0 <= 223u8 {
+                        true -> {
+                            transition p1 < end {
+                                false -> false,
+                                true -> {
+                                    transition is_utf8_cont(pool[p1]) {
+                                        false -> false,
+                                        true -> scan_utf8(pool, p1 + 1u64, end)
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition b0 >= 224u8 && b0 <= 239u8 {
+                                true -> {
+                                    transition p1 < end {
+                                        false -> false,
+                                        true -> {
+                                            let p2: u64 = p1 + 1u64;
+                                            transition p2 < end {
+                                                false -> false,
+                                                true -> {
+                                                    let b1: u8 = pool[p1];
+                                                    let b2: u8 = pool[p2];
+                                                    let valid_b1: bool = utf8_valid_b1_3(b0, b1);
+                                                    transition valid_b1 && is_utf8_cont(b2) {
+                                                        false -> false,
+                                                        true -> scan_utf8(pool, p2 + 1u64, end)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition b0 >= 240u8 && b0 <= 244u8 {
+                                        true -> {
+                                            transition p1 < end {
+                                                false -> false,
+                                                true -> {
+                                                    let p2: u64 = p1 + 1u64;
+                                                    transition p2 < end {
+                                                        false -> false,
+                                                        true -> {
+                                                            let p3: u64 = p2 + 1u64;
+                                                            transition p3 < end {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let b1: u8 = pool[p1];
+                                                                    let b2: u8 = pool[p2];
+                                                                    let b3: u8 = pool[p3];
+                                                                    let valid_b1: bool = utf8_valid_b1_4(b0, b1);
+                                                                    transition valid_b1 && is_utf8_cont(b2) && is_utf8_cont(b3) {
+                                                                        false -> false,
+                                                                        true -> scan_utf8(pool, p3 + 1u64, end)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine segment_is_invalid(
+    pool: @[u8],
+    seg_start: u64,
+    seg_end: u64,
+    reject_drive_prefix: bool
+) -> bool
+    requires seg_start <= seg_end
+    requires seg_end <= pool.length
+{
+    transition seg_start == seg_end {
+        true -> true,
+        false -> {
+            let p1: u64 = seg_start + 1u64;
+            transition p1 == seg_end {
+                true -> {
+                    pool[seg_start] == 46u8
+                },
+                false -> {
+                    let b0: u8 = pool[seg_start];
+                    let b1: u8 = pool[p1];
+                    let is_dotdot: bool = (p1 + 1u64 == seg_end) && b0 == 46u8 && b1 == 46u8;
+                    let is_drive: bool = reject_drive_prefix && is_ascii_alpha(b0) && b1 == 58u8;
+                    is_dotdot || is_drive
+                }
+            }
+        }
+    }
+}
+
+machine scan_canonical_segments(
+    pool: @[u8],
+    pos: u64,
+    seg_start: u64,
+    end: u64,
+    reject_drive_prefix: bool
+) -> bool
+    requires seg_start <= pos
+    requires pos <= end
+    requires end <= pool.length
+    terminates by end - pos
+{
+    transition pos == end {
+        true -> {
+            !segment_is_invalid(pool, seg_start, end, reject_drive_prefix)
+        },
+        false -> {
+            let b: u8 = pool[pos];
+            transition b == 0u8 || b == 92u8 {
+                true -> false,
+                false -> {
+                    transition b == 47u8 {
+                        true -> {
+                            transition segment_is_invalid(pool, seg_start, pos, reject_drive_prefix) {
+                                true -> false,
+                                false -> scan_canonical_segments(pool, pos + 1u64, pos + 1u64, end, reject_drive_prefix)
+                            }
+                        },
+                        false -> scan_canonical_segments(pool, pos + 1u64, seg_start, end, reject_drive_prefix)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_fs_root_relative_nonempty(
+    pool: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start < end
+    requires end <= pool.length
+{
+    let first: u8 = pool[start];
+    let p1: u64 = start + 1u64;
+    let has_colon_second: bool = p1 < end && pool[p1] == 58u8;
+    transition first == 47u8 || has_colon_second {
+        true -> false,
+        false -> {
+            transition scan_canonical_segments(pool, start, start, end, false) {
+                false -> false,
+                true -> scan_utf8(pool, start, end)
+            }
+        }
+    }
+}
+
+machine check_snapshot_relative_nonempty(
+    pool: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start < end
+    requires end <= pool.length
+{
+    transition pool[start] == 47u8 {
+        true -> false,
+        false -> {
+            transition scan_canonical_segments(pool, start, start, end, true) {
+                false -> false,
+                true -> scan_utf8(pool, start, end)
+            }
+        }
+    }
+}
+
+public machine filesystem_root_relative_is_canonical(
+    pool: @[u8],
+    span: |obl|::TextSpan,
+    allow_empty: bool
+) -> bool {
+    transition span.offset > pool.length || span.len > pool.length - span.offset {
+        true -> false,
+        false -> {
+            transition span.len > FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT {
+                true -> false,
+                false -> {
+                    transition span.len == 0u64 {
+                        true -> allow_empty,
+                        false -> check_fs_root_relative_nonempty(pool, span.offset, span.offset + span.len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine source_snapshot_relative_is_canonical(
+    pool: @[u8],
+    span: |obl|::TextSpan,
+    allow_root: bool
+) -> bool {
+    transition span.offset > pool.length || span.len > pool.length - span.offset {
+        true -> false,
+        false -> {
+            transition span.len > FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT {
+                true -> false,
+                false -> {
+                    transition span.len == 0u64 {
+                        true -> allow_root,
+                        false -> check_snapshot_relative_nonempty(pool, span.offset, span.offset + span.len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine require_snapshot_status(
+    scope: RuntimeScopeConfig,
+    root_id: u64
+) -> u8 {
+    transition root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY {
+        true -> {
+            transition scope.has_captured_source {
+                true -> LEDGER_OK,
+                false -> LEDGER_ERR_SOURCE_CAPTURE_ABSENT
+            }
+        },
+        false -> LEDGER_ERR_UNKNOWN_INPUT_ROOT
+    }
+}
+
+public machine resolve_relative(
+    scope: RuntimeScopeConfig,
+    root_id: u64,
+    pool: @[u8],
+    relative: |obl|::TextSpan
+) -> u8 {
+    let host_backed: bool = root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY && scope.has_live_source);
+    transition host_backed {
+        true -> {
+            transition filesystem_root_relative_is_canonical(pool, relative, false) {
+                true -> LEDGER_OK,
+                false -> LEDGER_ERR_NON_CANONICAL_RELATIVE
+            }
+        },
+        false -> {
+            let snap_status: u8 = require_snapshot_status(scope, root_id);
+            transition snap_status != LEDGER_OK {
+                true -> snap_status,
+                false -> {
+                    transition source_snapshot_relative_is_canonical(pool, relative, false) {
+                        true -> LEDGER_OK,
+                        false -> LEDGER_ERR_NON_CANONICAL_RELATIVE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_view(
+    scope: RuntimeScopeConfig,
+    root_id: u64,
+    pool: @[u8],
+    relative: |obl|::TextSpan
+) -> u8 {
+    transition relative.len > 0u64 {
+        true -> resolve_relative(scope, root_id, pool, relative),
+        false -> {
+            transition root_id != |obl|::BUILD_OUTPUT_ROOT_IDENTITY && root_id != |obl|::BUILD_SOURCE_ROOT_IDENTITY {
+                true -> require_snapshot_status(scope, root_id),
+                false -> LEDGER_OK
+            }
+        }
+    }
+}
+
+public machine successor_directory(
+    scope: RuntimeScopeConfig,
+    root_id: u64,
+    pool: @[u8],
+    relative: |obl|::TextSpan
+) -> SuccessorDirOutcome {
+    let view_status: u8 = resolve_view(scope, root_id, pool, relative);
+    transition view_status != LEDGER_OK {
+        true -> SuccessorDirOutcome {
+                status: view_status,
+                relative: relative,
+                has_captured: false,
+                captured_snapshot_id: 0u64
+            },
+        false -> {
+            transition root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY {
+                true -> SuccessorDirOutcome {
+                        status: LEDGER_OK,
+                        relative: relative,
+                        has_captured: false,
+                        captured_snapshot_id: 0u64
+                    },
+                false -> {
+                    let snap_status: u8 = require_snapshot_status(scope, root_id);
+                    transition snap_status != LEDGER_OK {
+                        true -> SuccessorDirOutcome {
+                                status: snap_status,
+                                relative: relative,
+                                has_captured: false,
+                                captured_snapshot_id: 0u64
+                            },
+                        false ->
+                            SuccessorDirOutcome {
+                                status: LEDGER_OK,
+                                relative: relative,
+                                has_captured: true,
+                                captured_snapshot_id: scope.captured_snapshot_id
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine runtime_directory(
+    scope: RuntimeScopeConfig,
+    root_id: u64,
+    pool: @[u8],
+    relative: |obl|::TextSpan,
+    access: u8
+) -> RuntimeDirOutcome {
+    let view_status: u8 = resolve_view(scope, root_id, pool, relative);
+    transition view_status != LEDGER_OK {
+        true -> RuntimeDirOutcome {
+                status: view_status,
+                kind: RT_DIR_CAPTURED,
+                relative: relative,
+                clears_delegated_dirs: false,
+                captured_snapshot_id: 0u64
+            },
+        false -> {
+            transition root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY {
+                true ->
+                    RuntimeDirOutcome {
+                        status: LEDGER_OK,
+                        kind: RT_DIR_OUTPUT,
+                        relative: relative,
+                        clears_delegated_dirs: true,
+                        captured_snapshot_id: 0u64
+                    },
+                false -> {
+                    transition access == DIR_ACCESS_READ_WRITE {
+                        true ->
+                            RuntimeDirOutcome {
+                                status: LEDGER_ERR_CAPTURED_READ_WRITE,
+                                kind: RT_DIR_CAPTURED,
+                                relative: relative,
+                                clears_delegated_dirs: false,
+                                captured_snapshot_id: 0u64
+                            },
+                        false -> {
+                            let snap_status: u8 = require_snapshot_status(scope, root_id);
+                            transition snap_status != LEDGER_OK {
+                                true ->
+                                    RuntimeDirOutcome {
+                                        status: snap_status,
+                                        kind: RT_DIR_CAPTURED,
+                                        relative: relative,
+                                        clears_delegated_dirs: false,
+                                        captured_snapshot_id: 0u64
+                                    },
+                                false ->
+                                    RuntimeDirOutcome {
+                                        status: LEDGER_OK,
+                                        kind: RT_DIR_CAPTURED,
+                                        relative: relative,
+                                        clears_delegated_dirs: false,
+                                        captured_snapshot_id: scope.captured_snapshot_id
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reserve_account_storage(
+    account: InvocationBudgetAccount,
+    rows: u64,
+    bytes: u64
+) -> AccountReserveOutcome {
+    let next_rows: CheckedU64 = checked_add_u64(account.storage_rows_used, rows);
+    let next_bytes: CheckedU64 = checked_add_u64(account.storage_bytes_used, bytes);
+    transition !next_rows.ok || !next_bytes.ok {
+        true -> AccountReserveOutcome { status: LEDGER_ERR_STORAGE_BUDGET, account: account },
+        false -> {
+            transition next_rows.value > account.storage_row_limit || next_bytes.value > account.storage_byte_limit {
+                true -> AccountReserveOutcome { status: LEDGER_ERR_STORAGE_BUDGET, account: account },
+                false ->
+                    AccountReserveOutcome {
+                        status: LEDGER_OK,
+                        account: InvocationBudgetAccount {
+                            attempts_used: account.attempts_used,
+                            attempt_limit: account.attempt_limit,
+                            storage_rows_used: next_rows.value,
+                            storage_row_limit: account.storage_row_limit,
+                            storage_bytes_used: next_bytes.value,
+                            storage_byte_limit: account.storage_byte_limit
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine accumulate_forward_descendants(
+    descendant_suffix_lens: @[u64],
+    idx: u64,
+    count: u64,
+    row_size: u64,
+    rows: u64,
+    bytes: u64,
+    account: InvocationBudgetAccount
+) -> ForwardAccountingOutcome
+    requires idx <= count
+    requires count <= descendant_suffix_lens.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {
+            let res: AccountReserveOutcome = reserve_account_storage(account, rows, bytes);
+            ForwardAccountingOutcome {
+                status: res.status,
+                reserved_rows: rows,
+                reserved_bytes: bytes,
+                account: res.account
+            }
+        },
+        false -> {
+            let r1: CheckedU64 = checked_add_u64(rows, 1u64);
+            let b1: CheckedU64 = checked_add_u64(bytes, row_size);
+            let b2: CheckedU64 = checked_add_if_ok(b1, 1u64);
+            let b3: CheckedU64 = checked_add_if_ok(b2, descendant_suffix_lens[idx]);
+            transition !r1.ok || !b3.ok {
+                true -> ForwardAccountingOutcome {
+                        status: LEDGER_ERR_SIZE_OVERFLOW,
+                        reserved_rows: 0u64,
+                        reserved_bytes: 0u64,
+                        account: account
+                    },
+                false -> accumulate_forward_descendants(descendant_suffix_lens, idx + 1u64, count, row_size, r1.value, b3.value, account)
+            }
+        }
+    }
+}
+
+public machine forward_directory_reserve(
+    account: InvocationBudgetAccount,
+    dir_entry_size: u64,
+    from_len: u64,
+    guest_len: u64,
+    descendant_suffix_lens: @[u64],
+    descendant_count: u64
+) -> ForwardAccountingOutcome
+    requires descendant_count <= descendant_suffix_lens.length
+{
+    let row: CheckedU64 = checked_add_u64(dir_entry_size, guest_len);
+    let init_bytes: CheckedU64 = checked_add_if_ok(row, from_len);
+    transition !row.ok || !init_bytes.ok {
+        true -> ForwardAccountingOutcome {
+                status: LEDGER_ERR_SIZE_OVERFLOW,
+                reserved_rows: 0u64,
+                reserved_bytes: 0u64,
+                account: account
+            },
+        false -> accumulate_forward_descendants(descendant_suffix_lens, 0u64, descendant_count, row.value, 1u64, init_bytes.value, account)
+    }
+}
+
+public machine logical_handle(
+    descriptor: i32
+) -> LogicalHandleOutcome {
+    transition descriptor < 0i32 {
+        true -> LogicalHandleOutcome { status: LEDGER_ERR_NEGATIVE_DESCRIPTOR, handle: 0u64 },
+        false -> {
+            let non_neg: u64 = descriptor as u64;
+            LogicalHandleOutcome { status: LEDGER_OK, handle: non_neg + 1u64 }
+        }
+    }
+}
+
+public machine begin_observation(
+    state: RuntimeLedgerState,
+    attempts: @mutable [OperationAttemptRow],
+    operation_tag: u8,
+    provider: u8,
+    has_authorized: bool,
+    authorized_root: u8,
+    authorized_access: u8,
+    authorized_name: |obl|::TextSpan,
+    has_handle: bool,
+    handle_identity: u64
+) -> BeginAttemptOutcome {
+    transition state.has_incomplete_attempt || state.has_refused {
+        true -> BeginAttemptOutcome {
+                status: LEDGER_ERR_ALREADY_FAILED,
+                ordinal: 0u64,
+                state: state
+            },
+        false -> {
+            transition state.attempt_count >= attempts.length {
+                true -> BeginAttemptOutcome { status: LEDGER_ERR_CAPACITY, ordinal: 0u64, state: state },
+                false -> {
+                    let next_attempts: CheckedU64 = checked_add_u64(state.account.attempts_used, 1u64);
+                    transition !next_attempts.ok || next_attempts.value > state.account.attempt_limit {
+                        true -> BeginAttemptOutcome {
+                                status: LEDGER_ERR_ATTEMPT_BUDGET,
+                                ordinal: 0u64,
+                                state: state
+                            },
+                        false -> {
+                            let charged_account: InvocationBudgetAccount = InvocationBudgetAccount {
+                                attempts_used: next_attempts.value,
+                                attempt_limit: state.account.attempt_limit,
+                                storage_rows_used: state.account.storage_rows_used,
+                                storage_row_limit: state.account.storage_row_limit,
+                                storage_bytes_used: state.account.storage_bytes_used,
+                                storage_byte_limit: state.account.storage_byte_limit
+                            };
+                            let site_rows: u64 = select_u64(has_handle, 5u64, 3u64);
+                            let site_bytes: u64 = select_u64(has_authorized, authorized_name.len, 0u64);
+                            let res: AccountReserveOutcome = reserve_account_storage(charged_account, site_rows, site_bytes);
+                            transition res.status != LEDGER_OK {
+                                true -> BeginAttemptOutcome { status: res.status, ordinal: 0u64, state: state },
+                                false -> {
+                                    let ordinal: u64 = state.attempt_count;
+                                    attempts[ordinal] = OperationAttemptRow {
+                                        operation_tag: operation_tag,
+                                        provider: provider,
+                                        result_kind: RESULT_KIND_SCALAR,
+                                        result_scalar: -1i64,
+                                        result_handle: 0u64,
+                                        post_error: 0i32,
+                                        has_authorized: has_authorized,
+                                        authorized_root: authorized_root,
+                                        authorized_access: authorized_access,
+                                        authorized_name: authorized_name,
+                                        has_handle_input: has_handle,
+                                        handle_input: handle_identity,
+                                        has_handle_output: false,
+                                        handle_output: 0u64,
+                                        handle_output_source: HANDLE_OUTPUT_CREATED,
+                                        has_grant_refusal: false,
+                                        refusal_access: GRANT_ACCESS_READ,
+                                        refusal_reason: 0u8,
+                                        reserved_rows: site_rows,
+                                        reserved_bytes: site_bytes
+                                    };
+                                    let next_state: RuntimeLedgerState = RuntimeLedgerState {
+                                        scope: state.scope,
+                                        account: res.account,
+                                        attempt_count: ordinal + 1u64,
+                                        has_incomplete_attempt: true,
+                                        incomplete_attempt: ordinal,
+                                        has_refused: state.has_refused
+                                    };
+                                    BeginAttemptOutcome { status: LEDGER_OK, ordinal: ordinal, state: next_state }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine begin_attempt(
+    state: RuntimeLedgerState,
+    attempts: @mutable [OperationAttemptRow],
+    operation_tag: u8,
+    root_id: u64,
+    relative: |obl|::TextSpan,
+    access: u8,
+    has_descriptor: bool,
+    descriptor: i32
+) -> BeginAttemptOutcome {
+    let gr: GrantRootOutcome = grant_root(root_id);
+    transition gr.status != LEDGER_OK {
+        true -> BeginAttemptOutcome { status: gr.status, ordinal: 0u64, state: state },
+        false -> {
+            let is_real_scoped: bool = root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY && state.scope.has_live_source);
+            let provider: u8 = select_u8(is_real_scoped, OBS_PROVIDER_REAL_SCOPED, OBS_PROVIDER_CAPTURED);
+            transition has_descriptor {
+                true -> {
+                    let lh: LogicalHandleOutcome = logical_handle(descriptor);
+                    transition lh.status != LEDGER_OK {
+                        true -> BeginAttemptOutcome { status: lh.status, ordinal: 0u64, state: state },
+                        false -> begin_observation(state, attempts, operation_tag, provider, true, gr.meaning, access, relative, true, lh.handle)
+                    }
+                },
+                false -> begin_observation(state, attempts, operation_tag, provider, true, gr.meaning, access, relative, false, 0u64)
+            }
+        }
+    }
+}
+
+public machine complete_attempt(
+    state: RuntimeLedgerState,
+    attempts: @mutable [OperationAttemptRow],
+    ordinal: u64,
+    result_scalar: i64,
+    post_error: i32
+) -> CompleteAttemptOutcome {
+    transition ordinal >= state.attempt_count || ordinal >= attempts.length {
+        true -> CompleteAttemptOutcome {
+                status: LEDGER_ERR_INVALID_ORDINAL,
+                result_scalar: result_scalar,
+                state: state
+            },
+        false -> {
+            let prev: OperationAttemptRow = attempts[ordinal];
+            attempts[ordinal] = OperationAttemptRow {
+                operation_tag: prev.operation_tag,
+                provider: prev.provider,
+                result_kind: RESULT_KIND_SCALAR,
+                result_scalar: result_scalar,
+                result_handle: prev.result_handle,
+                post_error: post_error,
+                has_authorized: prev.has_authorized,
+                authorized_root: prev.authorized_root,
+                authorized_access: prev.authorized_access,
+                authorized_name: prev.authorized_name,
+                has_handle_input: prev.has_handle_input,
+                handle_input: prev.handle_input,
+                has_handle_output: prev.has_handle_output,
+                handle_output: prev.handle_output,
+                handle_output_source: prev.handle_output_source,
+                has_grant_refusal: prev.has_grant_refusal,
+                refusal_access: prev.refusal_access,
+                refusal_reason: prev.refusal_reason,
+                reserved_rows: prev.reserved_rows,
+                reserved_bytes: prev.reserved_bytes
+            };
+            let next_state: RuntimeLedgerState = RuntimeLedgerState {
+                scope: state.scope,
+                account: state.account,
+                attempt_count: state.attempt_count,
+                has_incomplete_attempt: false,
+                incomplete_attempt: 0u64,
+                has_refused: state.has_refused
+            };
+            CompleteAttemptOutcome {
+                status: LEDGER_OK,
+                result_scalar: result_scalar,
+                state: next_state
+            }
+        }
+    }
+}
+
+public machine refuse_access(
+    state: RuntimeLedgerState,
+    attempts: @mutable [OperationAttemptRow],
+    ordinal: u64,
+    access: u8
+) -> CompleteAttemptOutcome {
+    transition ordinal >= state.attempt_count || ordinal >= attempts.length {
+        true -> CompleteAttemptOutcome {
+                status: LEDGER_ERR_INVALID_ORDINAL,
+                result_scalar: -1i64,
+                state: state
+            },
+        false -> {
+            let prev: OperationAttemptRow = attempts[ordinal];
+            attempts[ordinal] = OperationAttemptRow {
+                operation_tag: prev.operation_tag,
+                provider: prev.provider,
+                result_kind: RESULT_KIND_SCALAR,
+                result_scalar: -1i64,
+                result_handle: prev.result_handle,
+                post_error: 13i32,
+                has_authorized: false,
+                authorized_root: prev.authorized_root,
+                authorized_access: prev.authorized_access,
+                authorized_name: prev.authorized_name,
+                has_handle_input: prev.has_handle_input,
+                handle_input: prev.handle_input,
+                has_handle_output: prev.has_handle_output,
+                handle_output: prev.handle_output,
+                handle_output_source: prev.handle_output_source,
+                has_grant_refusal: true,
+                refusal_access: access,
+                refusal_reason: REFUSAL_REASON_OUTSIDE_GRANTED_ROOTS,
+                reserved_rows: prev.reserved_rows,
+                reserved_bytes: prev.reserved_bytes
+            };
+            let next_state: RuntimeLedgerState = RuntimeLedgerState {
+                scope: state.scope,
+                account: state.account,
+                attempt_count: state.attempt_count,
+                has_incomplete_attempt: false,
+                incomplete_attempt: 0u64,
+                has_refused: state.has_refused
+            };
+            CompleteAttemptOutcome { status: LEDGER_OK, result_scalar: -1i64, state: next_state }
+        }
+    }
+}
+
+public machine refuse_write(
+    state: RuntimeLedgerState,
+    attempts: @mutable [OperationAttemptRow],
+    ordinal: u64
+) -> CompleteAttemptOutcome {
+    refuse_access(state, attempts, ordinal, GRANT_ACCESS_WRITE)
+}
+
+public machine complete_logical_handle(
+    state: RuntimeLedgerState,
+    attempts: @mutable [OperationAttemptRow],
+    ordinal: u64,
+    descriptor: i32
+) -> CompleteHandleOutcome {
+    transition ordinal >= state.attempt_count || ordinal >= attempts.length {
+        true -> CompleteHandleOutcome {
+                status: LEDGER_ERR_INVALID_ORDINAL,
+                descriptor: descriptor,
+                handle: 0u64,
+                state: state
+            },
+        false -> {
+            let lh: LogicalHandleOutcome = logical_handle(descriptor);
+            transition lh.status != LEDGER_OK {
+                true -> CompleteHandleOutcome {
+                        status: lh.status,
+                        descriptor: descriptor,
+                        handle: 0u64,
+                        state: state
+                    },
+                false -> {
+                    let prev: OperationAttemptRow = attempts[ordinal];
+                    attempts[ordinal] = OperationAttemptRow {
+                        operation_tag: prev.operation_tag,
+                        provider: prev.provider,
+                        result_kind: RESULT_KIND_LOGICAL_HANDLE,
+                        result_scalar: prev.result_scalar,
+                        result_handle: lh.handle,
+                        post_error: prev.post_error,
+                        has_authorized: prev.has_authorized,
+                        authorized_root: prev.authorized_root,
+                        authorized_access: prev.authorized_access,
+                        authorized_name: prev.authorized_name,
+                        has_handle_input: prev.has_handle_input,
+                        handle_input: prev.handle_input,
+                        has_handle_output: true,
+                        handle_output: lh.handle,
+                        handle_output_source: HANDLE_OUTPUT_CREATED,
+                        has_grant_refusal: prev.has_grant_refusal,
+                        refusal_access: prev.refusal_access,
+                        refusal_reason: prev.refusal_reason,
+                        reserved_rows: prev.reserved_rows,
+                        reserved_bytes: prev.reserved_bytes
+                    };
+                    let next_state: RuntimeLedgerState = RuntimeLedgerState {
+                        scope: state.scope,
+                        account: state.account,
+                        attempt_count: state.attempt_count,
+                        has_incomplete_attempt: false,
+                        incomplete_attempt: 0u64,
+                        has_refused: state.has_refused
+                    };
+                    CompleteHandleOutcome {
+                        status: LEDGER_OK,
+                        descriptor: descriptor,
+                        handle: lh.handle,
+                        state: next_state
+                    }
+                }
+            }
+        }
+    }
+}
