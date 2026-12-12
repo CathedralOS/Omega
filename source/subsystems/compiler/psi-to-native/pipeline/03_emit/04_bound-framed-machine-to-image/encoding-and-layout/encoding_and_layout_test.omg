@@ -7,6 +7,7 @@ use ordinary_order.omg as oo;
 use text_placement.omg as tplace;
 use post_alloc_scheduler.omg as pas;
 use spill_reload.omg as sr;
+use aarch64_ldpstp.omg as ldp;
 
 public trait EncodingAndLayoutTests {
     machine run()
@@ -871,4 +872,96 @@ public machine test_spill_reload_matchers_escape_and_cfg_dataflow()
     require_true(df_esc.ok && df_esc.deleted_count == 0u64 && df_esc.forwarded_count == 1u64);
     require_true(rewrites[4u64].kind == |sr|::REWRITE_NONE);
     require_true(rewrites[5u64].kind == |sr|::REWRITE_MOV_REG && rewrites[5u64].src_reg == 3u8);
+}
+
+public machine test_aarch64_ldpstp_pairing_post_index_and_streaming()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. Streaming vector loads: ldr q0,[x0]; add x0,x0,#16; ldr q1,[x0]; add x0,x0,#16 -> ldp q0,q1,[x0],#32
+    mutable stream: [u32; 4] = [0x3dc0_0000u32, 0x9100_4000u32, 0x3dc0_0001u32, 0x9100_4000u32];
+    require_true(!|ldp|::pair_loads_and_stores(@mutable stream[..]));
+    require_true(|ldp|::fold_post_index(@mutable stream[..]));
+    require_true(stream[0u64] == 0x3cc1_0400u32 && stream[1u64] == |ldp|::WORD_ELIDED && stream[2u64] == 0x3cc1_0401u32 && stream[3u64] == |ldp|::WORD_ELIDED);
+    require_true(|ldp|::pair_post_index_vectors(@mutable stream[..]));
+    require_true(stream[0u64] == 0xacc1_0400u32 && stream[1u64] == |ldp|::WORD_ELIDED && stream[2u64] == |ldp|::WORD_ELIDED && stream[3u64] == |ldp|::WORD_ELIDED);
+
+    // End-to-end optimize_aarch64_region produces the same streamed ldp.
+    mutable stream_e2e: [u32; 4] = [0x3dc0_0000u32, 0x9100_4000u32, 0x3dc0_0001u32, 0x9100_4000u32];
+    require_true(|ldp|::optimize_aarch64_region(@mutable stream_e2e[..]));
+    require_true(stream_e2e[0u64] == 0xacc1_0400u32 && stream_e2e[1u64] == |ldp|::WORD_ELIDED && stream_e2e[2u64] == |ldp|::WORD_ELIDED && stream_e2e[3u64] == |ldp|::WORD_ELIDED);
+
+    // 2. Duplicate store sources and signed writebacks (-240, +256, 0).
+    mutable neg_wb: [u32; 2] = [0x3c81_0462u32, 0x3c90_0462u32];
+    require_true(|ldp|::pair_post_index_vectors(@mutable neg_wb[..]));
+    require_true(neg_wb[0u64] == 0xacb8_8862u32 && neg_wb[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable pos_wb: [u32; 2] = [0x3c81_0462u32, 0x3c8f_0462u32];
+    require_true(|ldp|::pair_post_index_vectors(@mutable pos_wb[..]));
+    require_true(pos_wb[0u64] == 0xac88_0862u32 && pos_wb[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable zero_wb: [u32; 2] = [0x3c81_0462u32, 0x3c9f_0462u32];
+    require_true(|ldp|::pair_post_index_vectors(@mutable zero_wb[..]));
+    require_true(zero_wb[0u64] == 0xac80_0862u32 && zero_wb[1u64] == |ldp|::WORD_ELIDED);
+
+    // 3. Incompatible vector post-index pairs and intervening instructions must not pair.
+    mutable same_dst_v: [u32; 2] = [0x3cc1_0400u32, 0x3cc1_0400u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable same_dst_v[..]));
+
+    mutable mixed_v: [u32; 2] = [0x3cc1_0400u32, 0x3c81_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable mixed_v[..]));
+
+    mutable diff_base_v: [u32; 2] = [0x3cc1_0400u32, 0x3cc1_0421u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable diff_base_v[..]));
+
+    mutable sp_base_v: [u32; 2] = [0x3cc1_07e0u32, 0x3cc1_07e1u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable sp_base_v[..]));
+
+    mutable non16_first: [u32; 2] = [0x3cc2_0400u32, 0x3cc1_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable non16_first[..]));
+
+    mutable unscaled_sum: [u32; 2] = [0x3cc1_0400u32, 0x3ccf_f401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable unscaled_sum[..]));
+
+    mutable pre_index_v: [u32; 2] = [0x3cc1_0c00u32, 0x3cc1_0c01u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable pre_index_v[..]));
+
+    mutable mid_store_v: [u32; 3] = [0x3cc1_0400u32, 0x3d80_0002u32, 0x3cc1_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable mid_store_v[..]));
+
+    mutable mid_add_v: [u32; 3] = [0x3cc1_0400u32, 0x9100_0400u32, 0x3cc1_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable mid_add_v[..]));
+
+    mutable mid_barrier_v: [u32; 3] = [0x3cc1_0400u32, 0xd503_3bbfu32, 0x3cc1_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable mid_barrier_v[..]));
+
+    // 4. X-register ldr/str pairing (forward & reverse), aliasing & disjoint hoisting, and post-index folding.
+    mutable fwd_ldr: [u32; 2] = [0xf940_03e0u32, 0xf940_07e1u32];
+    require_true(|ldp|::pair_loads_and_stores(@mutable fwd_ldr[..]));
+    require_true(fwd_ldr[0u64] == 0xa940_07e0u32 && fwd_ldr[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable rev_str: [u32; 2] = [0xf900_0fe2u32, 0xf900_0be1u32];
+    require_true(|ldp|::pair_loads_and_stores(@mutable rev_str[..]));
+    require_true(rev_str[0u64] == 0xa901_0be1u32 && rev_str[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable same_dst_x: [u32; 2] = [0xf940_03e0u32, 0xf940_07e0u32];
+    require_true(!|ldp|::pair_loads_and_stores(@mutable same_dst_x[..]));
+
+    mutable alias_store: [u32; 3] = [0xf940_03e0u32, 0xf900_07e5u32, 0xf940_07e1u32];
+    require_true(!|ldp|::pair_loads_and_stores(@mutable alias_store[..]));
+
+    mutable disjoint_store: [u32; 3] = [0xf940_03e0u32, 0xf900_13e5u32, 0xf940_07e1u32];
+    require_true(|ldp|::pair_loads_and_stores(@mutable disjoint_store[..]));
+    require_true(disjoint_store[0u64] == 0xa940_07e0u32 && disjoint_store[1u64] == 0xf900_13e5u32 && disjoint_store[2u64] == |ldp|::WORD_ELIDED);
+
+    // Base clobber blocks pairing, but post-index folding fuses ldr x0,[x2] + add x2,x2,#16 -> ldr x0,[x2],#16.
+    mutable base_clob: [u32; 3] = [0xf940_0040u32, 0x9100_4042u32, 0xf940_0441u32];
+    require_true(!|ldp|::pair_loads_and_stores(@mutable base_clob[..]));
+    require_true(|ldp|::fold_post_index(@mutable base_clob[..]));
+    require_true(base_clob[0u64] == 0xf841_0440u32 && base_clob[1u64] == |ldp|::WORD_ELIDED && base_clob[2u64] == 0xf940_0441u32);
+
+    // Pair post-index folding: ldp x0,x1,[x2,#0]; add x2,x2,#16 -> ldp x0,x1,[x2],#16.
+    mutable pair_post: [u32; 2] = [0xa940_0440u32, 0x9100_4042u32];
+    require_true(|ldp|::fold_post_index(@mutable pair_post[..]));
+    require_true(pair_post[0u64] == 0xa8c1_0440u32 && pair_post[1u64] == |ldp|::WORD_ELIDED);
 }

@@ -98,31 +98,51 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
     if n == 0 {
         return Vec::new();
     }
-    let mut id_to_idx: Vec<(SelectedBlockId, usize)> = fragment
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(idx, block)| (block.block, idx))
-        .collect();
-    id_to_idx.sort_unstable_by_key(|&(id, _)| id);
+    let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
+    let id_to_idx: Vec<(SelectedBlockId, usize)> = if blocks_sorted {
+        Vec::new()
+    } else {
+        let mut pairs: Vec<(SelectedBlockId, usize)> = fragment
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, block)| (block.block, idx))
+            .collect();
+        pairs.sort_unstable_by_key(|&(id, _)| id);
+        pairs
+    };
     let index_of = |id: SelectedBlockId| -> Option<usize> {
-        id_to_idx
-            .binary_search_by_key(&id, |&(bid, _)| bid)
-            .ok()
-            .map(|pos| id_to_idx[pos].1)
+        if blocks_sorted {
+            fragment
+                .blocks
+                .binary_search_by_key(&id, |block| block.block)
+                .ok()
+        } else {
+            id_to_idx
+                .binary_search_by_key(&id, |&(bid, _)| bid)
+                .ok()
+                .map(|pos| id_to_idx[pos].1)
+        }
     };
 
-    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
+    // Flat CSR successor storage avoids N per-block Vec allocations, and
+    // per-block affine `(pass, gen)` summaries decode each instruction once
+    // instead of once per fixpoint iteration.
+    let mut succ_offsets: Vec<usize> = Vec::with_capacity(n + 1);
+    let mut succ_targets: Vec<usize> = Vec::with_capacity(n.saturating_mul(2));
     let mut exit_live: Vec<u32> = vec![0; n];
+    let mut block_transfer: Vec<(u32, u32)> = Vec::with_capacity(n);
+    succ_offsets.push(0);
     for (src, block) in fragment.blocks.iter().enumerate() {
+        let edge_start = succ_targets.len();
         let mut terminated = false;
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
                     FunctionFragmentBranchEvidence::Jump(jump) => {
                         if let Some(dst) = index_of(jump.target_block) {
-                            if !succs[src].contains(&dst) {
-                                succs[src].push(dst);
+                            if !succ_targets[edge_start..].contains(&dst) {
+                                succ_targets.push(dst);
                             }
                         } else {
                             exit_live[src] = LIVE_ALL_MASK;
@@ -131,15 +151,15 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
                         if let Some(t) = index_of(cond.when_taken_block) {
-                            if !succs[src].contains(&t) {
-                                succs[src].push(t);
+                            if !succ_targets[edge_start..].contains(&t) {
+                                succ_targets.push(t);
                             }
                         } else {
                             exit_live[src] = LIVE_ALL_MASK;
                         }
                         if let Some(f) = index_of(cond.when_fallthrough_block) {
-                            if !succs[src].contains(&f) {
-                                succs[src].push(f);
+                            if !succ_targets[edge_start..].contains(&f) {
+                                succ_targets.push(f);
                             }
                         } else {
                             exit_live[src] = LIVE_ALL_MASK;
@@ -169,13 +189,23 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
         }
         if !terminated {
             if src + 1 < n {
-                if !succs[src].contains(&(src + 1)) {
-                    succs[src].push(src + 1);
+                if !succ_targets[edge_start..].contains(&(src + 1)) {
+                    succ_targets.push(src + 1);
                 }
             } else {
                 exit_live[src] = LIVE_ALL_MASK;
             }
         }
+        succ_offsets.push(succ_targets.len());
+
+        let mut pass = u32::MAX;
+        let mut gen_mask = 0u32;
+        for row in block.instructions.iter().rev() {
+            let (keep, use_mask) = x86_64_row_liveness_transfer(row);
+            pass &= keep;
+            gen_mask = (gen_mask & keep) | use_mask;
+        }
+        block_transfer.push((pass, gen_mask));
     }
 
     let mut live_in = vec![0u32; n];
@@ -184,14 +214,13 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
         let mut changed = false;
         for b in (0..n).rev() {
             let mut out = exit_live[b];
-            for &s in &succs[b] {
+            let edges = &succ_targets[succ_offsets[b]..succ_offsets[b + 1]];
+            for &s in edges {
                 out |= live_in[s];
             }
             live_out[b] = out;
-            let mut live = out;
-            for row in fragment.blocks[b].instructions.iter().rev() {
-                step_backward_x86_64_liveness(row, &mut live);
-            }
+            let (pass, gen_mask) = block_transfer[b];
+            let live = (out & pass) | gen_mask;
             if live != live_in[b] {
                 live_in[b] = live;
                 changed = true;
@@ -204,33 +233,38 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
     live_out
 }
 
-fn step_backward_x86_64_liveness(row: &FunctionFragmentInstructionSpan, live: &mut u32) {
+/// Returns the affine backward liveness transfer `(keep, use_mask)` for one
+/// x86-64 instruction row so `live_before = (live_after & keep) | use_mask`.
+#[inline]
+fn x86_64_row_liveness_transfer(row: &FunctionFragmentInstructionSpan) -> (u32, u32) {
     if let Some(branch) = row.branch.as_deref() {
-        if matches!(branch, FunctionFragmentBranchEvidence::Conditional(_)) {
-            *live |= LIVE_FLAGS_BIT;
-        }
-        return;
+        let use_mask = if matches!(branch, FunctionFragmentBranchEvidence::Conditional(_)) {
+            LIVE_FLAGS_BIT
+        } else {
+            0
+        };
+        return (u32::MAX, use_mask);
     }
     if row.bytes.is_empty() {
-        return;
+        return (u32::MAX, 0);
     }
     if !matches!(row.control, FunctionFragmentControlProvenance::None) {
-        if matches!(
+        let live = if matches!(
             row.control,
             FunctionFragmentControlProvenance::Return { .. }
                 | FunctionFragmentControlProvenance::TailCall { .. }
                 | FunctionFragmentControlProvenance::InternalCall { .. }
                 | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
         ) {
-            *live = 0xffff;
+            0xffff
         } else {
-            *live = LIVE_ALL_MASK;
-        }
-        return;
+            LIVE_ALL_MASK
+        };
+        return (0, live);
     }
     if row.bytes.as_slice() == [0xc5, 0xf8, 0x77] {
         // `vzeroupper` neither reads nor writes GPRs or RFLAGS.
-        return;
+        return (u32::MAX, 0);
     }
     let d = decode_x86_64(&row.bytes);
     if !d.is_barrier {
@@ -250,14 +284,17 @@ fn step_backward_x86_64_liveness(row: &FunctionFragmentInstructionSpan, live: &m
         } else {
             0
         };
-        *live = (*live & !(writes_gpr | writes_flags)) | reads_gpr | reads_flags;
-        return;
+        return (!(writes_gpr | writes_flags), reads_gpr | reads_flags);
     }
     if let Some(gpr_reads) = decode_vex_simd_gpr_reads(&row.bytes) {
-        *live |= u32::from(gpr_reads);
-        return;
+        return (u32::MAX, u32::from(gpr_reads));
     }
-    *live = LIVE_ALL_MASK;
+    (0, LIVE_ALL_MASK)
+}
+
+fn step_backward_x86_64_liveness(row: &FunctionFragmentInstructionSpan, live: &mut u32) {
+    let (keep, use_mask) = x86_64_row_liveness_transfer(row);
+    *live = (*live & keep) | use_mask;
 }
 
 /// Elide trailing unconditional `jmp` instructions whose destination is the
