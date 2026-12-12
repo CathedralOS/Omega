@@ -21,6 +21,15 @@ use std::{
 use runtime_abi::NativeForeignFrame;
 type FrameEntry = unsafe extern "C" fn(*mut NativeForeignFrame);
 
+fn validate_native_value_layout(extent: usize, alignment: usize) -> io::Result<Layout> {
+    Layout::from_size_align(extent.max(1), alignment).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid native value allocation geometry",
+        )
+    })
+}
+
 pub(crate) struct NativeValue {
     address: NonNull<u8>,
     layout: Layout,
@@ -28,12 +37,7 @@ pub(crate) struct NativeValue {
 }
 impl NativeValue {
     pub(crate) fn zeroed(extent: usize, alignment: usize) -> io::Result<Self> {
-        let layout = Layout::from_size_align(extent.max(1), alignment).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid native value allocation geometry",
-            )
-        })?;
+        let layout = validate_native_value_layout(extent, alignment)?;
         let address = NonNull::new(unsafe { alloc_zeroed(layout) })
             .ok_or_else(|| io::Error::other("native value allocation exhausted"))?;
         Ok(Self {
@@ -184,5 +188,26 @@ impl Drop for Library {
         unsafe {
             windows_sys::Win32::Foundation::FreeLibrary(self.0.as_ptr());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_value_layout_and_round_trip_validation() {
+        assert!(validate_native_value_layout(8, 0).is_err());
+        assert!(validate_native_value_layout(8, 3).is_err());
+        assert_eq!(validate_native_value_layout(0, 8).unwrap().size(), 1);
+
+        let mut value = NativeValue::zeroed(4, 4).unwrap();
+        assert_eq!(value.bytes(), vec![0, 0, 0, 0]);
+        assert!(value.initialize(&[1, 2, 3]).is_err());
+        value.initialize(&[10, 20, 30, 40]).unwrap();
+        assert_eq!(value.bytes(), vec![10, 20, 30, 40]);
+
+        let zero_extent = NativeValue::zeroed(0, 1).unwrap();
+        assert!(zero_extent.bytes().is_empty());
     }
 }
