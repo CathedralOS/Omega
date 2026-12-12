@@ -125,30 +125,26 @@ fn lower_type_reference_handle_single(
     syntax_trees: &SyntaxTrees,
     type_reference: syntax::types::TypeReferenceHandle,
 ) -> Result<TypeReference, Diagnostic> {
-    let aliases = syntax_trees
+    let mut alias_iter = syntax_trees
         .type_references
         .type_alias_applications(type_reference)
-        .cloned()
-        .collect::<Vec<_>>();
-    let prior_exposure = if aliases.is_empty() {
-        None
-    } else {
-        Some(lowerer.current_authored_expression_exposure.take())
-    };
+        .peekable();
+    if alias_iter.peek().is_none() {
+        return lower_type_reference_contents(lowerer, syntax_trees, type_reference);
+    }
+    let aliases = alias_iter.cloned().collect::<Vec<_>>();
+    let prior_exposure = lowerer.current_authored_expression_exposure.take();
     let frontier = lowerer.alias_definition_references.len();
     for alias in &aliases {
         lowerer
             .alias_definition_references
             .extend_from_slice(&alias.definition_references);
     }
-    let expands_alias = usize::from(!aliases.is_empty());
-    lowerer.alias_expansion_depth += expands_alias;
+    lowerer.alias_expansion_depth += 1;
     let result = lower_type_reference_contents(lowerer, syntax_trees, type_reference);
-    lowerer.alias_expansion_depth -= expands_alias;
+    lowerer.alias_expansion_depth -= 1;
     lowerer.alias_definition_references.truncate(frontier);
-    if let Some(exposure) = prior_exposure {
-        lowerer.current_authored_expression_exposure = exposure;
-    }
+    lowerer.current_authored_expression_exposure = prior_exposure;
     let mut lowered = result?;
     if let TypeReference::Callable { contract, .. } = &lowered {
         let definition_references = &mut lowerer
@@ -200,9 +196,9 @@ fn lower_type_reference_contents(
     }
     let mut materialization_source =
         crate::source_resolved::expression::ExpressionHandle::invalid();
-    if let Some(normalization) =
-        syntax_type_references(syntax_trees).const_argument_normalization(type_reference)
-    {
+    let normalization =
+        syntax_type_references(syntax_trees).const_argument_normalization(type_reference);
+    if let Some(normalization) = normalization {
         crate::constants::validate_normalized_const_argument(
             syntax_trees,
             syntax_trees.type_references.type_reference(type_reference),
@@ -310,10 +306,8 @@ fn lower_type_reference_contents(
                 })?;
         }
     }
-    let lowered = if let Some(normalization) = syntax_trees
-        .type_references
-        .const_argument_normalization(type_reference)
-        .filter(|normalization| normalization.materialized_expression.is_valid())
+    let lowered = if let Some(normalization) =
+        normalization.filter(|normalization| normalization.materialized_expression.is_valid())
     {
         let exposure = lowerer.current_authored_expression_exposure.take();
         let value = lower_expression_into_table(
@@ -385,11 +379,11 @@ fn lower_alias_application(
     else {
         return lower_type_reference_node(lowerer, syntax, reference);
     };
-    let (arguments, receiving_application) = lower_indexed_application_arguments(
+    let (arguments, receiving_application) = lower_indexed_argument_slice(
         lowerer,
         syntax,
-        lower_name(syntax, base_name),
-        *arguments,
+        || lower_name(syntax, base_name),
+        syntax.type_references.type_reference_handles(*arguments),
     )?;
     let owner = syntax
         .type_references
@@ -553,7 +547,7 @@ fn lower_type_reference_node(
             let (lowered_arguments, receiving_application) = lower_indexed_argument_slice(
                 lowerer,
                 syntax_trees,
-                lower_name(syntax_trees, base_name),
+                || lower_name(syntax_trees, base_name),
                 &ordinary,
             )?;
             Ok(TypeReference::Generic(GenericTypeReference::new(
@@ -710,6 +704,9 @@ pub(crate) fn lower_child_type_references(
     syntax_trees: &SyntaxTrees,
     arguments: HandleSpan<syntax::types::TypeReferenceHandle>,
 ) -> Result<HandleSpan<TypeReference>, Diagnostic> {
+    if arguments.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     lower_child_type_slice(
         lowerer,
         syntax_trees,
@@ -724,6 +721,9 @@ fn lower_child_type_slice(
     syntax_trees: &SyntaxTrees,
     arguments: &[syntax::types::TypeReferenceHandle],
 ) -> Result<HandleSpan<TypeReference>, Diagnostic> {
+    if arguments.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let mut lowered = Vec::with_capacity(arguments.len());
 
     for argument in arguments {
@@ -744,6 +744,9 @@ pub(crate) fn lower_type_constraint_handles(
     syntax_trees: &SyntaxTrees,
     constraints: HandleSpan<syntax::types::TypeConstraintNode>,
 ) -> Result<HandleSpan<TypeConstraint>, Diagnostic> {
+    if constraints.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let mut lowered = Vec::with_capacity(constraints.len());
 
     for constraint in syntax_trees.type_references.constraints(constraints) {
@@ -772,11 +775,13 @@ fn lower_type_constraint_handle(
             Ok(TypeConstraint::Named(lower_name(syntax_trees, name)))
         }
         syntax::types::TypeConstraintNode::Domain(domain) => {
-            let (arguments, receiving_application) = lower_indexed_application_arguments(
+            let (arguments, receiving_application) = lower_indexed_argument_slice(
                 lowerer,
                 syntax_trees,
-                lower_name(syntax_trees, &domain.name),
-                domain.arguments,
+                || lower_name(syntax_trees, &domain.name),
+                syntax_trees
+                    .type_references
+                    .type_reference_handles(domain.arguments),
             )?;
             Ok(TypeConstraint::Domain(DomainConstraint {
                 name: lower_name(syntax_trees, &domain.name),
@@ -813,7 +818,7 @@ pub(crate) fn lower_indexed_application_arguments(
     lower_indexed_argument_slice(
         lowerer,
         syntax_trees,
-        base_name,
+        || base_name,
         syntax_trees
             .type_references
             .type_reference_handles(arguments),
@@ -823,7 +828,7 @@ pub(crate) fn lower_indexed_application_arguments(
 fn lower_indexed_argument_slice(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
-    base_name: crate::source_resolved::name::DiagnosticName,
+    base_name: impl FnOnce() -> crate::source_resolved::name::DiagnosticName,
     arguments: &[syntax::types::TypeReferenceHandle],
 ) -> Result<
     (
@@ -832,8 +837,14 @@ fn lower_indexed_argument_slice(
     ),
     Diagnostic,
 > {
+    if arguments.is_empty() {
+        return Ok((HandleSpan::empty(), arena::Handle::invalid()));
+    }
     let selection_start = lowerer.pending_const_argument_selections.len();
     let lowered = lower_child_type_slice(lowerer, syntax_trees, arguments)?;
+    if lowerer.pending_const_argument_selections.len() == selection_start {
+        return Ok((lowered, arena::Handle::invalid()));
+    }
     let slot_start = lowerer.pending_const_argument_slots.len();
     retain_const_argument_slots(lowerer, syntax_trees, arguments, lowered, selection_start);
     let application = if lowerer.pending_const_argument_slots.len() != slot_start {
@@ -841,7 +852,7 @@ fn lower_indexed_argument_slice(
             .declaration_child_type_references()
             .receiving_applications
             .insert(crate::source_resolved::types::ReceivingApplication {
-                name: base_name,
+                name: base_name(),
                 arguments: lowered,
                 ..Default::default()
             });
