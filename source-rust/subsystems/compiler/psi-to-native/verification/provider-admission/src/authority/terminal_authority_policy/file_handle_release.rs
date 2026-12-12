@@ -334,6 +334,18 @@ impl ValueSet {
     }
 
     fn insert(&mut self, value: ValueId) -> bool {
+        if let Some(&last) = self.0.last() {
+            if last < value {
+                self.0.push(value);
+                return true;
+            }
+            if last == value {
+                return false;
+            }
+        } else {
+            self.0.push(value);
+            return true;
+        }
         match self.0.binary_search(&value) {
             Ok(_) => false,
             Err(pos) => {
@@ -344,21 +356,57 @@ impl ValueSet {
     }
 
     fn intersect(&self, other: &Self) -> Self {
-        Self(
-            self.0
-                .iter()
-                .copied()
-                .filter(|v| other.contains(*v))
-                .collect(),
-        )
+        if self.0.is_empty() || other.0.is_empty() {
+            return Self(Vec::new());
+        }
+        if self.0 == other.0 {
+            return self.clone();
+        }
+        let mut out = Vec::with_capacity(self.0.len().min(other.0.len()));
+        let (mut left_index, mut right_index) = (0usize, 0usize);
+        while left_index < self.0.len() && right_index < other.0.len() {
+            match self.0[left_index].cmp(&other.0[right_index]) {
+                std::cmp::Ordering::Equal => {
+                    out.push(self.0[left_index]);
+                    left_index += 1;
+                    right_index += 1;
+                }
+                std::cmp::Ordering::Less => left_index += 1,
+                std::cmp::Ordering::Greater => right_index += 1,
+            }
+        }
+        Self(out)
     }
 
     fn union(&self, other: &Self) -> Self {
-        let mut out = self.clone();
-        for &v in &other.0 {
-            out.insert(v);
+        if self.0.is_empty() {
+            return other.clone();
         }
-        out
+        if other.0.is_empty() || self.0 == other.0 {
+            return self.clone();
+        }
+        let mut out = Vec::with_capacity(self.0.len() + other.0.len());
+        let (mut left_index, mut right_index) = (0usize, 0usize);
+        while left_index < self.0.len() && right_index < other.0.len() {
+            match self.0[left_index].cmp(&other.0[right_index]) {
+                std::cmp::Ordering::Equal => {
+                    out.push(self.0[left_index]);
+                    left_index += 1;
+                    right_index += 1;
+                }
+                std::cmp::Ordering::Less => {
+                    out.push(self.0[left_index]);
+                    left_index += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    out.push(other.0[right_index]);
+                    right_index += 1;
+                }
+            }
+        }
+        out.extend_from_slice(&self.0[left_index..]);
+        out.extend_from_slice(&other.0[right_index..]);
+        Self(out)
     }
 }
 
@@ -706,6 +754,18 @@ impl HandleState {
 }
 
 fn insert_sorted_set<T: Ord>(set: &mut Vec<T>, value: T) -> bool {
+    if let Some(last) = set.last() {
+        if *last < value {
+            set.push(value);
+            return true;
+        }
+        if *last == value {
+            return false;
+        }
+    } else {
+        set.push(value);
+        return true;
+    }
     match set.binary_search(&value) {
         Ok(_) => false,
         Err(pos) => {
@@ -722,6 +782,19 @@ fn sorted_map_get<'a, K: Ord, V>(map: &'a [(K, V)], key: &K) -> Option<&'a V> {
 }
 
 fn sorted_map_set<K: Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
+    if let Some(last) = map.last_mut() {
+        if last.0 < key {
+            map.push((key, value));
+            return;
+        }
+        if last.0 == key {
+            last.1 = value;
+            return;
+        }
+    } else {
+        map.push((key, value));
+        return;
+    }
     match map.binary_search_by(|(existing, _)| existing.cmp(&key)) {
         Ok(idx) => map[idx].1 = value,
         Err(pos) => map.insert(pos, (key, value)),
@@ -729,6 +802,13 @@ fn sorted_map_set<K: Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
 }
 
 fn sorted_map_entry_vec<K: Ord, T>(map: &mut Vec<(K, Vec<T>)>, key: K) -> &mut Vec<T> {
+    if map.last().is_none_or(|(last, _)| *last < key) {
+        map.push((key, Vec::new()));
+        return &mut map.last_mut().expect("pushed").1;
+    }
+    if map.last().is_some_and(|(last, _)| *last == key) {
+        return &mut map.last_mut().expect("non-empty").1;
+    }
     let idx = match map.binary_search_by(|(existing, _)| existing.cmp(&key)) {
         Ok(idx) => idx,
         Err(pos) => {
@@ -776,6 +856,19 @@ impl BlockState {
     }
 
     fn record_bits_clear(&mut self, value: ValueId, mask: u64) {
+        if let Some(last) = self.bits_clear.last_mut() {
+            if last.0 < value {
+                self.bits_clear.push((value, mask));
+                return;
+            }
+            if last.0 == value {
+                last.1 |= mask;
+                return;
+            }
+        } else {
+            self.bits_clear.push((value, mask));
+            return;
+        }
         match self.bits_clear.binary_search_by_key(&value, |&(v, _)| v) {
             Ok(index) => self.bits_clear[index].1 |= mask,
             Err(index) => self.bits_clear.insert(index, (value, mask)),
@@ -790,6 +883,19 @@ impl BlockState {
     }
 
     fn set_known_bool(&mut self, value: ValueId, truth: bool) {
+        if let Some(last) = self.known_bools.last_mut() {
+            if last.0 < value {
+                self.known_bools.push((value, truth));
+                return;
+            }
+            if last.0 == value {
+                last.1 = truth;
+                return;
+            }
+        } else {
+            self.known_bools.push((value, truth));
+            return;
+        }
         match self.known_bools.binary_search_by_key(&value, |&(v, _)| v) {
             Ok(index) => self.known_bools[index].1 = truth,
             Err(index) => self.known_bools.insert(index, (value, truth)),

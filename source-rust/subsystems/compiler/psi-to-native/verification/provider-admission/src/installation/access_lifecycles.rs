@@ -795,9 +795,16 @@ fn resolve_unchanged_consumed_storage(
         if location.root != current_backing.place {
             return Ok((consumed, current_position));
         }
-        match visited.binary_search(&current_backing.place) {
-            Ok(_) => return Ok((consumed, current_position)),
-            Err(pos) => visited.insert(pos, current_backing.place),
+        if visited
+            .last()
+            .is_none_or(|&last| last < current_backing.place)
+        {
+            visited.push(current_backing.place);
+        } else {
+            match visited.binary_search(&current_backing.place) {
+                Ok(_) => return Ok((consumed, current_position)),
+                Err(pos) => visited.insert(pos, current_backing.place),
+            }
         }
         let mut producers = graph_machine
             .payload_producers
@@ -811,8 +818,9 @@ fn resolve_unchanged_consumed_storage(
         }
         let Some(OperationKind::MoveStructuralValue { source }) = machine
             .blocks
-            .iter()
-            .find(|block| block.id == move_pos.0)
+            .get(move_pos.0.get() as usize)
+            .filter(|block| block.id == move_pos.0)
+            .or_else(|| machine.blocks.iter().find(|block| block.id == move_pos.0))
             .and_then(|block| block.operations.get(move_pos.1 as usize))
             .map(|op| &op.kind)
         else {
@@ -894,9 +902,13 @@ fn resolve_unchanged_profile_producer(
                 if !location.path.is_empty() {
                     return Err(error);
                 }
-                match visited.binary_search(&location.root) {
-                    Ok(_) => return Err(error),
-                    Err(pos) => visited.insert(pos, location.root),
+                if visited.last().is_none_or(|&last| last < location.root) {
+                    visited.push(location.root);
+                } else {
+                    match visited.binary_search(&location.root) {
+                        Ok(_) => return Err(error),
+                        Err(pos) => visited.insert(pos, location.root),
+                    }
                 }
                 let mut producers = graph_machine
                     .payload_producers
@@ -910,8 +922,14 @@ fn resolve_unchanged_profile_producer(
                 }
                 let is_structural_local = machine
                     .blocks
-                    .iter()
-                    .find(|block| block.id == local_producer.0)
+                    .get(local_producer.0.get() as usize)
+                    .filter(|block| block.id == local_producer.0)
+                    .or_else(|| {
+                        machine
+                            .blocks
+                            .iter()
+                            .find(|block| block.id == local_producer.0)
+                    })
                     .and_then(|block| block.operations.get(local_producer.1 as usize))
                     .is_some_and(|op| {
                         matches!(op.kind, OperationKind::EstablishStructuralLocal {})

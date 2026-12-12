@@ -1,0 +1,215 @@
+// 1:1 port of image-emission/src/function_fragments/production.rs and
+// image-emission/src/function_fragments/replay.rs:
+// - `call_linkage_bytes` (x86-64 8-byte return address vs AArch64/Wasm 0)
+// - `project_function_stack` (local peak, sibling tail-call zero live bytes, unit vs scalar call stacks)
+// - `validate_attribution_text_offsets` (overflow-checked function_text_offset + code_offset)
+// - `validate_fragment_replay_attachment` (issuance equality & single-attachment custody)
+
+public const ARCH_X86_64: u32 = 0u32;
+public const ARCH_AARCH64: u32 = 1u32;
+public const ARCH_WASM32: u32 = 2u32;
+public const ARCH_WASM64: u32 = 3u32;
+
+public const STATUS_OK: u32 = 0u32;
+public const STATUS_OVERFLOW: u32 = 1u32;
+public const STATUS_DIFFERENT_PUBLICATION: u32 = 2u32;
+public const STATUS_ALREADY_HAS_REPLAY: u32 = 3u32;
+
+const MAX_U32: u32 = 4294967295u32;
+const MAX_U32_AS_U64: u64 = 4294967295u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data StackCallInput [copy] {
+    is_tail_call: bool;
+    section_offset: u64;
+}
+
+public data FunctionStackProjection [copy] {
+    status: u32;
+    has_unit_stack: bool;
+    has_scalar_stack: bool;
+    frame_bytes: u32;
+    local_peak_bytes: u32;
+    stack_alignment: u32;
+    unit_call_stack_count: u64;
+    scalar_call_stack_count: u64;
+    max_caller_live_bytes: u32;
+}
+
+public machine call_linkage_bytes(
+    architecture: u32
+) -> u32 {
+    match architecture == ARCH_X86_64 {
+        true -> 8u32,
+        _ -> 0u32
+    }
+}
+
+machine accumulate_stack_calls(
+    frame_bytes: u32,
+    linkage_bytes: u32,
+    is_unit_result: bool,
+    calls: @[StackCallInput],
+    call_index: u64,
+    local_peak: u32,
+    max_caller_live: u32,
+    unit_count: u64,
+    scalar_count: u64,
+    stack_alignment: u32
+) -> FunctionStackProjection
+    requires call_index <= calls.length && unit_count <= call_index && scalar_count <= call_index
+    terminates by calls.length - call_index
+{
+    transition call_index < calls.length {
+        true -> {
+            let call: StackCallInput = calls[call_index];
+            let call_overflow: bool = !call.is_tail_call && frame_bytes > MAX_U32 - linkage_bytes;
+            match call_overflow {
+                true ->
+                    FunctionStackProjection {
+                        status: STATUS_OVERFLOW,
+                        has_unit_stack: false,
+                        has_scalar_stack: false,
+                        frame_bytes: 0u32,
+                        local_peak_bytes: 0u32,
+                        stack_alignment: 0u32,
+                        unit_call_stack_count: 0u64,
+                        scalar_call_stack_count: 0u64,
+                        max_caller_live_bytes: 0u32
+                    },
+                _ -> {
+                    let caller_live_bytes: u32 = match call.is_tail_call {
+                        true -> 0u32,
+                        _ -> frame_bytes + linkage_bytes
+                    };
+                    let next_peak: u32 = match caller_live_bytes > local_peak {
+                        true -> caller_live_bytes,
+                        _ -> local_peak
+                    };
+                    let next_max_live: u32 = match caller_live_bytes > max_caller_live {
+                        true -> caller_live_bytes,
+                        _ -> max_caller_live
+                    };
+                    let next_unit_count: u64 = match is_unit_result {
+                        true -> unit_count + 1u64,
+                        _ -> unit_count
+                    };
+                    let next_scalar_count: u64 = match is_unit_result {
+                        false -> scalar_count + 1u64,
+                        _ -> scalar_count
+                    };
+                    accumulate_stack_calls(
+                        frame_bytes,
+                        linkage_bytes,
+                        is_unit_result,
+                        calls,
+                        call_index + 1u64,
+                        next_peak,
+                        next_max_live,
+                        next_unit_count,
+                        next_scalar_count,
+                        stack_alignment
+                    )
+                }
+            }
+        },
+        _ ->
+            FunctionStackProjection {
+                status: STATUS_OK,
+                has_unit_stack: is_unit_result,
+                has_scalar_stack: !is_unit_result,
+                frame_bytes: frame_bytes,
+                local_peak_bytes: local_peak,
+                stack_alignment: stack_alignment,
+                unit_call_stack_count: unit_count,
+                scalar_call_stack_count: scalar_count,
+                max_caller_live_bytes: max_caller_live
+            }
+    }
+}
+
+public machine project_function_stack(
+    architecture: u32,
+    frame_size_bytes: u64,
+    has_frame_geometry: bool,
+    abi_stack_alignment_bytes: u32,
+    temporary_stack_bytes: u32,
+    is_unit_result: bool,
+    calls: @[StackCallInput]
+) -> FunctionStackProjection {
+    let empty_overflow: FunctionStackProjection = FunctionStackProjection {
+        status: STATUS_OVERFLOW,
+        has_unit_stack: false,
+        has_scalar_stack: false,
+        frame_bytes: 0u32,
+        local_peak_bytes: 0u32,
+        stack_alignment: 0u32,
+        unit_call_stack_count: 0u64,
+        scalar_call_stack_count: 0u64,
+        max_caller_live_bytes: 0u32
+    };
+    let effective_frame_u64: u64 = match has_frame_geometry {
+        true -> frame_size_bytes,
+        _ -> 0u64
+    };
+    let effective_alignment: u32 = match has_frame_geometry {
+        true -> abi_stack_alignment_bytes,
+        _ -> 16u32
+    };
+    match effective_frame_u64 > MAX_U32_AS_U64 {
+        true -> empty_overflow,
+        _ -> {
+            let frame_bytes: u32 = effective_frame_u64 as u32;
+            match frame_bytes > MAX_U32 - temporary_stack_bytes {
+                true -> empty_overflow,
+                _ -> {
+                    let base_local_peak: u32 = frame_bytes + temporary_stack_bytes;
+                    let linkage_bytes: u32 = call_linkage_bytes(architecture);
+                    accumulate_stack_calls(frame_bytes, linkage_bytes, is_unit_result, calls, 0u64, base_local_peak, 0u32, 0u64, 0u64, effective_alignment)
+                }
+            }
+        }
+    }
+}
+
+machine check_attribution_offsets(
+    function_text_offset: u64,
+    code_offsets: @[u64],
+    attribution_index: u64
+) -> u32
+    requires attribution_index <= code_offsets.length
+    terminates by code_offsets.length - attribution_index
+{
+    transition attribution_index < code_offsets.length {
+        true -> {
+            let code_offset: u64 = code_offsets[attribution_index];
+            match function_text_offset > MAX_U64 - code_offset {
+                true -> STATUS_OVERFLOW,
+                _ -> check_attribution_offsets(function_text_offset, code_offsets, attribution_index + 1u64)
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+public machine validate_attribution_text_offsets(
+    function_text_offset: u64,
+    code_offsets: @[u64]
+) -> u32 {
+    check_attribution_offsets(function_text_offset, code_offsets, 0u64)
+}
+
+public machine validate_fragment_replay_attachment(
+    same_issuance: bool,
+    artifact_already_has_replay: bool
+) -> u32 {
+    match same_issuance {
+        false -> STATUS_DIFFERENT_PUBLICATION,
+        _ -> {
+            match artifact_already_has_replay {
+                true -> STATUS_ALREADY_HAS_REPLAY,
+                _ -> STATUS_OK
+            }
+        }
+    }
+}
