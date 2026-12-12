@@ -206,6 +206,45 @@ machine binary_search_u64(
     }
 }
 
+machine contains_sorted_u64(
+    sorted: @[u64; 16],
+    count: u64,
+    needle: u64
+) -> u64
+    requires count <= 16u64
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: u64 = sorted[0u64];
+            match needle == first {
+                true -> 1u64,
+                false ->
+                    match needle < first {
+                        true -> 0u64,
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            match last_index == 0u64 {
+                                true -> 0u64,
+                                false -> {
+                                    let last: u64 = sorted[last_index];
+                                    match needle == last {
+                                        true -> 1u64,
+                                        false ->
+                                            match needle > last || last_index <= 1u64 {
+                                                true -> 0u64,
+                                                false -> binary_search_u64(sorted, 1u64, last_index, needle)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 data BindingCheckOutcome [copy] {
     status: u64;
     searches: u64;
@@ -230,7 +269,7 @@ machine check_semantic_bindings_loop(
             transition (slot < 16u64) {
                 true -> {
                     let needle: u64 = bindings[slot];
-                    let found: u64 = binary_search_u64(sorted_pkg_ids, 0u64, pkg_count, needle);
+                    let found: u64 = contains_sorted_u64(sorted_pkg_ids, pkg_count, needle);
                     transition (found == 0u64) {
                         true -> {
                             BindingCheckOutcome { status: |oa|::ERR_SOURCE_COVERAGE, searches: searches + 1u64 }
@@ -811,12 +850,34 @@ public machine lookup_lock_target(
     target_count: u64,
     needle_identity: u64
 ) -> u64 {
-    transition (target_count <= 16u64) {
-        true -> {
-            lookup_target_bsearch(targets, 0u64, target_count, needle_identity)
-        },
+    match target_count == 0u64 || target_count > 16u64 {
+        true -> 16u64,
         false -> {
-            16u64
+            let first_id: u64 = targets[0u64].target_identity;
+            match needle_identity == first_id {
+                true -> 0u64,
+                false ->
+                    match needle_identity < first_id {
+                        true -> 16u64,
+                        false -> {
+                            let last_index: u64 = target_count - 1u64;
+                            match last_index == 0u64 {
+                                true -> 16u64,
+                                false -> {
+                                    let last_id: u64 = targets[last_index].target_identity;
+                                    match needle_identity == last_id {
+                                        true -> last_index,
+                                        false ->
+                                            match needle_identity > last_id || last_index <= 1u64 {
+                                                true -> 16u64,
+                                                false -> lookup_target_bsearch(targets, 1u64, last_index, needle_identity)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
         }
     }
 }

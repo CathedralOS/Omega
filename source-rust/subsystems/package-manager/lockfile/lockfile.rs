@@ -64,8 +64,8 @@ impl PackageLockTarget {
             }
             for package in source.packages() {
                 for purpose in DependencyPurpose::ALL {
-                    if let Ok(pos) =
-                        indexed.binary_search_by_key(&(package.key(), purpose), |&(key, _)| key)
+                    if let Some(pos) =
+                        find_sorted_by_key(&indexed, &(package.key(), purpose), |&(key, _)| key)
                     {
                         let review = &review_list[indexed[pos].1];
                         occurrences.push(PackagePolicyOccurrence::from_review(
@@ -196,10 +196,9 @@ impl PackageLockTarget {
                     let identities = sorted_identities
                         .as_deref()
                         .expect("sorted identities are populated when semantic bindings exist");
-                    if semantic_bindings
-                        .iter()
-                        .any(|binding| identities.binary_search(&binding.package()).is_err())
-                    {
+                    if semantic_bindings.iter().any(|binding| {
+                        find_sorted_by_key(identities, &binding.package(), |&id| id).is_none()
+                    }) {
                         return Err(Error::SourceCoverage);
                     }
                 }
@@ -235,16 +234,30 @@ impl PackageLock {
     }
 
     pub fn target(&self, profile: TargetProfile) -> Option<&PackageLockTarget> {
-        self.targets
-            .binary_search_by(|target| {
-                target
-                    .target()
-                    .identity()
-                    .as_str()
-                    .cmp(profile.identity().as_str())
-            })
+        let needle = profile.identity().as_str();
+        let first = self.targets.first()?;
+        match first.target().identity().as_str().cmp(needle) {
+            std::cmp::Ordering::Equal => return Some(first),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.targets.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let last = &self.targets[last_index];
+        match last.target().identity().as_str().cmp(needle) {
+            std::cmp::Ordering::Equal => return Some(last),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        self.targets[1..last_index]
+            .binary_search_by(|target| target.target().identity().as_str().cmp(needle))
             .ok()
-            .map(|index| &self.targets[index])
+            .map(|offset| &self.targets[offset + 1])
     }
 
     fn validate(&self, limits: PackageLockRecoveryLimits) -> Result<(), Error> {
@@ -309,6 +322,35 @@ impl PackageLock {
         }
         Ok(())
     }
+}
+
+fn find_sorted_by_key<T, K: Ord>(
+    entries: &[T],
+    target: &K,
+    key_of: impl Fn(&T) -> K,
+) -> Option<usize> {
+    let first = key_of(entries.first()?);
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match key_of(&entries[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    entries[1..last_index]
+        .binary_search_by(|entry| key_of(entry).cmp(target))
+        .ok()
+        .map(|offset| offset + 1)
 }
 
 pub(crate) mod hex;

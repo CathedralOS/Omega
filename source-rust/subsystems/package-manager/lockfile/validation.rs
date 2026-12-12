@@ -69,7 +69,7 @@ pub(super) fn policy_source_membership(
             .validate_package_membership(
                 |identity| match single_package_identity {
                     Some(only) => identity == only,
-                    None => packages.binary_search(&identity).is_ok(),
+                    None => contains_sorted_identity(&packages, identity),
                 },
                 PackagePolicyMembershipLimits::new(remaining_owned, remaining_nodes, 128),
             )
@@ -85,7 +85,7 @@ pub(super) fn policy_source_membership(
                 if baselines.len() == 1 {
                     return (baseline.package() == identity).then_some(*baseline);
                 }
-                let start = baseline_index.partition_point(|(package, _)| *package < identity);
+                let start = first_baseline_index(&baseline_index, identity)?;
                 baseline_index[start..]
                     .iter()
                     .take_while(|(package, _)| *package == identity)
@@ -97,4 +97,64 @@ pub(super) fn policy_source_membership(
             .map_err(|_| Error::BoundaryApplicationMismatch)?;
     }
     Ok(())
+}
+
+fn contains_sorted_identity<T: Copy + Ord>(entries: &[T], target: T) -> bool {
+    let Some(&first) = entries.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    let last = entries[last_index];
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    entries[1..last_index].binary_search(&target).is_ok()
+}
+
+fn first_baseline_index<T: Copy + Ord>(entries: &[(T, usize)], target: T) -> Option<usize> {
+    let &(first, _) = entries.first()?;
+    if target < first {
+        return None;
+    }
+    if target == first {
+        return Some(0);
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = entries[last_index].0;
+    if target > last {
+        return None;
+    }
+    if target == last {
+        let mut start = last_index;
+        while start > 0 && entries[start - 1].0 == target {
+            start -= 1;
+        }
+        return Some(start);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    let pos = 1 + entries[1..last_index].partition_point(|(package, _)| *package < target);
+    entries
+        .get(pos)
+        .filter(|(package, _)| *package == target)
+        .map(|_| pos)
 }

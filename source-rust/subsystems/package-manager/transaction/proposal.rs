@@ -85,9 +85,22 @@ impl PendingPackageChange {
                 }
             }
         } else {
+            let first_requested = requested[0];
+            let last_index = requested.len() - 1;
+            let last_requested = requested[last_index];
             for package in accepted_packages {
                 let key = package.key();
-                if requested.binary_search(&key.identity().digest()).is_ok() {
+                let digest = key.identity().digest();
+                let matched = if digest < first_requested || digest > last_requested {
+                    false
+                } else if digest == first_requested || digest == last_requested {
+                    true
+                } else if last_index <= 1 {
+                    false
+                } else {
+                    requested[1..last_index].binary_search(&digest).is_ok()
+                };
+                if matched {
                     keys.push(key.clone());
                     if keys.len() == requested.len() {
                         break;
