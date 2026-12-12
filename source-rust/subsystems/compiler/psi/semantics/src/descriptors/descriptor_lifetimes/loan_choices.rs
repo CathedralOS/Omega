@@ -118,7 +118,7 @@ impl DescriptorLoanChoice {
             let loans: &[ObligationId] = match node {
                 LoanChoice::Loan(parent) => std::slice::from_ref(parent),
                 LoanChoice::CallResult { loans, .. } | LoanChoice::Elements(loans) => loans,
-                LoanChoice::Incoming(_) | LoanChoice::Arrivals(_) => &[],
+                LoanChoice::Incoming(_) | LoanChoice::Literal(_) | LoanChoice::Arrivals(_) => &[],
             };
             loans.iter().copied()
         })
@@ -129,6 +129,8 @@ impl DescriptorLoanChoice {
 pub enum LoanChoice {
     /// Permission carried from an original incoming view on this arrival.
     Incoming(DescriptorLocation),
+    /// Shared bytes established by an immutable literal in this machine.
+    Literal(DescriptorLocation),
     Loan(ObligationId),
     Arrivals(Vec<LoanChoiceArrival>),
     CallResult {
@@ -152,21 +154,21 @@ pub struct LoanChoiceArrival {
 
 fn candidate_sources<'a>(
     candidates: &'a [(ObligationId, &'a DescriptorLifetime)],
-    incoming: Option<(&'a DescriptorLocation, &'a DescriptorLifetime)>,
+    base: Option<(&'a LoanChoice, &'a DescriptorLifetime)>,
 ) -> impl Iterator<Item = (Option<ObligationId>, &'a DescriptorLifetime)> + 'a {
     candidates
         .iter()
         .map(|&(obligation_id, lifetime)| (Some(obligation_id), lifetime))
-        .chain(incoming.map(|(_, lifetime)| (None, lifetime)))
+        .chain(base.map(|(_, lifetime)| (None, lifetime)))
 }
 
 fn materialize_loan_choice(
     source_obligation: Option<ObligationId>,
-    incoming: Option<(&DescriptorLocation, &DescriptorLifetime)>,
+    base: Option<(&LoanChoice, &DescriptorLifetime)>,
 ) -> Option<LoanChoice> {
     match source_obligation {
         Some(obligation_id) => Some(LoanChoice::Loan(obligation_id)),
-        None => Some(LoanChoice::Incoming(incoming?.0.clone())),
+        None => Some(base?.0.clone()),
     }
 }
 
@@ -176,11 +178,45 @@ pub(crate) fn joined_loan_authority(
     candidates: &[(ObligationId, &DescriptorLifetime)],
     incoming: Option<(&DescriptorLocation, &DescriptorLifetime)>,
 ) -> Option<DescriptorLoanChoice> {
+    let base = incoming.map(|(original, life)| (LoanChoice::Incoming(original.clone()), life));
+    joined_with_base(
+        steps,
+        location,
+        candidates,
+        base.as_ref().map(|(node, life)| (node, *life)),
+    )
+}
+
+impl DescriptorLoanChoice {
+    /// A literal supplies immutable backing without borrowing an argument.
+    /// Replay its actual definition through the same predecessor graph as
+    /// every loan. Do not infer coverage from an unordered list of origins.
+    pub(crate) fn joined_with_literal(
+        steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+        location: LoanChoiceLocation,
+        candidates: &[(ObligationId, &DescriptorLifetime)],
+        literal: DescriptorLocation,
+        birth: DescriptorPosition,
+    ) -> Option<Self> {
+        let life = super::descriptor_location_lifetime(steps, birth, &literal);
+        let source = LoanChoice::Literal(literal);
+        let choice = joined_with_base(steps, location, candidates, Some((&source, &life)))?;
+        (choice.nodes.iter().any(|(_, node)| *node == source) && choice.loans().next().is_some())
+            .then_some(choice)
+    }
+}
+
+fn joined_with_base(
+    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    location: LoanChoiceLocation,
+    candidates: &[(ObligationId, &DescriptorLifetime)],
+    base: Option<(&LoanChoice, &DescriptorLifetime)>,
+) -> Option<DescriptorLoanChoice> {
     // Fast path: when the root location already resolves to a single live,
     // authorized loan or incoming descriptor, skip predecessor graph construction
     // and inductive grounding altogether.
     {
-        let mut root_reaching = candidate_sources(candidates, incoming).filter(|(_, lifetime)| {
+        let mut root_reaching = candidate_sources(candidates, base).filter(|(_, lifetime)| {
             lifetime
                 .surviving
                 .get(&location.0)
@@ -194,7 +230,7 @@ pub(crate) fn joined_loan_authority(
                 .get(&location.0)
                 .is_some_and(|names| names.contains(&location.1))
         {
-            let choice = materialize_loan_choice(first_source, incoming)?;
+            let choice = materialize_loan_choice(first_source, base)?;
             return Some(DescriptorLoanChoice {
                 nodes: vec![(location.clone(), choice)],
                 root: location,
@@ -240,7 +276,7 @@ pub(crate) fn joined_loan_authority(
         };
 
         let (at, descriptor) = &requested;
-        let mut reaching = candidate_sources(candidates, incoming).filter(|(_, lifetime)| {
+        let mut reaching = candidate_sources(candidates, base).filter(|(_, lifetime)| {
             lifetime
                 .surviving
                 .get(at)
@@ -254,7 +290,7 @@ pub(crate) fn joined_loan_authority(
                 .get(at)
                 .is_some_and(|authorized_names| authorized_names.contains(descriptor))
         {
-            let identity = materialize_loan_choice(first_source, incoming)?;
+            let identity = materialize_loan_choice(first_source, base)?;
             nodes.insert(insert_index, (requested, identity));
             continue;
         }
@@ -274,7 +310,7 @@ pub(crate) fn joined_loan_authority(
         };
         for &(from, from_step, edge) in incoming_edges {
             names.clear();
-            for (_, lifetime) in candidate_sources(candidates, incoming) {
+            for (_, lifetime) in candidate_sources(candidates, base) {
                 if let Some(surviving) = lifetime.surviving.get(&from) {
                     names.extend(surviving.iter());
                 }
@@ -329,7 +365,7 @@ pub(crate) fn joined_loan_authority(
         nodes.insert(insert_index, (requested, LoanChoice::Arrivals(arrivals)));
     }
     // Every arrival node must be inductively grounded by a base-case `Loan` or
-    // `Incoming` node; a self-supporting cycle without one proves no ownership.
+    // `Incoming` or literal node; a self-supporting cycle without one proves no ownership.
     let node_count = nodes.len();
     let mut reverse_counts = vec![0usize; node_count];
     let mut edge_pairs = Vec::new();
@@ -337,7 +373,7 @@ pub(crate) fn joined_loan_authority(
     let mut worklist = Vec::with_capacity(node_count);
     for (node_index, (_, choice)) in nodes.iter().enumerate() {
         match choice {
-            LoanChoice::Loan(_) | LoanChoice::Incoming(_) => {
+            LoanChoice::Loan(_) | LoanChoice::Incoming(_) | LoanChoice::Literal(_) => {
                 grounded[node_index] = true;
                 worklist.push(node_index);
             }

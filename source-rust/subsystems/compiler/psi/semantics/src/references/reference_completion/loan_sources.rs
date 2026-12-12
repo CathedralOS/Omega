@@ -764,6 +764,52 @@ fn transported_input_reference(
     Some((referent, access, family))
 }
 
+fn local_literal_source(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    type_index: &StructuralTypeIndex<'_>,
+    origins: &[crate::descriptor_results::DescriptorSourceOrigin],
+) -> Option<(
+    crate::descriptor_lifetimes::DescriptorLocation,
+    crate::descriptor_lifetimes::DescriptorPosition,
+)> {
+    use crate::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
+    let place = crate::exactly_one::exactly_one(
+        origins.iter().filter_map(|origin| match origin {
+            DescriptorSourceOrigin::Backing(
+                source @ DescriptorCallOrigin::Literal {
+                    machine: owner,
+                    place,
+                },
+            ) if *owner == machine.id && immutable_view_origin(module, type_index, source) => {
+                Some(*place)
+            }
+            _ => None,
+        }),
+        |_| true,
+    )?;
+    let birth = crate::exactly_one::exactly_one(
+        machine.blocks.iter().flat_map(|block| {
+            block
+                .operations
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, op)| match op.kind {
+                    terminal_psi::OperationKind::EstablishByteSequenceLiteral {
+                        destination,
+                        ..
+                    } if destination == place => Some((block.id, u32::try_from(index).ok()?)),
+                    _ => None,
+                })
+        }),
+        |_| true,
+    )?;
+    Some((
+        crate::descriptor_lifetimes::DescriptorLocation::whole(place),
+        birth,
+    ))
+}
+
 fn immutable_view_origin(
     module: &terminal_psi::TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
@@ -947,6 +993,23 @@ fn borrowed_loan_sources_with_resolve<'a>(
             .symbolic_source_origins(machine.id, at, descriptor)
             .ok_or(unresolved)?;
         let type_index = analysis.type_index();
+        if machine
+            .structural_place_type(descriptor.root)
+            .and_then(|ty| borrowed_descriptor_shape(type_index, ty, &descriptor.path))
+            .is_some_and(|shape| shape.is_shared_readable_byte_view())
+            && let Some((literal, birth)) =
+                local_literal_source(module, machine, type_index, &origins)
+            && let Some(choice) =
+                crate::descriptor_lifetimes::DescriptorLoanChoice::joined_with_literal(
+                    &flow,
+                    (at, descriptor.clone()),
+                    &joined,
+                    literal,
+                    birth,
+                )
+        {
+            return Ok(BorrowedLoanSources::Selected(choice));
+        }
         let incoming_origins: Vec<_> = origins
             .iter()
             .filter(|origin| {
