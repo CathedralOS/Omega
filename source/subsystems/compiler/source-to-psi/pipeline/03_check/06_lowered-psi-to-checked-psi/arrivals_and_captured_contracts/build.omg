@@ -1,0 +1,8 @@
+use arrivals_and_captured_contracts_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_arrivals_and_captured_contracts" };
+    _ = builder.tests.group::<|tests|::Stage06ArrivalsAndCapturedContractsTests::run>();
+}
