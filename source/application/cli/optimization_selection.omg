@@ -1,0 +1,37 @@
+// Build cases and command-line rollback names share the product catalog.
+// Keep the global mask through scope checks. Only the stage receives Psi bits.
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+
+public machine named_rule(
+    buf: @[u8],
+    start: u64,
+    len: u64
+) -> u64 {
+    transition start <= buf.length && len <= buf.length - start {
+        true -> {
+            let tag: u8 = |catalog|::opt_from_build_case_name(@buf[start..start + len]);
+            match tag >= 1u8 && tag <= 60u8 {
+                true -> |catalog|::opt_bit(tag),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+public machine psi_passes(
+    mask: u64
+) -> u32 {
+    // Wire tag 1 is pass bit 0 in the execution stage.
+    (|selections|::opt_selections_psi_mask(|selections|::OptimizationSelections { mask: mask }) >> 1u16) as u32
+}
+
+// Keep support separate from name recognition. Other known rules can
+// still be explicitly disabled without ever entering an execution stage.
+public machine supported(
+    bit: u64
+) -> bool {
+    let native: u64 = |catalog|::OPT_PHASE_MASK_PRE_ALLOCATION | |catalog|::OPT_PHASE_MASK_TARGET_OPERATIONS | |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING) | |catalog|::opt_bit(|catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION) | |catalog|::opt_bit(|catalog|::OPT_X86_THREAD_DIRECT_BRANCHES) | |catalog|::opt_bit(|catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS);
+    (bit & native) != 0 || (bit >= |catalog|::opt_bit(|catalog|::OPT_CONTROL_FLOW_CLEANUP) && bit <= |catalog|::opt_bit(|catalog|::OPT_PROOF_CHECK_ELISION))
+}

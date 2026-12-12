@@ -31,7 +31,8 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
-use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use cli/optimization_selection.omg as optsel;
+use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
@@ -108,7 +109,8 @@ public data SpecCliPlan [copy] {
     verbose: bool;
     disable_optimization: bool;
     explicit_disable_opt: bool;
-    disable_opt_mask: u64;
+    requested_disabled: u64;
+    disable_opt_mask: u64; // Psi execution bits after command scope validation
     validator_mask: u64;
     keep: bool;
 
@@ -472,6 +474,7 @@ public machine reset_spec_cli_plan(
     p.verbose = false;
     p.disable_optimization = false;
     p.explicit_disable_opt = false;
+    p.requested_disabled = 0;
     p.disable_opt_mask = 0;
     p.validator_mask = 0;
     p.keep = false;
@@ -634,11 +637,11 @@ machine try_compile_flag(
         requires ni < 32
         terminates?
     {
-        let bit: u64 = |popt|::psi_opt_pass_bit_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
+        let bit: u64 = |optsel|::named_rule(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
         transition {
-            bit != 0 && (p.disable_opt_mask & bit) == 0 -> {
+            bit != 0 && (p.requested_disabled & bit) == 0 -> {
                 p.explicit_disable_opt = true;
-                p.disable_opt_mask = p.disable_opt_mask | bit;
+                p.requested_disabled = p.requested_disabled | bit;
                 2
             },
             _ -> 255
@@ -1369,7 +1372,7 @@ machine try_pipeline_debug_flag(
             _ -> {
                 p.no_opt = true;
                 p.disable_optimization = true;
-                p.disable_opt_mask = |popt|::OPT_ALL_MASK;
+                p.requested_disabled = |catalog|::OPT_PHASE_MASK_PSI | |catalog|::OPT_POST_TERMINAL_MASK;
                 1
             }
         }
@@ -1586,15 +1589,16 @@ machine validate_plan_constraints(
     let bad_rev: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_rev_len > 0 && p.pkg_kind == PKG_KIND_NONE;
     let bad_rw: bool = p.cmd == SCMD_SOURCE_REWRITE;
     let bad_multi_out: bool = count_target_mask(p.target_mask) > 1 && p.output_len > 0;
-    let psi_mask: u64 = (|popt|::OPT_ALL_CORE | |popt|::OPT_STATE_SPECIALIZATION | |popt|::OPT_REPR_SPECIALIZATION | |popt|::OPT_LICM) as u64;
+    let psi_mask: u64 = |catalog|::OPT_PHASE_MASK_PSI;
     let bad_opt_conflict: bool = (p.no_opt && p.explicit_disable_opt) || (p.cmd == SCMD_CHECK && (p.no_opt || p.explicit_disable_opt)) || (p.emit_psi
-        && p.explicit_disable_opt && (p.disable_opt_mask & psi_mask) != p.disable_opt_mask);
+        && p.explicit_disable_opt && (p.requested_disabled & psi_mask) != p.requested_disabled);
     match p.emit_psi && p.no_opt {
         true -> {
-            p.disable_opt_mask = psi_mask;
+            p.requested_disabled = psi_mask;
         },
         _ -> {}
     };
+    p.disable_opt_mask = |optsel|::psi_passes(p.requested_disabled) as u64;
     let saved_psi: bool = (p.cmd == SCMD_BUILD || p.cmd == SCMD_CHECK) && arg_span_is_psi(av, p.input_start as u64, p.input_len as u64);
     let bad_saved_psi: bool = saved_psi && saved_psi_has_disallowed_flag(p);
     let test_mode: bool = p.run_tests || p.compare_tests;

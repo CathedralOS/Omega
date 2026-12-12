@@ -116,8 +116,7 @@ machine read_and_exec(
             1 -> |lr_pol|::handle_check(path, src, ts, prog, ir, cs),
             2 -> |lr_pol|::handle_run(path, src, ts, prog, ir, cs),
             3 -> blocks? |lr_pol|::handle_build(path, out_path, src, ts, prog, ir, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -155,8 +154,7 @@ public machine process_line(
     };
     transition s0 < end_pos {
         true -> blocks? parse_cmd(line, s0, end_pos, src_buf, ts, project, ir, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine parse_cmd(
         line: @[u8],
@@ -175,8 +173,7 @@ public machine process_line(
     {
         // Ignore comment lines starting with '#'.
         transition line[s0] == 35 {
-            true -> {
-            },
+            true -> {},
             _ -> blocks? parse_args(line, s0, end_pos, src_buf, ts, project, ir, cs)
         }
     }
@@ -290,8 +287,7 @@ public machine os_handle_run_loaded(
         true -> {
             match pm.has_native_provider_calls && (plan.target == |cli|::TGT_LINUX_X86_64 || plan.target == |cli|::TGT_NONE) {
                 true -> blocks? resolve_live_provider_images(@mutable pm, 0),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @pm)
@@ -321,19 +317,16 @@ public machine os_handle_run_loaded(
                                 module.native_provider_signatures[import_index].locator.object_length = length;
                                 module.native_provider_signatures[import_index].locator.absolute_image = true;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition {
                     _ -> blocks? resolve_live_provider_images(module, import_index + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -399,19 +392,16 @@ public machine os_handle_run_loaded(
                 cs.err_kind = excl_rc;
                 cs.err_pos = pol.err_pos;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok: bool = ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable publication.bytes, |psi_wire|::PSI_MAX_BYTES, pm);
         match ok && publication.layouts.enabled && publication.layouts.needed && !publication.layouts.incomplete {
             true -> install_live_code_layouts(@mutable publication.layouts.output, pm),
-            _ -> {
-            }
+            _ -> {}
         };
         match ok && (pol.nat_ffi_count > 0 || pol.elf_imports.spec.import_count > 0) {
             true -> |cln_ir|::rewrite_psi_mod_nat_ffi(src, pm, prog, @pol.nat_ffi_req_did, @pol.nat_ffi_sym, pol.nat_ffi_count, @pol.elf_imports),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             ok -> true,
@@ -441,8 +431,7 @@ machine install_live_code_layouts(
         true -> {
             module.native_code_layout_count = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine collect_layouts(
@@ -756,8 +745,7 @@ public machine os_handle_build_compare_tests(
         _ -> {
             match native_rc == 0 {
                 true -> |lr_hlp|::report_err_simple("build --compare-tests", out_path, "emitted native executable failed header verification"),
-                _ -> {
-                }
+                _ -> {}
             };
             1
         }
@@ -1113,8 +1101,7 @@ machine os_handle_stream_nonbuild(
                         path,
                         @st
                     ),
-                _ -> {
-                }
+                _ -> {}
             };
         }
     };
@@ -1180,8 +1167,7 @@ machine begin_build(
                 _ -> {
                     match !opened || !cleaned || rc == 0 {
                         true -> |lr_hlp|::report_err_simple("build", path, "cannot finish streaming output"),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     1
                 }
@@ -1233,8 +1219,7 @@ machine link_build(
     |lr_hlp|::report_stream_pass_stats(pool, sidx, @st, true);
     match !ok {
         true -> |lr_hlp|::report_stream_fail_error("build", path, @st),
-        _ -> {
-        }
+        _ -> {}
     };
     let is_x64: bool = eff_target == |cli|::TGT_LINUX_X86_64 || eff_target == |cli|::TGT_WINDOWS_X86_64 || eff_target == |cli|::TGT_MACOS_X86_64;
     let base_ok: bool = ok && link.ok && !link.overflowed && link.has_main && link.out_view.len > 0;
@@ -1560,8 +1545,7 @@ machine batch_check_one_project(
     {
         match pool.streaming_mode {
             true -> |loader|::materialize_stream_stubs(pool, @pool.buf[0..plen], prog, sidx, ts),
-            _ -> {
-            }
+            _ -> {}
         };
         mutable pol: |lr_hlp|::BuildPolicyState;
         let allow_sib: bool = |lr_hlp|::path_is_main_omg(path);
@@ -1569,6 +1553,7 @@ machine batch_check_one_project(
         pol.allow_program_launch = false;
         pol.is_build_entry = pool.is_build;
         pol.floor_only = false;
+        pol.requested_disabled = 0;
         pol.dump_psi = false;
         let pol_ok0: bool = blocks? |lr_pol|::load_build_policies_leaf(
             path,
@@ -1648,8 +1633,7 @@ machine batch_check_one_project(
                 cs.err_kind = excl_rc;
                 cs.err_pos = pol.err_pos;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok: bool = ok0 && excl_rc == 0;
         transition ok {
@@ -1844,8 +1828,7 @@ public machine os_handle_batch_check_manifest(
                 |lr_hlp|::write_err_elapsed(elapsed_us);
                 |stderr_svc|::ErrorConsole::write_line("");
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match fail_cnt == 0 {
             true -> 0,
@@ -1881,8 +1864,7 @@ public machine os_handle_batch_check_manifest(
         };
         transition s < e {
             true -> blocks? check_non_comment(sl, s, e, total, ok_cnt, fail_cnt, pool, ts, project),
-            _ -> {
-            }
+            _ -> {}
         }
         machine check_non_comment(
             sl: @[u8],
@@ -1901,8 +1883,7 @@ public machine os_handle_batch_check_manifest(
             terminates?
         {
             transition sl[s] == 35 {
-                true -> {
-                },
+                true -> {},
                 _ -> {
                     mutable ir: |psi|::TerminalMachine;
                     mutable cs: |cst|::CheckState;
@@ -1973,8 +1954,7 @@ public machine os_handle_batch_check_manifest(
                 blocks? flush_line(line, l, total, ok_cnt, fail_cnt, pool, ts, project);
                 $line_len = 0;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2024,8 +2004,7 @@ public machine os_handle_batch_check_manifest(
     {
         transition i < count {
             true -> blocks? step_byte(chunk, count, i, line, line_len, total, ok_cnt, fail_cnt, pool, ts, project),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2053,8 +2032,7 @@ public machine os_handle_batch_check_manifest(
                 let l: u64 = $line_len;
                 match l > 0 && l <= 512 {
                     true -> blocks? flush_line(line, l, total, ok_cnt, fail_cnt, pool, ts, project),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 $line_len = 0;
                 blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, pool, ts, project)
@@ -2066,8 +2044,7 @@ public machine os_handle_batch_check_manifest(
                         line[l] = b;
                         $line_len = l + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, pool, ts, project)
             }

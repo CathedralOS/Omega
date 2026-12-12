@@ -1273,6 +1273,7 @@ public data BuildPolicyState {
     allow_program_launch: bool;
     is_build_entry: bool;
     floor_only: bool;
+    requested_disabled: u64;
     dump_psi: bool;
     bad_opt_name: [u8; 64];
     bad_opt_name_len: u64;

@@ -1,4 +1,5 @@
 use cli/build_imports.omg;
+use cli/optimization_selection.omg as optsel;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 // CLI live runner build-policy and streaming exclusion verification.
@@ -324,8 +325,7 @@ public machine report_load_fail_pool(
                 |stderr_svc|::ErrorConsole::write(":");
                 |lr_hlp|::write_err_u64(position.col as u64);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         |stderr_svc|::ErrorConsole::write(": ");
         transition failure.code == |arena|::CHK_IMPORT_DUP_ALIAS && base <= first && first < site && site < |pl_pool|::POOL_CAP && len <= |pl_pool|::POOL_CAP - site {
@@ -1082,7 +1082,7 @@ public machine load_build_policies_leaf(
     {
         mutable cfg: |sa_cor|::BuildConfig;
         mutable step_prov: |ptab|::ProviderTable;
-        let parsed: bool = |cli|::parse_build_file_policies(bsrc, ts, @mutable cfg, @mutable step_prov);
+        let parsed: bool = |sa_bld|::parse_build_file_policies(bsrc, ts, @mutable cfg, @mutable step_prov, pol.requested_disabled);
         mutable mut_pos: u64 = 0;
         let mut_ok: bool = !parsed || !cfg.ok || !step_prov.ok || |bchk|::check_build_source_borrow_mutability(bsrc, ts, @mutable mut_pos);
         |lex|::reset_tokens(ts);
@@ -1304,6 +1304,7 @@ public machine load_build_policies_leaf(
                     };
                     pol.prov.admitted_unsafe_mask = pol.prov.admitted_unsafe_mask | step_prov.admitted_unsafe_mask;
                     prog.index_expansion_terms = cfg.index_expansion_terms;
+                    prog.psi_optimizations = |optsel|::psi_passes(cfg.optimizations);
                     pol.unqual_unsafe_mask = pol.unqual_unsafe_mask | |cli|::cli_cfg_unqual_unsafe_mask(cfg);
                     pol.excl_svc_mask = step_svc_mask;
                     pol.excl_std_mask = pol.excl_std_mask | step_std_mask;

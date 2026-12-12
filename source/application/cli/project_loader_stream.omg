@@ -25,8 +25,7 @@ public machine build_chain_record_visit(
         true -> {
             pool.build_chain_count = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     mutable norm_bpath: [u8; 512];
     let nlen: u64 = match raw_path.length <= |pl_pool|::PATH_BUF_CAP {
@@ -73,11 +72,10 @@ public machine pool_copy_span_to_meta(
     terminates?
 {
     let dst: u64 = pool.meta_len;
-    let limit: u64 = |pl_pool|::metadata_limit(pool);
     transition {
         src_l == 0 -> 0,
         src_s < |pl_pool|::META_CAP && src_l <= |pl_pool|::META_CAP - src_s -> src_s,
-        src_s <= |pl_pool|::POOL_CAP && src_l <= |pl_pool|::POOL_CAP - src_s && dst <= |pl_pool|::META_CAP && src_l <= |pl_pool|::META_CAP - dst && dst <= limit && src_l <= limit - dst ->
+        src_s <= |pl_pool|::POOL_CAP && src_l <= |pl_pool|::POOL_CAP - src_s && dst <= |pl_pool|::META_CAP && src_l <= |pl_pool|::META_CAP - dst ->
             do_cp(pool, src_s, src_l, dst),
         _ -> {
             _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP);
@@ -109,8 +107,7 @@ public machine pool_copy_span_to_meta(
     {
         transition i < src_l {
             true -> step(pool, src_s, src_l, dst, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -162,28 +159,26 @@ public machine retain_stream_array_constants(
         let type_length: u64 = entry.ret_type_len;
         let literal_start: u64 = entry.alias_type_start;
         let literal_length: u64 = entry.alias_type_len;
-        let limit: u64 = |pl_pool|::metadata_limit(pool);
-        let low_watermark: u64 = pool.meta_len;
+        let destination: u64 = pool.constant_end;
         transition {
             entry.kind != |arena|::DECL_CONST || type_length == 0 || literal_length < 2 ->
                 retain_stream_array_constants(pool, prog, window_end, declaration_count, declaration + 1),
-            type_start < window_end && type_length <= window_end - type_start && literal_start < window_end && literal_length <= window_end - literal_start && type_start >= |pl_pool|::META_CAP && literal_start >= |pl_pool|::META_CAP && (pool.buf[literal_start] == 91 || (pool.buf[type_start] == 91 && pool.buf[literal_start] == 34)) -> {
-                transition limit <= |pl_pool|::META_CAP && type_length <= limit {
+            type_start < window_end && type_length <= window_end - type_start && literal_start < window_end && literal_length <= window_end - literal_start && type_start >= |pl_pool|::STREAM_BASE && literal_start >= |pl_pool|::STREAM_BASE && (pool.buf[literal_start] == 91 || (pool.buf[type_start] == 91 && pool.buf[literal_start] == 34)) -> {
+                transition destination >= |pl_pool|::CONSTANT_BASE && destination <= |pl_pool|::STREAM_BASE && type_length <= |pl_pool|::STREAM_BASE - destination {
                     true -> {
-                        let type_destination: u64 = limit - type_length;
-                        transition literal_length <= type_destination {
+                        let literal_destination: u64 = destination + type_length;
+                        transition literal_destination <= |pl_pool|::STREAM_BASE && literal_length <= |pl_pool|::STREAM_BASE - literal_destination
+                                && copy_retained_span(pool, type_start, destination, type_length) && copy_retained_span(
+                                pool,
+                                literal_start,
+                                literal_destination,
+                                literal_length
+                            ) {
                             true -> {
-                                let literal_destination: u64 = type_destination - literal_length;
-                                transition literal_destination >= low_watermark && copy_retained_span(pool, type_start, type_destination, type_length)
-                                        && copy_retained_span(pool, literal_start, literal_destination, literal_length) {
-                                    true -> {
-                                        pool.retained_constant_bytes = |pl_pool|::META_CAP - literal_destination;
-                                        prog.decls[declaration].ret_type_start = type_destination;
-                                        prog.decls[declaration].alias_type_start = literal_destination;
-                                        retain_stream_array_constants(pool, prog, window_end, declaration_count, declaration + 1)
-                                    },
-                                    _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
-                                }
+                                pool.constant_end = literal_destination + literal_length;
+                                prog.decls[declaration].ret_type_start = destination;
+                                prog.decls[declaration].alias_type_start = literal_destination;
+                                retain_stream_array_constants(pool, prog, window_end, declaration_count, declaration + 1)
                             },
                             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
                         }
@@ -230,8 +225,7 @@ machine copy_retained_span(
                     _ -> walk(pool, source_start, destination_start, length, offset + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -351,8 +345,7 @@ public machine fill_source_window(
     {
         transition offset < length && source_start != |pl_pool|::STREAM_BASE {
             true -> copy_byte(pool, source_start, length, offset),
-            _ -> {
-            }
+            _ -> {}
         }
         machine copy_byte(
             pool: @mutable |pl_pool|::ProjectPool,
@@ -395,8 +388,7 @@ public machine scan_file_item(
     };
     match ok {
         true -> |index|::resolve_stream_const_expr(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], ts, prog, sidx),
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 
@@ -411,10 +403,10 @@ public machine scan_file_item(
         let entry: |ptab|::Import = prog.imports[import_id];
         let destination: u64 = pool.import_end;
         let slot: u64 = pool.saved_import_count;
-        transition destination >= |pl_pool|::META_CAP && destination <= |pl_pool|::STREAM_BASE && entry.path_len <= |pl_pool|::STREAM_BASE - destination {
+        transition destination >= |pl_pool|::META_CAP && destination <= |pl_pool|::CONSTANT_BASE && entry.path_len <= |pl_pool|::CONSTANT_BASE - destination {
             true -> {
                 let path_end: u64 = destination + entry.path_len;
-                transition path_end <= |pl_pool|::STREAM_BASE && entry.alias_len <= |pl_pool|::STREAM_BASE - path_end && copy_retained_span(
+                transition path_end <= |pl_pool|::CONSTANT_BASE && entry.alias_len <= |pl_pool|::CONSTANT_BASE - path_end && copy_retained_span(
                         pool,
                         entry.path_start,
                         destination,
@@ -498,8 +490,7 @@ public machine join_paths(
             true -> {
                 tmp[n1] = 47;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let n2: u64 = match need_sl && n1 < tmp.length && n1 < |pl_pool|::PATH_BUF_CAP {
             true -> n1 + 1,
@@ -653,8 +644,7 @@ public machine find_library_root(
     {
         transition depth <= 6 {
             true -> blocks? try_depth(pool, depth, probe),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_depth(
@@ -670,8 +660,7 @@ public machine find_library_root(
         let pfx_len: u64 = |pl_pool|::build_up_prefix(depth, probe);
         transition pfx_len <= probe.length && pfx_len <= |pl_pool|::PATH_BUF_CAP {
             true -> blocks? check_cand(pool, depth, probe, pfx_len),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine check_cand(
@@ -688,8 +677,7 @@ public machine find_library_root(
         let total: u64 = |pl_pool|::pathbuf_append(probe, pfx_len, "source/library/core/process/process_exit.omg");
         transition total <= probe.length && total <= |pl_pool|::PATH_BUF_CAP {
             true -> blocks? test_it(pool, depth, probe, pfx_len, total),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine test_it(
@@ -1596,8 +1584,7 @@ public machine collect_stream_proofs(
                 targets.is_nat_core[i] = child == |arena|::PKG_OMEGA && n == 26 && |index|::span_eq_lit(@path[0..n], 0, n, "language/core/math/nat.omg");
                 resolve(pool, program, owner, targets, i + 1)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
@@ -1615,8 +1602,7 @@ public machine canonicalize_batch_imports(
 {
     transition fidx < |pl_pool|::MAX_LOADED_FILES && prog.import_count > 0 {
         true -> walk(pool, fidx, prog, 1),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         pool: @|pl_pool|::ProjectPool,
@@ -1629,8 +1615,7 @@ public machine canonicalize_batch_imports(
     {
         transition i <= prog.import_count && i < |arena|::MAX_IMPORTS {
             true -> step(pool, fidx, prog, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -1670,8 +1655,7 @@ public machine canonicalize_batch_imports(
                 prog.mods.imp_rel_start[i] = pool.file_path_start[hit1 - 1];
                 prog.mods.imp_rel_len[i] = pool.file_path_len[hit1 - 1];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk(pool, fidx, prog, i + 1)
@@ -1723,8 +1707,7 @@ machine synth_generic_stub_spans(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> do_walk_d(pool, prog, src_len, did),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_walk_d(
             pool: @mutable |pl_pool|::ProjectPool,
@@ -1755,8 +1738,7 @@ machine synth_generic_stub_spans(
         transition d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && d.gparam_count > 0 && d.gparam_count <= 2
                 && d.first_gparam > 0 && d.first_gparam < |arena|::MAX_GPARAMS && prog.gparams[d.first_gparam].name_len == 0 {
             true -> patch_gen_stub(pool, prog, src_len, d),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1819,16 +1801,14 @@ machine synth_generic_stub_spans(
                 prog.gparams[d.first_gparam].name_start = g0_s;
                 prog.gparams[d.first_gparam].name_len = 3;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match d.gparam_count > 1 && g1_s > 0 && d.first_gparam + 1 < |arena|::MAX_GPARAMS {
             true -> {
                 prog.gparams[d.first_gparam + 1].name_start = g1_s;
                 prog.gparams[d.first_gparam + 1].name_len = 3;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
         transition is_sum {
@@ -1853,8 +1833,7 @@ machine synth_generic_stub_spans(
     {
         transition k < vc && fv > 0 && fv < |arena|::MAX_VARIANTS && k < 64 && fv + k < |arena|::MAX_VARIANTS {
             true -> step_sv(pool, prog, src_len, owner_fid, fv, vc, k, fv + k, g0_s, g1_s),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_sv(
             pool: @mutable |pl_pool|::ProjectPool,
@@ -1895,8 +1874,7 @@ machine synth_generic_stub_spans(
     {
         transition k < mc && fm > 0 && fm < |arena|::MAX_MEMBERS && k < 256 && fm + k < |arena|::MAX_MEMBERS {
             true -> step_mf(pool, prog, src_len, owner_fid, fm, mc, k, fm + k, g0_s, g1_s),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_mf(
             pool: @mutable |pl_pool|::ProjectPool,
@@ -1935,8 +1913,7 @@ machine synth_generic_stub_spans(
         let m: |ptab|::Member = prog.members[mslot];
         transition m.type_len == 0 && m.type_id != 0 {
             true -> dispatch_tid(pool, prog, src_len, owner_fid, mslot, m.type_id, g0_s, g1_s),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1964,8 +1941,7 @@ machine synth_generic_stub_spans(
             },
             tid >= |psi|::TY_DATA_BASE && tid < 14096 -> patch_data_ref(pool, prog, src_len, owner_fid, mslot, (tid - |psi|::TY_DATA_BASE) as u64),
             tid < 32 -> patch_prim_ref(pool, prog, mslot, tid),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1982,8 +1958,7 @@ machine synth_generic_stub_spans(
     {
         transition sdid > 0 && sdid <= prog.decl_count && sdid < |arena|::MAX_DECLS {
             true -> do_ref(pool, prog, src_len, owner_fid, mslot, sdid),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_ref(
             pool: @mutable |pl_pool|::ProjectPool,
@@ -2012,15 +1987,13 @@ machine synth_generic_stub_spans(
                                 true -> {
                                     prog.decls[sdid].file_id = owner_fid;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             _ = |arena|::index_decl(@pool.buf[0..src_len], prog, sdid);
                             prog.members[mslot].type_start = ns;
                             prog.members[mslot].type_len = 6;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             }
@@ -2063,8 +2036,7 @@ machine synth_generic_stub_spans(
                 prog.members[mslot].type_start = ns;
                 prog.members[mslot].type_len = lit.length;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -2108,8 +2080,7 @@ public machine materialize_stream_stubs(
             let fhash: u32 = sidx.cur_file_hash;
             materialize_stream_stubs_for_file(pool, src, prog, sidx, ts, pkg_id, fhash);
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

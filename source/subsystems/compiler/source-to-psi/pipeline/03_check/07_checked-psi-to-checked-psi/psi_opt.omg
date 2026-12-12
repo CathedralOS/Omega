@@ -48,11 +48,8 @@ public const OPT_STATE_SPECIALIZATION: u32 = 64;
 public const OPT_REPR_SPECIALIZATION: u32 = 128;
 public const OPT_LICM: u32 = 256;
 
-// Additional named pass bits (u64 bitmask for `--disable-optimization <ExactName>`):
-public const OPT_INLINE_LEAF_CALL: u64 = 512; // bit 9:  SelectedAcyclicCallInlining
-public const OPT_SIMD_FUSION: u64 = 1024; // bit 10: SelectedPackedVectorPromotion
-public const OPT_POW2_REM_MASK: u64 = 2048; // bit 11: UnsignedPowerOfTwoRemainderMask
-public const OPT_ALL_MASK: u64 = 1152921504606846975u64; // Bits 0..=59 (all 60 named passes)
+// The driver uses zero-based Psi pass bits. Global catalog tags stay in Build.
+public const OPT_ALL_MASK: u64 = 511u64;
 
 public data PsiOptStats [copy] {
     ok: bool;
@@ -3071,260 +3068,6 @@ public machine opt_pass_inline_leaf_call(
     }
 }
 
-// --- Named Optimization Pass `<ExactName>` Parser & Per-Pass Rollback ---
-
-machine opt_span_eq(
-    buf: @[u8],
-    start: u64,
-    len: u64,
-    lit: @[u8]
-) -> bool {
-    transition len == lit.length && start <= buf.length && len <= buf.length - start {
-        true -> walk(buf, start, len, lit, 0),
-        _ -> false
-    }
-    machine walk(
-        buf: @[u8],
-        start: u64,
-        len: u64,
-        lit: @[u8],
-        i: u64
-    ) -> bool
-        requires start <= buf.length, len <= buf.length - start, len == lit.length, i <= len
-        terminates by len - i
-    {
-        transition i < len {
-            true ->
-                match buf[start + i] == lit[i] {
-                    true -> walk(buf, start, len, lit, i + 1),
-                    _ -> false
-                },
-            _ -> true
-        }
-    }
-}
-
-machine opt_bit_psi(
-    buf: @[u8],
-    start: u64,
-    len: u64
-) -> u64 {
-    let n0: [u8; 18] = "ControlFlowCleanup";
-    let n1: [u8; 36] = "SparseConditionalConstantPropagation";
-    let n2: [u8; 15] = "CopyPropagation";
-    let n3: [u8; 20] = "GlobalValueNumbering";
-    let n4: [u8; 25] = "DeadPureScalarElimination";
-    let n5: [u8; 17] = "ProofCheckElision";
-    let n6: [u8; 19] = "StateSpecialization";
-    let n7: [u8; 28] = "RepresentationSpecialization";
-    let n8: [u8; 25] = "LoopInvariantScalarMotion";
-    let n9: [u8; 27] = "SelectedAcyclicCallInlining";
-    let n10: [u8; 29] = "SelectedPackedVectorPromotion";
-    let n11: [u8; 31] = "UnsignedPowerOfTwoRemainderMask";
-    transition {
-        opt_span_eq(buf, start, len, @n0[..]) -> (OPT_CFG_CLEANUP as u64),
-        opt_span_eq(buf, start, len, @n1[..]) -> (OPT_SCCP as u64),
-        opt_span_eq(buf, start, len, @n2[..]) -> (OPT_COPY_PROP as u64),
-        opt_span_eq(buf, start, len, @n3[..]) -> (OPT_GVN as u64),
-        opt_span_eq(buf, start, len, @n4[..]) -> (OPT_DEAD_PURE as u64),
-        opt_span_eq(buf, start, len, @n5[..]) -> (OPT_PROOF_ELISION as u64),
-        opt_span_eq(buf, start, len, @n6[..]) -> (OPT_STATE_SPECIALIZATION as u64),
-        opt_span_eq(buf, start, len, @n7[..]) -> (OPT_REPR_SPECIALIZATION as u64),
-        opt_span_eq(buf, start, len, @n8[..]) -> (OPT_LICM as u64),
-        opt_span_eq(buf, start, len, @n9[..]) -> OPT_INLINE_LEAF_CALL,
-        opt_span_eq(buf, start, len, @n10[..]) -> OPT_SIMD_FUSION,
-        opt_span_eq(buf, start, len, @n11[..]) -> OPT_POW2_REM_MASK,
-        _ -> 0
-    }
-}
-
-machine opt_bit_backend_a(
-    buf: @[u8],
-    start: u64,
-    len: u64
-) -> u64 {
-    let n12: [u8; 36] = "SelectedIncomingU12ExactAddImmediate";
-    let n13: [u8; 33] = "X86RelaxConditionalBranchesToRel8";
-    let n14: [u8; 41] = "SelectedIncomingU12ExactSubtractImmediate";
-    let n15: [u8; 44] = "Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz";
-    let n16: [u8; 48] = "SharedEntryFixedViewCopyAfterCompareBeforeBranch";
-    let n17: [u8; 51] = "ActiveResidentImmediateU64MultiUseRematerialization";
-    let n18: [u8; 49] = "Aarch64SelectShortestMovnSeededI64Materialization";
-    let n19: [u8; 34] = "X86SelectXorZeroI64Materialization";
-    let n20: [u8; 50] = "X86SelectMovR32Imm32ZeroExtendedI64Materialization";
-    let n21: [u8; 50] = "X86SelectMovR64Imm32SignExtendedI64Materialization";
-    let n22: [u8; 39] = "Aarch64ElideSameViewCopyI64BeforeReturn";
-    let n23: [u8; 44] = "Aarch64ElideSameViewCopyI64BeforeCompareZero";
-    transition {
-        opt_span_eq(buf, start, len, @n12[..]) -> (1u64 << 12),
-        opt_span_eq(buf, start, len, @n13[..]) -> (1u64 << 13),
-        opt_span_eq(buf, start, len, @n14[..]) -> (1u64 << 14),
-        opt_span_eq(buf, start, len, @n15[..]) -> (1u64 << 15),
-        opt_span_eq(buf, start, len, @n16[..]) -> (1u64 << 16),
-        opt_span_eq(buf, start, len, @n17[..]) -> (1u64 << 17),
-        opt_span_eq(buf, start, len, @n18[..]) -> (1u64 << 18),
-        opt_span_eq(buf, start, len, @n19[..]) -> (1u64 << 19),
-        opt_span_eq(buf, start, len, @n20[..]) -> (1u64 << 20),
-        opt_span_eq(buf, start, len, @n21[..]) -> (1u64 << 21),
-        opt_span_eq(buf, start, len, @n22[..]) -> (1u64 << 22),
-        opt_span_eq(buf, start, len, @n23[..]) -> (1u64 << 23),
-        _ -> 0
-    }
-}
-
-machine opt_bit_backend_b(
-    buf: @[u8],
-    start: u64,
-    len: u64
-) -> u64 {
-    let n24: [u8; 54] = "Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand";
-    let n25: [u8; 55] = "Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand";
-    let n26: [u8; 35] = "SelectedIncomingU12CompareImmediate";
-    let n27: [u8; 43] = "SelectedIncomingLiteralExtensionElimination";
-    let n28: [u8; 37] = "SelectedIncomingU12Load8IndexedOffset";
-    let n29: [u8; 42] = "SelectedIncomingLiteralCopyMaterialization";
-    let n30: [u8; 40] = "SelectedIncomingU12ByteViewAddressOffset";
-    let n31: [u8; 39] = "SelectedIncomingExactDivideIdentityCopy";
-    let n32: [u8; 55] = "SelectedIncomingWrappingRemainderOneZeroMaterialization";
-    let n33: [u8; 45] = "SelectedIncomingBitwiseAndZeroMaterialization";
-    let n34: [u8; 42] = "SelectedIncomingBitwiseXorZeroIdentityCopy";
-    let n35: [u8; 43] = "SelectedIncomingWrappingAddZeroIdentityCopy";
-    transition {
-        opt_span_eq(buf, start, len, @n24[..]) -> (1u64 << 24),
-        opt_span_eq(buf, start, len, @n25[..]) -> (1u64 << 25),
-        opt_span_eq(buf, start, len, @n26[..]) -> (1u64 << 26),
-        opt_span_eq(buf, start, len, @n27[..]) -> (1u64 << 27),
-        opt_span_eq(buf, start, len, @n28[..]) -> (1u64 << 28),
-        opt_span_eq(buf, start, len, @n29[..]) -> (1u64 << 29),
-        opt_span_eq(buf, start, len, @n30[..]) -> (1u64 << 30),
-        opt_span_eq(buf, start, len, @n31[..]) -> (1u64 << 31),
-        opt_span_eq(buf, start, len, @n32[..]) -> (1u64 << 32),
-        opt_span_eq(buf, start, len, @n33[..]) -> (1u64 << 33),
-        opt_span_eq(buf, start, len, @n34[..]) -> (1u64 << 34),
-        opt_span_eq(buf, start, len, @n35[..]) -> (1u64 << 35),
-        _ -> 0
-    }
-}
-
-machine opt_bit_backend_c(
-    buf: @[u8],
-    start: u64,
-    len: u64
-) -> u64 {
-    let n36: [u8; 42] = "SelectedIncomingBitwiseAndOnesIdentityCopy";
-    let n37: [u8; 64] = "SelectedIncomingWrappingRemainderZeroDividendZeroMaterialization";
-    let n38: [u8; 58] = "SelectedIncomingExactDivideZeroDividendZeroMaterialization";
-    let n39: [u8; 45] = "SelectedIncomingSaturatingAddZeroIdentityCopy";
-    let n40: [u8; 50] = "SelectedIncomingSaturatingSubtractZeroIdentityCopy";
-    let n41: [u8; 47] = "SelectedIncomingSaturatingDivideOneIdentityCopy";
-    let n42: [u8; 63] = "SelectedIncomingSaturatingDivideZeroDividendZeroMaterialization";
-    let n43: [u8; 64] = "SelectedIncomingSaturatingSubtractZeroMinuendZeroMaterialization";
-    let n44: [u8; 54] = "SelectedIncomingSaturatingAddUpperBoundMaterialization";
-    let n45: [u8; 60] = "SelectedIncomingWrappingRemainderMinusOneZeroMaterialization";
-    let n46: [u8; 73] = "SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization";
-    transition {
-        opt_span_eq(buf, start, len, @n36[..]) -> (1u64 << 36),
-        opt_span_eq(buf, start, len, @n37[..]) -> (1u64 << 37),
-        opt_span_eq(buf, start, len, @n38[..]) -> (1u64 << 38),
-        opt_span_eq(buf, start, len, @n39[..]) -> (1u64 << 39),
-        opt_span_eq(buf, start, len, @n40[..]) -> (1u64 << 40),
-        opt_span_eq(buf, start, len, @n41[..]) -> (1u64 << 41),
-        opt_span_eq(buf, start, len, @n42[..]) -> (1u64 << 42),
-        opt_span_eq(buf, start, len, @n43[..]) -> (1u64 << 43),
-        opt_span_eq(buf, start, len, @n44[..]) -> (1u64 << 44),
-        opt_span_eq(buf, start, len, @n45[..]) -> (1u64 << 45),
-        opt_span_eq(buf, start, len, @n46[..]) -> (1u64 << 46),
-        _ -> 0
-    }
-}
-
-machine opt_bit_backend_d(
-    buf: @[u8],
-    start: u64,
-    len: u64
-) -> u64 {
-    let n47: [u8; 31] = "SelectedSameBlockCopyI64Removal";
-    let n48: [u8; 33] = "SelectedRedundantExtensionRemoval";
-    let n49: [u8; 25] = "SelectedAddressOffsetFold";
-    let n50: [u8; 27] = "SelectedConstantBooleanFold";
-    let n51: [u8; 26] = "SelectedConstantBranchFold";
-    let n52: [u8; 26] = "SelectedDeadCompareRemoval";
-    let n53: [u8; 31] = "SelectedRedundantCompareRemoval";
-    let n54: [u8; 32] = "SelectedEquivalentCompareRemoval";
-    let n55: [u8; 29] = "SelectedCopiedCallOperandFold";
-    let n56: [u8; 28] = "SelectedStoredLoadForwarding";
-    let n57: [u8; 20] = "X86ScaledIndexedLoad";
-    let n58: [u8; 23] = "X86ThreadDirectBranches";
-    let n59: [u8; 24] = "X86ElideFallthroughJumps";
-    transition {
-        opt_span_eq(buf, start, len, @n47[..]) -> (1u64 << 47),
-        opt_span_eq(buf, start, len, @n48[..]) -> (1u64 << 48),
-        opt_span_eq(buf, start, len, @n49[..]) -> (1u64 << 49),
-        opt_span_eq(buf, start, len, @n50[..]) -> (1u64 << 50),
-        opt_span_eq(buf, start, len, @n51[..]) -> (1u64 << 51),
-        opt_span_eq(buf, start, len, @n52[..]) -> (1u64 << 52),
-        opt_span_eq(buf, start, len, @n53[..]) -> (1u64 << 53),
-        opt_span_eq(buf, start, len, @n54[..]) -> (1u64 << 54),
-        opt_span_eq(buf, start, len, @n55[..]) -> (1u64 << 55),
-        opt_span_eq(buf, start, len, @n56[..]) -> (1u64 << 56),
-        opt_span_eq(buf, start, len, @n57[..]) -> (1u64 << 57),
-        opt_span_eq(buf, start, len, @n58[..]) -> (1u64 << 58),
-        opt_span_eq(buf, start, len, @n59[..]) -> (1u64 << 59),
-        _ -> 0
-    }
-}
-
-public machine psi_opt_pass_bit_span(
-    buf: @[u8],
-    start: u64,
-    len: u64
-) -> u64 {
-    let b0: u64 = opt_bit_psi(buf, start, len);
-    transition b0 != 0 {
-        true -> b0,
-        _ -> try_a(buf, start, len)
-    }
-    machine try_a(
-        buf: @[u8],
-        start: u64,
-        len: u64
-    ) -> u64 {
-        let b1: u64 = opt_bit_backend_a(buf, start, len);
-        transition b1 != 0 {
-            true -> b1,
-            _ -> try_b(buf, start, len)
-        }
-    }
-    machine try_b(
-        buf: @[u8],
-        start: u64,
-        len: u64
-    ) -> u64 {
-        let b2: u64 = opt_bit_backend_b(buf, start, len);
-        transition b2 != 0 {
-            true -> b2,
-            _ -> try_c(buf, start, len)
-        }
-    }
-    machine try_c(
-        buf: @[u8],
-        start: u64,
-        len: u64
-    ) -> u64 {
-        let b3: u64 = opt_bit_backend_c(buf, start, len);
-        transition b3 != 0 {
-            true -> b3,
-            _ -> opt_bit_backend_d(buf, start, len)
-        }
-    }
-}
-
-public machine psi_opt_pass_bit(
-    name: @[u8]
-) -> u64 {
-    psi_opt_pass_bit_span(name, 0, name.length)
-}
-
 public machine psi_opt_effective_mask(
     req_mask: u32,
     disable_mask: u64
@@ -3347,7 +3090,7 @@ public machine optimize_checked_ir(
     disable_mask: u64
 ) -> PsiOptStats {
     mutable st: PsiOptStats = empty_opt_stats();
-    let v_err: u8 = validate_opt_mask(req_mask);
+    let v_err: u8 = validate_opt_mask(psi_opt_effective_mask(req_mask, disable_mask));
     transition v_err != |cst|::CHK_OK {
         true -> fail_st(@mutable st, v_err),
         _ -> record_and_run(prog, ir, cs, req_mask, disable_mask, @mutable st)
@@ -3388,7 +3131,7 @@ public machine optimize_checked_ir(
         // Empty selection or full rollback: literal identity (zero IR mutations):
         transition eff_mask == 0 {
             true -> finish_identity(disable_mask != 0, st),
-            _ -> run_passes(ir, cs, req_mask, eff_mask, disable_mask, st)
+            _ -> run_passes(ir, cs, req_mask, eff_mask, st)
         }
     }
 
@@ -3419,11 +3162,9 @@ public machine optimize_checked_ir(
         cs: @mutable |cst|::CheckState,
         req_mask: u32,
         eff_mask: u32,
-        disable_mask: u64,
         st: @mutable PsiOptStats
     ) -> PsiOptStats {
-        let simd_disabled: bool = (disable_mask & OPT_SIMD_FUSION) != 0;
-        st.rolled_back = (eff_mask != req_mask) || simd_disabled;
+        st.rolled_back = eff_mask != req_mask;
         match (eff_mask & OPT_CFG_CLEANUP) != 0 {
             true -> {
                 match ir.block_count > 1 {
@@ -3456,10 +3197,6 @@ public machine optimize_checked_ir(
                 };
                 st.passes_run = st.passes_run | OPT_GVN;
             },
-            _ -> {}
-        };
-        match !simd_disabled && ir.has_simd_packed != 0 {
-            true -> opt_pass_simd_fusion(ir, st),
             _ -> {}
         };
         match (eff_mask & OPT_DEAD_PURE) != 0 {

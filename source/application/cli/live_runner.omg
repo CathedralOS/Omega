@@ -6,6 +6,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/driver/driver.omg as frontend;
@@ -514,6 +515,7 @@ machine run_project(
             pol.allow_program_launch = (plan.grants & |cli_spec|::GRANT_PROGRAM_LAUNCH) != 0;
             pol.is_build_entry = pool.is_build && plan.cmd == |cli_spec|::SCMD_CHECK;
             pol.floor_only = plan.floor_only;
+            pol.requested_disabled = plan.requested_disabled;
             pol.dump_psi = (plan.dump_mask & |pir|::DUMP_PSI) != 0;
             let pol_ok0: bool = blocks? |lr_pol|::load_build_policies_leaf(
                 path,
@@ -527,6 +529,14 @@ machine run_project(
                 ts,
                 pol
             );
+            // Windowed compilation retains the phase selection across file
+            // resets. Apply named rollbacks before entering that walk.
+            match use_stream_p2 {
+                true -> {
+                    prog.psi_optimizations = |popt|::psi_opt_effective_mask(prog.psi_optimizations, plan.disable_opt_mask);
+                },
+                _ -> {}
+            };
             let pol_ok: bool = pol_ok0 && (!pool.streaming_mode || |lr_hlp|::check_stream_sidx_lookalikes(sidx, pol));
             transition {
                 !pol_ok -> {
@@ -607,10 +617,10 @@ machine run_project(
             true -> |stderr_svc|::ErrorConsole::write(" opt=off"),
             _ -> {}
         };
-        match plan.disable_opt_mask != 0 {
+        match plan.requested_disabled != 0 {
             true -> {
                 |stderr_svc|::ErrorConsole::write(" disable_opt_mask=");
-                |lr_hlp|::write_err_u64(plan.disable_opt_mask);
+                |lr_hlp|::write_err_u64(plan.requested_disabled);
             },
             _ -> {}
         };
@@ -692,7 +702,7 @@ machine run_project(
             @pool.ledger,
             load_us,
             total_us,
-            plan.disable_optimization
+            |popt|::psi_opt_effective_mask(prog.psi_optimizations, plan.disable_opt_mask) == 0
         );
         let kib_s: u64 = |pir|::pipeline_stats_throughput_kib_s(stats.source_bytes, stats.total_us);
         |stderr_svc|::ErrorConsole::write("stats: files=");
@@ -745,7 +755,7 @@ machine run_project(
             true -> sidx.count,
             _ -> prog.decl_count
         };
-        let opt_off: bool = plan.disable_optimization;
+        let opt_off: bool = |popt|::psi_opt_effective_mask(prog.psi_optimizations, plan.disable_opt_mask) == 0;
         dump_fe(plan.dump_mask, pool.file_count, decls, prog);
         dump_be(plan.dump_mask, decls, opt_off);
 

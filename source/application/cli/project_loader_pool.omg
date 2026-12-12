@@ -22,13 +22,14 @@ public const META_CAP: u64 = 32768;
 // Direct mode owns 256 KiB of source independently of metadata. Reserve
 // one byte for the EOF probe after the last complete direct input.
 public const DIRECT_SOURCE_CAP: u64 = 262144;
-public const POOL_CAP: u64 = META_CAP + DIRECT_SOURCE_CAP + 1;
-// Streaming retains the established 224 KiB batch and retry limits.
+const DIRECT_LIMIT: u64 = META_CAP + DIRECT_SOURCE_CAP + 1;
+// Once discovery is complete, streaming reuses the direct source region.
+// File imports reset per file. Indexed constant spans live across all files.
+public const CONSTANT_BASE: u64 = META_CAP + 32768;
+public const STREAM_BASE: u64 = CONSTANT_BASE + 131072;
 public const STREAM_WIN_CAP: u64 = 229376;
+public const POOL_CAP: u64 = STREAM_BASE + STREAM_WIN_CAP;
 const PRELUDE_IMAGE_CAP: u64 = POOL_CAP + 1024;
-// Streaming reuses the direct buffer. Its prefix owns one file's import
-// names until all batches for that file have finished.
-public const STREAM_BASE: u64 = META_CAP + DIRECT_SOURCE_CAP - STREAM_WIN_CAP;
 public const STREAM_READ_CHUNK: u64 = 65536;
 public const STREAM_WIN_CHUNK_LIMIT: u64 = STREAM_WIN_CAP - STREAM_READ_CHUNK;
 public const MAX_PKG_ROOTS: u64 = 32;
@@ -76,28 +77,15 @@ public data SourceScan {
     output: ScanOutput;
 }
 
-public machine metadata_limit(
-    pool: @ProjectPool
-) -> u64
-    terminates?
-{
-    match pool.retained_constant_bytes <= META_CAP {
-        true -> META_CAP - pool.retained_constant_bytes,
-        _ -> 0
-    }
-}
-
 public data ProjectPool {
-    // Partitioned project arena:
-    //   [0 .. META_CAP)        : persistent metadata (pkg names/dirs, file rel paths, entry name)
-    // Direct mode uses the remainder for contiguous source. Streaming divides it into
-    // [META_CAP .. STREAM_BASE) for names and [STREAM_BASE .. STREAM_BASE + STREAM_WIN_CAP) for source.
+    // Both modes preserve names, paths and the entry name below META_CAP.
+    // Direct source and streamed windows share one contiguous address space.
     buf: [u8; POOL_CAP];
     meta_len: u64;
-    retained_constant_bytes: u64; // Array constant spans grow down from META_CAP.
+    constant_end: u64; // Next byte in [CONSTANT_BASE, STREAM_BASE).
     saved_imports: [|index_core|::ImportBinding; 512];
     saved_import_count: u64;
-    import_end: u64; // Next byte in [META_CAP, STREAM_BASE).
+    import_end: u64; // Next byte in [META_CAP, CONSTANT_BASE).
     build_chain_hashes: [u64; 128];
     build_chain_count: u64;
     len: u64;
@@ -254,7 +242,7 @@ public machine project_pool_init(
     terminates?
 {
     pool.meta_len = 0;
-    pool.retained_constant_bytes = 0;
+    pool.constant_end = CONSTANT_BASE;
     reset_file_imports(pool);
     pool.build_chain_count = 0;
     pool.len = META_CAP;
@@ -307,8 +295,7 @@ public machine project_pool_init(
                 pool.target_entry_name_len[i] = 0;
                 clear_target_entries(pool, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -352,8 +339,7 @@ public machine mark_bundled_index(
             pool.file_src_start[file] = 0;
             pool.file_src_len[file] = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -534,7 +520,7 @@ public machine read_complete_build_source(
 }
 
 // Read a source file off disk. While `!pool.streaming_mode` and the file fits in
-// `pool.buf[pool.len..POOL_CAP]`, append it contiguously. Once a file exceeds the
+// `pool.buf[pool.len..DIRECT_LIMIT]`, append it contiguously. Once a file exceeds the
 // remaining contiguous buffer (multi-MiB projects like `source/application/build.omg`),
 // seamlessly switch to `streaming_mode`: keep the first 64 KiB in `pool.buf[META_CAP..]`
 // for `use` discovery and drain all remaining chunks via `Filesystem::read` so every
@@ -586,19 +572,18 @@ public machine pool_read_file_streaming(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let start: u64 = match !pool.streaming_mode && pool.len >= META_CAP && pool.len < POOL_CAP {
+        let start: u64 = match !pool.streaming_mode && pool.len >= META_CAP && pool.len < DIRECT_LIMIT {
             true -> pool.len,
             _ -> META_CAP
         };
         // Always try the available tail. A file's actual read decides
         // whether to spill, even when fewer than 16 KiB remain.
-        let use_stream: bool = pool.streaming_mode || pool.len >= POOL_CAP;
+        let use_stream: bool = pool.streaming_mode || pool.len >= DIRECT_LIMIT;
         match use_stream {
             true -> {
                 pool.streaming_mode = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok: bool = match use_stream {
             true -> blocks? read_stream_chunks(pool, file, 0, 0, out_start, out_avail_len, out_total_len),
@@ -616,20 +601,20 @@ public machine pool_read_file_streaming(
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP
+        requires start >= META_CAP, start < DIRECT_LIMIT, acc <= DIRECT_LIMIT
         blocks?
         reaches |fsauth|::FilesystemContentRead
         terminates?
     {
-        let pos: u64 = match acc <= POOL_CAP - start {
+        let pos: u64 = match acc <= DIRECT_LIMIT - start {
             true -> start + acc,
-            _ -> POOL_CAP
+            _ -> DIRECT_LIMIT
         };
-        let rem: u64 = match pos < POOL_CAP {
-            true -> POOL_CAP - pos,
+        let rem: u64 = match pos < DIRECT_LIMIT {
+            true -> DIRECT_LIMIT - pos,
             _ -> 0
         };
-        transition rem > 0 && pos < POOL_CAP {
+        transition rem > 0 && pos < DIRECT_LIMIT {
             true -> blocks? step_contig(pool, file, start, acc, pos, rem, out_start, out_avail_len, out_total_len),
             _ -> blocks? spill_to_stream(pool, file, start, acc, out_start, out_avail_len, out_total_len)
         }
@@ -645,12 +630,12 @@ public machine pool_read_file_streaming(
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP, pos < POOL_CAP, rem > 0, rem <= POOL_CAP - pos
+        requires start >= META_CAP, start < DIRECT_LIMIT, acc <= DIRECT_LIMIT, pos < DIRECT_LIMIT, rem > 0, rem <= DIRECT_LIMIT - pos
         blocks?
         reaches |fsauth|::FilesystemContentRead
         terminates?
     {
-        transition rem > STREAM_READ_CHUNK && pos <= POOL_CAP - STREAM_READ_CHUNK {
+        transition rem > STREAM_READ_CHUNK && pos <= DIRECT_LIMIT - STREAM_READ_CHUNK {
             true -> blocks? do_step_c(pool, file, start, acc, pos, pos + STREAM_READ_CHUNK, rem, STREAM_READ_CHUNK, out_start, out_avail_len, out_total_len),
             _ -> blocks? do_step_c(pool, file, start, acc, pos, pos + rem, rem, rem, out_start, out_avail_len, out_total_len)
         }
@@ -668,7 +653,7 @@ public machine pool_read_file_streaming(
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP, pos < POOL_CAP, pos <= end_w, end_w <= POOL_CAP, rem <= POOL_CAP - pos
+        requires start >= META_CAP, start < DIRECT_LIMIT, acc <= DIRECT_LIMIT, pos < DIRECT_LIMIT, pos <= end_w, end_w <= DIRECT_LIMIT, rem <= DIRECT_LIMIT - pos
         blocks?
         reaches |fsauth|::FilesystemContentRead
         terminates?
@@ -679,7 +664,7 @@ public machine pool_read_file_streaming(
                 match count == 0 {
                     true -> finish_contig(pool, start, acc, out_start, out_avail_len, out_total_len),
                     _ ->
-                        match count <= rem && count <= POOL_CAP - acc {
+                        match count <= rem && count <= DIRECT_LIMIT - acc {
                             true -> blocks? read_contig(pool, file, start, acc + count, out_start, out_avail_len, out_total_len),
                             _ -> blocks? spill_to_stream(pool, file, start, acc, out_start, out_avail_len, out_total_len)
                         }
@@ -695,20 +680,19 @@ public machine pool_read_file_streaming(
         out_avail_len: @mutable u64,
         out_total_len: @mutable u64
     ) -> bool
-        requires start >= META_CAP, start < POOL_CAP, acc <= POOL_CAP
+        requires start >= META_CAP, start < DIRECT_LIMIT, acc <= DIRECT_LIMIT
         terminates?
     {
-        let end_p: u64 = match acc <= POOL_CAP - start {
+        let end_p: u64 = match acc <= DIRECT_LIMIT - start {
             true -> start + acc,
-            _ -> POOL_CAP
+            _ -> DIRECT_LIMIT
         };
         pool.len = end_p;
         match pool.total_source_bytes <= 1073741824 {
             true -> {
                 pool.total_source_bytes = pool.total_source_bytes + acc;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         $out_start = start;
         $out_avail_len = acc;
@@ -769,8 +753,7 @@ public machine pool_read_file_streaming(
     {
         transition i < n && src_s != META_CAP {
             true -> step_cd(pool, src_s, n, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cd(
@@ -883,8 +866,7 @@ public machine pool_read_file_streaming(
             true -> {
                 pool.total_source_bytes = pool.total_source_bytes + total;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         $out_start = META_CAP;
         $out_avail_len = kept;
@@ -1325,8 +1307,7 @@ public machine shift_toks(
     {
         transition i <= ts.count && i < 4096 {
             true -> step(ts, base, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -1342,8 +1323,7 @@ public machine shift_toks(
             true -> {
                 ts.tokens[i].start = cur + base;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk(ts, base, i + 1)
@@ -1602,8 +1582,7 @@ public machine extract_uses_from_tokens(
     {
         transition i <= ts.count && i < 4092 {
             true -> step(buf, ts, i, out),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -1750,8 +1729,7 @@ public machine extract_uses_from_tokens(
         let ok_l: bool = last_i < 4096 && out.count < 64;
         match ok_l {
             true -> push_u(ts, rs, rl, rel_s, last_i, out),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk(buf, ts, next_i, out)
@@ -1787,8 +1765,7 @@ public machine extract_uses_from_tokens(
                 out.rel_l[idx] = rel_l;
                 out.count = idx + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -1869,8 +1846,7 @@ public machine done_mask_set(
         true -> {
             updated.words[word] = files.words[word] | (1u64 << (idx & 63));
         },
-        _ -> {
-        }
+        _ -> {}
     };
     updated
 }
@@ -2452,8 +2428,7 @@ public machine materialize_stream_boundaries(
     let orig_decls: u64 = prog.decl_count;
     transition prog.effects.dirty != 0 && sidx.active != 0 && sidx.count > 0 && orig_decls > 0 {
         true -> walk_decls(src, prog, sidx, orig_decls, 1),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine walk_decls(
@@ -2467,8 +2442,7 @@ public machine materialize_stream_boundaries(
     {
         transition did <= lim && did < |arena|::MAX_DECLS {
             true -> step_d(src, prog, sidx, lim, did),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_d(
             src: @[u8],
@@ -2485,8 +2459,7 @@ public machine materialize_stream_boundaries(
             let rl: u64 = prog.effects.reaches_len[did];
             match (fl & |arena|::EFF_HAS_REACHES) != 0 && rl > 0 && rs <= src.length && rl <= src.length - rs {
                 true -> scan_list(src, prog, sidx, rs, rs + rl),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> walk_decls(src, prog, sidx, lim, did + 1)
@@ -2658,8 +2631,7 @@ public machine materialize_stream_boundaries(
         let p: u64 = skip_sep(src, cur, end);
         transition p < end {
             true -> step_item(src, prog, sidx, p, end),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_item(
             src: @[u8],
@@ -2680,13 +2652,11 @@ public machine materialize_stream_boundaries(
             };
             match nl > 0 && ns <= src.length && nl <= src.length - ns {
                 true -> ensure_boundary(src, prog, sidx, ns, nl),
-                _ -> {
-                }
+                _ -> {}
             };
             transition np > p {
                 true -> scan_list(src, prog, sidx, np, end),
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -2776,8 +2746,7 @@ public machine materialize_stream_boundaries(
         let ex: bool = has_boundary_decl(src, prog, h, 1);
         transition !ex && prog.decl_count < |arena|::MAX_DECLS - 1 {
             true -> try_add(src, prog, sidx, h, ns, nl),
-            _ -> {
-            }
+            _ -> {}
         }
         machine try_add(
             src: @[u8],
@@ -2793,8 +2762,7 @@ public machine materialize_stream_boundaries(
             let slot: u64 = find_sidx_boundary(sidx, h);
             transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
                 true -> do_add(src, prog, ns, nl),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine do_add(
@@ -2854,12 +2822,10 @@ public machine materialize_stream_boundaries(
                             prog.effects.boundary_bit[new_did] = bit;
                             prog.effects.boundary_parent_mask[new_did] = |arena|::bit_u64(bit);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -2953,8 +2919,7 @@ public machine stream_link_init(
     {
         transition i < STREAM_SYM_BUCKETS {
             true -> step_b(link, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_b(
@@ -2977,8 +2942,7 @@ public machine stream_link_init(
     {
         transition i < STREAM_MAX_SYMS {
             true -> step_e(link, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_e(
@@ -3171,15 +3135,13 @@ public machine retain_first_check_carrier(
         true -> {
             stats.fail_carrier = carrier;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match file < MAX_LOADED_FILES && stats.file_fail_stage[file] == 0 {
         true -> {
             stats.file_fail_carrier[file] = carrier;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -3213,8 +3175,7 @@ public machine reset_stream_pass_stats(
     {
         transition i < MAX_LOADED_FILES {
             true -> step_c(stats, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_c(
@@ -3250,8 +3211,7 @@ public machine publish_batch_ret_sums_to_sidx(
 {
     transition did <= lim && did < |arena|::MAX_DECLS {
         true -> step_pub(src, prog, sidx, pkg_id, fhash, lim, did, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine step_pub(
         src: @[u8],
@@ -3280,8 +3240,7 @@ public machine publish_batch_ret_sums_to_sidx(
                     cs.ret_ge_param_mask[did],
                     cs.ret_le_param_mask[did]
                 ),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, lim, did + 1, cs)
@@ -3319,8 +3278,7 @@ public machine publish_batch_ret_sums_to_sidx(
         {
             transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && hops < |arena|::MAX_STREAM_DECLS {
                 true -> chk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, cur, hops),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine chk_b(
@@ -3351,8 +3309,7 @@ public machine publish_batch_ret_sums_to_sidx(
                             sidx.entries[cur].copy_kind = 1 | ((ge_mask & 127) << 1);
                             sidx.entries[cur].ret_le_mask = le_mask;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     },
                 _ -> walk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, nxt, hops + 1)
             }

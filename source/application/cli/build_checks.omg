@@ -14,45 +14,6 @@ use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-ps
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
 
-// Supported `Optimization::<Variant>` names accepted in `build.omg`.
-// Rejects unimplemented Psi passes (`StateSpecialization`, `RepresentationSpecialization`)
-// and unknown optimization identifiers.
-public machine is_supported_psi_opt_name(
-    src: @[u8],
-    s: u64,
-    l: u64
-) -> bool
-    terminates?
-{
-    let core: bool = |sa_cor|::span_eq(src, s, l, "ControlFlowCleanup") || |sa_cor|::span_eq(src, s, l, "SparseConditionalConstantPropagation")
-        || |sa_cor|::span_eq(src, s, l, "CopyPropagation") || |sa_cor|::span_eq(src, s, l, "GlobalValueNumbering") || |sa_cor|::span_eq(
-        src,
-        s,
-        l,
-        "DeadPureScalarElimination"
-    ) || |sa_cor|::span_eq(src, s, l, "ProofCheckElision") || |sa_cor|::span_eq(src, s, l, "LoopInvariantScalarMotion");
-    let target_and_sel: bool = |sa_cor|::span_eq(src, s, l, "UnsignedPowerOfTwoRemainderMask") || |sa_cor|::span_eq(src, s, l, "SelectedAcyclicCallInlining")
-        || |sa_cor|::span_eq(src, s, l, "SelectedPackedVectorPromotion") || |sa_cor|::span_eq(src, s, l, "X86ScaledIndexedLoad") || |sa_cor|::span_eq(
-        src,
-        s,
-        l,
-        "X86ThreadDirectBranches"
-    ) || |sa_cor|::span_eq(src, s, l, "X86ElideFallthroughJumps");
-    let prealloc: bool = |sa_cor|::span_eq(src, s, l, "SelectedSameBlockCopyI64Removal") || |sa_cor|::span_eq(src, s, l, "SelectedRedundantExtensionRemoval")
-        || |sa_cor|::span_eq(src, s, l, "SelectedAddressOffsetFold") || |sa_cor|::span_eq(src, s, l, "SelectedConstantBooleanFold") || |sa_cor|::span_eq(
-        src,
-        s,
-        l,
-        "SelectedConstantBranchFold"
-    ) || |sa_cor|::span_eq(src, s, l, "SelectedDeadCompareRemoval") || |sa_cor|::span_eq(src, s, l, "SelectedRedundantCompareRemoval") || |sa_cor|::span_eq(
-        src,
-        s,
-        l,
-        "SelectedEquivalentCompareRemoval"
-    ) || |sa_cor|::span_eq(src, s, l, "SelectedCopiedCallOperandFold") || |sa_cor|::span_eq(src, s, l, "SelectedStoredLoadForwarding");
-    core || target_and_sel || prealloc
-}
-
 // Enforce the `--floor-only` proof floor on a checked machine's `TerminalMachine`.
 // Rejects `requires`/`ensures` equality assertions that depend on non-constant
 // linear cancellation such as `(a + b) - b == a` or `(a - b) + b == a`, which
@@ -586,8 +547,7 @@ public machine check_build_source_borrow_mutability(
         let idx: u64 = st.imm_fld_count;
         match idx < 32 {
             true -> wr_if(st, idx, ts0, tl0, ns0, nl0),
-            _ -> {
-            }
+            _ -> {}
         };
         machine wr_if(
             st: @mutable BuildMutScan,
@@ -620,8 +580,7 @@ public machine check_build_source_borrow_mutability(
         let idx: u64 = st.var_count;
         match idx < 32 {
             true -> wr_vt(st, idx, ns0, nl0, ts0, tl0),
-            _ -> {
-            }
+            _ -> {}
         };
         machine wr_vt(
             st: @mutable BuildMutScan,
@@ -728,8 +687,7 @@ public machine check_build_source_borrow_mutability(
     {
         transition i <= ts.count && i < 4091 {
             true -> step_cm(ts, i, st),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_cm(
             ts: @|lex|::TokenStream,
@@ -750,8 +708,7 @@ public machine check_build_source_borrow_mutability(
             let idx: u64 = st.m_count;
             match is_m && idx < 64 {
                 true -> rec_m(ts, i, lp, idx, st),
-                _ -> {
-                }
+                _ -> {}
             };
             let next_i: u64 = match is_d {
                 true -> scan_data_fields(ts, i + 2, ts.tokens[i + 1].start, ts.tokens[i + 1].len, st),
@@ -835,8 +792,7 @@ public machine check_build_source_borrow_mutability(
                     && !at_type_is_mut(ts, i + 2);
                 match is_imm_f {
                     true -> add_imm_fld(st, ds, dl, ts.tokens[i].start, ts.tokens[i].len),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition {
                     tk == |lex|::TOK_LBRACE && dep < 32 -> walk_df(ts, i + 1, dep + 1, ds, dl, st),
@@ -917,8 +873,7 @@ public machine check_build_source_borrow_mutability(
         let idx: u64 = st.imm_count;
         match idx < 32 {
             true -> wr_iv(st, idx, s, l),
-            _ -> {
-            }
+            _ -> {}
         };
         machine wr_iv(
             st: @mutable BuildMutScan,
@@ -1023,8 +978,7 @@ public machine check_build_source_borrow_mutability(
             let is_imm_p: bool = is_param && ts.tokens[k + 2].kind == |lex|::TOK_AT && !at_type_is_mut(ts, k + 2);
             match is_imm_p {
                 true -> add_imm_var(st, ts.tokens[k].start, ts.tokens[k].len),
-                _ -> {
-                }
+                _ -> {}
             };
             let ty_id: u64 = match is_param {
                 true -> extract_type_ident(ts, k + 2),
@@ -1032,8 +986,7 @@ public machine check_build_source_borrow_mutability(
             };
             match ty_id > 0 && ty_id < 4093 {
                 true -> add_var_type(st, ts.tokens[k].start, ts.tokens[k].len, ts.tokens[ty_id].start, ts.tokens[ty_id].len),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 depth == 0 && tk == |lex|::TOK_RPAREN -> (k + 1),
@@ -1192,14 +1145,12 @@ public machine check_build_source_borrow_mutability(
                 is_local_bind -> {
                     match ts.tokens[i + 3].kind == |lex|::TOK_AT && !at_type_is_mut(ts, i + 3) {
                         true -> add_imm_var(st, ts.tokens[i + 1].start, ts.tokens[i + 1].len),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     let ty_id: u64 = extract_type_ident(ts, i + 3);
                     match ty_id > 0 && ty_id < 4093 {
                         true -> add_var_type(st, ts.tokens[i + 1].start, ts.tokens[i + 1].len, ts.tokens[ty_id].start, ts.tokens[ty_id].len),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     check_calls(bsrc, ts, i + 3, st)
                 },
@@ -1266,8 +1217,7 @@ public machine pol_resolve_all_nat(
     {
         transition k < cfg.nat_bind_count && k < 32 {
             true -> step_a(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1291,8 +1241,7 @@ public machine pol_resolve_all_nat(
         let tgt_ok: bool = tgt == 0 || prov.active_target == 0 || tgt == prov.active_target;
         match active && tgt_ok && cfg.nat_slot_name_len[k] > 0 && cfg.nat_op_name_len[k] > 0 {
             true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k, tgt, false),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk_active(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k + 1)
@@ -1318,8 +1267,7 @@ public machine pol_resolve_all_nat(
     {
         transition k < cfg.nat_bind_count && k < 32 {
             true -> step_in(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1343,8 +1291,7 @@ public machine pol_resolve_all_nat(
         let other_tgt: bool = tgt != 0 && prov.active_target != 0 && tgt != prov.active_target;
         match active && other_tgt && cfg.nat_slot_name_len[k] > 0 && cfg.nat_op_name_len[k] > 0 {
             true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k, 0, true),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk_inactive(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k + 1)
@@ -1515,8 +1462,7 @@ public machine pol_resolve_all_nat(
                 apply_nat_bind(prog, prov, slot_did, req_did, tgt);
                 match !check_dead && tgt == |sa_cor|::TGT_LINUX_X86_64 {
                     true -> record_elf_import(bsrc, cfg.nat_elf[k], req_did, elf),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let sym: u8 = cfg.nat_sym_kind[k];
                 let supports_host_call: bool = match sym {
@@ -1526,12 +1472,10 @@ public machine pol_resolve_all_nat(
                 };
                 match !check_dead && sym > 0 && supports_host_call {
                     true -> record_ffi_sym(ffi_req_dids, ffi_syms, ffi_cnt, req_did, sym, 0),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1612,8 +1556,7 @@ public machine pol_resolve_all_nat(
             true -> {
                 _ = |elf64|::bind_versioned_import(elf, req, @src[o..o + locator.object_len], @src[s..s + locator.symbol_len], @src[v..v + locator.version_len]);
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1641,8 +1584,7 @@ public machine pol_resolve_all_nat(
                 ffi_syms[cnt] = sym;
                 $ffi_cnt = cnt + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1659,16 +1601,14 @@ public machine pol_resolve_all_nat(
         let has_row: bool = has_sat_row(prog, slot_did, req_did, 1);
         match !has_row {
             true -> push_row(prog, slot_did, req_did),
-            _ -> {
-            }
+            _ -> {}
         };
         let dup: bool = |sa_cor|::pol_has_prov_binding(prov, slot_did, tgt);
         match !dup {
             true -> {
                 let _ok: bool = |arena|::bind_provider(prov, slot_did, 0, tgt, |arena|::PROV_CHECKED, slot_did);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1879,8 +1819,7 @@ machine cyc_push(
             q.items[n] = v;
             q.n = n + 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     machine in_q(
         q: @CycleQ,
@@ -1911,8 +1850,7 @@ machine cyc_enqueue_sat(
 {
     transition r <= prog.sat_row_count && r < |arena|::MAX_SAT_ROWS {
         true -> step_r(prog, sat_did, q, r),
-        _ -> {
-        }
+        _ -> {}
     }
     machine step_r(
         prog: @|pops|::ProgramArena,
@@ -1926,8 +1864,7 @@ machine cyc_enqueue_sat(
         let row: |ptab|::SatisfiesRow = prog.sat_rows[r];
         match row.sat_decl == sat_did && row.impl_decl > 0 {
             true -> cyc_push(q, row.impl_decl),
-            _ -> {
-            }
+            _ -> {}
         };
         cyc_enqueue_sat(prog, sat_did, q, r + 1)
     }
@@ -2059,8 +1996,7 @@ machine cyc_scan_body(
         let cdid: u64 = |arena|::lookup_decl_scoped(psrc, prog, 0, fid, |arena|::DECL_MACHINE, false, ns, nl);
         match cdid > 0 {
             true -> cyc_push(q, cdid),
-            _ -> {
-            }
+            _ -> {}
         };
         scan(psrc, prog, prov, start_slot, fid, nxt, e, q)
     }
@@ -2093,8 +2029,7 @@ machine cyc_scan_body(
                 };
                 match psat > 0 && psat != bdid {
                     true -> cyc_enqueue_sat(prog, psat, q, 1),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 scan(psrc, prog, prov, start_slot, fid, nxt, e, q)
             }
@@ -2291,13 +2226,11 @@ public machine pol_check_provider_cycles_cfg(
                     true -> {
                         let _ok: bool = |arena|::bind_provider(dst_p, src_p.slot_decl[k], src_p.slot_arg_hash[k], tid, src_p.prov_kind[k], src_p.prov_decl[k]);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 copy_base_provs(src_p, dst_p, tgt, k + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2372,17 +2305,14 @@ public machine pol_check_provider_cycles_cfg(
                             true -> {
                                 let _ok: bool = |arena|::bind_provider(dst_p, s_did, 0, bt, |arena|::PROV_CHECKED, i_did);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 bind_cfg_for_tgt(bsrc, cfg, psrc, prog, dst_p, tgt, k + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

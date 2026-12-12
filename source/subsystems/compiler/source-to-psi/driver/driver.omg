@@ -230,8 +230,8 @@ public machine check_source_with_stats(
 {
     mutable empty_prov: |ptab|::ProviderTable;
     |arena|::reset_providers(@mutable empty_prov, 1);
-    stats.opt_bypassed = disable_opt;
     let res: |ing|::ResolvedProgramSummary = ingest_source_with_stats(src, ts, prog, stats);
+    stats.opt_bypassed = disable_opt || prog.psi_optimizations == 0;
     res.ok && check_program_with_stats(src, false, ts, prog, @empty_prov, ir, cs, disable_opt, stats)
 }
 
@@ -293,7 +293,7 @@ public machine check_loaded_program_with_stats_prov(
     stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
     stats.files_count = bounded_stats_count(prog.file_count);
     stats.decls_count = bounded_stats_count(prog.decl_count);
-    stats.opt_bypassed = disable_opt;
+    stats.opt_bypassed = disable_opt || prog.psi_optimizations == 0;
     check_program_with_stats(src, true, ts, prog, prov, ir, cs, disable_opt, stats)
 }
 
@@ -637,7 +637,7 @@ machine check_opt_and_publish_ir_prov(
 ) -> |popt|::PsiOptStats
     terminates?
 {
-    let selection_error: u8 = |popt|::validate_opt_mask(req_mask);
+    let selection_error: u8 = |popt|::validate_opt_mask(|popt|::psi_opt_effective_mask(req_mask, disable_mask));
     transition {
         selection_error != |cst|::CHK_OK -> failed_optimization(selection_error),
         !|chk|::check_machine_prov(prog, prov, ir, cs) -> failed_optimization(cs.err_kind),
@@ -838,7 +838,8 @@ machine compile_body_prov(
             true -> |popt|::OPT_ALL_MASK,
             _ -> 0
         };
-        let result: |popt|::PsiOptStats = check_opt_and_publish_ir_prov(prog, prov, ir, cs, |popt|::OPT_ALL_CORE, disable_mask);
+        let requested: u32 = prog.psi_optimizations;
+        let result: |popt|::PsiOptStats = check_opt_and_publish_ir_prov(prog, prov, ir, cs, requested, disable_mask);
         BodyPipelineResult {
             lowered: true,
             ok: result.ok,
