@@ -290,3 +290,143 @@ public machine should_run_named_implementation_value_binding(
 ) -> bool {
     conformance_count > 0u64 && work_len > 0u64
 }
+
+// Fast-path gate for `route_named_implementation_calls`: skip contract and
+// machine walks when no conformance has rows or no work is queued.
+public machine should_retarget_named_implementation_calls(
+    implementation_row_count: u64,
+    headers_rewalked: bool,
+    work_len: u64,
+    has_new_contracts: bool
+) -> bool {
+    implementation_row_count > 0u64 && (headers_rewalked || work_len > 0u64 || has_new_contracts)
+}
+
+machine closure_contains_trait_step(
+    closure_traits: @[u32],
+    trait_id: u32,
+    index: u64
+) -> bool
+    requires index <= closure_traits.length
+    terminates by closure_traits.length - index
+{
+    match index >= closure_traits.length {
+        true -> false,
+        false ->
+            match closure_traits[index] == trait_id {
+                true -> true,
+                false -> closure_contains_trait_step(closure_traits, trait_id, index + 1u64)
+            }
+    }
+}
+
+machine any_qualifier_in_closure_step(
+    qualifiers: @[u32],
+    len: u64,
+    closure_traits: @[u32],
+    index: u64
+) -> bool
+    requires len <= qualifiers.length
+    requires index <= len
+    terminates by len - index
+{
+    match index >= len {
+        true -> false,
+        false ->
+            match closure_contains_trait_step(closure_traits, qualifiers[index], 0u64) {
+                true -> true,
+                false -> any_qualifier_in_closure_step(qualifiers, len, closure_traits, index + 1u64)
+            }
+    }
+}
+
+machine compact_inherited_qualifiers_step(
+    qualifiers: @mutable [u32],
+    len: u64,
+    closure_traits: @[u32],
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= qualifiers.length
+    requires read_idx <= len
+    requires write_idx <= read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    match read_idx >= len {
+        true -> write_idx,
+        false -> {
+            let candidate: u32 = qualifiers[read_idx];
+            match closure_contains_trait_step(closure_traits, candidate, 0u64) {
+                true -> {
+                    qualifiers[write_idx] = candidate;
+                    compact_inherited_qualifiers_step(qualifiers, len, closure_traits, read_idx + 1u64, write_idx + 1u64)
+                },
+                false -> compact_inherited_qualifiers_step(qualifiers, len, closure_traits, read_idx + 1u64, write_idx)
+            }
+        }
+    }
+}
+
+// Single-buffer in-place qualifier filter mirroring `normalize_one`:
+// - When at least one qualifier belongs to the implementation's closure, retains
+//   only inherited qualifiers in place without allocating a second buffer.
+// - When every qualifier names an external trait, keeps the original slice so
+//   it remains non-empty and never silently degrades to an unqualified match.
+public machine filter_inherited_qualifiers_in_place(
+    qualifiers: @mutable [u32],
+    len: u64,
+    closure_traits: @[u32]
+) -> u64
+    requires len <= qualifiers.length
+    ensures result <= len
+{
+    match len == 0u64 {
+        true -> 0u64,
+        false ->
+            match any_qualifier_in_closure_step(qualifiers, len, closure_traits, 0u64) {
+                false -> len,
+                true -> compact_inherited_qualifiers_step(qualifiers, len, closure_traits, 0u64, 0u64)
+            }
+    }
+}
+
+machine overload_param_meta_step(
+    expected_is_const: @[bool],
+    expected_relevance: @[u8],
+    supplied_is_const: @[bool],
+    supplied_relevance: @[u8],
+    len: u64,
+    index: u64
+) -> bool
+    requires len <= expected_is_const.length
+    requires len <= expected_relevance.length
+    requires len <= supplied_is_const.length
+    requires len <= supplied_relevance.length
+    requires index <= len
+    terminates by len - index
+{
+    match index >= len {
+        true -> true,
+        false ->
+            match expected_is_const[index] == supplied_is_const[index] && expected_relevance[index] == supplied_relevance[index] {
+                false -> false,
+                true -> overload_param_meta_step(expected_is_const, expected_relevance, supplied_is_const, supplied_relevance, len, index + 1u64)
+            }
+    }
+}
+
+// Precheck gating zero-clone `same_type_refs_in_binders` overload disambiguation:
+// verifies parameter count, `is_const`, and `relevance` before borrowing refs.
+public machine signature_overload_precheck_matches(
+    expected_is_const: @[bool],
+    expected_relevance: @[u8],
+    supplied_is_const: @[bool],
+    supplied_relevance: @[u8]
+) -> bool {
+    let len: u64 = expected_is_const.length;
+    match len == expected_relevance.length && len == supplied_is_const.length && len == supplied_relevance.length {
+        false -> false,
+        true -> overload_param_meta_step(expected_is_const, expected_relevance, supplied_is_const, supplied_relevance, len, 0u64)
+    }
+}

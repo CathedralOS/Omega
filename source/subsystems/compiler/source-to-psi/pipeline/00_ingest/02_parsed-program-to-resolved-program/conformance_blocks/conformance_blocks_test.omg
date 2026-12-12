@@ -461,3 +461,63 @@ public machine test_conformance_duplicate_missing_and_binding_fast_path(
 
     workspace.hidden_name_ids[0u64] = 0u32;
 }
+
+public machine test_in_place_inherited_qualifier_filter(
+    workspace: @mutable ConformanceBlocksWorkspace
+)
+    satisfies ConformanceBlocksTests::run
+    crashes? Trap
+{
+    let closure: [u32; 2] = [10u32, 20u32];
+
+    // Mixed external + inherited qualifiers compact in place to inherited only.
+    mutable mixed: [u32; 3] = [99u32, 20u32, 10u32];
+    let mixed_len: u64 = |norm|::filter_inherited_qualifiers_in_place(@mutable mixed[..], 3u64, @closure[..]);
+    require_true(mixed_len == 2u64);
+    require_true(mixed[0u64] == 20u32);
+    require_true(mixed[1u64] == 10u32);
+
+    // Purely external qualifiers remain non-empty so they never degrade to unqualified.
+    mutable external_only: [u32; 2] = [88u32, 99u32];
+    let ext_len: u64 = |norm|::filter_inherited_qualifiers_in_place(@mutable external_only[..], 2u64, @closure[..]);
+    require_true(ext_len == 2u64);
+    require_true(external_only[0u64] == 88u32);
+    require_true(external_only[1u64] == 99u32);
+
+    // Empty qualifier list stays empty.
+    let empty_len: u64 = |norm|::filter_inherited_qualifiers_in_place(@mutable external_only[..], 0u64, @closure[..]);
+    require_true(empty_len == 0u64);
+
+    workspace.hidden_name_ids[0u64] = 0u32;
+}
+
+public machine test_retarget_gate_and_overload_signature_precheck(
+    workspace: @mutable ConformanceBlocksWorkspace
+)
+    satisfies ConformanceBlocksTests::run
+    crashes? Trap
+{
+    // No conformance rows skips retargeting even when headers were rewalked.
+    require_true(!|norm|::should_retarget_named_implementation_calls(0u64, true, 4u64, true));
+    // Rows present with no work skips retargeting.
+    require_true(!|norm|::should_retarget_named_implementation_calls(3u64, false, 0u64, false));
+    // Rows present with any trigger runs retargeting.
+    require_true(|norm|::should_retarget_named_implementation_calls(3u64, false, 1u64, false));
+    require_true(|norm|::should_retarget_named_implementation_calls(3u64, false, 0u64, true));
+
+    let exp_const: [bool; 2] = [false, true];
+    let exp_rel: [u8; 2] = [0u8, 1u8];
+    let sup_const_ok: [bool; 2] = [false, true];
+    let sup_rel_ok: [u8; 2] = [0u8, 1u8];
+    let sup_const_bad: [bool; 2] = [true, true];
+    let sup_rel_bad: [u8; 2] = [0u8, 2u8];
+    let sup_short_const: [bool; 1] = [false];
+    let sup_short_rel: [u8; 1] = [0u8];
+
+    require_true(|norm|::signature_overload_precheck_matches(@exp_const[..], @exp_rel[..], @sup_const_ok[..], @sup_rel_ok[..]));
+    require_true(!|norm|::signature_overload_precheck_matches(@exp_const[..], @exp_rel[..], @sup_const_bad[..], @sup_rel_ok[..]));
+    require_true(!|norm|::signature_overload_precheck_matches(@exp_const[..], @exp_rel[..], @sup_const_ok[..], @sup_rel_bad[..]));
+    require_true(!|norm|::signature_overload_precheck_matches(@exp_const[..], @exp_rel[..], @sup_short_const[..], @sup_short_rel[..]));
+
+    workspace.hidden_name_ids[0u64] = 0u32;
+}
