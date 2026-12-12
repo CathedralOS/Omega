@@ -117,4 +117,46 @@ public machine test_branch_covering_and_composition()
     ];
     let ores: |sb|::BoundResult = |sb|::compose_claim_bounds(@pool[..], @overflow_rows[..], @mutable scratch[..]);
     require_true(ores.status == |sb|::BOUND_ERR_COMPOSITION_OVERFLOW);
+
+    // All-trunk and single-non-trunk fast paths plus error precedence.
+    let empty_rows: [|sb|::ClaimBoundRow; 0] = [];
+    let eres: |sb|::BoundResult = |sb|::compose_claim_bounds(@pool[..], @empty_rows[..], @mutable scratch[..]);
+    require_true(eres.status == |sb|::BOUND_OK && eres.value == 0u64);
+
+    let trunk_only: [|sb|::ClaimBoundRow; 2] = [
+        |sb|::ClaimBoundRow { has_bound: true, bound: 5u64, alignment: 8u64, branch: trunk },
+        |sb|::ClaimBoundRow {
+            has_bound: true,
+            bound: 17u64,
+            alignment: 16u64,
+            branch: trunk
+        }
+    ];
+    let tres: |sb|::BoundResult = |sb|::compose_claim_bounds(@pool[..], @trunk_only[..], @mutable scratch[..]);
+    require_true(tres.status == |sb|::BOUND_OK && tres.value == 40u64);
+
+    let single_branch: [|sb|::ClaimBoundRow; 2] = [
+        |sb|::ClaimBoundRow { has_bound: true, bound: 5u64, alignment: 8u64, branch: trunk },
+        |sb|::ClaimBoundRow { has_bound: true, bound: 10u64, alignment: 8u64, branch: left }
+    ];
+    let sres: |sb|::BoundResult = |sb|::compose_claim_bounds(@pool[..], @single_branch[..], @mutable scratch[..]);
+    require_true(sres.status == |sb|::BOUND_OK && sres.value == 24u64);
+
+    let trunk_overflow_then_unbounded: [|sb|::ClaimBoundRow; 3] = [
+        |sb|::ClaimBoundRow {
+            has_bound: true,
+            bound: |sb|::U64_MAX,
+            alignment: 1u64,
+            branch: trunk
+        },
+        |sb|::ClaimBoundRow { has_bound: true, bound: 1u64, alignment: 1u64, branch: trunk },
+        |sb|::ClaimBoundRow {
+            has_bound: false,
+            bound: 0u64,
+            alignment: 8u64,
+            branch: trunk
+        }
+    ];
+    let pres: |sb|::BoundResult = |sb|::compose_claim_bounds(@pool[..], @trunk_overflow_then_unbounded[..], @mutable scratch[..]);
+    require_true(pres.status == |sb|::BOUND_ERR_UNBOUNDED_CLAIM);
 }

@@ -50,26 +50,63 @@ pub fn compose_claim_bounds<'a>(
     rows: impl IntoIterator<Item = ClaimBoundRow<'a>>,
 ) -> Result<u64, ExtentDiagnostic> {
     let iter = rows.into_iter();
-    let mut entries: Vec<(&'a [u32], u64)> = Vec::with_capacity(iter.size_hint().0);
+    let lower_hint = iter.size_hint().0;
+    let mut trunk_sum = 0u64;
+    let mut trunk_overflow = false;
+    let mut first_non_trunk: Option<(&'a [u32], u64)> = None;
+    let mut entries: Vec<(&'a [u32], u64)> = Vec::new();
     for row in iter {
         let Some(bound) = row.bound else {
             return Err(ExtentDiagnostic(
                 "an unbounded activation claim leaves the activation's stack demand open".into(),
             ));
         };
-        entries.push((
-            row.branch.0.as_slice(),
-            aligned_claim_bound(bound, row.alignment)?,
+        let aligned = aligned_claim_bound(bound, row.alignment)?;
+        let branch = row.branch.0.as_slice();
+        if branch.is_empty() {
+            match trunk_sum.checked_add(aligned) {
+                Some(sum) => trunk_sum = sum,
+                None => trunk_overflow = true,
+            }
+        } else if entries.is_empty() {
+            match first_non_trunk {
+                None => first_non_trunk = Some((branch, aligned)),
+                Some((prev_branch, prev_sum)) => {
+                    if prev_branch == branch
+                        && let Some(sum) = prev_sum.checked_add(aligned)
+                    {
+                        first_non_trunk = Some((prev_branch, sum));
+                    } else {
+                        entries.reserve(lower_hint.max(2));
+                        entries.push((prev_branch, prev_sum));
+                        entries.push((branch, aligned));
+                    }
+                }
+            }
+        } else {
+            entries.push((branch, aligned));
+        }
+    }
+    if trunk_overflow {
+        return Err(ExtentDiagnostic(
+            "activation claim bound composition overflows".into(),
         ));
     }
     if entries.is_empty() {
-        return Ok(0);
+        return match first_non_trunk {
+            None => Ok(trunk_sum),
+            Some((_, branch_sum)) => trunk_sum.checked_add(branch_sum).ok_or_else(|| {
+                ExtentDiagnostic("activation claim bound composition overflows".into())
+            }),
+        };
     }
     // Lexicographical order groups every prefix immediately before all branches it covers,
     // so a single ancestor stack computes the exact worst-case root-to-leaf sum in O(N log N).
-    entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    if entries.len() > 1 && !entries.is_sorted_by(|a, b| a.0 <= b.0) {
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    }
     let mut stack: Vec<(&'a [u32], u64)> = Vec::new();
-    let mut worst = 0u64;
+    let mut worst = trunk_sum;
     for (branch, contribution) in entries {
         while let Some((top_branch, _)) = stack.last() {
             if branch.starts_with(top_branch) {
@@ -85,7 +122,7 @@ pub fn compose_claim_bounds<'a>(
             })?;
             worst = worst.max(*top_sum);
         } else {
-            let base = stack.last().map_or(0u64, |(_, sum)| *sum);
+            let base = stack.last().map_or(trunk_sum, |(_, sum)| *sum);
             let total = base.checked_add(contribution).ok_or_else(|| {
                 ExtentDiagnostic("activation claim bound composition overflows".into())
             })?;
@@ -190,6 +227,63 @@ mod tests {
             ])
             .is_err()
         );
+
+        // Empty, all-trunk, and single-branch fast paths preserve exact totals and overflow precedence.
+        assert_eq!(compose_claim_bounds([]), Ok(0));
+        assert_eq!(
+            compose_claim_bounds([
+                ClaimBoundRow {
+                    bound: Some(5),
+                    alignment: 8,
+                    branch: &trunk,
+                },
+                ClaimBoundRow {
+                    bound: Some(17),
+                    alignment: 16,
+                    branch: &trunk,
+                },
+            ]),
+            Ok(40)
+        );
+        assert_eq!(
+            compose_claim_bounds([
+                ClaimBoundRow {
+                    bound: Some(5),
+                    alignment: 8,
+                    branch: &trunk,
+                },
+                ClaimBoundRow {
+                    bound: Some(10),
+                    alignment: 8,
+                    branch: &left,
+                },
+                ClaimBoundRow {
+                    bound: Some(12),
+                    alignment: 8,
+                    branch: &left,
+                },
+            ]),
+            Ok(40)
+        );
+        let unbounded_after_overflow = compose_claim_bounds([
+            ClaimBoundRow {
+                bound: Some(u64::MAX),
+                alignment: 1,
+                branch: &trunk,
+            },
+            ClaimBoundRow {
+                bound: Some(1),
+                alignment: 1,
+                branch: &trunk,
+            },
+            ClaimBoundRow {
+                bound: None,
+                alignment: 8,
+                branch: &trunk,
+            },
+        ])
+        .unwrap_err();
+        assert!(unbounded_after_overflow.0.contains("unbounded"));
     }
 
     #[test]

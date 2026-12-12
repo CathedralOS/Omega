@@ -218,14 +218,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         self.callers_by_callee.get_or_insert_with(|| {
             let mut edges = Vec::new();
             for caller in graph {
-                let in_reachable = caller
-                    .id
-                    .get()
-                    .checked_sub(1)
-                    .and_then(|slot| usize::try_from(slot).ok())
-                    .is_some_and(|slot| reachable.get(slot) == Some(&caller.id))
-                    || reachable.binary_search(&caller.id).is_ok();
-                if !in_reachable {
+                if !contains_machine_id(reachable, caller.id) {
                     continue;
                 }
                 for (position, call) in caller.known_invocations() {
@@ -418,12 +411,81 @@ fn canonicalize_origins(mut origins: Vec<AccessRamOrigin>) -> Option<Vec<AccessR
     Some(origins)
 }
 
-fn callee_caller_range(edges: &[CalleeCallerEdge], callee: MachineId) -> (usize, usize) {
-    let start = edges.partition_point(|&(edge_callee, _, _, _)| edge_callee < callee);
-    let mut end = start;
-    while end < edges.len() && edges[end].0 == callee {
-        end += 1;
+fn contains_machine_id(sorted_ids: &[MachineId], target: MachineId) -> bool {
+    let Some(&first) = sorted_ids.first() else {
+        return false;
+    };
+    if target <= first {
+        return target == first;
     }
+    let last_index = sorted_ids.len() - 1;
+    let last = sorted_ids[last_index];
+    if target >= last {
+        return target == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_ids.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_ids.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    sorted_ids[1..last_index].binary_search(&target).is_ok()
+}
+
+fn callee_caller_range(edges: &[CalleeCallerEdge], callee: MachineId) -> (usize, usize) {
+    let Some(&(first, _, _, _)) = edges.first() else {
+        return (0, 0);
+    };
+    if callee < first {
+        return (0, 0);
+    }
+    let last_index = edges.len() - 1;
+    let last = edges[last_index].0;
+    if callee > last {
+        return (edges.len(), edges.len());
+    }
+    if callee == first {
+        if callee == last {
+            return (0, edges.len());
+        }
+        if edges[1].0 != callee {
+            return (0, 1);
+        }
+        let end = 2 + edges[2..last_index]
+            .partition_point(|&(edge_callee, _, _, _)| edge_callee == callee);
+        return (0, end);
+    }
+    if last_index <= 1 {
+        return if callee == last { (1, 2) } else { (1, 1) };
+    }
+    let start =
+        1 + edges[1..last_index].partition_point(|&(edge_callee, _, _, _)| edge_callee < callee);
+    if callee == last {
+        return (start, edges.len());
+    }
+    if edges[start].0 != callee {
+        return (start, start);
+    }
+    if edges[start + 1].0 != callee {
+        return (start, start + 1);
+    }
+    let end = start
+        + 2
+        + edges[start + 2..last_index]
+            .partition_point(|&(edge_callee, _, _, _)| edge_callee == callee);
     (start, end)
 }
 

@@ -454,4 +454,12 @@ machine flat_access_origins_and_caller_index_test()
     expect(r5.start == 3u64 && r5.count == 1u64);
     let r_miss: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 4u32);
     expect(r_miss.count == 0u64);
+    let r_empty: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 0u64, 1u32);
+    expect(r_empty.start == 0u64 && r_empty.count == 0u64);
+    let r_one: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 1u64, 1u32);
+    expect(r_one.start == 0u64 && r_one.count == 1u64);
+    let r_two_gap: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 2u64, 99u32);
+    expect(r_two_gap.start == 2u64 && r_two_gap.count == 0u64);
+    let r_all_same: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[1u64..3u64], 2u64, 2u32);
+    expect(r_all_same.start == 0u64 && r_all_same.count == 2u64);
 }

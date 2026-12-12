@@ -65,35 +65,166 @@ impl SmallTypeVisited {
                 std::cmp::Ordering::Equal => return false,
                 std::cmp::Ordering::Greater => {}
             }
-        }
-        match self.overflow.binary_search(&id) {
-            Ok(_) => false,
-            Err(pos) => {
-                self.overflow.insert(pos, id);
-                true
+            let first_id = self.overflow[0];
+            match id.cmp(&first_id) {
+                std::cmp::Ordering::Less => {
+                    self.overflow.insert(0, id);
+                    return true;
+                }
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Greater => {}
             }
+            let last_index = self.overflow.len() - 1;
+            if last_index <= 1 {
+                self.overflow.insert(1, id);
+                return true;
+            }
+            match self.overflow[1..last_index].binary_search(&id) {
+                Ok(_) => false,
+                Err(pos) => {
+                    self.overflow.insert(1 + pos, id);
+                    true
+                }
+            }
+        } else {
+            self.overflow.push(id);
+            true
         }
     }
 }
 
 fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
-    if let Some(last_value) = sorted.last() {
-        match last_value.cmp(&value) {
-            std::cmp::Ordering::Less => {
-                sorted.push(value);
-                return true;
-            }
-            std::cmp::Ordering::Equal => return false,
-            std::cmp::Ordering::Greater => {}
+    let Some(last_value) = sorted.last() else {
+        sorted.push(value);
+        return true;
+    };
+    match last_value.cmp(&value) {
+        std::cmp::Ordering::Less => {
+            sorted.push(value);
+            return true;
         }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
     }
-    match sorted.binary_search(&value) {
+    match value.cmp(&sorted[0]) {
+        std::cmp::Ordering::Less => {
+            sorted.insert(0, value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index <= 1 {
+        sorted.insert(1, value);
+        return true;
+    }
+    match sorted[1..last_index].binary_search(&value) {
         Ok(_) => false,
         Err(pos) => {
-            sorted.insert(pos, value);
+            sorted.insert(1 + pos, value);
             true
         }
     }
+}
+
+fn contains_structural_type_id(sorted: &[StructuralTypeId], target: StructuralTypeId) -> bool {
+    let Some(&first) = sorted.first() else {
+        return false;
+    };
+    if target <= first {
+        return target == first;
+    }
+    let last_index = sorted.len() - 1;
+    let last = sorted[last_index];
+    if target >= last {
+        return target == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    sorted[1..last_index].binary_search(&target).is_ok()
+}
+
+fn find_carrier_plan_index(
+    carriers: &[(StructuralTypeId, usize)],
+    target: StructuralTypeId,
+) -> Option<usize> {
+    let &(first_id, first_idx) = carriers.first()?;
+    if target <= first_id {
+        return (target == first_id).then_some(first_idx);
+    }
+    let last_index = carriers.len() - 1;
+    let (last_id, last_idx) = carriers[last_index];
+    if target >= last_id {
+        return (target == last_id).then_some(last_idx);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(&(candidate_id, candidate_idx)) = carriers.get(slot)
+        && candidate_id == target
+    {
+        return Some(candidate_idx);
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first_id.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(&(candidate_id, candidate_idx)) = carriers.get(offset)
+        && candidate_id == target
+    {
+        return Some(candidate_idx);
+    }
+    carriers[1..last_index]
+        .binary_search_by_key(&target, |(carrier, _)| *carrier)
+        .ok()
+        .map(|pos| carriers[1 + pos].1)
+}
+
+fn contains_access_view_input(
+    inputs: &[terminal_psi::TerminalAccessViewInput],
+    key: (semantic_vocabulary::MachineId, u32),
+) -> bool {
+    let Some(first) = inputs.first() else {
+        return false;
+    };
+    let first_key = (first.machine, first.runtime_position);
+    if key <= first_key {
+        return key == first_key;
+    }
+    let last_index = inputs.len() - 1;
+    let last = &inputs[last_index];
+    let last_key = (last.machine, last.runtime_position);
+    if key >= last_key {
+        return key == last_key;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    inputs[1..last_index]
+        .binary_search_by_key(&key, |input| (input.machine, input.runtime_position))
+        .is_ok()
 }
 
 fn accessor_kind_bit(kind: TerminalAccessorKind) -> u8 {
@@ -249,9 +380,7 @@ pub(crate) fn validate_access_view_catalog(
                     | terminal_psi::StructuralRecordStorage::Accessor(_),
                 ..
             }
-        ) && admitted_storage_types
-            .binary_search(&declaration.id)
-            .is_err()
+        ) && !contains_structural_type_id(&admitted_storage_types, declaration.id)
         {
             return Err(AccessViewPlanError::CarrierStorageMismatch);
         }
@@ -592,10 +721,8 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
     for input in &module.access.access_view_inputs {
         let parameter = crate::access_view_input_parameter(module, input)
             .map_err(|_| AccessViewPlanError::InputPlanMismatch)?;
-        let plan_idx = carriers
-            .binary_search_by_key(&parameter.structural_type, |(carrier, _)| *carrier)
-            .map(|pos| carriers[pos].1)
-            .map_err(|_| AccessViewPlanError::InputPlanMismatch)?;
+        let plan_idx = find_carrier_plan_index(&carriers, parameter.structural_type)
+            .ok_or(AccessViewPlanError::InputPlanMismatch)?;
         let plan = &module.access.access_view_plans[plan_idx];
         if (
             input.view_identity,
@@ -621,19 +748,14 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
     for machine in &module.machines {
         for (runtime_position, parameter) in machine.structural_parameters.iter().enumerate() {
             if parameter.access != StructuralAccess::Owned
-                && carriers
-                    .binary_search_by_key(&parameter.structural_type, |(carrier, _)| *carrier)
-                    .is_ok()
+                && find_carrier_plan_index(&carriers, parameter.structural_type).is_some()
                 && !u32::try_from(runtime_position)
                     .ok()
                     .is_some_and(|position| {
-                        module
-                            .access
-                            .access_view_inputs
-                            .binary_search_by_key(&(machine.id, position), |input| {
-                                (input.machine, input.runtime_position)
-                            })
-                            .is_ok()
+                        contains_access_view_input(
+                            &module.access.access_view_inputs,
+                            (machine.id, position),
+                        )
                     })
             {
                 return Err(AccessViewPlanError::InputMissing {
