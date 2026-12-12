@@ -53,9 +53,6 @@ impl Program<'_> {
         {
             return Ok(None);
         }
-        let invocation = self.static_invocation(
-            crate::source_state::references::StaticArgumentCall::Expression(expression, call),
-        );
         if call.operational_acknowledgement.acknowledges_suspend
             || call.operational_acknowledgement.acknowledges_block
         {
@@ -65,6 +62,9 @@ impl Program<'_> {
                 "mathematical application cannot acknowledge suspension or blocking",
             ));
         }
+        let invocation = self.static_invocation(
+            crate::source_state::references::StaticArgumentCall::Expression(expression, call),
+        );
         if invocation.unsupported {
             return Err(crate::publication::identity(
                 id,

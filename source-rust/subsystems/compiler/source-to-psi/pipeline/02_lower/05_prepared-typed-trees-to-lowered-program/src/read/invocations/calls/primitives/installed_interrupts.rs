@@ -105,33 +105,44 @@ impl Program<'_> {
             .and_then(|identity| self.typed.type_identity_text(identity))
             .filter(|text| !text.is_empty())
             .ok_or_else(|| foreign("installed interrupt registrar lost its trait application"))?;
-        let registrar_arguments = self
+        let trait_params = self
             .typed
-            .trait_type_parameters(receiving_scope.declaration)
-            .iter()
-            .map(|parameter| {
-                receiving_scope
+            .trait_type_parameters(receiving_scope.declaration);
+        let registrar_arguments = if trait_params.is_empty() {
+            Vec::new()
+        } else {
+            let mut arguments = Vec::with_capacity(trait_params.len());
+            for parameter in trait_params {
+                let text = receiving_scope
                     .portable_parameter_identity(self.typed, parameter.symbol)
                     .and_then(|identity| self.typed.type_identity_text(identity))
                     .filter(|text| !text.is_empty())
                     .ok_or_else(|| {
                         foreign("installed interrupt registrar lost a trait type argument")
-                    })
-            })
-            .collect::<Checked<Vec<_>>>()?;
-        let registrar_lifetimes = receiving_scope
+                    })?;
+                arguments.push(text);
+            }
+            arguments
+        };
+        let raw_lifetimes = receiving_scope
             .portable_lifetime_arguments(self.typed)
-            .ok_or_else(|| foreign("installed interrupt registrar lost its lifetime arguments"))?
-            .into_iter()
-            .map(|identity| {
-                self.typed
+            .ok_or_else(|| foreign("installed interrupt registrar lost its lifetime arguments"))?;
+        let registrar_lifetimes = if raw_lifetimes.is_empty() {
+            Vec::new()
+        } else {
+            let mut lifetimes = Vec::with_capacity(raw_lifetimes.len());
+            for identity in raw_lifetimes {
+                let text = self
+                    .typed
                     .type_identity_text(identity)
                     .filter(|text| !text.is_empty())
                     .ok_or_else(|| {
                         foreign("installed interrupt registrar lost a lifetime argument identity")
-                    })
-            })
-            .collect::<Checked<Vec<_>>>()?;
+                    })?;
+                lifetimes.push(text);
+            }
+            lifetimes
+        };
         let closed = self
             .typed
             .closed_requirement_application(prepared.target)
