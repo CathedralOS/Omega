@@ -1,6 +1,7 @@
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/digest_encoder.omg as de;
 use {wire}/codec_bytes.omg as bytes;
+use {wire}/cursor.omg;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use loading_and_sections.omg as wire;
 use semantic_prefix.omg as prefix;
@@ -552,6 +553,87 @@ machine same_prefix(
         byte_index >= expected.length || actual[byte_index] != expected[byte_index] -> false,
         _ -> same_prefix(expected, actual, byte_index + 1)
     }
+}
+
+machine header_matches(
+    record: @[u8],
+    requires_entry: bool
+) -> bool {
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 5 };
+    match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, 0) {
+        |scalar_scope|::CallableHeader::Checked { entry_requires } -> pos.offset == record.length && entry_requires == requires_entry,
+        _ -> false
+    }
+}
+
+public machine test_toolchain_callable_header()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+{
+    // Counted name "x", declaration 1, callable 2, absent package.
+    mutable row: [u8; 48];
+    row[0] = 1;
+    row[4] = 120;
+    row[5] = 1;
+    row[9] = 1;
+    row[10] = 2;
+    row[15] = 1;
+    row[16] = 1;
+    row[21] = 1;
+    row[22] = 1;
+    row[26] = 120;
+    row[27] = 5; // ToolchainContract
+    row[34] = 1;
+    row[38] = 1;
+    row[43] = 1;
+    require_true(header_matches(@row[..], false));
+    require_true(!header_matches(@row[0..47], false));
+    row[35] = 1;
+    require_true(header_matches(@row[..], true));
+    row[35] = 2;
+    require_true(!header_matches(@row[..], false));
+    row[35] = 0;
+    row[27] = 4; // Missing custody cannot stand in for a toolchain contract.
+    require_true(!header_matches(@row[..], false));
+    row[27] = 1;
+    require_true(!header_matches(@row[..], false));
+    row[27] = 5;
+    row[14] = 2;
+    require_true(!header_matches(@row[..], false));
+    row[14] = 0;
+    row[26] = 121;
+    require_true(!header_matches(@row[..], false));
+}
+
+public machine test_package_callable_header()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+{
+    // The package key occurs twice, once in the header and once in custody.
+    mutable row: [u8; 113];
+    row[0] = 1;
+    row[4] = 120;
+    row[5] = 1;
+    row[9] = 1;
+    row[10] = 2;
+    row[14] = 1;
+    row[46] = 7;
+    row[47] = 1;
+    row[48] = 1;
+    row[53] = 1;
+    row[54] = 1;
+    row[58] = 120;
+    row[59] = 1;
+    row[60] = 1;
+    row[92] = 7;
+    row[99] = 1;
+    row[103] = 1;
+    row[108] = 1;
+    require_true(header_matches(@row[..], false));
+    row[92] = 0;
+    require_true(!header_matches(@row[..], false));
+    row[46] = 0;
+    require_true(!header_matches(@row[..], false));
 }
 
 public machine test_scalar_type_identity_and_trailing_catalogs()
