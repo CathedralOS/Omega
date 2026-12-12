@@ -217,30 +217,29 @@ machine sift_down_u64(
 )
     requires end_index <= values.length, root_index < end_index
 {
-    sift_step(values, root_index, end_index, end_index - root_index)
+    sift_step(values, root_index, end_index)
 
     machine sift_step(
         values: @mutable [u64],
         current_index: u64,
-        end_index: u64,
-        remaining_steps: u64
+        end_index: u64
     )
         requires end_index <= values.length, current_index < end_index
-        terminates by remaining_steps
+        terminates by end_index - current_index
     {
-        transition remaining_steps > 0u64 && current_index < 4611686018427387904u64 {
+        transition current_index < 4611686018427387904u64 {
             true -> {
                 let left_child: u64 = current_index + current_index + 1u64;
                 transition left_child < end_index {
                     true -> {
                         let right_child: u64 = left_child + 1u64;
                         let largest_index: u64 = pick_larger(values, current_index, left_child, right_child, end_index);
-                        transition largest_index > current_index {
+                        transition largest_index > current_index && end_index - largest_index < end_index - current_index {
                             true -> {
                                 let swapped_value: u64 = values[current_index];
                                 values[current_index] = values[largest_index];
                                 values[largest_index] = swapped_value;
-                                sift_step(values, largest_index, end_index, remaining_steps - 1u64)
+                                sift_step(values, largest_index, end_index)
                             },
                             _ -> {
                             }

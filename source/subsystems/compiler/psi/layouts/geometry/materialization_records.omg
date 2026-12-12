@@ -133,29 +133,40 @@ machine supplied_by_key_lower_bound(
     ensures result >= lower_bound, result <= upper_bound
     reaches none
 {
-    search_range(table, lower_bound, upper_bound, upper_bound - lower_bound, key)
+    search_range(table, lower_bound, upper_bound, lower_bound, upper_bound, key)
 
     machine search_range(
         table: @SuppliedFieldsTable,
+        min_bound: u64,
+        max_bound: u64,
         start_index: u64,
         end_index: u64,
-        remaining_steps: u64,
         key: FieldIdentityKey
     ) -> u64
-        requires start_index <= end_index && end_index <= MR_MAX_FIELDS
-        ensures result >= start_index, result <= end_index
+        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= MR_MAX_FIELDS
+        ensures result >= min_bound, result <= max_bound
         reaches none
-        terminates by remaining_steps
+        terminates by end_index - start_index
     {
-        transition start_index < end_index && remaining_steps > 0u64 {
-            true -> {
+        match start_index == end_index {
+            true -> start_index,
+            false -> {
                 let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
-                transition field_key_less_than(table.by_key[middle_index].key, key) {
-                    true -> search_range(table, middle_index + 1u64, end_index, remaining_steps - 1u64, key),
-                    _ -> search_range(table, start_index, middle_index, remaining_steps - 1u64, key)
+                match field_key_less_than(table.by_key[middle_index].key, key) {
+                    true -> {
+                        let next_start: u64 = middle_index + 1u64;
+                        match end_index - next_start < end_index - start_index {
+                            true -> search_range(table, min_bound, max_bound, next_start, end_index, key),
+                            false -> start_index
+                        }
+                    },
+                    false ->
+                        match middle_index - start_index < end_index - start_index {
+                            true -> search_range(table, min_bound, max_bound, start_index, middle_index, key),
+                            false -> start_index
+                        }
                 }
-            },
-            _ -> start_index
+            }
         }
     }
 }
@@ -170,29 +181,41 @@ machine supplied_by_name_lower_bound(
     ensures result >= lower_bound, result <= upper_bound
     reaches none
 {
-    search_range(table, lower_bound, upper_bound, upper_bound - lower_bound, name_id)
+    search_range(table, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
 
     machine search_range(
         table: @SuppliedFieldsTable,
+        min_bound: u64,
+        max_bound: u64,
         start_index: u64,
         end_index: u64,
-        remaining_steps: u64,
         name_id: u32
     ) -> u64
-        requires start_index <= end_index && end_index <= MR_MAX_FIELDS
-        ensures result >= start_index, result <= end_index
+        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= MR_MAX_FIELDS
+        ensures result >= min_bound, result <= max_bound
         reaches none
-        terminates by remaining_steps
+        terminates by end_index - start_index
     {
-        transition start_index < end_index && remaining_steps > 0u64 {
-            true -> {
+        match start_index == end_index {
+            true -> start_index,
+            false -> {
                 let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
-                transition table.by_name_id[middle_index] < name_id {
-                    true -> search_range(table, middle_index + 1u64, end_index, remaining_steps - 1u64, name_id),
-                    _ -> search_range(table, start_index, middle_index, remaining_steps - 1u64, name_id)
+                let current_name: u32 = table.by_name_id[middle_index];
+                match current_name < name_id {
+                    true -> {
+                        let next_start: u64 = middle_index + 1u64;
+                        match end_index - next_start < end_index - start_index {
+                            true -> search_range(table, min_bound, max_bound, next_start, end_index, name_id),
+                            false -> start_index
+                        }
+                    },
+                    false ->
+                        match middle_index - start_index < end_index - start_index {
+                            true -> search_range(table, min_bound, max_bound, start_index, middle_index, name_id),
+                            false -> start_index
+                        }
                 }
-            },
-            _ -> start_index
+            }
         }
     }
 }
@@ -405,29 +428,40 @@ machine member_identity_key_lower_bound(
     ensures result >= lower_bound, result <= upper_bound
     reaches none
 {
-    search_range(scratch, lower_bound, upper_bound, upper_bound - lower_bound, key)
+    search_range(scratch, lower_bound, upper_bound, lower_bound, upper_bound, key)
 
     machine search_range(
         scratch: @MemberIdentityScratch,
+        min_bound: u64,
+        max_bound: u64,
         start_index: u64,
         end_index: u64,
-        remaining_steps: u64,
         key: FieldIdentityKey
     ) -> u64
-        requires start_index <= end_index && end_index <= MR_MAX_FIELDS
-        ensures result >= start_index, result <= end_index
+        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= MR_MAX_FIELDS
+        ensures result >= min_bound, result <= max_bound
         reaches none
-        terminates by remaining_steps
+        terminates by end_index - start_index
     {
-        transition start_index < end_index && remaining_steps > 0u64 {
-            true -> {
+        match start_index == end_index {
+            true -> start_index,
+            false -> {
                 let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
-                transition field_key_less_than(scratch.keys[middle_index], key) {
-                    true -> search_range(scratch, middle_index + 1u64, end_index, remaining_steps - 1u64, key),
-                    _ -> search_range(scratch, start_index, middle_index, remaining_steps - 1u64, key)
+                match field_key_less_than(scratch.keys[middle_index], key) {
+                    true -> {
+                        let next_start: u64 = middle_index + 1u64;
+                        match end_index - next_start < end_index - start_index {
+                            true -> search_range(scratch, min_bound, max_bound, next_start, end_index, key),
+                            false -> start_index
+                        }
+                    },
+                    false ->
+                        match middle_index - start_index < end_index - start_index {
+                            true -> search_range(scratch, min_bound, max_bound, start_index, middle_index, key),
+                            false -> start_index
+                        }
                 }
-            },
-            _ -> start_index
+            }
         }
     }
 }
@@ -442,29 +476,41 @@ machine member_identity_name_lower_bound(
     ensures result >= lower_bound, result <= upper_bound
     reaches none
 {
-    search_range(scratch, lower_bound, upper_bound, upper_bound - lower_bound, name_id)
+    search_range(scratch, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
 
     machine search_range(
         scratch: @MemberIdentityScratch,
+        min_bound: u64,
+        max_bound: u64,
         start_index: u64,
         end_index: u64,
-        remaining_steps: u64,
         name_id: u32
     ) -> u64
-        requires start_index <= end_index && end_index <= MR_MAX_FIELDS
-        ensures result >= start_index, result <= end_index
+        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= MR_MAX_FIELDS
+        ensures result >= min_bound, result <= max_bound
         reaches none
-        terminates by remaining_steps
+        terminates by end_index - start_index
     {
-        transition start_index < end_index && remaining_steps > 0u64 {
-            true -> {
+        match start_index == end_index {
+            true -> start_index,
+            false -> {
                 let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
-                transition scratch.names[middle_index] < name_id {
-                    true -> search_range(scratch, middle_index + 1u64, end_index, remaining_steps - 1u64, name_id),
-                    _ -> search_range(scratch, start_index, middle_index, remaining_steps - 1u64, name_id)
+                let current_name: u32 = scratch.names[middle_index];
+                match current_name < name_id {
+                    true -> {
+                        let next_start: u64 = middle_index + 1u64;
+                        match end_index - next_start < end_index - start_index {
+                            true -> search_range(scratch, min_bound, max_bound, next_start, end_index, name_id),
+                            false -> start_index
+                        }
+                    },
+                    false ->
+                        match middle_index - start_index < end_index - start_index {
+                            true -> search_range(scratch, min_bound, max_bound, start_index, middle_index, name_id),
+                            false -> start_index
+                        }
                 }
-            },
-            _ -> start_index
+            }
         }
     }
 }
