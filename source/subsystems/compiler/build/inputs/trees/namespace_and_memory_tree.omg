@@ -487,6 +487,72 @@ machine shift_files_right(
     }
 }
 
+data DirInsertOutcome [copy] {
+    inserted_or_present: bool;
+    new_len: u64;
+}
+
+machine insert_dir_sorted(
+    pool: @[u8],
+    dirs: @mutable [PathSpan],
+    dirs_len: u64,
+    dir_path: PathSpan
+) -> DirInsertOutcome
+    requires dirs_len <= dirs.length
+    requires dir_path.start <= pool.length
+    requires dir_path.len <= pool.length - dir_path.start
+    ensures result.new_len <= dirs.length
+{
+    match dirs_len > 0u64 {
+        true -> {
+            let last_entry: PathSpan = dirs[dirs_len - 1u64];
+            match last_entry.start <= pool.length && last_entry.len <= pool.length - last_entry.start {
+                true -> {
+                    let ord: i8 = compare_spans_at(pool, last_entry, dir_path, 0u64);
+                    match ord < 0i8 {
+                        true ->
+                            match dirs_len < dirs.length {
+                                true -> {
+                                    dirs[dirs_len] = dir_path;
+                                    DirInsertOutcome { inserted_or_present: true, new_len: dirs_len + 1u64 }
+                                },
+                                false -> DirInsertOutcome { inserted_or_present: false, new_len: dirs_len }
+                            },
+                        false ->
+                            match ord == 0i8 {
+                                true -> DirInsertOutcome { inserted_or_present: true, new_len: dirs_len },
+                                false -> {
+                                    let found: SearchResult = search_dirs(pool, @dirs[0u64..dirs_len], dir_path, 0u64, dirs_len);
+                                    match found.found {
+                                        true -> DirInsertOutcome { inserted_or_present: true, new_len: dirs_len },
+                                        false ->
+                                            match dirs_len < dirs.length && found.index <= dirs_len {
+                                                true -> {
+                                                    shift_dirs_right(dirs, found.index, dirs_len);
+                                                    dirs[found.index] = dir_path;
+                                                    DirInsertOutcome { inserted_or_present: true, new_len: dirs_len + 1u64 }
+                                                },
+                                                false -> DirInsertOutcome { inserted_or_present: false, new_len: dirs_len }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                },
+                false -> DirInsertOutcome { inserted_or_present: false, new_len: dirs_len }
+            }
+        },
+        false ->
+            match dirs.length > 0u64 {
+                true -> {
+                    dirs[0u64] = dir_path;
+                    DirInsertOutcome { inserted_or_present: true, new_len: 1u64 }
+                },
+                false -> DirInsertOutcome { inserted_or_present: false, new_len: 0u64 }
+            }
+    }
+}
+
 machine insert_parent_dirs(
     pool: @[u8],
     dirs: @mutable [PathSpan],
@@ -498,6 +564,7 @@ machine insert_parent_dirs(
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
     requires offset <= path.len
+    ensures result <= dirs.length
     terminates by path.len - offset
 {
     match offset < path.len {
@@ -507,15 +574,8 @@ machine insert_parent_dirs(
                     let prefix: PathSpan = PathSpan { start: path.start, len: offset };
                     match prefix.start <= pool.length && prefix.len <= pool.length - prefix.start {
                         true -> {
-                            let found: SearchResult = search_dirs(pool, @dirs[0u64..dirs_len], prefix, 0u64, dirs_len);
-                            match !found.found && dirs_len < dirs.length && found.index <= dirs_len {
-                                true -> {
-                                    shift_dirs_right(dirs, found.index, dirs_len);
-                                    dirs[found.index] = prefix;
-                                    insert_parent_dirs(pool, dirs, dirs_len + 1u64, path, offset + 1u64)
-                                },
-                                false -> insert_parent_dirs(pool, dirs, dirs_len, path, offset + 1u64)
-                            }
+                            let res: DirInsertOutcome = insert_dir_sorted(pool, dirs, dirs_len, prefix);
+                            insert_parent_dirs(pool, dirs, res.new_len, path, offset + 1u64)
                         },
                         false -> dirs_len
                     }
@@ -558,22 +618,32 @@ public machine memfs_write_file(
                     },
                 false -> {
                     let next_dirs: u64 = insert_parent_dirs(pool, dirs, dirs_len, path, 0u64);
-                    let found: SearchResult = search_files(pool, @files[0u64..files_len], path, 0u64, files_len);
-                    match found.found && found.index < files_len {
+                    let tail_handled: u8 = match files_len > 0u64 {
                         true -> {
-                            files[found.index] = MemFileEntry { path: path, content_id: content_id };
-                            MemFsResult {
-                                status: MEMFS_OK,
-                                new_files: files_len,
-                                new_dirs: next_dirs,
-                                content_id: content_id
+                            let last_idx: u64 = files_len - 1u64;
+                            let last_path: PathSpan = files[last_idx].path;
+                            match last_path.start <= pool.length && last_path.len <= pool.length - last_path.start {
+                                true -> {
+                                    let ord: i8 = compare_spans_at(pool, last_path, path, 0u64);
+                                    match ord < 0i8 {
+                                        true -> 1u8,
+                                        false ->
+                                            match ord == 0i8 {
+                                                true -> 2u8,
+                                                false -> 0u8
+                                            }
+                                    }
+                                },
+                                false -> 0u8
                             }
                         },
-                        false ->
-                            match files_len < files.length && found.index <= files_len {
+                        false -> 1u8
+                    };
+                    match tail_handled == 1u8 {
+                        true ->
+                            match files_len < files.length {
                                 true -> {
-                                    shift_files_right(files, found.index, files_len);
-                                    files[found.index] = MemFileEntry { path: path, content_id: content_id };
+                                    files[files_len] = MemFileEntry { path: path, content_id: content_id };
                                     MemFsResult {
                                         status: MEMFS_OK,
                                         new_files: files_len + 1u64,
@@ -587,6 +657,103 @@ public machine memfs_write_file(
                                         new_dirs: next_dirs,
                                         content_id: 0u32
                                     }
+                            },
+                        false ->
+                            match tail_handled == 2u8 && files_len > 0u64 {
+                                true -> {
+                                    files[files_len - 1u64] = MemFileEntry { path: path, content_id: content_id };
+                                    MemFsResult {
+                                        status: MEMFS_OK,
+                                        new_files: files_len,
+                                        new_dirs: next_dirs,
+                                        content_id: content_id
+                                    }
+                                },
+                                false -> {
+                                    let found: SearchResult = search_files(pool, @files[0u64..files_len], path, 0u64, files_len);
+                                    match found.found && found.index < files_len {
+                                        true -> {
+                                            files[found.index] = MemFileEntry { path: path, content_id: content_id };
+                                            MemFsResult {
+                                                status: MEMFS_OK,
+                                                new_files: files_len,
+                                                new_dirs: next_dirs,
+                                                content_id: content_id
+                                            }
+                                        },
+                                        false ->
+                                            match files_len < files.length && found.index <= files_len {
+                                                true -> {
+                                                    shift_files_right(files, found.index, files_len);
+                                                    files[found.index] = MemFileEntry { path: path, content_id: content_id };
+                                                    MemFsResult {
+                                                        status: MEMFS_OK,
+                                                        new_files: files_len + 1u64,
+                                                        new_dirs: next_dirs,
+                                                        content_id: content_id
+                                                    }
+                                                },
+                                                false -> MemFsResult {
+                                                        status: MEMFS_ERR_CAPACITY,
+                                                        new_files: files_len,
+                                                        new_dirs: next_dirs,
+                                                        content_id: 0u32
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `delegated.rs::MemoryFilesystemTree::create_dir`: rejects existing files
+// and file ancestors, then inserts the directory in sorted order.
+public machine memfs_create_dir(
+    pool: @[u8],
+    files: @[MemFileEntry],
+    files_len: u64,
+    dirs: @mutable [PathSpan],
+    dirs_len: u64,
+    path: PathSpan
+) -> MemFsResult
+    requires files_len <= files.length
+    requires dirs_len <= dirs.length
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+{
+    let existing_file: SearchResult = search_files(pool, @files[0u64..files_len], path, 0u64, files_len);
+    match existing_file.found {
+        true -> MemFsResult {
+                status: MEMFS_ERR_ALREADY_EXISTS,
+                new_files: files_len,
+                new_dirs: dirs_len,
+                content_id: 0u32
+            },
+        false ->
+            match has_file_ancestor(pool, @files[0u64..files_len], path, 0u64) {
+                true -> MemFsResult {
+                        status: MEMFS_ERR_FILE_ANCESTOR,
+                        new_files: files_len,
+                        new_dirs: dirs_len,
+                        content_id: 0u32
+                    },
+                false -> {
+                    let res: DirInsertOutcome = insert_dir_sorted(pool, dirs, dirs_len, path);
+                    match res.inserted_or_present {
+                        true -> MemFsResult {
+                                status: MEMFS_OK,
+                                new_files: files_len,
+                                new_dirs: res.new_len,
+                                content_id: 0u32
+                            },
+                        false -> MemFsResult {
+                                status: MEMFS_ERR_CAPACITY,
+                                new_files: files_len,
+                                new_dirs: dirs_len,
+                                content_id: 0u32
                             }
                     }
                 }

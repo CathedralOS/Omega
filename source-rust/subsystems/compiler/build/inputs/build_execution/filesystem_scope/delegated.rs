@@ -47,6 +47,16 @@ impl MemoryFilesystemTree {
     }
 
     fn insert_dir(&mut self, path: &[u8]) {
+        if let Some(last) = self.directories.last() {
+            match last.as_slice().cmp(path) {
+                std::cmp::Ordering::Less => {
+                    self.directories.push(path.to_vec());
+                    return;
+                }
+                std::cmp::Ordering::Equal => return,
+                std::cmp::Ordering::Greater => {}
+            }
+        }
         if let Err(index) = self
             .directories
             .binary_search_by(|existing| existing.as_slice().cmp(path))
@@ -78,6 +88,19 @@ impl MemoryFilesystemTree {
             }
         }
         let content = Arc::from(bytes);
+        if let Some((last_path, last_content)) = self.files.last_mut() {
+            match last_path.as_slice().cmp(path) {
+                std::cmp::Ordering::Less => {
+                    self.files.push((path.to_vec(), content));
+                    return Ok(());
+                }
+                std::cmp::Ordering::Equal => {
+                    *last_content = content;
+                    return Ok(());
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        }
         match self
             .files
             .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
@@ -268,5 +291,47 @@ impl DelegatedFilesystem {
                     .map_err(|e| e.kind()))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_filesystem_tree_handles_ascending_out_of_order_overwrites_and_dir_rules() {
+        let mut tree = MemoryFilesystemTree::new();
+        tree.write_file(b"a/one.txt", b"first").unwrap();
+        tree.write_file(b"b/two.txt", b"second").unwrap();
+        tree.write_file(b"b/two.txt", b"updated").unwrap();
+        tree.write_file(b"a/alpha.txt", b"earlier").unwrap();
+
+        assert_eq!(tree.read_file(b"a/alpha.txt").unwrap().as_ref(), b"earlier");
+        assert_eq!(tree.read_file(b"a/one.txt").unwrap().as_ref(), b"first");
+        assert_eq!(tree.read_file(b"b/two.txt").unwrap().as_ref(), b"updated");
+        assert_eq!(tree.read_file(b"a").unwrap_err(), ErrorKind::IsADirectory);
+        assert_eq!(
+            tree.write_file(b"a", b"nope").unwrap_err(),
+            ErrorKind::IsADirectory
+        );
+        assert_eq!(
+            tree.write_file(b"a/one.txt/child", b"nope").unwrap_err(),
+            ErrorKind::InvalidInput
+        );
+
+        tree.create_dir(b"c/sub").unwrap();
+        tree.create_dir(b"c/sub").unwrap();
+        assert_eq!(
+            tree.create_dir(b"a/one.txt").unwrap_err(),
+            ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            tree.create_dir(b"a/one.txt/dir").unwrap_err(),
+            ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            tree.read_file(b"c/sub").unwrap_err(),
+            ErrorKind::IsADirectory
+        );
     }
 }
