@@ -1,4 +1,5 @@
 use type_structure_matching.omg as tsm;
+use solver_and_classification.omg as sc;
 
 public trait TypeEquationsTests {
     machine run()
@@ -898,4 +899,451 @@ public machine test_construct_type_structure_pending_and_solved()
     assert_eq_u32(out_types[0u64].kind, |tsm|::TYPE_KIND_FIXED_ARRAY);
     assert_eq_u32(out_types[0u64].element_or_carrier, 0u32);
     assert_eq_i64(out_types[0u64].length_value, 32i64);
+}
+
+// 5. Equation fact classification and iterative DFS binder cycle detection.
+public machine test_equation_classification_and_cycle_detection()
+    satisfies TypeEquationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let structural: |sc|::ClassifiedFact = |sc|::classify_equality_fact(|sc|::FACT_OP_EQUAL, |sc|::SIDE_TYPE_BINDER, 0u32, |sc|::SIDE_TYPE_STRUCTURE, 5u32);
+    assert_eq_u32(structural.kind, |sc|::EQ_KIND_STRUCTURAL);
+    assert_eq_u32(structural.binder_index, 0u32);
+    assert_eq_u32(structural.structure_type, 5u32);
+    assert_eq_bool(structural.negated, false);
+
+    let negated_eq: |sc|::ClassifiedFact = |sc|::classify_equality_fact(|sc|::FACT_OP_NOT_EQUAL, |sc|::SIDE_CLOSED_NAME, 9u32, |sc|::SIDE_TYPE_BINDER, 2u32);
+    assert_eq_u32(negated_eq.kind, |sc|::EQ_KIND_STRUCTURAL);
+    assert_eq_u32(negated_eq.binder_index, 2u32);
+    assert_eq_bool(negated_eq.negated, true);
+
+    let mismatch: |sc|::ClassifiedFact = |sc|::classify_equality_fact(|sc|::FACT_OP_EQUAL, |sc|::SIDE_TYPE_BINDER, 1u32, |sc|::SIDE_VALUE_BINDER, 3u32);
+    assert_eq_u32(mismatch.kind, |sc|::EQ_KIND_MISMATCH);
+
+    let non_type: |sc|::ClassifiedFact = |sc|::classify_equality_fact(|sc|::FACT_OP_EQUAL, |sc|::SIDE_VALUE_BINDER, 1u32, |sc|::SIDE_OTHER_VALUE, 0u32);
+    assert_eq_u32(non_type.kind, |sc|::EQ_KIND_NON_TYPE);
+
+    // Cycle 0 -> 1 -> 2 -> 0 vs acyclic 0 -> 1 -> 2.
+    let cyclic_edges: [|sc|::DepEdge; 3] = [
+        |sc|::DepEdge { from_binder: 0u32, to_binder: 1u32 },
+        |sc|::DepEdge { from_binder: 1u32, to_binder: 2u32 },
+        |sc|::DepEdge { from_binder: 2u32, to_binder: 0u32 }
+    ];
+    let acyclic_edges: [|sc|::DepEdge; 2] = [
+        |sc|::DepEdge { from_binder: 0u32, to_binder: 1u32 },
+        |sc|::DepEdge { from_binder: 1u32, to_binder: 2u32 }
+    ];
+    mutable visited: [bool; 4];
+    mutable stack: [u32; 8];
+    assert_eq_bool(|sc|::defined_through_cycle(0u32, @cyclic_edges[..], @mutable visited[..], @mutable stack[..], 16u64), true);
+    assert_eq_bool(|sc|::defined_through_cycle(0u32, @acyclic_edges[..], @mutable visited[..], @mutable stack[..], 16u64), false);
+}
+
+// 6. Multi-round fixed-point solver recovers omitted binders from Backing and reconstructs Out on round 2.
+public machine test_fixed_point_multi_round_equation_solve()
+    satisfies TypeEquationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let absent: u32 = |tsm|::TE_ABSENT;
+    let base: |tsm|::TypeNode = blank_type_node();
+    // Params: 0 = Backing (supplied), 1 = Element (omitted), 2 = Count (omitted), 3 = Out (omitted)
+    // Types:
+    //   0: Closed u8 (closed_identity = 8)
+    //   1: Binder Element (hash 101)
+    //   2: Pattern FixedArray [Element; Count] (Count = hash 102)
+    //   3: Actual FixedArray [u8; 8]
+    mutable types: [|tsm|::TypeNode; 4] = [base, base, base, base];
+    types[0u64] = |tsm|::TypeNode {
+        kind: |tsm|::TYPE_KIND_NAMED,
+        name_hash: 8u64,
+        decl_id: absent,
+        closed_identity: 8u32,
+        is_integer_family: false,
+        integer_sign: 0u32,
+        element_or_carrier: absent,
+        access: |tsm|::ACCESS_SHARED,
+        has_lifetime: false,
+        lifetime_hash: 0u64,
+        length_is_param: false,
+        length_param_hash: 0u64,
+        length_value: 0i64,
+        bool_value: false,
+        is_bool_literal: false,
+        is_int_literal: false,
+        arg_start: 0u32,
+        arg_count: 0u32,
+        param_spec_start: 0u32,
+        param_spec_count: 0u32
+    };
+    types[1u64] = |tsm|::TypeNode {
+        kind: |tsm|::TYPE_KIND_NAMED,
+        name_hash: 101u64,
+        decl_id: absent,
+        closed_identity: absent,
+        is_integer_family: false,
+        integer_sign: 0u32,
+        element_or_carrier: absent,
+        access: |tsm|::ACCESS_SHARED,
+        has_lifetime: false,
+        lifetime_hash: 0u64,
+        length_is_param: false,
+        length_param_hash: 0u64,
+        length_value: 0i64,
+        bool_value: false,
+        is_bool_literal: false,
+        is_int_literal: false,
+        arg_start: 0u32,
+        arg_count: 0u32,
+        param_spec_start: 0u32,
+        param_spec_count: 0u32
+    };
+    types[2u64] = |tsm|::TypeNode {
+        kind: |tsm|::TYPE_KIND_FIXED_ARRAY,
+        name_hash: 0u64,
+        decl_id: absent,
+        closed_identity: absent,
+        is_integer_family: false,
+        integer_sign: 0u32,
+        element_or_carrier: 1u32,
+        access: |tsm|::ACCESS_SHARED,
+        has_lifetime: false,
+        lifetime_hash: 0u64,
+        length_is_param: true,
+        length_param_hash: 102u64,
+        length_value: 0i64,
+        bool_value: false,
+        is_bool_literal: false,
+        is_int_literal: false,
+        arg_start: 0u32,
+        arg_count: 0u32,
+        param_spec_start: 0u32,
+        param_spec_count: 0u32
+    };
+    types[3u64] = |tsm|::TypeNode {
+        kind: |tsm|::TYPE_KIND_FIXED_ARRAY,
+        name_hash: 0u64,
+        decl_id: absent,
+        closed_identity: 80u32,
+        is_integer_family: false,
+        integer_sign: 0u32,
+        element_or_carrier: 0u32,
+        access: |tsm|::ACCESS_SHARED,
+        has_lifetime: false,
+        lifetime_hash: 0u64,
+        length_is_param: false,
+        length_param_hash: 0u64,
+        length_value: 8i64,
+        bool_value: false,
+        is_bool_literal: false,
+        is_int_literal: false,
+        arg_start: 0u32,
+        arg_count: 0u32,
+        param_spec_start: 0u32,
+        param_spec_count: 0u32
+    };
+    let params: [|tsm|::TemplateParam; 4] = [
+        |tsm|::TemplateParam {
+            name_hash: 100u64,
+            kind: |tsm|::PARAM_KIND_TYPE,
+            min_value: 0i64,
+            max_value: 0i64
+        },
+        |tsm|::TemplateParam {
+            name_hash: 101u64,
+            kind: |tsm|::PARAM_KIND_TYPE,
+            min_value: 0i64,
+            max_value: 0i64
+        },
+        |tsm|::TemplateParam {
+            name_hash: 102u64,
+            kind: |tsm|::PARAM_KIND_CONST_INT,
+            min_value: 0i64,
+            max_value: 256i64
+        },
+        |tsm|::TemplateParam {
+            name_hash: 103u64,
+            kind: |tsm|::PARAM_KIND_TYPE,
+            min_value: 0i64,
+            max_value: 0i64
+        }
+    ];
+    // Eq 0 (placed FIRST to force multi-round deferral): Out (3) == [Element; Count] (type 2)
+    // Eq 1: Backing (0) == [Element; Count] (type 2)
+    let equations: [|sc|::TypeEquationRow; 2] = [
+        |sc|::TypeEquationRow {
+            kind: |sc|::EQ_KIND_STRUCTURAL,
+            binder_index: 3u32,
+            structure_type: 2u32,
+            left_eq: absent,
+            right_eq: absent
+        },
+        |sc|::TypeEquationRow {
+            kind: |sc|::EQ_KIND_STRUCTURAL,
+            binder_index: 0u32,
+            structure_type: 2u32,
+            left_eq: absent,
+            right_eq: absent
+        }
+    ];
+    let dep_edges: [|sc|::DepEdge; 1] = [|sc|::DepEdge { from_binder: 3u32, to_binder: 1u32 }];
+    let arg_handles: [u32; 1] = [absent];
+    let param_specs: [|tsm|::ConstructorParamSpec; 1] = [|tsm|::ConstructorParamSpec { kind: |tsm|::PARAM_KIND_TYPE, min_value: 0i64, max_value: 0i64 }];
+    let lifetimes: [u64; 1] = [0u64];
+
+    mutable bindings: [|tsm|::BindingSlot; 4];
+    bindings[0u64] = |tsm|::BindingSlot {
+        tag: |tsm|::BINDING_TYPE,
+        type_handle: 3u32,
+        int_value: 0i64,
+        bool_value: false
+    };
+    mutable settled: [bool; 2];
+    mutable out_types: [|tsm|::TypeNode; 4];
+    mutable match_work: [|tsm|::MatchWorkItem; 16];
+    mutable construct_steps: [|tsm|::ConstructStep; 16];
+    mutable construct_vals: [u32; 16];
+    mutable cycle_visited: [bool; 4];
+    mutable cycle_stack: [u32; 8];
+
+    let report: |sc|::SolveReport = |sc|::solve_type_equations(
+        2u64,
+        @equations[..],
+        @dep_edges[..],
+        @types[..],
+        @arg_handles[..],
+        @param_specs[..],
+        @params[..],
+        @lifetimes[..],
+        @mutable bindings[..],
+        @mutable settled[..],
+        @mutable out_types[..],
+        @mutable match_work[..],
+        @mutable construct_steps[..],
+        @mutable construct_vals[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_stack[..],
+        8u64,
+        32u64
+    );
+    assert_eq_u32(report.status, |sc|::SOLVE_OK);
+    assert_eq_u32(bindings[1u64].type_handle, 0u32);
+    assert_eq_i64(bindings[2u64].int_value, 8i64);
+    assert_eq_u32(bindings[3u64].tag, |tsm|::BINDING_TYPE);
+    assert_eq_u32(out_types[0u64].kind, |tsm|::TYPE_KIND_FIXED_ARRAY);
+    assert_eq_i64(out_types[0u64].length_value, 8i64);
+}
+
+// 7. Disjunctive OR constructor-head refutation eliminates Slice branch and recovers from Array branch.
+public machine test_disjunctive_constructor_refutation_solve()
+    satisfies TypeEquationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let absent: u32 = |tsm|::TE_ABSENT;
+    let base: |tsm|::TypeNode = blank_type_node();
+    // 0: Closed u16 (closed_identity = 16)
+    // 1: Binder Element (hash 201)
+    // 2: Pattern Slice [Element]
+    // 3: Pattern FixedArray [Element; Count] (Count = hash 202)
+    // 4: Actual FixedArray [u16; 12]
+    mutable types: [|tsm|::TypeNode; 5] = [base, base, base, base, base];
+    types[0u64] = |tsm|::TypeNode {
+        kind: |tsm|::TYPE_KIND_NAMED,
+        name_hash: 16u64,
+        decl_id: absent,
+        closed_identity: 16u32,
+        is_integer_family: false,
+        integer_sign: 0u32,
+        element_or_carrier: absent,
+        access: |tsm|::ACCESS_SHARED,
+        has_lifetime: false,
+        lifetime_hash: 0u64,
+        length_is_param: false,
+        length_param_hash: 0u64,
+        length_value: 0i64,
+        bool_value: false,
+        is_bool_literal: false,
+        is_int_literal: false,
+        arg_start: 0u32,
+        arg_count: 0u32,
+        param_spec_start: 0u32,
+        param_spec_count: 0u32
+    };
+    types[1u64] = |tsm|::TypeNode {
+        kind: |tsm|::TYPE_KIND_NAMED,
+        name_hash: 201u64,
+        decl_id: absent,
+        closed_identity: absent,
+        is_integer_family: false,
+        integer_sign: 0u32,
+        element_or_carrier: absent,
+        access: |tsm|::ACCESS_SHARED,
+        has_lifetime: false,
+        lifetime_hash: 0u64,
+        length_is_param: false,
+        length_param_hash: 0u64,
+        length_value: 0i64,
+        bool_value: false,
+        is_bool_literal: false,
+        is_int_literal: false,
+        arg_start: 0u32,
+        arg_count: 0u32,
+        param_spec_start: 0u32,
+        param_spec_count: 0u32
+    };
+    types[2u64] = |tsm|::TypeNode {
+        kind: |tsm|::TYPE_KIND_SLICE,
+        name_hash: 0u64,
+        decl_id: absent,
+        closed_identity: absent,
+        is_integer_family: false,
+        integer_sign: 0u32,
+        element_or_carrier: 1u32,
+        access: |tsm|::ACCESS_SHARED,
+        has_lifetime: false,
+        lifetime_hash: 0u64,
+        length_is_param: false,
+        length_param_hash: 0u64,
+        length_value: 0i64,
+        bool_value: false,
+        is_bool_literal: false,
+        is_int_literal: false,
+        arg_start: 0u32,
+        arg_count: 0u32,
+        param_spec_start: 0u32,
+        param_spec_count: 0u32
+    };
+    types[3u64] = |tsm|::TypeNode {
+        kind: |tsm|::TYPE_KIND_FIXED_ARRAY,
+        name_hash: 0u64,
+        decl_id: absent,
+        closed_identity: absent,
+        is_integer_family: false,
+        integer_sign: 0u32,
+        element_or_carrier: 1u32,
+        access: |tsm|::ACCESS_SHARED,
+        has_lifetime: false,
+        lifetime_hash: 0u64,
+        length_is_param: true,
+        length_param_hash: 202u64,
+        length_value: 0i64,
+        bool_value: false,
+        is_bool_literal: false,
+        is_int_literal: false,
+        arg_start: 0u32,
+        arg_count: 0u32,
+        param_spec_start: 0u32,
+        param_spec_count: 0u32
+    };
+    types[4u64] = |tsm|::TypeNode {
+        kind: |tsm|::TYPE_KIND_FIXED_ARRAY,
+        name_hash: 0u64,
+        decl_id: absent,
+        closed_identity: 160u32,
+        is_integer_family: false,
+        integer_sign: 0u32,
+        element_or_carrier: 0u32,
+        access: |tsm|::ACCESS_SHARED,
+        has_lifetime: false,
+        lifetime_hash: 0u64,
+        length_is_param: false,
+        length_param_hash: 0u64,
+        length_value: 12i64,
+        bool_value: false,
+        is_bool_literal: false,
+        is_int_literal: false,
+        arg_start: 0u32,
+        arg_count: 0u32,
+        param_spec_start: 0u32,
+        param_spec_count: 0u32
+    };
+    let params: [|tsm|::TemplateParam; 3] = [
+        |tsm|::TemplateParam {
+            name_hash: 200u64,
+            kind: |tsm|::PARAM_KIND_TYPE,
+            min_value: 0i64,
+            max_value: 0i64
+        },
+        |tsm|::TemplateParam {
+            name_hash: 201u64,
+            kind: |tsm|::PARAM_KIND_TYPE,
+            min_value: 0i64,
+            max_value: 0i64
+        },
+        |tsm|::TemplateParam {
+            name_hash: 202u64,
+            kind: |tsm|::PARAM_KIND_CONST_INT,
+            min_value: 0i64,
+            max_value: 256i64
+        }
+    ];
+    // Top Eq 0: OR(left = Eq 1 [Slice], right = Eq 2 [FixedArray])
+    let equations: [|sc|::TypeEquationRow; 3] = [
+        |sc|::TypeEquationRow {
+            kind: |sc|::EQ_KIND_BOOL_OR,
+            binder_index: absent,
+            structure_type: absent,
+            left_eq: 1u32,
+            right_eq: 2u32
+        },
+        |sc|::TypeEquationRow {
+            kind: |sc|::EQ_KIND_STRUCTURAL,
+            binder_index: 0u32,
+            structure_type: 2u32,
+            left_eq: absent,
+            right_eq: absent
+        },
+        |sc|::TypeEquationRow {
+            kind: |sc|::EQ_KIND_STRUCTURAL,
+            binder_index: 0u32,
+            structure_type: 3u32,
+            left_eq: absent,
+            right_eq: absent
+        }
+    ];
+    let dep_edges: [|sc|::DepEdge; 1] = [|sc|::DepEdge { from_binder: 0u32, to_binder: 1u32 }];
+    let arg_handles: [u32; 1] = [absent];
+    let param_specs: [|tsm|::ConstructorParamSpec; 1] = [|tsm|::ConstructorParamSpec { kind: |tsm|::PARAM_KIND_TYPE, min_value: 0i64, max_value: 0i64 }];
+    let lifetimes: [u64; 1] = [0u64];
+
+    mutable bindings: [|tsm|::BindingSlot; 3];
+    bindings[0u64] = |tsm|::BindingSlot {
+        tag: |tsm|::BINDING_TYPE,
+        type_handle: 4u32,
+        int_value: 0i64,
+        bool_value: false
+    };
+    mutable settled: [bool; 1];
+    mutable out_types: [|tsm|::TypeNode; 4];
+    mutable match_work: [|tsm|::MatchWorkItem; 16];
+    mutable construct_steps: [|tsm|::ConstructStep; 16];
+    mutable construct_vals: [u32; 16];
+    mutable cycle_visited: [bool; 4];
+    mutable cycle_stack: [u32; 8];
+
+    let report: |sc|::SolveReport = |sc|::solve_type_equations(
+        1u64,
+        @equations[..],
+        @dep_edges[..],
+        @types[..],
+        @arg_handles[..],
+        @param_specs[..],
+        @params[..],
+        @lifetimes[..],
+        @mutable bindings[..],
+        @mutable settled[..],
+        @mutable out_types[..],
+        @mutable match_work[..],
+        @mutable construct_steps[..],
+        @mutable construct_vals[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_stack[..],
+        4u64,
+        32u64
+    );
+    assert_eq_u32(report.status, |sc|::SOLVE_OK);
+    assert_eq_u32(bindings[1u64].type_handle, 0u32);
+    assert_eq_i64(bindings[2u64].int_value, 12i64);
 }
