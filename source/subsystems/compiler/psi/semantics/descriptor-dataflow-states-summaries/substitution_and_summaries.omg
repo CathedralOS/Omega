@@ -87,6 +87,67 @@ public data ResultSlotMask [copy] {
     origin_mask: u64;
 }
 
+// One bit per inventory position across all returns. Start with zeroed
+// words. A repeated observation keeps the original mark.
+public machine mark_unknown_result(
+    words: @mutable [u64],
+    position: u64
+)
+    requires position / 64u64 < words.length
+{
+    let word: u64 = position / 64u64;
+    words[word] = words[word] | (1u64 << (position % 64u64));
+}
+
+// Keep known slots in the original buffer and write unknown paths into the
+// caller's scratch in inventory order. Return the number of paths written.
+// Trailing zero words may be omitted, including the entire all-known mask.
+public machine separate_unknown_results(
+    slots: @mutable [ResultSlotMask],
+    words: @[u64],
+    unknown_paths: @mutable [u64]
+) -> u64
+    requires words.length == 0u64 || unknown_paths.length >= slots.length
+    ensures result <= slots.length && result <= unknown_paths.length
+{
+    transition words.length == 0u64 {
+        true -> 0u64,
+        false -> compact(slots, words, unknown_paths, 0u64, 0u64)
+    }
+
+    machine compact(
+        slots: @mutable [ResultSlotMask],
+        words: @[u64],
+        unknown_paths: @mutable [u64],
+        position: u64,
+        unknown_count: u64
+    ) -> u64
+        requires unknown_count <= position && position <= slots.length
+        requires unknown_paths.length >= slots.length
+        ensures result <= slots.length && result <= unknown_paths.length
+        terminates by slots.length - position
+    {
+        transition position == slots.length {
+            true -> unknown_count,
+            false -> {
+                let word: u64 = position / 64u64;
+                let mask: u64 = 1u64 << (position % 64u64);
+                transition {
+                    word < words.length && (words[word] & mask) != 0u64 -> {
+                        unknown_paths[unknown_count] = slots[position].path_id;
+                        compact(slots, words, unknown_paths, position + 1u64, unknown_count + 1u64)
+                    },
+                    unknown_count == 0u64 -> compact(slots, words, unknown_paths, position + 1u64, unknown_count),
+                    _ -> {
+                        slots[position - unknown_count] = slots[position];
+                        compact(slots, words, unknown_paths, position + 1u64, unknown_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A known Boolean must narrow at least one result slot. Later slots still
 // have to match their declared paths and retain a nonempty subset of origins.
 public machine specialization_narrows_result(
