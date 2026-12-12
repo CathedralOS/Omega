@@ -161,13 +161,13 @@ public machine test_build_entries_capture_mismatch_and_record_decode()
     satisfies BuildPackageEntriesAndBindingsTests::run
     crashes? Trap
 {
-    let name_bytes: [u8; 10] = "z.omga.omg";
+    let name_bytes: [u8; 20] = "z.omga.omgm.omgb.omg";
     let bad_captured_files: [|entries|::CapturedBuildFileRow; 1] = [|entries|::CapturedBuildFileRow { name_start: 5u32, name_length: 5u32, is_canonical_path: true, content_digest_low: 333u64, content_digest_high: 444u64, span_text_is_build: false }];
     let one_entry: [|entries|::PackageBuildEntryRow; 1] = [|entries|::PackageBuildEntryRow { name_start: 5u32, name_length: 5u32, content_digest_low: 333u64, content_digest_high: 444u64, span_start: 0u32, span_end: 5u32 }];
     assert_true(|entries|::verify_build_entries_capture(@name_bytes[..], @one_entry[..], 1u64, @bad_captured_files[..]) == |entries|::BUILD_ENTRIES_ERR_CAPTURE_MISMATCH);
 
-    // Out-of-order unique decode sorts entries; duplicate key refuses.
-    let unsorted_incoming: [|entries|::PackageBuildEntryRow; 2] = [
+    // Out-of-order unique decode sorts across front, interior, and tail; duplicate key refuses.
+    let unsorted_incoming: [|entries|::PackageBuildEntryRow; 4] = [
         |entries|::PackageBuildEntryRow {
             name_start: 0u32,
             name_length: 5u32,
@@ -183,6 +183,22 @@ public machine test_build_entries_capture_mismatch_and_record_decode()
             content_digest_high: 4u64,
             span_start: 0u32,
             span_end: 5u32
+        },
+        |entries|::PackageBuildEntryRow {
+            name_start: 10u32,
+            name_length: 5u32,
+            content_digest_low: 5u64,
+            content_digest_high: 6u64,
+            span_start: 0u32,
+            span_end: 5u32
+        },
+        |entries|::PackageBuildEntryRow {
+            name_start: 15u32,
+            name_length: 5u32,
+            content_digest_low: 7u64,
+            content_digest_high: 8u64,
+            span_start: 0u32,
+            span_end: 5u32
         }
     ];
     mutable decoded_out: [|entries|::PackageBuildEntryRow; 4];
@@ -192,9 +208,24 @@ public machine test_build_entries_capture_mismatch_and_record_decode()
         @mutable decoded_out[..]
     );
     assert_true(decoded_ok.status == |entries|::BUILD_ENTRIES_OK);
-    assert_true(decoded_ok.entry_count == 2u64);
+    assert_true(decoded_ok.entry_count == 4u64);
     assert_true(decoded_out[0u64].name_start == 5u32);
-    assert_true(decoded_out[1u64].name_start == 0u32);
+    assert_true(decoded_out[1u64].name_start == 15u32);
+    assert_true(decoded_out[2u64].name_start == 10u32);
+    assert_true(decoded_out[3u64].name_start == 0u32);
+
+    // Boundary and interior membership checks via endpoint-first `package_build_entries_contains`.
+    let before_first: [u8; 5] = "0.omg";
+    let mid_miss: [u8; 5] = "k.omg";
+    let after_last: [u8; 5] = "}.omg";
+    assert_true(!|entries|::package_build_entries_contains(@name_bytes[..], @decoded_out[..], 0u64, @name_bytes[5..10]));
+    assert_true(!|entries|::package_build_entries_contains(@name_bytes[..], @decoded_out[..], 4u64, @before_first[..]));
+    assert_true(|entries|::package_build_entries_contains(@name_bytes[..], @decoded_out[..], 4u64, @name_bytes[5..10]));
+    assert_true(|entries|::package_build_entries_contains(@name_bytes[..], @decoded_out[..], 4u64, @name_bytes[15..20]));
+    assert_true(|entries|::package_build_entries_contains(@name_bytes[..], @decoded_out[..], 4u64, @name_bytes[10..15]));
+    assert_true(|entries|::package_build_entries_contains(@name_bytes[..], @decoded_out[..], 4u64, @name_bytes[0..5]));
+    assert_true(!|entries|::package_build_entries_contains(@name_bytes[..], @decoded_out[..], 4u64, @mid_miss[..]));
+    assert_true(!|entries|::package_build_entries_contains(@name_bytes[..], @decoded_out[..], 4u64, @after_last[..]));
 
     let duplicate_incoming: [|entries|::PackageBuildEntryRow; 2] = [unsorted_incoming[0u64], unsorted_incoming[0u64]];
     let decoded_dup: |entries|::BuildEntriesOutcome = |entries|::read_sorted_unique_build_entries(

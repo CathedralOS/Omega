@@ -251,7 +251,7 @@ impl Record for IndependentComponentDescription {
                 {
                     independent_suppliers.push(supplier);
                 } else {
-                    match independent_suppliers.binary_search(&supplier) {
+                    match super::search_sorted(&independent_suppliers, &supplier) {
                         Ok(_) => return Err(input.error("duplicate set entry")),
                         Err(index) => independent_suppliers.insert(index, supplier),
                     }

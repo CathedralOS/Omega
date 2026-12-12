@@ -60,8 +60,9 @@ impl<'a> CompletedProviderDefaults<'a> {
                 if verified_sources.admitted_stratum(entry_index) == SourceResolutionStratum::Base {
                     if is_subject && !subject_reached {
                         let path = verified_sources.admitted_path(entry_index);
-                        subject_reached = selected_paths
-                            .is_some_and(|selected| selected.binary_search(&path).is_ok());
+                        subject_reached = selected_paths.is_some_and(|selected| {
+                            super::lookup_sorted(selected, &path).is_some()
+                        });
                     }
                     seed_indices.push(entry_index);
                 }

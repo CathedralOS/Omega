@@ -295,7 +295,7 @@ impl PackageCompilationInputs {
                 })
             });
             let package_sliced = selected.as_ref().is_some_and(|(selected_packages, _)| {
-                selected_packages.binary_search(&bundle.package()).is_ok()
+                super::lookup_sorted(selected_packages, &bundle.package()).is_some()
             });
             for declaration in bundle.native_declarations() {
                 let entry_index = self.admit_retained_product_source_entry_index(
@@ -308,7 +308,7 @@ impl PackageCompilationInputs {
                     let reached = !package_sliced
                         || declaration.dependency_alias.is_some()
                         || selected.as_ref().is_none_or(|(_, selected_paths)| {
-                            selected_paths.binary_search(&admitted_path).is_ok()
+                            super::lookup_sorted(selected_paths, &admitted_path).is_some()
                         });
                     if reached {
                         seed_indices.push(entry_index);
@@ -500,9 +500,10 @@ impl PackageCompilationInputs {
             .sources
             .files()
             .map(|file| {
-                if needed_sources
-                    .binary_search_by_key(&file.source_id.0, |source_id| source_id.0)
-                    .is_ok()
+                if super::lookup_sorted_by(&needed_sources, |source_id| {
+                    source_id.0.cmp(&file.source_id.0)
+                })
+                .is_some()
                 {
                     self.admit_retained_product_source_indexed(bundle, file, verified_sources)
                 } else {
