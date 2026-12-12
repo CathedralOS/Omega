@@ -4,8 +4,7 @@ use structural_signature_combine.omg;
 
 public trait Stage02CallSelectionAndInferenceTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -27,7 +26,6 @@ machine assert_equal_u32(
 public machine test_call_declaration_source_resolution()
     satisfies Stage02CallSelectionAndInferenceTests::run
     crashes? Trap
-    terminates?
 {
     // Symbol 0: Trait declaration (direct source 10)
     // Symbol 1: Trait requirement state (parent 0, provenance source 20)
@@ -126,7 +124,6 @@ public machine test_call_declaration_source_resolution()
 public machine test_retarget_machine_calls_with_sparse_visited_bitset()
     satisfies Stage02CallSelectionAndInferenceTests::run
     crashes? Trap
-    terminates?
 {
     mutable declaration_expressions: [u32; 1];
     declaration_expressions[0u64] = 0u32;
@@ -239,7 +236,6 @@ public machine test_retarget_machine_calls_with_sparse_visited_bitset()
 public machine test_static_member_catalog_binding_and_cycle_refusal()
     satisfies Stage02CallSelectionAndInferenceTests::run
     crashes? Trap
-    terminates?
 {
     mutable catalog: [|static_arguments_and_inference|::ConformanceMemberCatalogRow; 3];
     catalog[0u64] = |static_arguments_and_inference|::ConformanceMemberCatalogRow {
@@ -333,7 +329,6 @@ public machine test_static_member_catalog_binding_and_cycle_refusal()
 public machine test_callable_parameter_worklist_inference_and_conflict_detection()
     satisfies Stage02CallSelectionAndInferenceTests::run
     crashes? Trap
-    terminates?
 {
     // Parameter 0: originating Nominal(trait 100, req 500)
     // Parameter 1: Inferred (forwarded to 0)
@@ -445,7 +440,6 @@ machine assert_bool(
 public machine test_structural_axes_and_modalities_combine()
     satisfies Stage02CallSelectionAndInferenceTests::run
     crashes? Trap
-    terminates?
 {
     let conflict: |structural_signature_combine|::ModalityMeetResult = |structural_signature_combine|::meet_operational_modality(
         |structural_signature_combine|::OperationalModality::Never,
@@ -519,7 +513,6 @@ public machine test_structural_axes_and_modalities_combine()
 public machine test_structural_requires_and_ensures_merge()
     satisfies Stage02CallSelectionAndInferenceTests::run
     crashes? Trap
-    terminates?
 {
     let req_a: [u64; 2] = [11u64, 22u64];
     let req_same: [u64; 2] = [11u64, 22u64];
@@ -563,7 +556,6 @@ public machine test_structural_requires_and_ensures_merge()
 public machine test_alpha_equivalent_type_comparison_in_binders()
     satisfies Stage02CallSelectionAndInferenceTests::run
     crashes? Trap
-    terminates?
 {
     // 0: Named(sym 100) — left local binder T1
     // 1: AliasUse -> 0

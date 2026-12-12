@@ -4,8 +4,7 @@ use static_argument_and_build_routing.omg as sabr;
 
 public trait Stage02DeclarationTargetsAndDomainsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -27,7 +26,6 @@ machine assert_equal_u32(
 public machine test_domain_content_projection_home_and_uniqueness()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(
         |domain_homes_and_static_namespaces|::validate_content_projection_home(true, 10u32, true),
@@ -73,7 +71,6 @@ public machine test_domain_content_projection_home_and_uniqueness()
 public machine test_static_namespace_call_resolution()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
     crashes? Trap
-    terminates?
 {
     mutable candidates: [|domain_homes_and_static_namespaces|::StaticCallCandidateRow; 1];
     candidates[0u64] = |domain_homes_and_static_namespaces|::StaticCallCandidateRow {
@@ -115,7 +112,6 @@ public machine test_static_namespace_call_resolution()
 public machine test_receiver_kind_call_dispatch_routing()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(
         |call_and_transition_targets|::route_receiver_call_dispatch(|call_and_transition_targets|::RECEIVER_KIND_DOMAIN, false, false, false),
@@ -139,7 +135,6 @@ public machine test_receiver_kind_call_dispatch_routing()
 public machine test_terminal_transition_target_and_binder_role_routing()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
     crashes? Trap
-    terminates?
 {
     // Call target resolved to entry state (50) of machine (12) normalizes both head and target to 12.
     let from_state: |call_and_transition_targets|::TransitionTargetOutcome = |call_and_transition_targets|::resolve_named_transition_outcome(
@@ -181,7 +176,6 @@ public machine test_terminal_transition_target_and_binder_role_routing()
 public machine test_static_machine_argument_role_and_ambiguity_refusal()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
     crashes? Trap
-    terminates?
 {
     // Under Declaration role, matching BOTH Const and BuiltinType/Data refuses with CALL_SYM_INVALID.
     let ambiguous_decl: |sabr|::StaticArgResolutionInputs = |sabr|::StaticArgResolutionInputs {
@@ -251,7 +245,6 @@ public machine test_static_machine_argument_role_and_ambiguity_refusal()
 public machine test_build_operation_and_layout_query_routing()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(
         |sabr|::route_call_machine_argument(|sabr|::BUILD_OP_PROVIDER_READINESS, false, 0u64) as u32,
@@ -275,7 +268,6 @@ public machine test_build_operation_and_layout_query_routing()
 public machine test_role_argument_lazy_subject_and_proposition_scope_walk()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
     crashes? Trap
-    terminates?
 {
     mutable binders: [|sabr|::RoleBinderEntry; 2];
     binders[0u64] = |sabr|::RoleBinderEntry {

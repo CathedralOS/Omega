@@ -94,26 +94,42 @@ machine clamp_u64_to_u32(
     }
 }
 
+machine compute_check_stack_budget(
+    initial_depth: u64,
+    table_count: u64,
+    stack_capacity: u64
+) -> u64 {
+    match table_count <= 4294967295u64 && stack_capacity <= 4294967294u64 {
+        true -> {
+            let worst_pushes: u64 = table_count * (stack_capacity + 1u64);
+            match initial_depth <= 18446744073709551615u64 - worst_pushes {
+                true -> initial_depth + worst_pushes,
+                false -> 18446744073709551615u64
+            }
+        },
+        false -> 18446744073709551615u64
+    }
+}
+
 // Mirrors static_arguments.rs::Members::in_owner via O(log M) binary search.
 public machine lookup_conformance_member(
     catalog: @[ConformanceMemberCatalogRow],
     owner_symbol: u32,
     member_name_hash: u64
-) -> ConformanceMemberLookupResult
-    terminates?
-{
+) -> ConformanceMemberLookupResult {
     binary_search_loop(catalog, owner_symbol, member_name_hash, 0u64, catalog.length)
 
     machine binary_search_loop(
         rows: @[ConformanceMemberCatalogRow],
         target_owner: u32,
         target_name_hash: u64,
-        low: u64,
-        high: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> ConformanceMemberLookupResult
-        terminates?
+        requires low_index <= rows.length && remaining_span <= rows.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high {
+        transition remaining_span == 0u64 {
             true ->
                 ConformanceMemberLookupResult {
                     status: MEMBER_LOOKUP_NOT_FOUND,
@@ -122,44 +138,57 @@ public machine lookup_conformance_member(
                     is_visible_from_use: false
                 },
             false -> {
-                let middle: u64 = low +% ((high -% low) >> 1u64);
-                transition middle >= rows.length {
-                    true ->
+                let remaining_after_mid: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span <= remaining_after_mid && half_span <= rows.length - low_index {
+                    true -> {
+                        let middle: u64 = low_index + half_span;
+                        transition middle < rows.length {
+                            true -> {
+                                let row: ConformanceMemberCatalogRow = rows[middle];
+                                let is_less: bool = row.owner_symbol < target_owner || (row.owner_symbol == target_owner && row.member_name_hash < target_name_hash);
+                                transition is_less {
+                                    true -> binary_search_loop(rows, target_owner, target_name_hash, middle + 1u64, remaining_after_mid - half_span),
+                                    false -> {
+                                        let is_equal: bool = row.owner_symbol == target_owner && row.member_name_hash == target_name_hash;
+                                        transition !is_equal {
+                                            true -> binary_search_loop(rows, target_owner, target_name_hash, low_index, half_span),
+                                            false -> {
+                                                let status: u32 = match row.is_ambiguous {
+                                                    true -> MEMBER_LOOKUP_AMBIGUOUS,
+                                                    false ->
+                                                        match row.is_complete {
+                                                            true -> MEMBER_LOOKUP_UNIQUE_COMPLETE,
+                                                            false -> MEMBER_LOOKUP_UNIQUE_INCOMPLETE
+                                                        }
+                                                };
+                                                ConformanceMemberLookupResult {
+                                                    status: status,
+                                                    realization_machine_symbol: row.realization_machine_symbol,
+                                                    realization_entry_symbol: row.realization_entry_symbol,
+                                                    is_visible_from_use: row.is_visible_from_use
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            false ->
+                                ConformanceMemberLookupResult {
+                                    status: MEMBER_LOOKUP_NOT_FOUND,
+                                    realization_machine_symbol: STATIC_SELECTION_ABSENT,
+                                    realization_entry_symbol: STATIC_SELECTION_ABSENT,
+                                    is_visible_from_use: false
+                                }
+                        }
+                    },
+                    false ->
                         ConformanceMemberLookupResult {
                             status: MEMBER_LOOKUP_NOT_FOUND,
                             realization_machine_symbol: STATIC_SELECTION_ABSENT,
                             realization_entry_symbol: STATIC_SELECTION_ABSENT,
                             is_visible_from_use: false
-                        },
-                    false -> {
-                        let row: ConformanceMemberCatalogRow = rows[middle];
-                        let is_less: bool = row.owner_symbol < target_owner || (row.owner_symbol == target_owner && row.member_name_hash < target_name_hash);
-                        transition is_less {
-                            true -> binary_search_loop(rows, target_owner, target_name_hash, middle +% 1u64, high),
-                            false -> {
-                                let is_equal: bool = row.owner_symbol == target_owner && row.member_name_hash == target_name_hash;
-                                transition !is_equal {
-                                    true -> binary_search_loop(rows, target_owner, target_name_hash, low, middle),
-                                    false -> {
-                                        let status: u32 = match row.is_ambiguous {
-                                            true -> MEMBER_LOOKUP_AMBIGUOUS,
-                                            false ->
-                                                match row.is_complete {
-                                                    true -> MEMBER_LOOKUP_UNIQUE_COMPLETE,
-                                                    false -> MEMBER_LOOKUP_UNIQUE_INCOMPLETE
-                                                }
-                                        };
-                                        ConformanceMemberLookupResult {
-                                            status: status,
-                                            realization_machine_symbol: row.realization_machine_symbol,
-                                            realization_entry_symbol: row.realization_entry_symbol,
-                                            is_visible_from_use: row.is_visible_from_use
-                                        }
-                                    }
-                                }
-                            }
                         }
-                    }
                 }
             }
         }
@@ -174,24 +203,24 @@ public machine bind_static_operand_chain(
     root_operand_index: u32,
     active_bitmap: @mutable [u64],
     resolved_entries_out: @mutable [u32]
-) -> StaticArgumentBindResult
-    terminates?
-{
+) -> StaticArgumentBindResult {
     clear_bitmap(active_bitmap, 0u64);
-    walk_chain(catalog, operands, root_operand_index, active_bitmap, resolved_entries_out, 0u64)
+    let max_hops: u64 = operands.length;
+    walk_chain(catalog, operands, root_operand_index, active_bitmap, resolved_entries_out, 0u64, max_hops)
 
     machine clear_bitmap(
         bitmap: @mutable [u64],
         word_index: u64
     )
-        terminates?
+        requires word_index <= bitmap.length
+        terminates by bitmap.length - word_index
     {
-        transition word_index >= bitmap.length {
-            true -> {
-            },
+        transition word_index < bitmap.length {
             false -> {
+            },
+            true -> {
                 bitmap[word_index] = 0u64;
-                clear_bitmap(bitmap, word_index +% 1u64)
+                clear_bitmap(bitmap, word_index + 1u64)
             }
         }
     }
@@ -202,9 +231,10 @@ public machine bind_static_operand_chain(
         current_index: u32,
         active: @mutable [u64],
         resolved_out: @mutable [u32],
-        resolved_count: u64
+        resolved_count: u64,
+        remaining_hops: u64
     ) -> StaticArgumentBindResult
-        terminates?
+        terminates by remaining_hops
     {
         let current_slot: u64 = current_index as u64;
         transition current_index == STATIC_SELECTION_ABSENT || current_slot >= operand_table.length {
@@ -221,13 +251,14 @@ public machine bind_static_operand_chain(
                     true -> false,
                     false -> (active[word_index] & bit_mask) != 0u64
                 };
-                transition is_cycle {
+                transition is_cycle || remaining_hops == 0u64 {
                     true -> StaticArgumentBindResult {
                             status: STATIC_BIND_CYCLIC_GRAPH,
                             failing_node_index: current_index,
                             resolved_source_backed_count: 0u32
                         },
                     false -> {
+                        let next_hops: u64 = remaining_hops - 1u64;
                         match word_index < active.length {
                             true -> {
                                 active[word_index] = active[word_index] | bit_mask;
@@ -245,7 +276,7 @@ public machine bind_static_operand_chain(
                                 },
                             false -> {
                                 transition node.existing_symbol != STATIC_SELECTION_ABSENT || node.owner_conformance_symbol == STATIC_SELECTION_ABSENT {
-                                    true -> walk_chain(member_catalog, operand_table, node.applied_member_node, active, resolved_out, resolved_count),
+                                    true -> walk_chain(member_catalog, operand_table, node.applied_member_node, active, resolved_out, resolved_count, next_hops),
                                     false -> {
                                         let lookup: ConformanceMemberLookupResult = lookup_conformance_member(
                                             member_catalog,
@@ -283,7 +314,15 @@ public machine bind_static_operand_chain(
                                                             },
                                                             false -> resolved_count
                                                         };
-                                                        walk_chain(member_catalog, operand_table, node.applied_member_node, active, resolved_out, next_resolved)
+                                                        walk_chain(
+                                                            member_catalog,
+                                                            operand_table,
+                                                            node.applied_member_node,
+                                                            active,
+                                                            resolved_out,
+                                                            next_resolved,
+                                                            next_hops
+                                                        )
                                                     }
                                                 }
                                             }
@@ -308,24 +347,26 @@ public machine infer_callable_parameters(
     uses: @[CallableForwardingUseRow],
     visited_bitmap: @mutable [u64],
     visit_stack: @mutable [u32]
-) -> CallableInferenceSummary
-    terminates?
-{
-    let max_rounds: u64 = uses.length +% 1u64;
+) -> CallableInferenceSummary {
+    let max_rounds: u64 = match uses.length < 18446744073709551615u64 {
+        true -> uses.length + 1u64,
+        false -> 18446744073709551615u64
+    };
     propagate_rounds(parameters, nested_parameter_indices, uses, visited_bitmap, visit_stack, 0u64, max_rounds, 0u64)
 
     machine clear_bitmap(
         bitmap: @mutable [u64],
         word_index: u64
     )
-        terminates?
+        requires word_index <= bitmap.length
+        terminates by bitmap.length - word_index
     {
-        transition word_index >= bitmap.length {
-            true -> {
-            },
+        transition word_index < bitmap.length {
             false -> {
+            },
+            true -> {
                 bitmap[word_index] = 0u64;
-                clear_bitmap(bitmap, word_index +% 1u64)
+                clear_bitmap(bitmap, word_index + 1u64)
             }
         }
     }
@@ -337,11 +378,12 @@ public machine infer_callable_parameters(
         stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        requires nested_index <= nested.length
+        terminates by nested.length - nested_index
     {
-        transition nested_index >= nested_end || nested_index >= nested.length {
-            true -> stack_depth,
-            false -> {
+        transition nested_index < nested_end && nested_index < nested.length {
+            false -> stack_depth,
+            true -> {
                 let next_depth: u64 = match stack_depth < stack.length {
                     true -> {
                         stack[stack_depth] = nested[nested_index];
@@ -349,7 +391,7 @@ public machine infer_callable_parameters(
                     },
                     false -> stack_depth
                 };
-                push_nested_parameters(nested, nested_index +% 1u64, nested_end, stack, next_depth)
+                push_nested_parameters(nested, nested_index + 1u64, nested_end, stack, next_depth)
             }
         }
     }
@@ -360,15 +402,14 @@ public machine infer_callable_parameters(
         root_parameter: u32,
         visited: @mutable [u64],
         stack: @mutable [u32]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         clear_bitmap(visited, 0u64);
         transition stack.length == 0u64 {
             true -> false,
             false -> {
                 stack[0u64] = root_parameter;
-                check_stack(parameter_table, nested, visited, stack, 1u64)
+                let step_budget: u64 = compute_check_stack_budget(1u64, parameter_table.length, stack.length);
+                check_stack(parameter_table, nested, visited, stack, 1u64, step_budget)
             }
         }
 
@@ -377,21 +418,23 @@ public machine infer_callable_parameters(
             nested_table: @[u32],
             seen: @mutable [u64],
             work: @mutable [u32],
-            stack_depth: u64
+            stack_depth: u64,
+            remaining_steps: u64
         ) -> bool
-            terminates?
+            terminates by remaining_steps
         {
-            transition stack_depth == 0u64 {
+            transition stack_depth == 0u64 || remaining_steps == 0u64 {
                 true -> false,
                 false -> {
                     let top_slot: u64 = stack_depth - 1u64;
+                    let next_steps: u64 = remaining_steps - 1u64;
                     transition top_slot >= work.length {
                         true -> false,
                         false -> {
                             let current: u32 = work[top_slot];
                             let slot: u64 = current as u64;
                             transition slot >= table.length {
-                                true -> check_stack(table, nested_table, seen, work, top_slot),
+                                true -> check_stack(table, nested_table, seen, work, top_slot, next_steps),
                                 false -> {
                                     let word_index: u64 = slot >> 6u64;
                                     let bit_mask: u64 = 1u64 << (slot & 63u64);
@@ -400,7 +443,7 @@ public machine infer_callable_parameters(
                                         false -> (seen[word_index] & bit_mask) != 0u64
                                     };
                                     transition already_seen {
-                                        true -> check_stack(table, nested_table, seen, work, top_slot),
+                                        true -> check_stack(table, nested_table, seen, work, top_slot, next_steps),
                                         false -> {
                                             seen[word_index] = seen[word_index] | bit_mask;
                                             let row: CallableParameterContractRow = table[slot];
@@ -411,11 +454,14 @@ public machine infer_callable_parameters(
                                                         true -> {
                                                             let nested_start: u64 = row.nested_parameter_start as u64;
                                                             let nested_end: u64 = nested_start +% (row.nested_parameter_count as u64);
-                                                            push_nested_parameters(nested_table, nested_start, nested_end, work, top_slot)
+                                                            match nested_start <= nested_table.length {
+                                                                true -> push_nested_parameters(nested_table, nested_start, nested_end, work, top_slot),
+                                                                false -> top_slot
+                                                            }
                                                         },
                                                         false -> top_slot
                                                     };
-                                                    check_stack(table, nested_table, seen, work, next_depth)
+                                                    check_stack(table, nested_table, seen, work, next_depth, next_steps)
                                                 }
                                             }
                                         }
@@ -438,24 +484,25 @@ public machine infer_callable_parameters(
         stack: @mutable [u32],
         resolved_in_pass: u64
     ) -> PassOutcome
-        terminates?
+        requires use_index <= use_table.length
+        terminates by use_table.length - use_index
     {
-        transition use_index >= use_table.length {
-            true -> PassOutcome {
+        transition use_index < use_table.length {
+            false -> PassOutcome {
                     outcome_kind: INFERENCE_OK,
                     failing_parameter_index: STATIC_SELECTION_ABSENT,
                     resolved_in_pass: resolved_in_pass
                 },
-            false -> {
+            true -> {
                 let usage: CallableForwardingUseRow = use_table[use_index];
                 let receiving_slot: u64 = usage.receiving_parameter_index as u64;
                 let forwarded_slot: u64 = usage.forwarded_parameter_index as u64;
                 transition receiving_slot >= parameter_table.length || forwarded_slot >= parameter_table.length {
-                    true -> run_use_pass(parameter_table, nested, use_table, use_index +% 1u64, visited, stack, resolved_in_pass),
+                    true -> run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass),
                     false -> {
                         let receiving_pending: bool = has_pending_contract_parameter(parameter_table, nested, usage.receiving_parameter_index, visited, stack);
                         transition receiving_pending {
-                            true -> run_use_pass(parameter_table, nested, use_table, use_index +% 1u64, visited, stack, resolved_in_pass),
+                            true -> run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass),
                             false -> {
                                 let receiving: CallableParameterContractRow = parameter_table[receiving_slot];
                                 transition receiving.contract_kind == CONTRACT_KIND_REQUIREMENT_IDENTITY {
@@ -478,7 +525,7 @@ public machine infer_callable_parameters(
                                                     nested_parameter_start: destination.nested_parameter_start,
                                                     nested_parameter_count: destination.nested_parameter_count
                                                 };
-                                                run_use_pass(parameter_table, nested, use_table, use_index +% 1u64, visited, stack, resolved_in_pass +% 1u64)
+                                                run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass +% 1u64)
                                             },
                                             false -> {
                                                 transition destination.contract_kind != receiving.contract_kind {
@@ -504,7 +551,7 @@ public machine infer_callable_parameters(
                                                                     parameter_table,
                                                                     nested,
                                                                     use_table,
-                                                                    use_index +% 1u64,
+                                                                    use_index + 1u64,
                                                                     visited,
                                                                     stack,
                                                                     resolved_in_pass
@@ -528,14 +575,15 @@ public machine infer_callable_parameters(
         parameter_table: @[CallableParameterContractRow],
         parameter_index: u64
     ) -> u32
-        terminates?
+        requires parameter_index <= parameter_table.length
+        terminates by parameter_table.length - parameter_index
     {
-        transition parameter_index >= parameter_table.length {
-            true -> STATIC_SELECTION_ABSENT,
-            false -> {
+        transition parameter_index < parameter_table.length {
+            false -> STATIC_SELECTION_ABSENT,
+            true -> {
                 transition parameter_table[parameter_index].contract_kind == CONTRACT_KIND_INFERRED {
                     true -> clamp_u64_to_u32(parameter_index),
-                    false -> find_remaining_inferred(parameter_table, parameter_index +% 1u64)
+                    false -> find_remaining_inferred(parameter_table, parameter_index + 1u64)
                 }
             }
         }
@@ -551,10 +599,11 @@ public machine infer_callable_parameters(
         round_limit: u64,
         total_resolved: u64
     ) -> CallableInferenceSummary
-        terminates?
+        requires round_index <= round_limit
+        terminates by round_limit - round_index
     {
-        transition round_index >= round_limit {
-            true -> {
+        transition round_index < round_limit {
+            false -> {
                 let remaining: u32 = find_remaining_inferred(parameter_table, 0u64);
                 match remaining != STATIC_SELECTION_ABSENT {
                     true ->
@@ -571,7 +620,7 @@ public machine infer_callable_parameters(
                         }
                 }
             },
-            false -> {
+            true -> {
                 let pass: PassOutcome = run_use_pass(parameter_table, nested, use_table, 0u64, visited, stack, 0u64);
                 transition pass.outcome_kind != INFERENCE_OK {
                     true ->
@@ -600,7 +649,7 @@ public machine infer_callable_parameters(
                                         }
                                 }
                             },
-                            false -> propagate_rounds(parameter_table, nested, use_table, visited, stack, round_index +% 1u64, round_limit, updated_total)
+                            false -> propagate_rounds(parameter_table, nested, use_table, visited, stack, round_index + 1u64, round_limit, updated_total)
                         }
                     }
                 }

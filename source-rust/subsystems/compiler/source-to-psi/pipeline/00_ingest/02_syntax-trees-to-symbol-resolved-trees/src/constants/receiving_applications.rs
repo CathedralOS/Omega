@@ -71,14 +71,25 @@ pub(super) fn bind_receiving_parameters(
                 .then_some((application.selected, slot.application))
         })
         .collect::<Vec<_>>();
-    applications.sort_unstable_by_key(|(symbol, application)| {
-        (
-            symbol.arena_index(),
-            symbol.generation(),
-            application.arena_index(),
-            application.generation(),
-        )
-    });
+    if applications.len() > 1
+        && !applications.is_sorted_by_key(|(symbol, application)| {
+            (
+                symbol.arena_index(),
+                symbol.generation(),
+                application.arena_index(),
+                application.generation(),
+            )
+        })
+    {
+        applications.sort_unstable_by_key(|(symbol, application)| {
+            (
+                symbol.arena_index(),
+                symbol.generation(),
+                application.arena_index(),
+                application.generation(),
+            )
+        });
+    }
     applications.dedup();
     if applications.is_empty() {
         return;
