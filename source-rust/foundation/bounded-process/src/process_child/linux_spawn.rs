@@ -368,7 +368,7 @@ impl LinuxTrampolineChild {
         let child_stdin = relocate_descriptor_above_reserved(child_stdin)?;
         let child_stdout = relocate_descriptor_above_reserved(child_stdout)?;
         let child_stderr = relocate_descriptor_above_reserved(child_stderr)?;
-        let ctrl_child = relocate_descriptor_above_reserved(ctrl_child)?;
+        let ctrl_child = relocate_descriptor_above_reserved(ctrl_child.into())?;
 
         let mut fa = FileActionsGuard::new()?;
         fa.add_dup2(child_stdin.as_raw_fd(), 0)?;
