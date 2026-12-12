@@ -7,7 +7,6 @@ use super::Error;
 use semantic_vocabulary::{
     BlockId, ClaimId, EdgeId, InvocationSite, OperationId, PlaceId, StructuralTypeId,
 };
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use terminal_psi::TerminalAccessorKind as Kind;
 use terminal_psi::{
@@ -267,8 +266,10 @@ pub struct ClaimsPlan {
     pub entry_claims: Vec<EntryClaim>,
     pub block_entry_claims: Vec<EntryClaim>,
     operation_results: Vec<OperationClaims>,
-    pub call_transfers: BTreeMap<InvocationSite, Vec<ClaimTransfer>>,
-    pub completion_receipts: BTreeMap<InvocationSite, Vec<CompletionReceipt>>,
+    /// Sorted by invocation site: claim transfers emitted at each call site.
+    pub call_transfers: Vec<(InvocationSite, Vec<ClaimTransfer>)>,
+    /// Sorted by invocation site: completion receipts emitted at each boundary call site.
+    pub completion_receipts: Vec<(InvocationSite, Vec<CompletionReceipt>)>,
     returned_claims: Vec<ReturnClaims>,
     loan_completions: Vec<terminal_psi::LoanCompletion>,
     /// Sorted by operation: the claim each activation release consumes.
@@ -279,6 +280,56 @@ pub struct ClaimsPlan {
     unreachable: Vec<InvocationSite>,
 }
 impl ClaimsPlan {
+    pub fn call_transfers_at(&self, site: InvocationSite) -> Option<&[ClaimTransfer]> {
+        self.call_transfers
+            .binary_search_by_key(&site, |(key, _)| *key)
+            .ok()
+            .map(|position| self.call_transfers[position].1.as_slice())
+    }
+    pub fn record_call_transfers(&mut self, site: InvocationSite, transfers: Vec<ClaimTransfer>) {
+        if self
+            .call_transfers
+            .last()
+            .is_some_and(|(last, _)| *last < site)
+        {
+            self.call_transfers.push((site, transfers));
+            return;
+        }
+        match self
+            .call_transfers
+            .binary_search_by_key(&site, |(key, _)| *key)
+        {
+            Ok(position) => self.call_transfers[position].1 = transfers,
+            Err(position) => self.call_transfers.insert(position, (site, transfers)),
+        }
+    }
+    pub fn completion_receipts_at(&self, site: InvocationSite) -> Option<&[CompletionReceipt]> {
+        self.completion_receipts
+            .binary_search_by_key(&site, |(key, _)| *key)
+            .ok()
+            .map(|position| self.completion_receipts[position].1.as_slice())
+    }
+    pub fn record_completion_receipts(
+        &mut self,
+        site: InvocationSite,
+        receipts: Vec<CompletionReceipt>,
+    ) {
+        if self
+            .completion_receipts
+            .last()
+            .is_some_and(|(last, _)| *last < site)
+        {
+            self.completion_receipts.push((site, receipts));
+            return;
+        }
+        match self
+            .completion_receipts
+            .binary_search_by_key(&site, |(key, _)| *key)
+        {
+            Ok(position) => self.completion_receipts[position].1 = receipts,
+            Err(position) => self.completion_receipts.insert(position, (site, receipts)),
+        }
+    }
     pub fn call_frontier(&self, site: InvocationSite) -> Option<&[ClaimLocation]> {
         self.frontiers
             .binary_search_by_key(&site, |(key, _)| *key)
@@ -340,8 +391,10 @@ impl ClaimsPlan {
                     | Op::CallMachine {
                         claim_transfers, ..
                     } => {
-                        *claim_transfers =
-                            self.call_transfers.get(&site).cloned().unwrap_or_default()
+                        *claim_transfers = self
+                            .call_transfers_at(site)
+                            .map(<[_]>::to_vec)
+                            .unwrap_or_default()
                     }
                     Op::ReleaseActivationClaim { claim, .. } => {
                         if let Ok(position) = self
@@ -356,9 +409,8 @@ impl ClaimsPlan {
                         ..
                     } => {
                         *completion_receipts = self
-                            .completion_receipts
-                            .get(&site)
-                            .cloned()
+                            .completion_receipts_at(site)
+                            .map(<[_]>::to_vec)
                             .unwrap_or_default()
                     }
                     _ => {}
@@ -372,8 +424,10 @@ impl ClaimsPlan {
                             action_ordinal: u32::try_from(ordinal)
                                 .map_err(|_| Error::malformed("cleanup claim ordinal overflows"))?,
                         };
-                        cleanup.claim_transfers =
-                            self.call_transfers.get(&site).cloned().unwrap_or_default();
+                        cleanup.claim_transfers = self
+                            .call_transfers_at(site)
+                            .map(<[_]>::to_vec)
+                            .unwrap_or_default();
                     }
                 }
             }
@@ -384,9 +438,8 @@ impl ClaimsPlan {
             } = &mut block.terminator
             {
                 *claim_transfers = self
-                    .call_transfers
-                    .get(&InvocationSite::InvokeNoNormal(*edge))
-                    .cloned()
+                    .call_transfers_at(InvocationSite::InvokeNoNormal(*edge))
+                    .map(<[_]>::to_vec)
                     .unwrap_or_default();
             }
             if let Terminator::ReturnStructural {
@@ -1271,7 +1324,7 @@ impl<'types> Flow<'types> {
             ));
         }
         if settled {
-            self.plan.completion_receipts.insert(site, receipts);
+            self.plan.record_completion_receipts(site, receipts);
         }
         self.record_result(operation, state)
     }
@@ -1441,8 +1494,7 @@ impl<'types> Flow<'types> {
         }
         if settled {
             self.plan
-                .completion_receipts
-                .insert(InvocationSite::Operation(operation.id), receipts);
+                .record_completion_receipts(InvocationSite::Operation(operation.id), receipts);
         }
         self.record_result(operation, state)
     }
@@ -1685,7 +1737,7 @@ impl<'types> Flow<'types> {
                     }
                 }
                 if settled {
-                    self.plan.completion_receipts.insert(site, receipts);
+                    self.plan.record_completion_receipts(site, receipts);
                 }
             } else {
                 if self.mode == Mode::Verify && operation.kind.claim_transfers() != transfers {
@@ -1694,7 +1746,7 @@ impl<'types> Flow<'types> {
                     ));
                 }
                 if settled {
-                    self.plan.call_transfers.insert(site, transfers);
+                    self.plan.record_call_transfers(site, transfers);
                 }
             }
             let completions = &self.plan.loan_completions;
@@ -2059,7 +2111,7 @@ impl<'types> Flow<'types> {
                 ));
             }
             if settled {
-                self.plan.call_transfers.insert(site, rows);
+                self.plan.record_call_transfers(site, rows);
             }
         }
         if let Terminator::ExternalCompletion {
@@ -2157,7 +2209,7 @@ impl<'types> Flow<'types> {
                 ));
             }
             if settled {
-                self.plan.call_transfers.insert(site, transfers);
+                self.plan.record_call_transfers(site, transfers);
             }
         }
         Ok(())
@@ -2238,5 +2290,66 @@ impl<'types> Flow<'types> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod claims_plan_table_tests {
+    use super::*;
+
+    #[test]
+    fn claims_plan_site_tables_preserve_sorted_lookup_and_overwrite() {
+        let mut plan = ClaimsPlan::default();
+        let op1 = InvocationSite::Operation(OperationId::new(1).expect("nonzero op"));
+        let op5 = InvocationSite::Operation(OperationId::new(5).expect("nonzero op"));
+        let op3 = InvocationSite::Operation(OperationId::new(3).expect("nonzero op"));
+        let missing = InvocationSite::Operation(OperationId::new(9).expect("nonzero op"));
+
+        let c1 = ClaimId::new(10).expect("nonzero claim");
+        let c2 = ClaimId::new(20).expect("nonzero claim");
+        let t1 = ClaimTransfer {
+            claim: c1,
+            argument_index: 0,
+            path: Vec::new(),
+        };
+        let t2 = ClaimTransfer {
+            claim: c2,
+            argument_index: 1,
+            path: Vec::new(),
+        };
+        plan.record_call_transfers(op1, vec![t1.clone()]);
+        plan.record_call_transfers(op5, vec![t2.clone()]);
+        plan.record_call_transfers(op3, vec![t1.clone(), t2.clone()]);
+        plan.record_call_transfers(op1, vec![t2.clone()]);
+
+        assert_eq!(plan.call_transfers.len(), 3);
+        assert_eq!(plan.call_transfers_at(op1), Some(std::slice::from_ref(&t2)));
+        assert_eq!(plan.call_transfers_at(op3), Some(&[t1, t2][..]));
+        assert_eq!(plan.call_transfers_at(missing), None);
+
+        let r1 = CompletionReceipt {
+            claim: c1,
+            argument_index: 0,
+            path: Vec::new(),
+        };
+        let r2 = CompletionReceipt {
+            claim: c2,
+            argument_index: 2,
+            path: Vec::new(),
+        };
+        plan.record_completion_receipts(op5, vec![r1.clone()]);
+        plan.record_completion_receipts(op1, vec![r2.clone()]);
+        plan.record_completion_receipts(op5, vec![r2.clone()]);
+
+        assert_eq!(plan.completion_receipts.len(), 2);
+        assert_eq!(
+            plan.completion_receipts_at(op1),
+            Some(std::slice::from_ref(&r2))
+        );
+        assert_eq!(
+            plan.completion_receipts_at(op5),
+            Some(std::slice::from_ref(&r2))
+        );
+        assert_eq!(plan.completion_receipts_at(missing), None);
     }
 }
