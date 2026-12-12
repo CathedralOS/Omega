@@ -130,6 +130,10 @@ struct CliBuildObserver<'a> {
 }
 
 impl BuildObserver for CliBuildObserver<'_> {
+    fn wants_optimization_report(&self) -> bool {
+        self.arguments.stats
+    }
+
     fn record_timeline<T>(&mut self, label: &'static str, work: impl FnOnce() -> T) -> T {
         self.timeline.record(label, work)
     }
@@ -237,9 +241,6 @@ impl BuildObserver for CliBuildObserver<'_> {
             if let Some(manifest) = &committed.psi_manifest {
                 writeln!(publications, "Psi manifest {manifest}").unwrap();
             }
-            if let Some(receipt) = &committed.rollback {
-                writeln!(publications, "optimizer rollback: {receipt}").unwrap();
-            }
             if let Some(package) = &committed.macos_package_path {
                 writeln!(
                     publications,
@@ -255,6 +256,13 @@ impl BuildObserver for CliBuildObserver<'_> {
                 )
                 .unwrap();
             }
+        }
+        if let Some(statistics) = &committed.optimization_report {
+            eprintln!("{statistics}");
+            writeln!(self.report, "{statistics}").unwrap();
+        }
+        if let Some(receipt) = &committed.rollback {
+            writeln!(publications, "optimizer rollback: {receipt}").unwrap();
         }
         if let Some(dir) = &committed.completed_outputs_dir {
             writeln!(

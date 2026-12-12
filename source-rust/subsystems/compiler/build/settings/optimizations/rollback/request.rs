@@ -5,6 +5,39 @@ use crate::optimization_requests::{Optimization, OptimizationSelections};
 
 use super::OptimizationRollback;
 
+/// Phases that can run for the requested product. Validate before opening sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RollbackScope {
+    Check,
+    Psi,
+    Native,
+}
+
+impl RollbackScope {
+    pub fn validate(self, request: &OptimizationRollback) -> Result<(), String> {
+        match self {
+            Self::Check if !request.is_empty() => {
+                Err("--check does not accept optimization rollback".into())
+            }
+            Self::Psi => {
+                if let Some(rule) = request
+                    .requested_disabled()
+                    .as_slice()
+                    .iter()
+                    .find(|rule| rule.execution_phase().is_post_terminal())
+                {
+                    return Err(format!(
+                        "--emit-psi accepts only Psi optimization rollback, but `{}` is a native rule",
+                        rule.build_case_name()
+                    ));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 impl OptimizationRollback {
     pub fn new(
         requested_disabled: impl IntoIterator<Item = Optimization>,
@@ -38,6 +71,16 @@ impl OptimizationRollback {
             })
             .clone();
         Self { requested_disabled }
+    }
+
+    /// Expand the existing all-rules shorthand only over portable phases.
+    pub fn disable_all_psi() -> Self {
+        Self::new(
+            Optimization::ALL
+                .into_iter()
+                .filter(|rule| !rule.execution_phase().is_post_terminal()),
+        )
+        .expect("closed optimization catalog has no duplicates")
     }
 
     pub fn is_empty(&self) -> bool {

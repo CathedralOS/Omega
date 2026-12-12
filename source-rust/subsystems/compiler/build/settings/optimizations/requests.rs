@@ -4,9 +4,10 @@
 mod report_request;
 #[path = "rollback/rollback.rs"]
 mod rollback;
-use optimization_selections::{Optimization, OptimizationSelections};
+use optimization_selections::Optimization;
+pub use optimization_selections::OptimizationSelections;
 pub use report_request::OptimizationReportRequest;
 pub use rollback::{
     OptimizationRollback, OptimizationRollbackInputError, OptimizationRollbackReceipt,
-    OptimizationRollbackSettlement,
+    OptimizationRollbackSettlement, RollbackScope,
 };

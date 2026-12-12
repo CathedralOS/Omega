@@ -104,7 +104,13 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
     let (stdout, report, enabled) = compile(&[]);
     assert!(!stdout.contains("optimizer rollback"));
     assert!(!report.contains("optimizer rollback"));
-    let (stdout, report, unchanged) = compile(&["--disable-optimization", "CopyPropagation"]);
+    assert!(!report.contains("optimizer:"));
+    let (stdout, report, unchanged) =
+        compile(&["--stats", "--disable-optimization", "CopyPropagation"]);
+    assert!(
+        report.contains("optimizer: psi_passes=1 psi_rules=[ControlFlowCleanup]"),
+        "{report}"
+    );
     let receipt = "optimizer rollback: requested=[CopyPropagation]; applied=[]; effective=[ControlFlowCleanup]";
     assert!(stdout.contains(receipt), "{stdout}");
     assert!(report.contains(receipt), "{report}");
@@ -114,6 +120,145 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
     assert!(stdout.contains(receipt), "{stdout}");
     assert!(report.contains(receipt), "{report}");
     assert!(enabled != disabled);
-    let (_, _, all_disabled) = compile(&["--no-opt"]);
+    let (_, report, all_disabled) = compile(&["--no-opt", "--stats"]);
+    assert!(
+        report.contains("optimizer: psi_passes=0 psi_rules=[] psi_changed=false"),
+        "{report}"
+    );
     assert!(disabled == all_disabled);
+}
+
+#[test]
+fn captured_option_selects_the_exact_rule_and_reports_without_stats() {
+    let directory = stage(
+        "captured-option",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/build/optimization/rollback/options.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/build/optimization/rollback/main.omg"),
+            ),
+        ],
+    );
+    let compile = |extra: &[&str]| {
+        let result = omega(
+            directory.path(),
+            &[
+                &[
+                    "build",
+                    "--emit-psi",
+                    "options.psi",
+                    "--target",
+                    "linux_x86_64",
+                    "--build-input",
+                    "build.omg",
+                    "--build-input",
+                    "main.omg",
+                    "--optional-build-input",
+                    "enable-cleanup",
+                ][..],
+                extra,
+                &["build.omg"],
+            ]
+            .concat(),
+        );
+        let diagnostics = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{diagnostics}");
+        let bytes = std::fs::read(directory.path().join("options.psi")).unwrap();
+        std::fs::remove_file(directory.path().join("options.psi")).unwrap();
+        (diagnostics, bytes)
+    };
+    let (report, empty) = compile(&[]);
+    assert!(
+        report.contains("psi_passes=0 psi_rules=[] psi_changed=false"),
+        "{report}"
+    );
+    std::fs::write(directory.path().join("enable-cleanup"), "").unwrap();
+    let (report, enabled) = compile(&[]);
+    assert!(
+        report.contains("psi_passes=1 psi_rules=[ControlFlowCleanup]"),
+        "{report}"
+    );
+    assert!(enabled != empty);
+    let (report, rolled_back) = compile(&["--disable-optimization", "ControlFlowCleanup"]);
+    assert!(
+        report.contains("psi_passes=0 psi_rules=[] psi_changed=false"),
+        "{report}"
+    );
+    assert!(rolled_back == empty);
+}
+
+#[test]
+fn independent_supplier_uses_the_root_policy_after_rollback() {
+    worker_budget::ExecutionBudget::for_host()
+        .unwrap()
+        .run(check_supplier_policy);
+}
+
+fn check_supplier_policy() {
+    let repo = crate::support::repository_root();
+    package_compilation::toolchain_library::configure(&repo.join("source/library")).unwrap();
+    let fixture = repo.join("tests/fixtures/synchronization/run/independent_scalar_results");
+    let source = |name| std::fs::read_to_string(fixture.join(name)).unwrap();
+    let enable = |path, name: &str| {
+        source(path).replace(
+            "build.product =", &format!("Optimizations::enable(@mutable build.optimizations, Optimization::{name});\n    build.product ="))
+    };
+    let supplier = enable("supplier/build.omg", "CopyPropagation");
+    let receiver = enable("application/build.omg", "ControlFlowCleanup");
+    let directory = stage(
+        "root-policy",
+        &[
+            ("supplier/build.omg", &supplier),
+            ("supplier/main.omg", &source("supplier/main.omg")),
+            ("application/build.omg", &receiver),
+            ("application/main.omg", &source("application/main.omg")),
+        ],
+    );
+    let profile = target::TargetProfile::LinuxX64;
+    let planned = package_manager::project::open_product(
+        &directory.path().join("application/build.omg"),
+        profile,
+        true,
+        &directory.path().join("build"),
+        None,
+    )
+    .unwrap();
+    let [dependency] = planned.package_inputs().unwrap().dependency_acquisitions() else {
+        panic!("one independent supplier")
+    };
+    let mut product = planned.product_stage(&[profile]).unwrap();
+    let publish = |product: &project_build::ProductStage<'_>| {
+        compiler::ComponentSuppliers::publish(product, dependency.package, profile).unwrap()
+    };
+    let enabled = publish(&product);
+    assert_eq!(enabled.optimizations.as_slice().len(), 1);
+    assert_eq!(
+        enabled.optimizations.as_slice()[0].build_case_name(),
+        "ControlFlowCleanup"
+    );
+    let passes = enabled
+        .authorization
+        .artifact()
+        .optimization()
+        .selections()
+        .as_slice();
+    assert_eq!(passes.len(), 1);
+    assert_eq!(passes[0].name(), "ControlFlowCleanup");
+    product
+        .apply_rollback(&OptimizationRollback::from_exact_names(["ControlFlowCleanup"]).unwrap())
+        .unwrap();
+    let disabled = publish(&product);
+    assert!(disabled.optimizations.is_empty());
+    assert!(
+        disabled
+            .authorization
+            .artifact()
+            .optimization()
+            .selections()
+            .is_empty()
+    );
 }

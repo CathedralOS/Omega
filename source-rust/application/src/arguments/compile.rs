@@ -9,7 +9,7 @@
 use super::{option_value, parse_build_input};
 use compiler::stage_validators::StageValidatorRequest;
 use package_compilation::BuildSourceCaptureRequest;
-use package_compilation::optimization_requests::OptimizationRollback;
+use package_compilation::optimization_requests::{OptimizationRollback, RollbackScope};
 use std::path::PathBuf;
 
 #[derive(Clone)]
@@ -231,12 +231,19 @@ pub(super) fn parse_arguments(
     if no_opt && !disabled_optimizations.is_empty() {
         return Err("--no-opt cannot be combined with --disable-optimization".into());
     }
-    let optimization_rollback = if no_opt {
+    let optimization_rollback = if no_opt && emit_psi.is_some() {
+        OptimizationRollback::disable_all_psi()
+    } else if no_opt {
         OptimizationRollback::disable_all()
     } else {
         OptimizationRollback::from_exact_names(disabled_optimizations.iter().map(String::as_str))
             .map_err(|error| error.to_string())?
     };
+    if check_only {
+        RollbackScope::Check.validate(&optimization_rollback)?;
+    } else if emit_psi.is_some() {
+        RollbackScope::Psi.validate(&optimization_rollback)?;
+    }
     let build_inputs = if build_inputs.is_empty() {
         None
     } else {
@@ -487,7 +494,7 @@ mod tests {
     #[test]
     fn stats_and_no_opt_parse_reject_duplicates_conflicts_and_saved_psi() {
         let mut valid = Arguments::new(
-            ["--check", "--stats", "--no-opt", "main.omg"]
+            ["--stats", "--no-opt", "main.omg"]
                 .into_iter()
                 .map(OsString::from),
         );

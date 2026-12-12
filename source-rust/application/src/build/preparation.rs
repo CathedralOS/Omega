@@ -151,6 +151,17 @@ impl<'a> PreparedProduct<'a> {
         if matches!(request.mode, ProjectBuildMode::Check { floor_only: true }) {
             stage.set_automatic_discharge(project_build::AutomaticDischargeMode::FloorOnly);
         }
+        let package_check = matches!(request.mode, ProjectBuildMode::Build)
+            && matches!(
+                planned.evaluated().configuration.project_declaration,
+                Some(package_compilation::build_declarations::BuildDeclaration::Package(_))
+            );
+        if (stage.artifact_only() || package_check) && !request.optimization_rollback.is_empty() {
+            return Err(vec![
+                Diagnostic::error("optimization rollback requires a Psi or native product")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]);
+        }
         let rollback = stage.apply_rollback(&request.optimization_rollback);
         let products = if stage.artifact_only() {
             let stage = Rc::new(stage);
@@ -164,12 +175,7 @@ impl<'a> PreparedProduct<'a> {
                 .iter()
                 .map(|_| Self::Psi(Rc::clone(&stage)))
                 .collect()
-        } else if matches!(request.mode, ProjectBuildMode::Check { .. })
-            || matches!(
-                planned.evaluated().configuration.project_declaration,
-                Some(package_compilation::build_declarations::BuildDeclaration::Package(_))
-            )
-        {
+        } else if matches!(request.mode, ProjectBuildMode::Check { .. }) || package_check {
             let shared = Rc::new(SharedProductCheck {
                 stage,
                 deployments: deployments.to_vec(),

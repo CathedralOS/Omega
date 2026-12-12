@@ -21,7 +21,7 @@ use package_compilation::build_execution::{
     BuildNetworkInvocation, BuildProgramInvocation, BuildSnapshotRequest, RetainedBuildOutputs,
 };
 use package_compilation::optimization_requests::{
-    OptimizationRollback, OptimizationRollbackReceipt,
+    OptimizationReportRequest, OptimizationRollback, OptimizationRollbackReceipt, RollbackScope,
 };
 use platform_custody::directory_mappings::DirectoryMappings;
 use preparation::{PreparedProduct, PreparedTarget};
@@ -222,6 +222,7 @@ pub struct CommittedTarget {
     pub test_roster: Vec<String>,
     pub validations: Vec<StageValidationRow>,
     pub rollback: Option<OptimizationRollbackReceipt>,
+    pub optimization_report: Option<String>,
     pub validated_dependencies: Vec<ValidatedDependencySummary>,
     pub process_evidence: String,
 }
@@ -340,6 +341,10 @@ pub struct ProjectExecutionSummary {
 /// The CLI uses this to stream target reports, timings, and diagnostics
 /// without duplicating preparation, validation, or publication.
 pub trait BuildObserver {
+    fn wants_optimization_report(&self) -> bool {
+        false
+    }
+
     fn record_timeline<T>(&mut self, _label: &'static str, work: impl FnOnce() -> T) -> T {
         work()
     }
@@ -525,6 +530,19 @@ fn execute_targets(
     file_imports: &mut FileImportAdvisories,
     declaration_usage: &mut DeclarationUsageAdvisories,
 ) -> Result<Vec<CompilerRequestOutcome>, Vec<Diagnostic>> {
+    let scope = match request.mode {
+        ProjectBuildMode::Check { .. } => RollbackScope::Check,
+        ProjectBuildMode::EmitPsi { .. } => RollbackScope::Psi,
+        ProjectBuildMode::Build => RollbackScope::Native,
+    };
+    scope
+        .validate(&request.optimization_rollback)
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
+            ]
+        })?;
     let targets = resolve_targets(&request.targets)?;
     let profiles = targets.profiles()?;
     let batch = matches!(targets, RequestedTargets::Batch(_));
@@ -832,6 +850,9 @@ fn compile_target(
     let mut macos_package_path = None;
     let mut completed_outputs_dir = None;
     let mut psi_manifest = None;
+    let report_requested = observer.wants_optimization_report()
+        || configuration.optimization_report_request == OptimizationReportRequest::EmitHumanText;
+    let mut optimization_report = None;
     let kind;
     let rows;
 
@@ -882,6 +903,9 @@ fn compile_target(
                 ));
             };
             observer.on_published_psi(&format!("Product ({})", profile.target_name()), &artifact);
+            if report_requested {
+                optimization_report = Some(psi_statistics(&artifact));
+            }
             portable = Some(CompletedProduct::from_published_psi(artifact).map_err(output_error)?);
         }
         PreparedProduct::Check(shared) => {
@@ -943,6 +967,8 @@ fn compile_target(
                 .filter(|row| row.profile() == profile)
                 .cloned()
                 .collect();
+            let native_rules = report_requested
+                .then(|| deployment.stage().optimizations().project_post_terminal());
             let compiled = observer.record_timeline("compile_native", || {
                 deployment.with_program(assumptions, |program| {
                     compiler::compile_with_timings(
@@ -971,6 +997,19 @@ fn compile_target(
                 ));
             };
             if let Some(program) = product.retained_native_program() {
+                if let Some(projection) = native_rules {
+                    let rules = projection.selections().as_slice();
+                    let names = rules
+                        .iter()
+                        .map(|rule| rule.build_case_name())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    optimization_report = Some(format!(
+                        "{} native_selected={} native_rules=[{names}]",
+                        psi_statistics(program.psi_artifact()),
+                        rules.len()
+                    ));
+                }
                 observer.on_published_psi(
                     &format!("Product ({})", profile.target_name()),
                     program.psi_artifact(),
@@ -1166,10 +1205,27 @@ fn compile_target(
             test_roster,
             validations: rows,
             rollback,
+            optimization_report,
             validated_dependencies,
             process_evidence,
         },
     })
+}
+
+fn psi_statistics(artifact: &terminal_codec::CanonicalTerminalArtifact) -> String {
+    let execution = artifact.optimization();
+    let passes = execution.selections().as_slice();
+    let names = passes
+        .iter()
+        .map(|pass| pass.name())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "optimizer: psi_passes={} psi_rules=[{names}] psi_changed={} record_bytes={}",
+        passes.len(),
+        execution.input_semantic() != execution.output_semantic(),
+        artifact.optimization_bytes().len()
+    )
 }
 
 fn publish_outputs(

@@ -318,7 +318,7 @@ impl PlannedTest {
             }
             let program = Program::CheckedSource {
                 publication: compiled.publication,
-                suppliers: stage.product,
+                suppliers: stage,
                 runtime_consent: stage.runtime_consent(target)?,
                 target: native_target,
             };
@@ -533,7 +533,7 @@ impl PlannedTest {
             stats.single_source_to_psi += t_src.elapsed();
             let program = Program::CheckedSource {
                 publication,
-                suppliers: stage.product,
+                suppliers: stage,
                 runtime_consent: stage.runtime_consent(target)?,
                 target: native_target,
             };
