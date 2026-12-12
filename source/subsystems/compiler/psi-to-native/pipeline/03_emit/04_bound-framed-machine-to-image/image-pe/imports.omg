@@ -165,3 +165,286 @@ public machine plan_pe_import_regions(
         }
     }
 }
+
+public const NO_NEXT_IMPORT: u64 = 18446744073709551615u64;
+
+public data PeImportNameSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+public data PeLibraryGroup [copy] {
+    name: PeImportNameSpan;
+    first_import: u64;
+    last_import: u64;
+    member_count: u64;
+    ilt_offset: u64;
+    dll_name_offset: u64;
+}
+
+public data PeGroupPlanResult [copy] {
+    ok: bool;
+    library_count: u64;
+    descriptor_table_size: u64;
+    ilt_region_offset: u64;
+    iat_region_offset: u64;
+    iat_region_size: u64;
+    dll_names_end: u64;
+}
+
+machine span_bytes_eq_loop(
+    pool: @[u8],
+    a_off: u64,
+    b_off: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_off <= pool.length && len <= pool.length - a_off && b_off <= pool.length && len <= pool.length - b_off && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true ->
+            match pool[a_off + idx] == pool[b_off + idx] {
+                true -> span_bytes_eq_loop(pool, a_off, b_off, len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine span_eq(
+    pool: @[u8],
+    a: PeImportNameSpan,
+    b: PeImportNameSpan
+) -> bool {
+    match a.length != b.length || a.offset > pool.length || a.length > pool.length - a.offset || b.offset > pool.length || b.length > pool.length - b.offset {
+        true -> false,
+        false -> span_bytes_eq_loop(pool, a.offset, b.offset, a.length, 0u64)
+    }
+}
+
+machine find_library_group_loop(
+    pool: @[u8],
+    groups: @[PeLibraryGroup],
+    group_count: u64,
+    target: PeImportNameSpan,
+    idx: u64
+) -> u64
+    requires group_count <= groups.length && idx <= group_count
+    ensures result <= group_count
+    terminates by group_count - idx
+{
+    transition idx < group_count {
+        false -> group_count,
+        true ->
+            match span_eq(pool, groups[idx].name, target) {
+                true -> idx,
+                false -> find_library_group_loop(pool, groups, group_count, target, idx + 1u64)
+            }
+    }
+}
+
+machine init_next_links(
+    next_in_library: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= next_in_library.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {
+        },
+        true -> {
+            next_in_library[idx] = NO_NEXT_IMPORT;
+            init_next_links(next_in_library, count, idx + 1u64)
+        }
+    }
+}
+
+machine group_imports_loop(
+    pool: @[u8],
+    import_libraries: @[PeImportNameSpan],
+    groups: @mutable [PeLibraryGroup],
+    next_in_library: @mutable [u64],
+    idx: u64,
+    group_count: u64
+) -> |sec|::OptU64
+    requires import_libraries.length <= next_in_library.length && idx <= import_libraries.length && group_count <= groups.length
+    terminates by import_libraries.length - idx
+{
+    transition idx < import_libraries.length {
+        false -> |sec|::OptU64 { some: true, value: group_count },
+        true -> {
+            let lib: PeImportNameSpan = import_libraries[idx];
+            // O(1) contiguous same-library fast path before scanning earlier groups.
+            let found: u64 = match group_count > 0u64 && span_eq(pool, groups[group_count - 1u64].name, lib) {
+                true -> group_count - 1u64,
+                false -> find_library_group_loop(pool, @groups[..], group_count, lib, 0u64)
+            };
+            match found < group_count {
+                true -> {
+                    let prev_last: u64 = groups[found].last_import;
+                    let prev_members: u64 = groups[found].member_count;
+                    match prev_last < next_in_library.length && prev_members < 18446744073709551615u64 {
+                        false -> |sec|::OptU64 { some: false, value: 0u64 },
+                        true -> {
+                            next_in_library[prev_last] = idx;
+                            groups[found].last_import = idx;
+                            groups[found].member_count = prev_members + 1u64;
+                            group_imports_loop(pool, import_libraries, groups, next_in_library, idx + 1u64, group_count)
+                        }
+                    }
+                },
+                false ->
+                    match group_count < groups.length {
+                        false -> |sec|::OptU64 { some: false, value: 0u64 },
+                        true -> {
+                            groups[group_count] = PeLibraryGroup {
+                                name: lib,
+                                first_import: idx,
+                                last_import: idx,
+                                member_count: 1u64,
+                                ilt_offset: 0u64,
+                                dll_name_offset: 0u64
+                            };
+                            group_imports_loop(pool, import_libraries, groups, next_in_library, idx + 1u64, group_count + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine assign_ilt_offsets_loop(
+    groups: @mutable [PeLibraryGroup],
+    group_count: u64,
+    idx: u64,
+    cursor: u64
+) -> |sec|::OptU64
+    requires group_count <= groups.length && idx <= group_count
+    terminates by group_count - idx
+{
+    transition idx < group_count {
+        false -> |sec|::OptU64 { some: true, value: cursor },
+        true -> {
+            let members: u64 = groups[idx].member_count;
+            match members > 100000000u64 {
+                true -> |sec|::OptU64 { some: false, value: 0u64 },
+                false -> {
+                    let step: u64 = (members + 1u64) * 8u64;
+                    match step > 18446744073709551615u64 - cursor {
+                        true -> |sec|::OptU64 { some: false, value: 0u64 },
+                        false -> {
+                            groups[idx].ilt_offset = cursor;
+                            assign_ilt_offsets_loop(groups, group_count, idx + 1u64, cursor + step)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine assign_dll_name_offsets_loop(
+    groups: @mutable [PeLibraryGroup],
+    group_count: u64,
+    idx: u64,
+    cursor: u64
+) -> |sec|::OptU64
+    requires group_count <= groups.length && idx <= group_count
+    terminates by group_count - idx
+{
+    transition idx < group_count {
+        false -> |sec|::OptU64 { some: true, value: cursor },
+        true -> {
+            let name_len: u64 = groups[idx].name.length;
+            match name_len > 100000000u64 || name_len + 1u64 > 18446744073709551615u64 - cursor {
+                true -> |sec|::OptU64 { some: false, value: 0u64 },
+                false -> {
+                    groups[idx].dll_name_offset = cursor;
+                    assign_dll_name_offsets_loop(groups, group_count, idx + 1u64, cursor + name_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `imports.rs::build_import_table`: groups imports by DLL with an O(1)
+// contiguous-library fast path and assigns fused ILT and DLL-name offsets.
+public machine group_pe_imports_by_library(
+    pool: @[u8],
+    import_libraries: @[PeImportNameSpan],
+    groups: @mutable [PeLibraryGroup],
+    next_in_library: @mutable [u64]
+) -> PeGroupPlanResult {
+    let fail_res: PeGroupPlanResult = PeGroupPlanResult {
+        ok: false,
+        library_count: 0u64,
+        descriptor_table_size: 0u64,
+        ilt_region_offset: 0u64,
+        iat_region_offset: 0u64,
+        iat_region_size: 0u64,
+        dll_names_end: 0u64
+    };
+    match import_libraries.length == 0u64 {
+        true ->
+            PeGroupPlanResult {
+                ok: true,
+                library_count: 0u64,
+                descriptor_table_size: 0u64,
+                ilt_region_offset: 0u64,
+                iat_region_offset: 0u64,
+                iat_region_size: 0u64,
+                dll_names_end: 0u64
+            },
+        false ->
+            match import_libraries.length <= next_in_library.length {
+                false -> fail_res,
+                true -> {
+                    init_next_links(next_in_library, import_libraries.length, 0u64);
+                    let grouped: |sec|::OptU64 = group_imports_loop(pool, import_libraries, groups, next_in_library, 0u64, 0u64);
+                    match !grouped.some || grouped.value > groups.length || grouped.value > 1000000u64 {
+                        true -> fail_res,
+                        false -> {
+                            let lib_count: u64 = grouped.value;
+                            let desc_size: u64 = (lib_count + 1u64) * 20u64;
+                            let ilt_off: |sec|::OptU64 = |sec|::align_to_u64(desc_size, 8u64);
+                            match !ilt_off.some {
+                                true -> fail_res,
+                                false -> {
+                                    let iat_off: |sec|::OptU64 = assign_ilt_offsets_loop(groups, lib_count, 0u64, ilt_off.value);
+                                    match !iat_off.some || iat_off.value < ilt_off.value {
+                                        true -> fail_res,
+                                        false -> {
+                                            let iat_size: u64 = iat_off.value - ilt_off.value;
+                                            match iat_size > 18446744073709551615u64 - iat_off.value {
+                                                true -> fail_res,
+                                                false -> {
+                                                    let names_start: u64 = iat_off.value + iat_size;
+                                                    let names_end: |sec|::OptU64 = assign_dll_name_offsets_loop(groups, lib_count, 0u64, names_start);
+                                                    match !names_end.some {
+                                                        true -> fail_res,
+                                                        false ->
+                                                            PeGroupPlanResult {
+                                                                ok: true,
+                                                                library_count: lib_count,
+                                                                descriptor_table_size: desc_size,
+                                                                ilt_region_offset: ilt_off.value,
+                                                                iat_region_offset: iat_off.value,
+                                                                iat_region_size: iat_size,
+                                                                dll_names_end: names_end.value
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
