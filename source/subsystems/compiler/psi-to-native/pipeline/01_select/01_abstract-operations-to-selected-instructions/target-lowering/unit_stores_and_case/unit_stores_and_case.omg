@@ -1067,8 +1067,186 @@ public data CaseArmSpec [copy] {
 public data CaseLoweringSummary [copy] {
     error: u8;
     edge_clones_skipped: u64;
+    all_edges_trivial: bool;
     total_payloads: u64;
     payload_offset_checksum: u64;
+}
+
+public const CASE_SOURCE_NONE: u8 = 0u8;
+public const CASE_SOURCE_HOME: u8 = 1u8;
+public const CASE_SOURCE_BORROWED_BLOCK_PARAMETER: u8 = 2u8;
+public const CASE_SOURCE_BORROWED_PARAMETER: u8 = 3u8;
+public const CASE_SOURCE_OWNED_PARAMETER: u8 = 4u8;
+
+public data CaseSourceResolution [copy] {
+    error: u8;
+    source_kind: u8;
+    structural_type: u64;
+    backing_size: u64;
+}
+
+machine is_reading_borrow_access(
+    access: u8
+) -> bool {
+    access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
+}
+
+// Mirrors `control_flow/blocks/structural_case.rs::case_source` and `parameter_root`.
+public machine resolve_structural_case_source(
+    context: @FunctionRootContext,
+    place: u64,
+    declared_access: u8,
+    declared_multiplicity: u8,
+    declared_structural_type: u64,
+    parameter_is_borrowed_reference_class: bool,
+    layout_shape_matches_parameter: bool
+) -> CaseSourceResolution
+    requires context.param_count <= MAX_PARAMS
+    requires context.home_count <= MAX_HOMES
+    requires context.block_param_count <= MAX_BLOCKS
+{
+    let home_index: u64 = find_home_loop(context, place, 0u64);
+    match home_index < context.home_count {
+        true -> {
+            let home_entry: HomeEntry = context.homes[home_index];
+            CaseSourceResolution {
+                error: ERR_OK,
+                source_kind: CASE_SOURCE_HOME,
+                structural_type: home_entry.structural_type,
+                backing_size: home_entry.backing_size
+            }
+        },
+        _ -> {
+            let block_parameter_index: u64 = find_block_param_loop(context, place, 0u64);
+            match block_parameter_index < context.block_param_count {
+                true -> {
+                    let block_parameter: BlockParamEntry = context.block_params[block_parameter_index];
+                    match block_parameter.in_address_joins && block_parameter.is_address_join_type {
+                        true ->
+                            match is_reading_borrow_access(block_parameter.access) {
+                                true ->
+                                    CaseSourceResolution {
+                                        error: ERR_OK,
+                                        source_kind: CASE_SOURCE_BORROWED_BLOCK_PARAMETER,
+                                        structural_type: block_parameter.structural_type,
+                                        backing_size: block_parameter.backing_size
+                                    },
+                                _ ->
+                                    CaseSourceResolution {
+                                        error: ERR_ACCESS_MISMATCH,
+                                        source_kind: CASE_SOURCE_NONE,
+                                        structural_type: 0u64,
+                                        backing_size: 0u64
+                                    }
+                            },
+                        _ ->
+                            resolve_structural_case_parameter_root(
+                                context,
+                                place,
+                                declared_access,
+                                declared_multiplicity,
+                                declared_structural_type,
+                                parameter_is_borrowed_reference_class,
+                                layout_shape_matches_parameter
+                            )
+                    }
+                },
+                _ ->
+                    resolve_structural_case_parameter_root(
+                        context,
+                        place,
+                        declared_access,
+                        declared_multiplicity,
+                        declared_structural_type,
+                        parameter_is_borrowed_reference_class,
+                        layout_shape_matches_parameter
+                    )
+            }
+        }
+    }
+}
+
+machine resolve_structural_case_parameter_root(
+    context: @FunctionRootContext,
+    place: u64,
+    declared_access: u8,
+    declared_multiplicity: u8,
+    declared_structural_type: u64,
+    parameter_is_borrowed_reference_class: bool,
+    layout_shape_matches_parameter: bool
+) -> CaseSourceResolution
+    requires context.param_count <= MAX_PARAMS
+{
+    let parameter_index: u64 = find_param_loop(context, place, 0u64);
+    match parameter_index < context.param_count {
+        true -> {
+            let parameter_decl: ParamDecl = context.params[parameter_index];
+            match parameter_decl.access == ACCESS_WRITE_ONLY_BORROW {
+                true -> CaseSourceResolution {
+                        error: ERR_ACCESS_MISMATCH,
+                        source_kind: CASE_SOURCE_NONE,
+                        structural_type: 0u64,
+                        backing_size: 0u64
+                    },
+                _ -> {
+                    let borrowed: bool = is_reading_borrow_access(declared_access);
+                    let declarations_match: bool = (borrowed || declared_access == ACCESS_OWNED) && parameter_decl.access == declared_access && parameter_decl.multiplicity == declared_multiplicity
+                        && parameter_decl.structural_type == declared_structural_type;
+                    match !declarations_match {
+                        true -> CaseSourceResolution {
+                                error: ERR_ACCESS_MISMATCH,
+                                source_kind: CASE_SOURCE_NONE,
+                                structural_type: 0u64,
+                                backing_size: 0u64
+                            },
+                        _ ->
+                            match borrowed {
+                                true ->
+                                    match parameter_is_borrowed_reference_class {
+                                        true ->
+                                            CaseSourceResolution {
+                                                error: ERR_OK,
+                                                source_kind: CASE_SOURCE_BORROWED_PARAMETER,
+                                                structural_type: parameter_decl.structural_type,
+                                                backing_size: parameter_decl.backing_size
+                                            },
+                                        _ ->
+                                            CaseSourceResolution {
+                                                error: ERR_SHAPE_MISMATCH,
+                                                source_kind: CASE_SOURCE_NONE,
+                                                structural_type: 0u64,
+                                                backing_size: 0u64
+                                            }
+                                    },
+                                _ ->
+                                    match layout_shape_matches_parameter {
+                                        true ->
+                                            CaseSourceResolution {
+                                                error: ERR_OK,
+                                                source_kind: CASE_SOURCE_OWNED_PARAMETER,
+                                                structural_type: parameter_decl.structural_type,
+                                                backing_size: parameter_decl.backing_size
+                                            },
+                                        _ ->
+                                            CaseSourceResolution {
+                                                error: ERR_SHAPE_MISMATCH,
+                                                source_kind: CASE_SOURCE_NONE,
+                                                structural_type: 0u64,
+                                                backing_size: 0u64
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> CaseSourceResolution {
+                error: ERR_UNKNOWN_PLACE,
+                source_kind: CASE_SOURCE_NONE,
+                structural_type: 0u64,
+                backing_size: 0u64
+            }
+    }
 }
 
 machine count_non_erased_fields(
@@ -1145,9 +1323,11 @@ machine validate_payloads_loop(
     terminates by arm.payload_count - idx
 {
     match idx == arm.payload_count {
-        true -> CaseLoweringSummary {
+        true ->
+            CaseLoweringSummary {
                 error: ERR_OK,
                 edge_clones_skipped: 0u64,
+                all_edges_trivial: false,
                 total_payloads: arm.payload_count,
                 payload_offset_checksum: checksum
             },
@@ -1155,9 +1335,11 @@ machine validate_payloads_loop(
             let p: CasePayloadBinding = arm.payloads[idx];
             let found: FieldLookup = find_non_erased_field_loop(@arm.declared_fields, arm.declared_field_count, p.field_id, 0u64, 0u64);
             match !found.found || found.non_erased_ordinal >= arm.layout_field_count {
-                true -> CaseLoweringSummary {
+                true ->
+                    CaseLoweringSummary {
                         error: ERR_PAYLOAD_MISMATCH,
                         edge_clones_skipped: 0u64,
+                        all_edges_trivial: false,
                         total_payloads: 0u64,
                         payload_offset_checksum: 0u64
                     },
@@ -1168,6 +1350,7 @@ machine validate_payloads_loop(
                             CaseLoweringSummary {
                                 error: ERR_PAYLOAD_MISMATCH,
                                 edge_clones_skipped: 0u64,
+                                all_edges_trivial: false,
                                 total_payloads: 0u64,
                                 payload_offset_checksum: 0u64
                             },
@@ -1199,9 +1382,11 @@ machine validate_cases_loop(
     terminates by count - idx
 {
     match idx == count {
-        true -> CaseLoweringSummary {
+        true ->
+            CaseLoweringSummary {
                 error: ERR_OK,
                 edge_clones_skipped: skipped,
+                all_edges_trivial: skipped == count,
                 total_payloads: total_payloads,
                 payload_offset_checksum: checksum
             },
@@ -1209,9 +1394,11 @@ machine validate_cases_loop(
             let arm: CaseArmSpec = arms[idx];
             match (arm.case_id != arm.declared_case_id || arm.target_structural_params != arm.structural_bindings || arm.payload_count != arm.target_scalar_params
                     || arm.declared_field_count > MAX_FIELDS || arm.layout_field_count > MAX_FIELDS || arm.payload_count > MAX_PAYLOADS) {
-                true -> CaseLoweringSummary {
+                true ->
+                    CaseLoweringSummary {
                         error: ERR_CASE_DECL_MISMATCH,
                         edge_clones_skipped: 0u64,
+                        all_edges_trivial: false,
                         total_payloads: 0u64,
                         payload_offset_checksum: 0u64
                     },
@@ -1222,6 +1409,7 @@ machine validate_cases_loop(
                             CaseLoweringSummary {
                                 error: ERR_FIELD_COUNT_MISMATCH,
                                 edge_clones_skipped: 0u64,
+                                all_edges_trivial: false,
                                 total_payloads: 0u64,
                                 payload_offset_checksum: 0u64
                             },
@@ -1269,17 +1457,21 @@ public machine validate_structural_case_terminator(
     requires arm_count <= MAX_CASES
 {
     match (base_offset > U32_MAX || sum_byte_size > U32_MAX || base_offset + sum_byte_size > region_byte_size) {
-        true -> CaseLoweringSummary {
+        true ->
+            CaseLoweringSummary {
                 error: ERR_REGION_BOUNDS,
                 edge_clones_skipped: 0u64,
+                all_edges_trivial: false,
                 total_payloads: 0u64,
                 payload_offset_checksum: 0u64
             },
         _ ->
             match arm_count != declared_case_count || arm_count != layout_case_count {
-                true -> CaseLoweringSummary {
+                true ->
+                    CaseLoweringSummary {
                         error: ERR_CASE_COUNT_MISMATCH,
                         edge_clones_skipped: 0u64,
+                        all_edges_trivial: false,
                         total_payloads: 0u64,
                         payload_offset_checksum: 0u64
                     },
