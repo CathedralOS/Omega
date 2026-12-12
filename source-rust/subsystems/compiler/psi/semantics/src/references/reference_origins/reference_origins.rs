@@ -216,6 +216,35 @@ pub(crate) fn reference_origin_is_covered<'types>(
         if length == 0 {
             return false;
         }
+        if length <= 64 {
+            let mut covered_mask = 0u64;
+            for source in allowed {
+                if source.place != actual.place || source.access != actual.access {
+                    continue;
+                }
+                if let Some(ReferenceOriginProjection::Exact(StructuralPathSegment::FixedIndex(
+                    index,
+                ))) = source.path.get(position)
+                    && *index < length
+                {
+                    covered_mask |= 1u64 << *index;
+                }
+            }
+            let expected_mask = if length == 64 {
+                u64::MAX
+            } else {
+                (1u64 << length) - 1
+            };
+            if covered_mask != expected_mask {
+                continue;
+            }
+            let mut selected = actual.clone();
+            return (0..length).all(|index| {
+                selected.path[position] =
+                    ReferenceOriginProjection::Exact(StructuralPathSegment::FixedIndex(index));
+                reference_origin_is_covered(types.clone(), root, &selected, allowed)
+            });
+        }
         let mut indices = allowed
             .iter()
             .filter(|source| source.place == actual.place && source.access == actual.access)
@@ -226,8 +255,10 @@ pub(crate) fn reference_origin_is_covered<'types>(
                 _ => None,
             })
             .collect::<Vec<_>>();
-        indices.sort_unstable();
-        indices.dedup();
+        if !indices.is_sorted_by(|left, right| left < right) {
+            indices.sort_unstable();
+            indices.dedup();
+        }
         if u64::try_from(indices.len()).ok() != Some(length) {
             continue;
         }
@@ -258,39 +289,74 @@ pub fn reference_result_refines_regions<'types>(
     result: &terminal_psi::StructuralResultDeclaration,
     regions: &[terminal_psi::TerminalDynamicReferenceRegion],
 ) -> bool {
-    result.reference_sources.iter().all(|mapping| {
-        !mapping.sources.is_empty()
-            && mapping.sources.iter().all(|source| {
-                let result_access = source.access();
-                let source = match source {
-                    terminal_psi::StructuralReferenceOrigin::Parameter(source)
-                    | terminal_psi::StructuralReferenceOrigin::UpgradedParameter(source) => source,
-                    terminal_psi::StructuralReferenceOrigin::Invocation { carrier_type, path, extent, access } => {
-                        if *extent != semantic_vocabulary::ReferenceOriginExtent::Projected {
-                            return false;
-                        }
-                        let Some(endpoint) = reference_origin_type(types.clone(), *carrier_type, path) else {
+    let mut allowed = Vec::new();
+    for mapping in &result.reference_sources {
+        if mapping.sources.is_empty() {
+            return false;
+        }
+        for source in &mapping.sources {
+            let result_access = source.access();
+            let source = match source {
+                terminal_psi::StructuralReferenceOrigin::Parameter(source)
+                | terminal_psi::StructuralReferenceOrigin::UpgradedParameter(source) => source,
+                terminal_psi::StructuralReferenceOrigin::Invocation {
+                    carrier_type,
+                    path,
+                    extent,
+                    access,
+                } => {
+                    if *extent != semantic_vocabulary::ReferenceOriginExtent::Projected {
+                        return false;
+                    }
+                    let Some(endpoint) = reference_origin_type(types.clone(), *carrier_type, path)
+                    else {
+                        return false;
+                    };
+                    let covered = regions.iter().any(|region| {
+                        let terminal_psi::TerminalDynamicReferenceOrigin::Invocation {
+                            carrier_type: allowed_carrier,
+                        } = region.origin
+                        else {
                             return false;
                         };
-                        return regions.iter().any(|region| {
-                            let terminal_psi::TerminalDynamicReferenceOrigin::Invocation { carrier_type: allowed } = region.origin else { return false; };
-                            region.path == mapping.path && region.access == *access
-                                && reference_origin_type(types.clone(), allowed, &region.source_path.iter().cloned().map(ReferenceOriginProjection::Exact).collect::<Vec<_>>()) == Some(endpoint)
-                        });
+                        region.path == mapping.path
+                            && region.access == *access
+                            && reference_origin_type(
+                                types.clone(),
+                                allowed_carrier,
+                                &region
+                                    .source_path
+                                    .iter()
+                                    .cloned()
+                                    .map(ReferenceOriginProjection::Exact)
+                                    .collect::<Vec<_>>(),
+                            ) == Some(endpoint)
+                    });
+                    if !covered {
+                        return false;
                     }
-                };
-                let Some((argument_index, parameter)) = parameters
-                    .iter()
-                    .enumerate()
-                    .find(|(_, parameter)| parameter.place == source.place)
-                else {
-                    return false;
-                };
-                let allowed = regions
+                    continue;
+                }
+            };
+            let Some((argument_index, parameter)) = parameters
+                .iter()
+                .enumerate()
+                .find(|(_, parameter)| parameter.place == source.place)
+            else {
+                return false;
+            };
+            allowed.clear();
+            allowed.extend(
+                regions
                     .iter()
                     .filter(|region| {
-                        matches!(region.origin, terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index: index } if index as usize == argument_index)
-                            && region.path == mapping.path && region.access == result_access
+                        matches!(
+                            region.origin,
+                            terminal_psi::TerminalDynamicReferenceOrigin::Parameter {
+                                argument_index: index
+                            } if index as usize == argument_index
+                        ) && region.path == mapping.path
+                            && region.access == result_access
                     })
                     .map(|region| terminal_psi::ReferenceOriginSource {
                         place: parameter.place,
@@ -302,16 +368,19 @@ pub fn reference_result_refines_regions<'types>(
                             .collect(),
                         extent: semantic_vocabulary::ReferenceOriginExtent::WithinRegion,
                         access: source.access,
-                    })
-                    .collect::<Vec<_>>();
-                reference_origin_is_covered(
-                    types.clone(),
-                    parameter.structural_type,
-                    source,
-                    &allowed,
-                )
-            })
-    })
+                    }),
+            );
+            if !reference_origin_is_covered(
+                types.clone(),
+                parameter.structural_type,
+                source,
+                &allowed,
+            ) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 pub(crate) fn captured_reference_origin_type<'types>(

@@ -196,10 +196,12 @@ fn preserve_call_memberships_indexed<'input>(
     };
     let mut replay = None;
     let mut retained = Vec::new();
+    let mappings_strictly_sorted = mappings.is_sorted_by(|left, right| left.path < right.path);
     for (ordinal, mapping) in mappings.iter().enumerate() {
-        if mappings[..ordinal]
-            .iter()
-            .any(|previous| previous.path == mapping.path)
+        if !mappings_strictly_sorted
+            && mappings[..ordinal]
+                .iter()
+                .any(|previous| previous.path == mapping.path)
         {
             return Err("returned reference membership repeats an output leaf");
         }
@@ -271,18 +273,31 @@ fn preserve_call_memberships_indexed<'input>(
                 })?
                 .presented(types, domains, referent)
             })();
-            let Some(selected) = selected else {
+            let Some(mut selected) = selected else {
                 complete = false;
                 break;
             };
             if let Some(common) = &mut common {
-                common
-                    .qualifications
-                    .retain(|domain| selected.qualifications.contains(domain));
-                common
-                    .projected_qualifications
-                    .retain(|row| selected.projected_qualifications.contains(row));
+                intersect_sorted_in_place(&mut common.qualifications, &mut selected.qualifications);
+                intersect_sorted_in_place(
+                    &mut common.projected_qualifications,
+                    &mut selected.projected_qualifications,
+                );
             } else {
+                if !selected
+                    .qualifications
+                    .is_sorted_by(|left, right| left < right)
+                {
+                    selected.qualifications.sort_unstable();
+                    selected.qualifications.dedup();
+                }
+                if !selected
+                    .projected_qualifications
+                    .is_sorted_by(|left, right| left < right)
+                {
+                    selected.projected_qualifications.sort_unstable();
+                    selected.projected_qualifications.dedup();
+                }
                 common = Some(selected);
             }
         }
@@ -298,9 +313,40 @@ fn preserve_call_memberships_indexed<'input>(
             );
         }
     }
-    retained.sort_unstable();
-    retained.dedup();
+    if !retained.is_sorted_by(|left, right| left < right) {
+        retained.sort_unstable();
+        retained.dedup();
+    }
     Ok(retained)
+}
+
+fn intersect_sorted_in_place<T: Ord>(common: &mut Vec<T>, selected: &mut Vec<T>) {
+    if common.is_empty() {
+        return;
+    }
+    if selected.is_empty() {
+        common.clear();
+        return;
+    }
+    if !selected.is_sorted_by(|left, right| left < right) {
+        selected.sort_unstable();
+        selected.dedup();
+    }
+    let mut selected_cursor = 0usize;
+    let mut write_cursor = 0usize;
+    for read_cursor in 0..common.len() {
+        while selected_cursor < selected.len() && selected[selected_cursor] < common[read_cursor] {
+            selected_cursor += 1;
+        }
+        if selected_cursor < selected.len() && selected[selected_cursor] == common[read_cursor] {
+            if write_cursor != read_cursor {
+                common.swap(write_cursor, read_cursor);
+            }
+            write_cursor += 1;
+            selected_cursor += 1;
+        }
+    }
+    common.truncate(write_cursor);
 }
 
 #[cfg(test)]
