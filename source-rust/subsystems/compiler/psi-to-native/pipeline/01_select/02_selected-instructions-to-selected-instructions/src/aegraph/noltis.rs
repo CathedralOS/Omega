@@ -238,7 +238,16 @@ impl<const WIDTH: usize> Case<WIDTH> {
 }
 
 fn production_plan(graph: &AeGraph, roots: &[EClassId], rows: &EmitRows<'_>) -> Vec<Option<usize>> {
-    recorded_plan(graph, roots, rows, None)
+    let model = TargetCostModel::for_architecture(rows.arch);
+    let selection = DpExtraction::solve_legal_roots(
+        graph,
+        &model,
+        roots,
+        |node| rows.can_emit_node(node, &[]),
+        |node| byte_cost::node_bytes(graph, rows, node),
+    )
+    .unwrap();
+    indices(graph, roots, &selection)
 }
 
 fn recorded_plan(
@@ -257,6 +266,10 @@ fn recorded_plan(
         report,
     )
     .unwrap();
+    indices(graph, roots, &selection)
+}
+
+fn indices(graph: &AeGraph, roots: &[EClassId], selection: &DpExtraction) -> Vec<Option<usize>> {
     let mut production = vec![None; graph.class_count()];
     for class in selection.schedule_roots(graph, roots) {
         let chosen = selection.class_cost(graph, class).unwrap().best_node;
@@ -275,6 +288,7 @@ fn compare(case: Case<2>, rows: &EmitRows<'_>) -> [u64; 4] {
     let production = production_plan(&graph, &roots, rows);
     let exact = solve(&problem.graph, 100_000).unwrap();
     assert_eq!(cover::certificate(&problem.graph).unwrap().1, exact.bytes);
+    assert_eq!(verify(&problem.graph, &production).unwrap(), exact.bytes);
     let score = |plan: &[Option<usize>]| {
         let bytes = verify(&problem.graph, plan).unwrap();
         assert!(bytes >= exact.bytes);

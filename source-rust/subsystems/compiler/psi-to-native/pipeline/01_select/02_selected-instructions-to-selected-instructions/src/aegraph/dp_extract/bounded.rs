@@ -2,9 +2,37 @@
 //! classes. This runs after the ordinary tree DP has checked legal covers.
 use super::{AeGraph, DpExtraction, EClassId, ENode, ENodeId};
 
-const LIMIT: usize = u64::BITS as usize;
+const LIMIT: usize = u128::BITS as usize;
 const ABSENT: usize = LIMIT;
 const IMPOSSIBLE: u64 = u64::MAX;
+
+// Bounds apply to one extraction including both conditioned branches and
+// the initial attempt. These count logical rows and work, not host bytes,
+// elapsed time or available memory. LIMIT also bounds the quadratic scans
+// for the next minimum-degree class and the depth of backtracking.
+const MAX_TILES: usize = 1024;
+const MAX_ROWS: usize = 4096;
+const MAX_WORK: usize = 65_536;
+
+struct Budget {
+    rows: usize,
+    work: usize,
+}
+
+impl Budget {
+    fn charge(&mut self, work: usize) -> Result<(), &'static str> {
+        self.work = self.work.checked_sub(work).ok_or("work_limit")?;
+        Ok(())
+    }
+
+    fn table(&mut self, rows: usize, states: usize, messages: usize) -> Result<(), &'static str> {
+        self.rows = self.rows.checked_sub(rows).ok_or("row_limit")?;
+        // Charge every state and every possible incoming lookup, even if
+        // infeasibility lets the inner loop skip one. Each factor is bounded
+        // by MAX_ROWS, MAX_TILES + 1 and LIMIT + 1 respectively.
+        self.charge(rows * states * (messages + 1))
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Plan {
@@ -17,7 +45,7 @@ pub(super) struct Plan {
 struct Choice {
     node: Option<ENodeId>,
     bytes: u32,
-    needs: u64,
+    needs: u128,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -26,7 +54,7 @@ struct Domain {
     count: usize,
 }
 
-fn members(mut mask: u64) -> impl Iterator<Item = usize> {
+fn members(mut mask: u128) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {
         if mask == 0 {
             return None;
@@ -49,18 +77,25 @@ pub(super) fn extract(
     if graph.class_count() > LIMIT {
         return Err("class_limit");
     }
-    let mut closure = [0u64; LIMIT];
+    let mut budget = Budget {
+        rows: MAX_ROWS,
+        work: MAX_WORK,
+    };
+    let mut tiles_left = MAX_TILES;
+    let mut closure = [0u128; LIMIT];
     let mut domains = [Domain::default(); LIMIT + 1];
     let mut choices = Vec::with_capacity(3 * order.len());
-    let mut required = 0u64;
+    let mut required = 0u128;
     for &class in order {
         let index = class.0 as usize;
         if !reachable[index] {
             continue;
         }
         let start = choices.len();
-        let mut common = u64::MAX;
-        for &node in graph.class_nodes(class) {
+        let mut common = u128::MAX;
+        let nodes = graph.class_nodes(class);
+        tiles_left = tiles_left.checked_sub(nodes.len()).ok_or("tile_limit")?;
+        for &node in nodes {
             let tile = graph.node(node);
             if !can_emit(tile) {
                 continue;
@@ -83,9 +118,6 @@ pub(super) fn extract(
             }
             if !realizable {
                 continue;
-            }
-            if choices.len() - start >= 15 {
-                return Err("domain_limit");
             }
             let bytes = prices[node.0 as usize];
             if bytes == 0 && needs == 0 {
@@ -121,15 +153,16 @@ pub(super) fn extract(
     // winner on equivalent states to avoid unnecessary tie changes.
     let mut pending = required;
     let mut active = 0;
-    let mut links = [0u64; LIMIT];
+    let mut links = [0u128; LIMIT];
     let mut plan = Plan {
         selected: [None; LIMIT],
         width: 0,
         bytes: 0,
     };
+    let mut survivors = Vec::new();
     while pending != 0 {
         let class = pending.trailing_zeros() as usize;
-        let bit = 1u64 << class;
+        let bit = 1u128 << class;
         pending &= !bit;
         active |= bit;
         let domain = &mut domains[class];
@@ -138,7 +171,8 @@ pub(super) fn extract(
         for option in options.iter_mut() {
             option.needs &= !required;
         }
-        let mut keep = 0u64;
+        budget.charge(options.len() * options.len())?;
+        survivors.clear();
         let mut dependencies = 0;
         for (index, option) in options.iter().enumerate() {
             let rank = |choice: &Choice, position| {
@@ -154,11 +188,11 @@ pub(super) fn extract(
             }) {
                 continue;
             }
-            keep |= 1 << index;
+            survivors.push(index);
             dependencies |= option.needs;
         }
         domain.count = 0;
-        for index in members(keep) {
+        for &index in &survivors {
             options[domain.count] = options[index];
             domain.count += 1;
         }
@@ -191,7 +225,15 @@ pub(super) fn extract(
         return Ok(plan);
     }
     let mut direct = plan.clone();
-    match eliminate(active, links, &domains, &choices, 0, &mut direct) {
+    match eliminate(
+        active,
+        links,
+        &domains,
+        &choices,
+        0,
+        &mut direct,
+        &mut budget,
+    ) {
         Ok(()) => return Ok(direct),
         Err("width") => {}
         Err(reason) => return Err(reason),
@@ -219,8 +261,16 @@ pub(super) fn extract(
     let chosen = choices[domains[pivot].start];
     plan.selected[pivot] = chosen.node;
     plan.bytes += u64::from(chosen.bytes);
-    eliminate(active, links, &domains, &choices, 0, &mut plan)?;
-    match eliminate(active, links, &domains, &choices, bit, &mut absent) {
+    eliminate(active, links, &domains, &choices, 0, &mut plan, &mut budget)?;
+    match eliminate(
+        active,
+        links,
+        &domains,
+        &choices,
+        bit,
+        &mut absent,
+        &mut budget,
+    ) {
         Ok(()) if absent.bytes <= plan.bytes => Ok(absent),
         Ok(()) | Err("infeasible") => Ok(plan),
         Err(reason) => Err(reason),
@@ -243,16 +293,17 @@ impl Step {
 }
 
 fn eliminate(
-    mut active: u64,
-    mut links: [u64; LIMIT],
+    mut active: u128,
+    mut links: [u128; LIMIT],
     domains: &[Domain],
     choices: &[Choice],
-    forbidden: u64,
+    forbidden: u128,
     plan: &mut Plan,
+    budget: &mut Budget,
 ) -> Result<(), &'static str> {
     let mut steps: Vec<Step> = Vec::with_capacity(active.count_ones() as usize);
     let mut entries: Vec<(u64, usize)> = Vec::new();
-    let mut incoming = [0u64; LIMIT];
+    let mut incoming = [0u128; LIMIT];
     let mut assignment = [0; LIMIT + 1];
     let state = |class: usize, position: usize| choices[domains[class].start + position];
     while active != 0 {
@@ -265,7 +316,7 @@ fn eliminate(
             return Err("width");
         }
         plan.width = plan.width.max(width);
-        let bit = 1u64 << class;
+        let bit = 1u128 << class;
         active &= !bit;
         let mut adjacent = members(neighbors);
         let left = adjacent.next().unwrap_or(ABSENT);
@@ -284,7 +335,10 @@ fn eliminate(
             incoming[neighbor] = (incoming[neighbor] & !bucket) | (1 << steps.len());
             links[neighbor] = (links[neighbor] & !bit) | (neighbors & !(1 << neighbor));
         }
-        for row in 0..domains[left].count.max(1) * stride {
+        let rows = domains[left].count.max(1) * stride;
+        budget.table(rows, domains[class].count, bucket.count_ones() as usize)?;
+        entries.reserve(rows);
+        for row in 0..rows {
             assignment[left] = row / stride;
             assignment[right] = row % stride;
             let mut needed = false;
@@ -325,4 +379,18 @@ fn eliminate(
         plan.selected[step.class] = state(step.class, position).node;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Budget;
+
+    #[test]
+    fn charges_whole_tables_and_incoming_lookups_across_attempts() {
+        let mut budget = Budget { rows: 11, work: 56 };
+        assert_eq!(budget.table(9, 2, 2), Ok(()));
+        assert_eq!(budget.table(3, 1, 0), Err("row_limit"));
+        assert_eq!(budget.table(1, 2, 0), Ok(()));
+        assert_eq!(budget.table(1, 1, 0), Err("work_limit"));
+    }
 }
