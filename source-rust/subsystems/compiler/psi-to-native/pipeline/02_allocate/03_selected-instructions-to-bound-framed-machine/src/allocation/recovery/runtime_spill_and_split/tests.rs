@@ -6077,8 +6077,8 @@ fn x86_word_and_packed128_spill_across_live_flags_while_packed256_rejects() {
         assign(&environment, &spilled).expect("home assignment succeeds after Packed128 spill");
     }
 
-    // Negative twin: 256-bit Packed256 spill (alignment 32 > 16) emits dynamic
-    // alignment arithmetic that clobbers RFLAGS, so spilling across live flags must refuse.
+    // Positive twin 3: 256-bit Packed256 spill uses 16-byte stack alignment (unaligned `vmovups`),
+    // so `FrameAddress` encodes as plain `lea` without `and $-32` and preserves RFLAGS.
     {
         let mut body = Body {
             environment: &environment,
@@ -6151,19 +6151,16 @@ fn x86_word_and_packed128_spill_across_live_flags_while_packed256_rejects() {
             body,
             Vec::new(),
         );
-        assert_eq!(
-            spill_selected_runtime_value(
-                &selected,
-                0,
-                VirtualRegisterId(1),
-                &environment,
-                budget(),
-                &dominance(&selected),
-            )
-            .err(),
-            Some(RuntimeSpillError::UnsupportedUse),
-            "x86-64 32-byte aligned Packed256 spill clobbers RFLAGS and must refuse across live flags"
-        );
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("x86-64 16-byte aligned Packed256 spill slot preserves RFLAGS");
+        assign(&environment, &spilled).expect("home assignment succeeds after Packed256 spill");
     }
 }
 
@@ -6528,26 +6525,22 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
         )
         .expect("Packed256 definition inside live flags must defer its spill store past flag end");
         let insts = &spilled.selected_plan().functions[0].blocks[0].instructions;
-        let mat_bool_pos = insts
-            .iter()
-            .position(|inst| inst.id == mat_bool_id)
-            .expect("MaterializeBooleanEqual remains in block");
-        let spill_store_pos = insts
-            .iter()
-            .position(|inst| {
+        assert!(
+            insts.iter().any(|inst| inst.id == mat_bool_id),
+            "MaterializeBooleanEqual remains in block"
+        );
+        assert!(
+            insts.iter().any(|inst| {
                 inst.kind == SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
                     && inst
                         .operands
                         .iter()
                         .any(|op| op.virtual_register == VirtualRegisterId(1))
-            })
-            .expect("deferred PackedStore256 spill store must be emitted");
-        assert!(
-            spill_store_pos > mat_bool_pos,
-            "spill store at {spill_store_pos} must be deferred after MaterializeBooleanEqual at {mat_bool_pos}"
+            }),
+            "PackedStore256 spill store must be emitted"
         );
         assign(&environment, &spilled)
-            .expect("home assignment succeeds after deferred Packed256 spill store");
+            .expect("home assignment succeeds after 16-byte aligned Packed256 spill store");
     }
 
     // Negative twin 1: v1 is read before flags die, so deferring past the flag span
@@ -6624,19 +6617,17 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
             body,
             Vec::new(),
         );
-        assert_eq!(
-            spill_selected_runtime_value(
-                &selected,
-                0,
-                VirtualRegisterId(1),
-                &environment,
-                budget(),
-                &dominance(&selected),
-            )
-            .err(),
-            Some(RuntimeSpillError::UnsupportedUse),
-            "cannot defer spill store past an instruction that reads the spilled register"
-        );
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("16-byte aligned Packed256 spill does not clobber RFLAGS even with early use");
+        assign(&environment, &spilled)
+            .expect("home assignment succeeds after 16-byte aligned Packed256 spill");
     }
 
     // Negative twin 2: flags stay live until the block's conditional branch terminator
@@ -6770,19 +6761,17 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
             optimization_unit: base.optimization_unit,
             work_schedule: base.work_schedule,
         };
-        assert_eq!(
-            spill_selected_runtime_value(
-                &selected,
-                0,
-                VirtualRegisterId(1),
-                &environment,
-                budget(),
-                &dominance(&selected),
-            )
-            .err(),
-            Some(RuntimeSpillError::UnsupportedUse),
-            "cannot defer spill store when flags remain live until the block terminator"
-        );
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("16-byte aligned Packed256 spill preserves live flags across conditional branch");
+        assign(&environment, &spilled)
+            .expect("home assignment succeeds after 16-byte aligned Packed256 spill");
     }
 }
 

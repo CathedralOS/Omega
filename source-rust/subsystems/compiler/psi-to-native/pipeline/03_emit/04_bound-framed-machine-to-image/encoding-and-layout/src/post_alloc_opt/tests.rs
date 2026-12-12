@@ -1767,3 +1767,76 @@ fn x86_peephole_mov_zero_to_xor_sees_through_vex_and_vzeroupper_and_respects_liv
         "expected mov $0 to stay when RFLAGS is live for cmovb"
     );
 }
+
+#[test]
+fn x86_peephole_elides_duplicate_mov_imm_dead_writes_and_folds_gpr_copies() {
+    // 1. Duplicate `mov $imm`: `mov $4, %r9d; mov %r9, (%rdi); test %r8, %r8; mov $4, %r9d; cmovne %rax, %r9`
+    //    elides the second `mov $4, %r9d` (while keeping the first since `%r9` is stored).
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x41, 0xb9, 0x04, 0x00, 0x00, 0x00], // mov $0x4, %r9d
+        &[0x4c, 0x89, 0x0f],                   // mov %r9, (%rdi)
+        &[0x4d, 0x85, 0xc0],                   // test %r8, %r8
+        &[0x41, 0xb9, 0x04, 0x00, 0x00, 0x00], // mov $0x4, %r9d (duplicate!)
+        &[0x4c, 0x0f, 0x45, 0xc8],             // cmovne %rax, %r9
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(
+        f1.blocks[0].instructions[0].bytes,
+        vec![0x41, 0xb9, 0x04, 0x00, 0x00, 0x00]
+    );
+    assert!(f1.blocks[0].instructions[3].bytes.is_empty());
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. Dead pure write: `mov $0x7, %eax; mov $0x9, %eax` -> elides `mov $0x7, %eax`.
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0xb8, 0x07, 0x00, 0x00, 0x00], // mov $7, %eax (dead!)
+        &[0xb8, 0x09, 0x00, 0x00, 0x00], // mov $9, %eax
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f2.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f2.blocks[0].instructions[1].bytes,
+        vec![0xb8, 0x09, 0x00, 0x00, 0x00]
+    );
+
+    // 3. Forward copy folding: `mov %rdi, %rax; mov %rax, 0x10(%rsp); xor %eax, %eax`
+    //    -> `mov %rdi, 0x10(%rsp); xor %eax, %eax`.
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0x48, 0x89, 0xf8],             // mov %rdi, %rax
+        &[0x48, 0x89, 0x44, 0x24, 0x10], // mov %rax, 0x10(%rsp)
+        &[0x31, 0xc0],                   // xor %eax, %eax (kills %rax)
+    ]);
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f3.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f3.blocks[0].instructions[1].bytes,
+        vec![0x48, 0x89, 0x7c, 0x24, 0x10] // mov %rdi, 0x10(%rsp)
+    );
+
+    // 4. Forward copy folding into ALU: `mov %r9, %rax; add %rax, %rcx; mov $1, %eax`
+    //    -> `add %r9, %rcx; mov $1, %eax`.
+    let mut f4 = make_x86_single_block_fragment(&[
+        &[0x4c, 0x89, 0xc8],             // mov %r9, %rax
+        &[0x48, 0x01, 0xc1],             // add %rax, %rcx
+        &[0xb8, 0x01, 0x00, 0x00, 0x00], // mov $1, %eax (kills %rax)
+    ]);
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f4.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(f4.blocks[0].instructions[1].bytes, vec![0x4c, 0x01, 0xc9]); // add %r9, %rcx
+
+    // 5. Negative: `mov %r9, %rax; add %rax, %rcx` when `%rax` is live at block exit
+    //    -> MUST NOT fold away `mov %r9, %rax`.
+    let mut f5 = make_x86_single_block_fragment(&[
+        &[0x4c, 0x89, 0xc8], // mov %r9, %rax
+        &[0x48, 0x01, 0xc1], // add %rax, %rcx
+    ]);
+    let f5_before = f5.bytes.clone();
+    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f5.bytes, f5_before);
+}

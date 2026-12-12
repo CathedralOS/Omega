@@ -397,7 +397,7 @@ impl MatrixClass {
         match self {
             Self::Gpr64 | Self::Float32 | Self::Float64 => (8, 8),
             Self::Vector128 => (16, 16),
-            Self::Vector256 => (32, 32),
+            Self::Vector256 => (32, 16),
         }
     }
 
@@ -1499,18 +1499,6 @@ fn diamond_branch_end_of_block_spill_and_remat_share_single_reload_across_all_si
                     policy,
                     &dom,
                 );
-                if matches!(class, MatrixClass::Vector256) {
-                    // On x86-64, 32-byte-aligned `FrameAddress` aligns RSP via `and` and
-                    // clobbers `RFLAGS`, so reloading between `CompareI64Zero` and
-                    // `ConditionalBranchZero` must fail closed (`UnsupportedUse`) to
-                    // preserve live condition flags.
-                    assert_eq!(
-                        res.unwrap_err(),
-                        crate::allocation::RuntimeSpillError::UnsupportedUse,
-                        "{target:?} {class:?} {policy:?}: 32B-aligned FrameAddress reload must not clobber live RFLAGS"
-                    );
-                    continue;
-                }
                 let (spilled, _crossed) = res.unwrap_or_else(|err| {
                     panic!("{target:?} {class:?} {policy:?}: diamond spill failed: {err:?}")
                 });

@@ -159,8 +159,8 @@ impl SpillWidth {
         match self {
             SpillWidth::Word => (8, 8),
             SpillWidth::Packed128 => (16, 16),
-            SpillWidth::Packed256 => (32, 32),
-            SpillWidth::Packed512 => (64, 64),
+            SpillWidth::Packed256 => (32, 16),
+            SpillWidth::Packed512 => (64, 16),
         }
     }
 }
