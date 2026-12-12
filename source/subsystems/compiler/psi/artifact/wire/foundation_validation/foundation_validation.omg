@@ -265,6 +265,39 @@ public machine validate_boundary_application_operations(
         }
     }
 
+    machine lookup_demand(
+        sorted: @[u64],
+        needle: u64
+    ) -> u64
+        ensures result <= sorted.length
+    {
+        match sorted.length == 0u64 {
+            true -> 0u64,
+            false -> {
+                let first: u64 = sorted[0u64];
+                match needle < first {
+                    true -> sorted.length,
+                    false ->
+                        match needle == first {
+                            true -> 0u64,
+                            false -> {
+                                let last_idx: u64 = sorted.length - 1u64;
+                                let last: u64 = sorted[last_idx];
+                                match needle > last {
+                                    true -> sorted.length,
+                                    false ->
+                                        match needle == last {
+                                            true -> last_idx,
+                                            false -> bsearch_u64(sorted, needle, 0u64, sorted.length, 64u64)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
     machine scan_ops(
         sorted_demand_ops: @[u64],
         ops: @[OpEntry],
@@ -279,7 +312,7 @@ public machine validate_boundary_application_operations(
             true -> ERR_OK,
             false -> {
                 let op: OpEntry = ops[idx];
-                let pos: u64 = bsearch_u64(sorted_demand_ops, op.op_id, 0u64, sorted_demand_ops.length, 64u64);
+                let pos: u64 = lookup_demand(sorted_demand_ops, op.op_id);
                 match pos >= sorted_demand_ops.length {
                     true -> scan_ops(sorted_demand_ops, ops, found_scratch, idx + 1u64),
                     false ->
@@ -395,6 +428,46 @@ public machine validate_callback_registrars(
         }
     }
 
+    machine pair_eq(
+        a: RegistrarPair,
+        b: RegistrarPair
+    ) -> bool {
+        a.machine_id == b.machine_id && a.op_id == b.op_id
+    }
+
+    machine lookup_registrar(
+        sorted: @[RegistrarPair],
+        target: RegistrarPair
+    ) -> u64
+        ensures result <= sorted.length
+    {
+        match sorted.length == 0u64 {
+            true -> 0u64,
+            false -> {
+                let first: RegistrarPair = sorted[0u64];
+                match pair_lt(target, first) {
+                    true -> sorted.length,
+                    false ->
+                        match pair_eq(target, first) {
+                            true -> 0u64,
+                            false -> {
+                                let last_idx: u64 = sorted.length - 1u64;
+                                let last: RegistrarPair = sorted[last_idx];
+                                match pair_lt(last, target) {
+                                    true -> sorted.length,
+                                    false ->
+                                        match pair_eq(target, last) {
+                                            true -> last_idx,
+                                            false -> bsearch_pair(sorted, target, 0u64, sorted.length, 64u64)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
     machine scan_ops(
         registrars: @[RegistrarPair],
         ops: @[OpEntry],
@@ -417,7 +490,7 @@ public machine validate_callback_registrars(
                             true -> scan_ops(registrars, ops, matched, idx + 1u64, remaining),
                             false -> {
                                 let target: RegistrarPair = RegistrarPair { machine_id: op.machine_id, op_id: op.op_id };
-                                let pos: u64 = bsearch_pair(registrars, target, 0u64, registrars.length, 64u64);
+                                let pos: u64 = lookup_registrar(registrars, target);
                                 match pos >= registrars.length {
                                     true -> scan_ops(registrars, ops, matched, idx + 1u64, remaining),
                                     false ->
@@ -529,6 +602,45 @@ public machine validate_service_parent_graph(
         }
     }
 
+    machine lookup_service(
+        services: @[ServiceNode],
+        id: u64
+    ) -> u64
+        ensures result <= services.length
+    {
+        match services.length == 0u64 {
+            true -> 0u64,
+            false -> {
+                let first_id: u64 = services[0u64].id;
+                match id < first_id {
+                    true -> services.length,
+                    false ->
+                        match id == first_id {
+                            true -> 0u64,
+                            false -> {
+                                let last_idx: u64 = services.length - 1u64;
+                                let last_id: u64 = services[last_idx].id;
+                                match id > last_id {
+                                    true -> services.length,
+                                    false ->
+                                        match id == last_id {
+                                            true -> last_idx,
+                                            false -> {
+                                                let probe: u64 = id - 1u64;
+                                                match probe < services.length && services[probe].id == id {
+                                                    true -> probe,
+                                                    false -> find_service(services, id, 0u64, services.length, 64u64)
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
     machine run_dfs(
         services: @[ServiceNode],
         parents_pool: @[u64],
@@ -597,7 +709,7 @@ public machine validate_service_parent_graph(
                                                 true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, fuel - 1u64),
                                                 false -> {
                                                     let parent_id: u64 = parents_pool[p_pos];
-                                                    let parent_slot: u64 = find_service(services, parent_id, 0u64, services.length, 64u64);
+                                                    let parent_slot: u64 = lookup_service(services, parent_id);
                                                     match parent_slot >= services.length {
                                                         true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, fuel - 1u64),
                                                         false -> {
@@ -726,7 +838,7 @@ public machine validate_service_parent_graph(
             true -> ERR_OK,
             false -> {
                 let parent_id: u64 = pool[decl_start + idx];
-                let parent_slot: u64 = find_service(services, parent_id, 0u64, services.length, 64u64);
+                let parent_slot: u64 = lookup_service(services, parent_id);
                 match parent_slot >= services.length {
                     true -> check_node_closure(services, pool, decl_start, decl_count, idx + 1u64),
                     false -> {

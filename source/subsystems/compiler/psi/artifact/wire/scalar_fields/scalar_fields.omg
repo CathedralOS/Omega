@@ -64,7 +64,8 @@ data EdgeScan [copy] {
     next_p_len: u64;
 }
 
-// Binary search over sorted `FieldQualRow` slice; returns `rows.length` when absent.
+// O(1) empty/range/endpoint fast path with binary search over sorted
+// `FieldQualRow` slice; returns `rows.length` when absent.
 public machine find_field_qual_row(
     sorted_rows: @[FieldQualRow],
     field_id: u64
@@ -73,7 +74,28 @@ public machine find_field_qual_row(
 {
     match sorted_rows.length == 0u64 {
         true -> 0u64,
-        false -> bsearch(sorted_rows, field_id, 0u64, sorted_rows.length, 64u64)
+        false -> {
+            let first: u64 = sorted_rows[0u64].field_id;
+            match field_id < first {
+                true -> sorted_rows.length,
+                false ->
+                    match field_id == first {
+                        true -> 0u64,
+                        false -> {
+                            let last_idx: u64 = sorted_rows.length - 1u64;
+                            let last: u64 = sorted_rows[last_idx].field_id;
+                            match field_id > last {
+                                true -> sorted_rows.length,
+                                false ->
+                                    match field_id == last {
+                                        true -> last_idx,
+                                        false -> bsearch(sorted_rows, field_id, 0u64, sorted_rows.length, 64u64)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
     }
 
     machine bsearch(

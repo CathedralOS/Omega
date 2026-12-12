@@ -47,6 +47,12 @@ public machine test_write_and_reference_presentation()
     let actual_ok: [u64; 2] = [50u64, 100u64];
     let actual_miss: [u64; 1] = [50u64];
 
+    require_true(|sf|::find_field_qual_row(@rows[..], 5u64) == 2u64);
+    require_true(|sf|::find_field_qual_row(@rows[..], 10u64) == 0u64);
+    require_true(|sf|::find_field_qual_row(@rows[..], 15u64) == 2u64);
+    require_true(|sf|::find_field_qual_row(@rows[..], 20u64) == 1u64);
+    require_true(|sf|::find_field_qual_row(@rows[..], 99u64) == 2u64);
+    require_true(|sf|::find_field_qual_row(@empty_rows[..], 10u64) == 0u64);
     require_true(|sf|::validate_write(@rows[..], @req_pool[..], 99u64, false, false, @actual_miss[..]) == |sf|::ERR_OK);
     require_true(|sf|::validate_write(@rows[..], @req_pool[..], 10u64, true, true, @actual_ok[..]) == |sf|::ERR_OK);
     require_true(|sf|::validate_write(@rows[..], @req_pool[..], 10u64, true, true, @actual_miss[..]) == |sf|::ERR_WRITE_LACKS_DOMAIN);

@@ -28,6 +28,34 @@ impl<'a> From<&'a TerminalModule> for StructuralCatalog<'a> {
 fn has_structural_type(catalog: &StructuralCatalog<'_>, id: StructuralTypeId) -> bool {
     terminal_psi::find_structural_type(catalog.structural_types, id).is_some()
 }
+fn contains_sorted_structural_type(sorted: &[StructuralTypeId], target: StructuralTypeId) -> bool {
+    let Some(&first) = sorted.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let last = sorted[sorted.len() - 1];
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    sorted.binary_search(&target).is_ok()
+}
+
 pub(crate) fn validate_type_shape(
     module: &TerminalModule,
     declaration: &StructuralTypeDeclaration,
@@ -171,8 +199,8 @@ pub(crate) fn validate_catalog_type_shape(
                 fields.iter().map(|field| field.identity),
                 "structural field identity",
             )?;
-            let allow_attachment_erased = !attachment_storage.is_empty()
-                && attachment_storage.binary_search(&declaration.id).is_ok();
+            let allow_attachment_erased =
+                contains_sorted_structural_type(attachment_storage, declaration.id);
             let mut destinations = Vec::new();
             for field in fields {
                 match (storage, field.storage.as_ref()) {

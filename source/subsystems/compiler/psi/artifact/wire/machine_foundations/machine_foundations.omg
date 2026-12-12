@@ -585,6 +585,34 @@ public machine validate_operation_result_slots(
         }
     }
 
+    machine lookup_producer(
+        ops: @[OpProducerSpec],
+        needle: u64
+    ) -> u64
+        ensures result <= ops.length
+    {
+        match ops.length == 0u64 {
+            true -> 0u64,
+            false -> {
+                let first: u64 = ops[0u64].op_id;
+                match needle < first {
+                    true -> ops.length,
+                    false ->
+                        match needle == first {
+                            true -> 0u64,
+                            false -> {
+                                let last: u64 = ops[ops.length - 1u64].op_id;
+                                match needle > last {
+                                    true -> ops.length,
+                                    false -> lower_bound(ops, needle, 0u64, ops.length, 64u64)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
     machine walk(
         slots: @[StructuralSlotSpec],
         sorted_ops: @[OpProducerSpec],
@@ -600,7 +628,7 @@ public machine validate_operation_result_slots(
                 match s.kind != SLOT_OPERATION_RESULT {
                     true -> walk(slots, sorted_ops, idx + 1u64),
                     false -> {
-                        let pos: u64 = lower_bound(sorted_ops, s.owner_id, 0u64, sorted_ops.length, 64u64);
+                        let pos: u64 = lookup_producer(sorted_ops, s.owner_id);
                         match pos >= sorted_ops.length {
                             true -> ERR_OP_RESULT_NO_PRODUCER,
                             false -> {

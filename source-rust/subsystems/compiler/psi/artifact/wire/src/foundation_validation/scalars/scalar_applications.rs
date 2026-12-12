@@ -156,7 +156,7 @@ pub(crate) fn validate(
             .map(|(_, owner)| *owner)
             .collect()
     };
-    if pending.len() > 1 {
+    if pending.len() > 1 && !pending.windows(2).all(|pair| pair[0] < pair[1]) {
         if !pending.is_sorted() {
             pending.sort_unstable();
         }
@@ -171,7 +171,7 @@ pub(crate) fn validate(
                 return malformed("layout call condition has no exact declaration owner");
             };
             let mut matched = 0usize;
-            if pending.binary_search(&owner).is_ok() {
+            if contains_sorted_pending(&pending, owner) {
                 for condition in conditions.predicates() {
                     if *condition == expected {
                         matched += 1;
@@ -193,7 +193,7 @@ pub(crate) fn validate(
             let ScalarConditionSubject::Declaration(owner) = expected.subject else {
                 return malformed("array extent literal condition has no exact declaration owner");
             };
-            if pending.binary_search(&owner).is_err()
+            if !contains_sorted_pending(&pending, owner)
                 || !conditions.predicates().contains(&expected)
             {
                 return malformed("array literal lost its exact pending target extent condition");
@@ -211,7 +211,7 @@ pub(crate) fn validate(
             for expected in terminal_semantics::target_scalar_ranges_in(analyses, machine, &types)
                 .map_err(CodecError::MalformedStructuralFoundation)?
             {
-                if pending.binary_search(&expected.owner).is_err()
+                if !contains_sorted_pending(&pending, expected.owner)
                     || !conditions
                         .ranges()
                         .iter()
@@ -274,6 +274,26 @@ pub(crate) fn validate(
     Ok(())
 }
 
+fn contains_sorted_pending<T: Copy + Ord>(values: &[T], target: T) -> bool {
+    let Some(&first) = values.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let last = values[values.len() - 1];
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
+    values.binary_search(&target).is_ok()
+}
+
 fn validate_operator_association(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
@@ -288,22 +308,34 @@ fn validate_operator_association(
         return malformed("proof scope operator differs from its emitted requirement");
     }
     let demands = &module.interfaces.boundary_application_demands;
-    if demands.is_empty() {
+    let Some(first_demand) = demands.first() else {
         return Ok(());
-    }
+    };
     let demands_sorted = demands
         .windows(2)
         .all(|pair| pair[0].terminal_operation() < pair[1].terminal_operation());
+    let first_op = first_demand.terminal_operation();
+    let last_demand = &demands[demands.len() - 1];
+    let last_op = last_demand.terminal_operation();
     for operation in module.operations() {
         if !matches!(operation.kind, terminal_psi::OperationKind::BoundaryCall { boundary: called, .. } if called == boundary.id)
         {
             continue;
         }
         let demand = if demands_sorted {
-            demands
-                .binary_search_by_key(&operation.id, |demand| demand.terminal_operation())
-                .ok()
-                .map(|index| &demands[index])
+            let op_id = operation.id;
+            if op_id < first_op || op_id > last_op {
+                None
+            } else if op_id == first_op {
+                Some(first_demand)
+            } else if op_id == last_op {
+                Some(last_demand)
+            } else {
+                demands
+                    .binary_search_by_key(&op_id, |demand| demand.terminal_operation())
+                    .ok()
+                    .map(|index| &demands[index])
+            }
         } else {
             demands
                 .iter()
