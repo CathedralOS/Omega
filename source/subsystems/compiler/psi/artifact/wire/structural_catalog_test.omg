@@ -1,0 +1,155 @@
+use structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/structural_fields.omg as paths;
+use {psi_declaration_encoding}/error.omg as codec;
+
+public trait StructuralCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_structural_catalog_boundaries()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    // One wrapped packed record with Truth followed by an address scalar.
+    let bytes: @[u8] = "\xff\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0\xaa";
+    mutable rows: [|catalog|::StructuralRow; 2];
+    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 1, @mutable rows[..], @mutable scratch[..]);
+    require_true(read.status == |codec|::CODEC_OK && read.type_count == 2 && read.next == 71);
+    require_true(rows[0].start == 5 && rows[0].payload_end == 34 && rows[0].clause_count == 1 && rows[0].end == 43);
+    require_true(rows[1].start == rows[0].end && rows[1].header.type_id == 2 && rows[1].end == read.next);
+    require_true(rows[1].payload_end == read.next && rows[1].clause_count == 0);
+    let small: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 1, @mutable rows[0..1], @mutable scratch[..]);
+    require_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small.type_count == 0 && small.next == 1);
+    let truncated: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[0..70], 1, @mutable rows[..], @mutable scratch[..]);
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.type_count == 0 && truncated.next == 1);
+    let empty: |catalog|::CatalogResult = |catalog|::decode_structural_catalog("\0\0\0\0", 0, @mutable rows[0..0], @mutable scratch[..]);
+    require_true(empty.status == |codec|::CODEC_OK && empty.type_count == 0 && empty.next == 4);
+}
+
+public machine test_nested_case_fields_and_requirements()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    // Target sum, one direct bool, one case containing a structural
+    // field, and one trailing requirement. Check each boundary in turn.
+    mutable bytes: [u8; 116];
+    bytes[0] = 1; // type count
+    bytes[5] = 1; // type ID
+    bytes[13] = 2; // identity
+    bytes[22] = 1; // no-code affine cleanup
+    bytes[25] = 1; // multiplicity
+    bytes[27] = 23; // target sum with requirements
+    bytes[32] = 1; // direct field count
+    bytes[36] = 9; // field ID
+    bytes[44] = 2; // identity
+    bytes[48] = 3; // declaration
+    bytes[52] = 1; // relevance
+    bytes[54] = 1; // scalar
+    bytes[55] = 1; // bool
+    bytes[56] = 1; // case count
+    bytes[64] = 5; // case ID
+    bytes[72] = 4; // identity
+    bytes[76] = 1; // case field count
+    bytes[80] = 8; // field ID
+    bytes[88] = 2; // identity
+    bytes[92] = 3; // declaration
+    bytes[96] = 1; // relevance
+    bytes[98] = 2; // structural field
+    bytes[99] = 1; // referenced type
+    bytes[107] = 1; // requirement count
+    bytes[111] = 1; // term count
+    bytes[115] = 1; // Truth
+    mutable rows: [|catalog|::StructuralRow; 1];
+    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..]);
+    require_true(read.status == |codec|::CODEC_OK && read.next == 116 && read.type_count == 1);
+    require_true(rows[0].case_count == 1 && rows[0].field_count == 2 && rows[0].payload_end == 107 && rows[0].clause_count == 1);
+    bytes[107] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[99] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    bytes[98] = 255;
+    check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
+    bytes[64] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    bytes[22] = 2;
+    check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+}
+
+public machine test_structural_shape_payload_boundaries()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    // Reuse a single header to distinguish a literal zero array extent
+    // from an invalid zero application ID and the two access encodings.
+    mutable bytes: [u8; 45];
+    bytes[0] = 1; // type count
+    bytes[5] = 1; // type ID
+    bytes[13] = 2; // identity
+    bytes[22] = 1; // no-code affine cleanup
+    bytes[25] = 1; // multiplicity
+    bytes[27] = 2; // fixed array
+    bytes[28] = 1; // element type
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[36] = 1;
+    check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    bytes[37] = 3;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[36] = 2;
+    check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
+    bytes[27] = 7;
+    check_status(@bytes[0..37], |codec|::CODEC_OK);
+    bytes[27] = 8;
+    check_status(@bytes[0..37], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    bytes[36] = 0;
+    check_status(@bytes[0..37], |codec|::CODEC_OK);
+    bytes[36] = 1;
+    check_status(@bytes[0..38], |codec|::CODEC_OK);
+    bytes[37] = 0;
+    check_status(@bytes[0..38], |codec|::CODEC_ERR_INVALID_TAG);
+    bytes[27] = 4;
+    check_status(@bytes[0..30], |codec|::CODEC_OK);
+    bytes[27] = 21;
+    check_status(@bytes[0..32], |codec|::CODEC_OK);
+    bytes[28] = 0;
+    check_status(@bytes[0..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[27] = 19;
+    check_status(@bytes[0..28], |codec|::CODEC_OK);
+    bytes[27] = 5;
+    check_status(@bytes[0..36], |codec|::CODEC_OK);
+    bytes[27] = 13;
+    check_status(@bytes[0..36], |codec|::CODEC_OK);
+    bytes[27] = 16;
+    check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
+}
+
+machine check_status(
+    bytes: @[u8],
+    expected: u8
+)
+    crashes? Trap
+{
+    mutable rows: [|catalog|::StructuralRow; 1];
+    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 0, @mutable rows[..], @mutable scratch[..]);
+    require_true(read.status == expected);
+    match expected == |codec|::CODEC_OK {
+        true -> require_true(read.type_count == 1 && read.next == bytes.length),
+        false -> require_true(read.type_count == 0 && read.next == 0)
+    };
+}

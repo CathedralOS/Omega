@@ -1,0 +1,302 @@
+// The structural type list immediately follows named declarations. Index
+// immutable rows without admitting the graph or discharging any obligations.
+use structural_type_wire/structural_type_wire.omg as types;
+use structural_field_wire/structural_field_wire.omg as fields;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/structural_fields.omg as paths;
+use {psi_declaration_encoding}/structural_requirements.omg as clauses;
+
+public data StructuralRow [copy] {
+    start: u64;
+    header: |types|::DeclarationHeader;
+    // Payload starts at header.shape.offset. Any ordered requires list
+    // occupies [payload_end, end). Field totals include case payloads.
+    payload_end: u64;
+    end: u64;
+    field_count: u64;
+    case_count: u64;
+    clause_count: u64;
+}
+
+public data CatalogResult [copy] {
+    status: u8;
+    type_count: u64;
+    next: u64;
+}
+
+// Only a successful result publishes rows. Scratch is reused across paths.
+public machine decode_structural_catalog(
+    bytes: @[u8],
+    offset: u64,
+    out: @mutable [StructuralRow],
+    scratch: @mutable [|paths|::CanonicalStructuralSegment]
+) -> CatalogResult {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1);
+    transition {
+        count.status != |codec|::CODEC_OK -> CatalogResult { status: count.status, type_count: 0, next: offset },
+        count.value > out.length -> CatalogResult {
+                status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                type_count: 0,
+                next: offset
+            },
+        _ -> {
+            let status: u8 = rows(@mutable reader, bytes, out, scratch, 0, count.value);
+            match status == |codec|::CODEC_OK {
+                true -> CatalogResult { status: status, type_count: count.value, next: reader.offset },
+                false -> CatalogResult { status: status, type_count: 0, next: offset }
+            }
+        }
+    }
+}
+
+machine rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    out: @mutable [StructuralRow],
+    scratch: @mutable [|paths|::CanonicalStructuralSegment],
+    index: u64,
+    count: u64
+) -> u8
+    requires index <= count && count <= out.length
+    terminates by count - index
+{
+    match index == count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let status: u8 = read_row(reader, bytes, @mutable out[index], scratch);
+            match status == |codec|::CODEC_OK {
+                false -> status,
+                true -> rows(reader, bytes, out, scratch, index + 1, count)
+            }
+        }
+    }
+}
+
+machine read_row(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: @mutable StructuralRow,
+    scratch: @mutable [|paths|::CanonicalStructuralSegment]
+) -> u8 {
+    row.start = reader.offset;
+    let header: u32 = |types|::decode_declaration_header(bytes, reader.offset, @mutable row.header);
+    transition {
+        header == |types|::ERR_UNEXPECTED_END -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        header == |types|::ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
+        header == |types|::ERR_ZERO_IDENTITY -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        header == |types|::ERR_RECORD_WRAPPER_INNER -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        header != |types|::OK -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            reader.offset = row.header.shape.offset;
+            row.field_count = 0;
+            row.case_count = 0;
+            row.clause_count = 0;
+            let status: u8 = payload(reader, bytes, row);
+            row.payload_end = reader.offset;
+            transition {
+                status != |codec|::CODEC_OK -> status,
+                row.header.shape.declares_requires -> {
+                    let tail: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(reader, bytes, scratch);
+                    row.clause_count = tail.clause_count;
+                    row.end = tail.end;
+                    tail.status
+                },
+                _ -> {
+                    row.end = reader.offset;
+                    |codec|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
+machine payload(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: @mutable StructuralRow
+) -> u8 {
+    let tag: u8 = row.header.shape.shape_tag;
+    transition {
+        tag == |types|::TAG_RECORD_PACKED -> field_list(reader, bytes, row),
+        tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES -> case_list(reader, bytes, row),
+        tag == |types|::TAG_FIXED_ARRAY -> fixed_array(reader, bytes),
+        tag == |types|::TAG_REFERENCE || tag == |types|::TAG_ELEMENT_VIEW -> reference(reader, bytes, tag == |types|::TAG_ELEMENT_VIEW),
+        tag == |types|::TAG_PRIMITIVE_SCALAR -> |places|::decode_scalar_type_wire(reader, bytes).status,
+        tag == |types|::TAG_BYTE_SEQUENCE -> {
+            let carrier: |fields|::DecodeCarrier = |fields|::decode_byte_sequence_carrier(bytes, reader.offset);
+            transition {
+                carrier.code == |fields|::ERR_UNEXPECTED_END -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                carrier.code != |fields|::OK -> |codec|::CODEC_ERR_INVALID_TAG,
+                _ -> {
+                    reader.offset = carrier.offset;
+                    |codec|::CODEC_OK
+                }
+            }
+        },
+        tag == |types|::TAG_MIXED || tag == |types|::TAG_RECORD_TARGET_LAYOUT || tag == |types|::TAG_TARGET_SUM || tag == |types|::TAG_TARGET_SUM_WITH_REQUIRES -> {
+            let layout: u8 = match tag == |types|::TAG_MIXED {
+                true -> |codec|::CODEC_OK,
+                false -> |wire|::read_u32(reader, bytes).status
+            };
+            match layout == |codec|::CODEC_OK {
+                false -> layout,
+                true -> {
+                    let status: u8 = field_list(reader, bytes, row);
+                    match status == |codec|::CODEC_OK && tag != |types|::TAG_RECORD_TARGET_LAYOUT {
+                        false -> status,
+                        true -> case_list(reader, bytes, row)
+                    }
+                }
+            }
+        },
+        tag == |types|::TAG_OPAQUE -> |codec|::CODEC_OK,
+        tag == |types|::TAG_BORROWING_OPAQUE -> {
+            let lifetimes: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            transition {
+                lifetimes.status != |codec|::CODEC_OK -> lifetimes.status,
+                lifetimes.value == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> |codec|::CODEC_OK
+            }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+// ElementView uses Optional<Access> (a presence flag then an access tag).
+// Byte-sequence carriers instead use zero as the absent access tag.
+machine reference(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    optional: bool
+) -> u8 {
+    let referent: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition {
+        referent.status != |codec|::CODEC_OK -> referent.status,
+        !optional -> access(reader, bytes),
+        _ -> {
+            let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            transition {
+                present.status != |codec|::CODEC_OK || !present.value -> present.status,
+                _ -> access(reader, bytes)
+            }
+        }
+    }
+
+    machine access(
+        position: @mutable |wire|::WireReader,
+        input: @[u8]
+    ) -> u8 {
+        let tag: |wire|::ReadU8Result = |wire|::read_u8(position, input);
+        transition {
+            tag.status != |codec|::CODEC_OK -> tag.status,
+            tag.value >= |fields|::TAG_ACCESS_OWNED && tag.value <= |fields|::TAG_ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_OK,
+            _ -> |codec|::CODEC_ERR_INVALID_TAG
+        }
+    }
+}
+
+machine fixed_array(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let element: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    match element.status == |codec|::CODEC_OK {
+        false -> element.status,
+        true -> {
+            let extent: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                extent.status != |codec|::CODEC_OK -> extent.status,
+                extent.value == |types|::EXTENT_LITERAL -> |wire|::read_u64(reader, bytes).status,
+                extent.value == |types|::EXTENT_APPLICATION -> |wire|::read_id(reader, bytes).status,
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+machine field_list(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: @mutable StructuralRow
+) -> u8 {
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
+    transition {
+        count.status != |codec|::CODEC_OK -> count.status,
+        count.value > 18446744073709551615u64 - row.field_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+        _ -> {
+            row.field_count = row.field_count + count.value;
+            read_fields(reader, bytes, count.value)
+        }
+    }
+}
+
+machine read_fields(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    match remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            mutable field: |fields|::FieldDeclaration;
+            let status: u8 = |fields|::decode_field(bytes, reader.offset, @mutable field);
+            match status == |codec|::CODEC_OK {
+                false -> status,
+                true -> {
+                    reader.offset = field.end;
+                    read_fields(reader, bytes, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine case_list(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: @mutable StructuralRow
+) -> u8 {
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
+    match count.status == |codec|::CODEC_OK {
+        false -> count.status,
+        true -> {
+            row.case_count = count.value;
+            read_cases(reader, bytes, row, count.value)
+        }
+    }
+}
+
+machine read_cases(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: @mutable StructuralRow,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    match remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let declaration: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            let case_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let identity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            transition {
+                declaration.status != |codec|::CODEC_OK -> declaration.status,
+                case_id.status != |codec|::CODEC_OK -> case_id.status,
+                identity.status != |codec|::CODEC_OK -> identity.status,
+                _ -> {
+                    let status: u8 = field_list(reader, bytes, row);
+                    match status == |codec|::CODEC_OK {
+                        false -> status,
+                        true -> read_cases(reader, bytes, row, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}

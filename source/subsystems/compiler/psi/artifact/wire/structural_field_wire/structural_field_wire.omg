@@ -5,6 +5,11 @@
 // ByteSequencePredicateSet non-empty bitmasks, StructuralFieldDeclaration
 // headers, and StructuralFieldType tags (1..=11).
 
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/structural_fields.omg as formats;
+use {psi_declaration_encoding}/wire.omg;
+
 public const OK: u32 = 0u32;
 public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
 public const ERR_UNEXPECTED_END: u32 = 2u32;
@@ -103,6 +108,158 @@ public data DecodePredicateByteSeq [copy] {
     code: u32;
     offset: u64;
     value: PredicateByteSeqRecord;
+}
+
+// The enclosing record carries storage after the field declaration.
+public data FieldType [copy] {
+    case Scalar(value: |places|::ScalarTypeWire);
+    case Structural(type_id: u64);
+    case Erased(identity: u32);
+    case IeeeFloat(format: u8);
+    case ByteSequence(carrier: ByteSequenceCarrierRecord);
+    case PredicateByteSequence(value: PredicateByteSeqRecord);
+    case Atomic(value: |places|::ScalarTypeWire);
+    case ErasedScalar(identity: u32, value: |places|::ScalarTypeWire);
+}
+
+public data FieldDeclaration [copy] {
+    header: StructuralFieldHeader;
+    field_type: FieldType;
+    end: u64;
+}
+
+// Return declaration codec statuses throughout, including the older field
+// helpers whose local status numbering differs from the shared reader's.
+machine field_error(
+    code: u32
+) -> u8 {
+    transition {
+        code == ERR_UNEXPECTED_END -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        code == ERR_ZERO_IDENTITY -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        code == ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine decode_field(
+    bytes: @[u8],
+    offset: u64,
+    out: @mutable FieldDeclaration
+) -> u8 {
+    let header: DecodeStructuralFieldHeader = decode_structural_field_header(bytes, offset);
+    match header.code == OK {
+        false -> field_error(header.code),
+        true -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: header.offset };
+            mutable payload: FieldType;
+            let status: u8 = decode_field_type(@mutable reader, bytes, @mutable payload);
+            match status == |codec|::CODEC_OK {
+                true -> {
+                    out.header = header.value;
+                    out.field_type = payload;
+                    out.end = reader.offset;
+                },
+                false -> {}
+            };
+            status
+        }
+    }
+}
+
+// Scalar restrictions and atomic residents also use this tagged payload
+// without an enclosing field header. Bounded and refined forms require
+// additional range or proposition checks and are refused here.
+public machine decode_field_type(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    out: @mutable FieldType
+) -> u8 {
+    let start: u64 = reader.offset;
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        tag.status != |codec|::CODEC_OK -> tag.status,
+        tag.value == TAG_FIELD_SCALAR || tag.value == TAG_FIELD_ATOMIC -> scalar(reader, bytes, tag.value, 0, out),
+        tag.value == TAG_FIELD_STRUCTURAL -> {
+            let type_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match type_id.status == |codec|::CODEC_OK {
+                false -> type_id.status,
+                true -> {
+                    $out = FieldType::Structural { type_id: type_id.value };
+                    |codec|::CODEC_OK
+                }
+            }
+        },
+        tag.value == TAG_FIELD_ERASED_PLAIN || tag.value == TAG_FIELD_ERASED_SCALAR -> {
+            let identity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            transition {
+                identity.status != |codec|::CODEC_OK -> identity.status,
+                tag.value == TAG_FIELD_ERASED_SCALAR -> scalar(reader, bytes, tag.value, identity.value, out),
+                _ -> {
+                    $out = FieldType::Erased { identity: identity.value };
+                    |codec|::CODEC_OK
+                }
+            }
+        },
+        tag.value == TAG_FIELD_IEEE_FLOAT -> {
+            let format: |wire|::ReadU8Result = |formats|::decode_ieee_float_format(reader, bytes);
+            match format.status == |codec|::CODEC_OK {
+                false -> format.status,
+                true -> {
+                    $out = FieldType::IeeeFloat { format: format.value };
+                    |codec|::CODEC_OK
+                }
+            }
+        },
+        tag.value == TAG_FIELD_BYTE_SEQUENCE -> {
+            let carrier: DecodeCarrier = decode_byte_sequence_carrier(bytes, reader.offset);
+            match carrier.code == OK {
+                false -> field_error(carrier.code),
+                true -> {
+                    reader.offset = carrier.offset;
+                    $out = FieldType::ByteSequence { carrier: carrier.value };
+                    |codec|::CODEC_OK
+                }
+            }
+        },
+        tag.value == TAG_FIELD_PREDICATE_BYTE_SEQUENCE -> {
+            let predicate: DecodePredicateByteSeq = decode_predicate_byte_sequence_field(bytes, start);
+            match predicate.code == OK {
+                false -> field_error(predicate.code),
+                true -> {
+                    reader.offset = predicate.offset;
+                    $out = FieldType::PredicateByteSequence { value: predicate.value };
+                    |codec|::CODEC_OK
+                }
+            }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine scalar(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    tag: u8,
+    identity: u32,
+    out: @mutable FieldType
+) -> u8 {
+    let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+    transition {
+        decoded.status != |codec|::CODEC_OK -> decoded.status,
+        tag == TAG_FIELD_SCALAR -> {
+            $out = FieldType::Scalar { value: decoded.value };
+            |codec|::CODEC_OK
+        },
+        tag == TAG_FIELD_ATOMIC -> {
+            $out = FieldType::Atomic { value: decoded.value };
+            |codec|::CODEC_OK
+        },
+        tag == TAG_FIELD_ERASED_SCALAR -> {
+            $out = FieldType::ErasedScalar { identity: identity, value: decoded.value };
+            |codec|::CODEC_OK
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
 }
 
 public machine write_u8(

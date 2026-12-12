@@ -1,5 +1,4 @@
 use structural_field_wire.omg as sfw;
-use field_declarations.omg as declarations;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/wire.omg;
 
@@ -27,21 +26,21 @@ public machine test_declared_field_payloads()
 {
     // Two Rust field declarations with inline carriers and distinct type families.
     let bytes: @[u8] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\xba\0\0\0\x01\x01\x2d\0\0\0\0\0\0\0\x01\x02\x03\x40\0\x6f\0\0\0\0\0\0\0\xae\0\0\0\x7f\x01\0\0\x01\x01\x2a\0\0\0\0\0\0\0\x07\x01\x02\x01";
-    mutable row: |declarations|::FieldDeclaration;
-    assert_true(|declarations|::decode_field(bytes, 0, @mutable row) == |codec|::CODEC_OK);
+    mutable row: |sfw|::FieldDeclaration;
+    assert_true(|sfw|::decode_field(bytes, 0, @mutable row) == |codec|::CODEC_OK);
     assert_true(row.end == 31 && row.header.field_id == 1 && row.header.identity == 1 && row.header.declaration_identity == 186);
     assert_true(row.header.has_inline_carrier && row.header.inline_carrier == 45);
     match row.field_type {
-        |declarations|::FieldType::Scalar { value } -> assert_true(value.tag == 2 && value.sub_tag == 3 && value.width_bits == 64),
+        |sfw|::FieldType::Scalar { value } -> assert_true(value.tag == 2 && value.sub_tag == 3 && value.width_bits == 64),
         _ -> {
             crash Trap;
         }
     };
     let next: u64 = row.end;
-    assert_true(|declarations|::decode_field(bytes, next, @mutable row) == |codec|::CODEC_OK);
+    assert_true(|sfw|::decode_field(bytes, next, @mutable row) == |codec|::CODEC_OK);
     assert_true(row.end == bytes.length && row.header.field_id == 111 && row.header.inline_carrier == 42);
     match row.field_type {
-        |declarations|::FieldType::PredicateByteSequence { value } ->
+        |sfw|::FieldType::PredicateByteSequence { value } ->
             assert_true(value.carrier.tag == |sfw|::TAG_CARRIER_BORROWED_VIEW && value.carrier.access == |sfw|::TAG_ACCESS_SHARED_BORROW && value.predicate_bits == |sfw|::PRED_BIT_VALID_UTF8),
         _ -> {
             crash Trap;
@@ -55,45 +54,45 @@ public machine test_field_type_variants()
 {
     let bytes: @[u8] = "\x02\x15\0\0\0\0\0\0\0\x03\0\0\0\0\x04\x02\x05\x02\0\x01\0\0\0\0\0\0\x08\x01\x0b\x32\0\0\0\x02\x01\x18\0";
     mutable reader: |wire|::WireReader = |wire|::reader_new();
-    mutable payload: |declarations|::FieldType;
-    assert_true(|declarations|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    mutable payload: |sfw|::FieldType;
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
     match payload {
-        |declarations|::FieldType::Structural { type_id } -> assert_true(type_id == 21),
+        |sfw|::FieldType::Structural { type_id } -> assert_true(type_id == 21),
         _ -> {
             crash Trap;
         }
     };
-    assert_true(|declarations|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
     match payload {
-        |declarations|::FieldType::Erased { identity } -> assert_true(identity == 0),
+        |sfw|::FieldType::Erased { identity } -> assert_true(identity == 0),
         _ -> {
             crash Trap;
         }
     };
-    assert_true(|declarations|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
     match payload {
-        |declarations|::FieldType::IeeeFloat { format } -> assert_true(format == 2),
+        |sfw|::FieldType::IeeeFloat { format } -> assert_true(format == 2),
         _ -> {
             crash Trap;
         }
     };
-    assert_true(|declarations|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
     match payload {
-        |declarations|::FieldType::ByteSequence { carrier } -> assert_true(carrier.tag == |sfw|::TAG_CARRIER_BOUNDED_OWNED && carrier.capacity == 256),
+        |sfw|::FieldType::ByteSequence { carrier } -> assert_true(carrier.tag == |sfw|::TAG_CARRIER_BOUNDED_OWNED && carrier.capacity == 256),
         _ -> {
             crash Trap;
         }
     };
-    assert_true(|declarations|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
     match payload {
-        |declarations|::FieldType::Atomic { value } -> assert_true(value.tag == 1),
+        |sfw|::FieldType::Atomic { value } -> assert_true(value.tag == 1),
         _ -> {
             crash Trap;
         }
     };
-    assert_true(|declarations|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
     match payload {
-        |declarations|::FieldType::ErasedScalar { identity, value } -> assert_true(identity == 50 && value.sub_tag == 1 && value.width_bits == 24),
+        |sfw|::FieldType::ErasedScalar { identity, value } -> assert_true(identity == 50 && value.sub_tag == 1 && value.width_bits == 24),
         _ -> {
             crash Trap;
         }
@@ -105,11 +104,11 @@ public machine test_declared_field_refusals()
     satisfies StructuralFieldWireTests::run
     crashes? Trap
 {
-    mutable row: |declarations|::FieldDeclaration;
+    mutable row: |sfw|::FieldDeclaration;
     let short: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\x01\x02\x03\x40";
-    assert_true(|declarations|::decode_field(short, 0, @mutable row) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    assert_true(|declarations|::decode_field("\0\0\0\0\0\0\0\0", 0, @mutable row) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    assert_true(|declarations|::decode_field("\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x02", 0, @mutable row) == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    assert_true(|sfw|::decode_field(short, 0, @mutable row) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    assert_true(|sfw|::decode_field("\0\0\0\0\0\0\0\0", 0, @mutable row) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    assert_true(|sfw|::decode_field("\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x02", 0, @mutable row) == |codec|::CODEC_ERR_INVALID_BOOLEAN);
     reject("\x01\x02\x03\x81\0", |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
     reject("\x02\0\0\0\0\0\0\0\0", |codec|::CODEC_ERR_ZERO_IDENTITY);
     reject("\x04\x03", |codec|::CODEC_ERR_INVALID_TAG);
@@ -129,8 +128,8 @@ public machine test_declared_field_refusals()
         crashes? Trap
     {
         mutable reader: |wire|::WireReader = |wire|::reader_new();
-        mutable payload: |declarations|::FieldType;
-        assert_true(|declarations|::decode_field_type(@mutable reader, bytes, @mutable payload) == expected);
+        mutable payload: |sfw|::FieldType;
+        assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == expected);
     }
 }
 
