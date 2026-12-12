@@ -55,21 +55,40 @@ public machine test_edge_cleanup_and_passthrough_classification()
     assert_true(!|pre|::edge_is_passthrough(1u64, 0u64, 0u64));
     assert_true(!|pre|::edge_is_passthrough(0u64, 0u64, 1u64));
 
-    let op: |pre|::CallOwnerRow = |pre|::CallOwnerRow { kind: 0u64, edge_id: 0u64 };
-    let cl7: |pre|::CallOwnerRow = |pre|::CallOwnerRow { kind: 2u64, edge_id: 7u64 };
-    let cl9: |pre|::CallOwnerRow = |pre|::CallOwnerRow { kind: 2u64, edge_id: 9u64 };
-
-    // No cleanups -> status 0
-    let e0: |pre|::ExitCleanupResult = |pre|::single_exit_cleanup_edge([op, op, op, op], 2u64);
-    assert_true(e0.status == 0u64);
-
-    // Repeated same cleanup edge -> Unique(7)
-    let e1: |pre|::ExitCleanupResult = |pre|::single_exit_cleanup_edge([op, cl7, cl7, op], 3u64);
-    assert_true(e1.status == 1u64 && e1.edge_id == 7u64);
-
-    // Distinct cleanup edges -> Ambiguous (2)
-    let e2: |pre|::ExitCleanupResult = |pre|::single_exit_cleanup_edge([cl7, cl9, op, op], 2u64);
-    assert_true(e2.status == 2u64);
+    let cleanup: |pre|::CallOwnerRow = |pre|::CallOwnerRow { cleanup_edge: 7u64 };
+    let owners: [|pre|::CallOwnerRow; 6] = [
+        |pre|::CallOwnerRow { cleanup_edge: 0u64 },
+        cleanup,
+        cleanup,
+        cleanup,
+        cleanup,
+        |pre|::CallOwnerRow { cleanup_edge: 9u64 }
+    ];
+    assert_true(
+        match |pre|::single_exit_cleanup_edge(@owners[..0u64]) {
+            |pre|::ExitCleanupResult::None -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |pre|::single_exit_cleanup_edge(@owners[..1u64]) {
+            |pre|::ExitCleanupResult::None -> true,
+            _ -> false
+        }
+    );
+    let selected: |pre|::ExitCleanupResult = |pre|::single_exit_cleanup_edge(@owners[..5u64]);
+    assert_true(
+        match selected {
+            |pre|::ExitCleanupResult::Unique { edge_id as edge, first_index as first } -> edge == 7u64 && first == 1u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |pre|::single_exit_cleanup_edge(@owners[..]) {
+            |pre|::ExitCleanupResult::Ambiguous -> true,
+            _ -> false
+        }
+    );
 }
 
 public machine test_specialization_adoption_and_export_rules()

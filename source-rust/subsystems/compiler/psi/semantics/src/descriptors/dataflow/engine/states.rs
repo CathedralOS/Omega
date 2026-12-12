@@ -131,52 +131,56 @@ fn direct_call_in(calls: &[DescriptorInvocation]) -> Option<&DescriptorInvocatio
     .then_some(call)
 }
 
-fn edge_may_have_cleanup_calls_in(
-    calls: &[DescriptorInvocation],
-    edge: Option<semantic_vocabulary::EdgeId>,
-) -> bool {
-    let Some(edge) = edge else {
-        return false;
-    };
-    if calls.is_empty() {
-        return false;
-    }
-    let first = calls.partition_point(|call| {
-        call.owner
-            < DescriptorInvocationOwner::Cleanup {
-                edge,
-                action_ordinal: 0,
-            }
-    });
-    match calls.get(first) {
-        None => false,
-        Some(call) => match call.owner {
-            DescriptorInvocationOwner::Cleanup {
-                edge: owner_edge, ..
-            } => owner_edge == edge,
-            _ => true,
-        },
-    }
+/// The suffix starts at the first candidate for this edge. Application
+/// stops at the next edge and validates each owner before using it.
+pub(super) struct CleanupCalls<'a> {
+    pub(super) edge: semantic_vocabulary::EdgeId,
+    pub(super) candidates: &'a [DescriptorInvocation],
 }
 
-/// Returns the single cleanup edge at a normal exit, `Ok(None)` if none exist,
-/// or `Err(())` when more than one distinct cleanup edge is present.
-fn single_exit_cleanup_edge_in(
-    calls: &[DescriptorInvocation],
-) -> Result<Option<semantic_vocabulary::EdgeId>, ()> {
-    let mut found = None;
-    for call in calls {
-        if let DescriptorInvocationOwner::Cleanup { edge, .. } = call.owner {
-            if let Some(previous) = found {
-                if previous != edge {
-                    return Err(());
+impl<'a> CleanupCalls<'a> {
+    fn for_edge(
+        calls: &'a [DescriptorInvocation],
+        edge: Option<semantic_vocabulary::EdgeId>,
+    ) -> Option<Self> {
+        let edge = edge?;
+        let first = calls.partition_point(|call| {
+            call.owner
+                < DescriptorInvocationOwner::Cleanup {
+                    edge,
+                    action_ordinal: 0,
                 }
-            } else {
-                found = Some(edge);
+        });
+        let candidates = &calls[first..];
+        if let DescriptorInvocationOwner::Cleanup {
+            edge: owner_edge, ..
+        } = candidates.first()?.owner
+            && owner_edge != edge
+        {
+            return None;
+        }
+        Some(Self { edge, candidates })
+    }
+
+    /// A normal exit can have multiple actions but only one cleanup edge.
+    fn for_exit(calls: &'a [DescriptorInvocation]) -> Result<Option<Self>, ()> {
+        let mut selected: Option<Self> = None;
+        for (index, call) in calls.iter().enumerate() {
+            if let DescriptorInvocationOwner::Cleanup { edge, .. } = call.owner {
+                match &selected {
+                    Some(previous) if previous.edge != edge => return Err(()),
+                    Some(_) => {}
+                    None => {
+                        selected = Some(Self {
+                            edge,
+                            candidates: &calls[index..],
+                        })
+                    }
+                }
             }
         }
+        Ok(selected)
     }
-    Ok(found)
 }
 
 #[inline]
@@ -297,12 +301,12 @@ impl<'a> DescriptorDataflow<'a> {
                 "descriptor flow point has no exact incoming state",
             );
             let before = states_by_rank[rank].as_ref()?.clone();
-            let calls_at_pos = if has_calls {
+            let calls_at_position = if has_calls {
                 machine.calls_at(position)
             } else {
                 &[]
             };
-            let direct_call = direct_call_in(calls_at_pos);
+            let direct_call = direct_call_in(calls_at_position);
             if self.stops_at_direct_call(direct_call, depth + 1) {
                 continue;
             }
@@ -474,7 +478,7 @@ impl<'a> DescriptorDataflow<'a> {
             let successor_count = step.successors.len();
             let mut remaining_after = Some(after);
             if is_normal_exit[rank] {
-                let Ok(exit_edge) = single_exit_cleanup_edge_in(calls_at_pos) else {
+                let Ok(exit_cleanups) = CleanupCalls::for_exit(calls_at_position) else {
                     return None;
                 };
                 *failure = incomplete(
@@ -491,7 +495,7 @@ impl<'a> DescriptorDataflow<'a> {
                         .expect("normal exit with successors borrows post-step state")
                         .clone()
                 };
-                let completed = if edge_may_have_cleanup_calls_in(calls_at_pos, exit_edge) {
+                let completed = if let Some(cleanups) = exit_cleanups {
                     let history = HistoryStates::Ranked {
                         states: &states_by_rank,
                         ranks: &ranks,
@@ -499,7 +503,7 @@ impl<'a> DescriptorDataflow<'a> {
                     self.apply_cleanup_calls(
                         machine,
                         position,
-                        exit_edge,
+                        cleanups,
                         exit_after,
                         history,
                         None,
@@ -571,9 +575,9 @@ impl<'a> DescriptorDataflow<'a> {
                     Some(position),
                     "descriptor successor cleanup state cannot be reconstructed",
                 );
-                let has_cleanups = edge_may_have_cleanup_calls_in(calls_at_pos, edge.edge);
+                let edge_cleanups = CleanupCalls::for_edge(calls_at_position, edge.edge);
                 let carried = if edge_is_passthrough(edge) {
-                    if has_cleanups {
+                    if let Some(cleanups) = edge_cleanups {
                         let history = HistoryStates::Ranked {
                             states: &states_by_rank,
                             ranks: &ranks,
@@ -581,7 +585,7 @@ impl<'a> DescriptorDataflow<'a> {
                         self.apply_cleanup_calls(
                             machine,
                             position,
-                            edge.edge,
+                            cleanups,
                             selected,
                             history,
                             None,
@@ -598,11 +602,11 @@ impl<'a> DescriptorDataflow<'a> {
                         ranks: &ranks,
                     };
                     let cleanup_completed;
-                    let completed = if has_cleanups {
+                    let completed = if let Some(cleanups) = edge_cleanups {
                         cleanup_completed = self.apply_cleanup_calls(
                             machine,
                             position,
-                            edge.edge,
+                            cleanups,
                             selected.clone(),
                             history,
                             None,
@@ -740,18 +744,18 @@ impl<'a> DescriptorDataflow<'a> {
             {
                 continue;
             }
-            let calls_at_pos = if has_calls {
+            let calls_at_position = if has_calls {
                 machine.calls_at(position)
             } else {
                 &[]
             };
-            let has_cleanups = edge_may_have_cleanup_calls_in(calls_at_pos, edge.edge);
+            let edge_cleanups = CleanupCalls::for_edge(calls_at_position, edge.edge);
             let carried = if edge_is_passthrough(edge) {
-                if has_cleanups {
+                if let Some(cleanups) = edge_cleanups {
                     let Some(completed) = self.apply_cleanup_calls(
                         machine,
                         position,
-                        edge.edge,
+                        cleanups,
                         selected,
                         HistoryStates::Map(reachable),
                         Some(&pruned),
@@ -767,11 +771,11 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             } else {
                 let cleanup_completed;
-                let completed = if has_cleanups {
+                let completed = if let Some(cleanups) = edge_cleanups {
                     let Some(completed) = self.apply_cleanup_calls(
                         machine,
                         position,
-                        edge.edge,
+                        cleanups,
                         selected.clone(),
                         HistoryStates::Map(reachable),
                         Some(&pruned),
@@ -815,12 +819,12 @@ impl<'a> DescriptorDataflow<'a> {
             let Some(before) = pruned.get(&position).cloned() else {
                 continue;
             };
-            let calls_at_pos = if has_calls {
+            let calls_at_position = if has_calls {
                 machine.calls_at(position)
             } else {
                 &[]
             };
-            let direct_call = direct_call_in(calls_at_pos);
+            let direct_call = direct_call_in(calls_at_position);
             if self.stops_at_direct_call(direct_call, depth + 1) {
                 continue;
             }
@@ -961,13 +965,12 @@ impl<'a> DescriptorDataflow<'a> {
                 arrivals_by_rank[rank] = Some(after.clone());
             }
             if is_normal_exit[rank]
-                && let Ok(exit_edge) = single_exit_cleanup_edge_in(calls_at_pos)
-                && edge_may_have_cleanup_calls_in(calls_at_pos, exit_edge)
+                && let Ok(Some(cleanups)) = CleanupCalls::for_exit(calls_at_position)
             {
                 let _ = self.apply_cleanup_calls(
                     machine,
                     position,
-                    exit_edge,
+                    cleanups,
                     after.clone(),
                     HistoryStates::Map(reachable),
                     Some(&pruned),
@@ -1029,13 +1032,13 @@ impl<'a> DescriptorDataflow<'a> {
                         None => continue,
                     }
                 }
-                let has_cleanups = edge_may_have_cleanup_calls_in(calls_at_pos, edge.edge);
+                let edge_cleanups = CleanupCalls::for_edge(calls_at_position, edge.edge);
                 let carried = if edge_is_passthrough(edge) {
-                    if has_cleanups {
+                    if let Some(cleanups) = edge_cleanups {
                         let Some(completed) = self.apply_cleanup_calls(
                             machine,
                             position,
-                            edge.edge,
+                            cleanups,
                             selected,
                             HistoryStates::Map(reachable),
                             Some(&pruned),
@@ -1051,11 +1054,11 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                 } else {
                     let cleanup_completed;
-                    let completed = if has_cleanups {
+                    let completed = if let Some(cleanups) = edge_cleanups {
                         let Some(completed) = self.apply_cleanup_calls(
                             machine,
                             position,
-                            edge.edge,
+                            cleanups,
                             selected.clone(),
                             HistoryStates::Map(reachable),
                             Some(&pruned),
@@ -1142,6 +1145,46 @@ impl<'a> DescriptorDataflow<'a> {
             DescriptorInvocationTarget::Provider { .. } => None,
         }
     }
+}
+
+#[test]
+fn cleanup_selection_borrows_from_the_first_matching_action() {
+    let edge = |raw| semantic_vocabulary::EdgeId::new(raw).unwrap();
+    let invocation = |owner| DescriptorInvocation {
+        owner,
+        target: DescriptorInvocationTarget::Machine(MachineId::new(1).unwrap()),
+        native_address_arguments: Vec::new(),
+        scalar_arguments: Vec::new(),
+        arguments: Vec::new(),
+        argument_contents: Vec::new(),
+        result: None,
+    };
+    let cleanup = |raw, action_ordinal| {
+        invocation(DescriptorInvocationOwner::Cleanup {
+            edge: edge(raw),
+            action_ordinal,
+        })
+    };
+    let calls = [
+        invocation(DescriptorInvocationOwner::InvokeNoNormal(edge(1))),
+        cleanup(2, 0),
+        cleanup(2, 3),
+        cleanup(4, 1),
+    ];
+    for missing in [None, Some(edge(1)), Some(edge(3)), Some(edge(5))] {
+        assert!(CleanupCalls::for_edge(&calls, missing).is_none());
+    }
+    for (raw, first) in [(2, 1), (4, 3)] {
+        let selected = CleanupCalls::for_edge(&calls, Some(edge(raw))).unwrap();
+        assert_eq!(selected.edge, edge(raw));
+        assert!(std::ptr::eq(selected.candidates, &calls[first..]));
+    }
+    assert!(CleanupCalls::for_exit(&[]).unwrap().is_none());
+    assert!(CleanupCalls::for_exit(&calls[..1]).unwrap().is_none());
+    let exit = CleanupCalls::for_exit(&calls[..3]).unwrap().unwrap();
+    assert_eq!(exit.edge, edge(2));
+    assert!(std::ptr::eq(exit.candidates, &calls[1..3]));
+    assert!(CleanupCalls::for_exit(&calls).is_err());
 }
 
 #[cfg(test)]

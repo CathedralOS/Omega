@@ -1740,7 +1740,7 @@ impl<'a> DescriptorDataflow<'a> {
         &mut self,
         machine: &DescriptorMachine,
         position: DescriptorPosition,
-        edge: Option<semantic_vocabulary::EdgeId>,
+        cleanups: states::CleanupCalls<'_>,
         mut current: State,
         history: HistoryStates<'_>,
         history_fallback: Option<&States>,
@@ -1748,19 +1748,8 @@ impl<'a> DescriptorDataflow<'a> {
         case_storage: &super::super::case_flow::Storage,
         snapshots: &mut InvocationStates,
     ) -> Option<State> {
-        let Some(edge) = edge else {
-            return Some(current);
-        };
-        let calls = machine.calls_at(position);
-        let first = calls.partition_point(|call| {
-            call.owner
-                < DescriptorInvocationOwner::Cleanup {
-                    edge,
-                    action_ordinal: 0,
-                }
-        });
-        let mut previous = None;
-        for call in &calls[first..] {
+        let mut previous_ordinal = None;
+        for call in cleanups.candidates {
             let DescriptorInvocationOwner::Cleanup {
                 edge: owner_edge,
                 action_ordinal,
@@ -1768,16 +1757,15 @@ impl<'a> DescriptorDataflow<'a> {
             else {
                 return None;
             };
-            if owner_edge != edge {
+            if owner_edge != cleanups.edge {
                 break;
             }
-            if previous.is_some_and(|ordinal| ordinal >= action_ordinal)
+            if previous_ordinal.is_some_and(|ordinal| ordinal >= action_ordinal)
                 || call.argument_contents.iter().any(Option::is_none)
             {
                 return None;
             }
-            previous = Some(action_ordinal);
-            snapshots.insert((position, call.owner), current.clone());
+            previous_ordinal = Some(action_ordinal);
             let reads = match history_fallback {
                 Some(fallback) => DescriptorReadDepth::at_history_with_fallback(
                     machine, &current, history, fallback,
@@ -1785,7 +1773,7 @@ impl<'a> DescriptorDataflow<'a> {
                 None => DescriptorReadDepth::at_history(machine, &current, Some(history)),
             };
             let mut after = current.clone();
-            self.apply_invocation(
+            let applied = self.apply_invocation(
                 machine,
                 &current,
                 &mut after,
@@ -1793,8 +1781,10 @@ impl<'a> DescriptorDataflow<'a> {
                 depth,
                 case_storage,
                 &reads,
-            )
-            .ok()?;
+            );
+            // Preserve the pre-call state even when application failed.
+            snapshots.insert((position, call.owner), current);
+            applied.ok()?;
             current = after;
         }
         Some(current)

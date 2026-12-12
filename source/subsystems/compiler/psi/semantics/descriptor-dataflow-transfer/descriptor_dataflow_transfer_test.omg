@@ -187,51 +187,52 @@ public machine test_cleanup_sequence_validation()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    let c0: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
-        is_cleanup_owner: true,
-        edge_id: 7u64,
-        action_ordinal: 1u64,
-        has_missing_arg_contents: false
-    };
-    let c1: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
-        is_cleanup_owner: true,
-        edge_id: 7u64,
-        action_ordinal: 3u64,
-        has_missing_arg_contents: false
-    };
-    let other_edge: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
-        is_cleanup_owner: true,
-        edge_id: 9u64,
-        action_ordinal: 0u64,
-        has_missing_arg_contents: false
-    };
-    let pad: |tp|::CleanupCallMeta = |tp|::empty_cleanup_meta();
+    mutable calls: [|tp|::CleanupCallMeta; 10] = [
+        cleanup(0u64),
+        cleanup(2u64),
+        cleanup(3u64),
+        cleanup(4u64),
+        cleanup(5u64),
+        cleanup(6u64),
+        cleanup(7u64),
+        cleanup(8u64),
+        cleanup(9u64),
+        cleanup(10u64)
+    ];
+    let empty: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(@calls[..0u64], 7u64);
+    assert_true(empty.valid && empty.applied_count == 0u64);
+    let complete: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(@calls[..], 7u64);
+    assert_true(complete.valid && complete.applied_count == 10u64);
 
-    let good: [|tp|::CleanupCallMeta; 8] = [c0, c1, other_edge, pad, pad, pad, pad, pad];
-    let res_good: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(good, 3u64, 7u64);
-    assert_true(res_good.valid && res_good.applied_count == 2u64);
+    calls[9u64].action_ordinal = 9u64;
+    let duplicate: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(@calls[..], 7u64);
+    assert_true(!duplicate.valid && duplicate.applied_count == 9u64);
+    calls[9u64].action_ordinal = 8u64;
+    let descending: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(@calls[..], 7u64);
+    assert_true(!descending.valid && descending.applied_count == 9u64);
+    calls[9u64].action_ordinal = 10u64;
+    calls[9u64].has_missing_argument_contents = true;
+    let missing: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(@calls[..], 7u64);
+    assert_true(!missing.valid && missing.applied_count == 9u64);
 
-    // Non-monotonic ordinal is rejected
-    let dup_ord: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
-        is_cleanup_owner: true,
-        edge_id: 7u64,
-        action_ordinal: 1u64,
-        has_missing_arg_contents: false
-    };
-    let bad_ord: [|tp|::CleanupCallMeta; 8] = [c0, dup_ord, pad, pad, pad, pad, pad, pad];
-    let res_bad_ord: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(bad_ord, 2u64, 7u64);
-    assert_true(!res_bad_ord.valid);
+    // Do not validate arguments or ordinals belonging to the next edge.
+    calls[9u64].cleanup_edge = 9u64;
+    calls[9u64].action_ordinal = 0u64;
+    let stopped: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(@calls[..], 7u64);
+    assert_true(stopped.valid && stopped.applied_count == 9u64);
+    calls[9u64].cleanup_edge = 0u64;
+    let invalid_owner: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(@calls[..], 7u64);
+    assert_true(!invalid_owner.valid && invalid_owner.applied_count == 9u64);
 
-    // Missing argument contents is rejected
-    let missing_args: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
-        is_cleanup_owner: true,
-        edge_id: 7u64,
-        action_ordinal: 2u64,
-        has_missing_arg_contents: true
-    };
-    let bad_args: [|tp|::CleanupCallMeta; 8] = [c0, missing_args, pad, pad, pad, pad, pad, pad];
-    let res_bad_args: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(bad_args, 2u64, 7u64);
-    assert_true(!res_bad_args.valid);
+    machine cleanup(
+        ordinal: u64
+    ) -> |tp|::CleanupCallMeta {
+        |tp|::CleanupCallMeta {
+            cleanup_edge: 7u64,
+            action_ordinal: ordinal,
+            has_missing_argument_contents: false
+        }
+    }
 }
 
 public machine test_in_place_compaction_and_last_write_wins()
