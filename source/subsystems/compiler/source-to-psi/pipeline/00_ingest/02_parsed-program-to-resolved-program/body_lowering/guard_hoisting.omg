@@ -1,0 +1,216 @@
+// Stage 02 guard hoisting: membership/comparison match subject hoisting and
+// scalar value-call comparison guard hoisting decisions.
+//
+// Mirrors `lowering/bodies/statement/match_subject_hoisting.rs` and
+// `lowering/bodies/statement/value_call_hoisting.rs`.
+
+public const GUARD_NODE_BINARY: u8 = 0u8;
+public const GUARD_NODE_MEMBERSHIP: u8 = 1u8;
+public const GUARD_NODE_OTHER: u8 = 2u8;
+
+public const BIN_OP_EQUAL: u8 = 0u8;
+public const BIN_OP_NOT_EQUAL: u8 = 1u8;
+public const BIN_OP_GREATER: u8 = 2u8;
+public const BIN_OP_GREATER_OR_EQUAL: u8 = 3u8;
+public const BIN_OP_LESS: u8 = 4u8;
+public const BIN_OP_LESS_OR_EQUAL: u8 = 5u8;
+public const BIN_OP_OTHER: u8 = 6u8;
+
+public const SUBJ_NODE_RUNTIME_INDEXED: u8 = 0u8;
+public const SUBJ_NODE_REF_STRUCT_MEMBER: u8 = 1u8;
+public const SUBJ_NODE_BINARY: u8 = 2u8;
+public const SUBJ_NODE_UNARY: u8 = 3u8;
+public const SUBJ_NODE_CAST: u8 = 4u8;
+public const SUBJ_NODE_OTHER: u8 = 5u8;
+
+public const CALL_SIDE_NONE: u8 = 0u8;
+public const CALL_SIDE_LEFT: u8 = 1u8;
+public const CALL_SIDE_RIGHT: u8 = 2u8;
+
+public data SubjectExprNode [copy] {
+    kind: u8;
+    left: u32;
+    right: u32;
+}
+
+public data GuardCmpNode [copy] {
+    kind: u8;
+    operator: u8;
+    left: u32;
+    right_is_bool: bool;
+    syntax_is_binary: bool;
+}
+
+// Only a Binary root guard hoists runtime-indexed operands; Membership roots
+// are left for the shared-subject match rewrite so all arms share one temp.
+public machine guard_hoists_operands(
+    root_kind: u8
+) -> bool {
+    root_kind == GUARD_NODE_BINARY
+}
+
+// Eligibility for borrowing a runtime-indexed membership match subject once
+// across variant-dispatch arms.
+public machine should_hoist_membership_match_subject(
+    guard_kind: u8,
+    subject_is_runtime_indexed: bool,
+    syntax_is_when_membership: bool
+) -> bool {
+    guard_kind == GUARD_NODE_MEMBERSHIP && subject_is_runtime_indexed && syntax_is_when_membership
+}
+
+public machine is_equality_operator(
+    op: u8
+) -> bool {
+    op == BIN_OP_EQUAL || op == BIN_OP_NOT_EQUAL
+}
+
+public machine is_comparison_operator(
+    op: u8
+) -> bool {
+    op == BIN_OP_EQUAL || op == BIN_OP_NOT_EQUAL || op == BIN_OP_GREATER || op == BIN_OP_GREATER_OR_EQUAL || op == BIN_OP_LESS || op == BIN_OP_LESS_OR_EQUAL
+}
+
+// Tail-recursive worklist walk over Binary/Unary/Cast expression spines to
+// check whether a comparison match subject contains a runtime-indexed read or
+// shared reference-to-struct parameter member.
+machine subject_contains_hoistable_loop(
+    nodes: @[SubjectExprNode],
+    worklist: @mutable [u32],
+    depth: u64,
+    remaining_budget: u32
+) -> bool
+    terminates by remaining_budget
+{
+    match remaining_budget == 0u32 || depth == 0u64 {
+        true -> false,
+        false -> {
+            let pop_idx: u64 = depth - 1u64;
+            let next_budget: u32 = remaining_budget - 1u32;
+            match pop_idx < worklist.length {
+                false -> false,
+                true -> {
+                    let handle: u32 = worklist[pop_idx];
+                    let idx: u64 = handle as u64;
+                    match idx < nodes.length {
+                        false -> subject_contains_hoistable_loop(nodes, worklist, pop_idx, next_budget),
+                        true -> {
+                            let node: SubjectExprNode = nodes[idx];
+                            match node.kind == SUBJ_NODE_RUNTIME_INDEXED || node.kind == SUBJ_NODE_REF_STRUCT_MEMBER {
+                                true -> true,
+                                false ->
+                                    match node.kind == SUBJ_NODE_BINARY {
+                                        true -> {
+                                            worklist[pop_idx] = node.right;
+                                            let push_idx: u64 = pop_idx + 1u64;
+                                            match push_idx < worklist.length {
+                                                true -> {
+                                                    worklist[push_idx] = node.left;
+                                                    subject_contains_hoistable_loop(nodes, worklist, push_idx + 1u64, next_budget)
+                                                },
+                                                false -> subject_contains_hoistable_loop(nodes, worklist, pop_idx + 1u64, next_budget)
+                                            }
+                                        },
+                                        false ->
+                                            match node.kind == SUBJ_NODE_UNARY || node.kind == SUBJ_NODE_CAST {
+                                                true -> {
+                                                    worklist[pop_idx] = node.left;
+                                                    subject_contains_hoistable_loop(nodes, worklist, pop_idx + 1u64, next_budget)
+                                                },
+                                                false -> subject_contains_hoistable_loop(nodes, worklist, pop_idx, next_budget)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine subject_contains_hoistable(
+    nodes: @[SubjectExprNode],
+    root: u32,
+    worklist: @mutable [u32]
+) -> bool {
+    match worklist.length == 0u64 {
+        true -> false,
+        false -> {
+            worklist[0u64] = root;
+            subject_contains_hoistable_loop(nodes, worklist, 1u64, 64u32)
+        }
+    }
+}
+
+// Eligibility for hoisting a comparison match subject `(cmp) == true/false`
+// into a shared Boolean local across true/false arms.
+public machine should_hoist_comparison_match_subject(
+    outer_kind: u8,
+    outer_op: u8,
+    right_is_bool: bool,
+    left_is_comparison: bool,
+    left_contains_hoistable: bool,
+    syntax_is_when_binary: bool
+) -> bool {
+    outer_kind == GUARD_NODE_BINARY && is_equality_operator(outer_op) && right_is_bool && left_is_comparison && left_contains_hoistable && syntax_is_when_binary
+}
+
+// Unwrap outer `(cmp == true)` / `(cmp != false)` Boolean dispatch wrappers
+// to locate the underlying comparison node for scalar value-call hoisting.
+machine unwrap_boolean_guard_wrapper_bounded(
+    nodes: @[GuardCmpNode],
+    current: u32,
+    remaining_budget: u32
+) -> u32
+    terminates by remaining_budget
+{
+    match remaining_budget == 0u32 {
+        true -> current,
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> current,
+                true -> {
+                    let node: GuardCmpNode = nodes[idx];
+                    match node.kind == GUARD_NODE_BINARY && is_equality_operator(node.operator) && node.right_is_bool && node.syntax_is_binary {
+                        true -> unwrap_boolean_guard_wrapper_bounded(nodes, node.left, remaining_budget - 1u32),
+                        false -> current
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unwrap_boolean_guard_wrapper(
+    nodes: @[GuardCmpNode],
+    root: u32
+) -> u32 {
+    unwrap_boolean_guard_wrapper_bounded(nodes, root, 64u32)
+}
+
+// Decide which side of a guard comparison holds the hoistable scalar user
+// call. Requires a comparison operator, exactly one side being a user call,
+// no nested calls on the other side, and a pure literal left operand when
+// the call is on the right side (preserving left-to-right evaluation order).
+public machine select_scalar_value_call_hoist_side(
+    op: u8,
+    left_is_user_call: bool,
+    right_is_user_call: bool,
+    other_side_contains_call: bool,
+    left_is_pure_literal: bool
+) -> u8 {
+    match !is_comparison_operator(op) || left_is_user_call == right_is_user_call || other_side_contains_call {
+        true -> CALL_SIDE_NONE,
+        false ->
+            match left_is_user_call {
+                true -> CALL_SIDE_LEFT,
+                false ->
+                    match left_is_pure_literal {
+                        true -> CALL_SIDE_RIGHT,
+                        false -> CALL_SIDE_NONE
+                    }
+            }
+    }
+}

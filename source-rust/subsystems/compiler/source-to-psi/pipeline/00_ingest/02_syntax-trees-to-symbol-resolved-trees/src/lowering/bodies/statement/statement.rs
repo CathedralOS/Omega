@@ -50,7 +50,7 @@ mod statement_nodes {
         capture_subject_address_operands,
     };
     use crate::lowering::statement::value_call_hoisting::hoist_scalar_value_call_comparison;
-    use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode};
+    use crate::source_resolved::expression::ExpressionHandle;
     use crate::source_resolved::name::DiagnosticName;
     use crate::source_resolved::signature::CrashCause;
     use crate::source_resolved::statement::{
@@ -636,14 +636,6 @@ mod statement_nodes {
             return None;
         };
         Some(name)
-    }
-
-    pub(crate) fn set_expression(
-        lowerer: &mut Lowerer,
-        handle: ExpressionHandle,
-        node: ExpressionNode,
-    ) {
-        *expression_table(lowerer).expression_mut(handle) = node;
     }
 
     pub(in crate::lowering) fn lower_statement_expression(

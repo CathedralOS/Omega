@@ -4,10 +4,7 @@ use crate::lowering::expression::expression_table;
 use crate::lowering::lowerer::Lowerer;
 use crate::lowering::statement::hoist_temps::mint_hoist_temp;
 use crate::lowering::statement::indexed_read_hoisting::is_integer_embedding_call;
-use crate::lowering::statement::statement_nodes::set_expression;
-use crate::source_resolved::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression,
-};
+use crate::source_resolved::expression::{BinaryOperator, ExpressionHandle, ExpressionNode};
 use crate::source_resolved::statement::Statement;
 use syntax_trees::{self as syntax, SyntaxTrees};
 
@@ -27,63 +24,57 @@ pub(crate) fn hoist_scalar_value_call_comparison(
         return;
     };
     let mut resolved_cmp = guard_expression;
-    let binary = loop {
-        let node = expression_table(lowerer).expression(resolved_cmp).clone();
-        let ExpressionNode::Binary(binary) = node else {
+    let (left, right) = loop {
+        let expressions = &lowerer.symbol_resolved_trees.tables.bodies.expressions;
+        let ExpressionNode::Binary(binary) = expressions.expression(resolved_cmp) else {
             return;
         };
-        if matches!(
-            binary.operator,
-            BinaryOperator::Equal | BinaryOperator::NotEqual
-        ) && matches!(
-            expression_table(lowerer).expression(binary.right),
-            ExpressionNode::Boolean(_)
-        ) {
+        let (operator, left, right) = (binary.operator, binary.left, binary.right);
+        if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+            && matches!(expressions.expression(right), ExpressionNode::Boolean(_))
+        {
             let syntax::expression::ExpressionNode::Binary(syntax_outer) =
                 syntax_trees.expressions.expression(syntax_cmp)
             else {
                 return;
             };
-            resolved_cmp = binary.left;
+            resolved_cmp = left;
             syntax_cmp = syntax_outer.left;
             continue;
         }
-        break binary;
+        if !matches!(
+            operator,
+            BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+        ) {
+            return;
+        }
+        break (left, right);
     };
-    if !matches!(
-        binary.operator,
-        BinaryOperator::Equal
-            | BinaryOperator::NotEqual
-            | BinaryOperator::Greater
-            | BinaryOperator::GreaterOrEqual
-            | BinaryOperator::Less
-            | BinaryOperator::LessOrEqual
-    ) {
-        return;
-    }
     let expressions = &lowerer.symbol_resolved_trees.tables.bodies.expressions;
     let side_is_user_call = |handle: ExpressionHandle| match expressions.expression(handle) {
         ExpressionNode::Call(call) => !is_integer_embedding_call(lowerer, call),
         _ => false,
     };
-    let call_is_left = side_is_user_call(binary.left) && !side_is_user_call(binary.right);
-    let call_is_right = side_is_user_call(binary.right) && !side_is_user_call(binary.left);
-    if !call_is_left && !call_is_right {
+    let left_is_call = side_is_user_call(left);
+    let right_is_call = side_is_user_call(right);
+    if left_is_call == right_is_call {
         return;
     }
-    let other_side = if call_is_left {
-        binary.right
-    } else {
-        binary.left
-    };
+    let call_is_left = left_is_call;
+    let other_side = if call_is_left { right } else { left };
     if expression_contains(lowerer, other_side, &|node| {
         matches!(node, ExpressionNode::Call(_))
     }) {
         return;
     }
-    if call_is_right
+    if !call_is_left
         && !matches!(
-            expressions.expression(binary.left),
+            expressions.expression(left),
             ExpressionNode::Boolean(_)
                 | ExpressionNode::Float(_)
                 | ExpressionNode::UndeterminedNaN(_)
@@ -92,11 +83,7 @@ pub(crate) fn hoist_scalar_value_call_comparison(
     {
         return;
     }
-    let call_side = if call_is_left {
-        binary.left
-    } else {
-        binary.right
-    };
+    let call_side = if call_is_left { left } else { right };
 
     let syntax_call = match syntax_trees.expressions.expression(syntax_cmp) {
         syntax::expression::ExpressionNode::Binary(syntax_binary) => {
@@ -114,22 +101,13 @@ pub(crate) fn hoist_scalar_value_call_comparison(
         mint_hoist_temp(lowerer, hoisted, None, Some(subject_key), false, |_, _| {
             call_side
         });
-    let rewritten = TableBinaryExpression {
-        policy: binary.policy,
-        negation: binary.negation,
-        left: if call_is_left {
-            name_reference
+    if let ExpressionNode::Binary(binary) = expression_table(lowerer).expression_mut(resolved_cmp) {
+        if call_is_left {
+            binary.left = name_reference;
         } else {
-            binary.left
-        },
-        operator: binary.operator,
-        right: if call_is_right {
-            name_reference
-        } else {
-            binary.right
-        },
-    };
-    set_expression(lowerer, resolved_cmp, ExpressionNode::Binary(rewritten));
+            binary.right = name_reference;
+        }
+    }
 }
 
 /*
@@ -158,9 +136,13 @@ pub(super) fn expression_contains(
                 .span_or_empty(block.statements)
                 .iter()
                 .any(|statement| {
-                    let mut operands = Vec::new();
-                    statement.visit_operands(expressions, |operand| operands.push(operand));
-                    operands.into_iter().any(contains)
+                    let mut found = false;
+                    statement.visit_operands(expressions, |operand| {
+                        if !found && contains(operand) {
+                            found = true;
+                        }
+                    });
+                    found
                 })
                 || (block.tail.is_valid() && contains(block.tail))
         }

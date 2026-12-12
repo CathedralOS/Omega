@@ -1,4 +1,5 @@
 use expression_lowering.omg as el;
+use guard_hoisting.omg as gh;
 use operand_hoisting_and_capture.omg as ohc;
 use statement_lowering.omg as sl;
 
@@ -379,4 +380,103 @@ public machine test_numeric_literal_selector_tree()
 
     nodes[1u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_UNARY, left: 4u32, right: 0u32 };
     assert_equal_bool(|ohc|::is_numeric_literal_expr_tree(@nodes[..], 0u32, @mutable stack[..]), false);
+}
+
+// 11. Membership guard hoisting eligibility and root-kind operand hoisting gate.
+public machine test_membership_guard_and_root_hoist_gate()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|gh|::guard_hoists_operands(|gh|::GUARD_NODE_BINARY), true);
+    assert_equal_bool(|gh|::guard_hoists_operands(|gh|::GUARD_NODE_MEMBERSHIP), false);
+    assert_equal_bool(|gh|::guard_hoists_operands(|gh|::GUARD_NODE_OTHER), false);
+
+    assert_equal_bool(|gh|::should_hoist_membership_match_subject(|gh|::GUARD_NODE_MEMBERSHIP, true, true), true);
+    assert_equal_bool(|gh|::should_hoist_membership_match_subject(|gh|::GUARD_NODE_MEMBERSHIP, false, true), false);
+    assert_equal_bool(|gh|::should_hoist_membership_match_subject(|gh|::GUARD_NODE_MEMBERSHIP, true, false), false);
+    assert_equal_bool(|gh|::should_hoist_membership_match_subject(|gh|::GUARD_NODE_BINARY, true, true), false);
+}
+
+// 12. Comparison match-subject hoistability walk across Binary/Unary/Cast spines.
+public machine test_comparison_match_subject_hoistability()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|gh|::SubjectExprNode; 5];
+    nodes[0u64] = |gh|::SubjectExprNode { kind: |gh|::SUBJ_NODE_BINARY, left: 1u32, right: 2u32 };
+    nodes[1u64] = |gh|::SubjectExprNode { kind: |gh|::SUBJ_NODE_OTHER, left: 0u32, right: 0u32 };
+    nodes[2u64] = |gh|::SubjectExprNode { kind: |gh|::SUBJ_NODE_CAST, left: 3u32, right: 0u32 };
+    nodes[3u64] = |gh|::SubjectExprNode { kind: |gh|::SUBJ_NODE_UNARY, left: 4u32, right: 0u32 };
+    nodes[4u64] = |gh|::SubjectExprNode {
+        kind: |gh|::SUBJ_NODE_RUNTIME_INDEXED,
+        left: 0u32,
+        right: 0u32
+    };
+
+    mutable stack: [u32; 8];
+    stack[0u64] = 0u32;
+    stack[1u64] = 0u32;
+    stack[2u64] = 0u32;
+    stack[3u64] = 0u32;
+    stack[4u64] = 0u32;
+    stack[5u64] = 0u32;
+    stack[6u64] = 0u32;
+    stack[7u64] = 0u32;
+
+    let has_hoistable: bool = |gh|::subject_contains_hoistable(@nodes[..], 0u32, @mutable stack[..]);
+    assert_equal_bool(has_hoistable, true);
+    assert_equal_bool(|gh|::should_hoist_comparison_match_subject(|gh|::GUARD_NODE_BINARY, |gh|::BIN_OP_EQUAL, true, true, has_hoistable, true), true);
+    assert_equal_bool(|gh|::should_hoist_comparison_match_subject(|gh|::GUARD_NODE_BINARY, |gh|::BIN_OP_LESS, true, true, has_hoistable, true), false);
+
+    nodes[4u64] = |gh|::SubjectExprNode {
+        kind: |gh|::SUBJ_NODE_REF_STRUCT_MEMBER,
+        left: 0u32,
+        right: 0u32
+    };
+    assert_equal_bool(|gh|::subject_contains_hoistable(@nodes[..], 0u32, @mutable stack[..]), true);
+
+    nodes[4u64] = |gh|::SubjectExprNode { kind: |gh|::SUBJ_NODE_OTHER, left: 0u32, right: 0u32 };
+    assert_equal_bool(|gh|::subject_contains_hoistable(@nodes[..], 0u32, @mutable stack[..]), false);
+    assert_equal_bool(|gh|::should_hoist_comparison_match_subject(|gh|::GUARD_NODE_BINARY, |gh|::BIN_OP_NOT_EQUAL, true, true, false, true), false);
+}
+
+// 13. Scalar value-call comparison boolean-wrapper unwrapping and side selection.
+public machine test_scalar_value_call_comparison_hoisting()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cmp_nodes: [|gh|::GuardCmpNode; 3];
+    cmp_nodes[0u64] = |gh|::GuardCmpNode {
+        kind: |gh|::GUARD_NODE_BINARY,
+        operator: |gh|::BIN_OP_EQUAL,
+        left: 1u32,
+        right_is_bool: true,
+        syntax_is_binary: true
+    };
+    cmp_nodes[1u64] = |gh|::GuardCmpNode {
+        kind: |gh|::GUARD_NODE_BINARY,
+        operator: |gh|::BIN_OP_NOT_EQUAL,
+        left: 2u32,
+        right_is_bool: true,
+        syntax_is_binary: true
+    };
+    cmp_nodes[2u64] = |gh|::GuardCmpNode {
+        kind: |gh|::GUARD_NODE_BINARY,
+        operator: |gh|::BIN_OP_GREATER,
+        left: 0u32,
+        right_is_bool: false,
+        syntax_is_binary: true
+    };
+
+    assert_equal_u32(|gh|::unwrap_boolean_guard_wrapper(@cmp_nodes[..], 0u32), 2u32);
+
+    assert_equal_u8(|gh|::select_scalar_value_call_hoist_side(|gh|::BIN_OP_EQUAL, true, false, false, false), |gh|::CALL_SIDE_LEFT);
+    assert_equal_u8(|gh|::select_scalar_value_call_hoist_side(|gh|::BIN_OP_LESS_OR_EQUAL, false, true, false, true), |gh|::CALL_SIDE_RIGHT);
+    assert_equal_u8(|gh|::select_scalar_value_call_hoist_side(|gh|::BIN_OP_LESS_OR_EQUAL, false, true, false, false), |gh|::CALL_SIDE_NONE);
+    assert_equal_u8(|gh|::select_scalar_value_call_hoist_side(|gh|::BIN_OP_EQUAL, true, true, false, true), |gh|::CALL_SIDE_NONE);
+    assert_equal_u8(|gh|::select_scalar_value_call_hoist_side(|gh|::BIN_OP_EQUAL, true, false, true, true), |gh|::CALL_SIDE_NONE);
+    assert_equal_u8(|gh|::select_scalar_value_call_hoist_side(|gh|::BIN_OP_OTHER, true, false, false, true), |gh|::CALL_SIDE_NONE);
 }

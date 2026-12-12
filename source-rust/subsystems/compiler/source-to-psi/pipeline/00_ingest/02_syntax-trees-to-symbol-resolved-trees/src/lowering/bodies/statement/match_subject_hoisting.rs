@@ -6,10 +6,8 @@ use crate::lowering::statement::hoist_temps::mint_hoist_temp;
 use crate::lowering::statement::indexed_read_hoisting::{
     OperandHoisting, hoist_operand_indexed_reads, is_runtime_indexed_read,
 };
-use crate::lowering::statement::statement_nodes::set_expression;
 use crate::source_resolved::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableBorrowExpression,
-    TableMembershipExpression,
+    BinaryOperator, ExpressionHandle, ExpressionNode, TableBorrowExpression,
 };
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::statement::Statement;
@@ -42,13 +40,11 @@ pub(crate) fn hoist_membership_match_subject(
     guard_expression: ExpressionHandle,
     hoisted: &mut Vec<Statement>,
 ) {
-    let ExpressionNode::Membership(membership) = expression_table(lowerer)
-        .expression(guard_expression)
-        .clone()
-    else {
-        return;
+    let membership_value = match expression_table(lowerer).expression(guard_expression) {
+        ExpressionNode::Membership(membership) => membership.value,
+        _ => return,
     };
-    if !is_runtime_indexed_read(lowerer, membership.value) {
+    if !is_runtime_indexed_read(lowerer, membership_value) {
         return;
     }
     let syntax::statement::TransitionGuardNode::When(syntax_expression) = syntax_guard else {
@@ -67,22 +63,14 @@ pub(crate) fn hoist_membership_match_subject(
         None,
         Some(subject_key),
         false,
-        |lowerer, _| borrow_membership_subject(lowerer, membership.value),
+        |lowerer, _| borrow_membership_subject(lowerer, membership_value),
     );
 
-    set_expression(
-        lowerer,
-        guard_expression,
-        ExpressionNode::Membership(TableMembershipExpression {
-            is_pattern: membership.is_pattern,
-            value: name_reference,
-            domain: membership.domain,
-            domain_arguments: membership.domain_arguments,
-            domain_symbol: membership.domain_symbol,
-            case_type_symbol: membership.case_type_symbol,
-            case_symbol: membership.case_symbol,
-        }),
-    );
+    if let ExpressionNode::Membership(membership) =
+        expression_table(lowerer).expression_mut(guard_expression)
+    {
+        membership.value = name_reference;
+    }
 }
 
 /*
@@ -101,29 +89,28 @@ pub(crate) fn hoist_comparison_match_subject(
     guard_expression: ExpressionHandle,
     hoisted: &mut Vec<Statement>,
 ) -> bool {
-    let ExpressionNode::Binary(outer) = expression_table(lowerer)
-        .expression(guard_expression)
-        .clone()
-    else {
-        return false;
+    let (outer_left, outer_right) = match expression_table(lowerer).expression(guard_expression) {
+        ExpressionNode::Binary(outer)
+            if matches!(
+                outer.operator,
+                BinaryOperator::Equal | BinaryOperator::NotEqual
+            ) =>
+        {
+            (outer.left, outer.right)
+        }
+        _ => return false,
     };
     if !matches!(
-        outer.operator,
-        BinaryOperator::Equal | BinaryOperator::NotEqual
-    ) {
-        return false;
-    }
-    if !matches!(
-        expression_table(lowerer).expression(outer.right),
+        expression_table(lowerer).expression(outer_right),
         ExpressionNode::Boolean(_)
     ) {
         return false;
     }
     let subject_is_comparison = matches!(
-        expression_table(lowerer).expression(outer.left),
+        expression_table(lowerer).expression(outer_left),
         ExpressionNode::Binary(inner) if inner.operator.is_comparison()
     );
-    if !subject_is_comparison || !subject_contains_hoistable(lowerer, outer.left) {
+    if !subject_is_comparison || !subject_contains_hoistable(lowerer, outer_left) {
         return false;
     }
 
@@ -149,22 +136,16 @@ pub(crate) fn hoist_comparison_match_subject(
         Some(subject_key),
         false,
         |lowerer, hoisted| {
-            hoist_operand_indexed_reads(lowerer, outer.left, hoisted, OperandHoisting::Computation);
-            outer.left
+            hoist_operand_indexed_reads(lowerer, outer_left, hoisted, OperandHoisting::Computation);
+            outer_left
         },
     );
 
-    set_expression(
-        lowerer,
-        guard_expression,
-        ExpressionNode::Binary(TableBinaryExpression {
-            policy: outer.policy,
-            negation: outer.negation,
-            left: name_reference,
-            operator: outer.operator,
-            right: outer.right,
-        }),
-    );
+    if let ExpressionNode::Binary(outer) =
+        expression_table(lowerer).expression_mut(guard_expression)
+    {
+        outer.left = name_reference;
+    }
     true
 }
 
@@ -205,14 +186,13 @@ fn subject_contains_hoistable(lowerer: &Lowerer, expression: ExpressionHandle) -
     {
         return true;
     }
-    let node = lowerer
+    match lowerer
         .symbol_resolved_trees
         .tables
         .bodies
         .expressions
         .expression(expression)
-        .clone();
-    match node {
+    {
         ExpressionNode::Binary(binary) => {
             subject_contains_hoistable(lowerer, binary.left)
                 || subject_contains_hoistable(lowerer, binary.right)
