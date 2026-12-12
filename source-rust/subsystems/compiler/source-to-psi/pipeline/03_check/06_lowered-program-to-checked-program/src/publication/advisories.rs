@@ -92,8 +92,8 @@ impl AcceptedAdvisories {
                 }
             }));
             let part_results = part_advisories(&parts);
-            let result = match pending.original_advisories.as_ref() {
-                Some(original) => aggregate(std::iter::once(original.clone()).chain(part_results)),
+            let result = match pending.original_advisories.take() {
+                Some(original) => aggregate(std::iter::once(original).chain(part_results)),
                 None => aggregate(part_results.into_iter()),
             };
             *pending = AdvisoryParts::default();
@@ -134,7 +134,9 @@ fn aggregate(parts: impl Iterator<Item = Vec<Diagnostic>>) -> Vec<Diagnostic> {
                 })
                 .count();
             let (advisory, after) = rest.split_at(length);
-            if !advisories.windows(length).any(|listed| listed == advisory) {
+            if advisories.len() < length
+                || !advisories.windows(length).any(|listed| listed == advisory)
+            {
                 advisories.extend_from_slice(advisory);
             }
             rest = after;

@@ -307,23 +307,32 @@ fn accept_compilation_judgment(
     if !diagnostics.is_empty() {
         // A template and its applications can report the same error at the
         // same authored site. Keep the first occurrence in traversal order.
-        let mut reported: Vec<((usize, usize, usize), String)> = Vec::new();
-        diagnostics.retain(|diagnostic| {
-            let Some(span) = diagnostic.source_span else {
-                return true;
-            };
-            let span_key = (span.source_id.0, span.span.start, span.span.end);
-            match reported.binary_search_by(|(existing_span, existing_msg)| {
-                (*existing_span, existing_msg.as_str())
-                    .cmp(&(span_key, diagnostic.message.as_str()))
-            }) {
-                Ok(_) => false,
-                Err(index) => {
-                    reported.insert(index, (span_key, diagnostic.message.clone()));
-                    true
+        if diagnostics.len() > 1 {
+            let mut reported: Vec<((usize, usize, usize), &str)> = Vec::new();
+            let mut keep = vec![true; diagnostics.len()];
+            let mut has_duplicate = false;
+            for (pos, diagnostic) in diagnostics.iter().enumerate() {
+                let Some(span) = diagnostic.source_span else {
+                    continue;
+                };
+                let span_key = (span.source_id.0, span.span.start, span.span.end);
+                match reported.binary_search_by(|(existing_span, existing_msg)| {
+                    (*existing_span, *existing_msg).cmp(&(span_key, diagnostic.message.as_str()))
+                }) {
+                    Ok(_) => {
+                        keep[pos] = false;
+                        has_duplicate = true;
+                    }
+                    Err(index) => {
+                        reported.insert(index, (span_key, diagnostic.message.as_str()));
+                    }
                 }
             }
-        });
+            if has_duplicate {
+                let mut keep_iter = keep.into_iter();
+                diagnostics.retain(|_| keep_iter.next().unwrap_or(true));
+            }
+        }
         return Err(PublicationRejection {
             diagnostics,
             failing_witnesses: (!non_witness_failed && !failing_witnesses.is_empty())
