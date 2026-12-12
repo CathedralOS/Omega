@@ -257,13 +257,25 @@ fn contents(
                         );
                     },
                 );
-                if accepted_restricted_domains.len() > 1
-                    && !accepted_restricted_domains
-                        .windows(2)
-                        .all(|pair| pair[0] < pair[1])
-                {
-                    accepted_restricted_domains.sort_unstable();
-                    accepted_restricted_domains.dedup();
+                if accepted_restricted_domains.len() > 1 {
+                    let mut has_duplicate = false;
+                    let mut unsorted = false;
+                    for pair in accepted_restricted_domains.windows(2) {
+                        match pair[0].cmp(&pair[1]) {
+                            std::cmp::Ordering::Less => {}
+                            std::cmp::Ordering::Equal => has_duplicate = true,
+                            std::cmp::Ordering::Greater => {
+                                unsorted = true;
+                                break;
+                            }
+                        }
+                    }
+                    if unsorted {
+                        accepted_restricted_domains.sort_unstable();
+                        accepted_restricted_domains.dedup();
+                    } else if has_duplicate {
+                        accepted_restricted_domains.dedup();
+                    }
                 }
             }
             policy::render(
