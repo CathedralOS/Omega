@@ -36,16 +36,15 @@ public machine match_logic64_reg_dst(
         true -> RegMatch { matched: false, reg: 0u8 },
         false -> {
             let rex: u8 = bytes[0u64];
-            let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
-            let rex_x: u8 = (rex >> 1u8) & 1u8;
-            let rex_b: u8 = (rex & 1u8) << 3u8;
-            let op: u8 = bytes[1u64];
             let modrm: u8 = bytes[2u64];
-            match (rex & 0xf8u8) == 0x48u8 && rex_x == 0u8 && (modrm >> 6u8) == 3u8 {
+            match (rex & 0xfau8) == 0x48u8 && (modrm & 0xc0u8) == 0xc0u8 {
                 false -> RegMatch { matched: false, reg: 0u8 },
                 true -> {
+                    let op: u8 = bytes[1u64];
+                    let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+                    let rex_b: u8 = (rex & 1u8) << 3u8;
                     let subop: u8 = (modrm >> 3u8) & 7u8;
-                    let is_logic_imm: bool = (op == 0x83u8 && bytes.length == 4u64 && rex_r == 0u8) || (op == 0x81u8 && bytes.length == 7u64 && rex_r == 0u8);
+                    let is_logic_imm: bool = rex_r == 0u8 && ((op == 0x83u8 && bytes.length == 4u64) || (op == 0x81u8 && bytes.length == 7u64));
                     match is_logic_imm && (subop == 1u8 || subop == 4u8 || subop == 6u8) {
                         true -> RegMatch { matched: true, reg: (modrm & 7u8) | rex_b },
                         false ->
@@ -71,13 +70,12 @@ public machine match_test_r64_self(
         false -> RegMatch { matched: false, reg: 0u8 },
         true -> {
             let rex: u8 = bytes[0u64];
-            let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
-            let rex_x: u8 = (rex >> 1u8) & 1u8;
-            let rex_b: u8 = (rex & 1u8) << 3u8;
             let modrm: u8 = bytes[2u64];
-            match (rex & 0xf8u8) == 0x48u8 && bytes[1u64] == 0x85u8 && rex_x == 0u8 && (modrm >> 6u8) == 3u8 {
+            match (rex & 0xfau8) == 0x48u8 && bytes[1u64] == 0x85u8 && (modrm & 0xc0u8) == 0xc0u8 {
                 false -> RegMatch { matched: false, reg: 0u8 },
                 true -> {
+                    let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+                    let rex_b: u8 = (rex & 1u8) << 3u8;
                     let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
                     let rm: u8 = (modrm & 7u8) | rex_b;
                     RegMatch { matched: reg == rm, reg: reg }
@@ -93,7 +91,7 @@ public machine match_mov_r32_zero(
     match bytes.length == 5u64 {
         true -> {
             let op: u8 = bytes[0u64];
-            let ok: bool = op >= 0xb8u8 && op <= 0xbfu8 && bytes[1u64] == 0u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8;
+            let ok: bool = op >= 0xb8u8 && op <= 0xbfu8 && (bytes[1u64] | bytes[2u64] | bytes[3u64] | bytes[4u64]) == 0u8;
             match ok {
                 true -> RegMatch { matched: true, reg: op - 0xb8u8 },
                 false -> RegMatch { matched: false, reg: 0u8 }
@@ -103,8 +101,7 @@ public machine match_mov_r32_zero(
             match bytes.length == 6u64 {
                 true -> {
                     let op: u8 = bytes[1u64];
-                    let ok: bool = bytes[0u64] == 0x41u8 && op >= 0xb8u8 && op <= 0xbfu8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8
-                        && bytes[5u64] == 0u8;
+                    let ok: bool = bytes[0u64] == 0x41u8 && op >= 0xb8u8 && op <= 0xbfu8 && (bytes[2u64] | bytes[3u64] | bytes[4u64] | bytes[5u64]) == 0u8;
                     match ok {
                         true -> RegMatch { matched: true, reg: 8u8 + (op - 0xb8u8) },
                         false -> RegMatch { matched: false, reg: 0u8 }
@@ -133,7 +130,7 @@ public machine match_sete_r8(
         true -> {
             let modrm: u8 = bytes[2u64];
             let reg: u8 = modrm & 7u8;
-            let ok: bool = bytes[0u64] == 0x0fu8 && bytes[1u64] == 0x94u8 && (modrm >> 6u8) == 3u8 && ((modrm >> 3u8) & 7u8) == 0u8 && reg < 4u8;
+            let ok: bool = bytes[0u64] == 0x0fu8 && bytes[1u64] == 0x94u8 && (modrm & 0xfcu8) == 0xc0u8;
             RegMatch { matched: ok, reg: reg }
         },
         false ->
@@ -143,8 +140,7 @@ public machine match_sete_r8(
                     let modrm: u8 = bytes[3u64];
                     let rex_b: u8 = (rex & 1u8) << 3u8;
                     let reg: u8 = (modrm & 7u8) | rex_b;
-                    let ok: bool = (rex == 0x40u8 || rex == 0x41u8) && bytes[1u64] == 0x0fu8 && bytes[2u64] == 0x94u8 && (modrm >> 6u8) == 3u8
-                        && ((modrm >> 3u8) & 7u8) == 0u8;
+                    let ok: bool = (rex & 0xfeu8) == 0x40u8 && bytes[1u64] == 0x0fu8 && bytes[2u64] == 0x94u8 && (modrm & 0xf8u8) == 0xc0u8;
                     RegMatch { matched: ok, reg: reg }
                 },
                 false -> RegMatch { matched: false, reg: 0u8 }
@@ -177,19 +173,23 @@ public machine match_movzbl_same_reg(
     match bytes.length == 3u64 {
         true -> {
             let m: u8 = bytes[2u64];
-            target < 4u8 && bytes[0u64] == 0x0fu8 && bytes[1u64] == 0xb6u8 && (m >> 6u8) == 3u8 && ((m >> 3u8) & 7u8) == target && (m & 7u8) == target
+            target < 4u8 && bytes[0u64] == 0x0fu8 && bytes[1u64] == 0xb6u8 && (m & 0xc0u8) == 0xc0u8 && ((m >> 3u8) & 7u8) == target && (m & 7u8) == target
         },
         false ->
             match bytes.length == 4u64 {
                 true -> {
                     let rex: u8 = bytes[0u64];
                     let m: u8 = bytes[3u64];
-                    let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
-                    let rex_b: u8 = (rex & 1u8) << 3u8;
-                    let reg: u8 = ((m >> 3u8) & 7u8) | rex_r;
-                    let rm: u8 = (m & 7u8) | rex_b;
-                    (rex & 0xf0u8) == 0x40u8 && (rex & 0x0au8) == 0u8 && bytes[1u64] == 0x0fu8 && bytes[2u64] == 0xb6u8 && (m >> 6u8) == 3u8 && reg == target
-                        && rm == target
+                    match (rex & 0xfau8) == 0x40u8 && bytes[1u64] == 0x0fu8 && bytes[2u64] == 0xb6u8 && (m & 0xc0u8) == 0xc0u8 {
+                        false -> false,
+                        true -> {
+                            let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+                            let rex_b: u8 = (rex & 1u8) << 3u8;
+                            let reg: u8 = ((m >> 3u8) & 7u8) | rex_r;
+                            let rm: u8 = (m & 7u8) | rex_b;
+                            reg == target && rm == target
+                        }
+                    }
                 },
                 false -> false
             }

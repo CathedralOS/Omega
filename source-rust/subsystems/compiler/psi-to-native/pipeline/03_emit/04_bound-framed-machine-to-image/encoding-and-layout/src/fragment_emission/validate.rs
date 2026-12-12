@@ -26,19 +26,6 @@ fn require(condition: bool) -> Result<(), ResolvedFragmentEmissionError> {
     }
 }
 
-fn byte_span(
-    bytes: &[u8],
-    offset: u64,
-    content: &[u8],
-) -> Result<(), ResolvedFragmentEmissionError> {
-    let start =
-        usize::try_from(offset).map_err(|_| ResolvedFragmentEmissionError::OffsetOverflow)?;
-    let end = start
-        .checked_add(content.len())
-        .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)?;
-    require(bytes.get(start..end) == Some(content))
-}
-
 fn check_ordinary_fragments(
     selected: &FragmentOrigins,
     layout: &ResolvedMachineLayout,
@@ -64,15 +51,22 @@ fn check_ordinary_fragments(
                 && claimed.blocks.len() == resolved.blocks.len()
                 && resolved.blocks.len() == source.blocks.len(),
         )?;
-        let mut offset = 0_u64;
-        for (block, actual) in resolved.blocks.iter().zip(&claimed.blocks) {
-            let selected_block = source
-                .block(block.block)
-                .ok_or(ResolvedFragmentEmissionError::MissingBlock(block.block))?;
+        let claimed_bytes = claimed.bytes.as_slice();
+        let mut offset = 0_usize;
+        for (block_index, (block, actual)) in
+            resolved.blocks.iter().zip(&claimed.blocks).enumerate()
+        {
+            let selected_block = match source.blocks.get(block_index) {
+                Some(candidate) if candidate.id == block.block => candidate,
+                _ => source
+                    .block(block.block)
+                    .ok_or(ResolvedFragmentEmissionError::MissingBlock(block.block))?,
+            };
+            let block_offset_u64 = offset as u64;
             require(
                 actual.block == block.block
                     && actual.offset == block.offset
-                    && block.offset == offset
+                    && block.offset == block_offset_u64
                     && actual.byte_count == block.byte_count
                     && actual.instructions.len() == block.instructions.len()
                     && block.instructions.len() == selected_block.instructions.len(),
@@ -83,19 +77,20 @@ fn check_ordinary_fragments(
                 .zip(&actual.instructions)
                 .zip(selected_block.instructions.iter())
             {
-                require(row.offset == offset && row.instruction == selected_instruction.id)?;
+                require(row.offset == offset as u64 && row.instruction == selected_instruction.id)?;
                 check_instruction_span(selected_instruction, row, span)?;
-                byte_span(&claimed.bytes, offset, &span.bytes)?;
-                offset = offset
-                    .checked_add(
-                        u64::try_from(span.bytes.len())
-                            .map_err(|_| ResolvedFragmentEmissionError::OffsetOverflow)?,
-                    )
-                    .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)?;
+                let span_len = span.bytes.len();
+                let Some(next_offset) = offset.checked_add(span_len) else {
+                    return Err(ResolvedFragmentEmissionError::OffsetOverflow);
+                };
+                if claimed_bytes.get(offset..next_offset) != Some(span.bytes.as_slice()) {
+                    return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+                }
+                offset = next_offset;
             }
-            require(offset.checked_sub(block.offset) == Some(block.byte_count))?;
+            require((offset as u64).checked_sub(block.offset) == Some(block.byte_count))?;
         }
-        require(offset == claimed.byte_count)?;
+        require(offset == claimed_bytes.len())?;
     }
     Ok(())
 }

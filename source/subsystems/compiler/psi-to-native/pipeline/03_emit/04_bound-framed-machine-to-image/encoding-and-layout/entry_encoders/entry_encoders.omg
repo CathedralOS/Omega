@@ -334,8 +334,7 @@ public machine encode_hosted_x86_reference(
         true ->
             match ref_kind == HOSTED_REF_ADDRESS {
                 true ->
-                    match reg_code == 0u8 || reg_code == 1u8 || reg_code == 2u8 || reg_code == 4u8 || reg_code == 6u8 || reg_code == 7u8 || reg_code == 8u8
-                            || reg_code == 9u8 {
+                    match reg_code < 10u8 && ((1u32 << (reg_code as u32)) & 0x3d7u32) != 0u32 {
                         false -> EncodeResult { ok: false, next_pos: pos },
                         true -> {
                             out[pos] = 0x48u8 | ((reg_code >> 3u8) << 2u8);
@@ -454,12 +453,12 @@ public machine patch_hosted_failure_branch(
                     }
                 },
                 false ->
-                    match arch == ARCH_AARCH64 && patch_offset % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                    match arch == ARCH_AARCH64 && ((patch_offset | target) & 3u64) == 0u64 {
                         false -> false,
                         true ->
                             match target >= patch_offset {
                                 true -> {
-                                    let words: u64 = (target -patch_offset) / 4u64;
+                                    let words: u64 = (target -patch_offset) >> 2u64;
                                     match words <= 0x01ffffffu64 {
                                         false -> false,
                                         true -> {
@@ -469,7 +468,7 @@ public machine patch_hosted_failure_branch(
                                     }
                                 },
                                 false -> {
-                                    let words: u64 = (patch_offset - target) / 4u64;
+                                    let words: u64 = (patch_offset - target) >> 2u64;
                                     match words > 0u64 && words <= 0x02000000u64 {
                                         false -> false,
                                         true -> {

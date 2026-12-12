@@ -75,11 +75,11 @@ machine patch_aarch64_branch26(
     target: u64,
     opcode_base: u32
 ) -> bool
-    requires text.length >= 4u64 && field <= text.length - 4u64 && field % 4u64 == 0u64 && target % 4u64 == 0u64
+    requires text.length >= 4u64 && field <= text.length - 4u64 && ((field | target) & 3u64) == 0u64
 {
     match target >= field {
         true -> {
-            let words: u64 = (target -field) / 4u64;
+            let words: u64 = (target -field) >> 2u64;
             match words <= 0x01ffffffu64 {
                 false -> false,
                 true -> {
@@ -89,7 +89,7 @@ machine patch_aarch64_branch26(
             }
         },
         false -> {
-            let words: u64 = (field - target) / 4u64;
+            let words: u64 = (field - target) >> 2u64;
             match words > 0u64 && words <= 0x02000000u64 {
                 false -> false,
                 true -> {
@@ -114,9 +114,7 @@ public machine resolve_call(
                 false -> false,
                 true -> {
                     let opcode_off: u64 = field - 1u64;
-                    let is_empty_call: bool = text[opcode_off] == 0xe8u8 && text[field] == 0u8 && text[field + 1u64] == 0u8 && text[field + 2u64] == 0u8
-                        && text[field + 3u64] == 0u8;
-                    match is_empty_call {
+                    match text[opcode_off] == 0xe8u8 && read_u32_le(@text[..], field) == 0u32 {
                         false -> false,
                         true -> patch_x86_rel32(text, field, target)
                     }
@@ -125,7 +123,7 @@ public machine resolve_call(
         false ->
             match arch == ARCH_AARCH64 {
                 true ->
-                    match text.length >= 4u64 && field <= text.length - 4u64 && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                    match text.length >= 4u64 && field <= text.length - 4u64 && ((field | target) & 3u64) == 0u64 {
                         false -> false,
                         true ->
                             match read_u32_le(@text[..], field) == AARCH64_BL_OPCODE {
@@ -150,9 +148,7 @@ public machine resolve_branch(
                 false -> false,
                 true -> {
                     let opcode_off: u64 = field - 1u64;
-                    let is_empty_jmp: bool = text[opcode_off] == 0xe9u8 && text[field] == 0u8 && text[field + 1u64] == 0u8 && text[field + 2u64] == 0u8
-                        && text[field + 3u64] == 0u8;
-                    match is_empty_jmp {
+                    match text[opcode_off] == 0xe9u8 && read_u32_le(@text[..], field) == 0u32 {
                         false -> false,
                         true -> patch_x86_rel32(text, field, target)
                     }
@@ -161,7 +157,7 @@ public machine resolve_branch(
         false ->
             match arch == ARCH_AARCH64 {
                 true ->
-                    match text.length >= 4u64 && field <= text.length - 4u64 && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                    match text.length >= 4u64 && field <= text.length - 4u64 && ((field | target) & 3u64) == 0u64 {
                         false -> false,
                         true ->
                             match read_u32_le(@text[..], field) == AARCH64_B_OPCODE {
@@ -193,7 +189,7 @@ public machine retarget_call(
         false ->
             match arch == ARCH_AARCH64 {
                 true ->
-                    match text.length >= 4u64 && field <= text.length - 4u64 && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                    match text.length >= 4u64 && field <= text.length - 4u64 && ((field | target) & 3u64) == 0u64 {
                         false -> false,
                         true ->
                             match (read_u32_le(@text[..], field) & AARCH64_BRANCH_MASK) == AARCH64_BL_OPCODE {
