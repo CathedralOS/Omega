@@ -655,3 +655,29 @@ public machine test_wide_liveness_skip_gate_and_sparse_block_slots()
     let empty_slots: [|sbp|::SparseBlockSlotEntry; 0] = [];
     require_true(!|sbp|::has_sparse_block_slot(@empty_slots[..], 0u32, 0u32));
 }
+
+public machine test_sorted_slot_vector_qword_range_lookup()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    let slot_vectors: [|vp|::SortedSlotVectorEntry; 4] = [
+        |vp|::SortedSlotVectorEntry { slot_id: 0u32, chunk_offset: 0u32, vector_vreg: 10u32 },
+        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 20u32 },
+        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 32u32, vector_vreg: 21u32 },
+        |vp|::SortedSlotVectorEntry { slot_id: 2u32, chunk_offset: 64u32, vector_vreg: 30u32 }
+    ];
+    let hit_qw3: |vp|::CoveringVectorQwordMatch = |vp|::find_covering_slot_vector_qword(@slot_vectors[..], 4u64, 1u32, 24u32, 32u32);
+    require_true(hit_qw3.matched && hit_qw3.vector_vreg == 20u32 && hit_qw3.qword_index == 3u8);
+
+    let hit_qw2: |vp|::CoveringVectorQwordMatch = |vp|::find_covering_slot_vector_qword(@slot_vectors[..], 4u64, 1u32, 48u32, 32u32);
+    require_true(hit_qw2.matched && hit_qw2.vector_vreg == 21u32 && hit_qw2.qword_index == 2u8);
+
+    // ZMM 64-byte width hit on slot 2 offset 112 (qword 6).
+    let hit_zmm: |vp|::CoveringVectorQwordMatch = |vp|::find_covering_slot_vector_qword(@slot_vectors[..], 4u64, 2u32, 112u32, 64u32);
+    require_true(hit_zmm.matched && hit_zmm.vector_vreg == 30u32 && hit_zmm.qword_index == 6u8);
+
+    // Unaligned offset or out-of-range offset misses.
+    require_true(!|vp|::find_covering_slot_vector_qword(@slot_vectors[..], 4u64, 1u32, 36u32, 32u32).matched);
+    require_true(!|vp|::find_covering_slot_vector_qword(@slot_vectors[..], 4u64, 1u32, 64u32, 32u32).matched);
+    require_true(!|vp|::find_covering_slot_vector_qword(@slot_vectors[..], 4u64, 2u32, 32u32, 32u32).matched);
+}

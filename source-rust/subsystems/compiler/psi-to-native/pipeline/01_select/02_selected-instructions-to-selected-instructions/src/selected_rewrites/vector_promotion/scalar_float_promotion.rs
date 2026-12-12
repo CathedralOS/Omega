@@ -88,6 +88,12 @@ impl<K: Ord, V> SortedFlatMap<K, V> {
             None
         }
     }
+
+    #[inline]
+    fn range_from(&self, mut before: impl FnMut(&K) -> bool) -> &[(K, V)] {
+        let start_index = self.entries.partition_point(|(key, _)| before(key));
+        &self.entries[start_index..]
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1413,12 +1419,14 @@ pub(super) fn promote_scalar_floats(
                             && sf.scalar_float_class == vec128_class
                             && let Some(&(slot, base_off)) = global_frame_addrs.get(base.0)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
-                            && let Some((&(_, vec_off), &vec_vreg)) =
-                                local_vec128_stores.iter().find(|&(&(s, s_off), _)| {
-                                    s == slot
-                                        && total_off >= s_off
-                                        && total_off < s_off + 16
-                                        && (total_off - s_off).is_multiple_of(4)
+                            && let Some(&((_, vec_off), vec_vreg)) = local_vec128_stores
+                                .range_from(|&(s, s_off)| {
+                                    (s, s_off) < (slot, total_off.saturating_sub(15))
+                                })
+                                .iter()
+                                .take_while(|&&((s, s_off), _)| s == slot && s_off <= total_off)
+                                .find(|&&((_, s_off), _)| {
+                                    total_off - s_off < 16 && (total_off - s_off).is_multiple_of(4)
                                 })
                             && !is_multi_def(vec_vreg)
                         {

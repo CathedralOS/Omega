@@ -1797,19 +1797,20 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
                             if !multi_def_vregs.contains(&dst) {
-                                let matched = slot_vectors.iter().find_map(
-                                    |&((s, c_off), vector_register)| {
-                                        if s == slot
-                                            && total_off >= c_off
-                                            && total_off < c_off.saturating_add(vector_bytes)
-                                            && (total_off - c_off).is_multiple_of(8)
-                                        {
-                                            Some((vector_register, ((total_off - c_off) / 8) as u8))
-                                        } else {
-                                            None
-                                        }
-                                    },
-                                );
+                                let min_chunk_offset =
+                                    total_off.saturating_sub(vector_bytes.saturating_sub(1));
+                                let start_index =
+                                    slot_vectors.partition_point(|&((s, c_off), _)| {
+                                        (s, c_off) < (slot, min_chunk_offset)
+                                    });
+                                let matched = slot_vectors[start_index..]
+                                    .iter()
+                                    .take_while(|&&((s, c_off), _)| s == slot && c_off <= total_off)
+                                    .find_map(|&((_, c_off), vector_register)| {
+                                        let delta = total_off - c_off;
+                                        (delta < vector_bytes && delta.is_multiple_of(8))
+                                            .then_some((vector_register, (delta / 8) as u8))
+                                    });
                                 if let Some(qw) = matched {
                                     sorted_map_insert(&mut gpr_qword, dst, qw);
                                 }
