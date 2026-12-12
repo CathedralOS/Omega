@@ -687,3 +687,120 @@ public machine test_reference_outputs_and_requirements()
     require_true(groups_out[0u64].source_set_key == 10u64 && groups_out[0u64].unique_result_count == 2u64);
     require_true(groups_out[1u64].source_set_key == 20u64 && groups_out[1u64].unique_result_count == 2u64);
 }
+
+public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+{
+    // Graph:
+    //   alias 50 (public) -> [30, 20]
+    //   domain 30 (public) -> inherits [10]
+    //   domain 20 (private, pkg 7) -> inherits [10]
+    //   domain 10 (public) -> []
+    let defs: [|preparation_and_structural|::DomainDefinitionEntry; 4] = [
+        |preparation_and_structural|::DomainDefinitionEntry {
+            coordinate: 50u64,
+            is_public: true,
+            package_id: 1u64,
+            is_alias: true,
+            child_start: 0u64,
+            child_count: 2u64
+        },
+        |preparation_and_structural|::DomainDefinitionEntry {
+            coordinate: 30u64,
+            is_public: true,
+            package_id: 1u64,
+            is_alias: false,
+            child_start: 2u64,
+            child_count: 1u64
+        },
+        |preparation_and_structural|::DomainDefinitionEntry {
+            coordinate: 20u64,
+            is_public: false,
+            package_id: 7u64,
+            is_alias: false,
+            child_start: 3u64,
+            child_count: 1u64
+        },
+        |preparation_and_structural|::DomainDefinitionEntry {
+            coordinate: 10u64,
+            is_public: true,
+            package_id: 1u64,
+            is_alias: false,
+            child_start: 0u64,
+            child_count: 0u64
+        }
+    ];
+    let edges: [u64; 4] = [30u64, 20u64, 10u64, 10u64];
+    let roots: [u64; 1] = [50u64];
+
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable declared: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // 1. Positive twin: same private owner (pkg 7) expands alias + diamond inheritance
+    // into sorted unique non-alias set [10, 20, 30] matching published_domains_match_declared.
+    let ok_res: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+        @defs[..],
+        4u64,
+        @edges[..],
+        @roots[..],
+        1u64,
+        true,
+        7u64,
+        @mutable stack[..],
+        @mutable visited[..],
+        @mutable declared[..]
+    );
+    require_true(ok_res.ok);
+    require_true(ok_res.declared_count == 3u64);
+    require_true(declared[0u64] == 10u64 && declared[1u64] == 20u64 && declared[2u64] == 30u64);
+    let published: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|preparation_and_structural|::published_domains_match_declared(@declared[..], 3u64, @published[..], 3u64));
+
+    // 2. Negative twin: private domain from another package (pkg 9) is refused.
+    let wrong_owner: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+        @defs[..],
+        4u64,
+        @edges[..],
+        @roots[..],
+        1u64,
+        true,
+        9u64,
+        @mutable stack[..],
+        @mutable visited[..],
+        @mutable declared[..]
+    );
+    require_true(!wrong_owner.ok);
+
+    // 3. Negative twin: no private owner refuses private domain.
+    let no_owner: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+        @defs[..],
+        4u64,
+        @edges[..],
+        @roots[..],
+        1u64,
+        false,
+        0u64,
+        @mutable stack[..],
+        @mutable visited[..],
+        @mutable declared[..]
+    );
+    require_true(!no_owner.ok);
+
+    // 4. Negative twin: missing root definition is refused.
+    let missing_root: [u64; 1] = [999u64];
+    let missing_res: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+        @defs[..],
+        4u64,
+        @edges[..],
+        @missing_root[..],
+        1u64,
+        true,
+        7u64,
+        @mutable stack[..],
+        @mutable visited[..],
+        @mutable declared[..]
+    );
+    require_true(!missing_res.ok);
+}
