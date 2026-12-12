@@ -168,9 +168,10 @@ pub(crate) fn normalize_machine_progress_premises(
                 &(machine.symbol.arena_index(), machine.symbol.generation()),
                 |(symbol, _)| (symbol.arena_index(), symbol.generation()),
             ) {
-                let interface = TerminationInterface::Published(inherited_updates[index].1.clone());
-                if machine.termination_plan.interface != interface {
-                    program.machine_mut(position).termination_plan.interface = interface;
+                let guarantee = &inherited_updates[index].1;
+                if machine.termination_plan.interface.published() != Some(guarantee) {
+                    program.machine_mut(position).termination_plan.interface =
+                        TerminationInterface::Published(guarantee.clone());
                 }
             }
         }
@@ -186,6 +187,9 @@ pub(crate) fn settle_machine_ranking_defaults(
     cohort: &super::TypingCohort<'_>,
 ) {
     use source_declarations::RankingViewSelection;
+    if program.ranking_expression_custody.is_empty() {
+        return;
+    }
     let appended = cohort.typed_machines..program.machines().len();
     let completed = cohort.completed_machines.iter().filter_map(|symbol| {
         program
@@ -323,7 +327,9 @@ fn inherited_guarantee(
             ),
             typed::machine::SatisfiedDeclaration::Operator(_) => continue,
         };
-        if let TerminationGuarantee::Terminates { premises } = &mut guarantee {
+        if let TerminationGuarantee::Terminates { premises } = &mut guarantee
+            && !premises.is_empty()
+        {
             let actual_parameters = program
                 .machine_states(machine)
                 .first()
