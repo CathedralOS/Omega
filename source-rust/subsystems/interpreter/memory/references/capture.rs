@@ -1539,8 +1539,9 @@ impl TerminalExecution<'_> {
             access: StructuralAccess::Owned,
         };
         let view = declaration.shape.is_view_descriptor();
+        let mut released_cell = None;
         if declaration.shape.is_borrowed_byte_carrier() {
-            self.require_released_byte_descriptor(&argument, &carrier)?;
+            released_cell = self.released_byte_descriptor_cell(&argument, &carrier)?;
         } else if view {
             self.element_view_argument(&argument, &carrier)?;
         } else {
@@ -1577,6 +1578,11 @@ impl TerminalExecution<'_> {
         if view {
             let retirement = self.prepare_subtree_retirement(&key)?;
             self.prune_subtree(retirement)?;
+            // Inline field rows are indexed by the parent, outside
+            // the descriptor subtree. Never prune the parent or backing.
+            if let Some(cell) = released_cell {
+                self.structural_byte_sequence_fields.remove(&cell);
+            }
             if path.is_empty() {
                 self.retire_home_companions(source);
             }

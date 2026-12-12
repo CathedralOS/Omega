@@ -371,3 +371,46 @@ fn returned_views_preserve_read_order_and_only_expand_multiple_producers() {
         ]
     );
 }
+
+#[test]
+fn missing_origins_only_allow_the_unborrowed_inline_field() {
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
+    };
+    let function = fixture(32);
+    let mut types = function.structural.unwrap().structural_types.to_vec();
+    let mut record = types[0].clone();
+    record.id = StructuralTypeId::new(3).unwrap();
+    record.identity = TerminalIdentityIndex(3);
+    let fields = types
+        .iter()
+        .enumerate()
+        .map(|(index, row)| StructuralFieldDeclaration {
+            id: semantic_vocabulary::StructuralFieldId::new(index as u64 + 1).unwrap(),
+            declaration_identity: Default::default(),
+            identity: TerminalIdentityIndex(index as u32 + 1),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(row.id),
+            inline_carrier: None,
+            storage: None,
+        })
+        .collect();
+    record.shape = StructuralTypeShape::Record {
+        fields,
+        storage: StructuralRecordStorage::Packed,
+    };
+    let root = record.id;
+    types.push(record);
+    let geometry = crate::instruction_selection::native_geometry::NativeGeometry::new(
+        &types,
+        target::NativeTarget::linux_x64(),
+    )
+    .unwrap();
+    let check = |path: &[StructuralPathSegment]| require_unborrowed_result(&geometry, root, path);
+    let field = |index| StructuralPathSegment::Field(TerminalIdentityIndex(index));
+    assert!(check(&[field(1)]).is_ok());
+    assert!(check(&[]).is_err());
+    assert!(check(&[field(2)]).is_err());
+    assert!(check(&[field(2), StructuralPathSegment::Referent]).is_err());
+    assert!(check(&[field(3)]).is_err());
+}

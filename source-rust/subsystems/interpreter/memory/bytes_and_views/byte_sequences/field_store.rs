@@ -357,9 +357,7 @@ impl TerminalExecution<'_> {
                     .values()
                     .filter(|claim| claim.place == Some(root))
                     .all(|claim| {
-                        matches!(claim.path.first(), Some(StructuralPathSegment::Field(other))
-                        if *other != field_declaration.identity
-                        && terminal_psi::live_field_by_identity(fields, *other).is_some())
+                        disjoint_field_claim(fields, field_declaration.identity, &claim.path)
                     })
             {
                 return Err(malformed());
@@ -377,5 +375,46 @@ impl TerminalExecution<'_> {
             },
             carrier,
         ))
+    }
+}
+
+fn disjoint_field_claim(
+    fields: &[terminal_psi::StructuralFieldDeclaration],
+    releasing: terminal_psi::TerminalIdentityIndex,
+    claim: &[StructuralPathSegment],
+) -> bool {
+    matches!(claim.first(), Some(StructuralPathSegment::Field(other))
+        if *other != releasing && terminal_psi::live_field_by_identity(fields, *other).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn release_requires_a_known_disjoint_sibling() {
+        let field = |index: u32| StructuralFieldDeclaration {
+            id: StructuralFieldId::new(u64::from(index)).unwrap(),
+            declaration_identity: Default::default(),
+            identity: TerminalIdentityIndex(index),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::Boolean),
+            inline_carrier: None,
+            storage: None,
+        };
+        let fields = [field(1), field(2)];
+        let allowed = |path: &[StructuralPathSegment]| {
+            disjoint_field_claim(&fields, fields[0].identity, path)
+        };
+        let path = |index| StructuralPathSegment::Field(TerminalIdentityIndex(index));
+        assert!(allowed(&[path(2)]));
+        assert!(!allowed(&[]));
+        assert!(!allowed(&[path(1)]));
+        assert!(!allowed(&[path(1), path(2)]));
+        assert!(!allowed(&[path(3)]));
+        assert!(!allowed(&[StructuralPathSegment::Referent]));
     }
 }

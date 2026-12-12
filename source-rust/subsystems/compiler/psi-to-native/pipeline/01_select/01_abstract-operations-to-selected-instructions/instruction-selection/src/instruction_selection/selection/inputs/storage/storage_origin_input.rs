@@ -638,29 +638,11 @@ fn collect_calls(
                         visited.origin();
                     } else {
                         if call.descriptor_origins.is_empty() {
-                            // Only a fully resolved inline field can exclude
-                            // borrowed siblings from this result's custody.
-                            let selected = if !coordinate.path.is_empty()
-                                && coordinate.path.iter().all(|step| {
-                                    matches!(step, terminal_psi::StructuralPathSegment::Field(_))
-                                }) {
-                                reference_source_geometry(
-                                    structural_type,
-                                    &coordinate.path,
-                                    function.geometry(),
-                                )
-                                .filter(|projection| !projection.uses_borrowed_backing)
-                                .map_or(structural_type, |projection| projection.selected)
-                            } else {
-                                structural_type
-                            };
-                            if contains_borrowed_storage(
+                            require_unborrowed_result(
                                 function.geometry(),
-                                selected,
-                                &mut Vec::new(),
-                            ) {
-                                return Err(SelectedInstructionError::custody());
-                            }
+                                structural_type,
+                                &coordinate.path,
+                            )?;
                         } else {
                             insert_unique_sorted(calls, (producer, place));
                             if !coordinate.path.is_empty() {
@@ -1079,6 +1061,30 @@ fn constructed_fields(
         collect_calls(geometry, &rebased(child, suffix), visited, calls)?;
     } else {
         visited.origin();
+    }
+    Ok(())
+}
+
+// Only a fully resolved inline field can exclude borrowed siblings
+// when no descriptor origins accompany a call result.
+fn require_unborrowed_result(
+    geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Result<(), SelectedInstructionError> {
+    let selected = if !path.is_empty()
+        && path
+            .iter()
+            .all(|step| matches!(step, terminal_psi::StructuralPathSegment::Field(_)))
+    {
+        reference_source_geometry(root, path, geometry)
+            .filter(|projection| !projection.uses_borrowed_backing)
+            .map_or(root, |projection| projection.selected)
+    } else {
+        root
+    };
+    if contains_borrowed_storage(geometry, selected, &mut Vec::new()) {
+        return Err(SelectedInstructionError::custody());
     }
     Ok(())
 }
