@@ -731,7 +731,7 @@ machine emit_place_align_a64(
     };
     let bty: u16 = |psi|::strip_domains(prog, raw_ty);
     transition {
-        bty == |psi|::TY_ARRAY -> |psi|::scalar_align(p.elem_type),
+        bty == |psi|::TY_ARRAY -> |psi|::scalar_align(|psi|::strip_domains(prog, p.elem_type)),
         |psi|::is_layout_storage_type(bty) -> ls_al(prog, |psi|::layout_storage_tid(bty)),
         |psi|::is_data_type(bty) -> data_al(prog, |psi|::data_decl_id(bty)),
         _ -> |psi|::scalar_align(bty)
@@ -1157,7 +1157,7 @@ machine a64_place_byte_size(
     };
     let bty: u16 = |psi|::strip_domains(prog, raw_ty);
     transition {
-        bty == |psi|::TY_ARRAY -> arr_sz(prog, p.elem_type, p.field_count),
+        bty == |psi|::TY_ARRAY -> arr_sz(prog, |psi|::strip_domains(prog, p.elem_type), p.field_count),
         |psi|::is_layout_storage_type(bty) -> ls_sz(prog, |psi|::layout_storage_tid(bty)),
         |psi|::is_data_type(bty) -> a64_data_byte_size(prog, |psi|::data_decl_id(bty)),
         _ -> |psi|::scalar_byte_size(bty)
@@ -1379,7 +1379,7 @@ public machine emit_make_subslice_a64(
     {
         let h_off: u64 = |enc|::a64_place_off(ir, hdr_p) as u64;
         let h_span: u64 = |enc|::a64_place_span(ir, hdr_p);
-        let elem_ty: u16 = ir.places[arr_p].elem_type;
+        let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[arr_p].elem_type);
         let stride: u64 = match {
             |psi|::is_data_type(elem_ty) -> a64_data_byte_size(prog, |psi|::data_decl_id(elem_ty)),
             |psi|::is_layout_storage_type(elem_ty) -> a64_layout_byte_size(prog, |psi|::layout_storage_tid(elem_ty)),
@@ -1456,7 +1456,7 @@ public machine emit_byte_view_est_a64(
         let h_off: u64 = |enc|::a64_place_off(ir, hdr_p) as u64;
         let h_span: u64 = |enc|::a64_place_span(ir, hdr_p);
         let sp: |psi|::Place = ir.places[src_p];
-        let ety: u16 = ir.places[hdr_p].elem_type;
+        let ety: u16 = |psi|::strip_domains(prog, ir.places[hdr_p].elem_type);
         let esz: u64 = |psi|::scalar_byte_size(ety);
         let tot_b: u64 = a64_place_byte_size(prog, ir, src_p);
         let vlen: u64 = match esz > 0 {

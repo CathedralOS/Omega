@@ -2312,9 +2312,9 @@ machine emit_a64_inst(
         31 -> emit_deref_field_read_a64(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out), // OP_DEREF_FIELD_READ
         32 -> emit_deref_field_write_a64(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out), // OP_DEREF_FIELD_WRITE
         35 -> emit_slice_len_a64(ir, plan, pc, inst, out), // OP_SLICE_LEN
-        36 -> emit_slice_read_a64(ir, plan, pc, inst, out), // OP_SLICE_READ
+        36 -> emit_slice_read_a64(prog, ir, plan, pc, inst, out), // OP_SLICE_READ
         37 -> |a64o|::emit_make_slice_a64(prog, ir, plan, pc, inst, out), // OP_MAKE_SLICE
-        42 -> emit_slice_write_a64(ir, plan, pc, inst, out), // OP_SLICE_WRITE
+        42 -> emit_slice_write_a64(prog, ir, plan, pc, inst, out), // OP_SLICE_WRITE
         43 -> |a64o|::emit_make_subslice_a64(prog, ir, plan, pc, inst, out), // OP_MAKE_SUBSLICE
         44 -> |a64o|::emit_make_case_a64(prog, ir, plan, pc, inst, out), // OP_MAKE_CASE
         45 -> |a64o|::emit_get_tag_a64(ir, plan, pc, inst, out), // OP_GET_TAG
@@ -2622,19 +2622,22 @@ machine emit_a64_inst(
         }
     }
     machine emit_slice_read_a64(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pc: u64,
         inst: |psi|::Inst,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
-        transition inst.imm == 0 && !|psi|::is_data_type(inst.type_id) && !|psi|::is_layout_storage_type(inst.type_id) && inst.arg0 > 0 && inst.arg0 <= ir.place_count
+        let carrier: u16 = |psi|::strip_domains(prog, inst.type_id);
+        transition inst.imm == 0 && !|psi|::is_data_type(carrier) && !|psi|::is_layout_storage_type(carrier) && inst.arg0 > 0 && inst.arg0 <= ir.place_count
                 && inst.arg0 < 128 && inst.arg1 > 0 && inst.arg1 <= ir.val_count && inst.arg1 < 1024 && inst.dst > 0 && inst.dst <= ir.val_count
                 && inst.dst < 1024 {
-            true -> do_sr(ir, plan, pc, inst.arg0, inst.arg1, inst.dst, inst.type_id, out),
+            true -> do_sr(prog, ir, plan, pc, inst.arg0, inst.arg1, inst.dst, carrier, out),
             _ -> false
         }
         machine do_sr(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             plan: @|ra|::RegAllocPlan,
             pc: u64,
@@ -2646,7 +2649,7 @@ machine emit_a64_inst(
         ) -> bool
             requires pid > 0, pid < 128
         {
-            let elem_ty: u16 = ir.places[pid].elem_type;
+            let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[pid].elem_type);
             let stride: u64 = match elem_ty != |psi|::TY_NONE && !|psi|::is_data_type(elem_ty) && !|psi|::is_layout_storage_type(elem_ty) {
                 true -> |psi|::scalar_byte_size(elem_ty),
                 _ -> |psi|::scalar_byte_size(ety)
@@ -2671,19 +2674,22 @@ machine emit_a64_inst(
         }
     }
     machine emit_slice_write_a64(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pc: u64,
         inst: |psi|::Inst,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
-        transition inst.imm == 0 && !|psi|::is_data_type(inst.type_id) && !|psi|::is_layout_storage_type(inst.type_id) && inst.dst > 0 && inst.dst <= ir.place_count
+        let carrier: u16 = |psi|::strip_domains(prog, inst.type_id);
+        transition inst.imm == 0 && !|psi|::is_data_type(carrier) && !|psi|::is_layout_storage_type(carrier) && inst.dst > 0 && inst.dst <= ir.place_count
                 && inst.dst < 128 && inst.arg0 > 0 && inst.arg0 <= ir.val_count && inst.arg0 < 1024 && inst.arg1 > 0 && inst.arg1 <= ir.val_count
                 && inst.arg1 < 1024 {
-            true -> do_sw(ir, plan, pc, inst.dst, inst.arg0, inst.arg1, inst.type_id, out),
+            true -> do_sw(prog, ir, plan, pc, inst.dst, inst.arg0, inst.arg1, carrier, out),
             _ -> false
         }
         machine do_sw(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             plan: @|ra|::RegAllocPlan,
             pc: u64,
@@ -2695,7 +2701,7 @@ machine emit_a64_inst(
         ) -> bool
             requires pid > 0, pid < 128
         {
-            let elem_ty: u16 = ir.places[pid].elem_type;
+            let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[pid].elem_type);
             let stride: u64 = match elem_ty != |psi|::TY_NONE && !|psi|::is_data_type(elem_ty) && !|psi|::is_layout_storage_type(elem_ty) {
                 true -> |psi|::scalar_byte_size(elem_ty),
                 _ -> |psi|::scalar_byte_size(ety)

@@ -828,40 +828,158 @@ machine x64_case_payload_keeps_tag(
         },
         _ -> require_true(false)
     }
-    machine save_code(
-        a: @[u8],
-        b: @mutable [u8],
-        size: u64,
-        i: u64
-    )
-        requires i <= size
-        terminates by size - i
-    {
-        transition i < size && i < a.length && i < b.length {
-            true -> {
-                b[i] = a[i];
-                save_code(a, b, size, i + 1)
-            },
-            _ -> {
-            }
-        }
-    }
+}
 
-    machine same_code(
-        a: @[u8],
-        b: @[u8],
-        size: u64,
-        i: u64
-    ) -> bool
-        requires i <= size
-        terminates by size - i
-    {
-        transition {
-            i >= size -> true,
-            i < a.length && i < b.length && a[i] == b[i] -> same_code(a, b, size, i + 1),
-            _ -> false
+machine save_code(
+    a: @[u8],
+    b: @mutable [u8],
+    size: u64,
+    i: u64
+)
+    requires i <= size
+    terminates by size - i
+{
+    transition i < size && i < a.length && i < b.length {
+        true -> {
+            b[i] = a[i];
+            save_code(a, b, size, i + 1)
+        },
+        _ -> {
         }
     }
+}
+
+machine same_code(
+    a: @[u8],
+    b: @[u8],
+    size: u64,
+    i: u64
+) -> bool
+    requires i <= size
+    terminates by size - i
+{
+    transition {
+        i >= size -> true,
+        i < a.length && i < b.length && a[i] == b[i] -> same_code(a, b, size, i + 1),
+        _ -> false
+    }
+}
+
+// Make a subslice, read from the old slice, and write back one element.
+// Applying a numeric policy keeps both the scale and the load/store width.
+machine qualified_slice_elements(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[1].kind = |arena|::DECL_MACHINE;
+    let wrapped: u16 = |psi|::intern_qual_type(prog, |psi|::TY_I32, |arena|::DOM_MASK_WRAPPING, 0);
+    require_true(wrapped != |psi|::TY_I32 && |psi|::strip_domains(prog, wrapped) == |psi|::TY_I32);
+    check_slice_carrier(prog, ir, cs, out, wrapped, 1)
+}
+
+machine check_slice_carrier(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    wrapped: u16,
+    target: u8
+)
+    requires target <= 7
+    crashes? Trap
+    terminates by 7u64 - (target as u64)
+{
+    transition target <= 6 {
+        true -> {
+            mutable expected: [u8; 512];
+            require_true(emit_slice_access(prog, ir, cs, out, |psi|::TY_I32, target));
+            let size: u64 = out.len;
+            require_true(size > 0 && size <= expected.length);
+            save_code(@out.bytes[..], @mutable expected[..], size, 0);
+            require_true(emit_slice_access(prog, ir, cs, out, wrapped, target));
+            require_true(out.len == size && same_code(@expected[..], @out.bytes[..], size, 0));
+            require_true(emit_slice_access(prog, ir, cs, out, |psi|::TY_U8, target));
+            require_true(out.len != size || !same_code(@expected[..], @out.bytes[..], size, 0));
+            check_slice_carrier(prog, ir, cs, out, wrapped, target + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine emit_slice_access(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    element: u16,
+    target: u8
+) -> bool {
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    |obuf|::reset_output(out);
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    let source: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 1,
+            copy_kind: |arena|::COPY_COPY,
+            type_id: |psi|::TY_SLICE,
+            elem_type: element,
+            field_count: 2,
+            ..
+        },
+        0
+    );
+    let header: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: |arena|::COPY_COPY,
+            type_id: |psi|::TY_SLICE,
+            elem_type: element,
+            field_count: 2,
+            ..
+        },
+        16,
+        8,
+        0
+    );
+    let lower: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: lower, imm: 1,.. }, 0);
+    let upper: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: upper, imm: 3,.. }, 0);
+    let window: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_SLICE, def_inst: 3,.. }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_MAKE_SUBSLICE,
+            type_id: |psi|::TY_SLICE,
+            dst: window,
+            arg0: source,
+            arg1: header,
+            imm: ((lower & 65535) << 16) | (upper & 65535),
+            ..
+        },
+        0
+    );
+    let value: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: element, def_inst: 4,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SLICE_READ, type_id: element, dst: value, arg0: source, arg1: lower,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SLICE_WRITE, type_id: element, dst: source, arg0: lower, arg1: value,.. }, 0);
+    let last: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    ir.ok = last == 6 && ir.place_count == 2 && ir.val_count == 4 && ir.block_count == 1;
+    cs.ok = true;
+    |native|::emit_body(target, prog, ir, cs, out)
 }
 
 machine nested_array_place_extent(
