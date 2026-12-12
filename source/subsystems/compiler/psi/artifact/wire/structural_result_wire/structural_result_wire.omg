@@ -3,7 +3,12 @@
 //
 // Encodes and decodes RouteIndex (u32 widened to u64 LE on wire),
 // ResultQualificationEstablishment, StructuralQualificationChange headers,
-// StructuralOperationResult prefixes, and reference-source validation rules.
+// StructuralOperationResult headers, and reference-source validation rules.
+// The operation result reader also indexes all five qualification and claim lists.
+
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
 
 public const OK: u32 = 0u32;
 public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
@@ -15,10 +20,11 @@ public const ERR_COLLECTION_TOO_LONG: u32 = 6u32;
 public const ERR_NOT_REFERENCE_LEAF: u32 = 7u32;
 public const ERR_MISSING_FORMAL_INGRESS: u32 = 8u32;
 public const ERR_MISMATCHED_REFERENT_OR_ACCESS: u32 = 9u32;
+public const ERR_INVALID_PATH: u32 = 10;
 
-public const TAG_MULTIPLICITY_SINGLE: u8 = 1u8;
-public const TAG_MULTIPLICITY_MANY: u8 = 2u8;
-public const TAG_MULTIPLICITY_OPTIONAL: u8 = 3u8;
+public const TAG_MULTIPLICITY_UNRESTRICTED: u8 = 1u8;
+public const TAG_MULTIPLICITY_AFFINE: u8 = 2u8;
+public const TAG_MULTIPLICITY_LINEAR: u8 = 3u8;
 
 public const EXTENT_WHOLE: u8 = 1u8;
 public const EXTENT_PROJECTED: u8 = 2u8;
@@ -269,7 +275,7 @@ public machine encode_operation_result_prefix(
     match prefix.slot_id == 0u64 || prefix.structural_type == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false ->
-            match prefix.multiplicity < TAG_MULTIPLICITY_SINGLE || prefix.multiplicity > TAG_MULTIPLICITY_OPTIONAL {
+            match prefix.multiplicity < TAG_MULTIPLICITY_UNRESTRICTED || prefix.multiplicity > TAG_MULTIPLICITY_LINEAR {
                 true -> WireCursor { code: ERR_INVALID_MULTIPLICITY, offset: offset },
                 false -> {
                     let r0: WireCursor = write_u64_le(buf, offset, prefix.slot_id);
@@ -295,7 +301,7 @@ public machine decode_operation_result_prefix(
     let fallback: OperationResultPrefix = OperationResultPrefix {
         slot_id: 0u64,
         structural_type: 0u64,
-        multiplicity: TAG_MULTIPLICITY_SINGLE
+        multiplicity: TAG_MULTIPLICITY_UNRESTRICTED
     };
     let r0: ReadU64 = read_u64_le(buf, offset);
     match r0.code == OK {
@@ -315,7 +321,7 @@ public machine decode_operation_result_prefix(
                                     match r2.code == OK {
                                         false -> DecodeOperationResultPrefix { code: r2.code, offset: offset, value: fallback },
                                         true ->
-                                            match r2.value < TAG_MULTIPLICITY_SINGLE || r2.value > TAG_MULTIPLICITY_OPTIONAL {
+                                            match r2.value < TAG_MULTIPLICITY_UNRESTRICTED || r2.value > TAG_MULTIPLICITY_LINEAR {
                                                 true -> DecodeOperationResultPrefix {
                                                         code: ERR_INVALID_MULTIPLICITY,
                                                         offset: offset,
@@ -338,6 +344,170 @@ public machine decode_operation_result_prefix(
                     }
                 }
             }
+    }
+}
+
+// Spans include the wire count. They borrow the original operation bytes,
+// so a later admission pass can resolve identities and validate each path.
+public data ResultList [copy] {
+    start: u64;
+    end: u64;
+    count: u64;
+}
+
+public data DecodeOperationResult [copy] {
+    code: u32;
+    offset: u64;
+    prefix: OperationResultPrefix;
+    qualifications: ResultList;
+    projected_qualifications: ResultList;
+    additional_input_qualifications: ResultList;
+    qualification_establishments: ResultList;
+    claims: ResultList;
+}
+
+data ListKind [copy] {
+    case Domain;
+    case Projection;
+    case EstablishmentRoute;
+    case Claim;
+}
+
+data ResultReader {
+    cursor: |wire|::WireReader;
+    code: u32;
+}
+
+// Read StructuralOperationResult in structural_result_wire.rs field order.
+// Only publish the header and list spans after the last claim succeeds.
+public machine decode_operation_result(
+    bytes: @[u8],
+    offset: u64
+) -> DecodeOperationResult {
+    let header: DecodeOperationResultPrefix = decode_operation_result_prefix(bytes, offset);
+    mutable reader: ResultReader = ResultReader {
+        cursor: |wire|::WireReader { offset: header.offset },
+        code: header.code
+    };
+    mutable path: |places|::StructuralPathList;
+    let whole: ResultList = read_list(@mutable reader, bytes, @mutable path, ListKind::Domain);
+    let projected: ResultList = read_list(@mutable reader, bytes, @mutable path, ListKind::Projection);
+    let additional: ResultList = read_list(@mutable reader, bytes, @mutable path, ListKind::Projection);
+    let routes: ResultList = read_list(@mutable reader, bytes, @mutable path, ListKind::EstablishmentRoute);
+    let claims: ResultList = read_list(@mutable reader, bytes, @mutable path, ListKind::Claim);
+    match reader.code == OK {
+        true ->
+            DecodeOperationResult {
+                code: OK,
+                offset: reader.cursor.offset,
+                prefix: header.value,
+                qualifications: whole,
+                projected_qualifications: projected,
+                additional_input_qualifications: additional,
+                qualification_establishments: routes,
+                claims: claims
+            },
+        false -> {
+            let empty: ResultList = ResultList { start: 0, end: 0, count: 0 };
+            DecodeOperationResult {
+                code: reader.code,
+                offset: offset,
+                prefix: OperationResultPrefix { slot_id: 0, structural_type: 0, multiplicity: 0 },
+                qualifications: empty,
+                projected_qualifications: empty,
+                additional_input_qualifications: empty,
+                qualification_establishments: empty,
+                claims: empty
+            }
+        }
+    }
+}
+
+machine read_list(
+    reader: @mutable ResultReader,
+    bytes: @[u8],
+    path: @mutable |places|::StructuralPathList,
+    kind: ListKind
+) -> ResultList {
+    let start: u64 = reader.cursor.offset;
+    match reader.code == OK {
+        false -> ResultList { start: 0, end: 0, count: 0 },
+        true -> {
+            let minimum: u64 = match kind {
+                ListKind::Domain -> 8,
+                ListKind::EstablishmentRoute -> ESTABLISHMENT_WIRE_BYTES,
+                _ -> 12
+            };
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader.cursor, bytes, minimum);
+            reader.code = match count.status == |codec|::CODEC_OK {
+                false -> result_code(count.status),
+                true -> read_entries(@mutable reader.cursor, bytes, path, kind, count.value)
+            };
+            ResultList { start: start, end: reader.cursor.offset, count: count.value }
+        }
+    }
+}
+
+machine read_entries(
+    cursor: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    path: @mutable |places|::StructuralPathList,
+    kind: ListKind,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0 {
+        true -> OK,
+        false -> {
+            let code: u32 = read_entry(cursor, bytes, path, kind);
+            match code == OK {
+                false -> code,
+                true -> read_entries(cursor, bytes, path, kind, remaining - 1)
+            }
+        }
+    }
+}
+
+machine read_entry(
+    cursor: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    path: @mutable |places|::StructuralPathList,
+    kind: ListKind
+) -> u32 {
+    match kind {
+        ListKind::Domain -> result_code(|wire|::read_id(cursor, bytes).status),
+        ListKind::EstablishmentRoute -> {
+            let route: DecodeEstablishment = decode_establishment(bytes, cursor.offset);
+            cursor.offset = route.offset;
+            route.code
+        },
+        ListKind::Projection -> {
+            let status: u8 = |places|::decode_qualification_path(cursor, bytes, path);
+            match status == |codec|::CODEC_OK {
+                false -> result_code(status),
+                true -> result_code(|wire|::read_id(cursor, bytes).status)
+            }
+        },
+        ListKind::Claim -> {
+            let claim: |wire|::ReadU64Result = |wire|::read_id(cursor, bytes);
+            match claim.status == |codec|::CODEC_OK {
+                false -> result_code(claim.status),
+                true -> result_code(|places|::decode_structural_path(cursor, bytes, path))
+            }
+        }
+    }
+}
+
+machine result_code(
+    status: u8
+) -> u32 {
+    transition {
+        status == |codec|::CODEC_OK -> OK,
+        status == |codec|::CODEC_ERR_UNEXPECTED_END -> ERR_UNEXPECTED_END,
+        status == |codec|::CODEC_ERR_ZERO_IDENTITY -> ERR_ZERO_IDENTITY,
+        status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> ERR_COLLECTION_TOO_LONG,
+        _ -> ERR_INVALID_PATH
     }
 }
 

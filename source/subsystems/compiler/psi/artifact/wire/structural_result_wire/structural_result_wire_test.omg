@@ -11,10 +11,121 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
+        }
+    }
+}
+
+public machine test_projected_operation_result()
+    satisfies StructuralResultWireTests::run
+    crashes? Trap
+{
+    // Rust floor, machine 2, operation 2. Its affine result projects domain 1
+    // through case 60 and two fields with identity index 174.
+    let bytes: @[u8] = "\x04\0\0\0\0\0\0\0\x2c\0\0\0\0\0\0\0\x02\0\0\0\0\x01\0\0\0\x03\0\0\0\x07\x3c\0\0\0\0\0\0\0\x01\xae\0\0\0\x01\xae\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let row: |srw|::DecodeOperationResult = |srw|::decode_operation_result(bytes, 0);
+    assert_true(row.code == |srw|::OK && row.offset == 68 && row.prefix.slot_id == 4 && row.prefix.multiplicity == |srw|::TAG_MULTIPLICITY_AFFINE);
+    assert_true(row.projected_qualifications.count == 1 && row.projected_qualifications.start == 21 && row.projected_qualifications.end == 56);
+    assert_true(row.claims.count == 0 && row.claims.end == bytes.length);
+    let header: |srw|::DecodeOperationResultPrefix = |srw|::decode_operation_result_prefix(bytes, 0);
+    assert_true(header.code == |srw|::OK && header.offset == 17 && header.value.slot_id == 4 && header.value.structural_type == 44 && header.value.multiplicity == |srw|::TAG_MULTIPLICITY_AFFINE);
+}
+
+public machine test_all_result_lists()
+    satisfies StructuralResultWireTests::run
+    crashes? Trap
+{
+    // Sentinels surround an operation result with one entry in each list.
+    // Project across AllElements, add an input domain at the root, establish
+    // a domain at route u32::MAX, then bind a claim at a referent.
+    mutable bytes: [u8; 101];
+    bytes[0] = 255;
+    bytes[100] = 255;
+    let prefix: |srw|::OperationResultPrefix = |srw|::OperationResultPrefix {
+        slot_id: 3,
+        structural_type: 9,
+        multiplicity: |srw|::TAG_MULTIPLICITY_LINEAR
+    };
+    assert_true(|srw|::encode_operation_result_prefix(@mutable bytes[..], 1, prefix).offset == 18);
+    _ = |srw|::write_u32_le(@mutable bytes[..], 18, 1);
+    _ = |srw|::write_u64_le(@mutable bytes[..], 22, 2);
+    _ = |srw|::write_u32_le(@mutable bytes[..], 30, 1);
+    _ = |srw|::write_u32_le(@mutable bytes[..], 34, 1);
+    bytes[38] = 10;
+    _ = |srw|::write_u64_le(@mutable bytes[..], 39, 3);
+    _ = |srw|::write_u32_le(@mutable bytes[..], 47, 1);
+    _ = |srw|::write_u32_le(@mutable bytes[..], 51, 0);
+    _ = |srw|::write_u64_le(@mutable bytes[..], 55, 4);
+    _ = |srw|::write_u32_le(@mutable bytes[..], 63, 1);
+    let route: |srw|::Establishment = |srw|::Establishment { domain: 5, route: 4294967295u32 };
+    assert_true(|srw|::encode_establishment(@mutable bytes[..], 67, route).offset == 83);
+    _ = |srw|::write_u32_le(@mutable bytes[..], 83, 1);
+    _ = |srw|::write_u64_le(@mutable bytes[..], 87, 6);
+    _ = |srw|::write_u32_le(@mutable bytes[..], 95, 1);
+    bytes[99] = 3;
+    let result: |srw|::DecodeOperationResult = |srw|::decode_operation_result(@bytes[..], 1);
+    assert_true(result.code == |srw|::OK && result.offset == 100 && result.prefix.multiplicity == |srw|::TAG_MULTIPLICITY_LINEAR);
+    assert_true(result.qualifications.count == 1 && result.qualifications.start == 18 && result.qualifications.end == 30);
+    assert_true(result.projected_qualifications.count == 1 && result.projected_qualifications.start == 30 && result.projected_qualifications.end == 47);
+    assert_true(result.additional_input_qualifications.count == 1 && result.additional_input_qualifications.start == 47 && result.additional_input_qualifications.end == 63);
+    assert_true(result.qualification_establishments.count == 1 && result.qualification_establishments.start == 63 && result.qualification_establishments.end == 83);
+    assert_true(result.claims.count == 1 && result.claims.start == 83 && result.claims.end == 100);
+    assert_true(reject_prefixes(@bytes[..], 100));
+
+    // AllElements is legal for a qualification, but cannot name a claim.
+    bytes[99] = 10;
+    reject(@bytes[..], |srw|::ERR_INVALID_PATH);
+    bytes[99] = 3;
+    bytes[87] = 0;
+    reject(@bytes[..], |srw|::ERR_ZERO_IDENTITY);
+    bytes[87] = 6;
+    bytes[79] = 1;
+    reject(@bytes[..], |srw|::ERR_ROUTE_INDEX_OUT_OF_RANGE);
+    bytes[79] = 0;
+    bytes[55] = 0;
+    reject(@bytes[..], |srw|::ERR_ZERO_IDENTITY);
+    bytes[55] = 4;
+    bytes[38] = 5;
+    reject(@bytes[..], |srw|::ERR_INVALID_PATH);
+    bytes[38] = 10;
+    bytes[34] = 17;
+    reject(@bytes[..], |srw|::ERR_COLLECTION_TOO_LONG);
+    bytes[34] = 1;
+    bytes[22] = 0;
+    reject(@bytes[..], |srw|::ERR_ZERO_IDENTITY);
+    bytes[21] = 255;
+    reject(@bytes[..], |srw|::ERR_UNEXPECTED_END);
+
+    machine reject(
+        input: @[u8],
+        expected: u32
+    )
+        crashes? Trap
+    {
+        let row: |srw|::DecodeOperationResult = |srw|::decode_operation_result(input, 1);
+        assert_true(row.code == expected && row.offset == 1 && row.prefix.slot_id == 0);
+        assert_true(row.qualifications.end == 0 && row.projected_qualifications.end == 0 && row.additional_input_qualifications.end == 0 && row.qualification_establishments.end == 0
+            && row.claims.end == 0);
+    }
+
+    machine reject_prefixes(
+        input: @[u8],
+        length: u64
+    ) -> bool
+        requires length <= input.length
+        terminates by length
+    {
+        match length == 0 {
+            true -> true,
+            false -> {
+                let row: |srw|::DecodeOperationResult = |srw|::decode_operation_result(@input[..length - 1], 1);
+                match row.code == |srw|::ERR_UNEXPECTED_END && row.offset == 1 {
+                    false -> false,
+                    true -> reject_prefixes(input, length - 1)
+                }
+            }
         }
     }
 }
@@ -40,12 +151,12 @@ public machine test_route_index_establishment_and_prefixes()
     let pref: |srw|::OperationResultPrefix = |srw|::OperationResultPrefix {
         slot_id: 3u64,
         structural_type: 9u64,
-        multiplicity: |srw|::TAG_MULTIPLICITY_OPTIONAL
+        multiplicity: |srw|::TAG_MULTIPLICITY_LINEAR
     };
     let w_p: |srw|::WireCursor = |srw|::encode_operation_result_prefix(@mutable buf[..], 24u64, pref);
     assert_true(w_p.code == |srw|::OK && w_p.offset == 41u64);
     let d_p: |srw|::DecodeOperationResultPrefix = |srw|::decode_operation_result_prefix(@buf[..], 24u64);
-    assert_true(d_p.code == |srw|::OK && d_p.offset == 41u64 && d_p.value.slot_id == 3u64 && d_p.value.structural_type == 9u64 && d_p.value.multiplicity == |srw|::TAG_MULTIPLICITY_OPTIONAL);
+    assert_true(d_p.code == |srw|::OK && d_p.offset == 41u64 && d_p.value.slot_id == 3u64 && d_p.value.structural_type == 9u64 && d_p.value.multiplicity == |srw|::TAG_MULTIPLICITY_LINEAR);
 
     let bad_pref: |srw|::OperationResultPrefix = |srw|::OperationResultPrefix { slot_id: 3u64, structural_type: 9u64, multiplicity: 4u8 };
     assert_true(|srw|::encode_operation_result_prefix(@mutable buf[..], 24u64, bad_pref).code == |srw|::ERR_INVALID_MULTIPLICITY);
