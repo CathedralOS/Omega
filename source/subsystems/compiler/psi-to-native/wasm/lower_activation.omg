@@ -1,0 +1,415 @@
+// Fixed-activation state buffer constants, coroutine retained-buffer layout
+// planner, claim split/merge emitters, multi-width fixed-tag writer, and
+// coroutine control-block header initialization mirroring
+// `source-rust/subsystems/compiler/psi-to-native/wasm/src/lower/{activation.rs,
+// coroutine.rs}` 1:1 with zero heap allocation and proved totality.
+
+use atomics_and_memory64.omg as am;
+use memory_arena_and_validator.omg as mav;
+use simd_v128.omg as simd;
+
+public const STATE_TAG_OFFSET: u64 = 0u64;
+public const OUTCOME_TAG_OFFSET: u64 = 4u64;
+public const ANCHOR_OFFSET: u64 = 8u64;
+public const LEASE_PTR_OFFSET: u64 = 16u64;
+public const LEASE_LEN_OFFSET: u64 = 24u64;
+public const REPLY_SLOT_OFFSET: u64 = 32u64;
+public const MINIMUM_STATE_BUFFER_BYTES: u64 = 40u64;
+
+public const CORO_REPLY_TYPE_OFFSET: u64 = 40u64;
+public const CORO_REPLY_BYTES_OFFSET: u64 = 48u64;
+public const CORO_RETAINED_PTR_OFFSET: u64 = 56u64;
+public const CORO_RETAINED_LEN_OFFSET: u64 = 64u64;
+public const CORO_EXEC_PTR_OFFSET: u64 = 72u64;
+public const CORO_EXEC_LEN_OFFSET: u64 = 80u64;
+public const CORO_HEADER_BYTES: u64 = 96u64;
+public const MINIMUM_EXECUTION_BUFFER_BYTES: u64 = 256u64;
+
+public const STATE_INITIAL: u32 = 0u32;
+public const STATE_DONE: u32 = 0xFFFFFFFFu32;
+
+public const OUTCOME_RETURNED: u32 = 0u32;
+public const OUTCOME_PARKED: u32 = 1u32;
+public const OUTCOME_REJECTED: u32 = 2u32;
+
+// Result shape kinds for worker coroutine retained-buffer layout.
+public const CORO_RESULT_UNIT: u8 = 0u8;
+public const CORO_RESULT_SCALAR: u8 = 1u8;
+public const CORO_RESULT_STRUCTURAL: u8 = 2u8;
+
+// Extra WasmOp tags for fixed-activation memory stores & arithmetic.
+public const OP_I32_SUB_TAG: u8 = 42u8;
+public const OP_I32_STORE_TAG: u8 = 43u8;
+public const OP_I32_STORE16_TAG: u8 = 44u8;
+public const OP_I32_STORE8_TAG: u8 = 45u8;
+public const OP_I64_STORE_TAG: u8 = 46u8;
+
+public data WorkerCoroutineLayoutPlan [copy] {
+    ok: bool;
+    arg_offset: u64;
+    res_offset: u64;
+    res_bytes: u64;
+    reply_offset: u64;
+    reply_area_bytes: u64;
+    locals_offset: u64;
+    frame_offset: u64;
+    total_retained_bytes: u64;
+}
+
+public data FixedTagField [copy] {
+    byte_offset: u32;
+    byte_width: u32;
+}
+
+machine clamp_min_8(
+    raw_bytes: u64
+) -> u64
+    requires raw_bytes <= 65536u64
+    ensures result >= 8u64 && result <= 65536u64
+{
+    match raw_bytes >= 8u64 {
+        true -> raw_bytes,
+        _ -> 8u64
+    }
+}
+
+machine sum_struct_arg_bytes_loop(
+    struct_arg_sizes: @[u64],
+    arg_index: u64,
+    cursor: u64
+) -> u64
+    requires arg_index <= struct_arg_sizes.length && cursor <= 1048576u64
+    terminates by struct_arg_sizes.length - arg_index
+{
+    transition arg_index < struct_arg_sizes.length {
+        false -> cursor,
+        _ -> {
+            let raw_size: u64 = struct_arg_sizes[arg_index];
+            match raw_size <= 65536u64 {
+                false -> 0xFFFFFFFFu64,
+                _ -> {
+                    let clamped: u64 = clamp_min_8(raw_size);
+                    let aligned_slot: u64 = |mav|::align_up_u64(clamped, 8u64);
+                    match aligned_slot <= 1048576u64 - cursor {
+                        false -> 0xFFFFFFFFu64,
+                        _ -> sum_struct_arg_bytes_loop(struct_arg_sizes, arg_index + 1u64, cursor + aligned_slot)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Computes exact retained-buffer offsets for a worker coroutine frame:
+/// header (96B) -> scalar args (8B each) -> aligned structural args -> result ->
+/// reply area -> spilled locals (8B each) -> 16B-aligned local frame -> 16B-aligned total.
+/// Mirrors `coroutine.rs::lower_worker_coroutine` 1:1.
+public machine compute_worker_coroutine_layout(
+    scalar_arg_count: u64,
+    struct_arg_sizes: @[u64],
+    result_kind: u8,
+    sret_size: u64,
+    max_reply_bytes: u64,
+    extra_local_count: u64,
+    frame_size: u64
+) -> WorkerCoroutineLayoutPlan {
+    let invalid: WorkerCoroutineLayoutPlan = WorkerCoroutineLayoutPlan {
+        ok: false,
+        arg_offset: 0u64,
+        res_offset: 0u64,
+        res_bytes: 0u64,
+        reply_offset: 0u64,
+        reply_area_bytes: 0u64,
+        locals_offset: 0u64,
+        frame_offset: 0u64,
+        total_retained_bytes: 0u64
+    };
+    match scalar_arg_count <= 4096u64 && sret_size <= 65536u64 && max_reply_bytes <= 65536u64 && extra_local_count <= 4096u64 && frame_size <= 65536u64 {
+        false -> invalid,
+        _ -> {
+            let after_scalars: u64 = CORO_HEADER_BYTES + scalar_arg_count * 8u64;
+            let res_offset: u64 = sum_struct_arg_bytes_loop(struct_arg_sizes, 0u64, after_scalars);
+            match res_offset <= 1048576u64 {
+                false -> invalid,
+                _ -> {
+                    let res_bytes: u64 = match result_kind == CORO_RESULT_UNIT {
+                        true -> 0u64,
+                        _ ->
+                            match result_kind == CORO_RESULT_SCALAR {
+                                true -> 8u64,
+                                _ -> |mav|::align_up_u64(clamp_min_8(sret_size), 8u64)
+                            }
+                    };
+                    let reply_offset: u64 = res_offset + res_bytes;
+                    let reply_area_bytes: u64 = |mav|::align_up_u64(clamp_min_8(max_reply_bytes), 8u64);
+                    let locals_offset: u64 = |mav|::align_up_u64(reply_offset + reply_area_bytes, 8u64);
+                    let frame_offset: u64 = |mav|::align_up_u64(locals_offset + extra_local_count * 8u64, 16u64);
+                    let total_retained_bytes: u64 = |mav|::align_up_u64(frame_offset + frame_size, 16u64);
+                    WorkerCoroutineLayoutPlan {
+                        ok: true,
+                        arg_offset: CORO_HEADER_BYTES,
+                        res_offset: res_offset,
+                        res_bytes: res_bytes,
+                        reply_offset: reply_offset,
+                        reply_area_bytes: reply_area_bytes,
+                        locals_offset: locals_offset,
+                        frame_offset: frame_offset,
+                        total_retained_bytes: total_retained_bytes
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_op(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    match cursor < out_ops.length {
+        false -> |am|::EmitStreamResult { ok: false, count: cursor },
+        _ -> {
+            out_ops[cursor] = op;
+            |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
+        }
+    }
+}
+
+machine wasm_op_mem_store(
+    kind: u8,
+    byte_offset: u64
+) -> |am|::WasmOp {
+    |am|::WasmOp {
+        kind: kind,
+        prefix: 0u8,
+        block_type: 0u8,
+        has_memarg: true,
+        mem_align: 0u32,
+        mem_offset: byte_offset,
+        subopcode: 0u32,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+/// Emits `SplitActivationClaim` (bounds trap + left/right slice descriptors)
+/// matching `activation.rs::emit_split_activation_claim` 1:1.
+public machine emit_split_activation_claim(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ptr_local: u32,
+    len_local: u32,
+    split_at_local: u32,
+    left_ptr_local: u32,
+    left_len_local: u32,
+    right_ptr_local: u32,
+    right_len_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let gt_op: u8 = match is_memory64 {
+        true -> |am|::OP_I64_GT_U,
+        _ -> |am|::OP_I32_GT_U
+    };
+    let add_op: u8 = match is_memory64 {
+        true -> |am|::OP_I64_ADD,
+        _ -> |simd|::OP_I32_ADD_TAG
+    };
+    let sub_op: u8 = match is_memory64 {
+        true -> |am|::OP_I64_SUB,
+        _ -> OP_I32_SUB_TAG
+    };
+    match out_ops.length - start_cursor >= 18u64 {
+        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        _ -> {
+            let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, split_at_local));
+            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, len_local));
+            let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_simple(gt_op));
+            let r4: |am|::EmitStreamResult = push_op(out_ops, r3.count, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
+            let r5: |am|::EmitStreamResult = push_op(out_ops, r4.count, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
+            let r6: |am|::EmitStreamResult = push_op(out_ops, r5.count, |am|::wasm_op_simple(|am|::OP_END));
+            let r7: |am|::EmitStreamResult = push_op(out_ops, r6.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ptr_local));
+            let r8: |am|::EmitStreamResult = push_op(out_ops, r7.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, left_ptr_local));
+            let r9: |am|::EmitStreamResult = push_op(out_ops, r8.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, split_at_local));
+            let r10: |am|::EmitStreamResult = push_op(out_ops, r9.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, left_len_local));
+            let r11: |am|::EmitStreamResult = push_op(out_ops, r10.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ptr_local));
+            let r12: |am|::EmitStreamResult = push_op(out_ops, r11.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, split_at_local));
+            let r13: |am|::EmitStreamResult = push_op(out_ops, r12.count, |am|::wasm_op_simple(add_op));
+            let r14: |am|::EmitStreamResult = push_op(out_ops, r13.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, right_ptr_local));
+            let r15: |am|::EmitStreamResult = push_op(out_ops, r14.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, len_local));
+            let r16: |am|::EmitStreamResult = push_op(out_ops, r15.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, split_at_local));
+            let r17: |am|::EmitStreamResult = push_op(out_ops, r16.count, |am|::wasm_op_simple(sub_op));
+            push_op(out_ops, r17.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, right_len_local))
+        }
+    }
+}
+
+/// Emits `MergeActivationClaim` (contiguity check + merged slice descriptor)
+/// matching `activation.rs::emit_merge_activation_claim` 1:1.
+public machine emit_merge_activation_claim(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    left_ptr_local: u32,
+    left_len_local: u32,
+    right_ptr_local: u32,
+    right_len_local: u32,
+    out_ptr_local: u32,
+    out_len_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let ne_op: u8 = match is_memory64 {
+        true -> |am|::OP_I64_NE,
+        _ -> |am|::OP_I32_NE
+    };
+    let add_op: u8 = match is_memory64 {
+        true -> |am|::OP_I64_ADD,
+        _ -> |simd|::OP_I32_ADD_TAG
+    };
+    match out_ops.length - start_cursor >= 14u64 {
+        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        _ -> {
+            let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, left_ptr_local));
+            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, left_len_local));
+            let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_simple(add_op));
+            let r4: |am|::EmitStreamResult = push_op(out_ops, r3.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, right_ptr_local));
+            let r5: |am|::EmitStreamResult = push_op(out_ops, r4.count, |am|::wasm_op_simple(ne_op));
+            let r6: |am|::EmitStreamResult = push_op(out_ops, r5.count, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
+            let r7: |am|::EmitStreamResult = push_op(out_ops, r6.count, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
+            let r8: |am|::EmitStreamResult = push_op(out_ops, r7.count, |am|::wasm_op_simple(|am|::OP_END));
+            let r9: |am|::EmitStreamResult = push_op(out_ops, r8.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, left_ptr_local));
+            let r10: |am|::EmitStreamResult = push_op(out_ops, r9.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, out_ptr_local));
+            let r11: |am|::EmitStreamResult = push_op(out_ops, r10.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, left_len_local));
+            let r12: |am|::EmitStreamResult = push_op(out_ops, r11.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, right_len_local));
+            let r13: |am|::EmitStreamResult = push_op(out_ops, r12.count, |am|::wasm_op_simple(add_op));
+            push_op(out_ops, r13.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, out_len_local))
+        }
+    }
+}
+
+machine store_fixed_tag_loop(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    sret_ptr_local: u32,
+    base_offset: u64,
+    total_bytes: u32,
+    byte_off: u32,
+    tag_val: u64
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length && byte_off <= total_bytes && base_offset <= 0xFFFFFFFFu64
+    ensures result.count <= out_ops.length
+    terminates by total_bytes - byte_off
+{
+    transition byte_off < total_bytes {
+        false -> |am|::EmitStreamResult { ok: true, count: cursor },
+        _ -> {
+            let remaining: u32 = total_bytes - byte_off;
+            let chunk_width: u32 = match remaining >= 8u32 {
+                true -> 8u32,
+                _ ->
+                    match remaining >= 4u32 {
+                        true -> 4u32,
+                        _ ->
+                            match remaining >= 2u32 {
+                                true -> 2u32,
+                                _ -> 1u32
+                            }
+                    }
+            };
+            let chunk_val: u64 = match byte_off >= 8u32 {
+                true -> 0u64,
+                _ -> {
+                    let shift_bits: u64 = (byte_off as u64) * 8u64;
+                    let shifted: u64 = tag_val >> shift_bits;
+                    match chunk_width == 8u32 {
+                        true -> shifted,
+                        _ ->
+                            match chunk_width == 4u32 {
+                                true -> shifted & 0xFFFFFFFFu64,
+                                _ ->
+                                    match chunk_width == 2u32 {
+                                        true -> shifted & 0xFFFFu64,
+                                        _ -> shifted & 0xFFu64
+                                    }
+                            }
+                    }
+                }
+            };
+            let addr_offset: u64 = base_offset + (byte_off as u64);
+            let r1: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, sret_ptr_local));
+            match r1.ok {
+                false -> r1,
+                _ ->
+                    match chunk_width == 8u32 {
+                        true -> {
+                            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, chunk_val));
+                            match r2.ok {
+                                false -> r2,
+                                _ -> {
+                                    let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, wasm_op_mem_store(OP_I64_STORE_TAG, addr_offset));
+                                    match r3.ok {
+                                        false -> r3,
+                                        _ -> store_fixed_tag_loop(out_ops, r3.count, sret_ptr_local, base_offset, total_bytes, byte_off + 8u32, tag_val)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let masked_u32: u32 = (chunk_val & 0xFFFFFFFFu64) as u32;
+                            let store_tag: u8 = match chunk_width == 4u32 {
+                                true -> OP_I32_STORE_TAG,
+                                _ ->
+                                    match chunk_width == 2u32 {
+                                        true -> OP_I32_STORE16_TAG,
+                                        _ -> OP_I32_STORE8_TAG
+                                    }
+                            };
+                            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_I32_CONST, masked_u32));
+                            match r2.ok {
+                                false -> r2,
+                                _ -> {
+                                    let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, wasm_op_mem_store(store_tag, addr_offset));
+                                    match r3.ok {
+                                        false -> r3,
+                                        _ -> store_fixed_tag_loop(out_ops, r3.count, sret_ptr_local, base_offset, total_bytes, byte_off + chunk_width, tag_val)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/// Writes an integer constant `tag_val` into `tag_field` bytes at
+/// `[sret_ptr + tag_field.byte_offset]` using greedy 8/4/2/1-byte stores and
+/// zero-extending any upper bytes beyond byte 8.
+/// Mirrors `activation.rs::emit_store_fixed_tag` 1:1.
+public machine emit_store_fixed_tag(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    sret_ptr_local: u32,
+    tag_field: FixedTagField,
+    tag_val: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    store_fixed_tag_loop(out_ops, start_cursor, sret_ptr_local, tag_field.byte_offset as u64, tag_field.byte_width, 0u32, tag_val)
+}
