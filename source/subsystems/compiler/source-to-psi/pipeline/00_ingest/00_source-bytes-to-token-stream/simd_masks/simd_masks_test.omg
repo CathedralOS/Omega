@@ -8,15 +8,13 @@ public trait SimdMasksTests {
     machine run(
         fixture: @mutable SimdMasksFixture
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SimdMasksTestFn = machine(fixture: @mutable SimdMasksFixture) crashes? Trap terminates?;
+public data SimdMasksTestFn = machine(fixture: @mutable SimdMasksFixture) crashes? Trap;
 
 public machine with_simd_masks_fixture<const Test: SimdMasksTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable fixture: SimdMasksFixture = SimdMasksFixture { dummy: 0u64 };
     Test(@mutable fixture);
@@ -26,19 +24,15 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
-    machine ok()
-        terminates?
-    {
+    machine ok() {
     }
     machine fail()
         crashes Trap
-        terminates?
     {
         crash Trap;
     }
@@ -52,7 +46,7 @@ machine scalar_prefix_xor_step(
 ) -> u64
     requires bit <= 64u64
     reaches none
-    terminates?
+    terminates by 64u64 - bit
 {
     transition bit < 64u64 {
         true -> {
@@ -73,7 +67,7 @@ machine scalar_find_escaped_step(
     requires bit <= 64u64 && prev <= 1u64
     ensures result.next_prev_escaped <= 1u64
     reaches none
-    terminates?
+    terminates by 64u64 - bit
 {
     transition bit < 64u64 {
         true -> {
@@ -93,7 +87,6 @@ machine check_prefix_xor_eq(
     mask: u64
 ) -> bool
     reaches none
-    terminates?
 {
     |sm|::prefix_xor_u64(mask) == scalar_prefix_xor_step(mask, 0u64, 0u64, 0u64)
 }
@@ -104,7 +97,6 @@ machine check_find_escaped_eq(
 ) -> bool
     requires init_prev <= 1u64
     reaches none
-    terminates?
 {
     let got: |sm|::EscapedMaskResult = |sm|::find_escaped(bs_mask, init_prev);
     let expected: |sm|::EscapedMaskResult = scalar_find_escaped_step(bs_mask, 0u64, init_prev, 0u64);
@@ -116,7 +108,6 @@ public machine test_prefix_xor_and_find_escaped_match_scalar(
 )
     satisfies SimdMasksTests::run
     crashes? Trap
-    terminates?
 {
     let p_ok: bool = check_prefix_xor_eq(0u64) && check_prefix_xor_eq(1u64) && check_prefix_xor_eq(18446744073709551615u64) && check_prefix_xor_eq(1u64 << 63u64)
         && check_prefix_xor_eq((1u64 << 3u64) | (1u64 << 9u64) | (1u64 << 40u64)) && check_prefix_xor_eq(6148914691236517205u64) && check_prefix_xor_eq(12297829382473034410u64);
@@ -141,7 +132,6 @@ public machine test_classify_string_chunk_cross_boundary(
 )
     satisfies SimdMasksTests::run
     crashes? Trap
-    terminates?
 {
     // Chunk 0: opening quote at bit 2, escaped quote at bit 5 (backslash at bit 4),
     // trailing unescaped backslash at bit 63 carrying into Chunk 1.

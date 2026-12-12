@@ -11,15 +11,13 @@ public trait LiteralsTests {
     machine run(
         bufs: @mutable LiteralsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data LiteralsTestFn = machine(bufs: @mutable LiteralsTestBufs) crashes? Trap terminates?;
+public data LiteralsTestFn = machine(bufs: @mutable LiteralsTestBufs) crashes? Trap;
 
 public machine with_literals_bufs<const Test: LiteralsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: LiteralsTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine test_numeric_literal_radices_floats_exponents_and_suffixes(
 )
     satisfies LiteralsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.decoded.len = 0u64;
 
@@ -90,7 +87,6 @@ public machine test_quoted_bytes_decoding_and_refusal_spans(
 )
     satisfies LiteralsTests::run
     crashes? Trap
-    terminates?
 {
     // All valid escapes: `"a\"\\\n\r\t\0\x4A"` (18 bytes -> 8 decoded bytes)
     let ok: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes("\"a\\\"\\\\\\n\\r\\t\\0\\x4A\"", 0u64, @mutable bufs.decoded);

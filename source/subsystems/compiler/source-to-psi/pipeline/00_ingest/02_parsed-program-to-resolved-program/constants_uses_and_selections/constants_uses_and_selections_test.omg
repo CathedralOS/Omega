@@ -3,8 +3,7 @@ use constant_declaration_collisions_and_uses.omg;
 
 public trait Stage02ConstantsUsesAndSelectionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_sorted_constant_and_namespace_collision_detection()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable sorted_constants: [|constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow; 3];
     sorted_constants[0u64] = |constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow {
@@ -110,7 +108,6 @@ public machine test_sorted_constant_and_namespace_collision_detection()
 public machine test_constant_use_visibility_and_custody_validation()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     let private_cross_package: |constant_declaration_collisions_and_uses|::ConstantUseCheckInput = |constant_declaration_collisions_and_uses|::ConstantUseCheckInput {
         has_retained_declaration: true,
@@ -159,7 +156,6 @@ public machine test_constant_use_visibility_and_custody_validation()
 public machine test_carrier_geometry_and_single_pass_encoding_classification()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: [Data(55); 4] -> Node 1: Constrained -> Node 2: Named Data(55)
     // Node 3: [Data(55); 4] -> Node 2: Named Data(55)
@@ -252,7 +248,6 @@ public machine test_carrier_geometry_and_single_pass_encoding_classification()
 public machine test_scalar_numeric_landing_and_carrier_accessibility()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     let promoted: |constant_carriers_and_selections|::ScalarLandingResult = |constant_carriers_and_selections|::retain_scalar_numeric_landing(
         |constant_carriers_and_selections|::LITERAL_KIND_INTEGER,

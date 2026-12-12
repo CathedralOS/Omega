@@ -81,7 +81,7 @@ machine advance_clamped(
 ) -> u64
     requires pos <= limit
     ensures result <= limit
-    terminates?
+    terminates by steps
 {
     transition steps > 0u64 && pos < limit {
         true -> advance_clamped(pos + 1u64, steps - 1u64, limit),
@@ -97,7 +97,7 @@ machine scan_quoted_loop(
 ) -> ScannedQuotedLiteral
     requires string_start < src.length
     requires offset <= src.length
-    terminates?
+    terminates by src.length - offset
 {
     transition offset < src.length {
         true -> {
@@ -119,8 +119,8 @@ machine scan_quoted_loop(
                             },
                         _ -> {
                             transition b == 92u8 {
-                                // Escape sequence starting at `offset`
-                                true -> handle_escape(src, string_start, offset, out),
+                                // Escape sequence starting at `offset` (pass `offset + 1` for strict descent)
+                                true -> handle_escape(src, string_start, offset + 1u64, out),
                                 _ -> {
                                     push_decoded(out, b);
                                     scan_quoted_loop(src, string_start, offset + 1u64, out)
@@ -141,14 +141,14 @@ machine scan_quoted_loop(
     machine handle_escape(
         src: @[u8],
         string_start: u64,
-        slash: u64,
+        next_pos: u64,
         out: @mutable DecodedQuotedBytes
     ) -> ScannedQuotedLiteral
         requires string_start < src.length
-        requires slash < src.length
-        terminates?
+        requires next_pos >= 1u64 && next_pos <= src.length
+        terminates by src.length - next_pos
     {
-        let next_pos: u64 = slash + 1u64;
+        let slash: u64 = next_pos - 1u64;
         transition next_pos >= src.length {
             true -> ScannedQuotedLiteral {
                     status: QUOTED_ERR_UNTERMINATED_ESCAPE,
@@ -232,7 +232,7 @@ machine scan_quoted_loop(
     ) -> ScannedQuotedLiteral
         requires string_start < src.length
         requires p0 <= src.length
-        terminates?
+        terminates by src.length - p0
     {
         transition p0 >= src.length {
             true -> ScannedQuotedLiteral {
@@ -296,7 +296,6 @@ public machine scan_quoted_bytes(
     out: @mutable DecodedQuotedBytes
 ) -> ScannedQuotedLiteral
     requires start < src.length
-    terminates?
 {
     out.len = 0u64;
     scan_quoted_loop(src, start, start + 1u64, out)
