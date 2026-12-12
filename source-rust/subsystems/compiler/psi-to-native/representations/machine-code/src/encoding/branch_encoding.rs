@@ -131,8 +131,10 @@ impl EncodedControlIndex {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        if controls.len() > 1 {
-            controls.sort_unstable_by_key(|(instruction, _)| *instruction);
+        if controls.len() > 1 && !controls.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            if !controls.is_sorted_by_key(|(instruction, _)| *instruction) {
+                controls.sort_unstable_by_key(|(instruction, _)| *instruction);
+            }
             if let Some(pair) = controls.windows(2).find(|pair| pair[0].0 == pair[1].0) {
                 return Err(pair[0].0);
             }

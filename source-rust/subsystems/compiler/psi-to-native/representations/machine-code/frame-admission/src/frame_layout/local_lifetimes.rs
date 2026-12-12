@@ -107,15 +107,33 @@ impl Lifetime {
         // Split at access boundaries. All bytes in one segment have the same
         // transfer function, including partially overlapping loads and stores.
         scratch.boundaries.clear();
-        scratch.boundaries.extend(
-            self.accesses
-                .iter()
-                .flat_map(|access| [access.start, access.end]),
-        );
-        if !scratch.boundaries.is_sorted() {
-            scratch.boundaries.sort_unstable();
+        let first_start = self.accesses[0].start;
+        let first_end = self.accesses[0].end;
+        if self.accesses[1..]
+            .iter()
+            .all(|access| access.start == first_start && access.end == first_end)
+        {
+            if first_start < first_end {
+                scratch.boundaries.push(first_start);
+                scratch.boundaries.push(first_end);
+            } else {
+                scratch.boundaries.push(first_start);
+            }
+        } else {
+            scratch.boundaries.extend(
+                self.accesses
+                    .iter()
+                    .flat_map(|access| [access.start, access.end]),
+            );
+            if scratch.boundaries.len() > 1
+                && !scratch.boundaries.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                if !scratch.boundaries.is_sorted() {
+                    scratch.boundaries.sort_unstable();
+                }
+                scratch.boundaries.dedup();
+            }
         }
-        scratch.boundaries.dedup();
         let block_count = predecessors.block_count();
         // Bound compile-time scratch and work for unusually fragmented homes.
         // Retaining their original private storage preserves all semantics.
@@ -187,20 +205,27 @@ impl Lifetime {
                 }
             }
         }
-        if !self.occupied.is_sorted() {
-            self.occupied.sort_unstable();
-        }
-        scratch.merged.clear();
-        for (start, end) in self.occupied.drain(..) {
-            if let Some(last) = scratch.merged.last_mut()
-                && start <= last.1.saturating_add(1)
-            {
-                last.1 = last.1.max(end);
-            } else {
-                scratch.merged.push((start, end));
+        if self.occupied.len() > 1
+            && !self
+                .occupied
+                .windows(2)
+                .all(|pair| pair[1].0 > pair[0].1.saturating_add(1))
+        {
+            if !self.occupied.is_sorted() {
+                self.occupied.sort_unstable();
             }
+            scratch.merged.clear();
+            for (start, end) in self.occupied.drain(..) {
+                if let Some(last) = scratch.merged.last_mut()
+                    && start <= last.1.saturating_add(1)
+                {
+                    last.1 = last.1.max(end);
+                } else {
+                    scratch.merged.push((start, end));
+                }
+            }
+            std::mem::swap(&mut self.occupied, &mut scratch.merged);
         }
-        std::mem::swap(&mut self.occupied, &mut scratch.merged);
     }
 }
 
