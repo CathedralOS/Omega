@@ -88,10 +88,14 @@ public machine insert_ordered_row(
                     next_links[endpoints.last] = slot;
                     GroupEndpoints { first: endpoints.first, last: slot }
                 },
-                false -> {
-                    let max_steps: u64 = next_links.length;
-                    insert_middle(endpoints.first, endpoints.last, NO_SLOT, endpoints.first, slot, next_links, max_steps)
-                }
+                false ->
+                    match endpoints.first < slot {
+                        true -> insert_middle(endpoints.first, endpoints.last, NO_SLOT, endpoints.first, slot, next_links),
+                        false -> {
+                            next_links[slot] = endpoints.first;
+                            GroupEndpoints { first: slot, last: endpoints.last }
+                        }
+                    }
             }
     }
 
@@ -101,14 +105,13 @@ public machine insert_ordered_row(
         prev: u64,
         cur: u64,
         target: u64,
-        links: @mutable [u64],
-        fuel: u64
+        links: @mutable [u64]
     ) -> GroupEndpoints
-        requires target < links.length
+        requires target < links.length && cur <= target
         reaches none
-        terminates by fuel
+        terminates by target -cur
     {
-        match fuel == 0u64 || cur == NO_SLOT || cur >= links.length || !(cur < target) {
+        match cur == NO_SLOT || cur >= target {
             true -> {
                 links[target] = cur;
                 match prev != NO_SLOT && prev < links.length {
@@ -119,7 +122,17 @@ public machine insert_ordered_row(
                     false -> GroupEndpoints { first: target, last: tail }
                 }
             },
-            false -> insert_middle(head, tail, cur, links[cur], target, links, fuel - 1u64)
+            false -> {
+                let next_cur: u64 = links[cur];
+                match next_cur > cur && next_cur < target && target -next_cur < target -cur {
+                    true -> insert_middle(head, tail, cur, next_cur, target, links),
+                    false -> {
+                        links[target] = next_cur;
+                        links[cur] = target;
+                        GroupEndpoints { first: head, last: tail }
+                    }
+                }
+            }
         }
     }
 }
@@ -134,8 +147,10 @@ public machine unlink_row(
     requires slot < next_links.length
     reaches none
 {
-    let max_steps: u64 = next_links.length;
-    scan(endpoints.first, endpoints.last, NO_SLOT, endpoints.first, slot, next_links, max_steps)
+    match endpoints.first < next_links.length {
+        true -> scan(endpoints.first, endpoints.last, NO_SLOT, endpoints.first, slot, next_links),
+        false -> endpoints
+    }
 
     machine scan(
         head: u64,
@@ -143,35 +158,36 @@ public machine unlink_row(
         prev: u64,
         cur: u64,
         target: u64,
-        links: @mutable [u64],
-        fuel: u64
+        links: @mutable [u64]
     ) -> GroupEndpoints
-        requires target < links.length
+        requires target < links.length && cur < links.length
         reaches none
-        terminates by fuel
+        terminates by links.length - cur
     {
-        match fuel == 0u64 || cur == NO_SLOT || cur >= links.length {
-            true -> GroupEndpoints { first: head, last: tail },
-            false ->
-                match cur == target {
-                    false -> scan(head, tail, cur, links[cur], target, links, fuel - 1u64),
-                    true -> {
-                        let succ: u64 = links[target];
-                        let new_head: u64 = match prev != NO_SLOT && prev < links.length {
-                            true -> {
-                                links[prev] = succ;
-                                head
-                            },
-                            false -> succ
-                        };
-                        let new_tail: u64 = match tail == target {
-                            true -> prev,
-                            false -> tail
-                        };
-                        links[target] = NO_SLOT;
-                        GroupEndpoints { first: new_head, last: new_tail }
-                    }
+        match cur == target {
+            false -> {
+                let next_cur: u64 = links[cur];
+                match next_cur > cur && next_cur < links.length && links.length - next_cur < links.length - cur {
+                    true -> scan(head, tail, cur, next_cur, target, links),
+                    false -> GroupEndpoints { first: head, last: tail }
                 }
+            },
+            true -> {
+                let succ: u64 = links[target];
+                let new_head: u64 = match prev != NO_SLOT && prev < links.length {
+                    true -> {
+                        links[prev] = succ;
+                        head
+                    },
+                    false -> succ
+                };
+                let new_tail: u64 = match tail == target {
+                    true -> prev,
+                    false -> tail
+                };
+                links[target] = NO_SLOT;
+                GroupEndpoints { first: new_head, last: new_tail }
+            }
         }
     }
 }

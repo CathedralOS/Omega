@@ -128,16 +128,33 @@ machine push_fields_to_work(
     }
 }
 
+machine zero_seen_defs(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 128u64 && idx <= 128u64
+    terminates by 128u64 - idx
+{
+    match idx >= 128u64 {
+        true -> {
+        },
+        false -> {
+            buf[idx] = 0u8;
+            zero_seen_defs(buf, idx + 1u64)
+        }
+    }
+}
+
 machine peel_wrappers(
     types: @[TypeNode],
     ty: u64,
-    fuel: u64
+    rem_hops: u64
 ) -> u64
-    requires ty < types.length
+    requires ty < types.length && rem_hops <= 16u64
     ensures result < types.length
-    terminates by fuel
+    terminates by rem_hops
 {
-    match fuel == 0u64 {
+    match rem_hops == 0u64 {
         true -> ty,
         false -> {
             let node: TypeNode = types[ty];
@@ -145,12 +162,12 @@ machine peel_wrappers(
             match k {
                 TypeNodeKind::Constrained ->
                     match node.inner_type < types.length {
-                        true -> peel_wrappers(types, node.inner_type, fuel - 1u64),
+                        true -> peel_wrappers(types, node.inner_type, rem_hops - 1u64),
                         false -> ty
                     },
                 TypeNodeKind::FixedArray ->
                     match node.inner_type < types.length {
-                        true -> peel_wrappers(types, node.inner_type, fuel - 1u64),
+                        true -> peel_wrappers(types, node.inner_type, rem_hops - 1u64),
                         false -> ty
                     },
                 TypeNodeKind::Slice -> ty,
@@ -170,15 +187,22 @@ machine run_size_work(
     defs: @[DataDefNode],
     fields: @[DataFieldNode],
     work: @mutable [SizeWorkItem],
+    work_cap: u64,
     sp: u64,
     active: @mutable [u32],
     active_len: u64,
-    fuel: u64
+    seen_defs: @mutable [u8],
+    rem_states: u64
 ) -> bool
-    requires sp <= work.length && active_len <= active.length
-    terminates by fuel
+    requires work_cap <= work.length
+        && work_cap <= 128u64
+        && sp <= work_cap
+        && active_len <= active.length
+        && seen_defs.length == 128u64
+        && rem_states <= 128u64
+    terminates by 129u64 * rem_states + sp
 {
-    match fuel == 0u64 || sp == 0u64 {
+    match sp == 0u64 {
         true -> false,
         false -> {
             let item: SizeWorkItem = work[sp - 1u64];
@@ -189,65 +213,116 @@ machine run_size_work(
                         true -> active_len - 1u64,
                         false -> 0u64
                     };
-                    run_size_work(types, defs, fields, work, next_sp, active, next_active, fuel - 1u64)
+                    run_size_work(types, defs, fields, work, work_cap, next_sp, active, next_active, seen_defs, rem_states)
                 },
                 false ->
                     match item.type_ref < types.length {
-                        false -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                        false -> run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states),
                         true -> {
                             let peeled: u64 = peel_wrappers(types, item.type_ref, 16u64);
                             let node: TypeNode = types[peeled];
                             let k: TypeNodeKind = node.kind;
                             match k {
                                 TypeNodeKind::Slice -> true,
-                                TypeNodeKind::Reference -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
-                                TypeNodeKind::Callable -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
-                                TypeNodeKind::Unit -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
-                                TypeNodeKind::ConstExpr -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
-                                TypeNodeKind::Constrained -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
-                                TypeNodeKind::FixedArray -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                TypeNodeKind::Reference ->
+                                    run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states),
+                                TypeNodeKind::Callable -> run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states),
+                                TypeNodeKind::Unit -> run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states),
+                                TypeNodeKind::ConstExpr ->
+                                    run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states),
+                                TypeNodeKind::Constrained ->
+                                    run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states),
+                                TypeNodeKind::FixedArray ->
+                                    run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states),
                                 TypeNodeKind::Named ->
                                     match item.binder_sym != 0u32 && node.symbol == item.binder_sym {
                                         true ->
                                             match item.binder_unsized {
                                                 true -> true,
-                                                false -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64)
+                                                false -> run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states)
                                             },
                                         false -> {
                                             let def_idx: u64 = find_data_def(defs, node.symbol, 0u64);
                                             match def_idx == defs.length {
-                                                true -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                                true -> run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states),
                                                 false ->
                                                     match active_contains(active, active_len, 0u64, node.symbol) {
                                                         true -> true,
-                                                        false -> {
-                                                            let def: DataDefNode = defs[def_idx];
-                                                            let next_active: u64 = match active_len < active.length {
-                                                                true -> {
-                                                                    active[active_len] = node.symbol;
-                                                                    active_len + 1u64
-                                                                },
-                                                                false -> active_len
-                                                            };
-                                                            work[next_sp] = SizeWorkItem {
-                                                                tag: 1u8,
-                                                                type_ref: 0u64,
-                                                                nominal_sym: node.symbol,
-                                                                binder_sym: 0u32,
-                                                                binder_unsized: false
-                                                            };
-                                                            let sp_fields: u64 = push_fields_to_work(
-                                                                fields,
-                                                                work,
-                                                                next_sp + 1u64,
-                                                                def.fields_start,
-                                                                def.fields_len,
-                                                                0u64,
-                                                                0u32,
-                                                                false
-                                                            );
-                                                            run_size_work(types, defs, fields, work, sp_fields, active, next_active, fuel - 1u64)
-                                                        }
+                                                        false ->
+                                                            match def_idx >= 64u64 {
+                                                                true -> false,
+                                                                false -> {
+                                                                    let state_slot: u64 = def_idx * 2u64;
+                                                                    match seen_defs[state_slot] != 0u8 {
+                                                                        true ->
+                                                                            run_size_work(
+                                                                                types,
+                                                                                defs,
+                                                                                fields,
+                                                                                work,
+                                                                                work_cap,
+                                                                                next_sp,
+                                                                                active,
+                                                                                active_len,
+                                                                                seen_defs,
+                                                                                rem_states
+                                                                            ),
+                                                                        false ->
+                                                                            match rem_states == 0u64 {
+                                                                                true -> false,
+                                                                                false -> {
+                                                                                    seen_defs[state_slot] = 1u8;
+                                                                                    let next_rem: u64 = rem_states - 1u64;
+                                                                                    let def: DataDefNode = defs[def_idx];
+                                                                                    let next_active: u64 = match active_len < active.length {
+                                                                                        true -> {
+                                                                                            active[active_len] = node.symbol;
+                                                                                            active_len + 1u64
+                                                                                        },
+                                                                                        false -> active_len
+                                                                                    };
+                                                                                    work[next_sp] = SizeWorkItem {
+                                                                                        tag: 1u8,
+                                                                                        type_ref: 0u64,
+                                                                                        nominal_sym: node.symbol,
+                                                                                        binder_sym: 0u32,
+                                                                                        binder_unsized: false
+                                                                                    };
+                                                                                    let sp_fields: u64 = push_fields_to_work(
+                                                                                        fields,
+                                                                                        work,
+                                                                                        next_sp + 1u64,
+                                                                                        def.fields_start,
+                                                                                        def.fields_len,
+                                                                                        0u64,
+                                                                                        0u32,
+                                                                                        false
+                                                                                    );
+                                                                                    let clamped_sp: u64 = match sp_fields <= work_cap {
+                                                                                        true -> sp_fields,
+                                                                                        false -> work_cap
+                                                                                    };
+                                                                                    match 129u64 * next_rem + clamped_sp < 129u64 * rem_states + sp {
+                                                                                        true ->
+                                                                                            run_size_work(
+                                                                                                types,
+                                                                                                defs,
+                                                                                                fields,
+                                                                                                work,
+                                                                                                work_cap,
+                                                                                                clamped_sp,
+                                                                                                active,
+                                                                                                next_active,
+                                                                                                seen_defs,
+                                                                                                next_rem
+                                                                                            ),
+                                                                                        false -> false
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
                                                     }
                                             }
                                         }
@@ -255,57 +330,108 @@ machine run_size_work(
                                 TypeNodeKind::Generic -> {
                                     let def_idx: u64 = find_data_def(defs, node.symbol, 0u64);
                                     match def_idx == defs.length {
-                                        true -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                        true -> run_size_work(types, defs, fields, work, work_cap, next_sp, active, active_len, seen_defs, rem_states),
                                         false ->
                                             match active_contains(active, active_len, 0u64, node.symbol) {
                                                 true -> true,
-                                                false -> {
-                                                    let def: DataDefNode = defs[def_idx];
-                                                    let arg_unsized: bool = match node.has_arg && node.arg_type < types.length {
-                                                        true -> {
-                                                            let arg_peeled: u64 = peel_wrappers(types, node.arg_type, 16u64);
-                                                            let ak: TypeNodeKind = types[arg_peeled].kind;
-                                                            match ak {
-                                                                TypeNodeKind::Slice -> true,
-                                                                TypeNodeKind::Named ->
-                                                                    item.binder_sym != 0u32 && types[arg_peeled].symbol == item.binder_sym && item.binder_unsized,
-                                                                TypeNodeKind::Reference -> false,
-                                                                TypeNodeKind::Callable -> false,
-                                                                TypeNodeKind::Unit -> false,
-                                                                TypeNodeKind::ConstExpr -> false,
-                                                                TypeNodeKind::Constrained -> false,
-                                                                TypeNodeKind::FixedArray -> false,
-                                                                TypeNodeKind::Generic -> false
+                                                false ->
+                                                    match def_idx >= 64u64 {
+                                                        true -> false,
+                                                        false -> {
+                                                            let def: DataDefNode = defs[def_idx];
+                                                            let arg_unsized: bool = match node.has_arg && node.arg_type < types.length {
+                                                                true -> {
+                                                                    let arg_peeled: u64 = peel_wrappers(types, node.arg_type, 16u64);
+                                                                    let ak: TypeNodeKind = types[arg_peeled].kind;
+                                                                    match ak {
+                                                                        TypeNodeKind::Slice -> true,
+                                                                        TypeNodeKind::Named ->
+                                                                            item.binder_sym != 0u32 && types[arg_peeled].symbol == item.binder_sym
+                                                                                && item.binder_unsized,
+                                                                        TypeNodeKind::Reference -> false,
+                                                                        TypeNodeKind::Callable -> false,
+                                                                        TypeNodeKind::Unit -> false,
+                                                                        TypeNodeKind::ConstExpr -> false,
+                                                                        TypeNodeKind::Constrained -> false,
+                                                                        TypeNodeKind::FixedArray -> false,
+                                                                        TypeNodeKind::Generic -> false
+                                                                    }
+                                                                },
+                                                                false -> false
+                                                            };
+                                                            let state_slot: u64 = def_idx * 2u64 + match arg_unsized {
+                                                                true -> 1u64,
+                                                                false -> 0u64
+                                                            };
+                                                            match seen_defs[state_slot] != 0u8 {
+                                                                true ->
+                                                                    run_size_work(
+                                                                        types,
+                                                                        defs,
+                                                                        fields,
+                                                                        work,
+                                                                        work_cap,
+                                                                        next_sp,
+                                                                        active,
+                                                                        active_len,
+                                                                        seen_defs,
+                                                                        rem_states
+                                                                    ),
+                                                                false ->
+                                                                    match rem_states == 0u64 {
+                                                                        true -> false,
+                                                                        false -> {
+                                                                            seen_defs[state_slot] = 1u8;
+                                                                            let next_rem: u64 = rem_states - 1u64;
+                                                                            let next_active: u64 = match active_len < active.length {
+                                                                                true -> {
+                                                                                    active[active_len] = node.symbol;
+                                                                                    active_len + 1u64
+                                                                                },
+                                                                                false -> active_len
+                                                                            };
+                                                                            work[next_sp] = SizeWorkItem {
+                                                                                tag: 1u8,
+                                                                                type_ref: 0u64,
+                                                                                nominal_sym: node.symbol,
+                                                                                binder_sym: 0u32,
+                                                                                binder_unsized: false
+                                                                            };
+                                                                            let sp_fields: u64 = push_fields_to_work(
+                                                                                fields,
+                                                                                work,
+                                                                                next_sp + 1u64,
+                                                                                def.fields_start,
+                                                                                def.fields_len,
+                                                                                0u64,
+                                                                                def.param_symbol,
+                                                                                arg_unsized
+                                                                            );
+                                                                            let clamped_sp: u64 = match sp_fields <= work_cap {
+                                                                                true -> sp_fields,
+                                                                                false -> work_cap
+                                                                            };
+                                                                            match 129u64 * next_rem + clamped_sp < 129u64 * rem_states + sp {
+                                                                                true ->
+                                                                                    run_size_work(
+                                                                                        types,
+                                                                                        defs,
+                                                                                        fields,
+                                                                                        work,
+                                                                                        work_cap,
+                                                                                        clamped_sp,
+                                                                                        active,
+                                                                                        next_active,
+                                                                                        seen_defs,
+                                                                                        next_rem
+                                                                                    ),
+                                                                                false -> false
+                                                                            }
+                                                                        }
+                                                                    }
                                                             }
-                                                        },
-                                                        false -> false
-                                                    };
-                                                    let next_active: u64 = match active_len < active.length {
-                                                        true -> {
-                                                            active[active_len] = node.symbol;
-                                                            active_len + 1u64
-                                                        },
-                                                        false -> active_len
-                                                    };
-                                                    work[next_sp] = SizeWorkItem {
-                                                        tag: 1u8,
-                                                        type_ref: 0u64,
-                                                        nominal_sym: node.symbol,
-                                                        binder_sym: 0u32,
-                                                        binder_unsized: false
-                                                    };
-                                                    let sp_fields: u64 = push_fields_to_work(
-                                                        fields,
-                                                        work,
-                                                        next_sp + 1u64,
-                                                        def.fields_start,
-                                                        def.fields_len,
-                                                        0u64,
-                                                        def.param_symbol,
-                                                        arg_unsized
-                                                    );
-                                                    run_size_work(types, defs, fields, work, sp_fields, active, next_active, fuel - 1u64)
-                                                }
+                                                        }
+                                                    }
                                             }
                                     }
                                 }
@@ -342,9 +468,15 @@ public machine witness_is_unsized(
                 TypeNodeKind::Named ->
                     match find_data_def(defs, node.symbol, 0u64) == defs.length {
                         true -> false,
-                        false ->
-                            match work.length > 0u64 {
+                        false -> {
+                            let work_cap: u64 = match work.length <= 128u64 {
+                                true -> work.length,
+                                false -> 128u64
+                            };
+                            match work_cap > 0u64 {
                                 true -> {
+                                    mutable seen_defs: [u8; 128];
+                                    zero_seen_defs(@mutable seen_defs[..], 0u64);
                                     work[0u64] = SizeWorkItem {
                                         tag: 0u8,
                                         type_ref: peeled,
@@ -352,17 +484,24 @@ public machine witness_is_unsized(
                                         binder_sym: 0u32,
                                         binder_unsized: false
                                     };
-                                    run_size_work(types, defs, fields, work, 1u64, active, 0u64, 64u64)
+                                    run_size_work(types, defs, fields, work, work_cap, 1u64, active, 0u64, @mutable seen_defs[..], 128u64)
                                 },
                                 false -> false
                             }
+                        }
                     },
                 TypeNodeKind::Generic ->
                     match find_data_def(defs, node.symbol, 0u64) == defs.length {
                         true -> false,
-                        false ->
-                            match work.length > 0u64 {
+                        false -> {
+                            let work_cap: u64 = match work.length <= 128u64 {
+                                true -> work.length,
+                                false -> 128u64
+                            };
+                            match work_cap > 0u64 {
                                 true -> {
+                                    mutable seen_defs: [u8; 128];
+                                    zero_seen_defs(@mutable seen_defs[..], 0u64);
                                     work[0u64] = SizeWorkItem {
                                         tag: 0u8,
                                         type_ref: peeled,
@@ -370,10 +509,11 @@ public machine witness_is_unsized(
                                         binder_sym: 0u32,
                                         binder_unsized: false
                                     };
-                                    run_size_work(types, defs, fields, work, 1u64, active, 0u64, 64u64)
+                                    run_size_work(types, defs, fields, work, work_cap, 1u64, active, 0u64, @mutable seen_defs[..], 128u64)
                                 },
                                 false -> false
                             }
+                        }
                     }
             }
         }

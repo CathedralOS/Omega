@@ -85,26 +85,27 @@ machine lower_bound_loop(
     target_idx: u64,
     target_gen: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
     requires count <= rows.length
-    requires lo <= hi
-    requires hi <= count
-    terminates by fuel
+    requires lo <= count
+    requires span <= count - lo
+    terminates by span
 {
-    match fuel == 0u64 || lo == hi {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < count {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < count - lo {
                 false -> lo,
                 true -> {
+                    let mid: u64 = lo + half;
                     let e: SidecarEntry = rows[mid];
                     let lt: bool = e.sym_idx < target_idx || (e.sym_idx == target_idx && e.sym_gen < target_gen);
                     match lt {
-                        true -> lower_bound_loop(rows, count, target_idx, target_gen, mid + 1u64, hi, fuel - 1u64),
-                        false -> lower_bound_loop(rows, count, target_idx, target_gen, lo, mid, fuel - 1u64)
+                        true -> lower_bound_loop(rows, count, target_idx, target_gen, mid + 1u64, span_m1 - half),
+                        false -> lower_bound_loop(rows, count, target_idx, target_gen, lo, half)
                     }
                 }
             }
@@ -118,26 +119,27 @@ machine upper_bound_loop(
     target_idx: u64,
     target_gen: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
     requires count <= rows.length
-    requires lo <= hi
-    requires hi <= count
-    terminates by fuel
+    requires lo <= count
+    requires span <= count - lo
+    terminates by span
 {
-    match fuel == 0u64 || lo == hi {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < count {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < count - lo {
                 false -> lo,
                 true -> {
+                    let mid: u64 = lo + half;
                     let e: SidecarEntry = rows[mid];
                     let le: bool = e.sym_idx < target_idx || (e.sym_idx == target_idx && e.sym_gen <= target_gen);
                     match le {
-                        true -> upper_bound_loop(rows, count, target_idx, target_gen, mid + 1u64, hi, fuel - 1u64),
-                        false -> upper_bound_loop(rows, count, target_idx, target_gen, lo, mid, fuel - 1u64)
+                        true -> upper_bound_loop(rows, count, target_idx, target_gen, mid + 1u64, span_m1 - half),
+                        false -> upper_bound_loop(rows, count, target_idx, target_gen, lo, half)
                     }
                 }
             }
@@ -156,10 +158,10 @@ public machine sidecar_symbol_rows_range(
     match count == 0u64 {
         true -> SidecarRange { start: 0u64, end: 0u64 },
         false -> {
-            let start: u64 = lower_bound_loop(rows, count, target_idx, target_gen, 0u64, count, count);
+            let start: u64 = lower_bound_loop(rows, count, target_idx, target_gen, 0u64, count);
             match start <= count {
                 true -> {
-                    let end: u64 = upper_bound_loop(rows, count, target_idx, target_gen, start, count, count);
+                    let end: u64 = upper_bound_loop(rows, count, target_idx, target_gen, start, count - start);
                     SidecarRange { start: start, end: end }
                 },
                 false -> SidecarRange { start: count, end: count }
@@ -207,7 +209,10 @@ machine partition_apps_loop(
                         },
                         false -> conf_count
                     };
-                    partition_apps_loop(candidates, count, idx + 1u64, out_conformance, out_invocation, next_conf, next_inv)
+                    match next_conf <= count && next_inv <= count {
+                        true -> partition_apps_loop(candidates, count, idx + 1u64, out_conformance, out_invocation, next_conf, next_inv),
+                        false -> PartitionCounts { conformance_count: conf_count, invocation_count: inv_count }
+                    }
                 }
             }
         }

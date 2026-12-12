@@ -122,50 +122,86 @@ public machine boundary_trait_visible(
     }
 }
 
+machine zero_bound_visited(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 128u64 && idx <= 128u64
+    terminates by 128u64 - idx
+{
+    match idx >= 128u64 {
+        true -> {
+        },
+        false -> {
+            buf[idx] = 0u8;
+            zero_bound_visited(buf, idx + 1u64)
+        }
+    }
+}
+
 machine walk_bound_reach_loop(
     nodes: @[TraitNode],
     node_count: u64,
     pending_idx: @mutable [u64],
     pending_through_bound: @mutable [bool],
     pending_len: u64,
-    fuel: u64
+    visited: @mutable [u8],
+    rem_states: u64
 ) -> bool
     requires node_count <= nodes.length
-    requires pending_len <= pending_idx.length
-    requires pending_len <= pending_through_bound.length
-    terminates by fuel
+    requires pending_idx.length == 16u64
+    requires pending_through_bound.length == 16u64
+    requires pending_len <= 16u64
+    requires visited.length == 128u64
+    requires rem_states <= 128u64
+    terminates by 17u64 * rem_states + pending_len
 {
-    match fuel == 0u64 || pending_len == 0u64 {
+    match pending_len == 0u64 {
         true -> false,
         false -> {
             let top: u64 = pending_len - 1u64;
             let cur_idx: u64 = pending_idx[top];
             let through_bound: bool = pending_through_bound[top];
-            match cur_idx >= node_count {
-                true -> walk_bound_reach_loop(nodes, node_count, pending_idx, pending_through_bound, top, fuel - 1u64),
+            match cur_idx >= node_count || cur_idx >= 64u64 {
+                true -> walk_bound_reach_loop(nodes, node_count, pending_idx, pending_through_bound, top, visited, rem_states),
                 false -> {
-                    let node: TraitNode = nodes[cur_idx];
-                    match through_bound && node.has_spelling {
-                        true -> true,
-                        false -> {
-                            let len1: u64 = match node.bound_target < node_count && top < pending_idx.length && top < pending_through_bound.length {
-                                true -> {
-                                    pending_idx[top] = node.bound_target;
-                                    pending_through_bound[top] = true;
-                                    top + 1u64
-                                },
-                                false -> top
-                            };
-                            let len2: u64 = match node.require_target < node_count && len1 < pending_idx.length && len1 < pending_through_bound.length {
-                                true -> {
-                                    pending_idx[len1] = node.require_target;
-                                    pending_through_bound[len1] = through_bound;
-                                    len1 + 1u64
-                                },
-                                false -> len1
-                            };
-                            walk_bound_reach_loop(nodes, node_count, pending_idx, pending_through_bound, len2, fuel - 1u64)
-                        }
+                    let state_slot: u64 = cur_idx * 2u64 + match through_bound {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    match visited[state_slot] != 0u8 {
+                        true -> walk_bound_reach_loop(nodes, node_count, pending_idx, pending_through_bound, top, visited, rem_states),
+                        false ->
+                            match rem_states == 0u64 {
+                                true -> false,
+                                false -> {
+                                    visited[state_slot] = 1u8;
+                                    let next_rem: u64 = rem_states - 1u64;
+                                    let node: TraitNode = nodes[cur_idx];
+                                    match through_bound && node.has_spelling {
+                                        true -> true,
+                                        false -> {
+                                            let len1: u64 = match node.bound_target < node_count && top < 16u64 {
+                                                true -> {
+                                                    pending_idx[top] = node.bound_target;
+                                                    pending_through_bound[top] = true;
+                                                    top + 1u64
+                                                },
+                                                false -> top
+                                            };
+                                            let len2: u64 = match node.require_target < node_count && len1 < 16u64 {
+                                                true -> {
+                                                    pending_idx[len1] = node.require_target;
+                                                    pending_through_bound[len1] = through_bound;
+                                                    len1 + 1u64
+                                                },
+                                                false -> len1
+                                            };
+                                            walk_bound_reach_loop(nodes, node_count, pending_idx, pending_through_bound, len2, visited, next_rem)
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -224,7 +260,9 @@ public machine abstract_requirement_may_have_operator_bound(
                 false,
                 false
             ];
-            walk_bound_reach_loop(nodes, node_count, @mutable pending_idx[..], @mutable pending_through_bound[..], 1u64, node_count * 2u64 + 1u64)
+            mutable visited: [u8; 128];
+            zero_bound_visited(@mutable visited[..], 0u64);
+            walk_bound_reach_loop(nodes, node_count, @mutable pending_idx[..], @mutable pending_through_bound[..], 1u64, @mutable visited[..], 128u64)
         }
     }
 }

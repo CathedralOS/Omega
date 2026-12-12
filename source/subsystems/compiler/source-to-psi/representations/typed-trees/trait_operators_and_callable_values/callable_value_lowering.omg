@@ -88,14 +88,13 @@ machine follow_alias_deep_loop(
     node_count: u64,
     current: u64,
     seen: @mutable [u64],
-    seen_len: u64,
-    fuel: u64
+    seen_len: u64
 ) -> AliasOutcome
     requires node_count <= nodes.length
     requires seen_len <= seen.length
-    terminates by fuel
+    terminates by seen.length - seen_len
 {
-    match fuel == 0u64 || current >= node_count {
+    match current >= node_count {
         true -> AliasOutcome { status: 0u64, value_id: 0u64 },
         false ->
             match seen_contains_loop(seen, 0u64, seen_len, current) {
@@ -112,7 +111,7 @@ machine follow_alias_deep_loop(
                                         false -> AliasOutcome { status: 2u64, value_id: 0u64 },
                                         true -> {
                                             seen[seen_len] = current;
-                                            follow_alias_deep_loop(nodes, node_count, node.target, seen, seen_len + 1u64, fuel - 1u64)
+                                            follow_alias_deep_loop(nodes, node_count, node.target, seen, seen_len + 1u64)
                                         }
                                     }
                             }
@@ -158,7 +157,7 @@ public machine follow_const_callable_alias(
                                                         true -> {
                                                             seen[0u64] = start;
                                                             seen[1u64] = n0.target;
-                                                            follow_alias_deep_loop(nodes, node_count, n1.target, seen, 2u64, node_count)
+                                                            follow_alias_deep_loop(nodes, node_count, n1.target, seen, 2u64)
                                                         }
                                                     }
                                             }
