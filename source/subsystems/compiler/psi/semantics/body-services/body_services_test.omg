@@ -118,6 +118,50 @@ public machine test_all_three_machine_service_graphs()
     require_true(check_service_graphs(0u64));
 }
 
+public machine test_cycle_through_a_parent_with_a_pending_sibling()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    // While visiting 1 from 0, the sibling 2 must not hide the edge back to 0.
+    let services: [|bs|::ServiceNode; 3] = [
+        |bs|::ServiceNode { id: 1u64, parent_start: 0u64, parent_len: 2u64 },
+        |bs|::ServiceNode { id: 2u64, parent_start: 2u64, parent_len: 1u64 },
+        |bs|::ServiceNode { id: 3u64, parent_start: 3u64, parent_len: 0u64 }
+    ];
+    let parents: [u64; 3] = [1u64, 2u64, 0u64];
+    mutable colors: [u8; 3];
+    mutable stack: [|bs|::DfsFrame; 3];
+    require_true(|bs|::validate_service_dag(@services[..], @parents[..], @mutable colors[..], @mutable stack[..1]) == |bs|::DAG_ERR_CAPACITY);
+    require_true(|bs|::validate_service_dag(@services[..], @parents[..], @mutable colors[..], @mutable stack[..]) == |bs|::DAG_ERR_CYCLE);
+}
+
+public machine test_shared_parents_fit_one_pending_slot_per_service()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    // Service 6 queues parents 0, 1, 2 and 5. When 5 expands, the first
+    // three are already pending. Duplicating them would crowd out parent 4.
+    let services: [|bs|::ServiceNode; 7] = [
+        |bs|::ServiceNode { id: 1u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 2u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 3u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 4u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 5u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 6u64, parent_start: 0u64, parent_len: 5u64 },
+        |bs|::ServiceNode { id: 7u64, parent_start: 5u64, parent_len: 4u64 }
+    ];
+    let parents: [u64; 9] = [0u64, 1u64, 2u64, 3u64, 4u64, 0u64, 1u64, 2u64, 5u64];
+    mutable colors: [u8; 7];
+    mutable stack: [|bs|::DfsFrame; 7];
+    require_true(|bs|::validate_service_dag(@services[..], @parents[..], @mutable colors[..], @mutable stack[..]) == |bs|::DAG_OK);
+    mutable marks: [u64; 7];
+    mutable pending: [u64; 7];
+    let all: u64 = |bs|::expand_service_closure_mask(@services[..], @parents[..], 6u64, @mutable marks[..], 1u64, @mutable pending[..]);
+    require_true(all == 127u64);
+    let subset: u64 = |bs|::expand_service_closure_mask(@services[..], @parents[..], 5u64, @mutable marks[..], 2u64, @mutable pending[..]);
+    require_true(subset == 63u64);
+}
+
 public machine test_service_dag_validation_and_reach_propagation()
     satisfies BodyServicesTests::run
     crashes? Trap
@@ -135,25 +179,7 @@ public machine test_service_dag_validation_and_reach_propagation()
     ];
     let parent_pool: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
     mutable colors: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    let empty_frame: |bs|::DfsFrame = |bs|::DfsFrame { pos: 0u64, leaving: false };
-    mutable stack: [|bs|::DfsFrame; 16] = [
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame
-    ];
+    mutable stack: [|bs|::DfsFrame; 4];
     require_true(|bs|::validate_service_dag(@services[..], @parent_pool[..], @mutable colors[..], @mutable stack[..]) == |bs|::DAG_OK);
 
     // Unordered parent list [2, 1] is rejected.
@@ -180,24 +206,7 @@ public machine test_service_dag_validation_and_reach_propagation()
 
     // Generation-stamped closure expansion: pos 3 reaches {0, 1, 2, 3} = 0b1111 = 15; pos 1 reaches {0, 1} = 0b0011 = 3.
     mutable marks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable pending: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
+    mutable pending: [u64; 4];
     let m3: u64 = |bs|::expand_service_closure_mask(@services[..], @parent_pool[..], 3u64, @mutable marks[..], 1u64, @mutable pending[..]);
     require_true(m3 == 15u64);
     let m1: u64 = |bs|::expand_service_closure_mask(@services[..], @parent_pool[..], 1u64, @mutable marks[..], 2u64, @mutable pending[..]);
