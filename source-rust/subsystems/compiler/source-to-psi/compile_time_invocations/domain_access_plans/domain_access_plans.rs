@@ -35,7 +35,7 @@ mod demanded;
 mod reflection;
 use reflection::{
     Description, authenticated_route, callable_descriptions_for_sites, collect_callable_sites_from,
-    core_reflection_data, subject_schema, symbol_dependency_scope,
+    core_reflection_data, subject_schema, symbol_dependency_scope, type_schema_identity,
 };
 
 mod returned_plan;
@@ -74,17 +74,21 @@ fn policy_roots(
     program: &TypedTrees,
     selection: &crate::source_state::expression::StaticMachineArgument,
 ) -> Vec<SymbolHandle> {
-    let mut roots = Vec::new();
+    let Some(application) = &selection.application else {
+        return if selection.symbol.is_valid() {
+            vec![selection.symbol]
+        } else {
+            Vec::new()
+        };
+    };
+    let mut roots = Vec::with_capacity(1 + application.arguments.len());
     let mut push = |symbol: SymbolHandle| {
         if symbol.is_valid() && !roots.contains(&symbol) {
             roots.push(symbol);
         }
     };
     push(selection.symbol);
-    let mut pending = Vec::new();
-    if let Some(application) = &selection.application {
-        pending.extend(application.arguments.iter());
-    }
+    let mut pending: Vec<&_> = application.arguments.iter().collect();
     while let Some(argument) = pending.pop() {
         if argument.symbol.is_valid()
             && program.symbols.symbols().nodes().is_valid(argument.symbol)
@@ -243,9 +247,21 @@ impl DemandedValues for AccessPlans {
         round: &RoundProgram,
         _program: &TypedTrees,
     ) {
+        if values.is_empty() {
+            return;
+        }
+        let schema_type = core_reflection_data(round.source(), ReflectionDeclaration::TypeSchema);
+        let schema_identity =
+            schema_type.and_then(|symbol| type_schema_identity(round.source(), symbol));
         for ready in values {
             let demand = &mut self.demands[ready.value];
-            let call = domain_call(round.source(), round.calls(), demand.domain[0]);
+            let call = domain_call_with_schema(
+                round.source(),
+                round.calls(),
+                demand.domain[0],
+                schema_type,
+                schema_identity.as_deref(),
+            );
             ready.call = call.as_ref().ok().map(|call| call.plan.clone());
             demand.call = Some(call);
         }
@@ -309,10 +325,29 @@ struct DomainCall {
 
 /// Names the `plan` call of `domain`'s selected policy, with the domain
 /// subject's schema as its argument.
+#[cfg(test)]
 fn domain_call(
     typed: &TypedTrees,
     prepared: &PreparedBuildMachineProgram,
     domain: SymbolHandle,
+) -> Result<DomainCall, String> {
+    let schema_type = core_reflection_data(typed, ReflectionDeclaration::TypeSchema);
+    let schema_identity = schema_type.and_then(|symbol| type_schema_identity(typed, symbol));
+    domain_call_with_schema(
+        typed,
+        prepared,
+        domain,
+        schema_type,
+        schema_identity.as_deref(),
+    )
+}
+
+fn domain_call_with_schema(
+    typed: &TypedTrees,
+    prepared: &PreparedBuildMachineProgram,
+    domain: SymbolHandle,
+    schema_type: Option<SymbolHandle>,
+    schema_identity: Option<&str>,
 ) -> Result<DomainCall, String> {
     let definition = typed
         .domain_definition(domain)
@@ -320,8 +355,8 @@ fn domain_call(
     let DomainIssuance::Planned(policy) = definition.issuance() else {
         return Err("the domain has no unevaluated policy".into());
     };
-    let schema_type = core_reflection_data(typed, ReflectionDeclaration::TypeSchema)
-        .ok_or("the core `TypeSchema` declaration is not in the program")?;
+    let _schema_type =
+        schema_type.ok_or("the core `TypeSchema` declaration is not in the program")?;
     let conformance = typed
         .conformance_by_symbol(policy.implementation())
         .ok_or("the selected policy is not a named implementation")?;
@@ -336,7 +371,7 @@ fn domain_call(
     if typed.core_vocabulary(row.requirement) != Some(CoreVocabulary::AccessPolicyPlan) {
         return Err("the selected policy does not implement the core `AccessPolicy::plan`".into());
     }
-    let (schema_graph, schema, revision) = subject_schema(typed, definition, schema_type)?;
+    let (schema_graph, schema, revision) = subject_schema(typed, definition, schema_identity)?;
     let expected_selection = policy_identity(typed, domain, &policy.selection)?;
     let plan = prepared.plan_selected(
         domain,
@@ -410,11 +445,11 @@ fn evaluate_domain(
     }
     let normalized =
         returned_plan::normalize_for_schema(&entry, receipt, schema_graph, &schema, &revision)?;
-    let domain_scope = symbol_dependency_scope(accepted, domain);
     let issuance = match &normalized.issuance {
         None => CheckedIssuance::Unrestricted,
         Some(routes) if routes.is_empty() => CheckedIssuance::Only(Vec::new()),
         Some(routes) => {
+            let domain_scope = symbol_dependency_scope(accepted, domain);
             let descriptions = site_inventory
                 .descriptions(typed, round_number)
                 .map_err(DomainEvaluationFailure::Fatal)?;

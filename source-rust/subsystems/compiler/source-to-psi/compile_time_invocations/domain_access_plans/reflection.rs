@@ -21,12 +21,23 @@ pub(super) fn core_reflection_data(
         .map(|data| data.symbol)
 }
 
+/// The canonical record identity of the core `TypeSchema` declaration.
+pub(super) fn type_schema_identity(
+    typed: &TypedTrees,
+    schema_type: SymbolHandle,
+) -> Option<String> {
+    typed
+        .normalized_nominal_type_identity(schema_type)
+        .and_then(|identity| typed.type_identity_text(identity))
+        .filter(|identity| !identity.is_empty())
+}
+
 /// The `TypeSchema` of the domain's subject, asked for by the domain's
 /// author: the same graph `reflect::schema::<Subject>()` returns there.
 pub(super) fn subject_schema(
     typed: &TypedTrees,
     definition: &crate::source_state::domain::DomainDefinition,
-    schema_type: SymbolHandle,
+    schema_identity: Option<&str>,
 ) -> Result<(SemanticSchemaGraph, BuildTimeValue, Vec<u8>), String> {
     let subject = typed
         .data_application_definition(definition.target_type)
@@ -51,13 +62,10 @@ pub(super) fn subject_schema(
     // Ordinary result snapshots use the canonical record identity, not its
     // short source name. Construct the input with that same identity so the
     // complete returned value can be compared without discarding its type.
-    let schema_identity = typed
-        .normalized_nominal_type_identity(schema_type)
-        .and_then(|identity| typed.type_identity_text(identity))
-        .filter(|identity| !identity.is_empty())
+    let schema_identity = schema_identity
         .ok_or("internal compiler error: core TypeSchema is missing its record identity")?;
     let schema = BuildTimeValue::Struct {
-        type_name: schema_identity,
+        type_name: schema_identity.to_owned(),
         fields: vec![(
             "storage".to_owned(),
             BuildTimeValue::Text(graph.runtime_image()),
@@ -145,6 +153,9 @@ fn describe_callable_site(
                     .symbols
                     .source_reference_may_select_symbol(author, selected.symbol)
         });
+    if !in_scope {
+        return Ok(None);
+    }
     // A query Psi 05 would refuse produces no description either.
     let Ok((requirement, identities)) =
         crate::source_state::reflection::construction::callable_description_identity(
@@ -153,9 +164,6 @@ fn describe_callable_site(
     else {
         return Ok(None);
     };
-    if !in_scope {
-        return Ok(None);
-    }
     let route = if requirement {
         let (owner, _) = typed
             .trait_machine_signature(selected.symbol)
@@ -192,7 +200,7 @@ pub(super) fn callable_descriptions_for_sites(
     typed: &TypedTrees,
     sites: &[ExpressionHandle],
 ) -> Result<Vec<Description>, String> {
-    let mut descriptions = Vec::new();
+    let mut descriptions = Vec::with_capacity(sites.len());
     for &expression in sites {
         if let Some(description) = describe_callable_site(typed, expression)? {
             descriptions.push(description);
@@ -222,10 +230,10 @@ pub(super) fn authenticated_route(
     let mut routes = descriptions
         .iter()
         .filter(|description| {
-            &description.callable == route
-                && (domain_scope.is_none()
-                    || description.scope.is_none()
-                    || description.scope == domain_scope)
+            (domain_scope.is_none()
+                || description.scope.is_none()
+                || description.scope == domain_scope)
+                && &description.callable == route
         })
         .map(|description| description.route);
     let route = routes
