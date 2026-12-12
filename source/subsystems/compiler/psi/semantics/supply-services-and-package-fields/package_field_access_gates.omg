@@ -1,16 +1,18 @@
 // 1:1 Omega port of `supply/packages/fields.rs`:
-// - `uses_any_witness`: zero-worklist leaf fast path + bounded iterative DFS
+// - `uses_any_witness`: bounded search with packed type and callable masks
 //   over structural types (Reference, FixedArray, Record/Case fields) and
 //   callable contracts (structural parameters + proof result), checking direct
 //   witness equality and nominal package-application uses.
 // - `field_needs_opening`: package schema lookup, callable contract/witness
 //   requirement, and non-copyable non-reference / witness structural checks.
-// - `hidden_reference_field`: walks structural path prefixes to locate the
+// - `hidden_reference_field`: walks a structural path to locate the
 //   first opening-required non-erased package field owning a hidden reference
 //   to a package witness.
 // - `check_field_accesses`: enforces `ReleaseReference` hidden-reference
 //   exemption, `Projection` (`Project`/`Store`/`Invoke` tested argument),
 //   `Element` rejection, and `Canonical`/`ObservedField` rejection.
+
+use {omega}/language/core/numeric/integer.omg;
 
 public const FIELD_KIND_SCALAR_OTHER: u64 = 0u64;
 public const FIELD_KIND_SCALAR_CALLABLE: u64 = 1u64;
@@ -128,19 +130,18 @@ machine mask_has(
     }
 }
 
-data WorkMasks [copy] {
-    struct_mask: u64;
-    call_mask: u64;
-}
+// The low 32 bits name types, the next 16 name callable contracts.
+// Check each domain before shifting so invalid targets cannot alias slots.
+const TYPE_MASK: u64 = 4294967295u64;
 
-machine select_u64(
-    cond: bool,
-    a: u64,
-    b: u64
+machine witness_bit(
+    field_kind: u64,
+    target: u64
 ) -> u64 {
-    transition (cond) {
-        true -> a,
-        false -> b
+    transition {
+        field_kind == FIELD_KIND_STRUCTURAL && target < 32u64 -> bit_of(target),
+        field_kind == FIELD_KIND_SCALAR_CALLABLE && target < 16u64 -> bit_of(32u64 + target),
+        _ -> 0u64
     }
 }
 
@@ -156,255 +157,23 @@ machine is_contract_missing(
     }
 }
 
-machine popcount16(
-    mask: u64
-) -> u64
-    ensures result <= 16u64
-{
-    let x0: u64 = mask & 65535u64;
-    let x1: u64 = (x0 & 21845u64) + ((x0 >> 1u64) & 21845u64);
-    let x2: u64 = (x1 & 13107u64) + ((x1 >> 2u64) & 13107u64);
-    let x3: u64 = (x2 & 3855u64) + ((x2 >> 4u64) & 3855u64);
-    let x4: u64 = (x3 & 255u64) + ((x3 >> 8u64) & 255u64);
-    transition (x4 <= 16u64) {
-        true -> x4,
-        false -> 16u64
-    }
-}
-
-machine popcount32(
-    mask: u64
-) -> u64
-    ensures result <= 32u64
-{
-    popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64)
-}
-
-machine witness_unseen(
-    seen_types: u64,
-    seen_calls: u64
-) -> u64
-    ensures result <= 48u64
-{
-    (32u64 - popcount32(seen_types)) + (16u64 - popcount16(seen_calls))
-}
-
-machine witness_pending(
-    pending_types: u64,
-    pending_calls: u64
-) -> u64
-    ensures result <= 48u64
-{
-    popcount32(pending_types) + popcount16(pending_calls)
-}
-
-machine scan_aggregate_fields_for_work(
+machine aggregate_children(
     fields: @[FieldDecl; 32],
     start: u64,
-    len: u64,
-    step: u64,
-    out_struct_mask: u64,
-    out_call_mask: u64
-) -> WorkMasks
-    requires step <= 32u64
-    terminates by 32u64 - step
-{
-    transition (step < len && start <= 32u64 && step < 32u64) {
-        false -> {
-            WorkMasks { struct_mask: out_struct_mask, call_mask: out_call_mask }
-        },
-        true -> {
-            transition (step < 32u64 - start) {
-                false -> {
-                    WorkMasks { struct_mask: out_struct_mask, call_mask: out_call_mask }
-                },
-                true -> {
-                    let idx: u64 = start + step;
-                    let f: FieldDecl = fields[idx];
-                    let next_s: u64 = select_u64(f.field_kind == FIELD_KIND_STRUCTURAL, out_struct_mask | bit_of(f.target_id), out_struct_mask);
-                    let next_c: u64 = select_u64(f.field_kind == FIELD_KIND_SCALAR_CALLABLE, out_call_mask | bit_of(f.target_id), out_call_mask);
-                    scan_aggregate_fields_for_work(fields, start, len, step + 1u64, next_s, next_c)
-                }
-            }
-        }
-    }
-}
-
-machine first_set_bit(
-    mask: u64,
-    idx: u64,
-    limit: u64
+    length: u64,
+    index: u64,
+    children: u64
 ) -> u64
-    requires idx <= limit, limit <= 32u64
-    terminates by limit - idx
+    requires index <= 32u64
+    terminates by 32u64 - index
 {
-    transition (idx >= limit) {
-        true -> {
-            64u64
-        },
-        false -> {
-            transition (((mask >> idx) & 1u64) != 0u64) {
-                true -> {
-                    idx
-                },
-                false -> {
-                    first_set_bit(mask, idx + 1u64, limit)
-                }
-            }
-        }
-    }
-}
-
-machine uses_any_witness_walk(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
-    witness_mask: u64,
-    pending_types: u64,
-    pending_calls: u64,
-    seen_types: u64,
-    seen_calls: u64,
-    unseen: u64,
-    pending_count: u64
-) -> bool
-    requires unseen <= 48u64, pending_count <= 48u64
-    terminates by 49u64 * unseen + pending_count
-{
-    let next_type: u64 = first_set_bit(pending_types, 0u64, 32u64);
-    transition (next_type < 32u64) {
-        true -> {
-            let bit: u64 = bit_of(next_type);
-            let rest_types: u64 = pending_types & (pending_types ^ bit);
-            let row: TypeRow = types[next_type];
-            let direct_hit: bool = mask_has(witness_mask, next_type) || (row.present && ((row.nominal_witness_mask & witness_mask) != 0u64));
-            transition (direct_hit) {
-                true -> {
-                    true
-                },
-                false -> {
-                    transition (!row.present || ((seen_types & bit) != 0u64)) {
-                        true -> {
-                            let nu: u64 = witness_unseen(seen_types, seen_calls);
-                            let np: u64 = witness_pending(rest_types, pending_calls);
-                            transition (49u64 * nu + np < 49u64 * unseen + pending_count) {
-                                true -> uses_any_witness_walk(types, fields, contracts, witness_mask, rest_types, pending_calls, seen_types, seen_calls, nu, np),
-                                false -> false
-                            }
-                        },
-                        false -> {
-                            let next_seen_types: u64 = seen_types | bit;
-                            transition (row.shape == SHAPE_REFERENCE || row.shape == SHAPE_FIXED_ARRAY) {
-                                true -> {
-                                    let child_bit: u64 = bit_of(row.referent_or_element);
-                                    let add_s: u64 = select_u64((next_seen_types & child_bit) == 0u64, child_bit, 0u64);
-                                    let next_pt: u64 = rest_types | add_s;
-                                    let nu: u64 = witness_unseen(next_seen_types, seen_calls);
-                                    let np: u64 = witness_pending(next_pt, pending_calls);
-                                    transition (49u64 * nu + np < 49u64 * unseen + pending_count) {
-                                        true ->
-                                            uses_any_witness_walk(
-                                                types,
-                                                fields,
-                                                contracts,
-                                                witness_mask,
-                                                next_pt,
-                                                pending_calls,
-                                                next_seen_types,
-                                                seen_calls,
-                                                nu,
-                                                np
-                                            ),
-                                        false -> false
-                                    }
-                                },
-                                false -> {
-                                    transition (row.shape == SHAPE_AGGREGATE) {
-                                        true -> {
-                                            let wm: WorkMasks = scan_aggregate_fields_for_work(fields, row.field_start, row.field_len, 0u64, 0u64, 0u64);
-                                            let add_s: u64 = wm.struct_mask & (wm.struct_mask ^ next_seen_types);
-                                            let add_c: u64 = wm.call_mask & (wm.call_mask ^ seen_calls);
-                                            let next_pt: u64 = rest_types | add_s;
-                                            let next_pc: u64 = pending_calls | add_c;
-                                            let nu: u64 = witness_unseen(next_seen_types, seen_calls);
-                                            let np: u64 = witness_pending(next_pt, next_pc);
-                                            transition (49u64 * nu + np < 49u64 * unseen + pending_count) {
-                                                true ->
-                                                    uses_any_witness_walk(
-                                                        types,
-                                                        fields,
-                                                        contracts,
-                                                        witness_mask,
-                                                        next_pt,
-                                                        next_pc,
-                                                        next_seen_types,
-                                                        seen_calls,
-                                                        nu,
-                                                        np
-                                                    ),
-                                                false -> false
-                                            }
-                                        },
-                                        false -> {
-                                            let nu: u64 = witness_unseen(next_seen_types, seen_calls);
-                                            let np: u64 = witness_pending(rest_types, pending_calls);
-                                            transition (49u64 * nu + np < 49u64 * unseen + pending_count) {
-                                                true ->
-                                                    uses_any_witness_walk(
-                                                        types,
-                                                        fields,
-                                                        contracts,
-                                                        witness_mask,
-                                                        rest_types,
-                                                        pending_calls,
-                                                        next_seen_types,
-                                                        seen_calls,
-                                                        nu,
-                                                        np
-                                                    ),
-                                                false -> false
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        false -> {
-            let next_call: u64 = first_set_bit(pending_calls, 0u64, 16u64);
-            transition (next_call < 16u64) {
-                false -> {
-                    false
-                },
-                true -> {
-                    let cbit: u64 = bit_of(next_call);
-                    let rest_calls: u64 = pending_calls & (pending_calls ^ cbit);
-                    let contract: CallableContractRow = contracts[next_call];
-                    transition (!contract.present || ((seen_calls & cbit) != 0u64)) {
-                        true -> {
-                            let nu: u64 = witness_unseen(seen_types, seen_calls);
-                            let np: u64 = witness_pending(pending_types, rest_calls);
-                            transition (49u64 * nu + np < 49u64 * unseen + pending_count) {
-                                true -> uses_any_witness_walk(types, fields, contracts, witness_mask, pending_types, rest_calls, seen_types, seen_calls, nu, np),
-                                false -> false
-                            }
-                        },
-                        false -> {
-                            let next_seen_calls: u64 = seen_calls | cbit;
-                            let add_s: u64 = contract.structural_type_mask & (contract.structural_type_mask ^ seen_types);
-                            let next_pt: u64 = pending_types | add_s;
-                            let nu: u64 = witness_unseen(seen_types, next_seen_calls);
-                            let np: u64 = witness_pending(next_pt, rest_calls);
-                            transition (49u64 * nu + np < 49u64 * unseen + pending_count) {
-                                true -> uses_any_witness_walk(types, fields, contracts, witness_mask, next_pt, rest_calls, seen_types, next_seen_calls, nu, np),
-                                false -> false
-                            }
-                        }
-                    }
-                }
-            }
+    transition {
+        index >= 32u64 || index == length || start > 32u64 -> children,
+        index >= 32u64 - start -> children,
+        _ -> {
+            let field: FieldDecl = fields[start + index];
+            let next: u64 = children | witness_bit(field.field_kind, field.target_id);
+            aggregate_children(fields, start, length, index + 1u64, next)
         }
     }
 }
@@ -417,91 +186,72 @@ public machine uses_any_witness(
     target_id: u64,
     witness_mask: u64
 ) -> bool {
-    transition (witness_mask == 0u64) {
-        true -> {
-            false
-        },
-        false -> {
-            transition (field_kind == FIELD_KIND_SCALAR_CALLABLE) {
-                true -> {
-                    transition (target_id < 16u64) {
-                        false -> {
-                            false
-                        },
-                        true -> {
-                            let contract: CallableContractRow = contracts[target_id];
-                            transition (!contract.present || contract.structural_type_mask == 0u64) {
-                                true -> {
-                                    false
-                                },
-                                false -> {
-                                    let seen_calls: u64 = bit_of(target_id);
-                                    uses_any_witness_walk(
-                                        types,
-                                        fields,
-                                        contracts,
-                                        witness_mask,
-                                        contract.structural_type_mask,
-                                        0u64,
-                                        0u64,
-                                        seen_calls,
-                                        witness_unseen(0u64, seen_calls),
-                                        witness_pending(contract.structural_type_mask, 0u64)
-                                    )
-                                }
+    let initial: u64 = witness_bit(field_kind, target_id);
+    witness_mask != 0u64 && search(types, fields, contracts, witness_mask, initial, 0u64, 48u64)
+
+    // Every iteration retires one previously unseen slot, including
+    // absent rows. No cycle can enqueue a retired slot again.
+    machine search(
+        types: @[TypeRow; 32],
+        fields: @[FieldDecl; 32],
+        contracts: @[CallableContractRow; 16],
+        witnesses: u64,
+        pending: u64,
+        seen: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            pending == 0u64 || remaining == 0u64 -> false,
+            (pending & TYPE_MASK & witnesses) != 0u64 -> true,
+            _ -> {
+                let slot: u64 = |integer|::trailing_zeros_u64(pending);
+                let visited: u64 = seen | bit_of(slot);
+                transition {
+                    slot < 32u64 -> {
+                        let row: TypeRow = types[slot];
+                        transition row.present && (row.nominal_witness_mask & witnesses) != 0u64 {
+                            true -> true,
+                            _ -> {
+                                let children: u64 = type_children(row, fields);
+                                let next: u64 = without_seen(pending | children, visited);
+                                search(types, fields, contracts, witnesses, next, visited, remaining - 1u64)
                             }
                         }
-                    }
-                },
-                false -> {
-                    transition (field_kind == FIELD_KIND_STRUCTURAL) {
-                        false -> {
-                            false
-                        },
-                        true -> {
-                            // Zero-worklist fast path matching Rust backport:
-                            // direct witness / nominal hit, or leaf structural type with no nested types/callables.
-                            transition (target_id < 32u64) {
-                                false -> {
-                                    false
-                                },
-                                true -> {
-                                    let row: TypeRow = types[target_id];
-                                    let direct_hit: bool = mask_has(witness_mask, target_id) || (row.present && ((row.nominal_witness_mask & witness_mask) != 0u64));
-                                    transition (direct_hit) {
-                                        true -> {
-                                            true
-                                        },
-                                        false -> {
-                                            transition (!row.present || row.shape == SHAPE_LEAF) {
-                                                true -> {
-                                                    false
-                                                },
-                                                false -> {
-                                                    let start_pt: u64 = bit_of(target_id);
-                                                    uses_any_witness_walk(
-                                                        types,
-                                                        fields,
-                                                        contracts,
-                                                        witness_mask,
-                                                        start_pt,
-                                                        0u64,
-                                                        0u64,
-                                                        0u64,
-                                                        witness_unseen(0u64, 0u64),
-                                                        witness_pending(start_pt, 0u64)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    },
+                    slot < 48u64 -> {
+                        let contract: CallableContractRow = contracts[slot - 32u64];
+                        let children: u64 = match contract.present {
+                            true -> contract.structural_type_mask & TYPE_MASK,
+                            false -> 0u64
+                        };
+                        let next: u64 = without_seen(pending | children, visited);
+                        search(types, fields, contracts, witnesses, next, visited, remaining - 1u64)
+                    },
+                    _ -> false
                 }
             }
         }
+    }
+
+    machine type_children(
+        row: TypeRow,
+        fields: @[FieldDecl; 32]
+    ) -> u64 {
+        transition {
+            !row.present -> 0u64,
+            row.shape == SHAPE_REFERENCE || row.shape == SHAPE_FIXED_ARRAY -> witness_bit(FIELD_KIND_STRUCTURAL, row.referent_or_element),
+            row.shape == SHAPE_AGGREGATE -> aggregate_children(fields, row.field_start, row.field_len, 0u64, 0u64),
+            _ -> 0u64
+        }
+    }
+
+    machine without_seen(
+        candidates: u64,
+        seen: u64
+    ) -> u64 {
+        candidates & (candidates ^ seen)
     }
 }
 

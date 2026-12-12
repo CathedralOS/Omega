@@ -1187,6 +1187,58 @@ fn package_sites_expire_the_saved_callback_if_a_call_lends_the_record_or_foreign
 }
 
 #[test]
+fn package_witness_search_follows_sparse_cycles_across_words() {
+    let mut program = repeated_reader_with_output();
+    program.execution.packages.sites.clear();
+    program.execution.packages.openings.clear();
+    program.machines[0].blocks[0].operations.truncate(1);
+    let sparse = ty(1_000_003);
+    let types = &mut program.types.structural_types;
+    for identity in 9..=128 {
+        let mut row = byte_view_descriptor(identity, None);
+        row.shape = StructuralTypeShape::Record {
+            fields: vec![],
+            storage: StructuralRecordStorage::Packed,
+        };
+        types.push(row);
+    }
+    let mut cycle = byte_view_descriptor(129, None);
+    cycle.id = sparse;
+    cycle.shape = StructuralTypeShape::Record {
+        fields: vec![
+            declaration(
+                1,
+                StructuralFieldType::Scalar(ScalarType::Callable(callable(1))),
+            ),
+            declaration(2, StructuralFieldType::Structural(ty(65))),
+        ],
+        storage: StructuralRecordStorage::Packed,
+    };
+    types.push(cycle);
+    let contract = &mut program.execution.callables.contracts[0];
+    contract.structural_parameters = vec![param(1, sparse), param(2, ty(64))];
+    contract.proof.structural_parameters = contract.structural_parameters.clone();
+    check_package_sites(&program).expect("the cycle does not reach a package witness");
+
+    // The two parameter branches cross the boundary between slots 63 and 64.
+    for slot in [63, 64] {
+        let shape = &mut program.types.structural_types[slot].shape;
+        let saved = std::mem::replace(
+            shape,
+            StructuralTypeShape::FixedArray {
+                element: ty(6),
+                length: terminal_psi::ArrayExtent::Literal(2),
+            },
+        );
+        assert_eq!(
+            check_package_sites(&program).err(),
+            Some("operation enters a package field without its checked opening")
+        );
+        program.types.structural_types[slot].shape = saved;
+    }
+}
+
+#[test]
 fn package_sites_keep_a_fixed_reader_index_across_a_scalar_output_write() {
     let mut program = repeated_reader_with_output();
     let mut index = value(9);
