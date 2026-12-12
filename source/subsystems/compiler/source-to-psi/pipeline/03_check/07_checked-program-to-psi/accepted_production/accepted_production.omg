@@ -1,0 +1,936 @@
+// Stage 07 (`07_checked-program-to-psi`) accepted-program production indexing and lookup.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs`.
+
+public data SymbolKey [copy] {
+    arena_index: u64;
+    generation: u64;
+}
+
+public data RequirementReviewRow [copy] {
+    declaration: SymbolKey;
+    metadata_digest: u64;
+    is_error: bool;
+    error_code: u64;
+}
+
+public data RequirementReviewOutcome [copy] {
+    status_code: u64;
+    metadata_digest: u64;
+    error_code: u64;
+}
+
+public data StaticReachOriginRow [copy] {
+    owner_machine: u64;
+    requirement_machine: u64;
+    parameter_index: u64;
+}
+
+public data UniqueOriginLookup [copy] {
+    status_code: u64;
+    parameter_index: u64;
+}
+
+public data SchemaInstanceRow [copy] {
+    parameter_symbol: SymbolKey;
+    requirement_machine: u64;
+    member_id: u64;
+    instance_id: u64;
+}
+
+public data UniqueSchemaInstanceLookup [copy] {
+    status_code: u64;
+    member_id: u64;
+    instance_id: u64;
+}
+
+public data UnsafeServiceIdentityRow [copy] {
+    identity_digest: u64;
+    atom_kind: u64;
+}
+
+public data UnsafeServiceLookup [copy] {
+    found: bool;
+    atom_kind: u64;
+}
+
+public machine symbol_key_equals(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine symbol_key_less_than(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    match left.arena_index < right.arena_index {
+        true -> true,
+        false ->
+            match left.arena_index > right.arena_index {
+                true -> false,
+                false -> left.generation < right.generation
+            }
+    }
+}
+
+public machine schema_instance_key_equals(
+    left_symbol: SymbolKey,
+    left_machine: u64,
+    right_symbol: SymbolKey,
+    right_machine: u64
+) -> bool {
+    symbol_key_equals(left_symbol, right_symbol) && left_machine == right_machine
+}
+
+public machine schema_instance_key_less_than(
+    left_symbol: SymbolKey,
+    left_machine: u64,
+    right_symbol: SymbolKey,
+    right_machine: u64
+) -> bool {
+    match symbol_key_less_than(left_symbol, right_symbol) {
+        true -> true,
+        false ->
+            match symbol_key_equals(left_symbol, right_symbol) {
+                false -> false,
+                true -> left_machine < right_machine
+            }
+    }
+}
+
+machine reviews_are_sorted_loop(
+    rows: @[RequirementReviewRow],
+    row_count: u64,
+    current_index: u64
+) -> bool
+    requires row_count <= rows.length
+    requires current_index > 0u64
+    requires current_index <= row_count
+    terminates by row_count - current_index
+{
+    match current_index < row_count {
+        false -> true,
+        true ->
+            match symbol_key_less_than(rows[current_index].declaration, rows[current_index - 1u64].declaration) {
+                true -> false,
+                false -> reviews_are_sorted_loop(rows, row_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_review_row_loop(
+    rows: @mutable [RequirementReviewRow],
+    value: RequirementReviewRow,
+    scan_index: u64
+)
+    requires scan_index < rows.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            rows[0u64] = value;
+        },
+        false -> {
+            let previous: RequirementReviewRow = rows[scan_index - 1u64];
+            match symbol_key_less_than(value.declaration, previous.declaration) {
+                true -> {
+                    rows[scan_index] = previous;
+                    insert_review_row_loop(rows, value, scan_index - 1u64)
+                },
+                false -> {
+                    rows[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_reviews_loop(
+    rows: @mutable [RequirementReviewRow],
+    row_count: u64,
+    current_index: u64
+)
+    requires row_count <= rows.length
+    requires current_index <= row_count
+    terminates by row_count - current_index
+{
+    match current_index < row_count {
+        false -> {
+        },
+        true -> {
+            let value: RequirementReviewRow = rows[current_index];
+            insert_review_row_loop(rows, value, current_index);
+            sort_reviews_loop(rows, row_count, current_index + 1u64)
+        }
+    }
+}
+
+public machine sort_requirement_reviews_guarded(
+    rows: @mutable [RequirementReviewRow],
+    row_count: u64
+) -> bool
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> false,
+        false ->
+            match reviews_are_sorted_loop(rows, row_count, 1u64) {
+                true -> false,
+                false -> {
+                    sort_reviews_loop(rows, row_count, 1u64);
+                    true
+                }
+            }
+    }
+}
+
+machine review_partition_point_loop(
+    rows: @[RequirementReviewRow],
+    low_index: u64,
+    remaining_span: u64,
+    target: SymbolKey
+) -> u64
+    requires low_index <= rows.length
+    requires remaining_span <= rows.length - low_index
+    ensures result <= rows.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < rows.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: RequirementReviewRow = rows[mid_index];
+                    match symbol_key_less_than(row.declaration, target) {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= rows.length && right_span <= rows.length - next_low {
+                                true -> review_partition_point_loop(rows, next_low, right_span, target),
+                                false -> low_index
+                            }
+                        },
+                        false -> review_partition_point_loop(rows, low_index, half_span, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine review_metadata_matches(
+    first: RequirementReviewRow,
+    candidate: RequirementReviewRow
+) -> bool {
+    first.is_error == candidate.is_error && first.metadata_digest == candidate.metadata_digest && first.error_code == candidate.error_code
+}
+
+machine check_review_duplicates_loop(
+    rows: @[RequirementReviewRow],
+    row_count: u64,
+    scan_index: u64,
+    first: RequirementReviewRow
+) -> bool
+    requires row_count <= rows.length
+    requires scan_index <= row_count
+    terminates by row_count - scan_index
+{
+    match scan_index < row_count {
+        false -> true,
+        true -> {
+            let candidate: RequirementReviewRow = rows[scan_index];
+            match symbol_key_equals(candidate.declaration, first.declaration) {
+                false -> true,
+                true ->
+                    match review_metadata_matches(first, candidate) {
+                        false -> false,
+                        true -> check_review_duplicates_loop(rows, row_count, scan_index + 1u64, first)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_requirement_review(
+    rows: @[RequirementReviewRow],
+    row_count: u64,
+    declaration: SymbolKey
+) -> RequirementReviewOutcome
+    requires row_count <= rows.length
+{
+    let start_index: u64 = review_partition_point_loop(rows, 0u64, row_count, declaration);
+    match start_index < row_count {
+        false -> RequirementReviewOutcome { status_code: 1u64, metadata_digest: 0u64, error_code: 0u64 },
+        true -> {
+            let first: RequirementReviewRow = rows[start_index];
+            match symbol_key_equals(first.declaration, declaration) {
+                false -> RequirementReviewOutcome { status_code: 1u64, metadata_digest: 0u64, error_code: 0u64 },
+                true ->
+                    match check_review_duplicates_loop(rows, row_count, start_index + 1u64, first) {
+                        false -> RequirementReviewOutcome { status_code: 2u64, metadata_digest: 0u64, error_code: 0u64 },
+                        true ->
+                            match first.is_error {
+                                true -> RequirementReviewOutcome {
+                                        status_code: 3u64,
+                                        metadata_digest: 0u64,
+                                        error_code: first.error_code
+                                    },
+                                false -> RequirementReviewOutcome {
+                                        status_code: 0u64,
+                                        metadata_digest: first.metadata_digest,
+                                        error_code: 0u64
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine collect_entry_origins_loop(
+    all_origins: @[StaticReachOriginRow],
+    origin_count: u64,
+    scan_index: u64,
+    entry_machine: u64,
+    out_origins: @mutable [StaticReachOriginRow],
+    written_count: u64
+) -> u64
+    requires origin_count <= all_origins.length
+    requires scan_index <= origin_count
+    requires written_count <= out_origins.length
+    ensures result <= out_origins.length
+    terminates by origin_count - scan_index
+{
+    match scan_index < origin_count {
+        false -> written_count,
+        true -> {
+            let row: StaticReachOriginRow = all_origins[scan_index];
+            match row.owner_machine == entry_machine && written_count < out_origins.length {
+                true -> {
+                    out_origins[written_count] = row;
+                    collect_entry_origins_loop(all_origins, origin_count, scan_index + 1u64, entry_machine, out_origins, written_count + 1u64)
+                },
+                false -> collect_entry_origins_loop(all_origins, origin_count, scan_index + 1u64, entry_machine, out_origins, written_count)
+            }
+        }
+    }
+}
+
+machine origins_are_sorted_loop(
+    origins: @[StaticReachOriginRow],
+    origin_count: u64,
+    current_index: u64
+) -> bool
+    requires origin_count <= origins.length
+    requires current_index > 0u64
+    requires current_index <= origin_count
+    terminates by origin_count - current_index
+{
+    match current_index < origin_count {
+        false -> true,
+        true ->
+            match origins[current_index].requirement_machine < origins[current_index - 1u64].requirement_machine {
+                true -> false,
+                false -> origins_are_sorted_loop(origins, origin_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_origin_row_loop(
+    origins: @mutable [StaticReachOriginRow],
+    value: StaticReachOriginRow,
+    scan_index: u64
+)
+    requires scan_index < origins.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            origins[0u64] = value;
+        },
+        false -> {
+            let previous: StaticReachOriginRow = origins[scan_index - 1u64];
+            match value.requirement_machine < previous.requirement_machine {
+                true -> {
+                    origins[scan_index] = previous;
+                    insert_origin_row_loop(origins, value, scan_index - 1u64)
+                },
+                false -> {
+                    origins[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_origins_loop(
+    origins: @mutable [StaticReachOriginRow],
+    origin_count: u64,
+    current_index: u64
+)
+    requires origin_count <= origins.length
+    requires current_index <= origin_count
+    terminates by origin_count - current_index
+{
+    match current_index < origin_count {
+        false -> {
+        },
+        true -> {
+            let value: StaticReachOriginRow = origins[current_index];
+            insert_origin_row_loop(origins, value, current_index);
+            sort_origins_loop(origins, origin_count, current_index + 1u64)
+        }
+    }
+}
+
+public machine collect_and_sort_entry_origins(
+    all_origins: @[StaticReachOriginRow],
+    origin_count: u64,
+    entry_machine: u64,
+    out_origins: @mutable [StaticReachOriginRow]
+) -> u64
+    requires origin_count <= all_origins.length
+    ensures result <= out_origins.length
+{
+    let entry_count: u64 = collect_entry_origins_loop(all_origins, origin_count, 0u64, entry_machine, out_origins, 0u64);
+    match entry_count <= 1u64 {
+        true -> entry_count,
+        false -> {
+            match origins_are_sorted_loop(out_origins, entry_count, 1u64) {
+                true -> {
+                },
+                false -> {
+                    sort_origins_loop(out_origins, entry_count, 1u64);
+                }
+            };
+            entry_count
+        }
+    }
+}
+
+machine origin_partition_point_loop(
+    origins: @[StaticReachOriginRow],
+    low_index: u64,
+    remaining_span: u64,
+    requirement_machine: u64
+) -> u64
+    requires low_index <= origins.length
+    requires remaining_span <= origins.length - low_index
+    ensures result <= origins.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < origins.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match origins[mid_index].requirement_machine < requirement_machine {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= origins.length && right_span <= origins.length - next_low {
+                                true -> origin_partition_point_loop(origins, next_low, right_span, requirement_machine),
+                                false -> low_index
+                            }
+                        },
+                        false -> origin_partition_point_loop(origins, low_index, half_span, requirement_machine)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_unique_entry_origin(
+    sorted_origins: @[StaticReachOriginRow],
+    origin_count: u64,
+    requirement_machine: u64
+) -> UniqueOriginLookup
+    requires origin_count <= sorted_origins.length
+{
+    let start_index: u64 = origin_partition_point_loop(sorted_origins, 0u64, origin_count, requirement_machine);
+    match start_index < origin_count {
+        false -> UniqueOriginLookup { status_code: 1u64, parameter_index: 0u64 },
+        true -> {
+            let matched: StaticReachOriginRow = sorted_origins[start_index];
+            match matched.requirement_machine == requirement_machine {
+                false -> UniqueOriginLookup { status_code: 1u64, parameter_index: 0u64 },
+                true -> {
+                    let next_index: u64 = start_index + 1u64;
+                    let is_duplicate: bool = match next_index < origin_count {
+                        false -> false,
+                        true -> sorted_origins[next_index].requirement_machine == requirement_machine
+                    };
+                    match is_duplicate {
+                        true -> UniqueOriginLookup { status_code: 2u64, parameter_index: 0u64 },
+                        false -> UniqueOriginLookup { status_code: 0u64, parameter_index: matched.parameter_index }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine schema_instances_are_sorted_loop(
+    instances: @[SchemaInstanceRow],
+    instance_count: u64,
+    current_index: u64
+) -> bool
+    requires instance_count <= instances.length
+    requires current_index > 0u64
+    requires current_index <= instance_count
+    terminates by instance_count - current_index
+{
+    match current_index < instance_count {
+        false -> true,
+        true -> {
+            let current: SchemaInstanceRow = instances[current_index];
+            let previous: SchemaInstanceRow = instances[current_index - 1u64];
+            match schema_instance_key_less_than(current.parameter_symbol, current.requirement_machine, previous.parameter_symbol, previous.requirement_machine) {
+                true -> false,
+                false -> schema_instances_are_sorted_loop(instances, instance_count, current_index + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_schema_instance_loop(
+    instances: @mutable [SchemaInstanceRow],
+    value: SchemaInstanceRow,
+    scan_index: u64
+)
+    requires scan_index < instances.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            instances[0u64] = value;
+        },
+        false -> {
+            let previous: SchemaInstanceRow = instances[scan_index - 1u64];
+            match schema_instance_key_less_than(value.parameter_symbol, value.requirement_machine, previous.parameter_symbol, previous.requirement_machine) {
+                true -> {
+                    instances[scan_index] = previous;
+                    insert_schema_instance_loop(instances, value, scan_index - 1u64)
+                },
+                false -> {
+                    instances[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_schema_instances_loop(
+    instances: @mutable [SchemaInstanceRow],
+    instance_count: u64,
+    current_index: u64
+)
+    requires instance_count <= instances.length
+    requires current_index <= instance_count
+    terminates by instance_count - current_index
+{
+    match current_index < instance_count {
+        false -> {
+        },
+        true -> {
+            let value: SchemaInstanceRow = instances[current_index];
+            insert_schema_instance_loop(instances, value, current_index);
+            sort_schema_instances_loop(instances, instance_count, current_index + 1u64)
+        }
+    }
+}
+
+public machine sort_schema_instances_guarded(
+    instances: @mutable [SchemaInstanceRow],
+    instance_count: u64
+) -> bool
+    requires instance_count <= instances.length
+{
+    match instance_count <= 1u64 {
+        true -> false,
+        false ->
+            match schema_instances_are_sorted_loop(instances, instance_count, 1u64) {
+                true -> false,
+                false -> {
+                    sort_schema_instances_loop(instances, instance_count, 1u64);
+                    true
+                }
+            }
+    }
+}
+
+machine schema_instance_partition_point_loop(
+    instances: @[SchemaInstanceRow],
+    low_index: u64,
+    remaining_span: u64,
+    parameter_symbol: SymbolKey,
+    requirement_machine: u64
+) -> u64
+    requires low_index <= instances.length
+    requires remaining_span <= instances.length - low_index
+    ensures result <= instances.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < instances.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: SchemaInstanceRow = instances[mid_index];
+                    match schema_instance_key_less_than(row.parameter_symbol, row.requirement_machine, parameter_symbol, requirement_machine) {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= instances.length && right_span <= instances.length - next_low {
+                                true -> schema_instance_partition_point_loop(instances, next_low, right_span, parameter_symbol, requirement_machine),
+                                false -> low_index
+                            }
+                        },
+                        false -> schema_instance_partition_point_loop(instances, low_index, half_span, parameter_symbol, requirement_machine)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_unique_schema_instance(
+    sorted_instances: @[SchemaInstanceRow],
+    instance_count: u64,
+    parameter_symbol: SymbolKey,
+    requirement_machine: u64
+) -> UniqueSchemaInstanceLookup
+    requires instance_count <= sorted_instances.length
+{
+    let start_index: u64 = schema_instance_partition_point_loop(sorted_instances, 0u64, instance_count, parameter_symbol, requirement_machine);
+    match start_index < instance_count {
+        false -> UniqueSchemaInstanceLookup { status_code: 1u64, member_id: 0u64, instance_id: 0u64 },
+        true -> {
+            let matched: SchemaInstanceRow = sorted_instances[start_index];
+            match schema_instance_key_equals(matched.parameter_symbol, matched.requirement_machine, parameter_symbol, requirement_machine) {
+                false -> UniqueSchemaInstanceLookup { status_code: 1u64, member_id: 0u64, instance_id: 0u64 },
+                true -> {
+                    let next_index: u64 = start_index + 1u64;
+                    let is_duplicate: bool = match next_index < instance_count {
+                        false -> false,
+                        true -> {
+                            let next_row: SchemaInstanceRow = sorted_instances[next_index];
+                            schema_instance_key_equals(next_row.parameter_symbol, next_row.requirement_machine, parameter_symbol, requirement_machine)
+                        }
+                    };
+                    match is_duplicate {
+                        true -> UniqueSchemaInstanceLookup { status_code: 2u64, member_id: 0u64, instance_id: 0u64 },
+                        false -> UniqueSchemaInstanceLookup {
+                                status_code: 0u64,
+                                member_id: matched.member_id,
+                                instance_id: matched.instance_id
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u64_is_sorted_loop(
+    values: @[u64],
+    value_count: u64,
+    current_index: u64
+) -> bool
+    requires value_count <= values.length
+    requires current_index > 0u64
+    requires current_index <= value_count
+    terminates by value_count - current_index
+{
+    match current_index < value_count {
+        false -> true,
+        true ->
+            match values[current_index] < values[current_index - 1u64] {
+                true -> false,
+                false -> u64_is_sorted_loop(values, value_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_u64_loop(
+    values: @mutable [u64],
+    value: u64,
+    scan_index: u64
+)
+    requires scan_index < values.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            values[0u64] = value;
+        },
+        false -> {
+            let previous: u64 = values[scan_index - 1u64];
+            match value < previous {
+                true -> {
+                    values[scan_index] = previous;
+                    insert_u64_loop(values, value, scan_index - 1u64)
+                },
+                false -> {
+                    values[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    values: @mutable [u64],
+    value_count: u64,
+    current_index: u64
+)
+    requires value_count <= values.length
+    requires current_index <= value_count
+    terminates by value_count - current_index
+{
+    match current_index < value_count {
+        false -> {
+        },
+        true -> {
+            let value: u64 = values[current_index];
+            insert_u64_loop(values, value, current_index);
+            sort_u64_loop(values, value_count, current_index + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_u64_loop(
+    values: @mutable [u64],
+    value_count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires value_count <= values.length
+    requires read_index <= value_count
+    requires write_count <= read_index
+    requires write_count > 0u64
+    ensures result <= value_count
+    terminates by value_count - read_index
+{
+    match read_index < value_count {
+        false -> write_count,
+        true -> {
+            let candidate: u64 = values[read_index];
+            match candidate == values[write_count - 1u64] {
+                true -> dedup_sorted_u64_loop(values, value_count, read_index + 1u64, write_count),
+                false -> {
+                    values[write_count] = candidate;
+                    dedup_sorted_u64_loop(values, value_count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine canonicalize_direct_parameters(
+    values: @mutable [u64],
+    value_count: u64
+) -> u64
+    requires value_count <= values.length
+    ensures result <= value_count
+{
+    match value_count <= 1u64 {
+        true -> value_count,
+        false -> {
+            match u64_is_sorted_loop(values, value_count, 1u64) {
+                true -> {
+                },
+                false -> {
+                    sort_u64_loop(values, value_count, 1u64);
+                }
+            };
+            dedup_sorted_u64_loop(values, value_count, 1u64, 1u64)
+        }
+    }
+}
+
+machine unsafe_identities_are_sorted_loop(
+    identities: @[UnsafeServiceIdentityRow],
+    identity_count: u64,
+    current_index: u64
+) -> bool
+    requires identity_count <= identities.length
+    requires current_index > 0u64
+    requires current_index <= identity_count
+    terminates by identity_count - current_index
+{
+    match current_index < identity_count {
+        false -> true,
+        true ->
+            match identities[current_index].identity_digest < identities[current_index - 1u64].identity_digest {
+                true -> false,
+                false -> unsafe_identities_are_sorted_loop(identities, identity_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_unsafe_identity_loop(
+    identities: @mutable [UnsafeServiceIdentityRow],
+    value: UnsafeServiceIdentityRow,
+    scan_index: u64
+)
+    requires scan_index < identities.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            identities[0u64] = value;
+        },
+        false -> {
+            let previous: UnsafeServiceIdentityRow = identities[scan_index - 1u64];
+            match value.identity_digest < previous.identity_digest {
+                true -> {
+                    identities[scan_index] = previous;
+                    insert_unsafe_identity_loop(identities, value, scan_index - 1u64)
+                },
+                false -> {
+                    identities[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_unsafe_identities_loop(
+    identities: @mutable [UnsafeServiceIdentityRow],
+    identity_count: u64,
+    current_index: u64
+)
+    requires identity_count <= identities.length
+    requires current_index <= identity_count
+    terminates by identity_count - current_index
+{
+    match current_index < identity_count {
+        false -> {
+        },
+        true -> {
+            let value: UnsafeServiceIdentityRow = identities[current_index];
+            insert_unsafe_identity_loop(identities, value, current_index);
+            sort_unsafe_identities_loop(identities, identity_count, current_index + 1u64)
+        }
+    }
+}
+
+machine dedup_unsafe_identities_keep_last_loop(
+    identities: @mutable [UnsafeServiceIdentityRow],
+    identity_count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires identity_count <= identities.length
+    requires read_index <= identity_count
+    requires write_count <= read_index
+    requires write_count > 0u64
+    ensures result <= identity_count
+    terminates by identity_count - read_index
+{
+    match read_index < identity_count {
+        false -> write_count,
+        true -> {
+            let candidate: UnsafeServiceIdentityRow = identities[read_index];
+            let last_index: u64 = write_count - 1u64;
+            match candidate.identity_digest == identities[last_index].identity_digest {
+                true -> {
+                    identities[last_index] = candidate;
+                    dedup_unsafe_identities_keep_last_loop(identities, identity_count, read_index + 1u64, write_count)
+                },
+                false -> {
+                    identities[write_count] = candidate;
+                    dedup_unsafe_identities_keep_last_loop(identities, identity_count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine canonicalize_unsafe_service_identities(
+    identities: @mutable [UnsafeServiceIdentityRow],
+    identity_count: u64
+) -> u64
+    requires identity_count <= identities.length
+    ensures result <= identity_count
+{
+    match identity_count <= 1u64 {
+        true -> identity_count,
+        false -> {
+            match unsafe_identities_are_sorted_loop(identities, identity_count, 1u64) {
+                true -> {
+                },
+                false -> {
+                    sort_unsafe_identities_loop(identities, identity_count, 1u64);
+                }
+            };
+            dedup_unsafe_identities_keep_last_loop(identities, identity_count, 1u64, 1u64)
+        }
+    }
+}
+
+machine lookup_unsafe_service_loop(
+    identities: @[UnsafeServiceIdentityRow],
+    low_index: u64,
+    remaining_span: u64,
+    identity_digest: u64
+) -> UnsafeServiceLookup
+    requires low_index <= identities.length
+    requires remaining_span <= identities.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> UnsafeServiceLookup { found: false, atom_kind: 0u64 },
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < identities.length - low_index {
+                false -> UnsafeServiceLookup { found: false, atom_kind: 0u64 },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: UnsafeServiceIdentityRow = identities[mid_index];
+                    match row.identity_digest == identity_digest {
+                        true -> UnsafeServiceLookup { found: true, atom_kind: row.atom_kind },
+                        false ->
+                            match row.identity_digest < identity_digest {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= identities.length && right_span <= identities.length - next_low {
+                                        true -> lookup_unsafe_service_loop(identities, next_low, right_span, identity_digest),
+                                        false -> UnsafeServiceLookup { found: false, atom_kind: 0u64 }
+                                    }
+                                },
+                                false -> lookup_unsafe_service_loop(identities, low_index, half_span, identity_digest)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_unsafe_service_atom(
+    identities: @[UnsafeServiceIdentityRow],
+    identity_count: u64,
+    identity_digest: u64
+) -> UnsafeServiceLookup
+    requires identity_count <= identities.length
+{
+    lookup_unsafe_service_loop(identities, 0u64, identity_count, identity_digest)
+}

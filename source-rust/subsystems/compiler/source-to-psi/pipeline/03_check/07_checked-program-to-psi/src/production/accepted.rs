@@ -87,9 +87,14 @@ impl GenericServiceReach {
             .iter()
             .filter(|parameter| parameter.owner == entry)
             .collect();
-        entry_origins.sort_unstable_by_key(|parameter| parameter.requirement);
+        if entry_origins.len() > 1
+            && !entry_origins.is_sorted_by_key(|parameter| parameter.requirement)
+        {
+            entry_origins.sort_unstable_by_key(|parameter| parameter.requirement);
+        }
         let mut direct = Vec::new();
         let mut members = Vec::new();
+        let mut schema_instances = None;
         let parameters = typed.declaration_type_parameters(declaration);
         for &requirement in &row.term.parameters {
             let start = entry_origins.partition_point(|origin| origin.requirement < requirement);
@@ -127,22 +132,47 @@ impl GenericServiceReach {
                 direct.push(origin.parameter);
                 continue;
             }
-            let mut instances = program
-                .static_schemas
-                .iter()
-                .flat_map(|schema| &schema.bindings)
-                .filter(|binding| binding.parameter == binder.symbol)
-                .flat_map(|binding| &binding.members)
-                .flat_map(|member| {
-                    member
-                        .instances
-                        .iter()
-                        .map(move |instance| (member, instance))
+            let indexed_instances = schema_instances.get_or_insert_with(|| {
+                let mut indexed: Vec<_> = program
+                    .static_schemas
+                    .iter()
+                    .flat_map(|schema| &schema.bindings)
+                    .flat_map(|binding| {
+                        binding.members.iter().flat_map(move |member| {
+                            member.instances.iter().map(move |instance| {
+                                (
+                                    (
+                                        binding.parameter.arena_index(),
+                                        binding.parameter.generation(),
+                                        instance.machine,
+                                    ),
+                                    (member, instance),
+                                )
+                            })
+                        })
+                    })
+                    .collect();
+                if indexed.len() > 1 && !indexed.is_sorted_by_key(|(key, _)| *key) {
+                    indexed.sort_unstable_by_key(|(key, _)| *key);
+                }
+                indexed
+            });
+            let lookup_key = (
+                binder.symbol.arena_index(),
+                binder.symbol.generation(),
+                requirement,
+            );
+            let instance_start = indexed_instances.partition_point(|(key, _)| *key < lookup_key);
+            let (member, instance) = indexed_instances
+                .get(instance_start)
+                .filter(|(key, _)| *key == lookup_key)
+                .filter(|_| {
+                    indexed_instances
+                        .get(instance_start + 1)
+                        .is_none_or(|(key, _)| *key != lookup_key)
                 })
-                .filter(|(_, instance)| instance.machine == requirement);
-            let (Some((member, instance)), None) = (instances.next(), instances.next()) else {
-                return Err("the static reach parameter's exact member instance");
-            };
+                .map(|(_, entry)| *entry)
+                .ok_or("the static reach parameter's exact member instance")?;
             if !instance.arguments.is_empty() {
                 return Err("the selected requirement's symbolic value arguments");
             }
@@ -175,13 +205,37 @@ impl GenericServiceReach {
                 arguments,
             });
         }
-        direct.sort_unstable();
-        direct.dedup();
+        canonicalize_direct_parameters(&mut direct);
         Ok(Some(Self {
             parameters: direct,
             concrete: row.term.concrete.clone(),
             members,
         }))
+    }
+}
+
+fn canonicalize_direct_parameters(direct: &mut Vec<u32>) {
+    if direct.len() > 1 {
+        if !direct.is_sorted() {
+            direct.sort_unstable();
+        }
+        direct.dedup();
+    }
+}
+
+fn canonicalize_unsafe_service_identities<Atom: Copy>(identities: &mut Vec<(String, Atom)>) {
+    if identities.len() > 1 {
+        if !identities.is_sorted_by(|left, right| left.0 <= right.0) {
+            identities.sort_by(|left, right| left.0.cmp(&right.0));
+        }
+        identities.dedup_by(|later, earlier| {
+            if later.0 == earlier.0 {
+                earlier.1 = later.1;
+                true
+            } else {
+                false
+            }
+        });
     }
 }
 
@@ -416,10 +470,20 @@ impl AcceptedTerminalSource {
         let primary = source.correspondence.forms[0]
             .as_mut()
             .expect("checked above");
-        primary
-            .constructions
-            .sort_unstable_by_key(|&(machine, operation, ..)| (machine, operation));
-        primary.folded_calls.sort_by_key(|call| call.machine);
+        if primary.constructions.len() > 1
+            && !primary
+                .constructions
+                .is_sorted_by_key(|&(machine, operation, ..)| (machine, operation))
+        {
+            primary
+                .constructions
+                .sort_unstable_by_key(|&(machine, operation, ..)| (machine, operation));
+        }
+        if primary.folded_calls.len() > 1
+            && !primary.folded_calls.is_sorted_by_key(|call| call.machine)
+        {
+            primary.folded_calls.sort_by_key(|call| call.machine);
+        }
         let generic_callables = source.correspondence.forms[1..]
             .iter()
             .zip(further_forms)
@@ -438,8 +502,14 @@ impl AcceptedTerminalSource {
             .flatten()
             .flat_map(|form| std::mem::take(&mut form.review_requirements))
             .collect();
-        requirement_reviews
-            .sort_by_key(|row| (row.declaration.arena_index(), row.declaration.generation()));
+        if requirement_reviews.len() > 1
+            && !requirement_reviews.is_sorted_by_key(|row| {
+                (row.declaration.arena_index(), row.declaration.generation())
+            })
+        {
+            requirement_reviews
+                .sort_by_key(|row| (row.declaration.arena_index(), row.declaration.generation()));
+        }
         Ok((
             Self {
                 source: source.owner,
@@ -885,15 +955,7 @@ impl AcceptedTerminalSource {
         if identities.is_empty() {
             return Ok(Default::default());
         }
-        identities.sort_by(|left, right| left.0.cmp(&right.0));
-        identities.dedup_by(|later, earlier| {
-            if later.0 == earlier.0 {
-                earlier.1 = later.1;
-                true
-            } else {
-                false
-            }
-        });
+        canonicalize_unsafe_service_identities(&mut identities);
         semantic_vocabulary::dependency_reach::UnsafeServices::from_rows(
             module.interfaces.services.iter().map(|row| {
                 let atom = module.identities.text(row.identity).and_then(|identity| {
@@ -1376,6 +1438,33 @@ mod tests {
             origins
                 .values()
                 .all(|choices| choices.len() == 1 && choices.contains(&expected))
+        );
+    }
+
+    #[test]
+    fn canonicalize_direct_parameters_and_unsafe_service_identities_preserve_semantics() {
+        let mut sorted = vec![1, 3, 5];
+        canonicalize_direct_parameters(&mut sorted);
+        assert_eq!(sorted, vec![1, 3, 5]);
+
+        let mut unsorted = vec![4, 1, 4, 2, 1];
+        canonicalize_direct_parameters(&mut unsorted);
+        assert_eq!(unsorted, vec![1, 2, 4]);
+
+        let mut identities = vec![
+            ("svc::z".to_owned(), 1u8),
+            ("svc::a".to_owned(), 2u8),
+            ("svc::z".to_owned(), 9u8),
+            ("svc::m".to_owned(), 5u8),
+        ];
+        canonicalize_unsafe_service_identities(&mut identities);
+        assert_eq!(
+            identities,
+            vec![
+                ("svc::a".to_owned(), 2u8),
+                ("svc::m".to_owned(), 5u8),
+                ("svc::z".to_owned(), 9u8),
+            ]
         );
     }
 }
