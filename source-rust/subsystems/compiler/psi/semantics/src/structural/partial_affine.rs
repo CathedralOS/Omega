@@ -275,7 +275,7 @@ fn visit(
             count = fields_residuals(
                 types,
                 fields,
-                moved,
+                moved.iter().copied(),
                 regions,
                 prefix,
                 max_residuals,
@@ -365,58 +365,42 @@ fn visit(
             }
         }
         terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
-            // A common-field cleanup does not observe the case. Retain
-            // the payload namespace only when the receiving scope asks
-            // for it; a requested payload still needs actual membership.
-            let payload_regions = regions.map(|paths| {
-                paths
-                    .iter()
-                    .copied()
-                    .filter(|path| matches!(path.first(), Some(StructuralPathSegment::Case(_))))
-                    .collect::<Vec<_>>()
-            });
-            if payload_regions
-                .as_ref()
-                .is_none_or(|paths| !paths.is_empty())
-            {
-                let selected_case = moved
-                    .iter()
-                    .find_map(|path| match path.first() {
-                        Some(StructuralPathSegment::Case(case)) => Some(*case),
-                        _ => None,
-                    })
-                    .or_else(|| {
+            // Validated paths are sorted. Case segments precede common
+            // fields, so both groups can borrow their original ranges.
+            let is_payload = |path: &&[StructuralPathSegment]| {
+                matches!(path.first(), Some(StructuralPathSegment::Case(_)))
+            };
+            let (payload_moves, common_moves) = moved.split_at(moved.partition_point(is_payload));
+            let common = declaration.shape.direct_fields();
+            // A common-field-only cleanup needs no case evidence.
+            if regions.is_none_or(|paths| paths.first().is_some_and(is_payload)) {
+                let selected_case = match payload_moves.first().and_then(|path| path.first()) {
+                    Some(StructuralPathSegment::Case(case)) => *case,
+                    _ => {
                         let mut matching =
                             cases.iter().filter(|case| admitted_case(prefix, case.id));
                         let case = matching.next()?;
-                        matching.next().is_none().then_some(case.id)
-                    })?;
-                let selected = find_structural_case(cases, selected_case)?;
-                if moved.iter().any(|path| match path.first() {
-                    Some(StructuralPathSegment::Case(case)) => *case != selected_case,
-                    Some(StructuralPathSegment::Field(_)) => {
-                        declaration.shape.direct_fields().is_none()
+                        matching.next().is_none().then_some(case.id)?
                     }
-                    _ => true,
-                }) {
+                };
+                let selected = find_structural_case(cases, selected_case)?;
+                if payload_moves
+                    .iter()
+                    .any(|path| path[0] != StructuralPathSegment::Case(selected_case))
+                    || (!common_moves.is_empty() && common.is_none())
+                    || common_moves
+                        .iter()
+                        .any(|path| !matches!(path.first(), Some(StructuralPathSegment::Field(_))))
+                {
                     return None;
                 }
-                let payload_moves = moved
-                    .iter()
-                    .filter_map(|path| {
-                        matches!(path.first(), Some(StructuralPathSegment::Case(_)))
-                            .then_some(&path[1..])
-                    })
-                    .collect::<Vec<_>>();
                 prefix.push(StructuralPathSegment::Case(selected_case));
-                let case_regions = region_children(
-                    payload_regions.as_deref(),
-                    StructuralPathSegment::Case(selected_case),
-                );
+                let case_regions =
+                    region_children(regions, StructuralPathSegment::Case(selected_case));
                 count = fields_residuals(
                     types,
                     &selected.fields,
-                    &payload_moves,
+                    payload_moves.iter().map(|path| &path[1..]),
                     case_regions.as_deref(),
                     prefix,
                     max_residuals,
@@ -426,16 +410,11 @@ fn visit(
                 )?;
                 prefix.pop();
             }
-            if let Some(common) = declaration.shape.direct_fields() {
-                let common_moves = moved
-                    .iter()
-                    .copied()
-                    .filter(|path| matches!(path.first(), Some(StructuralPathSegment::Field(_))))
-                    .collect::<Vec<_>>();
+            if let Some(common) = common {
                 count = count.checked_add(fields_residuals(
                     types,
                     common,
-                    &common_moves,
+                    common_moves.iter().copied(),
                     regions,
                     prefix,
                     max_residuals,
@@ -450,10 +429,10 @@ fn visit(
     (count <= max_residuals).then_some(count)
 }
 
-fn fields_residuals(
+fn fields_residuals<'path>(
     types: &[StructuralTypeDeclaration],
     fields: &[terminal_psi::StructuralFieldDeclaration],
-    moved: &[&[StructuralPathSegment]],
+    moved: impl Iterator<Item = &'path [StructuralPathSegment]> + Clone,
     regions: Option<&[&[StructuralPathSegment]]>,
     prefix: &mut Vec<StructuralPathSegment>,
     max_residuals: usize,
@@ -486,7 +465,7 @@ fn fields_residuals(
                 types,
                 child_type,
                 segment,
-                moved,
+                moved.clone(),
                 field_regions,
                 prefix,
                 max_residuals,
@@ -534,7 +513,7 @@ fn child(
         types,
         child_type,
         segment,
-        moved,
+        moved.iter().copied(),
         regions,
         prefix,
         max_residuals,
@@ -545,11 +524,11 @@ fn child(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn child_with_regions(
+fn child_with_regions<'path>(
     types: &[StructuralTypeDeclaration],
     child_type: StructuralTypeId,
     segment: StructuralPathSegment,
-    moved: &[&[StructuralPathSegment]],
+    moved: impl Iterator<Item = &'path [StructuralPathSegment]>,
     regions: Option<Vec<&[StructuralPathSegment]>>,
     prefix: &mut Vec<StructuralPathSegment>,
     max_residuals: usize,
@@ -558,7 +537,6 @@ fn child_with_regions(
     admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
     let descendants = moved
-        .iter()
         .filter_map(|path| {
             let (head, tail) = path.split_first()?;
             (head == &segment).then_some(tail)

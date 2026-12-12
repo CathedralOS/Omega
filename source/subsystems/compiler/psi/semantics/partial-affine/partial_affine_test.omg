@@ -165,6 +165,45 @@ public machine test_array_residual_mask_boundaries()
     require_true(invalid.status == |pa|::PART_ERR_INVALID && invalid.count == 0u64);
 }
 
+public machine test_mixed_case_selection_reuses_the_selected_payload()
+    satisfies PartialAffineTests::run
+    crashes? Trap
+{
+    mutable cases: [|sum_vacancy|::SumCaseDescriptor; 64];
+    cases[0].case_id = 10u64;
+    cases[63].case_id = 90u64;
+    let segments: [|pa|::PathSeg; 5] = [
+        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 90u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 90u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 3u64 }
+    ];
+    mutable moves: [|pa|::PathSlice; 3];
+    moves[0] = |pa|::PathSlice { start: 0u64, len: 2u64 };
+    moves[1] = |pa|::PathSlice { start: 2u64, len: 1u64 };
+    moves[2] = |pa|::PathSlice { start: 3u64, len: 2u64 };
+    let selected: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @moves[..], @cases[..], true, 0u64);
+    require_true(selected.status == |sum_vacancy|::CASE_SELECT_OK && selected.selected_case_id == 90u64 && selected.selected_case_index == 63u64);
+    moves[2].len = 18446744073709551615u64;
+    let invalid: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @moves[..], @cases[..], true, 0u64);
+    require_true(invalid.status == |sum_vacancy|::CASE_SELECT_INVALID_MOVE);
+
+    let high: u64 = |pa|::bit_u64(63u64);
+    let admitted: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @moves[0u64..0u64], @cases[..], true, high);
+    require_true(admitted.status == |sum_vacancy|::CASE_SELECT_OK && admitted.selected_case_id == 90u64);
+    let clipped: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(
+        @segments[..],
+        @moves[0u64..0u64],
+        @cases[0u64..1u64],
+        true,
+        high | 1u64
+    );
+    require_true(clipped.status == |sum_vacancy|::CASE_SELECT_OK && clipped.selected_case_id == 10u64);
+    let empty: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @moves[0u64..0u64], @cases[0u64..0u64], true, high);
+    require_true(empty.status == |sum_vacancy|::CASE_SELECT_AMBIGUOUS_OR_NONE);
+}
+
 public machine test_vacancy_preflight_and_sum_mixed_residuals()
     satisfies PartialAffineTests::run
     crashes? Trap
