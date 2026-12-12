@@ -182,6 +182,7 @@ fn kept_zero_union_requires_original_identity_order_and_cutoffs() {
         observation.replace("/,0,1", "/,1,0"),
         observation.replace("Const(0)", "Const(1)"),
         observation.replace("3~CopyI64~1.", "3~CopyI64~0."),
+        observation.replace("!= keep", "!2~CopyI64~1.0.Use,2.0.Def,~0~3~[]~[]~[]~;3~CopyI64~2.0.Use,3.0.Def,~0~3~[]~[]~[]~; rewrite"),
         observation.replace("!= keep", "!2~CopyI64~0.0.Use,2.0.Def,~0~3~[]~[]~[]~;3~CopyI64~0.0.Use,3.0.Def,~0~3~[]~[]~[]~; rewrite"),
     ] {
         assert!(std::panic::catch_unwind(|| run(&direct, "", &changed)).is_err());
@@ -708,4 +709,116 @@ fn equal_arms_allow_a_copy_but_not_an_unrelated_source() {
     assert!(verify(&original.replace("1.0.Use,1.", "1.0.Use,2.")).is_err());
     assert!(verify(&original.replace("CopyI64~1.", "CopyI64~2.")).is_err());
     assert!(verify(&original.replace("97", "96")).is_err());
+}
+
+#[test]
+fn equal_select_keeps_both_leaves_and_copies_only_the_first() {
+    let premises = super::Premises {
+        literals: vec![(7, 1, 7), (5, 1, 5)],
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let witness = "0![RegisterUnitId(96)]!7=1,5=1,!0~SelectI64{condition:NotEqual}~7.0.Use,5.0.Use,9.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!7,5,!0~CopyI64~7.0.Use,9.0.Def,~0~3~[]~[]~[]~;";
+    let graph = "rewrite 7 3 1/,0,0 0 Const(1)~1@5;input~0@0;input~0@0";
+    let check = |text: &str, proposal: &str| super::transfers::verify(text, 1, proposal, &premises);
+    check(witness, graph).unwrap();
+    for changed in [
+        witness.replace("!7,5,!", "!5,7,!"),
+        witness.replace("CopyI64~7", "CopyI64~5"),
+        witness.replace("![Register", "![xRegister"),
+        witness.replace("~[RegisterUnitId(96)]", "~[]"),
+        witness.replace("CopyI64", "SignExtendI32"),
+    ] {
+        assert!(check(&changed, graph).is_err());
+    }
+    assert!(check(witness, &graph.replace("Const(1)", "Const(0)")).is_err());
+    assert!(check(witness, &graph.replace("1/", "2/")).is_err());
+}
+
+#[test]
+fn shared_zero_requires_a_unique_survivor_and_exact_placed_dependencies() {
+    let premises = super::Premises {
+        literals: vec![(5, 0, 5), (6, 0, 6)],
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let original = concat!(
+        "0![]!5=0,6=0,!",
+        "0~WrappingSubtractI64~5.0.Use,3.0.Use,7.0.Def,~1~6~[]~[]~[RegisterUnitId(96)]~;",
+        "1~CopyI64~7.0.Use,8.0.Def,~1~3~[]~[]~[]~;",
+        "2~CopyI64~3.0.Use,9.0.Def,~1~3~[]~[]~[]~;",
+        "3~CopyI64~6.0.Use,10.0.Def,~1~3~[]~[]~[]~;!3,5,6,!"
+    );
+    let placed = concat!(
+        "2~CopyI64~3.0.Use,9.0.Def,~0~3~[]~[]~[]~;",
+        "3~CopyI64~6.0.Use,10.0.Def,~0~3~[]~[]~[]~;",
+        "1~WrappingSubtractI64~10.0.Use,9.0.Use,8.0.Def,~0~6~[]~[]~[RegisterUnitId(96)]~;"
+    );
+    let proposal = "rewrite 15 12 0,0,1/,1,0,2 0,1,2 Sub(_,_)~1@6,2,1|input~0@0|Const(0)~1@5;input~0@0;input~0@0";
+    let check = |incoming: &str, rows: &str, graph: &str| {
+        super::transfers::verify(&format!("{incoming}{rows}"), 4, graph, &premises)
+    };
+    check(original, placed, proposal).unwrap();
+    let named = original
+        .replace("~[]~;2~", "~[]~v1,;2~")
+        .replace("~[]~;3~", "~[]~v2,;3~");
+    let annotated = placed
+        .replace("~[]~;3~", "~[]~v2,v1,;3~")
+        .replace("(96)]~;", "(96)]~v1,;");
+    check(&named, &annotated, proposal).unwrap();
+    for changed in [
+        annotated.replace("v2,v1,", "v2,v1,v1,"),
+        annotated.replace("]~v1,", "]~v2,"),
+        annotated.replace("]~v1,", "]~v1,v1,"),
+    ] {
+        assert!(check(&named, &changed, proposal).is_err());
+    }
+    for changed in [
+        placed.replace("~6.0.Use", "~5.0.Use"),
+        placed.replace("~10.0.Use", "~6.0.Use"),
+        placed.replace("10.0.Use,9.0.Use", "9.0.Use,10.0.Use"),
+        placed.replace("WrappingSubtract", "WrappingAdd"),
+        placed.replace("[RegisterUnitId(96)]", "[]"),
+        placed.replace("3~Copy", "1~Copy"),
+        placed.replace("~0~3~", "~0~4~"),
+        placed.replace("~0~3~", "~999~3~"),
+    ] {
+        assert!(check(original, &changed, proposal).is_err());
+    }
+    for changed in [
+        proposal.replace("Const(0)", "Const(1)"),
+        proposal.replace("1/,", "2/,"),
+        proposal.replace("@6,2,1", "@6,1,2"),
+        proposal.replace(";input~0@0", ""),
+        proposal.replace("@5", "@4"),
+        proposal.replace(",0,2 ", ",2,0 "),
+    ] {
+        assert!(check(original, placed, &changed).is_err());
+    }
+    assert!(check(&original.replace("3,5,6,", "3,6,5,"), placed, proposal).is_err());
+}
+
+#[test]
+fn folded_zero_must_feed_repeated_outputs_from_the_first_copy() {
+    let premises = super::Premises {
+        literals: vec![(5, 0, 5), (6, 0, 6)],
+        flags: Some("RegisterUnitId(97)"),
+        ..Default::default()
+    };
+    let row = concat!(
+        "0![]!5=0,6=0,7=0,!",
+        "0~MaterializeI64{value:Unsigned(0)}~7.0.Def,~1~4~[]~[]~[]~;",
+        "1~CopyI64~5.0.Use,8.0.Def,~1~4~[]~[]~[]~;",
+        "2~CopyI64~6.0.Use,9.0.Def,~1~4~[]~[]~[]~;",
+        "3~CopyI64~7.0.Use,10.0.Def,~1~4~[]~[]~[]~;!5,6,!",
+        "1~CopyI64~6.0.Use,8.0.Def,~0~4~[]~[]~[]~;",
+        "2~CopyI64~8.0.Use,9.0.Def,~0~4~[]~[]~[]~;",
+        "3~CopyI64~8.0.Use,10.0.Def,~0~4~[]~[]~[]~;"
+    );
+    let graph = "rewrite 16 12 1/,0,1 0,0,0 Const(0)~1@4;input~0@0;input~0@0";
+    let check = |witness: &str| super::transfers::verify(witness, 4, graph, &premises);
+    check(row).unwrap();
+    assert!(check(&row.replace("Unsigned(0)", "Unsigned(1)")).is_err());
+    assert!(check(&row.replace("3~CopyI64~8.", "3~CopyI64~9.")).is_err());
+    assert!(check(&row.replace("1~CopyI64~6.", "1~CopyI64~5.")).is_err());
 }
