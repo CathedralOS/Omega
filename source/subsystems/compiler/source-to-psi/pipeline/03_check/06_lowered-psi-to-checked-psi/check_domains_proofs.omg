@@ -3273,16 +3273,24 @@ machine record_embedded_sum_bound(
     }
 }
 
-machine embedded_integer(
+machine embedded_source(
     ir: @|psi|::TerminalMachine,
     value: u64,
     before: u64
 ) -> u64 {
     let def: u64 = |psi|::defining_inst(ir, value, before);
-    let src: u64 = match def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_EMBED && (ir.insts[def].type_id == |psi|::TY_INT || ir.insts[def].type_id == |psi|::TY_NAT) {
+    match def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_EMBED && (ir.insts[def].type_id == |psi|::TY_INT || ir.insts[def].type_id == |psi|::TY_NAT) {
         true -> ir.insts[def].arg0,
         _ -> 0
-    };
+    }
+}
+
+machine embedded_integer(
+    ir: @|psi|::TerminalMachine,
+    value: u64,
+    before: u64
+) -> u64 {
+    let src: u64 = embedded_source(ir, value, before);
     transition src > 0 && src < |psi|::MAX_VALS && (|psi|::int_bit_width(ir.vals[src].type_id) > 1 || ir.vals[src].type_id == |psi|::TY_ADDRESS) {
         true -> src,
         _ -> 0
@@ -3304,6 +3312,22 @@ machine integer_endpoint(
         _ -> |cint|::SmOpt { .. }
     }
 }
+machine immutable_parameter(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    value: u64,
+    definition: u64
+) -> u64 {
+    let place: u64 = match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_READ {
+        true -> ir.insts[definition].arg0,
+        _ -> 0
+    };
+    transition value > 0 && value < |psi|::MAX_VALS && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].mutable_flag == 0
+            && cs.place_ver[place] == 0 && ir.places[place].type_id == ir.vals[value].type_id {
+        true -> place,
+        _ -> 0
+    }
+}
 machine read_endpoint(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
@@ -3313,12 +3337,8 @@ machine read_endpoint(
 ) -> |cint|::SmOpt
     requires value < |psi|::MAX_VALS
 {
-    let pid: u64 = match def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_READ {
-        true -> ir.insts[def].arg0,
-        _ -> 0
-    };
-    let slot: u64 = match pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM && ir.places[pid].mutable_flag == 0
-            && cs.place_ver[pid] == 0 && ir.places[pid].type_id == ir.vals[value].type_id {
+    let pid: u64 = immutable_parameter(ir, cs, value, def);
+    let slot: u64 = match pid > 0 && pid < |psi|::MAX_PLACES {
         true -> |cint|::place_slot(ir, pid),
         _ -> 0
     };
@@ -3335,10 +3355,158 @@ machine read_endpoint(
     };
     |cint|::SmOpt { ok: true, val: endpoint }
 }
+machine math_op(
+    ir: @|psi|::TerminalMachine,
+    value: u64,
+    before: u64,
+    op: u64
+) -> |psi|::Inst {
+    let def: u64 = |psi|::defining_inst(ir, value, before);
+    transition def > 0 && def < |psi|::MAX_INSTS && (ir.inst_flags[def] & |psi|::INST_ERASED) != 0 {
+        true -> exact_math_op(ir.insts[def], op),
+        _ -> |psi|::Inst { .. }
+    }
+}
+machine exact_math_op(
+    ins: |psi|::Inst,
+    op: u64
+) -> |psi|::Inst {
+    let builtin: bool = ins.op == |psi|::OP_MATH_BINOP && ins.imm == op;
+    let contract: bool = ins.imm == |psi|::ARITH_EXACT && ((op == |psi|::MATH_OP_ADD && ins.op == |psi|::OP_ADD_TRAP) || (op == |psi|::MATH_OP_MUL
+        && ins.op == |psi|::OP_MUL_TRAP));
+    transition (ins.type_id == |psi|::TY_INT || ins.type_id == |psi|::TY_NAT) && (builtin || contract) {
+        true -> ins,
+        _ -> |psi|::Inst { .. }
+    }
+}
+
+// An exact mathematical bound on base + scale * subject, with scale
+// positive, implies subject <= (cap - low(base)) / scale. Compare the
+// quotient with the remaining room under the call's limit so neither
+// the product nor the increment needs a wider machine integer.
+data ParameterUpperBound [copy] {
+    place: u64;
+    limit: u64;
+}
+
+machine natural_literal(
+    ir: @|psi|::TerminalMachine,
+    value: u64,
+    before: u64
+) -> |cint|::SmOpt {
+    let definition: u64 = |psi|::defining_inst(ir, value, before);
+    transition definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].arg0 == 0 {
+        true -> |cint|::SmOpt {
+                ok: true,
+                val: |cint|::SmInt { neg: 0, mag: ir.insts[definition].imm }
+            },
+        _ -> |cint|::SmOpt { .. }
+    }
+}
+
+data LiteralOperand [copy] {
+    other: u64;
+    literal: u64;
+}
+
+machine split_literal(
+    ir: @|psi|::TerminalMachine,
+    expression: |psi|::Inst,
+    before: u64
+) -> LiteralOperand {
+    let first: |cint|::SmOpt = natural_literal(ir, expression.arg0, before);
+    let second: |cint|::SmOpt = natural_literal(ir, expression.arg1, before);
+    transition {
+        first.ok -> LiteralOperand { other: expression.arg1, literal: first.val.mag },
+        second.ok -> LiteralOperand { other: expression.arg0, literal: second.val.mag },
+        _ -> LiteralOperand { .. }
+    }
+}
+
+machine parameter_upper_bound(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    goal: |psi|::Inst,
+    before: u64
+) -> ParameterUpperBound {
+    let limit: |cint|::SmOpt = natural_literal(ir, goal.arg1, before);
+    let definition: u64 = |psi|::defining_inst(ir, goal.arg0, before);
+    transition limit.ok && definition > 0 && definition < |psi|::MAX_INSTS {
+        true -> {
+            let left: |psi|::Inst = ir.insts[definition];
+            transition {
+                left.op == |psi|::OP_READ -> ParameterUpperBound {
+                        place: immutable_parameter(ir, cs, goal.arg0, definition),
+                        limit: limit.val.mag
+                    },
+                left.op == |psi|::OP_ADD_TRAP && (left.imm == |psi|::ARITH_EXACT || left.imm == |psi|::ARITH_TRAP) -> {
+                    let offset: LiteralOperand = split_literal(ir, left, definition);
+                    match offset.other > 0 && offset.literal <= limit.val.mag {
+                        true ->
+                            ParameterUpperBound {
+                                place: immutable_parameter(ir, cs, offset.other, |psi|::defining_inst(ir, offset.other, definition)),
+                                limit: limit.val.mag - offset.literal
+                            },
+                        _ -> ParameterUpperBound { .. }
+                    }
+                },
+                _ -> ParameterUpperBound { .. }
+            }
+        },
+        _ -> ParameterUpperBound { .. }
+    }
+}
+
+machine proves_weighted_bound(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    premise: |psi|::Inst,
+    before: u64,
+    goal: ParameterUpperBound
+) -> bool {
+    let cap: |cint|::SmOpt = natural_literal(ir, premise.arg1, before);
+    let sum: |psi|::Inst = math_op(ir, premise.arg0, before, |psi|::MATH_OP_ADD);
+    match cap.ok && sum.arg0 > 0 && sum.arg1 > 0 {
+        true -> project(prog, ir, cs, sum.arg0, sum.arg1, before, cap.val.mag, goal) || project(prog, ir, cs, sum.arg1, sum.arg0, before, cap.val.mag, goal),
+        _ -> false
+    }
+    machine project(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        term: u64,
+        scaled: u64,
+        before: u64,
+        cap: u64,
+        goal: ParameterUpperBound
+    ) -> bool {
+        let base: u64 = embedded_source(ir, term, before);
+        let floor: |cint|::SmOpt = match base > 0 && base < |psi|::MAX_VALS && cs.val_known[base] == 1 && is_interval_integer(|psi|::strip_domains(
+                prog,
+                ir.vals[base].type_id
+            )) {
+            true -> read_endpoint(ir, cs, base, |psi|::defining_inst(ir, base, before), true),
+            _ -> |cint|::SmOpt { .. }
+        };
+        let product: |psi|::Inst = math_op(ir, scaled, before, |psi|::MATH_OP_MUL);
+        transition floor.ok && floor.val.neg == 0 && floor.val.mag <= cap && product.arg0 > 0 && product.arg1 > 0 {
+            true -> {
+                let scale: LiteralOperand = split_literal(ir, product, before);
+                let subject: u64 = embedded_source(ir, scale.other, before);
+                scale.literal > 0 && subject > 0 && subject < |psi|::MAX_VALS && is_interval_integer(|psi|::strip_domains(prog, ir.vals[subject].type_id))
+                    && immutable_parameter(ir, cs, subject, |psi|::defining_inst(ir, subject, before)) == goal.place && (cap - floor.val.mag) / scale.literal <= goal.limit
+            },
+            _ -> false
+        }
+    }
+}
+
 // Lift bounded, exact unsigned arithmetic into the integer ring. Shift
 // immutable parameters by their current lower bounds so a nonnegative
 // coefficient difference proves the order directly.
 machine proves_product_premise(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     value: u64,
@@ -3351,18 +3519,21 @@ machine proves_product_premise(
         true -> {
             let goal: |psi|::Inst = ir.insts[comparison];
             let low: |polynomial|::PolyResult = normalize_unsigned(ir, cs, goal.arg0, comparison, 6);
-            match low.status == |polynomial|::POLY_OK {
-                true -> scan_premises(ir, cs, goal.arg1, low.form, entry.first_inst, entry.first_inst + entry.inst_count, comparison),
+            let bound: ParameterUpperBound = parameter_upper_bound(ir, cs, goal, comparison);
+            match low.status == |polynomial|::POLY_OK || bound.place > 0 {
+                true -> scan_premises(prog, ir, cs, goal.arg1, low, bound, entry.first_inst, entry.first_inst + entry.inst_count, comparison),
                 _ -> false
             }
         },
         _ -> false
     }
     machine scan_premises(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         goal_high: u64,
-        goal_low: |polynomial|::PolyNormalForm,
+        goal_low: |polynomial|::PolyResult,
+        bound: ParameterUpperBound,
         index: u64,
         end: u64,
         before: u64
@@ -3377,12 +3548,14 @@ machine proves_product_premise(
                 let usable: bool = assumption.op == |psi|::OP_ASSUME && (ir.inst_flags[index] & |psi|::INST_FIELD_ASSUMPTION) == 0 && definition > 0
                     && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CMP_LE;
                 let proved: bool = match usable && definition < |psi|::MAX_INSTS {
-                    true -> bridges_premise(ir, cs, ir.insts[definition], definition, goal_high, goal_low),
+                    true ->
+                        (goal_low.status == |polynomial|::POLY_OK && bridges_premise(ir, cs, ir.insts[definition], definition, goal_high, goal_low.form))
+                            || (bound.place > 0 && proves_weighted_bound(prog, ir, cs, ir.insts[definition], definition, bound)),
                     _ -> false
                 };
                 transition proved {
                     true -> true,
-                    _ -> scan_premises(ir, cs, goal_high, goal_low, index + 1, end, before)
+                    _ -> scan_premises(prog, ir, cs, goal_high, goal_low, bound, index + 1, end, before)
                 }
             },
             _ -> false
@@ -4253,7 +4426,7 @@ public machine check_assert_inst(
                 // nonlinear proof can establish a bound that interval
                 // arithmetic alone did not find. Keep it on that SSA value.
                 match is_req && ins.imm == |psi|::ASSERT_REQ_FATAL && pid == 0 {
-                    true -> retain_proved_bound(ir, cv, idx, cs),
+                    true -> retain_proved_bound(prog, ir, cv, idx, cs),
                     _ -> {
                     }
                 };
@@ -4282,6 +4455,7 @@ public machine check_assert_inst(
         }
     }
     machine retain_proved_bound(
+        program: @|pops|::ProgramArena,
         body: @|psi|::TerminalMachine,
         predicate: u64,
         assertion: u64,
@@ -4292,9 +4466,12 @@ public machine check_assert_inst(
             true -> {
                 let left: u64 = body.insts[definition].arg0;
                 let right: u64 = body.insts[definition].arg1;
-                match left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && |psi|::is_uint_width(body.vals[left].type_id)
-                        && body.vals[left].type_id == body.vals[right].type_id && state.val_known[left] == 1 && state.val_known[right] == 1 && state.val_hi_neg[right] == 0
-                        && state.val_hi_neg[left] == 0 && state.val_lo_neg[left] == 0 && state.val_lo[left] <= state.val_hi[right] && state.val_hi[right] < state.val_hi[left] {
+                match left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && same_unsigned_carrier(
+                        program,
+                        body.vals[left].type_id,
+                        body.vals[right].type_id
+                    ) && state.val_known[left] == 1 && state.val_known[right] == 1 && state.val_hi_neg[right] == 0 && state.val_hi_neg[left] == 0
+                        && state.val_lo_neg[left] == 0 && state.val_lo[left] <= state.val_hi[right] && state.val_hi[right] < state.val_hi[left] {
                     true -> {
                         state.val_hi[left] = state.val_hi[right];
                     },
@@ -4305,6 +4482,16 @@ public machine check_assert_inst(
             _ -> {
             }
         };
+    }
+    machine same_unsigned_carrier(
+        program: @|pops|::ProgramArena,
+        left: u16,
+        right: u16
+    ) -> bool {
+        let carrier: u16 = |psi|::strip_domains(program, left);
+        let unsigned: bool = |psi|::is_uint_width(carrier) || carrier == |psi|::TY_U8 || carrier == |psi|::TY_U16 || carrier == |psi|::TY_U32
+            || carrier == |psi|::TY_U64;
+        unsigned && carrier == |psi|::strip_domains(program, right)
     }
     // A requirement can issue a nominal qualification on its returned value.
     // This discharges only the bare membership at the crossing. No fact is
@@ -4423,7 +4610,7 @@ public machine check_assert_inst(
                         cs,
                         cv
                     ) || proves_live_integer_order(ir, cs, cv, idx) || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv)
-                        || (is_req && proves_product_premise(ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(
+                        || (is_req && proves_product_premise(prog, ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(
                         ir,
                         cs,
                         cv,
@@ -7214,30 +7401,6 @@ machine proves_sum_of_squares(
             right.arg0,
             before
         ))
-    }
-    machine math_op(
-        ir: @|psi|::TerminalMachine,
-        value: u64,
-        before: u64,
-        op: u64
-    ) -> |psi|::Inst {
-        let def: u64 = |psi|::defining_inst(ir, value, before);
-        transition def > 0 && def < |psi|::MAX_INSTS && (ir.inst_flags[def] & |psi|::INST_ERASED) != 0 {
-            true -> exact_math_op(ir.insts[def], op),
-            _ -> |psi|::Inst { .. }
-        }
-    }
-    machine exact_math_op(
-        ins: |psi|::Inst,
-        op: u64
-    ) -> |psi|::Inst {
-        let builtin: bool = ins.op == |psi|::OP_MATH_BINOP && ins.imm == op;
-        let contract: bool = ins.imm == |psi|::ARITH_EXACT && ((op == |psi|::MATH_OP_ADD && ins.op == |psi|::OP_ADD_TRAP) || (op == |psi|::MATH_OP_MUL
-            && ins.op == |psi|::OP_MUL_TRAP));
-        transition (ins.type_id == |psi|::TY_INT || ins.type_id == |psi|::TY_NAT) && (builtin || contract) {
-            true -> ins,
-            _ -> |psi|::Inst { .. }
-        }
     }
     machine check_factors(
         ir: @|psi|::TerminalMachine,

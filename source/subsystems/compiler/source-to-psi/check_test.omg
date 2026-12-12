@@ -4319,6 +4319,48 @@ machine check_divmod_remainder_bounds(
     require_true(test_check_divmod_remainder_bounds(ts, prog, mono, ir, cs));
 }
 
+machine check_weighted_order(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let trapping: [u8; 272] = "machine test(rest:u64 in Trapping, count:u64 in Trapping) crashes? Trap requires count<=9 requires embed(rest) + embed(count)*100<=999 { transition rest>=100 { true->accept(count+1), _->done() } machine done(){} } machine accept(value:u64 in Trapping) requires value<=9 {}";
+    require_true(compile_and_check(@trapping[..], tokens, program, mono, ir, state) && state.ok);
+    let reversed: [u8; 215] = "machine test(rest:u64, count:u64) requires count<=9 requires embed(count)*7+embed(rest)<=34 { transition rest>=7 { true->accept(count+1), _->done() } machine done(){} } machine accept(value:u64) requires value<=4 {}";
+    require_true(compile_and_check(@reversed[..], tokens, program, mono, ir, state) && state.ok);
+    let direct: [u8; 220] = "machine test(rest:u64, count:u64) requires count<=9 requires embed(rest) + embed(count)*100<=999 { transition rest>=100 { true->accept(count), _->done() } machine done(){} } machine accept(value:u64) requires value<=8 {}";
+    require_true(compile_and_check(@direct[..], tokens, program, mono, ir, state) && state.ok);
+}
+
+machine check_weighted_refusals(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let low_floor: [u8; 221] = "machine test(rest:u64, count:u64) requires count<=9 requires embed(rest) + embed(count)*100<=999 { transition rest>=99 { true->accept(count+1), _->done() } machine done(){} } machine accept(value:u64) requires value<=9 {}";
+    require_true(!compile_and_check(@low_floor[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let loose_cap: [u8; 223] = "machine test(rest:u64, count:u64) requires count<=9 requires embed(rest) + embed(count)*100<=1000 { transition rest>=100 { true->accept(count+1), _->done() } machine done(){} } machine accept(value:u64) requires value<=9 {}";
+    require_true(!compile_and_check(@loose_cap[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let unrelated: [u8; 231] = "machine test(rest:u64, count:u64, other:u64) requires count<=9 requires embed(rest)+embed(other)*100<=999 { transition rest>=100 { true->accept(count+1), _->done() } machine done(){} } machine accept(value:u64) requires value<=9 {}";
+    require_true(!compile_and_check(@unrelated[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let no_weight: [u8; 218] = "machine test(rest:u64, count:u64) requires count<=9 requires embed(rest)+embed(count)*0<=999 { transition rest>=100 { true->accept(count+1), _->done() } machine done(){} } machine accept(value:u64) requires value<=9 {}";
+    require_true(!compile_and_check(@no_weight[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let jumped: [u8; 222] = "machine test(rest:u64, count:u64) requires count<=9 requires embed(rest) + embed(count)*100<=999 { transition rest>=100 { true->accept(count+2), _->done() } machine done(){} } machine accept(value:u64) requires value<=9 {}";
+    require_true(!compile_and_check(@jumped[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_quotient_order(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
