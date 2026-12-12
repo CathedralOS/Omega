@@ -1658,26 +1658,10 @@ public machine check_store_inst(
                 let projection: u64 = |psi|::defining_inst(ir, bind.arg0, def - 1);
                 match bind.op == |psi|::OP_STORE && bind.dst == source && bind.arg0 > 0 && bind.arg0 < |psi|::MAX_VALS && cs.val_loan_id[bind.arg0] == (parent as u8)
                         && projection > 0 && projection < |psi|::MAX_INSTS {
-                    true -> direct_field_base(cs, ir.insts[projection], root, cs.loan_parent[parent] as u64),
+                    true -> |cmem|::direct_field_base(cs, ir.insts[projection], root, cs.loan_parent[parent] as u64),
                     _ -> |cint|::U64_MAX
                 }
             },
-            _ -> |cint|::U64_MAX
-        }
-    }
-
-    machine direct_field_base(
-        cs: @|cst|::CheckState,
-        projection: |psi|::Inst,
-        root: u64,
-        parent: u64
-    ) -> u64
-        terminates?
-    {
-        let anchored: bool = (projection.op == |psi|::OP_BORROW_FIELD && parent == 0) || (projection.op == |psi|::OP_REBORROW && parent > 0 && parent < 32
-            && cs.loan_parent[parent] == 0 && cs.loan_root[parent] as u64 == root && cs.loan_carrier[parent] as u64 == root && cs.loan_root_is_recast[parent] == 0);
-        match anchored && projection.arg0 == root && projection.arg1 != |psi|::FIELD_WHOLE {
-            true -> (projection.imm & 4294967295),
             _ -> |cint|::U64_MAX
         }
     }

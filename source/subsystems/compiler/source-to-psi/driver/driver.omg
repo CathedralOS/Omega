@@ -913,7 +913,8 @@ public machine lower_with_return_origins(
             index < |psi|::MAX_INSTS -> {
                 let instruction: |psi|::Inst = ir.insts[index];
                 let callee: u64 = instruction.arg0;
-                let descriptor: bool = instruction.type_id == |psi|::TY_BORROW || instruction.type_id == |psi|::TY_SLICE;
+                let base_ret: u16 = |psi|::strip_domains(prog, instruction.type_id);
+                let descriptor: bool = base_ret == |psi|::TY_BORROW || base_ret == |psi|::TY_BORROW_MUT || base_ret == |psi|::TY_SLICE;
                 let needs_origin: bool = descriptor && instruction.op == |psi|::OP_CALL && callee > ir.decl_id && callee < |arena|::MAX_DECLS
                     && prog.decls[callee].mono_id > 0 && prog.decls[callee].ret_lifetime_origin == 0 && prog.ret_lifetime_mask[callee] == 0 && prog.decls[callee].body_len > 0
                     && cs.returned_input[callee] == 0;

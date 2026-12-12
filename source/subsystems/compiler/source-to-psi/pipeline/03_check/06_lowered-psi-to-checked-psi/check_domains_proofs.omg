@@ -473,6 +473,17 @@ public machine check_deref_field_read_inst(
             }
         };
         |ccal|::apply_nested_field_bounds(prog, ir, idx, dst, pid, f_idx, byte_off, cs);
+        // A shared parameter bounds the lifetime of a shared view read
+        // through it. Local records and mutable projections need their own loan.
+        match ok && ty == |psi|::TY_SLICE && ir.places[pid].kind == |psi|::PLACE_PARAM && ir.places[pid].type_id == |psi|::TY_BORROW && lid > 0
+                && cs.loan_origin_param[lid] as u64 == pid && cs.loan_parent[lid] == 0 && cs.loan_root_is_recast[lid] == 0 && cs.loan_kind[lid] == (|psi|::ACCESS_SHARED as u8)
+                && cs.loan_active[lid] == |cst|::LOAN_ACTIVE {
+            true -> {
+                cs.val_loan_id[dst] = lid as u8;
+            },
+            _ -> {
+            }
+        };
         ok
     }
     machine reuse_prior(
@@ -1952,7 +1963,11 @@ public machine check_deref_field_write_inst(
                         match span > 0 && span <= 16 && f_idx <= fc && span <= fc - f_idx && base + f_idx < 128 && base + f_idx + span <= 128 {
                             true -> {
                                 let source: u64 = |cplc|::record_source_slot(prog, ir, vid, idx, span);
+                                // Borrow parameters own the incoming loan even when a
+                                // flattened referent field uses the same slot number.
+                                let parameter_loan: u8 = cs.place_loan_id[target];
                                 _ = |cplc|::write_record_bounds(base + f_idx, source, span, 0, cs);
+                                cs.place_loan_id[target] = parameter_loan;
                                 match |psi|::strip_domains(prog, ins.type_id) == |psi|::TY_ARRAY {
                                     true -> {
                                         cs.place_key[base + f_idx] = |cown|::val_key_of(cs, vid);
@@ -4654,9 +4669,15 @@ public machine check_assert_inst(
             true -> {
                 let left: u64 = body.insts[definition].arg0;
                 let right: u64 = body.insts[definition].arg1;
-                match left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && |psi|::is_uint_width(body.vals[left].type_id)
-                        && body.vals[left].type_id == body.vals[right].type_id && state.val_known[left] == 1 && state.val_known[right] == 1 && state.val_hi_neg[right] == 0
-                        && state.val_hi_neg[left] == 0 && state.val_lo_neg[left] == 0 && state.val_lo[left] <= state.val_hi[right] && state.val_hi[right] < state.val_hi[left] {
+                // A one-bit unsigned integer and a Boolean share a width, not a type.
+                let carrier: u16 = match left > 0 && left < |psi|::MAX_VALS {
+                    true -> body.vals[left].type_id,
+                    _ -> |psi|::TY_NONE
+                };
+                let unsigned: bool = carrier != |psi|::TY_BOOL && |psi|::int_bit_width(carrier) > 0 && !|psi|::is_signed_type(carrier);
+                match left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && unsigned && carrier == body.vals[right].type_id
+                        && state.val_known[left] == 1 && state.val_known[right] == 1 && state.val_hi_neg[right] == 0 && state.val_hi_neg[left] == 0
+                        && state.val_lo_neg[left] == 0 && state.val_lo[left] <= state.val_hi[right] && state.val_hi[right] < state.val_hi[left] {
                     true -> {
                         state.val_hi[left] = state.val_hi[right];
                     },

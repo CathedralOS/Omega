@@ -3800,6 +3800,84 @@ machine scan_integer_order(
     }
 }
 
+// A call contract can equate a field with an exact expression. Once
+// the field moves, compare the new value with the same operation on
+// equal operands. Only use equations still present on this path.
+machine equal_integer_expression(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    field: u64,
+    expression: u64,
+    before: u64
+) -> bool
+    terminates?
+{
+    let definition: u64 = |psi|::defining_inst(ir, expression, before);
+    transition definition > 0 && definition < |psi|::MAX_INSTS {
+        true -> {
+            let operation: |psi|::Inst = ir.insts[definition];
+            transition operation.imm == |psi|::ARITH_EXACT && (operation.op == |psi|::OP_SUB_TRAP || operation.op == |psi|::OP_ADD_TRAP || operation.op == |psi|::OP_MUL_TRAP)
+                    && has_int_carrier(operation.type_id) {
+                true -> scan(ir, cs, field, operation, before, 0),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine scan(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        field: u64,
+        operation: |psi|::Inst,
+        before: u64,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < cs.rel_le_count && index < 32 {
+            true -> {
+                let left: u64 = cs.rel_le_lhs[index];
+                let right: u64 = cs.rel_le_rhs[index];
+                let definition: u64 = |psi|::defining_inst(ir, right, before);
+                let proved: bool = match definition > 0 && definition < |psi|::MAX_INSTS && same_integer_value(ir, cs, field, left) && scan_integer_order(
+                        ir,
+                        cs,
+                        right,
+                        left,
+                        false,
+                        0
+                    ) {
+                    true -> {
+                        let prior: |psi|::Inst = ir.insts[definition];
+                        prior.op == operation.op && prior.type_id == operation.type_id && prior.imm == operation.imm && equal_operand(
+                            ir,
+                            cs,
+                            prior.arg0,
+                            operation.arg0
+                        ) && equal_operand(ir, cs, prior.arg1, operation.arg1)
+                    },
+                    _ -> false
+                };
+                transition proved {
+                    true -> true,
+                    _ -> scan(ir, cs, field, operation, before, index + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+    machine equal_operand(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        left: u64,
+        right: u64
+    ) -> bool
+        terminates?
+    {
+        integer_le_fact(ir, cs, left, right) && integer_le_fact(ir, cs, right, left)
+    }
+}
+
 public machine check_cmp_inst(
     ir: @|psi|::TerminalMachine,
     ins: |psi|::Inst,
@@ -3857,7 +3935,13 @@ public machine check_cmp_inst(
                             cs,
                             a0,
                             a1
-                        ) && |crel|::has_rel_le(ir, cs, a1, a0)), // OP_CMP_EQ
+                        ) && |crel|::has_rel_le(ir, cs, a1, a0)) || (cs.rel_le_count > 0 && (equal_integer_expression(ir, cs, a0, a1, idx) || equal_integer_expression(
+                            ir,
+                            cs,
+                            a1,
+                            a0,
+                            idx
+                        ))), // OP_CMP_EQ
                     10 ->
                         |cint|::sm_lt(hi0, lo1) || |cint|::sm_lt(hi1, lo0) || (has_rel && (|crel|::has_rel_lt(ir, cs, a0, a1) || |crel|::has_rel_lt(
                             ir,
@@ -4371,6 +4455,738 @@ public machine check_mul_inst(
     }
 }
 
+public machine const_mod_residue(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    v: u64,
+    k: u64,
+    idx: u64
+) -> |cint|::SmOpt
+    requires k > 0
+    terminates?
+{
+    let residue: |cint|::SmOpt = cmr_d2(ir, cs, v, k, idx);
+    transition residue.ok || cs.rel_le_count == 0 {
+        true -> residue,
+        _ -> equal_value_residue(ir, cs, |crel|::value_alias_origin(cs, v), k, idx, 0)
+    }
+    machine equal_value_residue(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        value: u64,
+        modulus: u64,
+        before: u64,
+        relation_index: u64
+    ) -> |cint|::SmOpt
+        requires modulus > 0
+        terminates?
+    {
+        transition relation_index < cs.rel_le_count && relation_index < 32 {
+            true -> check_equality(ir, cs, value, modulus, before, relation_index),
+            _ -> |cint|::SmOpt { .. }
+        }
+    }
+    machine check_equality(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        value: u64,
+        modulus: u64,
+        before: u64,
+        relation_index: u64
+    ) -> |cint|::SmOpt
+        requires modulus > 0, relation_index < 32
+        terminates?
+    {
+        let lower: u64 = cs.rel_le_lhs[relation_index];
+        let upper: u64 = cs.rel_le_rhs[relation_index];
+        let residue: |cint|::SmOpt = match lower > 0 && lower < |psi|::MAX_VALS && upper > 0 && upper < |psi|::MAX_VALS && lower != upper && |cint|::is_interval_int_ty(ir.vals[lower].type_id)
+                && |cint|::is_interval_int_ty(ir.vals[upper].type_id) && |psi|::defining_inst(ir, upper, before) > 0 && |crel|::value_alias_origin(cs, lower) == value
+                && |crel|::has_rel_le_direct(ir, cs, upper, lower) {
+            true -> cmr_d2_base(ir, cs, upper, modulus, before),
+            _ -> |cint|::SmOpt { .. }
+        };
+        transition residue.ok {
+            true -> residue,
+            _ -> equal_value_residue(ir, cs, value, modulus, before, relation_index + 1)
+        }
+    }
+    machine peel_nn(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v: u64,
+        depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition v > 0 && v < |psi|::MAX_VALS && depth < 8 {
+            true -> step_p(ir, cs, v, depth),
+            _ -> v
+        }
+        machine step_p(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            v: u64,
+            depth: u64
+        ) -> u64
+            requires v < |psi|::MAX_VALS, depth < 8
+            terminates?
+        {
+            let nn: bool = cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0;
+            let is_c: bool = nn && cs.val_lo[v] == cs.val_hi[v];
+            let al: u64 = cs.val_alias[v] as u64;
+            let di: u64 = ir.vals[v].def_inst;
+            transition {
+                is_c || !nn -> v,
+                al > 0 && al < |psi|::MAX_VALS && al != v && cs.val_known[al] == 1 && cs.val_lo_neg[al] == 0 && cs.val_hi_neg[al] == 0 ->
+                    peel_nn(ir, cs, al, depth + 1),
+                di > 0 && di < |psi|::MAX_INSTS -> chk_op(ir, cs, v, ir.insts[di], depth),
+                _ -> v
+            }
+        }
+        machine chk_op(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            v: u64,
+            op: |psi|::Inst,
+            depth: u64
+        ) -> u64
+            requires v < |psi|::MAX_VALS, depth < 8
+            terminates?
+        {
+            let base_sl: u64 = match (op.op == |psi|::OP_READ || op.op == |psi|::OP_DEREF_READ || op.op == |psi|::OP_FIELD_READ || op.op == |psi|::OP_DEREF_FIELD_READ)
+                    && op.arg0 > 0 && op.arg0 < |psi|::MAX_PLACES {
+                true -> |cint|::place_slot(ir, op.arg0),
+                _ -> 0
+            };
+            let r_sl: u64 = match op.op == |psi|::OP_FIELD_READ || op.op == |psi|::OP_DEREF_FIELD_READ {
+                true ->
+                    match base_sl > 0 && base_sl < 128 && op.arg1 < 128 && base_sl + op.arg1 < 128 {
+                        true -> base_sl + op.arg1,
+                        _ -> 0
+                    },
+                _ -> base_sl
+            };
+            let pv: u64 = match r_sl > 0 && r_sl < 128 {
+                true -> cs.place_val[r_sl],
+                _ -> 0
+            };
+            let cast_lossless: bool = op.op == |psi|::OP_CAST && op.arg0 > 0 && op.arg0 < |psi|::MAX_VALS && op.arg0 != v && cs.val_known[op.arg0] == 1
+                && cs.val_lo_neg[op.arg0] == 0 && cs.val_hi_neg[op.arg0] == 0 && |cint|::sm_le(
+                |cint|::SmInt { neg: 0, mag: cs.val_hi[op.arg0] },
+                |cint|::carrier_max_sm(op.type_id)
+            );
+            transition {
+                (op.op == |psi|::OP_READ || op.op == |psi|::OP_DEREF_READ || op.op == |psi|::OP_FIELD_READ || op.op == |psi|::OP_DEREF_FIELD_READ) && pv > 0 && pv < |psi|::MAX_VALS && pv != v ->
+                    peel_nn(ir, cs, pv, depth + 1),
+                cast_lossless -> peel_nn(ir, cs, op.arg0, depth + 1),
+                (op.op == |psi|::OP_STRIP_DOMAIN || op.op == |psi|::OP_ADMIT_DOMAIN) && op.arg0 > 0 && op.arg0 < |psi|::MAX_VALS && op.arg0 != v ->
+                    peel_nn(ir, cs, op.arg0, depth + 1),
+                _ -> v
+            }
+        }
+    }
+    machine cmr_combine(
+        op: |psi|::Inst,
+        r0: |cint|::SmOpt,
+        r1: |cint|::SmOpt,
+        k: u64
+    ) -> |cint|::SmOpt
+        requires k > 0
+        terminates?
+    {
+        let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+        let exact_mul: bool = (op.op == |psi|::OP_MUL_TRAP && op.imm != |psi|::ARITH_WRAP && op.imm != |psi|::ARITH_SAT) || (op.op == |psi|::OP_MATH_BINOP
+            && op.imm == |psi|::MATH_OP_MUL);
+        let exact_add: bool = (op.op == |psi|::OP_ADD_TRAP && op.imm != |psi|::ARITH_WRAP && op.imm != |psi|::ARITH_SAT) || (op.op == |psi|::OP_MATH_BINOP
+            && op.imm == |psi|::MATH_OP_ADD);
+        let exact_sub: bool = (op.op == |psi|::OP_SUB_TRAP && op.imm != |psi|::ARITH_WRAP && op.imm != |psi|::ARITH_SAT) || (op.op == |psi|::OP_MATH_BINOP
+            && op.imm == |psi|::MATH_OP_SUB);
+        transition {
+            exact_mul && ((r0.ok && r0.val.mag == 0) || (r1.ok && r1.val.mag == 0)) -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: 0 } },
+            exact_mul && r0.ok && r1.ok && r0.val.mag < 4294967296 && r1.val.mag < 4294967296 ->
+                |cint|::SmOpt {
+                    ok: true,
+                    val: |cint|::SmInt { neg: 0, mag: (r0.val.mag * r1.val.mag) % k }
+                },
+            exact_add && r0.ok && r1.ok && k <= 9223372036854775807u64 && r0.val.mag < k && r1.val.mag < k -> {
+                let s: u64 = match r0.val.mag >= k - r1.val.mag {
+                    true -> r0.val.mag - (k - r1.val.mag),
+                    _ -> r0.val.mag + r1.val.mag
+                };
+                |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: s } }
+            },
+            exact_sub && r0.ok && r1.ok && k <= 9223372036854775807u64 && r0.val.mag < k && r1.val.mag < k -> {
+                let d: u64 = match r0.val.mag >= r1.val.mag {
+                    true -> r0.val.mag - r1.val.mag,
+                    _ -> (k - r1.val.mag) + r0.val.mag
+                };
+                |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: d } }
+            },
+            _ -> none_r
+        }
+    }
+    machine lookup_prior_mod(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v_tgt: u64,
+        k: u64,
+        idx: u64
+    ) -> |cint|::SmOpt
+        requires k > 0
+        terminates?
+    {
+        let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+        let b1_first: u64 = match ir.block_count >= 1 {
+            true -> ir.blocks[1].first_inst,
+            _ -> 0
+        };
+        let b1_cnt: u64 = match ir.block_count >= 1 {
+            true -> ir.blocks[1].inst_count,
+            _ -> 0
+        };
+        let b1_end0: u64 = match b1_first <= |psi|::MAX_INSTS && b1_cnt <= |psi|::MAX_INSTS - b1_first {
+            true -> b1_first + b1_cnt,
+            _ -> |psi|::MAX_INSTS
+        };
+        let b1_end: u64 = match b1_end0 <= ir.inst_count {
+            true -> b1_end0,
+            _ -> ir.inst_count
+        };
+        let r1: |cint|::SmOpt = match idx > 1 && idx < |psi|::MAX_INSTS {
+            true -> scan_same_blk(ir, cs, v_tgt, k, idx - 1, idx, 0),
+            _ -> none_r
+        };
+        transition {
+            r1.ok -> r1,
+            ir.block_count >= 1 && b1_first > 0 -> scan_b1(ir, cs, v_tgt, k, b1_first, b1_end, idx),
+            _ -> none_r
+        }
+        machine match_mod_inst(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            v_tgt: u64,
+            k: u64,
+            j: u64,
+            in_b1: bool
+        ) -> |cint|::SmOpt
+            requires k > 0, j < |psi|::MAX_INSTS
+            terminates?
+        {
+            let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+            let ins: |psi|::Inst = ir.insts[j];
+            let ok_op: bool = ins.op == |psi|::OP_MOD_TRAP && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS
+                && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS;
+            transition ok_op {
+                true -> chk_mi(ir, cs, v_tgt, k, ins.dst, ins.arg0, ins.arg1, in_b1),
+                _ -> none_r
+            }
+            machine chk_mi(
+                ir: @|psi|::TerminalMachine,
+                cs: @|cst|::CheckState,
+                v_tgt: u64,
+                k: u64,
+                pdst: u64,
+                pa0: u64,
+                pa1: u64,
+                in_b1: bool
+            ) -> |cint|::SmOpt
+                requires k > 0, pdst < |psi|::MAX_VALS, pa0 < |psi|::MAX_VALS, pa1 < |psi|::MAX_VALS
+                terminates?
+            {
+                let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+                let dst_c: bool = cs.val_known[pdst] == 1 && cs.val_lo_neg[pdst] == 0 && cs.val_hi_neg[pdst] == 0 && cs.val_lo[pdst] == cs.val_hi[pdst];
+                let pk_c: bool = cs.val_known[pa1] == 1 && cs.val_lo_neg[pa1] == 0 && cs.val_hi_neg[pa1] == 0 && cs.val_lo[pa1] == cs.val_hi[pa1]
+                    && cs.val_lo[pa1] > 0 && (cs.val_lo[pa1] % k) == 0;
+                let a0_nn: bool = cs.val_known[pa0] == 1 && cs.val_lo_neg[pa0] == 0 && cs.val_hi_neg[pa0] == 0;
+                let p_pa0: u64 = peel_nn(ir, cs, pa0, 0);
+                let pid0: u64 = |cint|::val_read_place(ir, pa0);
+                let intact: bool = !in_b1 || pid0 == 0 || (pid0 < |psi|::MAX_PLACES && cs.place_ver[pid0] == 0);
+                let same_a: bool = |crel|::same_val_cs(ir, cs, v_tgt, p_pa0) || |crel|::same_val_cs(ir, cs, v_tgt, pa0);
+                transition dst_c && pk_c && a0_nn && intact && same_a {
+                    true -> |cint|::SmOpt {
+                            ok: true,
+                            val: |cint|::SmInt { neg: 0, mag: cs.val_lo[pdst] % k }
+                        },
+                    _ -> none_r
+                }
+            }
+        }
+        machine scan_same_blk(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            v_tgt: u64,
+            k: u64,
+            j: u64,
+            idx: u64,
+            steps: u64
+        ) -> |cint|::SmOpt
+            requires k > 0
+            terminates?
+        {
+            let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+            transition j > 0 && j < idx && j < |psi|::MAX_INSTS && steps < 96 {
+                true -> step_sb(ir, cs, v_tgt, k, j, idx, steps),
+                _ -> none_r
+            }
+            machine step_sb(
+                ir: @|psi|::TerminalMachine,
+                cs: @|cst|::CheckState,
+                v_tgt: u64,
+                k: u64,
+                j: u64,
+                idx: u64,
+                steps: u64
+            ) -> |cint|::SmOpt
+                requires k > 0, j < |psi|::MAX_INSTS, steps < 96
+                terminates?
+            {
+                let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+                let op: u8 = ir.insts[j].op;
+                let blk_edge: bool = op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP || op == |psi|::OP_RETURN || op == |psi|::OP_UNREACHABLE;
+                let r: |cint|::SmOpt = match blk_edge {
+                    true -> none_r,
+                    _ -> match_mod_inst(ir, cs, v_tgt, k, j, false)
+                };
+                transition {
+                    blk_edge -> none_r,
+                    r.ok -> r,
+                    j > 1 -> scan_same_blk(ir, cs, v_tgt, k, j - 1, idx, steps + 1),
+                    _ -> none_r
+                }
+            }
+        }
+        machine scan_b1(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            v_tgt: u64,
+            k: u64,
+            j: u64,
+            end_j: u64,
+            idx: u64
+        ) -> |cint|::SmOpt
+            requires k > 0
+            terminates?
+        {
+            let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+            transition j < end_j && j < idx && j < |psi|::MAX_INSTS {
+                true -> step_b1(ir, cs, v_tgt, k, j, end_j, idx),
+                _ -> none_r
+            }
+            machine step_b1(
+                ir: @|psi|::TerminalMachine,
+                cs: @|cst|::CheckState,
+                v_tgt: u64,
+                k: u64,
+                j: u64,
+                end_j: u64,
+                idx: u64
+            ) -> |cint|::SmOpt
+                requires k > 0, j < |psi|::MAX_INSTS
+                terminates?
+            {
+                let r: |cint|::SmOpt = match_mod_inst(ir, cs, v_tgt, k, j, true);
+                transition r.ok {
+                    true -> r,
+                    _ -> scan_b1(ir, cs, v_tgt, k, j + 1, end_j, idx)
+                }
+            }
+        }
+    }
+    machine cmr_d0_base(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v0: u64,
+        k: u64,
+        idx: u64
+    ) -> |cint|::SmOpt
+        requires k > 0
+        terminates?
+    {
+        let v: u64 = peel_nn(ir, cs, v0, 0);
+        let is_c: bool = v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 && cs.val_lo[v] == cs.val_hi[v];
+        transition {
+            is_c && v < |psi|::MAX_VALS -> |cint|::SmOpt {
+                    ok: true,
+                    val: |cint|::SmInt { neg: 0, mag: cs.val_lo[v] % k }
+                },
+            v > 0 && v < |psi|::MAX_VALS -> lookup_prior_mod(ir, cs, v, k, idx),
+            _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
+        }
+    }
+    machine cmr_d1_base(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v0: u64,
+        k: u64,
+        idx: u64
+    ) -> |cint|::SmOpt
+        requires k > 0
+        terminates?
+    {
+        let v: u64 = peel_nn(ir, cs, v0, 0);
+        let leaf: |cint|::SmOpt = cmr_d0_base(ir, cs, v, k, idx);
+        let di: u64 = match !leaf.ok && v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 {
+            true -> ir.vals[v].def_inst,
+            _ -> 0
+        };
+        transition {
+            leaf.ok -> leaf,
+            di > 0 && di < |psi|::MAX_INSTS -> {
+                let op: |psi|::Inst = ir.insts[di];
+                cmr_combine(op, cmr_d0_base(ir, cs, op.arg0, k, idx), cmr_d0_base(ir, cs, op.arg1, k, idx), k)
+            },
+            _ -> leaf
+        }
+    }
+    machine cmr_d2_base(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v0: u64,
+        k: u64,
+        idx: u64
+    ) -> |cint|::SmOpt
+        requires k > 0
+        terminates?
+    {
+        let v: u64 = peel_nn(ir, cs, v0, 0);
+        let leaf: |cint|::SmOpt = cmr_d0_base(ir, cs, v, k, idx);
+        let di: u64 = match !leaf.ok && v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 {
+            true -> ir.vals[v].def_inst,
+            _ -> 0
+        };
+        transition {
+            leaf.ok -> leaf,
+            di > 0 && di < |psi|::MAX_INSTS -> {
+                let op: |psi|::Inst = ir.insts[di];
+                cmr_combine(op, cmr_d1_base(ir, cs, op.arg0, k, idx), cmr_d1_base(ir, cs, op.arg1, k, idx), k)
+            },
+            _ -> leaf
+        }
+    }
+    // Predecessor-local bounds are gone after a join. Recover only facts
+    // inherent in the defining expression, never the current contents of
+    // a place read on another edge. Exact casts have their own fit check.
+    machine stored_residue(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        value: u64,
+        modulus: u64,
+        before: u64
+    ) -> |cint|::SmOpt
+        requires modulus > 0
+        terminates?
+    {
+        let known: |cint|::SmOpt = cmr_d2_base(ir, cs, value, modulus, before);
+        let last: u64 = |psi|::defining_inst(ir, value, before);
+        let first: u64 = match last > 31 {
+            true -> last - 31,
+            _ -> 1
+        };
+        mutable residues: [|cint|::SmOpt; 32];
+        transition !known.ok && last > 0 && last < |psi|::MAX_INSTS {
+            true -> visit(ir, modulus, first, first, last, @mutable residues),
+            _ -> known
+        }
+        machine operand(
+            ir: @|psi|::TerminalMachine,
+            value: u64,
+            first: u64,
+            before: u64,
+            residues: @[|cint|::SmOpt; 32]
+        ) -> |cint|::SmOpt
+            terminates?
+        {
+            let definition: u64 = |psi|::defining_inst(ir, value, before);
+            match definition > 0 && definition >= first && definition - first < 32 {
+                true -> residues[definition - first],
+                _ -> |cint|::SmOpt { ok: false, .. }
+            }
+        }
+        machine visit(
+            ir: @|psi|::TerminalMachine,
+            modulus: u64,
+            first: u64,
+            index: u64,
+            last: u64,
+            residues: @mutable [|cint|::SmOpt; 32]
+        ) -> |cint|::SmOpt
+            requires modulus > 0
+            terminates?
+        {
+            let unknown: |cint|::SmOpt = |cint|::SmOpt { ok: false, .. };
+            transition index >= first && index - first < 32 && index <= last && index < |psi|::MAX_INSTS {
+                true -> {
+                    let instruction: |psi|::Inst = ir.insts[index];
+                    let carrier: u16 = instruction.type_id;
+                    let arithmetic: bool = instruction.op == |psi|::OP_ADD_TRAP || instruction.op == |psi|::OP_SUB_TRAP || instruction.op == |psi|::OP_MUL_TRAP;
+                    let residue: |cint|::SmOpt = match {
+                        |psi|::int_bit_width(carrier) <= 1 || |psi|::is_signed_type(carrier) -> unknown,
+                        instruction.op == |psi|::OP_CONST_INT && instruction.arg0 == 0 ->
+                            |cint|::SmOpt {
+                                ok: true,
+                                val: |cint|::SmInt { neg: 0, mag: instruction.imm % modulus }
+                            },
+                        // Narrowing preserves a residue when the divisor
+                        // divides the entire destination bit range.
+                        instruction.op == |psi|::OP_CAST && instruction.arg0 > 0 && instruction.arg0 < |psi|::MAX_VALS && (|psi|::int_bit_width(ir.vals[instruction.arg0].type_id) <= |psi|::int_bit_width(carrier) || (!|psi|::is_signed_type(carrier) && |psi|::int_bit_width(carrier) > 1 && |psi|::int_bit_width(carrier) < 64 && |cint|::carrier_max_sm(carrier).mag % modulus == modulus - 1)) ->
+                            operand(ir, instruction.arg0, first, index, residues),
+                        arithmetic && instruction.imm == |psi|::ARITH_EXACT ->
+                            cmr_combine(
+                                instruction,
+                                operand(ir, instruction.arg0, first, index, residues),
+                                operand(ir, instruction.arg1, first, index, residues),
+                                modulus
+                            ),
+                        _ -> unknown
+                    };
+                    residues[index - first] = residue;
+                    transition index == last {
+                        true -> residue,
+                        _ -> visit(ir, modulus, first, index + 1, last, residues)
+                    }
+                },
+                _ -> unknown
+            }
+        }
+    }
+    machine join_store_mod_leaf(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v: u64,
+        k: u64,
+        idx: u64
+    ) -> |cint|::SmOpt
+        requires k > 0, v < |psi|::MAX_VALS
+        terminates?
+    {
+        let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+        let di: u64 = ir.vals[v].def_inst;
+        let is_rd: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_READ;
+        let pid: u64 = match is_rd && di < |psi|::MAX_INSTS {
+            true -> ir.insts[di].arg0,
+            _ -> 0
+        };
+        let ok_p: bool = pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_LOCAL;
+        let scan_lim: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+            true -> ir.inst_count + 1,
+            _ -> |psi|::MAX_INSTS
+        };
+        transition ok_p && idx < |psi|::MAX_INSTS {
+            true -> scan_stl(ir, cs, pid, k, scan_lim, 1, 0, false, 0),
+            _ -> none_r
+        }
+        machine scan_stl(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            pid: u64,
+            k: u64,
+            lim: u64,
+            j: u64,
+            cnt: u64,
+            has_r: bool,
+            res: u64
+        ) -> |cint|::SmOpt
+            requires k > 0
+            terminates?
+        {
+            let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+            transition {
+                j >= lim || j >= |psi|::MAX_INSTS ->
+                    match has_r && cnt > 0 {
+                        true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: res } },
+                        _ -> none_r
+                    },
+                cnt >= 8 -> none_r,
+                _ -> step_stl(ir, cs, pid, k, lim, j, cnt, has_r, res)
+            }
+            machine step_stl(
+                ir: @|psi|::TerminalMachine,
+                cs: @|cst|::CheckState,
+                pid: u64,
+                k: u64,
+                lim: u64,
+                j: u64,
+                cnt: u64,
+                has_r: bool,
+                res: u64
+            ) -> |cint|::SmOpt
+                requires k > 0, j < |psi|::MAX_INSTS, cnt < 8
+                terminates?
+            {
+                let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+                let ins: |psi|::Inst = ir.insts[j];
+                let bad_mut: bool = (ins.op == |psi|::OP_FIELD_WRITE && ins.dst == pid) || (ins.op == |psi|::OP_BORROW && ins.arg0 == pid && ins.imm != 0);
+                let is_st: bool = ins.op == |psi|::OP_STORE && ins.dst == pid;
+                transition {
+                    bad_mut -> none_r,
+                    is_st -> {
+                        let sr: |cint|::SmOpt = stored_residue(ir, cs, ins.arg0, k, j);
+                        match sr.ok && (!has_r || sr.val.mag == res) {
+                            true -> scan_stl(ir, cs, pid, k, lim, j + 1, cnt + 1, true, sr.val.mag),
+                            _ -> none_r
+                        }
+                    },
+                    _ -> scan_stl(ir, cs, pid, k, lim, j + 1, cnt, has_r, res)
+                }
+            }
+        }
+    }
+    machine join_store_mod(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v: u64,
+        k: u64,
+        idx: u64
+    ) -> |cint|::SmOpt
+        requires k > 0, v < |psi|::MAX_VALS
+        terminates?
+    {
+        let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+        let di: u64 = ir.vals[v].def_inst;
+        let is_rd: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_READ;
+        let pid: u64 = match is_rd && di < |psi|::MAX_INSTS {
+            true -> ir.insts[di].arg0,
+            _ -> 0
+        };
+        let ok_p: bool = pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_LOCAL;
+        let scan_lim: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+            true -> ir.inst_count + 1,
+            _ -> |psi|::MAX_INSTS
+        };
+        transition ok_p && idx < |psi|::MAX_INSTS {
+            true -> scan_st(ir, cs, pid, k, scan_lim, 1, 0, false, 0),
+            _ -> none_r
+        }
+        machine scan_st(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            pid: u64,
+            k: u64,
+            lim: u64,
+            j: u64,
+            cnt: u64,
+            has_r: bool,
+            res: u64
+        ) -> |cint|::SmOpt
+            requires k > 0
+            terminates?
+        {
+            let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+            transition {
+                j >= lim || j >= |psi|::MAX_INSTS ->
+                    match has_r && cnt > 0 {
+                        true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: res } },
+                        _ -> none_r
+                    },
+                cnt >= 8 -> none_r,
+                _ -> step_st(ir, cs, pid, k, lim, j, cnt, has_r, res)
+            }
+            machine step_st(
+                ir: @|psi|::TerminalMachine,
+                cs: @|cst|::CheckState,
+                pid: u64,
+                k: u64,
+                lim: u64,
+                j: u64,
+                cnt: u64,
+                has_r: bool,
+                res: u64
+            ) -> |cint|::SmOpt
+                requires k > 0, j < |psi|::MAX_INSTS, cnt < 8
+                terminates?
+            {
+                let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
+                let ins: |psi|::Inst = ir.insts[j];
+                let bad_mut: bool = (ins.op == |psi|::OP_FIELD_WRITE && ins.dst == pid) || (ins.op == |psi|::OP_BORROW && ins.arg0 == pid && ins.imm != 0);
+                let is_st: bool = ins.op == |psi|::OP_STORE && ins.dst == pid;
+                transition {
+                    bad_mut -> none_r,
+                    is_st -> {
+                        let sr0: |cint|::SmOpt = stored_residue(ir, cs, ins.arg0, k, j);
+                        let sr: |cint|::SmOpt = match !sr0.ok && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS {
+                            true -> join_store_mod_leaf(ir, cs, ins.arg0, k, j),
+                            _ -> sr0
+                        };
+                        match sr.ok && (!has_r || sr.val.mag == res) {
+                            true -> scan_st(ir, cs, pid, k, lim, j + 1, cnt + 1, true, sr.val.mag),
+                            _ -> none_r
+                        }
+                    },
+                    _ -> scan_st(ir, cs, pid, k, lim, j + 1, cnt, has_r, res)
+                }
+            }
+        }
+    }
+    machine cmr_d0(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v0: u64,
+        k: u64,
+        idx: u64
+    ) -> |cint|::SmOpt
+        requires k > 0
+        terminates?
+    {
+        let v: u64 = peel_nn(ir, cs, v0, 0);
+        let r0: |cint|::SmOpt = cmr_d0_base(ir, cs, v, k, idx);
+        transition {
+            r0.ok -> r0,
+            v > 0 && v < |psi|::MAX_VALS -> join_store_mod(ir, cs, v, k, idx),
+            _ -> r0
+        }
+    }
+    machine cmr_d1(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v0: u64,
+        k: u64,
+        idx: u64
+    ) -> |cint|::SmOpt
+        requires k > 0
+        terminates?
+    {
+        let v: u64 = peel_nn(ir, cs, v0, 0);
+        let leaf: |cint|::SmOpt = cmr_d0(ir, cs, v, k, idx);
+        let di: u64 = match !leaf.ok && v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 {
+            true -> ir.vals[v].def_inst,
+            _ -> 0
+        };
+        transition {
+            leaf.ok -> leaf,
+            di > 0 && di < |psi|::MAX_INSTS -> {
+                let op: |psi|::Inst = ir.insts[di];
+                cmr_combine(op, cmr_d0(ir, cs, op.arg0, k, idx), cmr_d0(ir, cs, op.arg1, k, idx), k)
+            },
+            _ -> leaf
+        }
+    }
+    machine cmr_d2(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v0: u64,
+        k: u64,
+        idx: u64
+    ) -> |cint|::SmOpt
+        requires k > 0
+        terminates?
+    {
+        let v: u64 = peel_nn(ir, cs, v0, 0);
+        let leaf: |cint|::SmOpt = cmr_d0(ir, cs, v, k, idx);
+        let di: u64 = match !leaf.ok && v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 {
+            true -> ir.vals[v].def_inst,
+            _ -> 0
+        };
+        transition {
+            leaf.ok -> leaf,
+            di > 0 && di < |psi|::MAX_INSTS -> {
+                let op: |psi|::Inst = ir.insts[di];
+                cmr_combine(op, cmr_d1(ir, cs, op.arg0, k, idx), cmr_d1(ir, cs, op.arg1, k, idx), k)
+            },
+            _ -> leaf
+        }
+    }
+}
+
 public machine check_divmod_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -4384,740 +5200,6 @@ public machine check_divmod_inst(
     transition ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
         true -> prove(prog, ir, ins, idx, is_mod, ins.dst, ins.arg0, ins.arg1, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
-    }
-    machine const_mod_residue(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        v: u64,
-        k: u64,
-        idx: u64
-    ) -> |cint|::SmOpt
-        requires k > 0
-        terminates?
-    {
-        let residue: |cint|::SmOpt = cmr_d2(ir, cs, v, k, idx);
-        transition residue.ok || cs.rel_le_count == 0 {
-            true -> residue,
-            _ -> equal_value_residue(ir, cs, |crel|::value_alias_origin(cs, v), k, idx, 0)
-        }
-        machine equal_value_residue(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            value: u64,
-            modulus: u64,
-            before: u64,
-            relation_index: u64
-        ) -> |cint|::SmOpt
-            requires modulus > 0
-            terminates?
-        {
-            transition relation_index < cs.rel_le_count && relation_index < 32 {
-                true -> check_equality(ir, cs, value, modulus, before, relation_index),
-                _ -> |cint|::SmOpt { .. }
-            }
-        }
-        machine check_equality(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            value: u64,
-            modulus: u64,
-            before: u64,
-            relation_index: u64
-        ) -> |cint|::SmOpt
-            requires modulus > 0, relation_index < 32
-            terminates?
-        {
-            let lower: u64 = cs.rel_le_lhs[relation_index];
-            let upper: u64 = cs.rel_le_rhs[relation_index];
-            let residue: |cint|::SmOpt = match lower > 0 && lower < |psi|::MAX_VALS && upper > 0 && upper < |psi|::MAX_VALS && lower != upper
-                    && |cint|::is_interval_int_ty(ir.vals[lower].type_id) && |cint|::is_interval_int_ty(ir.vals[upper].type_id) && |psi|::defining_inst(
-                    ir,
-                    upper,
-                    before
-                ) > 0 && |crel|::value_alias_origin(cs, lower) == value && |crel|::has_rel_le_direct(ir, cs, upper, lower) {
-                true -> cmr_d2_base(ir, cs, upper, modulus, before),
-                _ -> |cint|::SmOpt { .. }
-            };
-            transition residue.ok {
-                true -> residue,
-                _ -> equal_value_residue(ir, cs, value, modulus, before, relation_index + 1)
-            }
-        }
-        machine peel_nn(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v: u64,
-            depth: u64
-        ) -> u64
-            terminates?
-        {
-            transition v > 0 && v < |psi|::MAX_VALS && depth < 8 {
-                true -> step_p(ir, cs, v, depth),
-                _ -> v
-            }
-            machine step_p(
-                ir: @|psi|::TerminalMachine,
-                cs: @|cst|::CheckState,
-                v: u64,
-                depth: u64
-            ) -> u64
-                requires v < |psi|::MAX_VALS, depth < 8
-                terminates?
-            {
-                let nn: bool = cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0;
-                let is_c: bool = nn && cs.val_lo[v] == cs.val_hi[v];
-                let al: u64 = cs.val_alias[v] as u64;
-                let di: u64 = ir.vals[v].def_inst;
-                transition {
-                    is_c || !nn -> v,
-                    al > 0 && al < |psi|::MAX_VALS && al != v && cs.val_known[al] == 1 && cs.val_lo_neg[al] == 0 && cs.val_hi_neg[al] == 0 ->
-                        peel_nn(ir, cs, al, depth + 1),
-                    di > 0 && di < |psi|::MAX_INSTS -> chk_op(ir, cs, v, ir.insts[di], depth),
-                    _ -> v
-                }
-            }
-            machine chk_op(
-                ir: @|psi|::TerminalMachine,
-                cs: @|cst|::CheckState,
-                v: u64,
-                op: |psi|::Inst,
-                depth: u64
-            ) -> u64
-                requires v < |psi|::MAX_VALS, depth < 8
-                terminates?
-            {
-                let base_sl: u64 = match (op.op == |psi|::OP_READ || op.op == |psi|::OP_DEREF_READ || op.op == |psi|::OP_FIELD_READ || op.op == |psi|::OP_DEREF_FIELD_READ)
-                        && op.arg0 > 0 && op.arg0 < |psi|::MAX_PLACES {
-                    true -> |cint|::place_slot(ir, op.arg0),
-                    _ -> 0
-                };
-                let r_sl: u64 = match op.op == |psi|::OP_FIELD_READ || op.op == |psi|::OP_DEREF_FIELD_READ {
-                    true ->
-                        match base_sl > 0 && base_sl < 128 && op.arg1 < 128 && base_sl + op.arg1 < 128 {
-                            true -> base_sl + op.arg1,
-                            _ -> 0
-                        },
-                    _ -> base_sl
-                };
-                let pv: u64 = match r_sl > 0 && r_sl < 128 {
-                    true -> cs.place_val[r_sl],
-                    _ -> 0
-                };
-                let cast_lossless: bool = op.op == |psi|::OP_CAST && op.arg0 > 0 && op.arg0 < |psi|::MAX_VALS && op.arg0 != v && cs.val_known[op.arg0] == 1
-                    && cs.val_lo_neg[op.arg0] == 0 && cs.val_hi_neg[op.arg0] == 0 && |cint|::sm_le(
-                    |cint|::SmInt { neg: 0, mag: cs.val_hi[op.arg0] },
-                    |cint|::carrier_max_sm(op.type_id)
-                );
-                transition {
-                    (op.op == |psi|::OP_READ || op.op == |psi|::OP_DEREF_READ || op.op == |psi|::OP_FIELD_READ || op.op == |psi|::OP_DEREF_FIELD_READ) && pv > 0 && pv < |psi|::MAX_VALS && pv != v ->
-                        peel_nn(ir, cs, pv, depth + 1),
-                    cast_lossless -> peel_nn(ir, cs, op.arg0, depth + 1),
-                    (op.op == |psi|::OP_STRIP_DOMAIN || op.op == |psi|::OP_ADMIT_DOMAIN) && op.arg0 > 0 && op.arg0 < |psi|::MAX_VALS && op.arg0 != v ->
-                        peel_nn(ir, cs, op.arg0, depth + 1),
-                    _ -> v
-                }
-            }
-        }
-        machine cmr_combine(
-            op: |psi|::Inst,
-            r0: |cint|::SmOpt,
-            r1: |cint|::SmOpt,
-            k: u64
-        ) -> |cint|::SmOpt
-            requires k > 0
-            terminates?
-        {
-            let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-            let exact_mul: bool = (op.op == |psi|::OP_MUL_TRAP && op.imm != |psi|::ARITH_WRAP && op.imm != |psi|::ARITH_SAT) || (op.op == |psi|::OP_MATH_BINOP
-                && op.imm == |psi|::MATH_OP_MUL);
-            let exact_add: bool = (op.op == |psi|::OP_ADD_TRAP && op.imm != |psi|::ARITH_WRAP && op.imm != |psi|::ARITH_SAT) || (op.op == |psi|::OP_MATH_BINOP
-                && op.imm == |psi|::MATH_OP_ADD);
-            let exact_sub: bool = (op.op == |psi|::OP_SUB_TRAP && op.imm != |psi|::ARITH_WRAP && op.imm != |psi|::ARITH_SAT) || (op.op == |psi|::OP_MATH_BINOP
-                && op.imm == |psi|::MATH_OP_SUB);
-            transition {
-                exact_mul && ((r0.ok && r0.val.mag == 0) || (r1.ok && r1.val.mag == 0)) -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: 0 } },
-                exact_mul && r0.ok && r1.ok && r0.val.mag < 4294967296 && r1.val.mag < 4294967296 ->
-                    |cint|::SmOpt {
-                        ok: true,
-                        val: |cint|::SmInt { neg: 0, mag: (r0.val.mag * r1.val.mag) % k }
-                    },
-                exact_add && r0.ok && r1.ok && k <= 9223372036854775807u64 && r0.val.mag < k && r1.val.mag < k -> {
-                    let s: u64 = match r0.val.mag >= k - r1.val.mag {
-                        true -> r0.val.mag - (k - r1.val.mag),
-                        _ -> r0.val.mag + r1.val.mag
-                    };
-                    |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: s } }
-                },
-                exact_sub && r0.ok && r1.ok && k <= 9223372036854775807u64 && r0.val.mag < k && r1.val.mag < k -> {
-                    let d: u64 = match r0.val.mag >= r1.val.mag {
-                        true -> r0.val.mag - r1.val.mag,
-                        _ -> (k - r1.val.mag) + r0.val.mag
-                    };
-                    |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: d } }
-                },
-                _ -> none_r
-            }
-        }
-        machine lookup_prior_mod(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v_tgt: u64,
-            k: u64,
-            idx: u64
-        ) -> |cint|::SmOpt
-            requires k > 0
-            terminates?
-        {
-            let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-            let b1_first: u64 = match ir.block_count >= 1 {
-                true -> ir.blocks[1].first_inst,
-                _ -> 0
-            };
-            let b1_cnt: u64 = match ir.block_count >= 1 {
-                true -> ir.blocks[1].inst_count,
-                _ -> 0
-            };
-            let b1_end0: u64 = match b1_first <= |psi|::MAX_INSTS && b1_cnt <= |psi|::MAX_INSTS - b1_first {
-                true -> b1_first + b1_cnt,
-                _ -> |psi|::MAX_INSTS
-            };
-            let b1_end: u64 = match b1_end0 <= ir.inst_count {
-                true -> b1_end0,
-                _ -> ir.inst_count
-            };
-            let r1: |cint|::SmOpt = match idx > 1 && idx < |psi|::MAX_INSTS {
-                true -> scan_same_blk(ir, cs, v_tgt, k, idx - 1, idx, 0),
-                _ -> none_r
-            };
-            transition {
-                r1.ok -> r1,
-                ir.block_count >= 1 && b1_first > 0 -> scan_b1(ir, cs, v_tgt, k, b1_first, b1_end, idx),
-                _ -> none_r
-            }
-            machine match_mod_inst(
-                ir: @|psi|::TerminalMachine,
-                cs: @|cst|::CheckState,
-                v_tgt: u64,
-                k: u64,
-                j: u64,
-                in_b1: bool
-            ) -> |cint|::SmOpt
-                requires k > 0, j < |psi|::MAX_INSTS
-                terminates?
-            {
-                let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-                let ins: |psi|::Inst = ir.insts[j];
-                let ok_op: bool = ins.op == |psi|::OP_MOD_TRAP && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS
-                    && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS;
-                transition ok_op {
-                    true -> chk_mi(ir, cs, v_tgt, k, ins.dst, ins.arg0, ins.arg1, in_b1),
-                    _ -> none_r
-                }
-                machine chk_mi(
-                    ir: @|psi|::TerminalMachine,
-                    cs: @|cst|::CheckState,
-                    v_tgt: u64,
-                    k: u64,
-                    pdst: u64,
-                    pa0: u64,
-                    pa1: u64,
-                    in_b1: bool
-                ) -> |cint|::SmOpt
-                    requires k > 0, pdst < |psi|::MAX_VALS, pa0 < |psi|::MAX_VALS, pa1 < |psi|::MAX_VALS
-                    terminates?
-                {
-                    let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-                    let dst_c: bool = cs.val_known[pdst] == 1 && cs.val_lo_neg[pdst] == 0 && cs.val_hi_neg[pdst] == 0 && cs.val_lo[pdst] == cs.val_hi[pdst];
-                    let pk_c: bool = cs.val_known[pa1] == 1 && cs.val_lo_neg[pa1] == 0 && cs.val_hi_neg[pa1] == 0 && cs.val_lo[pa1] == cs.val_hi[pa1]
-                        && cs.val_lo[pa1] > 0 && (cs.val_lo[pa1] % k) == 0;
-                    let a0_nn: bool = cs.val_known[pa0] == 1 && cs.val_lo_neg[pa0] == 0 && cs.val_hi_neg[pa0] == 0;
-                    let p_pa0: u64 = peel_nn(ir, cs, pa0, 0);
-                    let pid0: u64 = |cint|::val_read_place(ir, pa0);
-                    let intact: bool = !in_b1 || pid0 == 0 || (pid0 < |psi|::MAX_PLACES && cs.place_ver[pid0] == 0);
-                    let same_a: bool = |crel|::same_val_cs(ir, cs, v_tgt, p_pa0) || |crel|::same_val_cs(ir, cs, v_tgt, pa0);
-                    transition dst_c && pk_c && a0_nn && intact && same_a {
-                        true -> |cint|::SmOpt {
-                                ok: true,
-                                val: |cint|::SmInt { neg: 0, mag: cs.val_lo[pdst] % k }
-                            },
-                        _ -> none_r
-                    }
-                }
-            }
-            machine scan_same_blk(
-                ir: @|psi|::TerminalMachine,
-                cs: @|cst|::CheckState,
-                v_tgt: u64,
-                k: u64,
-                j: u64,
-                idx: u64,
-                steps: u64
-            ) -> |cint|::SmOpt
-                requires k > 0
-                terminates?
-            {
-                let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-                transition j > 0 && j < idx && j < |psi|::MAX_INSTS && steps < 96 {
-                    true -> step_sb(ir, cs, v_tgt, k, j, idx, steps),
-                    _ -> none_r
-                }
-                machine step_sb(
-                    ir: @|psi|::TerminalMachine,
-                    cs: @|cst|::CheckState,
-                    v_tgt: u64,
-                    k: u64,
-                    j: u64,
-                    idx: u64,
-                    steps: u64
-                ) -> |cint|::SmOpt
-                    requires k > 0, j < |psi|::MAX_INSTS, steps < 96
-                    terminates?
-                {
-                    let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-                    let op: u8 = ir.insts[j].op;
-                    let blk_edge: bool = op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP || op == |psi|::OP_RETURN || op == |psi|::OP_UNREACHABLE;
-                    let r: |cint|::SmOpt = match blk_edge {
-                        true -> none_r,
-                        _ -> match_mod_inst(ir, cs, v_tgt, k, j, false)
-                    };
-                    transition {
-                        blk_edge -> none_r,
-                        r.ok -> r,
-                        j > 1 -> scan_same_blk(ir, cs, v_tgt, k, j - 1, idx, steps + 1),
-                        _ -> none_r
-                    }
-                }
-            }
-            machine scan_b1(
-                ir: @|psi|::TerminalMachine,
-                cs: @|cst|::CheckState,
-                v_tgt: u64,
-                k: u64,
-                j: u64,
-                end_j: u64,
-                idx: u64
-            ) -> |cint|::SmOpt
-                requires k > 0
-                terminates?
-            {
-                let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-                transition j < end_j && j < idx && j < |psi|::MAX_INSTS {
-                    true -> step_b1(ir, cs, v_tgt, k, j, end_j, idx),
-                    _ -> none_r
-                }
-                machine step_b1(
-                    ir: @|psi|::TerminalMachine,
-                    cs: @|cst|::CheckState,
-                    v_tgt: u64,
-                    k: u64,
-                    j: u64,
-                    end_j: u64,
-                    idx: u64
-                ) -> |cint|::SmOpt
-                    requires k > 0, j < |psi|::MAX_INSTS
-                    terminates?
-                {
-                    let r: |cint|::SmOpt = match_mod_inst(ir, cs, v_tgt, k, j, true);
-                    transition r.ok {
-                        true -> r,
-                        _ -> scan_b1(ir, cs, v_tgt, k, j + 1, end_j, idx)
-                    }
-                }
-            }
-        }
-        machine cmr_d0_base(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v0: u64,
-            k: u64,
-            idx: u64
-        ) -> |cint|::SmOpt
-            requires k > 0
-            terminates?
-        {
-            let v: u64 = peel_nn(ir, cs, v0, 0);
-            let is_c: bool = v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 && cs.val_lo[v] == cs.val_hi[v];
-            transition {
-                is_c && v < |psi|::MAX_VALS -> |cint|::SmOpt {
-                        ok: true,
-                        val: |cint|::SmInt { neg: 0, mag: cs.val_lo[v] % k }
-                    },
-                v > 0 && v < |psi|::MAX_VALS -> lookup_prior_mod(ir, cs, v, k, idx),
-                _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
-            }
-        }
-        machine cmr_d1_base(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v0: u64,
-            k: u64,
-            idx: u64
-        ) -> |cint|::SmOpt
-            requires k > 0
-            terminates?
-        {
-            let v: u64 = peel_nn(ir, cs, v0, 0);
-            let leaf: |cint|::SmOpt = cmr_d0_base(ir, cs, v, k, idx);
-            let di: u64 = match !leaf.ok && v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 {
-                true -> ir.vals[v].def_inst,
-                _ -> 0
-            };
-            transition {
-                leaf.ok -> leaf,
-                di > 0 && di < |psi|::MAX_INSTS -> {
-                    let op: |psi|::Inst = ir.insts[di];
-                    cmr_combine(op, cmr_d0_base(ir, cs, op.arg0, k, idx), cmr_d0_base(ir, cs, op.arg1, k, idx), k)
-                },
-                _ -> leaf
-            }
-        }
-        machine cmr_d2_base(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v0: u64,
-            k: u64,
-            idx: u64
-        ) -> |cint|::SmOpt
-            requires k > 0
-            terminates?
-        {
-            let v: u64 = peel_nn(ir, cs, v0, 0);
-            let leaf: |cint|::SmOpt = cmr_d0_base(ir, cs, v, k, idx);
-            let di: u64 = match !leaf.ok && v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 {
-                true -> ir.vals[v].def_inst,
-                _ -> 0
-            };
-            transition {
-                leaf.ok -> leaf,
-                di > 0 && di < |psi|::MAX_INSTS -> {
-                    let op: |psi|::Inst = ir.insts[di];
-                    cmr_combine(op, cmr_d1_base(ir, cs, op.arg0, k, idx), cmr_d1_base(ir, cs, op.arg1, k, idx), k)
-                },
-                _ -> leaf
-            }
-        }
-        // Predecessor-local bounds are gone after a join. Recover only facts
-        // inherent in the defining expression, never the current contents of
-        // a place read on another edge. Exact casts have their own fit check.
-        machine stored_residue(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            value: u64,
-            modulus: u64,
-            before: u64
-        ) -> |cint|::SmOpt
-            requires modulus > 0
-            terminates?
-        {
-            let known: |cint|::SmOpt = cmr_d2_base(ir, cs, value, modulus, before);
-            let last: u64 = |psi|::defining_inst(ir, value, before);
-            let first: u64 = match last > 31 {
-                true -> last - 31,
-                _ -> 1
-            };
-            mutable residues: [|cint|::SmOpt; 32];
-            transition !known.ok && last > 0 && last < |psi|::MAX_INSTS {
-                true -> visit(ir, modulus, first, first, last, @mutable residues),
-                _ -> known
-            }
-            machine operand(
-                ir: @|psi|::TerminalMachine,
-                value: u64,
-                first: u64,
-                before: u64,
-                residues: @[|cint|::SmOpt; 32]
-            ) -> |cint|::SmOpt
-                terminates?
-            {
-                let definition: u64 = |psi|::defining_inst(ir, value, before);
-                match definition > 0 && definition >= first && definition - first < 32 {
-                    true -> residues[definition - first],
-                    _ -> |cint|::SmOpt { ok: false, .. }
-                }
-            }
-            machine visit(
-                ir: @|psi|::TerminalMachine,
-                modulus: u64,
-                first: u64,
-                index: u64,
-                last: u64,
-                residues: @mutable [|cint|::SmOpt; 32]
-            ) -> |cint|::SmOpt
-                requires modulus > 0
-                terminates?
-            {
-                let unknown: |cint|::SmOpt = |cint|::SmOpt { ok: false, .. };
-                transition index >= first && index - first < 32 && index <= last && index < |psi|::MAX_INSTS {
-                    true -> {
-                        let instruction: |psi|::Inst = ir.insts[index];
-                        let carrier: u16 = instruction.type_id;
-                        let arithmetic: bool = instruction.op == |psi|::OP_ADD_TRAP || instruction.op == |psi|::OP_SUB_TRAP || instruction.op == |psi|::OP_MUL_TRAP;
-                        let residue: |cint|::SmOpt = match {
-                            |psi|::int_bit_width(carrier) <= 1 || |psi|::is_signed_type(carrier) -> unknown,
-                            instruction.op == |psi|::OP_CONST_INT && instruction.arg0 == 0 ->
-                                |cint|::SmOpt {
-                                    ok: true,
-                                    val: |cint|::SmInt { neg: 0, mag: instruction.imm % modulus }
-                                },
-                            // Narrowing preserves a residue when the divisor
-                            // divides the entire destination bit range.
-                            instruction.op == |psi|::OP_CAST && instruction.arg0 > 0 && instruction.arg0 < |psi|::MAX_VALS && (|psi|::int_bit_width(ir.vals[instruction.arg0].type_id) <= |psi|::int_bit_width(carrier) || (|psi|::is_uint_width(carrier) && |cint|::carrier_max_sm(carrier).mag % modulus == modulus - 1)) ->
-                                operand(ir, instruction.arg0, first, index, residues),
-                            arithmetic && instruction.imm == |psi|::ARITH_EXACT ->
-                                cmr_combine(
-                                    instruction,
-                                    operand(ir, instruction.arg0, first, index, residues),
-                                    operand(ir, instruction.arg1, first, index, residues),
-                                    modulus
-                                ),
-                            _ -> unknown
-                        };
-                        residues[index - first] = residue;
-                        transition index == last {
-                            true -> residue,
-                            _ -> visit(ir, modulus, first, index + 1, last, residues)
-                        }
-                    },
-                    _ -> unknown
-                }
-            }
-        }
-        machine join_store_mod_leaf(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v: u64,
-            k: u64,
-            idx: u64
-        ) -> |cint|::SmOpt
-            requires k > 0, v < |psi|::MAX_VALS
-            terminates?
-        {
-            let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-            let di: u64 = ir.vals[v].def_inst;
-            let is_rd: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_READ;
-            let pid: u64 = match is_rd && di < |psi|::MAX_INSTS {
-                true -> ir.insts[di].arg0,
-                _ -> 0
-            };
-            let ok_p: bool = pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_LOCAL;
-            let scan_lim: u64 = match ir.inst_count < |psi|::MAX_INSTS {
-                true -> ir.inst_count + 1,
-                _ -> |psi|::MAX_INSTS
-            };
-            transition ok_p && idx < |psi|::MAX_INSTS {
-                true -> scan_stl(ir, cs, pid, k, scan_lim, 1, 0, false, 0),
-                _ -> none_r
-            }
-            machine scan_stl(
-                ir: @|psi|::TerminalMachine,
-                cs: @|cst|::CheckState,
-                pid: u64,
-                k: u64,
-                lim: u64,
-                j: u64,
-                cnt: u64,
-                has_r: bool,
-                res: u64
-            ) -> |cint|::SmOpt
-                requires k > 0
-                terminates?
-            {
-                let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-                transition {
-                    j >= lim || j >= |psi|::MAX_INSTS ->
-                        match has_r && cnt > 0 {
-                            true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: res } },
-                            _ -> none_r
-                        },
-                    cnt >= 8 -> none_r,
-                    _ -> step_stl(ir, cs, pid, k, lim, j, cnt, has_r, res)
-                }
-                machine step_stl(
-                    ir: @|psi|::TerminalMachine,
-                    cs: @|cst|::CheckState,
-                    pid: u64,
-                    k: u64,
-                    lim: u64,
-                    j: u64,
-                    cnt: u64,
-                    has_r: bool,
-                    res: u64
-                ) -> |cint|::SmOpt
-                    requires k > 0, j < |psi|::MAX_INSTS, cnt < 8
-                    terminates?
-                {
-                    let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-                    let ins: |psi|::Inst = ir.insts[j];
-                    let bad_mut: bool = (ins.op == |psi|::OP_FIELD_WRITE && ins.dst == pid) || (ins.op == |psi|::OP_BORROW && ins.arg0 == pid && ins.imm != 0);
-                    let is_st: bool = ins.op == |psi|::OP_STORE && ins.dst == pid;
-                    transition {
-                        bad_mut -> none_r,
-                        is_st -> {
-                            let sr: |cint|::SmOpt = stored_residue(ir, cs, ins.arg0, k, j);
-                            match sr.ok && (!has_r || sr.val.mag == res) {
-                                true -> scan_stl(ir, cs, pid, k, lim, j + 1, cnt + 1, true, sr.val.mag),
-                                _ -> none_r
-                            }
-                        },
-                        _ -> scan_stl(ir, cs, pid, k, lim, j + 1, cnt, has_r, res)
-                    }
-                }
-            }
-        }
-        machine join_store_mod(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v: u64,
-            k: u64,
-            idx: u64
-        ) -> |cint|::SmOpt
-            requires k > 0, v < |psi|::MAX_VALS
-            terminates?
-        {
-            let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-            let di: u64 = ir.vals[v].def_inst;
-            let is_rd: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_READ;
-            let pid: u64 = match is_rd && di < |psi|::MAX_INSTS {
-                true -> ir.insts[di].arg0,
-                _ -> 0
-            };
-            let ok_p: bool = pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_LOCAL;
-            let scan_lim: u64 = match ir.inst_count < |psi|::MAX_INSTS {
-                true -> ir.inst_count + 1,
-                _ -> |psi|::MAX_INSTS
-            };
-            transition ok_p && idx < |psi|::MAX_INSTS {
-                true -> scan_st(ir, cs, pid, k, scan_lim, 1, 0, false, 0),
-                _ -> none_r
-            }
-            machine scan_st(
-                ir: @|psi|::TerminalMachine,
-                cs: @|cst|::CheckState,
-                pid: u64,
-                k: u64,
-                lim: u64,
-                j: u64,
-                cnt: u64,
-                has_r: bool,
-                res: u64
-            ) -> |cint|::SmOpt
-                requires k > 0
-                terminates?
-            {
-                let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-                transition {
-                    j >= lim || j >= |psi|::MAX_INSTS ->
-                        match has_r && cnt > 0 {
-                            true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: res } },
-                            _ -> none_r
-                        },
-                    cnt >= 8 -> none_r,
-                    _ -> step_st(ir, cs, pid, k, lim, j, cnt, has_r, res)
-                }
-                machine step_st(
-                    ir: @|psi|::TerminalMachine,
-                    cs: @|cst|::CheckState,
-                    pid: u64,
-                    k: u64,
-                    lim: u64,
-                    j: u64,
-                    cnt: u64,
-                    has_r: bool,
-                    res: u64
-                ) -> |cint|::SmOpt
-                    requires k > 0, j < |psi|::MAX_INSTS, cnt < 8
-                    terminates?
-                {
-                    let none_r: |cint|::SmOpt = |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } };
-                    let ins: |psi|::Inst = ir.insts[j];
-                    let bad_mut: bool = (ins.op == |psi|::OP_FIELD_WRITE && ins.dst == pid) || (ins.op == |psi|::OP_BORROW && ins.arg0 == pid && ins.imm != 0);
-                    let is_st: bool = ins.op == |psi|::OP_STORE && ins.dst == pid;
-                    transition {
-                        bad_mut -> none_r,
-                        is_st -> {
-                            let sr0: |cint|::SmOpt = stored_residue(ir, cs, ins.arg0, k, j);
-                            let sr: |cint|::SmOpt = match !sr0.ok && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS {
-                                true -> join_store_mod_leaf(ir, cs, ins.arg0, k, j),
-                                _ -> sr0
-                            };
-                            match sr.ok && (!has_r || sr.val.mag == res) {
-                                true -> scan_st(ir, cs, pid, k, lim, j + 1, cnt + 1, true, sr.val.mag),
-                                _ -> none_r
-                            }
-                        },
-                        _ -> scan_st(ir, cs, pid, k, lim, j + 1, cnt, has_r, res)
-                    }
-                }
-            }
-        }
-        machine cmr_d0(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v0: u64,
-            k: u64,
-            idx: u64
-        ) -> |cint|::SmOpt
-            requires k > 0
-            terminates?
-        {
-            let v: u64 = peel_nn(ir, cs, v0, 0);
-            let r0: |cint|::SmOpt = cmr_d0_base(ir, cs, v, k, idx);
-            transition {
-                r0.ok -> r0,
-                v > 0 && v < |psi|::MAX_VALS -> join_store_mod(ir, cs, v, k, idx),
-                _ -> r0
-            }
-        }
-        machine cmr_d1(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v0: u64,
-            k: u64,
-            idx: u64
-        ) -> |cint|::SmOpt
-            requires k > 0
-            terminates?
-        {
-            let v: u64 = peel_nn(ir, cs, v0, 0);
-            let leaf: |cint|::SmOpt = cmr_d0(ir, cs, v, k, idx);
-            let di: u64 = match !leaf.ok && v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 {
-                true -> ir.vals[v].def_inst,
-                _ -> 0
-            };
-            transition {
-                leaf.ok -> leaf,
-                di > 0 && di < |psi|::MAX_INSTS -> {
-                    let op: |psi|::Inst = ir.insts[di];
-                    cmr_combine(op, cmr_d0(ir, cs, op.arg0, k, idx), cmr_d0(ir, cs, op.arg1, k, idx), k)
-                },
-                _ -> leaf
-            }
-        }
-        machine cmr_d2(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            v0: u64,
-            k: u64,
-            idx: u64
-        ) -> |cint|::SmOpt
-            requires k > 0
-            terminates?
-        {
-            let v: u64 = peel_nn(ir, cs, v0, 0);
-            let leaf: |cint|::SmOpt = cmr_d0(ir, cs, v, k, idx);
-            let di: u64 = match !leaf.ok && v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0 {
-                true -> ir.vals[v].def_inst,
-                _ -> 0
-            };
-            transition {
-                leaf.ok -> leaf,
-                di > 0 && di < |psi|::MAX_INSTS -> {
-                    let op: |psi|::Inst = ir.insts[di];
-                    cmr_combine(op, cmr_d1(ir, cs, op.arg0, k, idx), cmr_d1(ir, cs, op.arg1, k, idx), k)
-                },
-                _ -> leaf
-            }
-        }
     }
     machine prove(
         prog: @|pops|::ProgramArena,
