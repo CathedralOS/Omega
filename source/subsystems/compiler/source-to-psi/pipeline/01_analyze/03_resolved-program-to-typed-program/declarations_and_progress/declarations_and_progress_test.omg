@@ -3,8 +3,7 @@ use traits_providers_and_escapes.omg as tpe;
 
 public trait Stage03DeclarationsAndProgressTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_progress_normalization_premise_rebinding_and_ranking_defaults()
     satisfies Stage03DeclarationsAndProgressTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Sorted update lookup & COW-preserving machine progress application.
     let updates: [|pr|::SymbolUpdateRow; 2] = [
@@ -103,7 +101,6 @@ public machine test_progress_normalization_premise_rebinding_and_ranking_default
 public machine test_trait_refinements_provider_defaults_and_package_escapes()
     satisfies Stage03DeclarationsAndProgressTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Trait refinement clause validation (narrowing, duplicate detection, wildcard reach).
     let base: [|tpe|::BaseTraitMachine; 2] = [

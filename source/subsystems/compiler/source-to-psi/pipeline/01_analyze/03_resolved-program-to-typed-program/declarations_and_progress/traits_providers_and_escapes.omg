@@ -83,7 +83,7 @@ machine seen_has(
     idx: u64
 ) -> bool
     requires idx <= seen_len && seen_len <= seen_names.length
-    terminates?
+    terminates by seen_len - idx
 {
     transition idx < seen_len {
         true ->
@@ -104,7 +104,6 @@ public machine validate_refinement_clause(
     seen_len: u64
 ) -> RefinementCheckResult
     requires seen_len <= seen_names.length
-    terminates?
 {
     match clause.has_requirement_name {
         true -> match_named(base_machines, clause, seen_names, seen_len, 0u64, 0u8, 0u64),
@@ -121,7 +120,7 @@ public machine validate_refinement_clause(
         first_idx: u64
     ) -> RefinementCheckResult
         requires idx <= base_machines.length && seen_len <= seen_names.length && first_idx <= base_machines.length
-        terminates?
+        terminates by base_machines.length - idx
     {
         transition idx < base_machines.length {
             true ->
@@ -195,7 +194,7 @@ public machine validate_refinement_clause(
         idx: u64
     ) -> RefinementCheckResult
         requires idx <= base_machines.length
-        terminates?
+        terminates by base_machines.length - idx
     {
         transition idx < base_machines.length {
             true -> {
@@ -246,9 +245,7 @@ public data ProviderFinalizeResult [copy] {
 public machine finalize_provider_selections_in_place(
     occurrences: @[u32],
     selections: @mutable [u8]
-) -> ProviderFinalizeResult
-    terminates?
-{
+) -> ProviderFinalizeResult {
     walk(occurrences, selections, 0u64, 0u64, 0u64)
 
     machine walk(
@@ -259,7 +256,7 @@ public machine finalize_provider_selections_in_place(
         already: u64
     ) -> ProviderFinalizeResult
         requires idx <= occurrences.length
-        terminates?
+        terminates by occurrences.length - idx
     {
         transition idx < occurrences.length {
             true -> {
@@ -330,21 +327,28 @@ machine openings_lower_bound(
     openings: @[StateOpeningRow],
     state_symbol: u32,
     lo: u64,
-    hi: u64
+    span: u64
 ) -> u64
-    requires lo <= hi && hi <= openings.length
+    requires lo <= openings.length && span <= openings.length - lo
     ensures result <= openings.length
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match openings[mid].state_symbol < state_symbol {
-                true -> openings_lower_bound(openings, state_symbol, mid + 1u64, hi),
-                _ -> openings_lower_bound(openings, state_symbol, lo, mid)
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < openings.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match openings[mid].state_symbol < state_symbol {
+                        true -> openings_lower_bound(openings, state_symbol, mid + 1u64, span_m1 - half),
+                        _ -> openings_lower_bound(openings, state_symbol, lo, half)
+                    }
+                }
             }
-        },
-        _ -> lo
+        }
     }
 }
 
@@ -352,21 +356,28 @@ machine openings_upper_bound(
     openings: @[StateOpeningRow],
     state_symbol: u32,
     lo: u64,
-    hi: u64
+    span: u64
 ) -> u64
-    requires lo <= hi && hi <= openings.length
+    requires lo <= openings.length && span <= openings.length - lo
     ensures result >= lo && result <= openings.length
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match openings[mid].state_symbol <= state_symbol {
-                true -> openings_upper_bound(openings, state_symbol, mid + 1u64, hi),
-                _ -> openings_upper_bound(openings, state_symbol, lo, mid)
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < openings.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match openings[mid].state_symbol <= state_symbol {
+                        true -> openings_upper_bound(openings, state_symbol, mid + 1u64, span_m1 - half),
+                        _ -> openings_upper_bound(openings, state_symbol, lo, half)
+                    }
+                }
             }
-        },
-        _ -> lo
+        }
     }
 }
 
@@ -378,10 +389,9 @@ public machine find_state_openings_range(
 ) -> OpeningRange
     ensures result.start <= openings.length
     ensures result.count <= openings.length - result.start
-    terminates?
 {
     let start: u64 = openings_lower_bound(openings, state_symbol, 0u64, openings.length);
-    let end: u64 = openings_upper_bound(openings, state_symbol, start, openings.length);
+    let end: u64 = openings_upper_bound(openings, state_symbol, start, openings.length - start);
     OpeningRange { start: start, count: end - start }
 }
 
@@ -415,7 +425,7 @@ machine find_binding(
 ) -> u64
     requires idx <= len && len <= bindings.length
     ensures result <= len
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true ->
@@ -434,7 +444,7 @@ machine invalidate_all(
 ) -> u64
     requires idx <= len && len <= bindings.length
     ensures result == len
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -453,7 +463,6 @@ machine record_binding(
 ) -> u64
     requires len <= bindings.length
     ensures result <= bindings.length
-    terminates?
 {
     let hit: u64 = find_binding(bindings, len, sym, 0u64);
     match hit < len {
@@ -477,7 +486,6 @@ public machine check_witness_escape_events(
     binding_len: u64
 ) -> u8
     requires binding_len <= bindings.length
-    terminates?
 {
     walk(events, 0u64, bindings, binding_len)
 
@@ -488,7 +496,7 @@ public machine check_witness_escape_events(
         len: u64
     ) -> u8
         requires idx <= events.length && len <= bindings.length
-        terminates?
+        terminates by events.length - idx
     {
         transition idx < events.length {
             true -> {

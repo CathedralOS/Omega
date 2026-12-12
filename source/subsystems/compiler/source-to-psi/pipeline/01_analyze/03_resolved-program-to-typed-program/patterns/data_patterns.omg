@@ -132,9 +132,7 @@ public machine check_defined_record(
     target_symbol: u32,
     member_start: u32,
     member_len: u32
-) -> DefinedRecordCheck
-    terminates?
-{
+) -> DefinedRecordCheck {
     let count: u8 = count_matching_defs(defs, target_symbol, 0u64, 0u8);
     match count != 1u8 {
         true -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 },
@@ -148,7 +146,7 @@ public machine check_defined_record(
         found: u8
     ) -> u8
         requires idx <= defs.length
-        terminates?
+        terminates by defs.length - idx
     {
         transition idx < defs.length {
             true ->
@@ -171,7 +169,7 @@ public machine check_defined_record(
         idx: u64
     ) -> DefinedRecordCheck
         requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len
-        terminates?
+        terminates by len - idx
     {
         transition idx < len {
             true -> {
@@ -205,9 +203,7 @@ data NameLookup [copy] {
 machine find_named_field(
     fields: @[DeclaredField],
     name_id: u32
-) -> NameLookup
-    terminates?
-{
+) -> NameLookup {
     scan(fields, name_id, 0u64, 0u8, 0u64, 0u32)
 
     machine scan(
@@ -219,7 +215,7 @@ machine find_named_field(
         first_sym: u32
     ) -> NameLookup
         requires idx <= fields.length
-        terminates?
+        terminates by fields.length - idx
     {
         transition idx < fields.length {
             true ->
@@ -243,9 +239,7 @@ data RowShape [copy] {
 
 machine classify_rows_shape(
     rows: @[PatternRowInput]
-) -> RowShape
-    terminates?
-{
+) -> RowShape {
     scan(rows, 0u64, true, false)
 
     machine scan(
@@ -255,7 +249,7 @@ machine classify_rows_shape(
         positional: bool
     ) -> RowShape
         requires idx <= rows.length
-        terminates?
+        terminates by rows.length - idx
     {
         transition idx < rows.length {
             true -> {
@@ -277,7 +271,6 @@ machine append_waived_fields(
 ) -> u64
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
 {
     walk(fields, selected_mask, 0u64, out, out_len)
 
@@ -290,7 +283,7 @@ machine append_waived_fields(
     ) -> u64
         requires idx <= fields.length && out_len <= out.length
         ensures result <= out.length
-        terminates?
+        terminates by fields.length - idx
     {
         transition idx < fields.length {
             true -> {
@@ -322,7 +315,6 @@ public machine resolve_record_field_rows(
     out: @mutable [ResolvedFieldRow]
 ) -> FieldRowsResult
     ensures result.row_count <= out.length
-    terminates?
 {
     let shape: RowShape = classify_rows_shape(rows);
     match subject_kind != SUBJECT_RECORD {
@@ -367,7 +359,7 @@ public machine resolve_record_field_rows(
     ) -> FieldRowsResult
         requires idx <= rows.length && out_len <= out.length
         ensures result.row_count <= out.length
-        terminates?
+        terminates by rows.length - idx
     {
         transition idx < rows.length {
             true -> {
@@ -483,7 +475,6 @@ public machine resolve_case_field_rows(
     out: @mutable [ResolvedFieldRow]
 ) -> FieldRowsResult
     ensures result.row_count <= out.length
-    terminates?
 {
     walk(variant_symbol, payload_fields, rows, 0u64, 0u64, false, out, 0u64)
 
@@ -499,7 +490,7 @@ public machine resolve_case_field_rows(
     ) -> FieldRowsResult
         requires idx <= rows.length && out_len <= out.length
         ensures result.row_count <= out.length
-        terminates?
+        terminates by rows.length - idx
     {
         transition idx < rows.length {
             true -> {

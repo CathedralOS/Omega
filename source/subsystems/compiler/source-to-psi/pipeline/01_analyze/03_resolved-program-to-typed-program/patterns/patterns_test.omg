@@ -3,8 +3,7 @@ use equality_and_propositions.omg as eqp;
 
 public trait Stage03PatternsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_record_and_case_pattern_resolution_and_head_checks()
     satisfies Stage03PatternsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. `check_defined_record`: unique record, duplicate symbol refusal, sum detection.
     let members: [|dp|::DeclaredField; 4] = [
@@ -140,7 +138,6 @@ public machine test_record_and_case_pattern_resolution_and_head_checks()
 public machine test_equality_operands_match_dedup_and_proposition_validation()
     satisfies Stage03PatternsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Equality operands: bare payload variant rejected; constructed StructLiteral & unit variant allowed.
     let syms: [|eqp|::VariantPayloadRow; 4] = [

@@ -57,9 +57,7 @@ public machine validate_type_alias_application_arguments(
     expected_lifetime_count: u32,
     actual_lifetime_count: u32,
     argument_rows: @[AliasArgumentCheckRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     match (expected_type_count as u64) != argument_rows.length || expected_lifetime_count != actual_lifetime_count {
         true -> ALIAS_CHECK_ARITY_MISMATCH,
         false -> scan_arguments(argument_rows, 0u64)
@@ -69,21 +67,22 @@ public machine validate_type_alias_application_arguments(
         argument_rows: @[AliasArgumentCheckRow],
         argument_index: u64
     ) -> u32
-        terminates?
+        requires argument_index <= argument_rows.length
+        terminates by argument_rows.length - argument_index
     {
         transition argument_index >= argument_rows.length {
             true -> ALIAS_CHECK_VALID,
             false -> {
                 let row: AliasArgumentCheckRow = argument_rows[argument_index];
                 match row.parameter_kind == PARAMETER_KIND_TYPE {
-                    false -> scan_arguments(argument_rows, argument_index +% 1u64),
+                    false -> scan_arguments(argument_rows, argument_index + 1u64),
                     true ->
                         match row.actual_names_value {
                             true -> ALIAS_CHECK_VALUE_IN_TYPE_SLOT,
                             false ->
                                 match row.actual_is_named_with_invalid_symbol {
                                     true -> ALIAS_CHECK_INVALID_NAMED_SYMBOL,
-                                    false -> scan_arguments(argument_rows, argument_index +% 1u64)
+                                    false -> scan_arguments(argument_rows, argument_index + 1u64)
                                 }
                         }
                 }
@@ -102,9 +101,7 @@ public machine match_unique_constrained_domain_arguments(
     actual_domains: @[ConstrainedDomainEntry],
     actual_arguments: @[u32],
     output_pairs: @mutable [UnificationPair]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let total: u64 = scan_formal_domains(formal_domains, formal_arguments, actual_domains, actual_arguments, 0u64, output_pairs, 0u64);
     clamp_u64_to_u32(total)
 
@@ -114,7 +111,8 @@ public machine match_unique_constrained_domain_arguments(
         domain_index: u64,
         matches_found: u32
     ) -> u32
-        terminates?
+        requires domain_index <= domains.length
+        terminates by domains.length - domain_index
     {
         transition domain_index >= domains.length {
             true -> matches_found,
@@ -124,7 +122,7 @@ public machine match_unique_constrained_domain_arguments(
                     true -> matches_found +% 1u32,
                     false -> matches_found
                 };
-                count_symbol_occurrences(domains, target_symbol, domain_index +% 1u64, next_matches)
+                count_symbol_occurrences(domains, target_symbol, domain_index + 1u64, next_matches)
             }
         }
     }
@@ -135,18 +133,19 @@ public machine match_unique_constrained_domain_arguments(
         domain_index: u64,
         matched_slot: u32
     ) -> u32
-        terminates?
+        requires domain_index <= actual_domains.length
+        terminates by actual_domains.length - domain_index
     {
         transition domain_index >= actual_domains.length {
             true -> matched_slot,
             false -> {
                 let entry: ConstrainedDomainEntry = actual_domains[domain_index];
                 match entry.domain_symbol == target_symbol {
-                    false -> find_unique_actual_domain(actual_domains, target_symbol, domain_index +% 1u64, matched_slot),
+                    false -> find_unique_actual_domain(actual_domains, target_symbol, domain_index + 1u64, matched_slot),
                     true ->
                         match matched_slot != UNIFICATION_ABSENT {
                             true -> UNIFICATION_ABSENT,
-                            false -> find_unique_actual_domain(actual_domains, target_symbol, domain_index +% 1u64, clamp_u64_to_u32(domain_index))
+                            false -> find_unique_actual_domain(actual_domains, target_symbol, domain_index + 1u64, clamp_u64_to_u32(domain_index))
                         }
                 }
             }
@@ -162,7 +161,7 @@ public machine match_unique_constrained_domain_arguments(
         output_pairs: @mutable [UnificationPair],
         output_count: u64
     ) -> u64
-        terminates?
+        terminates by remaining_count
     {
         transition remaining_count == 0u64 || formal_offset >= formal_arguments.length || actual_offset >= actual_arguments.length || output_count >= output_pairs.length {
             true -> output_count,
@@ -173,12 +172,12 @@ public machine match_unique_constrained_domain_arguments(
                 };
                 append_aligned_pairs(
                     formal_arguments,
-                    formal_offset +% 1u64,
+                    formal_offset + 1u64,
                     actual_arguments,
-                    actual_offset +% 1u64,
+                    actual_offset + 1u64,
                     remaining_count - 1u64,
                     output_pairs,
-                    output_count +% 1u64
+                    output_count + 1u64
                 )
             }
         }
@@ -193,7 +192,8 @@ public machine match_unique_constrained_domain_arguments(
         output_pairs: @mutable [UnificationPair],
         output_count: u64
     ) -> u64
-        terminates?
+        requires formal_index <= formal_domains.length
+        terminates by formal_domains.length - formal_index
     {
         transition formal_index >= formal_domains.length {
             true -> output_count,
@@ -201,15 +201,7 @@ public machine match_unique_constrained_domain_arguments(
                 let formal_entry: ConstrainedDomainEntry = formal_domains[formal_index];
                 match formal_entry.domain_symbol == UNIFICATION_ABSENT {
                     true ->
-                        scan_formal_domains(
-                            formal_domains,
-                            formal_arguments,
-                            actual_domains,
-                            actual_arguments,
-                            formal_index +% 1u64,
-                            output_pairs,
-                            output_count
-                        ),
+                        scan_formal_domains(formal_domains, formal_arguments, actual_domains, actual_arguments, formal_index + 1u64, output_pairs, output_count),
                     false -> {
                         let formal_count: u32 = count_symbol_occurrences(formal_domains, formal_entry.domain_symbol, 0u64, 0u32);
                         match formal_count != 1u32 {
@@ -219,7 +211,7 @@ public machine match_unique_constrained_domain_arguments(
                                     formal_arguments,
                                     actual_domains,
                                     actual_arguments,
-                                    formal_index +% 1u64,
+                                    formal_index + 1u64,
                                     output_pairs,
                                     output_count
                                 ),
@@ -233,7 +225,7 @@ public machine match_unique_constrained_domain_arguments(
                                             formal_arguments,
                                             actual_domains,
                                             actual_arguments,
-                                            formal_index +% 1u64,
+                                            formal_index + 1u64,
                                             output_pairs,
                                             output_count
                                         ),
@@ -257,7 +249,7 @@ public machine match_unique_constrained_domain_arguments(
                                             formal_arguments,
                                             actual_domains,
                                             actual_arguments,
-                                            formal_index +% 1u64,
+                                            formal_index + 1u64,
                                             output_pairs,
                                             next_output_count
                                         )
@@ -279,9 +271,7 @@ public machine bind_inferred_type_argument(
     parameter_symbol: u32,
     actual_type_handle: u32,
     actual_type_identity: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_slots(slots, parameter_symbol, actual_type_handle, actual_type_identity, 0u64)
 
     machine scan_slots(
@@ -291,14 +281,15 @@ public machine bind_inferred_type_argument(
         actual_type_identity: u64,
         slot_index: u64
     ) -> u32
-        terminates?
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
     {
         transition slot_index >= slots.length {
             true -> BIND_RESULT_NOT_A_PARAMETER,
             false -> {
                 let slot: InferredParameterSlot = slots[slot_index];
                 match slot.parameter_symbol == parameter_symbol {
-                    false -> scan_slots(slots, parameter_symbol, actual_type_handle, actual_type_identity, slot_index +% 1u64),
+                    false -> scan_slots(slots, parameter_symbol, actual_type_handle, actual_type_identity, slot_index + 1u64),
                     true ->
                         match slot.has_binding {
                             true ->

@@ -3,8 +3,7 @@ use alias_and_operand_unification.omg;
 
 public trait Stage03TypeReferenceLoweringTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_domain_constraint_subject_classification()
     satisfies Stage03TypeReferenceLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable finite_name: [u8; 6];
     finite_name[0u64] = 70u8;
@@ -85,7 +83,6 @@ public machine test_domain_constraint_subject_classification()
 public machine test_arithmetic_result_carrier_resolution()
     satisfies Stage03TypeReferenceLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable type_nodes: [|arithmetic_and_constraint_subjects|::ArithmeticTypeNode; 3];
     type_nodes[0u64] = |arithmetic_and_constraint_subjects|::ArithmeticTypeNode {
@@ -140,7 +137,6 @@ public machine test_arithmetic_result_carrier_resolution()
 public machine test_type_alias_application_validation()
     satisfies Stage03TypeReferenceLoweringTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|alias_and_operand_unification|::AliasArgumentCheckRow; 2];
     rows[0u64] = |alias_and_operand_unification|::AliasArgumentCheckRow {
@@ -177,7 +173,6 @@ public machine test_type_alias_application_validation()
 public machine test_constrained_domain_matching_and_slot_binding()
     satisfies Stage03TypeReferenceLoweringTests::run
     crashes? Trap
-    terminates?
 {
     // Formal has unique domain 100([10, 11]) and duplicated domain 200([20], [21]).
     mutable formal_domains: [|alias_and_operand_unification|::ConstrainedDomainEntry; 3];
