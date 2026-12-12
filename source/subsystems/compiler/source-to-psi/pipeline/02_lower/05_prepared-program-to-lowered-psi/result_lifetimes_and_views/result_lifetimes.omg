@@ -365,7 +365,8 @@ machine path_eq_loop(
     b: @StructuralPath,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < a.len && idx < 8u64 {
         true ->
@@ -380,9 +381,7 @@ machine path_eq_loop(
 public machine path_eq(
     a: @StructuralPath,
     b: @StructuralPath
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.len != b.len {
         true -> false,
         false -> path_eq_loop(a, b, 0u64)
@@ -393,7 +392,8 @@ machine path_has_fixed_index_loop(
     p: @StructuralPath,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < p.len && idx < 8u64 {
         true ->
@@ -409,7 +409,8 @@ machine rewrite_fixed_index_loop(
     out: @mutable StructuralPath,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < out.len && idx < 8u64 {
         true -> {
@@ -429,9 +430,7 @@ machine rewrite_fixed_index_loop(
 
 public machine declared_storage_path(
     p: StructuralPath
-) -> StructuralPath
-    terminates?
-{
+) -> StructuralPath {
     match path_has_fixed_index_loop(@p, 0u64) {
         false -> p,
         true -> {
@@ -446,7 +445,8 @@ machine writable_path_valid_loop(
     p: @StructuralPath,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < p.len && idx < 8u64 {
         true -> {
@@ -465,7 +465,7 @@ machine find_sub_rev_loop(
     rem: u64,
     param: RegionKey
 ) -> RegionResolveResult
-    terminates?
+    terminates by rem
 {
     match rem == 0u64 {
         true -> RegionResolveResult { status: rl_ok(), known: false, region: param },
@@ -491,7 +491,7 @@ machine resolve_region_loop(
     sub_count: u64,
     steps_left: u64
 ) -> RegionResolveResult
-    terminates?
+    terminates by steps_left
 {
     match steps_left == 0u64 {
         true -> RegionResolveResult { status: err_sub_cycle(), known: false, region: region },
@@ -517,9 +517,7 @@ public machine resolve_region(
     region: RegionKey,
     subs: @[RegionSubEntry; 8],
     sub_count: u64
-) -> RegionResolveResult
-    terminates?
-{
+) -> RegionResolveResult {
     let budget: u64 = match sub_count < 8u64 {
         true -> sub_count + 1u64,
         false -> 9u64
@@ -533,7 +531,8 @@ machine member_has_region_loop(
     end: u64,
     target: RegionKey
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < end && idx < 8u64 {
         true ->
@@ -554,13 +553,18 @@ machine append_erased_regions_loop(
     members: @mutable [MemberEntry; 8],
     member_count: @mutable u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < limit && idx < 4u64 {
         true -> {
             let cur: u64 = $member_count;
             let r: RegionKey = regions[idx];
-            match !member_has_region_loop(@$members, members_before, cur, r) {
+            let start_member: u64 = match members_before <= 8u64 {
+                true -> members_before,
+                false -> 8u64
+            };
+            match !member_has_region_loop(@$members, start_member, cur, r) {
                 true -> {
                     match cur < 8u64 {
                         true -> {
@@ -588,7 +592,8 @@ machine push_borrowing_opaque_members_loop(
     members: @mutable [MemberEntry; 8],
     member_count: @mutable u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -646,7 +651,7 @@ machine push_record_fields_rev_loop(
     stack: @mutable [WorkFrame; 16],
     sp: @mutable u64
 ) -> bool
-    terminates?
+    terminates by rem
 {
     match rem == 0u64 {
         true -> true,
@@ -710,9 +715,7 @@ machine step_composite_frame(
     member_count: @mutable u64,
     frame: @WorkFrame,
     ty: @TypeShapeEntry
-) -> u64
-    terminates?
-{
+) -> u64 {
     let k: u64 = ty.shape_kind;
     let members_before: u64 = $member_count;
     match ty.has_erased_lifetimes {
@@ -840,9 +843,7 @@ machine step_one_frame(
     member_count: @mutable u64,
     saw_borrowing_opaque: @mutable bool,
     top_idx: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match top_idx < 16u64 {
         false -> rl_ok(),
         true -> {
@@ -997,7 +998,7 @@ machine walk_frontier_loop(
     saw_borrowing_opaque: @mutable bool,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     let cur_sp: u64 = $sp;
     match cur_sp == 0u64 {
@@ -1046,9 +1047,7 @@ public machine walk_frontier(
     root_region_count: u64,
     allow_borrowing_opaque: bool,
     allow_rigid_non_reference: bool
-) -> FrontierWalkResult
-    terminates?
-{
+) -> FrontierWalkResult {
     mutable stack: [WorkFrame; 16];
     stack[0u64] = WorkFrame {
         is_erased_check: false,
@@ -1101,7 +1100,8 @@ machine find_matching_stored_count_loop(
     found_count: u64,
     found_region: RegionKey
 ) -> RegionResolveResult
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < input_count && idx < 8u64 {
         true -> {
@@ -1139,7 +1139,8 @@ machine count_readable_anchors_loop(
     region: RegionKey,
     count: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < input_count && idx < 8u64 {
         true -> {
@@ -1163,7 +1164,8 @@ machine eval_ref_outputs_loop(
     input_count: u64,
     out_entries: @mutable [RefOutputEntry; 8]
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < slot_count && idx < 8u64 {
         true -> {
@@ -1211,9 +1213,7 @@ public machine declared_reference_outputs(
     slot_count: u64,
     inputs: @[InputDependency; 8],
     input_count: u64
-) -> RefOutputsResult
-    terminates?
-{
+) -> RefOutputsResult {
     mutable entries: [RefOutputEntry; 8];
     match slot_count == 0u64 {
         true -> RefOutputsResult { status: rl_ok(), count: 0u64, outputs: entries },

@@ -38,7 +38,8 @@ machine copy_fields_loop(
     out: @mutable [u64; 10],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 6u64
+    terminates by 6u64 - idx
 {
     match (idx < src.field_count) && (idx < 6u64) {
         false -> true,
@@ -58,7 +59,8 @@ machine append_erased_loop(
     erased_idx: u64,
     write_idx: u64
 ) -> u64
-    terminates?
+    requires erased_idx <= 4u64
+    terminates by 4u64 - erased_idx
 {
     match (erased_idx < src.erased_count) && (erased_idx < 4u64) {
         false -> write_idx,
@@ -80,9 +82,7 @@ machine append_erased_loop(
 
 public machine record_members(
     src: @RecordSourceSpec
-) -> RecordMembersResult
-    terminates?
-{
+) -> RecordMembersResult {
     mutable out: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     _ = copy_fields_loop(src, @mutable out, 0u64);
     let f_len: u64 = match src.field_count <= 6u64 {
@@ -101,9 +101,7 @@ public machine record_members(
 public machine chosen_retain_invalidation(
     cur: @mutable ChosenState,
     incoming: ChosenState
-) -> bool
-    terminates?
-{
+) -> bool {
     match incoming.param_count == 0u64 {
         true -> {
             cur.param_count = 0u64;
@@ -115,9 +113,7 @@ public machine chosen_retain_invalidation(
 
 public machine chosen_without_case(
     cur: ChosenState
-) -> ChosenState
-    terminates?
-{
+) -> ChosenState {
     ChosenState {
         has_capture: cur.has_capture,
         capture_fresh: cur.capture_fresh,
@@ -131,9 +127,7 @@ public machine chosen_without_case(
 
 public machine chosen_temporary(
     cur: ChosenState
-) -> u64
-    terminates?
-{
+) -> u64 {
     match cur.has_capture && cur.capture_fresh {
         true -> cur.capture_root,
         false -> 0u64
@@ -142,8 +136,6 @@ public machine chosen_temporary(
 
 public machine observed_root(
     obs: ObservedLocation
-) -> u64
-    terminates?
-{
+) -> u64 {
     obs.root
 }

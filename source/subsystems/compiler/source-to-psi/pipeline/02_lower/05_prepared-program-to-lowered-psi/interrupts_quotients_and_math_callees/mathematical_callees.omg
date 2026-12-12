@@ -68,9 +68,7 @@ public data DomainTestSummary [copy] {
 
 public machine mathematical_function(
     call: MathFunctionCall
-) -> u64
-    terminates?
-{
+) -> u64 {
     match call.has_receiver || (call.evidence_arg_count > 0u64) || !call.symbol_valid || !call.machine_found {
         true -> 0u64,
         false -> {
@@ -98,9 +96,7 @@ public machine mathematical_function(
 
 public machine open_mathematical_callee(
     call: OpenCalleeCall
-) -> OpenCalleeOutcome
-    terminates?
-{
+) -> OpenCalleeOutcome {
     match call.is_open_type_template {
         false -> OpenCalleeOutcome {
                 status: 0u64,
@@ -142,9 +138,7 @@ public machine open_mathematical_callee(
 
 public machine clause_receiver_type(
     input: ClauseReceiverInput
-) -> u64
-    terminates?
-{
+) -> u64 {
     match (input.expr_kind == 1u64) && input.is_simple_single_name {
         true ->
             match input.has_prop_arg {
@@ -173,7 +167,8 @@ machine domain_tests_loop(
     idx: u64,
     summary: @mutable DomainTestSummary
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < count) && (idx < 4u64) {
         false -> 0u64,
@@ -218,9 +213,7 @@ machine domain_tests_loop(
 public machine check_executable_domain_tests(
     tests: @[DomainTestItem; 4],
     count: u64
-) -> DomainTestSummary
-    terminates?
-{
+) -> DomainTestSummary {
     mutable summary: DomainTestSummary = DomainTestSummary { status: 0u64, checked_count: 0u64, formed_count: 0u64 };
     match count == 0u64 {
         true -> summary,

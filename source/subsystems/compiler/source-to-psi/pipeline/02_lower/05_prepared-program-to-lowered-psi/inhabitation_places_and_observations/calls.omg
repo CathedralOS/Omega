@@ -40,9 +40,7 @@ public machine argument_source(
     arg_is_borrow: bool,
     arg_span: u64,
     place_span: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match arg_is_borrow && (arg_span == 0u64) {
         true -> place_span,
         false -> arg_span
@@ -51,9 +49,7 @@ public machine argument_source(
 
 public machine call_from_in_slot(
     input: CallDispatchInput
-) -> CallDispatchResult
-    terminates?
-{
+) -> CallDispatchResult {
     match input.has_selection && (input.selection_target != input.target) {
         true -> CallDispatchResult { kind: 0u64, resolved_target: 0u64 },
         false ->

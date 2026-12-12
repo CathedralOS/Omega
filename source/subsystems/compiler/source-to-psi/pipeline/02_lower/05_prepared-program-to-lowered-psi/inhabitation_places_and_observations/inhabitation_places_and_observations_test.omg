@@ -5,15 +5,13 @@ use calls.omg as cal;
 
 public trait Stage05InhabitationPlacesAndObservationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 public machine test_inhabitation_propagation_and_descriptor_barrier()
     satisfies Stage05InhabitationPlacesAndObservationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable tbl: |inh|::ContractTable = |inh|::empty_contract_table();
     // Type 1: Empty sum (0 cases) -> ProvedEmpty
@@ -97,7 +94,6 @@ public machine test_inhabitation_propagation_and_descriptor_barrier()
 public machine test_record_members_fast_path_and_chosen_helpers()
     satisfies Stage05InhabitationPlacesAndObservationsTests::run
     crashes? Trap
-    terminates?
 {
     let plain_src: |plc|::RecordSourceSpec = |plc|::RecordSourceSpec {
         fields: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64],
@@ -141,7 +137,6 @@ public machine test_record_members_fast_path_and_chosen_helpers()
 public machine test_byte_observations_runtime_and_clause_calls()
     satisfies Stage05InhabitationPlacesAndObservationsTests::run
     crashes? Trap
-    terminates?
 {
     // Arity != 1 fails fast as ForeignIdentity (2) without loading signature.
     let bad_arity: |bobs|::ByteObsOutcome = |bobs|::byte_observation(|bobs|::ByteObservationCall {
@@ -220,7 +215,6 @@ public machine test_byte_observations_runtime_and_clause_calls()
 public machine test_call_dispatch_priority_and_argument_source()
     satisfies Stage05InhabitationPlacesAndObservationsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cal|::argument_source(true, 0u64, 42u64) == 42u64);
     assert_true(|cal|::argument_source(true, 15u64, 42u64) == 15u64);

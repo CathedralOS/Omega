@@ -71,9 +71,7 @@ public machine nominal_callback_owner(
     receiving_args: u64,
     trait_definition: u64,
     trait_args: u64
-) -> CallbackOwner
-    terminates?
-{
+) -> CallbackOwner {
     match receiving_trait != 0u64 {
         true -> CallbackOwner { owner_symbol: receiving_trait, arg_count: receiving_args },
         false -> CallbackOwner { owner_symbol: trait_definition, arg_count: trait_args }
@@ -81,9 +79,7 @@ public machine nominal_callback_owner(
 }
 
 public machine empty_callback_spec(
-) -> InstalledCallbackSpec
-    terminates?
-{
+) -> InstalledCallbackSpec {
     InstalledCallbackSpec {
         is_machine_param: true,
         has_selected_machine: true,
@@ -103,9 +99,7 @@ public machine empty_callback_spec(
 }
 
 public machine default_install_spec(
-) -> InterruptInstallSpec
-    terminates?
-{
+) -> InterruptInstallSpec {
     InterruptInstallSpec {
         is_static_installer: true,
         registrar_trait_found: true,
@@ -133,9 +127,7 @@ public machine default_install_spec(
 }
 
 public machine empty_registry(
-) -> InterruptRegistry
-    terminates?
-{
+) -> InterruptRegistry {
     let row: InstalledCallbackRow = InstalledCallbackRow {
         ordinal: 0u64,
         boundary_id: 0u64,
@@ -158,7 +150,8 @@ machine collect_callbacks_loop(
     idx: u64,
     ordinal: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < spec_count) && (idx < 4u64) {
         false -> 0u64,
@@ -220,9 +213,7 @@ machine collect_callbacks_loop(
 machine check_install_registrar(
     reg: @mutable InterruptRegistry,
     spec: InterruptInstallSpec
-) -> u64
-    terminates?
-{
+) -> u64 {
     match !spec.receiving_scope_found {
         true -> 2u64,
         false ->
@@ -270,9 +261,7 @@ public machine read_installed_interrupt(
     reg: @mutable InterruptRegistry,
     spec: InterruptInstallSpec,
     cb_specs: @[InstalledCallbackSpec; 4]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match !spec.is_static_installer || !spec.registrar_trait_found {
         true -> 2u64,
         false ->
@@ -326,9 +315,7 @@ public machine record_native_callback_boundary(
     has_closed_requirement: bool,
     cb_specs: @[InstalledCallbackSpec; 4],
     spec_count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match has_closed_requirement {
         false -> 2u64,
         true -> {

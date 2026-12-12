@@ -3,14 +3,12 @@ use dispatch.omg as d;
 
 public trait Stage05CallbackBindingsAndDispatchTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_static_selections_and_forwarded_binders()
     satisfies Stage05CallbackBindingsAndDispatchTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Conformance selection via generated_from succeeds in same package, refuses cross-package private.
     let ok_conf: |cb|::SelectionResult = |cb|::verify_static_conformance_selection(|cb|::ConformanceSelectionInput {
@@ -94,7 +92,6 @@ public machine test_static_selections_and_forwarded_binders()
 public machine test_hoisted_context_application_arguments()
     satisfies Stage05CallbackBindingsAndDispatchTests::run
     crashes? Trap
-    terminates?
 {
     mutable cb_args: [|cb|::CallbackArgEntry; 8];
     let empty_cb: |cb|::ApplicationBindResult = |cb|::evaluate_callable_application_arguments(false, @cb_args, 0u64);
@@ -160,7 +157,6 @@ public machine test_hoisted_context_application_arguments()
 public machine test_single_pass_tail_classification_and_guarded_chain()
     satisfies Stage05CallbackBindingsAndDispatchTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Boolean pair with 1 leading local.
     mutable stmts: [|d|::DispatchStmt; 8];
@@ -243,7 +239,6 @@ public machine test_single_pass_tail_classification_and_guarded_chain()
 public machine test_sum_and_record_structural_dispatch()
     satisfies Stage05CallbackBindingsAndDispatchTests::run
     crashes? Trap
-    terminates?
 {
     // Sum with 3 cases: case 0 guarded unknown, case 0 unconditional (causes 1 enclosing push),
     // fallback covers remaining cases 1 and 2.
