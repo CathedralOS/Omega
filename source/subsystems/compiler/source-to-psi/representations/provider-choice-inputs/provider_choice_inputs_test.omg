@@ -12,11 +12,10 @@ public data ProviderChoiceTestBufs {
     text_pool: [u8; 256];
 }
 
-public data ProviderChoiceTestFn = machine(bufs: @mutable ProviderChoiceTestBufs) crashes? Trap terminates?;
+public data ProviderChoiceTestFn = machine(bufs: @mutable ProviderChoiceTestBufs) crashes? Trap;
 
 public machine with_provider_choice_bufs<const Test: ProviderChoiceTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProviderChoiceTestBufs;
     Test(@mutable bufs);
@@ -43,7 +42,6 @@ machine copy_bytes(
     offset: u64
 ) -> |cu|::TextSpan
     requires offset <= dst.length && src.length <= dst.length - offset
-    terminates?
 {
     loop (src, dst, offset, 0u64);
     |cu|::TextSpan { start: offset, len: src.length }
@@ -90,8 +88,7 @@ public trait ProviderChoiceInputsTests {
     machine run(
         bufs: @mutable ProviderChoiceTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_application_id_and_materialization(
@@ -99,7 +96,6 @@ public machine test_application_id_and_materialization(
 )
     satisfies ProviderChoiceInputsTests::run
     crashes? Trap
-    terminates?
 {
     let def_id: |pci|::ProviderApplicationId = |pci|::provider_application_id_default();
     assert_true(!|pci|::provider_application_id_is_valid(def_id));
@@ -178,7 +174,6 @@ public machine test_operator_family_sorting_and_ambiguity(
 )
     satisfies ProviderChoiceInputsTests::run
     crashes? Trap
-    terminates?
 {
     let id_c: |cu|::TextSpan = copy_bytes("op::c", @mutable bufs.text_pool[..], 0u64);
     let id_a: |cu|::TextSpan = copy_bytes("op::a", @mutable bufs.text_pool[..], 8u64);
@@ -224,7 +219,6 @@ public machine test_subject_equivalence_and_accessors(
 )
     satisfies ProviderChoiceInputsTests::run
     crashes? Trap
-    terminates?
 {
     let canon1: |cu|::TextSpan = copy_bytes("pkg::Clock", @mutable bufs.text_pool[..], 0u64);
     let canon2: |cu|::TextSpan = copy_bytes("pkg::Clock", @mutable bufs.text_pool[..], 16u64);

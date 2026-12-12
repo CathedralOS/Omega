@@ -13,15 +13,13 @@ public trait LoweredSourcePublicationTests {
     machine run(
         bufs: @mutable LspTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data LspTestFn = machine(bufs: @mutable LspTestBufs) crashes? Trap terminates?;
+public data LspTestFn = machine(bufs: @mutable LspTestBufs) crashes? Trap;
 
 public machine with_lsp_bufs<const Test: LspTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: LspTestBufs;
     Test(@mutable bufs);
@@ -46,7 +44,6 @@ public machine test_roster_preparation_and_publication_custody(
 )
     satisfies LoweredSourcePublicationTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors `source_roster::tests::preparation_compilation_refuses_unbound_normalization_choices`.
     let norm_nonempty: |sr|::SourceNormalizationInputs = |sr|::SourceNormalizationInputs {

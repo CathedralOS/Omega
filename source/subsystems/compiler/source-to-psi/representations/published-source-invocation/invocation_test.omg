@@ -8,15 +8,13 @@ public trait PublishedSourceInvocationTests {
     machine run(
         bufs: @mutable InvocationTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data InvocationTestFn = machine(bufs: @mutable InvocationTestBufs) crashes? Trap terminates?;
+public data InvocationTestFn = machine(bufs: @mutable InvocationTestBufs) crashes? Trap;
 
 public machine with_invocation_bufs<const Test: InvocationTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: InvocationTestBufs;
     Test(@mutable bufs);
@@ -41,7 +39,6 @@ public machine test_checked_source_call_site_authentication(
 )
     satisfies PublishedSourceInvocationTests::run
     crashes? Trap
-    terminates?
 {
     bufs.scratch[0u64] = 0u64;
     let site: |inv|::SourceInvocationSite = |inv|::SourceInvocationSite {

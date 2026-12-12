@@ -7,11 +7,10 @@ public data PreparedTestBufs {
     resolved: |val|::ResolvedConstants;
 }
 
-public data PreparedTestFn = machine(bufs: @mutable PreparedTestBufs) crashes? Trap terminates?;
+public data PreparedTestFn = machine(bufs: @mutable PreparedTestBufs) crashes? Trap;
 
 public machine with_prepared_bufs<const Test: PreparedTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PreparedTestBufs;
     Test(@mutable bufs);
@@ -21,8 +20,7 @@ public trait PreparedSourceTests {
     machine run(
         bufs: @mutable PreparedTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -82,7 +80,6 @@ public machine test_entry_application_and_prepared_snapshot(
 )
     satisfies PreparedSourceTests::run
     crashes? Trap
-    terminates?
 {
     let issuer: |ps|::PreparationIssuer = |ps|::PreparationIssuer { seal: 1u8 };
     let view: |val|::ProgramValidationView = make_view(42u64);
@@ -140,7 +137,6 @@ public machine test_constant_inputs_streaming_dedup_and_order(
 )
     satisfies PreparedSourceTests::run
     crashes? Trap
-    terminates?
 {
     let view: |val|::ProgramValidationView = make_view(77u64);
     let decls: [|val|::ConstDeclEntry; 4] = [
@@ -195,7 +191,6 @@ public machine test_constant_reads_toolchain_literal_filter(
 )
     satisfies PreparedSourceTests::run
     crashes? Trap
-    terminates?
 {
     let _p: u64 = bufs.prepared.source_identity;
     let tc_file: |cr|::SourceFileMeta = |cr|::SourceFileMeta {

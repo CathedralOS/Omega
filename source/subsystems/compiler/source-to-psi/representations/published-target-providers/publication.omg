@@ -110,7 +110,7 @@ machine insert_sorted_unique_u32(
     idx: u64
 ) -> IndependentPackagesOutcome
     requires len <= buf.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -152,7 +152,7 @@ machine shift_right_u32_iter(
     pos: u64
 )
     requires stop <= pos && pos < buf.length
-    terminates?
+    terminates by pos - stop
 {
     transition (pos <= stop) {
         true -> {
@@ -173,7 +173,7 @@ machine collect_independent_iter(
     written: u64
 ) -> IndependentPackagesOutcome
     requires start <= providers.length && len <= providers.length - start && off <= len && written <= out_packages.length
-    terminates?
+    terminates by len - off
 {
     transition (off >= len) {
         true -> IndependentPackagesOutcome { status: PUB_OK, count: written },
@@ -203,9 +203,7 @@ public machine independent_packages(
     published: PublishedTargetProviders,
     providers: @[SelectedProviderChoice],
     out_packages: @mutable [u32]
-) -> IndependentPackagesOutcome
-    terminates?
-{
+) -> IndependentPackagesOutcome {
     transition (published.demand.kind != DEMAND_TARGET) {
         true -> IndependentPackagesOutcome { status: PUB_OK, count: 0u64 },
         false -> {

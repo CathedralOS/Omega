@@ -6,11 +6,10 @@ public data AccountingTestBufs {
     acc_b: |acc|::SourceCompletionAccounting;
 }
 
-public data AccountingTestFn = machine(bufs: @mutable AccountingTestBufs) crashes? Trap terminates?;
+public data AccountingTestFn = machine(bufs: @mutable AccountingTestBufs) crashes? Trap;
 
 public machine with_accounting_bufs<const Test: AccountingTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: AccountingTestBufs;
     Test(@mutable bufs);
@@ -20,8 +19,7 @@ public trait EvaluationReceiptsTests {
     machine run(
         bufs: @mutable AccountingTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -130,7 +128,6 @@ public machine test_receipt_charge_validation_and_site_checks(
 )
     satisfies EvaluationReceiptsTests::run
     crashes? Trap
-    terminates?
 {
     |acc|::accounting_init(@mutable bufs.acc_a);
     let ok_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 1u64, |acc|::OUTCOME_MATERIALIZED, true, 500u64, false, 0u64);
@@ -197,7 +194,6 @@ public machine test_constant_inputs_reaches_and_release(
 )
     satisfies EvaluationReceiptsTests::run
     crashes? Trap
-    terminates?
 {
     |acc|::accounting_init(@mutable bufs.acc_a);
     let rec_const: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 10u64, |acc|::OUTCOME_MATERIALIZED, true, 120u64, true, 777u64);
@@ -258,7 +254,6 @@ public machine test_accounting_append_dedup_and_order(
 )
     satisfies EvaluationReceiptsTests::run
     crashes? Trap
-    terminates?
 {
     |acc|::accounting_init(@mutable bufs.acc_a);
     |acc|::accounting_init(@mutable bufs.acc_b);
