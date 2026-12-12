@@ -827,6 +827,38 @@ fn ordered_slot_join_preserves_absence_unknown_and_captured_origins() {
         }
     }
 }
+
+#[test]
+fn slot_joins_share_supersets_and_merge_distinct_sets_of_equal_size() {
+    let key = location(1);
+    let with_origins = |sources: &[u64]| {
+        let mut state = State::default();
+        let origins = sources
+            .iter()
+            .map(|&source| Origin::Storage(location(source)))
+            .collect();
+        state.slots_mut().insert(key.clone(), Some(origins));
+        state
+    };
+    let smaller = with_origins(&[2]);
+    let larger = with_origins(&[2, 3]);
+    let mut joined = smaller.clone();
+    assert!(merge_state(std::iter::empty(), &mut joined, &larger));
+    assert!(std::ptr::eq(
+        joined.slots.get(&key).unwrap(),
+        larger.slots.get(&key).unwrap(),
+    ));
+    let retained = joined.clone();
+    assert!(!merge_state(std::iter::empty(), &mut joined, &smaller));
+    assert!(Arc::ptr_eq(&retained.slots, &joined.slots));
+
+    let overlapping = with_origins(&[3, 4]);
+    assert!(merge_state(std::iter::empty(), &mut joined, &overlapping));
+    assert_eq!(joined.slots, with_origins(&[2, 3, 4]).slots);
+    assert_eq!(retained.slots, larger.slots);
+    assert!(!merge_state(std::iter::empty(), &mut joined, &overlapping));
+}
+
 #[test]
 fn join_slot_updates_release_only_the_scratch_snapshot_before_writing() {
     let mut existing = State::default();
