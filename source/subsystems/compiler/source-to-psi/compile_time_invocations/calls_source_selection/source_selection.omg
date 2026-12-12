@@ -1,0 +1,501 @@
+// Match captured-source selection consent against the source correspondence
+// retained by a compile-time invocation.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/source_selection.rs` 1:1.
+
+public const ASSOC_OTHER: u8 = 0u8;
+public const ASSOC_CALLABLE: u8 = 1u8;
+
+public const CALLABLE_MACHINE: u8 = 0u8;
+public const CALLABLE_BOUNDARY: u8 = 1u8;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_NO_CONSENT: u8 = 1u8;
+public const SEL_ERR_SCOPE_MISMATCH: u8 = 2u8;
+public const SEL_ERR_NO_SOURCE_MAP: u8 = 3u8;
+public const SEL_ERR_NO_REQUESTER_SPAN: u8 = 4u8;
+public const SEL_ERR_CONFLICTING_DECL_SPAN: u8 = 5u8;
+public const SEL_ERR_CAPACITY: u8 = 6u8;
+
+public data SourceSpan [copy] {
+    file_id: u32;
+    start: u32;
+    end: u32;
+}
+
+public data ProofCallableRow [copy] {
+    assoc_kind: u8;
+    declaration_id: u64;
+    callable_kind: u8;
+    callable_index: u64;
+}
+
+public data SymbolProvenanceRow [copy] {
+    is_valid: bool;
+    has_span: bool;
+    span: SourceSpan;
+}
+
+public data DeclarationSpanEntry [copy] {
+    declaration_id: u64;
+    span: SourceSpan;
+}
+
+public data SelectionBuildInput [copy] {
+    has_source_consent: bool;
+    has_artifact_scope: bool;
+    artifact_scope: u64;
+    has_accepted_scope: bool;
+    accepted_scope: u64;
+    has_source_map: bool;
+    has_requester_span: bool;
+    requester_span: SourceSpan;
+    custody_identity: u64;
+    purpose: u8;
+}
+
+public data InvocationSelectionHeader [copy] {
+    status: u8;
+    custody_identity: u64;
+    requester_span: SourceSpan;
+    purpose: u8;
+    declaration_count: u64;
+}
+
+public data SpanLookupResult [copy] {
+    found: bool;
+    span: SourceSpan;
+}
+
+public data SelectionSpansResult [copy] {
+    found: bool;
+    from: SourceSpan;
+    to: SourceSpan;
+}
+
+public data ConsentRule [copy] {
+    from: SourceSpan;
+    to: SourceSpan;
+    purpose: u8;
+    allows_selection: bool;
+    allows_supplied_library: bool;
+}
+
+public machine span_eq(
+    a: SourceSpan,
+    b: SourceSpan
+) -> bool {
+    a.file_id == b.file_id && a.start == b.start && a.end == b.end
+}
+
+public machine zero_span(
+) -> SourceSpan {
+    SourceSpan { file_id: 0u32, start: 0u32, end: 0u32 }
+}
+
+machine fail_build(
+    status: u8
+) -> InvocationSelectionHeader {
+    InvocationSelectionHeader {
+        status: status,
+        custody_identity: 0u64,
+        requester_span: zero_span(),
+        purpose: PURPOSE_PRODUCT,
+        declaration_count: 0u64
+    }
+}
+
+data CollectDeclOutcome [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine collect_declarations_loop(
+    callables: @[ProofCallableRow],
+    machine_symbols: @[u64],
+    boundary_symbols: @[u64],
+    symbols: @[SymbolProvenanceRow],
+    idx: u64,
+    out: @mutable [DeclarationSpanEntry],
+    out_len: u64
+) -> CollectDeclOutcome
+    requires idx <= callables.length
+    requires out_len <= out.length
+    ensures result.count <= out.length
+    terminates by callables.length - idx
+{
+    match idx < callables.length {
+        false -> CollectDeclOutcome { ok: true, count: out_len },
+        true -> {
+            let row: ProofCallableRow = callables[idx];
+            match row.assoc_kind == ASSOC_CALLABLE {
+                false -> collect_declarations_loop(callables, machine_symbols, boundary_symbols, symbols, idx + 1u64, out, out_len),
+                true -> {
+                    let has_sym: bool = match row.callable_kind == CALLABLE_MACHINE {
+                        true -> row.callable_index < machine_symbols.length,
+                        false -> row.callable_index < boundary_symbols.length
+                    };
+                    match has_sym {
+                        false -> collect_declarations_loop(callables, machine_symbols, boundary_symbols, symbols, idx + 1u64, out, out_len),
+                        true -> {
+                            let sym: u64 = match row.callable_kind == CALLABLE_MACHINE {
+                                true -> machine_symbols[row.callable_index],
+                                false -> boundary_symbols[row.callable_index]
+                            };
+                            match sym < symbols.length {
+                                false -> collect_declarations_loop(callables, machine_symbols, boundary_symbols, symbols, idx + 1u64, out, out_len),
+                                true -> {
+                                    let prov: SymbolProvenanceRow = symbols[sym];
+                                    match prov.is_valid && prov.has_span {
+                                        false -> collect_declarations_loop(callables, machine_symbols, boundary_symbols, symbols, idx + 1u64, out, out_len),
+                                        true ->
+                                            match out_len < out.length {
+                                                false -> CollectDeclOutcome { ok: false, count: out_len },
+                                                true -> {
+                                                    out[out_len] = DeclarationSpanEntry { declaration_id: row.declaration_id, span: prov.span };
+                                                    collect_declarations_loop(
+                                                        callables,
+                                                        machine_symbols,
+                                                        boundary_symbols,
+                                                        symbols,
+                                                        idx + 1u64,
+                                                        out,
+                                                        out_len + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_decl_entry_loop(
+    arr: @mutable [DeclarationSpanEntry],
+    entry: DeclarationSpanEntry,
+    pos: u64
+)
+    requires pos < arr.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            arr[0u64] = entry;
+        },
+        false -> {
+            let prev: DeclarationSpanEntry = arr[pos - 1u64];
+            match entry.declaration_id < prev.declaration_id {
+                true -> {
+                    arr[pos] = prev;
+                    insert_decl_entry_loop(arr, entry, pos - 1u64)
+                },
+                false -> {
+                    arr[pos] = entry;
+                }
+            }
+        }
+    }
+}
+
+machine sort_declarations_loop(
+    arr: @mutable [DeclarationSpanEntry],
+    len: u64,
+    idx: u64
+)
+    requires len <= arr.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true -> {
+            let cur: DeclarationSpanEntry = arr[idx];
+            insert_decl_entry_loop(arr, cur, idx);
+            sort_declarations_loop(arr, len, idx + 1u64)
+        }
+    }
+}
+
+data DedupOutcome [copy] {
+    conflict: bool;
+    count: u64;
+}
+
+// Single-pass conflict check and in-place deduplication over sorted declaration entries.
+machine dedup_and_check_conflicts_loop(
+    arr: @mutable [DeclarationSpanEntry],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> DedupOutcome
+    requires len <= arr.length
+    requires read_idx <= len
+    requires write_idx <= len
+    ensures result.count <= len
+    terminates by len - read_idx
+{
+    match read_idx < len {
+        false -> DedupOutcome { conflict: false, count: write_idx },
+        true -> {
+            let cur: DeclarationSpanEntry = arr[read_idx];
+            match write_idx == 0u64 {
+                true -> {
+                    arr[0u64] = cur;
+                    dedup_and_check_conflicts_loop(arr, len, read_idx + 1u64, 1u64)
+                },
+                false -> {
+                    let prev: DeclarationSpanEntry = arr[write_idx - 1u64];
+                    match prev.declaration_id == cur.declaration_id {
+                        true ->
+                            match span_eq(prev.span, cur.span) {
+                                false -> DedupOutcome { conflict: true, count: 0u64 },
+                                true -> dedup_and_check_conflicts_loop(arr, len, read_idx + 1u64, write_idx)
+                            },
+                        false ->
+                            match write_idx < len {
+                                false -> DedupOutcome { conflict: false, count: write_idx },
+                                true -> {
+                                    arr[write_idx] = cur;
+                                    dedup_and_check_conflicts_loop(arr, len, read_idx + 1u64, write_idx + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `InvocationSelection::new` in `calls/source_selection.rs`.
+public machine build_invocation_selection(
+    input: SelectionBuildInput,
+    callables: @[ProofCallableRow],
+    machine_symbols: @[u64],
+    boundary_symbols: @[u64],
+    symbols: @[SymbolProvenanceRow],
+    out_declarations: @mutable [DeclarationSpanEntry]
+) -> InvocationSelectionHeader {
+    match input.has_source_consent {
+        false -> fail_build(SEL_ERR_NO_CONSENT),
+        true ->
+            match input.has_artifact_scope && input.has_accepted_scope && input.artifact_scope == input.accepted_scope {
+                false -> fail_build(SEL_ERR_SCOPE_MISMATCH),
+                true ->
+                    match input.has_source_map {
+                        false -> fail_build(SEL_ERR_NO_SOURCE_MAP),
+                        true ->
+                            match input.has_requester_span {
+                                false -> fail_build(SEL_ERR_NO_REQUESTER_SPAN),
+                                true -> {
+                                    let collected: CollectDeclOutcome = collect_declarations_loop(
+                                        callables,
+                                        machine_symbols,
+                                        boundary_symbols,
+                                        symbols,
+                                        0u64,
+                                        out_declarations,
+                                        0u64
+                                    );
+                                    match collected.ok {
+                                        false -> fail_build(SEL_ERR_CAPACITY),
+                                        true -> {
+                                            sort_declarations_loop(out_declarations, collected.count, 0u64);
+                                            let deduped: DedupOutcome = dedup_and_check_conflicts_loop(out_declarations, collected.count, 0u64, 0u64);
+                                            match deduped.conflict {
+                                                true -> fail_build(SEL_ERR_CONFLICTING_DECL_SPAN),
+                                                false ->
+                                                    InvocationSelectionHeader {
+                                                        status: SEL_OK,
+                                                        custody_identity: input.custody_identity,
+                                                        requester_span: input.requester_span,
+                                                        purpose: input.purpose,
+                                                        declaration_count: deduped.count
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine bsearch_declaration_loop(
+    declarations: @[DeclarationSpanEntry],
+    lo: u64,
+    span: u64,
+    declaration_id: u64
+) -> SpanLookupResult
+    requires lo <= declarations.length
+    requires span <= declarations.length - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> SpanLookupResult { found: false, span: zero_span() },
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < declarations.length - lo {
+                false -> SpanLookupResult { found: false, span: zero_span() },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: DeclarationSpanEntry = declarations[mid];
+                    match entry.declaration_id == declaration_id {
+                        true -> SpanLookupResult { found: true, span: entry.span },
+                        false ->
+                            match entry.declaration_id < declaration_id {
+                                true -> bsearch_declaration_loop(declarations, mid + 1u64, span_m1 - half, declaration_id),
+                                false -> bsearch_declaration_loop(declarations, lo, half, declaration_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `InvocationSelection::source`.
+public machine lookup_declaration_span(
+    declarations: @[DeclarationSpanEntry],
+    declaration_count: u64,
+    declaration_id: u64
+) -> SpanLookupResult
+    requires declaration_count <= declarations.length
+{
+    bsearch_declaration_loop(declarations, 0u64, declaration_count, declaration_id)
+}
+
+// Mirrors `InvocationSelection::selection_spans`.
+public machine resolve_selection_spans(
+    header: InvocationSelectionHeader,
+    declarations: @[DeclarationSpanEntry],
+    artifact_custody_identity: u64,
+    has_requester_decl: bool,
+    requester_decl_id: u64,
+    declaration_id: u64
+) -> SelectionSpansResult {
+    match header.status == SEL_OK && artifact_custody_identity == header.custody_identity && header.declaration_count <= declarations.length {
+        false -> SelectionSpansResult { found: false, from: zero_span(), to: zero_span() },
+        true -> {
+            let from_res: SpanLookupResult = match has_requester_decl {
+                true -> lookup_declaration_span(declarations, header.declaration_count, requester_decl_id),
+                false -> SpanLookupResult { found: true, span: header.requester_span }
+            };
+            match from_res.found {
+                false -> SelectionSpansResult { found: false, from: zero_span(), to: zero_span() },
+                true -> {
+                    let to_res: SpanLookupResult = lookup_declaration_span(declarations, header.declaration_count, declaration_id);
+                    match to_res.found {
+                        false -> SelectionSpansResult { found: false, from: zero_span(), to: zero_span() },
+                        true -> SelectionSpansResult { found: true, from: from_res.span, to: to_res.span }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine consent_allows_selection_loop(
+    rules: @[ConsentRule],
+    from: SourceSpan,
+    to: SourceSpan,
+    purpose: u8,
+    idx: u64
+) -> bool
+    requires idx <= rules.length
+    terminates by rules.length - idx
+{
+    match idx < rules.length {
+        false -> false,
+        true -> {
+            let r: ConsentRule = rules[idx];
+            match r.allows_selection && r.purpose == purpose && span_eq(r.from, from) && span_eq(r.to, to) {
+                true -> true,
+                false -> consent_allows_selection_loop(rules, from, to, purpose, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine consent_allows_supplied_library_loop(
+    rules: @[ConsentRule],
+    from: SourceSpan,
+    to: SourceSpan,
+    idx: u64
+) -> bool
+    requires idx <= rules.length
+    terminates by rules.length - idx
+{
+    match idx < rules.length {
+        false -> false,
+        true -> {
+            let r: ConsentRule = rules[idx];
+            match r.allows_supplied_library && span_eq(r.from, from) && span_eq(r.to, to) {
+                true -> true,
+                false -> consent_allows_supplied_library_loop(rules, from, to, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `InvocationSourceSelection::allows_selection`.
+public machine allows_selection(
+    header: InvocationSelectionHeader,
+    declarations: @[DeclarationSpanEntry],
+    rules: @[ConsentRule],
+    artifact_custody_identity: u64,
+    has_requester_decl: bool,
+    requester_decl_id: u64,
+    declaration_id: u64
+) -> bool {
+    let spans: SelectionSpansResult = resolve_selection_spans(
+        header,
+        declarations,
+        artifact_custody_identity,
+        has_requester_decl,
+        requester_decl_id,
+        declaration_id
+    );
+    match spans.found {
+        false -> false,
+        true -> consent_allows_selection_loop(rules, spans.from, spans.to, header.purpose, 0u64)
+    }
+}
+
+// Mirrors `InvocationSourceSelection::allows_supplied_library`.
+public machine allows_supplied_library(
+    header: InvocationSelectionHeader,
+    declarations: @[DeclarationSpanEntry],
+    rules: @[ConsentRule],
+    artifact_custody_identity: u64,
+    has_requester_decl: bool,
+    requester_decl_id: u64,
+    declaration_id: u64
+) -> bool {
+    match header.purpose == PURPOSE_BUILD {
+        false -> false,
+        true -> {
+            let spans: SelectionSpansResult = resolve_selection_spans(
+                header,
+                declarations,
+                artifact_custody_identity,
+                has_requester_decl,
+                requester_decl_id,
+                declaration_id
+            );
+            match spans.found {
+                false -> false,
+                true -> consent_allows_supplied_library_loop(rules, spans.from, spans.to, 0u64)
+            }
+        }
+    }
+}

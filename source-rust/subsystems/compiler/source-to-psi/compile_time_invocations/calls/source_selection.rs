@@ -37,41 +37,41 @@ impl<'a> InvocationSelection<'a> {
             .symbol_provenance_source_span(entry.requester)?;
         let elaboration = &entry.accepted.closure().elaboration();
         let scope = &artifact.module().scalars.scalar_applications.proof_scope;
-        let mut declarations = scope
-            .callables
-            .iter()
-            .filter_map(|(_, association)| {
-                let ProofCallableAssociation::Callable {
-                    declaration,
-                    callable,
-                } = association
-                else {
-                    return None;
-                };
-                let symbol = match callable {
-                    TargetMachineCallable::Machine(machine) => elaboration.machines.get(*machine),
-                    TargetMachineCallable::Boundary(boundary) => {
-                        elaboration.boundaries.get(*boundary)
-                    }
-                }?;
-                source
-                    .symbols
-                    .symbols()
-                    .nodes()
-                    .is_valid(*symbol)
-                    .then(|| source.symbols.symbol_provenance_source_span(*symbol))
-                    .flatten()
-                    .map(|span| (*declaration, span))
-            })
-            .collect::<Vec<_>>();
-        declarations.sort_unstable_by_key(|(declaration, _)| declaration.0);
-        if declarations
-            .windows(2)
-            .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1)
-        {
-            return None;
+        let mut declarations = Vec::with_capacity(scope.callables.len());
+        for (_, association) in scope.callables.iter() {
+            let ProofCallableAssociation::Callable {
+                declaration,
+                callable,
+            } = association
+            else {
+                continue;
+            };
+            let Some(symbol) = (match callable {
+                TargetMachineCallable::Machine(machine) => elaboration.machines.get(*machine),
+                TargetMachineCallable::Boundary(boundary) => elaboration.boundaries.get(*boundary),
+            }) else {
+                continue;
+            };
+            if source.symbols.symbols().nodes().is_valid(*symbol)
+                && let Some(span) = source.symbols.symbol_provenance_source_span(*symbol)
+            {
+                declarations.push((*declaration, span));
+            }
         }
-        declarations.dedup_by_key(|(declaration, _)| *declaration);
+        declarations.sort_unstable_by_key(|(declaration, _)| declaration.0);
+        let mut write = 0usize;
+        for read in 0..declarations.len() {
+            let entry = declarations[read];
+            if write > 0 && declarations[write - 1].0 == entry.0 {
+                if declarations[write - 1].1 != entry.1 {
+                    return None;
+                }
+                continue;
+            }
+            declarations[write] = entry;
+            write += 1;
+        }
+        declarations.truncate(write);
         Some(Self {
             entry,
             identity: artifact.custody_identity(),

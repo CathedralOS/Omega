@@ -1,0 +1,8 @@
+use source_selection_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_compile_time_calls_source_selection" };
+    _ = builder.tests.group::<|test|::CompileTimeCallsSourceSelectionTests::run>();
+}
