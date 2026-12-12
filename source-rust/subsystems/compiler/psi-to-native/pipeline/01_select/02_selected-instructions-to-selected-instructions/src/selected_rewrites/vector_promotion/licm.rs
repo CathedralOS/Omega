@@ -457,21 +457,23 @@ pub(super) fn build_pointer_origins(
         }
     }
 
-    for _ in 0..4 {
-        let prev_len = origins.len();
-        for &(src, dst, byte_offset) in &prop_edges {
-            if byte_offset == 0 {
-                if let Some(&orig) = origins.get(&src) {
-                    origins.insert(dst, orig);
+    if !prop_edges.is_empty() && origins.len() > 0 {
+        for _ in 0..4 {
+            let prev_len = origins.len();
+            for &(src, dst, byte_offset) in &prop_edges {
+                if byte_offset == 0 {
+                    if let Some(&orig) = origins.get(&src) {
+                        origins.insert(dst, orig);
+                    }
+                } else if let Some(&(root, off)) = origins.get(&src)
+                    && let Some(sum) = off.checked_add(byte_offset)
+                {
+                    origins.insert(dst, (root, sum));
                 }
-            } else if let Some(&(root, off)) = origins.get(&src)
-                && let Some(sum) = off.checked_add(byte_offset)
-            {
-                origins.insert(dst, (root, sum));
             }
-        }
-        if origins.len() == prev_len {
-            break;
+            if origins.len() == prev_len {
+                break;
+            }
         }
     }
 
@@ -582,6 +584,7 @@ fn analyze_loop_writes(
         written_places: Vec::new(),
         written_descriptor_places: Vec::new(),
     };
+    let has_mem_accesses = !function.memory_accesses.is_empty();
     let mut loop_inst_ids = StampSet::new();
 
     let record_ptr_write = |ptr: VirtualRegisterId, summary: &mut LoopWriteSummary| {
@@ -610,7 +613,9 @@ fn analyze_loop_writes(
 
     for &b in ordered_loop_blocks {
         for inst in &function.blocks[b].instructions {
-            loop_inst_ids.insert(inst.id.0);
+            if has_mem_accesses {
+                loop_inst_ids.insert(inst.id.0);
+            }
             if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
                 summary.has_any_write = true;
                 match slot {
@@ -771,7 +776,7 @@ fn compute_loop_peak_class_live(
     in_loop: &[bool],
     ordered: &[usize],
     doms: &Dominators,
-    succs: &[Vec<usize>],
+    succs: &FlatBlockGraph,
     blocks_sorted: bool,
     block_index_by_id: &StampMap<usize>,
     class_vreg_ordinal: &StampMap<usize>,
@@ -836,7 +841,7 @@ fn compute_loop_peak_class_live(
     let mut exit_reachable: Vec<usize> = Vec::new();
     let mut worklist: Vec<usize> = Vec::new();
     for &b in ordered {
-        for &s in &succs[b] {
+        for &s in succs.neighbors(b) {
             if !in_loop[s] && !exit_seen[s] {
                 exit_seen[s] = true;
                 exit_reachable.push(s);
@@ -845,7 +850,7 @@ fn compute_loop_peak_class_live(
         }
     }
     while let Some(u) = worklist.pop() {
-        for &v in &succs[u] {
+        for &v in succs.neighbors(u) {
             if !in_loop[v] && !exit_seen[v] {
                 exit_seen[v] = true;
                 exit_reachable.push(v);
@@ -992,7 +997,7 @@ fn compute_loop_peak_class_live(
             } else {
                 scratch_out.fill(0);
             }
-            for &s in &succs[b] {
+            for &s in succs.neighbors(b) {
                 let s_loc = block_to_local[s];
                 if s_loc == usize::MAX {
                     continue;
@@ -1079,13 +1084,30 @@ impl Dominators {
     }
 }
 
-/// Computes block dominator bitsets in a single flat contiguous buffer.
-fn compute_dominators(
+/// Flat CSR adjacency lists for CFG blocks (2 Vecs instead of `num_blocks` heap Vecs).
+struct FlatBlockGraph {
+    offsets: Vec<usize>,
+    targets: Vec<usize>,
+}
+
+impl FlatBlockGraph {
+    #[inline]
+    fn neighbors(&self, block: usize) -> &[usize] {
+        let start = self.offsets[block];
+        let end = self.offsets[block + 1];
+        &self.targets[start..end]
+    }
+}
+
+/// Computes block dominator bitsets in a single flat contiguous buffer,
+/// returning `None` immediately when DFS reverse postorder proves the reachable
+/// CFG is acyclic (no backedge `u -> v` with `rpo_pos[v] <= rpo_pos[u]`).
+fn compute_dominators_if_cyclic(
     num_blocks: usize,
     entry_idx: usize,
-    preds: &[Vec<usize>],
-    succs: &[Vec<usize>],
-) -> Dominators {
+    preds: &FlatBlockGraph,
+    succs: &FlatBlockGraph,
+) -> Option<Dominators> {
     let words = num_blocks.div_ceil(64);
     let all_ones_tail = if num_blocks.is_multiple_of(64) {
         u64::MAX
@@ -1093,7 +1115,7 @@ fn compute_dominators(
         (1u64 << (num_blocks % 64)) - 1
     };
 
-    // Reverse postorder from entry_idx for fast convergence.
+    // Reverse postorder from entry_idx for fast convergence and DAG check.
     let mut visited = vec![false; num_blocks];
     let mut rpo = Vec::with_capacity(num_blocks);
     let mut stack: Vec<(usize, bool)> = vec![(entry_idx, false)];
@@ -1107,13 +1129,28 @@ fn compute_dominators(
         }
         visited[u] = true;
         stack.push((u, true));
-        for &v in &succs[u] {
+        for &v in succs.neighbors(u) {
             if !visited[v] {
                 stack.push((v, false));
             }
         }
     }
     rpo.reverse();
+
+    let mut rpo_pos = vec![usize::MAX; num_blocks];
+    for (pos, &block) in rpo.iter().enumerate() {
+        rpo_pos[block] = pos;
+    }
+    let has_backedge = rpo.iter().any(|&u| {
+        let u_pos = rpo_pos[u];
+        succs
+            .neighbors(u)
+            .iter()
+            .any(|&v| visited[v] && rpo_pos[v] <= u_pos)
+    });
+    if !has_backedge {
+        return None;
+    }
 
     let mut bits = vec![u64::MAX; num_blocks * words];
     if words > 0 {
@@ -1135,7 +1172,7 @@ fn compute_dominators(
                 continue;
             }
             let mut first = true;
-            for &p in &preds[b] {
+            for &p in preds.neighbors(b) {
                 if !visited[p] {
                     continue;
                 }
@@ -1163,7 +1200,7 @@ fn compute_dominators(
             break;
         }
     }
-    Dominators { words, bits }
+    Some(Dominators { words, bits })
 }
 
 #[inline]
@@ -1211,9 +1248,12 @@ pub(super) fn hoist_loop_invariants(
         return false;
     };
 
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); num_blocks];
-    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); num_blocks];
-    for (u, block) in function.blocks.iter().enumerate() {
+    // Build flat CSR successor and predecessor graphs (4 Vecs total).
+    let mut succ_offsets = Vec::with_capacity(num_blocks + 1);
+    let mut succ_targets = Vec::with_capacity(num_blocks * 2);
+    let mut pred_counts = vec![0usize; num_blocks];
+    for block in &function.blocks {
+        succ_offsets.push(succ_targets.len());
         for succ in terminator_successors(&block.terminator) {
             if let Some(v) = lookup_block_pos(
                 &function.blocks,
@@ -1221,34 +1261,62 @@ pub(super) fn hoist_loop_invariants(
                 &block_index_by_id,
                 succ.block,
             ) {
-                succs[u].push(v);
-                preds[v].push(u);
+                succ_targets.push(v);
+                pred_counts[v] += 1;
             }
         }
     }
+    succ_offsets.push(succ_targets.len());
+    let mut pred_offsets = Vec::with_capacity(num_blocks + 1);
+    let mut total_preds = 0usize;
+    for &count in &pred_counts {
+        pred_offsets.push(total_preds);
+        total_preds += count;
+    }
+    pred_offsets.push(total_preds);
+    let mut pred_sources = vec![0usize; total_preds];
+    pred_counts.copy_from_slice(&pred_offsets[..num_blocks]);
+    for u in 0..num_blocks {
+        for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
+            let slot = pred_counts[v];
+            pred_sources[slot] = u;
+            pred_counts[v] = slot + 1;
+        }
+    }
+    let succs = FlatBlockGraph {
+        offsets: succ_offsets,
+        targets: succ_targets,
+    };
+    let preds = FlatBlockGraph {
+        offsets: pred_offsets,
+        targets: pred_sources,
+    };
 
-    let doms = compute_dominators(num_blocks, entry_idx, &preds, &succs);
+    let Some(doms) = compute_dominators_if_cyclic(num_blocks, entry_idx, &preds, &succs) else {
+        return false;
+    };
 
     // Collect natural loops keyed by header block index, ordered innermost-first.
     let mut loops_by_header: Vec<(usize, Vec<bool>, Vec<usize>)> = Vec::new();
+    let mut worklist: Vec<usize> = Vec::new();
     for h in 0..num_blocks {
-        let back_sources: Vec<usize> = preds[h]
-            .iter()
-            .copied()
-            .filter(|&p| dominates(&doms, h, p))
-            .collect();
-        if back_sources.is_empty() {
+        worklist.clear();
+        for &p in preds.neighbors(h) {
+            if dominates(&doms, h, p) {
+                worklist.push(p);
+            }
+        }
+        if worklist.is_empty() {
             continue;
         }
         let mut in_loop = vec![false; num_blocks];
         in_loop[h] = true;
         let mut ordered = vec![h];
-        let mut worklist = back_sources;
         while let Some(u) = worklist.pop() {
             if !in_loop[u] {
                 in_loop[u] = true;
                 ordered.push(u);
-                for &p in &preds[u] {
+                for &p in preds.neighbors(u) {
                     if !in_loop[p] {
                         worklist.push(p);
                     }
@@ -1364,16 +1432,22 @@ pub(super) fn hoist_loop_invariants(
 
     for (header, in_loop, ordered_blocks) in loops_by_header {
         // Require a unique non-loop predecessor `preheader` that unconditionally jumps to `header`.
-        let outside_preds: Vec<usize> = preds[header]
-            .iter()
-            .copied()
-            .filter(|&p| !in_loop[p])
-            .collect();
-        if outside_preds.len() != 1 {
+        let mut outside_pred = None;
+        let mut outside_count = 0usize;
+        for &p in preds.neighbors(header) {
+            if !in_loop[p] {
+                outside_pred = Some(p);
+                outside_count += 1;
+                if outside_count > 1 {
+                    break;
+                }
+            }
+        }
+        if outside_count != 1 {
             continue;
         }
-        let preheader = outside_preds[0];
-        if succs[preheader].len() != 1
+        let preheader = outside_pred.expect("checked count == 1 above");
+        if succs.neighbors(preheader).len() != 1
             || !matches!(
                 function.blocks[preheader].terminator,
                 SelectedTerminator::Jump { .. }
@@ -1434,29 +1508,36 @@ pub(super) fn hoist_loop_invariants(
                 }
             }
             if !candidates.is_empty() {
-                let back_preds: Vec<usize> = preds[header]
-                    .iter()
-                    .copied()
-                    .filter(|&p| in_loop[p])
-                    .collect();
+                let mut has_back_pred = false;
+                for &p in preds.neighbors(header) {
+                    if in_loop[p] {
+                        has_back_pred = true;
+                        break;
+                    }
+                }
                 for (param, outside) in candidates {
-                    let all_self = !back_preds.is_empty()
-                        && back_preds.iter().all(|&bp| {
-                            terminator_successors(&function.blocks[bp].terminator)
-                                .into_iter()
-                                .filter(|s| s.block == header_id)
-                                .all(|s| {
-                                    s.bindings.iter().any(|b| {
-                                        matches!(
-                                            b.transport,
-                                            SelectedValueTransport::Registers {
-                                                argument,
-                                                parameter,
-                                            } if parameter == param && argument == param
-                                        )
+                    let all_self = has_back_pred
+                        && preds
+                            .neighbors(header)
+                            .iter()
+                            .copied()
+                            .filter(|&p| in_loop[p])
+                            .all(|bp| {
+                                terminator_successors(&function.blocks[bp].terminator)
+                                    .into_iter()
+                                    .filter(|s| s.block == header_id)
+                                    .all(|s| {
+                                        s.bindings.iter().any(|b| {
+                                            matches!(
+                                                b.transport,
+                                                SelectedValueTransport::Registers {
+                                                    argument,
+                                                    parameter,
+                                                } if parameter == param && argument == param
+                                            )
+                                        })
                                     })
-                                })
-                        });
+                            });
                     if all_self {
                         invariant_header_params.insert(param.0, outside);
                         invariant_header_param_list.push((param, outside));
