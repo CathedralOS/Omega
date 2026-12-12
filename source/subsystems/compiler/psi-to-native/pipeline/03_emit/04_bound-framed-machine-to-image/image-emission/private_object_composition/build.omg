@@ -1,0 +1,8 @@
+use private_object_composition_test.omg as test_suite;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_private_object_composition" };
+    _ = builder.tests.group::<|test_suite|::PrivateObjectCompositionTests::run>();
+}

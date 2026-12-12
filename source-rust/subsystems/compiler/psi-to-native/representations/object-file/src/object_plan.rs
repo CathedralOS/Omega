@@ -563,9 +563,163 @@ pub const fn relocation_kind_tag(kind: RelocationKind) -> u8 {
 
 #[derive(Default)]
 struct ImportRelocationIndexes {
-    imports_by_digest: Option<Vec<(target::ImportLocatorIdentityDigest, usize)>>,
-    symbols_by_name: Option<Vec<ObjectSymbolHandle>>,
+    imports_by_digest: Option<FlatImportDigestIndex>,
+    symbols_by_name: Option<FlatSymbolNameIndex>,
     callbacks_by_identity: Option<Vec<(MachineFunctionIdentity, ObjectSymbolHandle)>>,
+}
+
+struct FlatImportDigestIndex {
+    buckets: Vec<usize>,
+    entry_count: usize,
+}
+
+impl FlatImportDigestIndex {
+    fn from_object(object: &ObjectPlan) -> Self {
+        let count = object.layout.normalized_imports.len();
+        let bucket_count = (count.saturating_mul(2)).max(16).next_power_of_two();
+        let mut index = Self {
+            buckets: vec![usize::MAX; bucket_count],
+            entry_count: 0,
+        };
+        for (ordinal, import) in object.layout.normalized_imports.iter().enumerate() {
+            index.insert_without_grow(import.locator.identity_digest(), ordinal);
+        }
+        index
+    }
+
+    fn hash_digest(digest: target::ImportLocatorIdentityDigest) -> usize {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in digest.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        (hash ^ (hash >> 32)) as usize
+    }
+
+    fn insert_without_grow(&mut self, digest: target::ImportLocatorIdentityDigest, ordinal: usize) {
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_digest(digest) & mask;
+        while self.buckets[bucket_index] != usize::MAX {
+            bucket_index = (bucket_index + 1) & mask;
+        }
+        self.buckets[bucket_index] = ordinal;
+        self.entry_count += 1;
+    }
+
+    fn grow_if_needed(&mut self, object: &ObjectPlan) {
+        if (self.entry_count + 1) * 2 <= self.buckets.len() {
+            return;
+        }
+        let new_bucket_count = (self.buckets.len().saturating_mul(2)).max(16);
+        self.buckets.clear();
+        self.buckets.resize(new_bucket_count, usize::MAX);
+        self.entry_count = 0;
+        for (ordinal, import) in object.layout.normalized_imports.iter().enumerate() {
+            self.insert_without_grow(import.locator.identity_digest(), ordinal);
+        }
+    }
+
+    fn find(
+        &self,
+        object: &ObjectPlan,
+        digest: target::ImportLocatorIdentityDigest,
+        locator: target::NormalizedImportLocatorRef<'_>,
+    ) -> Option<ObjectSymbolHandle> {
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_digest(digest) & mask;
+        loop {
+            let ordinal = self.buckets[bucket_index];
+            if ordinal == usize::MAX {
+                return None;
+            }
+            let import = &object.layout.normalized_imports[ordinal];
+            if import.locator.identity_digest() == digest && import.locator.as_ref() == locator {
+                return Some(import.symbol);
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
+
+    fn insert(
+        &mut self,
+        object: &ObjectPlan,
+        digest: target::ImportLocatorIdentityDigest,
+        ordinal: usize,
+    ) {
+        self.grow_if_needed(object);
+        self.insert_without_grow(digest, ordinal);
+    }
+}
+
+struct FlatSymbolNameIndex {
+    buckets: Vec<Option<ObjectSymbolHandle>>,
+    entry_count: usize,
+}
+
+impl FlatSymbolNameIndex {
+    fn from_object(object: &ObjectPlan) -> Self {
+        let count = object.layout.symbols.len();
+        let bucket_count = (count.saturating_mul(2)).max(16).next_power_of_two();
+        let mut index = Self {
+            buckets: vec![None; bucket_count],
+            entry_count: 0,
+        };
+        for (handle, symbol) in object.layout.symbols.iter() {
+            index.insert_without_grow(&symbol.name, handle);
+        }
+        index
+    }
+
+    fn hash_name(name: &str) -> usize {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in name.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        (hash ^ (hash >> 32)) as usize
+    }
+
+    fn insert_without_grow(&mut self, name: &str, handle: ObjectSymbolHandle) {
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_name(name) & mask;
+        while self.buckets[bucket_index].is_some() {
+            bucket_index = (bucket_index + 1) & mask;
+        }
+        self.buckets[bucket_index] = Some(handle);
+        self.entry_count += 1;
+    }
+
+    fn grow_if_needed(&mut self, object: &ObjectPlan) {
+        if (self.entry_count + 1) * 2 <= self.buckets.len() {
+            return;
+        }
+        let new_bucket_count = (self.buckets.len().saturating_mul(2)).max(16);
+        self.buckets.clear();
+        self.buckets.resize(new_bucket_count, None);
+        self.entry_count = 0;
+        for (handle, symbol) in object.layout.symbols.iter() {
+            self.insert_without_grow(&symbol.name, handle);
+        }
+    }
+
+    fn contains_name(&self, object: &ObjectPlan, name: &str) -> bool {
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_name(name) & mask;
+        loop {
+            let Some(handle) = self.buckets[bucket_index] else {
+                return false;
+            };
+            if object.layout.symbols.get(handle).name == name {
+                return true;
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, object: &ObjectPlan, name: &str, handle: ObjectSymbolHandle) {
+        self.grow_if_needed(object);
+        self.insert_without_grow(name, handle);
+    }
 }
 
 impl ImportRelocationIndexes {
@@ -612,60 +766,26 @@ impl ImportRelocationIndexes {
         locator: target::NormalizedImportLocatorRef<'_>,
     ) -> Result<ObjectSymbolHandle, ImportRelocationError> {
         let digest = locator.identity_digest();
-        let import_index = self.imports_by_digest.get_or_insert_with(|| {
-            let mut entries: Vec<(target::ImportLocatorIdentityDigest, usize)> = object
-                .layout
-                .normalized_imports
-                .iter()
-                .enumerate()
-                .map(|(ordinal, import)| (import.locator.identity_digest(), ordinal))
-                .collect();
-            if !entries.is_sorted_by_key(|(entry_digest, _)| *entry_digest) {
-                entries.sort_unstable_by_key(|(entry_digest, _)| *entry_digest);
-            }
-            entries
-        });
-        let start = import_index.partition_point(|(entry_digest, _)| *entry_digest < digest);
-        for &(entry_digest, ordinal) in &import_index[start..] {
-            if entry_digest != digest {
-                break;
-            }
-            if object.layout.normalized_imports[ordinal].locator.as_ref() == locator {
-                return Ok(object.layout.normalized_imports[ordinal].symbol);
-            }
+        let import_index = self
+            .imports_by_digest
+            .get_or_insert_with(|| FlatImportDigestIndex::from_object(object));
+        if let Some(symbol) = import_index.find(object, digest, locator) {
+            return Ok(symbol);
         }
         let name = crate::normalized_import_symbol_name(locator);
-        let symbols_by_name = self.symbols_by_name.get_or_insert_with(|| {
-            let mut handles: Vec<ObjectSymbolHandle> = object
-                .layout
-                .symbols
-                .iter()
-                .map(|(handle, _)| handle)
-                .collect();
-            handles.sort_unstable_by(|&lhs, &rhs| {
-                object
-                    .layout
-                    .symbols
-                    .get(lhs)
-                    .name
-                    .cmp(&object.layout.symbols.get(rhs).name)
-            });
-            handles
-        });
-        let name_insert_pos = match symbols_by_name
-            .binary_search_by(|&handle| object.layout.symbols.get(handle).name.as_str().cmp(&name))
-        {
-            Ok(_) => {
-                return Err(ImportRelocationError::Mismatch(
-                    "fragment import symbol name collision",
-                ));
-            }
-            Err(pos) => pos,
-        };
+        let symbols_by_name = self
+            .symbols_by_name
+            .get_or_insert_with(|| FlatSymbolNameIndex::from_object(object));
+        if symbols_by_name.contains_name(object, &name) {
+            return Err(ImportRelocationError::Mismatch(
+                "fragment import symbol name collision",
+            ));
+        }
         let new_ordinal = object.layout.normalized_imports.len();
         let symbol = object.layout.insert_normalized_import(name, locator);
-        symbols_by_name.insert(name_insert_pos, symbol);
-        import_index.insert(start, (digest, new_ordinal));
+        let inserted_name = object.layout.symbols.get(symbol).name.as_str();
+        symbols_by_name.insert(object, inserted_name, symbol);
+        import_index.insert(object, digest, new_ordinal);
         Ok(symbol)
     }
 }

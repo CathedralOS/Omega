@@ -1,0 +1,457 @@
+// Private function object composition rules: transitive demand closure, custody checks,
+// 16-byte section alignment, symbol remapping, and function-definition completeness.
+// Ported 1:1 from `image-emission/src/object/private_object_composition.rs`.
+
+public const COMP_OK: u32 = 0u32;
+public const COMP_ERR_NOT_UNLINKED_ROOT: u32 = 1u32;
+public const COMP_ERR_MISSING_DEFINITION: u32 = 2u32;
+public const COMP_ERR_CUSTODY_MISMATCH: u32 = 3u32;
+public const COMP_ERR_WINDOWS_HELPER_DISAGREEMENT: u32 = 4u32;
+public const COMP_ERR_UNRESOLVED_NON_PRIVATE_SYMBOL: u32 = 5u32;
+public const COMP_ERR_UNSUPPORTED_SECTION: u32 = 6u32;
+public const COMP_ERR_OVERFLOW: u32 = 7u32;
+public const COMP_ERR_MISSING_SYMBOL_BINDING: u32 = 8u32;
+public const COMP_ERR_SYMBOL_MISSING: u32 = 9u32;
+
+public const SECTION_NONE: u32 = 0u32;
+public const SECTION_TEXT: u32 = 1u32;
+public const SECTION_DATA: u32 = 2u32;
+public const SECTION_OTHER: u32 = 3u32;
+
+public const SYMBOL_KIND_OBJECT: u32 = 1u32;
+public const SYMBOL_KIND_FUNCTION: u32 = 2u32;
+public const SYMBOL_KIND_IMPORT: u32 = 3u32;
+
+public const MAX_COMPOSITION_DEMANDS: u64 = 16u64;
+public const MAX_PRIVATE_REFS_PER_BODY: u64 = 4u64;
+
+public data AlignmentResult [copy] {
+    status: u32;
+    padding: u64;
+    aligned_offset: u64;
+}
+
+public data SectionOffsetResult [copy] {
+    status: u32;
+    offset: u64;
+}
+
+public data SymbolPlanRow [copy] {
+    valid: bool;
+    kind: u32;
+    section: u32;
+}
+
+public data FunctionSymbolRow [copy] {
+    symbol_index: u64;
+}
+
+public data SymbolBindingRow [copy] {
+    local_handle: u64;
+    linked_handle: u64;
+}
+
+public data RemapResult [copy] {
+    status: u32;
+    linked_handle: u64;
+}
+
+public data RootObjectSummary [copy] {
+    target_id: u32;
+    profile_id: u32;
+    has_composition_source: bool;
+    existing_private_count: u64;
+    has_windows_internet: bool;
+    windows_internet_hash: u64;
+    demand_len: u64;
+    demands: [u64; 4];
+}
+
+public data PrivateObjectSummary [copy] {
+    identity: u64;
+    has_callback_thunk_placement_index: bool;
+    target_id: u32;
+    profile_id: u32;
+    has_hosted_entry: bool;
+    has_physical_entry: bool;
+    has_composition_source: bool;
+    existing_private_count: u64;
+    has_windows_internet: bool;
+    windows_internet_hash: u64;
+    demand_len: u64;
+    demands: [u64; 4];
+}
+
+// Mirrors `private_object_composition.rs::align_section` padding arithmetic.
+public machine align_16_section_offset(
+    section: u32,
+    current_len: u64
+) -> AlignmentResult {
+    match section == SECTION_TEXT || section == SECTION_DATA {
+        false -> AlignmentResult {
+                status: COMP_ERR_UNSUPPORTED_SECTION,
+                padding: 0u64,
+                aligned_offset: 0u64
+            },
+        true -> {
+            let rem: u64 = current_len % 16u64;
+            let padding: u64 = match rem == 0u64 {
+                true -> 0u64,
+                false -> 16u64 - rem
+            };
+            match current_len <= 18446744073709551615u64 - padding {
+                false -> AlignmentResult {
+                        status: COMP_ERR_OVERFLOW,
+                        padding: 0u64,
+                        aligned_offset: 0u64
+                    },
+                true -> AlignmentResult {
+                        status: COMP_OK,
+                        padding: padding,
+                        aligned_offset: current_len + padding
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `private_object_composition.rs::section_offset`.
+public machine section_relocation_offset(
+    section: u32,
+    text_offset: u64,
+    data_offset: u64
+) -> SectionOffsetResult {
+    match section == SECTION_TEXT {
+        true -> SectionOffsetResult { status: COMP_OK, offset: text_offset },
+        false ->
+            match section == SECTION_DATA {
+                true -> SectionOffsetResult { status: COMP_OK, offset: data_offset },
+                false ->
+                    match section == SECTION_NONE {
+                        true -> SectionOffsetResult { status: COMP_ERR_UNRESOLVED_NON_PRIVATE_SYMBOL, offset: 0u64 },
+                        false -> SectionOffsetResult { status: COMP_ERR_UNSUPPORTED_SECTION, offset: 0u64 }
+                    }
+            }
+    }
+}
+
+// Mirrors `private_object_composition.rs::remap`.
+public machine remap_symbol_handle(
+    bindings: @[SymbolBindingRow],
+    local_handle: u64
+) -> RemapResult {
+    scan(bindings, 0u64, local_handle)
+
+    machine scan(
+        bindings: @[SymbolBindingRow],
+        binding_index: u64,
+        local_handle: u64
+    ) -> RemapResult
+        requires binding_index <= bindings.length
+        terminates by bindings.length - binding_index
+    {
+        transition binding_index < bindings.length {
+            false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
+            true -> {
+                let row: SymbolBindingRow = bindings[binding_index];
+                transition row.local_handle == local_handle {
+                    true -> RemapResult { status: COMP_OK, linked_handle: row.linked_handle },
+                    false -> scan(bindings, binding_index + 1u64, local_handle)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `private_object_composition.rs::require_definitions`.
+public machine require_definitions(
+    symbols: @[SymbolPlanRow],
+    function_symbols: @[FunctionSymbolRow]
+) -> u32 {
+    scan(symbols, function_symbols, 0u64)
+
+    machine scan(
+        symbols: @[SymbolPlanRow],
+        function_symbols: @[FunctionSymbolRow],
+        row_index: u64
+    ) -> u32
+        requires row_index <= function_symbols.length
+        terminates by function_symbols.length - row_index
+    {
+        transition row_index < function_symbols.length {
+            false -> COMP_OK,
+            true -> {
+                let sym_index: u64 = function_symbols[row_index].symbol_index;
+                transition sym_index < symbols.length {
+                    false -> COMP_ERR_SYMBOL_MISSING,
+                    true -> {
+                        let sym: SymbolPlanRow = symbols[sym_index];
+                        transition sym.valid {
+                            false -> COMP_ERR_SYMBOL_MISSING,
+                            true -> {
+                                transition sym.kind == SYMBOL_KIND_FUNCTION && sym.section == SECTION_TEXT {
+                                    false -> COMP_ERR_MISSING_DEFINITION,
+                                    true -> scan(symbols, function_symbols, row_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine demand_list_contains(
+    demands: @[u64; 16],
+    demand_len: u64,
+    identity: u64
+) -> bool
+    requires demand_len <= MAX_COMPOSITION_DEMANDS
+{
+    scan(demands, 0u64, demand_len, identity)
+
+    machine scan(
+        demands: @[u64; 16],
+        demand_index: u64,
+        demand_len: u64,
+        identity: u64
+    ) -> bool
+        requires demand_index <= demand_len && demand_len <= MAX_COMPOSITION_DEMANDS
+        terminates by demand_len - demand_index
+    {
+        transition demand_index < demand_len {
+            false -> false,
+            true -> {
+                transition demands[demand_index] == identity {
+                    true -> true,
+                    false -> scan(demands, demand_index + 1u64, demand_len, identity)
+                }
+            }
+        }
+    }
+}
+
+machine find_private_object_index(
+    private_objects: @[PrivateObjectSummary],
+    identity: u64
+) -> u64 {
+    scan(private_objects, 0u64, identity)
+
+    machine scan(
+        private_objects: @[PrivateObjectSummary],
+        object_index: u64,
+        identity: u64
+    ) -> u64
+        requires object_index <= private_objects.length
+        terminates by private_objects.length - object_index
+    {
+        transition object_index < private_objects.length {
+            false -> private_objects.length,
+            true -> {
+                transition private_objects[object_index].identity == identity {
+                    true -> object_index,
+                    false -> scan(private_objects, object_index + 1u64, identity)
+                }
+            }
+        }
+    }
+}
+
+machine append_unique_demands(
+    demands: @mutable [u64; 16],
+    demand_len: u64,
+    refs: @[u64; 4],
+    ref_len: u64
+) -> u64
+    requires demand_len <= MAX_COMPOSITION_DEMANDS && ref_len <= MAX_PRIVATE_REFS_PER_BODY
+    ensures result <= MAX_COMPOSITION_DEMANDS
+{
+    append_one(demands, demand_len, refs, 0u64, ref_len)
+
+    machine append_one(
+        demands: @mutable [u64; 16],
+        demand_len: u64,
+        refs: @[u64; 4],
+        ref_index: u64,
+        ref_len: u64
+    ) -> u64
+        requires demand_len <= MAX_COMPOSITION_DEMANDS && ref_index <= ref_len && ref_len <= MAX_PRIVATE_REFS_PER_BODY
+        ensures result <= MAX_COMPOSITION_DEMANDS
+        terminates by ref_len - ref_index
+    {
+        transition ref_index < ref_len {
+            false -> demand_len,
+            true -> {
+                let candidate: u64 = refs[ref_index];
+                let already_present: bool = demand_list_contains(demands, demand_len, candidate);
+                transition !already_present && demand_len < MAX_COMPOSITION_DEMANDS {
+                    true -> {
+                        demands[demand_len] = candidate;
+                        append_one(demands, demand_len + 1u64, refs, ref_index + 1u64, ref_len)
+                    },
+                    false -> append_one(demands, demand_len, refs, ref_index + 1u64, ref_len)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the demand-closure, custody, and Windows-helper agreement checks of
+// `private_object_composition.rs::compose_private_function_objects`.
+public machine validate_private_object_composition(
+    root: @RootObjectSummary,
+    private_objects: @[PrivateObjectSummary]
+) -> u32 {
+    transition private_objects.length == 0u64 {
+        true -> COMP_OK,
+        false -> {
+            transition root.has_composition_source || root.existing_private_count != 0u64 {
+                true -> COMP_ERR_NOT_UNLINKED_ROOT,
+                false -> {
+                    mutable demands: [u64; 16] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    let clamped_root_demands: u64 = match root.demand_len <= MAX_PRIVATE_REFS_PER_BODY {
+                        true -> root.demand_len,
+                        false -> MAX_PRIVATE_REFS_PER_BODY
+                    };
+                    let initial_demand_len: u64 = append_unique_demands(@mutable demands, 0u64, @root.demands, clamped_root_demands);
+                    let closed_len: u64 = expand_demands(@mutable demands, 0u64, initial_demand_len, private_objects);
+                    transition closed_len > MAX_COMPOSITION_DEMANDS {
+                        true -> COMP_ERR_MISSING_DEFINITION,
+                        false -> {
+                            let custody_status: u32 = check_private_custody(root, private_objects, @demands, closed_len, 0u64);
+                            transition custody_status != COMP_OK {
+                                true -> custody_status,
+                                false -> check_windows_helper_agreement(private_objects, 0u64, root.has_windows_internet, root.windows_internet_hash)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Returns closed demand_len (<= MAX_COMPOSITION_DEMANDS) on success, or MAX_COMPOSITION_DEMANDS + 1 on missing definition.
+    machine expand_demands(
+        demands: @mutable [u64; 16],
+        next_demand: u64,
+        demand_len: u64,
+        private_objects: @[PrivateObjectSummary]
+    ) -> u64
+        requires next_demand <= demand_len && demand_len <= MAX_COMPOSITION_DEMANDS
+        terminates by MAX_COMPOSITION_DEMANDS - next_demand
+    {
+        transition next_demand < demand_len {
+            false -> demand_len,
+            true -> {
+                let wanted: u64 = demands[next_demand];
+                let found_index: u64 = find_private_object_index(private_objects, wanted);
+                transition found_index < private_objects.length {
+                    false -> {
+                        MAX_COMPOSITION_DEMANDS + 1u64
+                    },
+                    true -> {
+                        let priv_obj: PrivateObjectSummary = private_objects[found_index];
+                        let clamped_refs: u64 = match priv_obj.demand_len <= MAX_PRIVATE_REFS_PER_BODY {
+                            true -> priv_obj.demand_len,
+                            false -> MAX_PRIVATE_REFS_PER_BODY
+                        };
+                        let updated_len: u64 = append_unique_demands(demands, demand_len, @priv_obj.demands, clamped_refs);
+                        transition next_demand + 1u64 <= updated_len {
+                            true -> expand_demands(demands, next_demand + 1u64, updated_len, private_objects),
+                            false -> updated_len
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_private_custody(
+        root: @RootObjectSummary,
+        private_objects: @[PrivateObjectSummary],
+        demands: @[u64; 16],
+        demand_len: u64,
+        object_index: u64
+    ) -> u32
+        requires demand_len <= MAX_COMPOSITION_DEMANDS && object_index <= private_objects.length
+        terminates by private_objects.length - object_index
+    {
+        transition object_index < private_objects.length {
+            false -> COMP_OK,
+            true -> {
+                let priv_obj: PrivateObjectSummary = private_objects[object_index];
+                let dup_identity: bool = identity_seen_before(private_objects, object_index, 0u64);
+                let bad_custody: bool = dup_identity || !demand_list_contains(demands, demand_len, priv_obj.identity) || !priv_obj.has_callback_thunk_placement_index
+                    || priv_obj.target_id != root.target_id || priv_obj.profile_id != root.profile_id || priv_obj.has_hosted_entry || priv_obj.has_physical_entry
+                    || priv_obj.has_composition_source || priv_obj.existing_private_count != 0u64;
+                transition bad_custody {
+                    true -> COMP_ERR_CUSTODY_MISMATCH,
+                    false -> check_private_custody(root, private_objects, demands, demand_len, object_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine identity_seen_before(
+        private_objects: @[PrivateObjectSummary],
+        target_index: u64,
+        earlier_index: u64
+    ) -> bool
+        requires earlier_index <= target_index && target_index < private_objects.length
+        terminates by target_index - earlier_index
+    {
+        transition earlier_index < target_index {
+            false -> false,
+            true -> {
+                transition private_objects[earlier_index].identity == private_objects[target_index].identity {
+                    true -> true,
+                    false -> identity_seen_before(private_objects, target_index, earlier_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_windows_helper_agreement(
+        private_objects: @[PrivateObjectSummary],
+        object_index: u64,
+        linked_has_windows: bool,
+        linked_windows_hash: u64
+    ) -> u32
+        requires object_index <= private_objects.length
+        terminates by private_objects.length - object_index
+    {
+        transition object_index < private_objects.length {
+            false -> COMP_OK,
+            true -> {
+                let priv_obj: PrivateObjectSummary = private_objects[object_index];
+                transition priv_obj.has_windows_internet {
+                    false -> check_windows_helper_agreement(private_objects, object_index + 1u64, linked_has_windows, linked_windows_hash),
+                    true -> {
+                        transition linked_has_windows && linked_windows_hash != priv_obj.windows_internet_hash {
+                            true -> COMP_ERR_WINDOWS_HELPER_DISAGREEMENT,
+                            false -> check_windows_helper_agreement(private_objects, object_index + 1u64, true, priv_obj.windows_internet_hash)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

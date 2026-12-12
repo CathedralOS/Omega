@@ -975,7 +975,9 @@ pub fn x86_64_required_register_constraints() -> Vec<Key> {
     required.push(super::vector_calls::x86_64_system_v_vector128_return_key());
     required.extend(super::system_calls::x86_64_linux_system_call_keys());
     required.extend([X86_64_LOAD_PACKED, X86_64_STORE_PACKED]);
-    required.sort_unstable();
+    if !required.is_sorted() {
+        required.sort_unstable();
+    }
     required
 }
 
