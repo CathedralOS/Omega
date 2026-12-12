@@ -934,9 +934,17 @@ machine OmegaScalarCompiler::base_rank_change(
     machine increasing_const_actual(value: i32, current: i32, limit: i32) {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Place -> equal(value, current)
+            OmegaCheckedValueKind::Literal -> increasing_const_lit(self.value_payloads[value], current, limit)
             OmegaCheckedValueKind::ExactAddition -> increasing_const_add(self.parser.binary_expressions[self.value_payloads[value]], current, limit)
             OmegaCheckedValueKind::ExactWordArithmetic -> increasing_const_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, limit)
             OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_const_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, limit)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_const_lit(lit: i32, current: i32, limit: i32) {
+        transition (limit > 0) && (lit > 0) && (lit <= limit) &&
+            (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, lit - 1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -999,9 +1007,18 @@ machine OmegaScalarCompiler::base_rank_change(
     machine increasing_param_actual(value: i32, current: i32, caller_limit: i32) {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Place -> equal(value, current)
+            OmegaCheckedValueKind::Literal -> increasing_param_lit(self.value_payloads[value], current, caller_limit)
             OmegaCheckedValueKind::ExactAddition -> increasing_param_add(self.parser.binary_expressions[self.value_payloads[value]], current, caller_limit)
             OmegaCheckedValueKind::ExactWordArithmetic -> increasing_param_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_limit)
             OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_param_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_limit)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_param_lit(lit: i32, current: i32, caller_limit: i32) {
+        transition (lit > 0) &&
+            (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, lit - 1, guard, truth) == 1) &&
+            (self.prove_place_bound(source, caller, before, caller_limit, 0, -1, self.parameter_types[caller_limit], lit, -1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -1047,9 +1064,18 @@ machine OmegaScalarCompiler::base_rank_change(
     machine increasing_slice_actual(value: i32, current: i32, caller_slice: i32) {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Place -> equal(value, current)
+            OmegaCheckedValueKind::Literal -> increasing_slice_lit(self.value_payloads[value], current, caller_slice)
             OmegaCheckedValueKind::ExactAddition -> increasing_slice_add(self.parser.binary_expressions[self.value_payloads[value]], current, caller_slice)
             OmegaCheckedValueKind::ExactWordArithmetic -> increasing_slice_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_slice)
             OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_slice_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_slice)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_slice_lit(lit: i32, current: i32, caller_slice: i32) {
+        transition (lit > 0) &&
+            (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, lit - 1, guard, truth) == 1) &&
+            (self.prove_place_bound(source, caller, before, caller_slice, 8, -1, 64, lit, -1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -1103,12 +1129,24 @@ machine OmegaScalarCompiler::base_rank_change(
     ) {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Place -> equal(value, current)
+            OmegaCheckedValueKind::Literal -> increasing_record_lit(self.value_payloads[value], current, caller_rec, caller_off, caller_field)
             OmegaCheckedValueKind::ExactAddition -> increasing_record_add(
                 self.parser.binary_expressions[self.value_payloads[value]], current, caller_rec, caller_off, caller_field)
             OmegaCheckedValueKind::ExactWordArithmetic -> increasing_record_word(
                 self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_rec, caller_off, caller_field)
             OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_record_word(
                 self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_rec, caller_off, caller_field)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_record_lit(
+        lit: i32, current: i32, caller_rec: i32, caller_off: i32, caller_field: i32
+    ) {
+        transition (lit > 0) && (caller_field >= 0) &&
+            (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, lit - 1, guard, truth) == 1) &&
+            (self.prove_place_bound(source, caller, before, caller_rec, caller_off, caller_field,
+                self.field_types[caller_field], lit, -1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -1345,6 +1383,23 @@ machine OmegaScalarCompiler::rank_at_least_entry(
             OmegaCheckedValueKind::ExactAddition -> add(self.parser.binary_expressions[self.value_payloads[origin]])
             OmegaCheckedValueKind::ExactWordArithmetic -> word_add(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> word_add(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::Call -> call_lower(origin, self.value_payloads[origin],
+                self.parser.call_expressions[self.parser.expressions[origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine call_lower(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < 16384) &&
+            (self.result_param_lower[callee] >= 0) && (self.result_param_lower[callee] < crow.argument_count) &&
+            (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
+            true -> call_lower_arg(origin, callee, self.parser.call_arguments[crow.first_argument + self.result_param_lower[callee]])
+            _ -> return 0
+        }
+    }
+    machine call_lower_arg(origin: i32, callee: i32, arg: i32) {
+        let need_strict: i32 = (strict == 1) && (self.result_param_lower_strict[callee] == 0);
+        transition (origin == expr) || (self.stable_predicate(caller, arg) == 1) {
+            true -> return self.rank_at_least_entry(source, caller, before, arg, current, guard, truth, need_strict, depth + 1)
             _ -> return 0
         }
     }

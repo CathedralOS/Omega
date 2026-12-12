@@ -11111,6 +11111,234 @@ machine main() -> u8 {
     )
 
 
+def subword_unsigned_literal_rank_derived_lower_guarded_strict_and_subrange_index_cases():
+    """Verify PR 73 rules:
+    1. Subword unsigned (u16) checked addition/multiplication and subword record field guard_place.
+    2. Call `ensures result >= param` propagation in `rank_at_least_entry`.
+    3. Literal step arguments in increasing difference measures (`limit - param`, `slice.length - param`).
+    4. Two-step `guard_derived_lower_order` chaining across equality and ordering guards.
+    5. `entry_guarded_strict_order` combining entry `<=` with preserved guarded `<` for index + offset.
+    6. Dynamic `SliceSubrange` index proof (`@arr[1u64..last]` with `last - 1u64 <= slice.length`).
+    """
+    pos_src = b"""\
+const MAX_DEPTH: u16 = 256u16;
+
+data Cursor [copy] {
+    depth: u16;
+}
+
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine deepen(c: Cursor) -> u16 {
+    match c.depth < MAX_DEPTH {
+        true -> c.depth + 1u16,
+        _ -> MAX_DEPTH
+    }
+}
+
+machine scale_u16(x: u16) -> u16 {
+    match x <= 100u16 {
+        true -> x * 3u16,
+        _ -> 300u16
+    }
+}
+
+machine skip_forward(pos: u64, lim: u64) -> u64
+    requires pos <= lim
+    ensures result >= pos && result <= lim
+{
+    pos
+}
+
+machine rank_call_and_lit(pos: u64, lim: u64, declared: u64) -> u64
+    requires pos <= lim && declared <= 1u64
+    terminates by 1u64 - declared
+{
+    transition declared != 0u64 {
+        true -> pos,
+        _ -> {
+            transition pos < lim {
+                false -> pos,
+                true -> {
+                    let after: u64 = skip_forward(pos + 1u64, lim);
+                    transition after < lim {
+                        true -> rank_call_and_lit(after + 1u64, lim, 1u64),
+                        _ -> after
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rank_call_step(pos: u64, lim: u64) -> u64
+    requires pos <= lim
+    terminates by lim - pos
+{
+    transition pos < lim {
+        false -> pos,
+        true -> {
+            let after: u64 = skip_forward(pos + 1u64, lim);
+            transition after < lim {
+                true -> rank_call_step(after + 1u64, lim),
+                _ -> after
+            }
+        }
+    }
+}
+
+machine check_span(a: u64, b: u64) -> u64
+    requires a <= b
+{
+    b - a
+}
+
+machine slice_lit_and_derived_chain(
+    bytes: @[u8],
+    tok: Span,
+    idx: u64,
+    span_start: u64,
+    span_end: u64
+) -> u64
+    requires idx <= bytes.length, span_start <= span_end
+    terminates by bytes.length - idx
+{
+    transition idx < bytes.length {
+        false -> check_span(span_start, span_end),
+        true -> {
+            match tok.start <= tok.end {
+                false -> 0u64,
+                true ->
+                    match idx == 0u64 {
+                        true -> slice_lit_and_derived_chain(bytes, tok, 1u64, tok.start, tok.end),
+                        false ->
+                            match tok.start == span_end {
+                                false -> check_span(span_start, span_end),
+                                true -> check_span(span_start, tok.end)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine copy_filtered(
+    out: @mutable [u64],
+    outer_count: u64,
+    scan_index: u64,
+    written_count: u64
+) -> u64
+    requires outer_count <= out.length, scan_index <= outer_count, written_count <= scan_index
+    terminates by outer_count - scan_index
+{
+    transition scan_index < outer_count {
+        false -> written_count,
+        true -> {
+            out[written_count] = scan_index;
+            copy_filtered(out, outer_count, scan_index + 1u64, written_count + 1u64)
+        }
+    }
+}
+
+machine take_subrange(s: @[u64], n: u64) -> u64
+    requires n <= s.length
+{
+    n
+}
+
+machine call_subrange_diff(arr: @[u64; 8], last: u64) -> u64 {
+    transition last > 1u64 && last <= 8u64 {
+        false -> 0u64,
+        true -> {
+            let interior: u64 = last - 1u64;
+            take_subrange(@arr[1u64..last], interior)
+        }
+    }
+}
+
+machine main() -> u8 {
+    let d: u16 = deepen(Cursor { depth: 9u16 });
+    let sc: u16 = scale_u16(4u16);
+    let r1: u64 = rank_call_and_lit(0u64, 4u64, 0u64);
+    let r2: u64 = rank_call_step(0u64, 4u64);
+    let b: [u8; 2] = [1u8, 2u8];
+    let r3: u64 = slice_lit_and_derived_chain(@b[..], Span { start: 2u64, end: 5u64 }, 0u64, 1u64, 2u64);
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let r4: u64 = copy_filtered(@mutable out[..], 3u64, 0u64, 0u64);
+    let arr: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
+    let r5: u64 = call_subrange_diff(@arr, 6u64);
+    match d == 10u16 && sc == 12u16 && r1 == 2u64 && r2 == 4u64 && r3 == 3u64 && r4 == 3u64 && r5 == 5u64 {
+        true -> 42,
+        false -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, src, code, marker):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (code, rows[0][1] + src.index(marker)))
+
+    neg_cases = [
+        neg_case(
+            "u16-field-add-unguarded-refused",
+            b"data Cursor [copy] { depth: u16; }\nmachine bad(c: Cursor) -> u16 { c.depth + 1u16 }\nmachine main() -> u8 { let _r: u16 = bad(Cursor { depth: 0u16 }); 42 }\n",
+            2,
+            b"+ 1u16",
+        ),
+        neg_case(
+            "u16-mul-overflow-guard-refused",
+            b"machine bad(x: u16) -> u16 { match x <= 30000u16 { true -> x * 3u16, _ -> 0u16 } }\nmachine main() -> u8 { let _r: u16 = bad(1u16); 42 }\n",
+            2,
+            b"* 3u16",
+        ),
+        neg_case(
+            "rank-call-without-lower-ensures-refused",
+            b"machine skip_no_lower(pos: u64, lim: u64) -> u64 requires pos <= lim ensures result <= lim { pos }\nmachine bad(pos: u64, lim: u64) -> u64 requires pos <= lim terminates by lim - pos {\n    transition pos < lim {\n        false -> pos,\n        true -> {\n            let after: u64 = skip_no_lower(pos + 1u64, lim);\n            transition after < lim { true -> bad(after + 1u64, lim), _ -> after }\n        }\n    }\n}\nmachine main() -> u8 { let _r: u64 = bad(0u64, 2u64); 42 }\n",
+            2,
+            b"bad(after + 1u64",
+        ),
+        neg_case(
+            "rank-const-lit-without-zero-guard-refused",
+            b"machine bad(declared: u64) -> u64 requires declared <= 1u64 terminates by 1u64 - declared {\n    bad(1u64)\n}\nmachine main() -> u8 { let _r: u64 = bad(0u64); 42 }\n",
+            2,
+            b"bad(1u64)",
+        ),
+        neg_case(
+            "rank-slice-lit-exceeding-proven-length-refused",
+            b"machine bad(bytes: @[u8], idx: u64) -> u64 requires idx <= bytes.length terminates by bytes.length - idx {\n    transition idx < bytes.length {\n        false -> idx,\n        true -> match idx == 0u64 { true -> bad(bytes, 2u64), false -> idx }\n    }\n}\nmachine main() -> u8 { let b: [u8; 2] = [1u8, 2u8]; let _r: u64 = bad(@b[..], 0u64); 42 }\n",
+            2,
+            b"bad(bytes, 2u64)",
+        ),
+        neg_case(
+            "derived-lower-order-missing-eq-link-refused",
+            b"data Span [copy] { start: u64; end: u64; }\nmachine check_span(a: u64, b: u64) -> u64 requires a <= b { b - a }\nmachine bad(tok: Span, span_start: u64, span_end: u64) -> u64 requires span_start <= span_end {\n    match tok.start <= tok.end { false -> 0u64, true -> check_span(span_start, tok.end) }\n}\nmachine main() -> u8 { let _r: u64 = bad(Span { start: 1u64, end: 2u64 }, 0u64, 1u64); 42 }\n",
+            2,
+            b"check_span(span_start, tok.end)",
+        ),
+        neg_case(
+            "entry-guarded-strict-inclusive-guard-refused",
+            b"machine bad(out: @mutable [u64], outer_count: u64, scan_index: u64, written_count: u64) -> u64\n    requires outer_count <= out.length, scan_index <= outer_count, written_count <= scan_index\n{\n    transition scan_index <= outer_count {\n        false -> written_count,\n        true -> { out[written_count] = scan_index; written_count }\n    }\n}\nmachine main() -> u8 { mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64]; let _r: u64 = bad(@mutable out[..], 3u64, 0u64, 0u64); 42 }\n",
+            2,
+            b"out[written_count]",
+        ),
+        neg_case(
+            "subrange-index-exceeding-diff-refused",
+            b"machine take_subrange(s: @[u64], n: u64) -> u64 requires n <= s.length { n }\nmachine bad(arr: @[u64; 8], last: u64) -> u64 {\n    transition last > 1u64 && last <= 8u64 {\n        false -> 0u64,\n        true -> take_subrange(@arr[1u64..last], last)\n    }\n}\nmachine main() -> u8 { let arr: [u64; 8] = [0u64,1u64,2u64,3u64,4u64,5u64,6u64,7u64]; let _r: u64 = bad(@arr, 6u64); 42 }\n",
+            2,
+            b"take_subrange(@arr[1u64..last], last)",
+        ),
+    ]
+
+    return (
+        [("subword-unsigned-literal-rank-derived-lower-guarded-strict-and-subrange-index", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -11330,6 +11558,9 @@ if __name__ == "__main__":
     br_pr72_pos, br_pr72_neg = bare_result_subrange_call_param_ceiling_place_ne_u64_upper_and_signed_i64_guard_cases()
     programs.extend(br_pr72_pos)
     refusals.extend(br_pr72_neg)
+    su_pr73_pos, su_pr73_neg = subword_unsigned_literal_rank_derived_lower_guarded_strict_and_subrange_index_cases()
+    programs.extend(su_pr73_pos)
+    refusals.extend(su_pr73_neg)
     run_cases(__doc__, programs, refusals)
 
 
