@@ -436,13 +436,23 @@ fn validate_sequential_ids(
 }
 
 fn unique_names<'a>(names: impl Iterator<Item = &'a str>) -> bool {
-    let mut sorted: Vec<&'a str> = names.collect();
-    if sorted.len() <= 1 {
+    let mut sorted: Vec<&'a str> = Vec::with_capacity(names.size_hint().0);
+    let mut strictly_ascending = true;
+    for name in names {
+        if let Some(&last) = sorted.last() {
+            if last == name {
+                return false;
+            }
+            if last > name {
+                strictly_ascending = false;
+            }
+        }
+        sorted.push(name);
+    }
+    if strictly_ascending || sorted.len() <= 1 {
         return true;
     }
-    if !sorted.is_sorted() {
-        sorted.sort_unstable();
-    }
+    sorted.sort_unstable();
     !sorted.windows(2).any(|pair| pair[0] == pair[1])
 }
 
@@ -520,11 +530,26 @@ fn validate_ordered_views(
     ordered: &[RegisterViewId],
     model: &PhysicalRegisterModel,
 ) -> Result<(), RegisterModelValidationError> {
-    let has_duplicate = if ordered.len() <= 32 {
+    let has_duplicate = if ordered.len() <= 1 || ordered.windows(2).all(|pair| pair[0] < pair[1]) {
+        false
+    } else if ordered.iter().all(|view| view.0 < 256) {
+        let mut seen = [0u64; 4];
+        let mut duplicate = false;
+        for view in ordered {
+            let word = usize::from(view.0 >> 6);
+            let mask = 1u64 << (view.0 & 63);
+            if (seen[word] & mask) != 0 {
+                duplicate = true;
+                break;
+            }
+            seen[word] |= mask;
+        }
+        duplicate
+    } else if ordered.len() <= 32 {
         ordered
             .iter()
             .enumerate()
-            .any(|(idx, view)| ordered[idx + 1..].contains(view))
+            .any(|(view_index, view)| ordered[view_index + 1..].contains(view))
     } else {
         let mut sorted = ordered.to_vec();
         if !sorted.is_sorted() {

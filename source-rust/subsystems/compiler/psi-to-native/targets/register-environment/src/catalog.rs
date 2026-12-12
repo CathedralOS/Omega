@@ -81,7 +81,9 @@ pub(super) fn conservative_baseline_reservation_profile(
         })
         .map(|overlay| overlay.name.clone())
         .collect::<Vec<_>>();
-    active_overlays.sort_unstable();
+    if active_overlays.len() > 1 && !active_overlays.is_sorted() {
+        active_overlays.sort_unstable();
+    }
     RegisterReservationProfile {
         name: "omega.conservative-baseline-v1".into(),
         active_overlays,

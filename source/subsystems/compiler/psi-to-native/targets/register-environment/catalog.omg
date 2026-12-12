@@ -148,7 +148,7 @@ public machine build_conservative_baseline_reservation_overlays(
         count: u64,
         overlay_index: u64
     )
-        requires count <= out.length && overlay_index <= count
+        requires count <= out.length && overlay_index >= 1u64 && overlay_index <= count
         terminates by count - overlay_index
     {
         match overlay_index < count {
@@ -156,9 +156,14 @@ public machine build_conservative_baseline_reservation_overlays(
             },
             _ -> {
                 let key: |rv|::SliceRange = out[overlay_index];
-                let slot: u64 = shift_down(out, pool, key, overlay_index, overlay_index);
-                out[slot] = key;
-                sort_overlays(out, pool, count, overlay_index + 1u64)
+                match range_cmp(pool, out[overlay_index - 1u64], key) <= 0i8 {
+                    true -> sort_overlays(out, pool, count, overlay_index + 1u64),
+                    _ -> {
+                        let slot: u64 = shift_down(out, pool, key, overlay_index, overlay_index);
+                        out[slot] = key;
+                        sort_overlays(out, pool, count, overlay_index + 1u64)
+                    }
+                }
             }
         }
     }
