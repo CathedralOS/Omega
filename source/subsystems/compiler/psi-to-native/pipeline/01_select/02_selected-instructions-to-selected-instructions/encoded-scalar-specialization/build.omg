@@ -1,0 +1,8 @@
+use encoded_scalar_specialization_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoded_scalar_specialization" };
+    _ = builder.tests.group::<|test|::EncodedScalarSpecializationTests::run>();
+}
