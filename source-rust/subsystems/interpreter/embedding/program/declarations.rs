@@ -4,6 +4,41 @@ use terminal_psi::{BoundaryMachineDeclaration, StructuralTypeDeclaration, Termin
 pub(crate) trait ProgramDeclaration {
     type Identity: Ord;
     fn identity(&self) -> &Self::Identity;
+    #[inline]
+    fn dense_index(_identity: &Self::Identity) -> Option<usize> {
+        None
+    }
+}
+
+#[inline]
+fn lookup_sorted_declaration<'storage, Declaration: ProgramDeclaration>(
+    slice: &'storage [Declaration],
+    identity: &Declaration::Identity,
+) -> Option<&'storage Declaration> {
+    let first = slice.first()?;
+    if identity < first.identity() {
+        return None;
+    }
+    if identity == first.identity() {
+        return Some(first);
+    }
+    let last = slice.last()?;
+    if identity > last.identity() {
+        return None;
+    }
+    if identity == last.identity() {
+        return Some(last);
+    }
+    if let Some(slot) = Declaration::dense_index(identity)
+        && let Some(row) = slice.get(slot)
+        && row.identity() == identity
+    {
+        return Some(row);
+    }
+    let position = slice
+        .binary_search_by(|row| row.identity().cmp(identity))
+        .ok()?;
+    slice.get(position)
 }
 
 pub(crate) struct ProgramDeclarations<'storage, Declaration> {
@@ -88,17 +123,11 @@ impl<'storage, Declaration: ProgramDeclaration> ProgramDeclarations<'storage, De
 
     pub(crate) fn get(&self, identity: &Declaration::Identity) -> Option<&'storage Declaration> {
         if !self.replacements.is_empty()
-            && let Ok(position) = self
-                .replacements
-                .binary_search_by(|row| row.identity().cmp(identity))
+            && let Some(replacement) = lookup_sorted_declaration(self.replacements, identity)
         {
-            return self.replacements.get(position);
+            return Some(replacement);
         }
-        let position = self
-            .declarations
-            .binary_search_by(|row| row.identity().cmp(identity))
-            .ok()?;
-        self.declarations.get(position)
+        lookup_sorted_declaration(self.declarations, identity)
     }
 
     pub(crate) fn declaration(
@@ -289,6 +318,12 @@ impl ProgramDeclaration for TerminalMachine {
     fn identity(&self) -> &Self::Identity {
         &self.id
     }
+    #[inline]
+    fn dense_index(identity: &Self::Identity) -> Option<usize> {
+        usize::try_from(identity.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1))
+    }
 }
 
 impl ProgramDeclaration for StructuralTypeDeclaration {
@@ -296,12 +331,24 @@ impl ProgramDeclaration for StructuralTypeDeclaration {
     fn identity(&self) -> &Self::Identity {
         &self.id
     }
+    #[inline]
+    fn dense_index(identity: &Self::Identity) -> Option<usize> {
+        usize::try_from(identity.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1))
+    }
 }
 
 impl ProgramDeclaration for BoundaryMachineDeclaration {
     type Identity = semantic_vocabulary::BoundaryMachineId;
     fn identity(&self) -> &Self::Identity {
         &self.id
+    }
+    #[inline]
+    fn dense_index(identity: &Self::Identity) -> Option<usize> {
+        usize::try_from(identity.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1))
     }
 }
 

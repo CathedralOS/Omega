@@ -103,6 +103,80 @@ machine binary_search_declaration_loop(
     }
 }
 
+machine lookup_sorted_declaration_entry(
+    sorted_entries: @[DeclarationEntry],
+    count: u64,
+    target_id: u64,
+    source_kind: u8
+) -> DeclarationLookupResult
+    requires count <= sorted_entries.length
+{
+    let missing: DeclarationLookupResult = DeclarationLookupResult {
+        source_kind: DECLARATION_SOURCE_MISSING,
+        entry_index: 0u64,
+        payload_revision: 0u64
+    };
+    transition count == 0u64 {
+        true -> missing,
+        false -> {
+            let first: DeclarationEntry = sorted_entries[0u64];
+            transition target_id < first.declaration_id {
+                true -> missing,
+                false -> {
+                    transition target_id == first.declaration_id {
+                        true -> DeclarationLookupResult {
+                                source_kind: source_kind,
+                                entry_index: 0u64,
+                                payload_revision: first.payload_revision
+                            },
+                        false -> {
+                            let last_idx: u64 = count - 1u64;
+                            let last: DeclarationEntry = sorted_entries[last_idx];
+                            transition target_id > last.declaration_id {
+                                true -> missing,
+                                false -> {
+                                    transition target_id == last.declaration_id {
+                                        true ->
+                                            DeclarationLookupResult {
+                                                source_kind: source_kind,
+                                                entry_index: last_idx,
+                                                payload_revision: last.payload_revision
+                                            },
+                                        false -> {
+                                            transition target_id > 0u64 {
+                                                true -> {
+                                                    let slot: u64 = target_id - 1u64;
+                                                    transition slot < count {
+                                                        true -> {
+                                                            let cand: DeclarationEntry = sorted_entries[slot];
+                                                            transition cand.declaration_id == target_id {
+                                                                true ->
+                                                                    DeclarationLookupResult {
+                                                                        source_kind: source_kind,
+                                                                        entry_index: slot,
+                                                                        payload_revision: cand.payload_revision
+                                                                    },
+                                                                false ->
+                                                                    binary_search_declaration_loop(sorted_entries, count, target_id, 0u64, count, source_kind)
+                                                            }
+                                                        },
+                                                        false -> binary_search_declaration_loop(sorted_entries, count, target_id, 0u64, count, source_kind)
+                                                    }
+                                                },
+                                                false -> binary_search_declaration_loop(sorted_entries, count, target_id, 0u64, count, source_kind)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine lookup_program_declaration(
     base_declarations: @[DeclarationEntry],
     base_count: u64,
@@ -114,19 +188,17 @@ public machine lookup_program_declaration(
     requires replacement_count <= replacement_declarations.length
 {
     match replacement_count == 0u64 {
-        true -> binary_search_declaration_loop(base_declarations, base_count, target_id, 0u64, base_count, DECLARATION_SOURCE_BASE),
+        true -> lookup_sorted_declaration_entry(base_declarations, base_count, target_id, DECLARATION_SOURCE_BASE),
         false -> {
-            let replacement_hit: DeclarationLookupResult = binary_search_declaration_loop(
+            let replacement_hit: DeclarationLookupResult = lookup_sorted_declaration_entry(
                 replacement_declarations,
                 replacement_count,
                 target_id,
-                0u64,
-                replacement_count,
                 DECLARATION_SOURCE_REPLACEMENT
             );
             match replacement_hit.source_kind == DECLARATION_SOURCE_REPLACEMENT {
                 true -> replacement_hit,
-                false -> binary_search_declaration_loop(base_declarations, base_count, target_id, 0u64, base_count, DECLARATION_SOURCE_BASE)
+                false -> lookup_sorted_declaration_entry(base_declarations, base_count, target_id, DECLARATION_SOURCE_BASE)
             }
         }
     }
