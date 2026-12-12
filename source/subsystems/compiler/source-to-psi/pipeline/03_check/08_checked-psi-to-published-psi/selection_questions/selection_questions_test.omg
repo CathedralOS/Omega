@@ -3,8 +3,7 @@ use questions.omg;
 
 public trait Stage08SelectionQuestionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -54,7 +53,6 @@ machine assert_true(
 public machine test_dictionary_symbol_written_origin_and_callable_dedup()
     satisfies Stage08SelectionQuestionsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(|declarations|::resolve_selection_purpose(true, true, 100u64, true, 100u64), |declarations|::PURPOSE_BUILD);
     assert_equal_u32(|declarations|::resolve_selection_purpose(true, true, 100u64, true, 200u64), |declarations|::PURPOSE_PRODUCT);
@@ -152,7 +150,6 @@ public machine test_dictionary_symbol_written_origin_and_callable_dedup()
 public machine test_local_binding_visibility_and_package_witness_scopes()
     satisfies Stage08SelectionQuestionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|declarations|::SymbolNodeRow; 6];
     // Slot 0: machine owning state 1.
@@ -287,7 +284,6 @@ public machine test_local_binding_visibility_and_package_witness_scopes()
 public machine test_requirement_selections_call_origins_and_consent()
     satisfies Stage08SelectionQuestionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|questions|::RequirementSelectionEntry; 3];
     entries[0u64] = |questions|::RequirementSelectionEntry {
@@ -398,7 +394,6 @@ public machine test_requirement_selections_call_origins_and_consent()
 public machine test_cleanup_bindings_build_sites_and_physical_joins()
     satisfies Stage08SelectionQuestionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable published_questions: [|questions|::PublishedQuestionKeyRow; 2];
     published_questions[0u64] = |questions|::PublishedQuestionKeyRow {

@@ -95,22 +95,21 @@ public machine symbol_handle_equals(
 
 public machine clear_symbol_row_positions(
     positions: @mutable [u32]
-)
-    terminates?
-{
+) {
     clear_loop(positions, 0u64)
     machine clear_loop(
         slots: @mutable [u32],
         slot_index: u64
     )
-        terminates?
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
     {
         transition slot_index >= slots.length {
             true -> {
             },
             false -> {
                 slots[slot_index] = NO_ROW;
-                clear_loop(slots, slot_index +% 1u64)
+                clear_loop(slots, slot_index + 1u64)
             }
         }
     }
@@ -255,9 +254,7 @@ public machine retain_package_callable_bindings(
     literal_witness_inputs: @[SymbolHandleKey],
     literal_fields: @[PackageLiteralFieldRow],
     out_bindings: @mutable [PackageCallableBinding]
-) -> RetainPackageBindingsResult
-    terminates?
-{
+) -> RetainPackageBindingsResult {
     transition opening_witnesses.length == 0u64 {
         true -> RetainPackageBindingsResult {
                 status: SYMBOL_ROW_OK,
@@ -275,7 +272,8 @@ public machine retain_package_callable_bindings(
         candidate: PackageCallableBinding,
         cursor_index: u64
     ) -> bool
-        terminates?
+        requires cursor_index <= bindings.length
+        terminates by bindings.length - cursor_index
     {
         transition cursor_index >= binding_count || cursor_index >= bindings.length {
             true -> false,
@@ -287,7 +285,7 @@ public machine retain_package_callable_bindings(
                 ) && symbol_handle_equals(row.witness_symbol, candidate.witness_symbol);
                 transition same {
                     true -> true,
-                    false -> binding_exists(bindings, binding_count, candidate, cursor_index +% 1u64)
+                    false -> binding_exists(bindings, binding_count, candidate, cursor_index + 1u64)
                 }
             }
         }
@@ -296,9 +294,7 @@ public machine retain_package_callable_bindings(
         bindings: @mutable [PackageCallableBinding],
         binding_count: u64,
         candidate: PackageCallableBinding
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition binding_exists(bindings, binding_count, candidate, 0u64) {
             true -> binding_count,
             false ->
@@ -317,7 +313,8 @@ public machine retain_package_callable_bindings(
         bindings: @mutable [PackageCallableBinding],
         written_count: u64
     ) -> u64
-        terminates?
+        requires projection_index <= projection_rows.length
+        terminates by projection_rows.length - projection_index
     {
         transition projection_index >= projection_rows.length {
             true -> written_count,
@@ -336,7 +333,7 @@ public machine retain_package_callable_bindings(
                         ),
                     false -> written_count
                 };
-                scan_projections(projection_rows, projection_index +% 1u64, bindings, next_written)
+                scan_projections(projection_rows, projection_index + 1u64, bindings, next_written)
             }
         }
     }
@@ -346,7 +343,8 @@ public machine retain_package_callable_bindings(
         field_count: u64,
         offset: u64
     ) -> bool
-        terminates?
+        requires offset <= field_count
+        terminates by field_count - offset
     {
         transition offset >= field_count {
             true -> false,
@@ -357,7 +355,7 @@ public machine retain_package_callable_bindings(
                     true -> {
                         transition fields[field_index].is_callable {
                             true -> true,
-                            false -> literal_has_any_callable_field(fields, field_start, field_count, offset +% 1u64)
+                            false -> literal_has_any_callable_field(fields, field_start, field_count, offset + 1u64)
                         }
                     }
                 }
@@ -374,7 +372,8 @@ public machine retain_package_callable_bindings(
         bindings: @mutable [PackageCallableBinding],
         written_count: u64
     ) -> u64
-        terminates?
+        requires offset <= field_count
+        terminates by field_count - offset
     {
         transition offset >= field_count {
             true -> written_count,
@@ -398,7 +397,7 @@ public machine retain_package_callable_bindings(
                                 ),
                             false -> written_count
                         };
-                        scan_literal_fields_for_owner(fields, field_start, field_count, offset +% 1u64, state_symbol, witness_symbol, bindings, next_written)
+                        scan_literal_fields_for_owner(fields, field_start, field_count, offset + 1u64, state_symbol, witness_symbol, bindings, next_written)
                     }
                 }
             }
@@ -414,7 +413,8 @@ public machine retain_package_callable_bindings(
         bindings: @mutable [PackageCallableBinding],
         written_count: u64
     ) -> u64
-        terminates?
+        requires witness_index <= witness_rows.length
+        terminates by witness_rows.length - witness_index
     {
         transition witness_index >= witness_rows.length {
             true -> written_count,
@@ -424,7 +424,7 @@ public machine retain_package_callable_bindings(
                     true -> scan_literal_fields_for_owner(fields, field_start, field_count, 0u64, opening.state_symbol, target_witness, bindings, written_count),
                     false -> written_count
                 };
-                scan_owners_for_witness(witness_rows, witness_index +% 1u64, target_witness, fields, field_start, field_count, bindings, next_written)
+                scan_owners_for_witness(witness_rows, witness_index + 1u64, target_witness, fields, field_start, field_count, bindings, next_written)
             }
         }
     }
@@ -440,7 +440,8 @@ public machine retain_package_callable_bindings(
         bindings: @mutable [PackageCallableBinding],
         written_count: u64
     ) -> u64
-        terminates?
+        requires offset <= input_count
+        terminates by input_count - offset
     {
         transition offset >= input_count {
             true -> written_count,
@@ -464,7 +465,7 @@ public machine retain_package_callable_bindings(
                             inputs,
                             input_start,
                             input_count,
-                            offset +% 1u64,
+                            offset + 1u64,
                             fields,
                             field_start,
                             field_count,
@@ -486,7 +487,8 @@ public machine retain_package_callable_bindings(
         written_count: u64,
         skipped_count: u32
     ) -> RetainPackageBindingsResult
-        terminates?
+        requires literal_index <= literal_rows.length
+        terminates by literal_rows.length - literal_index
     {
         transition literal_index >= literal_rows.length {
             true -> RetainPackageBindingsResult {
@@ -500,7 +502,7 @@ public machine retain_package_callable_bindings(
                 let field_count: u64 = literal.field_count as u64;
                 let has_callable: bool = literal_has_any_callable_field(fields, field_start, field_count, 0u64);
                 transition !has_callable {
-                    true -> scan_literals(witness_rows, literal_rows, inputs, fields, literal_index +% 1u64, bindings, written_count, skipped_count +% 1u32),
+                    true -> scan_literals(witness_rows, literal_rows, inputs, fields, literal_index + 1u64, bindings, written_count, skipped_count +% 1u32),
                     false -> {
                         let next_written: u64 = scan_literal_inputs(
                             witness_rows,
@@ -514,7 +516,7 @@ public machine retain_package_callable_bindings(
                             bindings,
                             written_count
                         );
-                        scan_literals(witness_rows, literal_rows, inputs, fields, literal_index +% 1u64, bindings, next_written, skipped_count)
+                        scan_literals(witness_rows, literal_rows, inputs, fields, literal_index + 1u64, bindings, next_written, skipped_count)
                     }
                 }
             }
