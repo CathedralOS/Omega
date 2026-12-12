@@ -865,6 +865,7 @@ machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, dep
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Call -> ordinary_call(call, self.value_payloads[expression])
             OmegaCheckedValueKind::WrappingPrimitive -> pure_primitive_call(call)
+            OmegaCheckedValueKind::SaturatingPrimitive -> pure_primitive_call(call)
             OmegaCheckedValueKind::LowBits -> pure_primitive_call(call)
             OmegaCheckedValueKind::CaseLiteral -> pure_primitive_call(call)
             OmegaCheckedValueKind::PackedByteAdd -> pure_primitive_call(call)

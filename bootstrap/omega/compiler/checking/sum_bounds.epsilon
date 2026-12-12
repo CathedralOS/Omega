@@ -414,14 +414,74 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         let first: i32 = self.state_first_parameter(state);
         transition (slice >= first) && (slice - first < self.state_parameter_count(state)) {
             true -> retain_difference(strict, a, b, slice, 8)
-            _ -> diff_scalar_limit(strict, a, b, self.unsigned_formal(source, state, 0, high, 1))
+            _ -> diff_scalar_limit(high, strict, a, b, self.unsigned_formal(source, state, 0, high, 1))
         }
     }
-    machine diff_scalar_limit(strict: i32, a: i32, b: i32, scalar: i32) {
+    machine diff_scalar_limit(high: i32, strict: i32, a: i32, b: i32, scalar: i32) {
         transition (scalar >= 0) && (self.parameter_types[scalar] == 64) {
             true -> retain_difference(strict, a, b, scalar, 0)
+            _ -> diff_const_limit(high, strict, a, b)
+        }
+    }
+    machine diff_const_limit(high: i32, strict: i32, a: i32, b: i32) {
+        transition self.parser.expressions[high].kind {
+            OmegaExpressionKind::Integer -> diff_scan_const(strict, a, b, self.parser.expressions[high])
+            OmegaExpressionKind::Path -> diff_const_path(strict, a, b, self.parser.expressions[high])
             _ -> unsupported()
         }
+    }
+    machine diff_scan_const(strict: i32, a: i32, b: i32, value: OmegaExpressionSyntax) {
+        self.scan_integer(source, value, 64);
+        transition ((self.literal_status == 1) || (self.literal_status == 5)) &&
+            ((strict == 0) || (self.literal_value != 0) || (self.literal_high != 0)) {
+            true -> diff_retain_const_strict(strict, a, b, self.literal_value, self.literal_high)
+            _ -> unsupported()
+        }
+    }
+    machine diff_const_path(strict: i32, a: i32, b: i32, value: OmegaExpressionSyntax) {
+        transition value.path_kind {
+            OmegaPathExpressionKind::Name -> diff_const_single(strict, a, b, value)
+            _ -> unsupported()
+        }
+    }
+    machine diff_const_single(strict: i32, a: i32, b: i32, value: OmegaExpressionSyntax) {
+        transition (value.payload1 == 1) && (value.payload2 == 0) && (value.payload3 == 1) {
+            true -> diff_const_unshadowed(strict, a, b, self.parser.members[value.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine diff_const_unshadowed(strict: i32, a: i32, b: i32, name: OmegaRelativeSpan) {
+        transition self.value_cell(source, state, 0, name.start, name.end) >= 0 {
+            true -> unsupported()
+            _ -> diff_const_resolved(strict, a, b, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const))
+        }
+    }
+    machine diff_const_resolved(strict: i32, a: i32, b: i32, const_idx: i32) {
+        transition (const_idx >= 0) && (self.const_types[const_idx] == 64) &&
+            ((strict == 0) || (self.const_lows[const_idx] != 0) || (self.const_highs[const_idx] != 0)) {
+            true -> diff_retain_const_strict(strict, a, b, self.const_lows[const_idx], self.const_highs[const_idx])
+            _ -> unsupported()
+        }
+    }
+    machine diff_retain_const_strict(strict: i32, a: i32, b: i32, low: i32, high: i32) {
+        transition strict {
+            0 -> retain_difference_const(a, b, low, high)
+            _ -> retain_difference_const(a, b, omega_previous_limb(low), omega_previous_high(low, high))
+        }
+    }
+    machine retain_difference_const(a: i32, b: i32, max_low: i32, max_high: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::DifferenceOrder(0);
+        self.entry_bounds[self.bound_total].root = a;
+        self.entry_bounds[self.bound_total].offset = 1;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].right = b;
+        self.entry_bounds[self.bound_total].right_offset = 0;
+        self.entry_bounds[self.bound_total].right_field = -1;
+        self.entry_bounds[self.bound_total].minimum = -1;
+        self.entry_bounds[self.bound_total].maximum = max_low;
+        self.entry_bounds[self.bound_total].ceiling_high = max_high;
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine retain_difference(strict: i32, a: i32, b: i32, limit: i32, limit_off: i32) {
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::DifferenceOrder(strict);
@@ -513,11 +573,79 @@ machine OmegaScalarCompiler::prove_difference_order(
         }
     }
     machine match_bound(acell: i32, bcell: i32, lcell: i32, loff: i32, idx: i32, row: OmegaEntryBound, s: i32) {
-        transition (s >= strict) && (row.root == acell) && (row.right == bcell) &&
+        transition (row.offset == 0) && (s >= strict) && (row.root == acell) && (row.right == bcell) &&
             (row.minimum == lcell) && (row.maximum == loff) {
             true -> return 1
             _ -> scan(acell, bcell, lcell, loff, idx + 1)
         }
+    }
+}
+
+// Acyclic check for constant-bounded difference facts `(arg_a - arg_b) <= (max_low, max_high)`
+// from active guards, statement match arms, or preserved constant-limit DifferenceOrder entry bounds.
+machine OmegaScalarCompiler::prove_difference_const_fact(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    arg_a: i32, arg_b: i32, max_low: i32, max_high: i32,
+    guard: i32, truth: i32
+) -> i32 {
+    let goal: OmegaGuardGoal = OmegaGuardGoal::DiffAtBound(state_index, arg_a, arg_b, max_low, 1, max_high);
+    transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+        (self.statement_arm_stable_goal(state_index, before, goal) == 1) {
+        true -> return 1
+        _ -> inherited()
+    }
+    machine inherited() {
+        let acell: i32 = self.ordered_scalar_cell(source, state_index, before, arg_a, 1, 1);
+        let bcell: i32 = self.ordered_scalar_cell(source, state_index, before, arg_b, 1, 1);
+        transition (acell >= 0) && (bcell >= 0) &&
+            (self.preserve_entry_place(state_index, before, acell, 0) == 1) &&
+            (self.preserve_entry_place(state_index, before, bcell, 0) == 1) {
+            true -> scan(acell, bcell, 0)
+            _ -> return 0
+        }
+    }
+    machine scan(acell: i32, bcell: i32, idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> check_bound(acell, bcell, idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> return 0
+        }
+    }
+    machine check_bound(acell: i32, bcell: i32, idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::DifferenceOrder{strength} -> match_bound(acell, bcell, idx, row)
+            _ -> scan(acell, bcell, idx + 1)
+        }
+    }
+    machine match_bound(acell: i32, bcell: i32, idx: i32, row: OmegaEntryBound) {
+        transition (row.offset == 1) && (row.root == acell) && (row.right == bcell) &&
+            (omega_word_at_most(row.maximum, row.ceiling_high, max_low, max_high) == 1) {
+            true -> return 1
+            _ -> scan(acell, bcell, idx + 1)
+        }
+    }
+}
+
+// Prove `(arg_a - arg_b) <= (max_low, max_high)` at a call site.
+// First proves `arg_b <= arg_a` so the unsigned difference cannot underflow.
+machine OmegaScalarCompiler::prove_difference_const(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    arg_a: i32, arg_b: i32, max_low: i32, max_high: i32,
+    guard: i32, truth: i32
+) -> i32 {
+    transition self.prove_actual_scalar_order(source, state_index, before, arg_b, arg_a, guard, truth, 0) {
+        1 -> direct()
+        _ -> return 0
+    }
+    machine direct() {
+        transition (self.prove_word_ceiling(source, state_index, before, arg_a, max_low, max_high, guard, truth) == 1) ||
+            (self.prove_difference_const_fact(source, state_index, before, arg_a, arg_b, max_low, max_high, guard, truth) == 1) {
+            true -> return 1
+            _ -> literals(self.interval_literal(arg_a), self.interval_literal(arg_b))
+        }
+    }
+    machine literals(la: i32, lb: i32) {
+        return (la >= 0) && (lb >= 0) && (la >= lb) &&
+            (omega_word_at_most(la - lb, 0, max_low, max_high) == 1);
     }
 }
 

@@ -1285,7 +1285,44 @@ machine OmegaScalarCompiler::derived_scalar_order(
             ((origin == left) || (self.stable_predicate(state_index, row.left) == 1)) &&
             (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) == 1) {
             true -> return 1
-            _ -> right_sum(self.immutable_value_source(right))
+            _ -> sub_common(origin, row, self.immutable_value_source(right))
+        }
+    }
+    // Common-subtrahend monotonicity: for checked unsigned subtractions
+    // `a - k` and `b - k`, `a <= b` implies `a - k <= b - k` (and `<` implies `<`).
+    machine sub_common(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32) {
+        transition (omega_unsigned_width(self.cell_types[49152 + origin]) > 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + r_origin]) > 0) {
+            true -> sub_common_kind(origin, row, r_origin)
+            _ -> right_sum(r_origin)
+        }
+    }
+    machine sub_common_kind(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32) {
+        transition self.value_kinds[r_origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> sub_common_check(origin, row, r_origin,
+                self.parser.binary_expressions[self.value_payloads[r_origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> sub_common_word(origin, row, r_origin,
+                self.parser.binary_expressions[self.parser.expressions[r_origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> sub_common_word(origin, row, r_origin,
+                self.parser.binary_expressions[self.parser.expressions[r_origin].payload0])
+            _ -> right_sum(r_origin)
+        }
+    }
+    machine sub_common_word(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32, rrow: OmegaBinaryExpressionSyntax) {
+        transition rrow.operator {
+            OmegaBinaryOperatorKind::Subtract -> sub_common_check(origin, row, r_origin, rrow)
+            _ -> right_sum(r_origin)
+        }
+    }
+    machine sub_common_check(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32, rrow: OmegaBinaryExpressionSyntax) {
+        transition ((origin == left) ||
+                ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1))) &&
+            ((r_origin == right) ||
+                ((self.stable_predicate(state_index, rrow.left) == 1) && (self.stable_predicate(state_index, rrow.right) == 1))) &&
+            (self.same_unsigned_value(row.right, rrow.right) == 1) &&
+            (self.prove_actual_scalar_order(source, state_index, before, row.left, rrow.left, guard, truth, strict) == 1) {
+            true -> return 1
+            _ -> right_sum(r_origin)
         }
     }
     // Checked unsigned `a % b` already proved `b > 0`, so `a % b < b` and `a % b <= a`.
@@ -2648,6 +2685,21 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (b.field == fld) && (b.is_slice_len == 1) && (b.strict >= strict) &&
             (b.param_offset < crow.argument_count) &&
             (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], slot) == 1) {
+            true -> return 1
+            _ -> rf_len_param_bound(origin, fld, callee, crow, offset, b)
+        }
+    }
+    machine rf_len_param_bound(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field == fld) && (b.is_slice_len == 0) && (b.param_offset < crow.argument_count) {
+            true -> rf_len_param_bound_arg(origin, fld, callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> rf_len_scan(origin, fld, callee, crow, offset + 1)
+        }
+    }
+    machine rf_len_param_bound_arg(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        let need_strict: i32 = (strict == 1) && (b.strict == 0);
+        transition ((origin == index) || (self.stable_predicate(state_index, arg) == 1)) &&
+            (self.prove_index_at_length(source, state_index, before, arg, slot, guard, truth, need_strict) == 1) {
             true -> return 1
             _ -> rf_len_scan(origin, fld, callee, crow, offset + 1)
         }
