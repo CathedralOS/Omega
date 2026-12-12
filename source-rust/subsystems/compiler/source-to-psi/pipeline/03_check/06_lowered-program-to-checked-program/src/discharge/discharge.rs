@@ -983,7 +983,9 @@ pub(crate) fn prepare_discharge_collecting<'l>(
         .flat_map(|binding| &binding.members)
         .flat_map(|member| member.instances.iter().map(|instance| instance.machine))
         .collect::<Vec<_>>();
-    law_instances.sort_unstable();
+    if law_instances.len() > 1 && !law_instances.is_sorted() {
+        law_instances.sort_unstable();
+    }
     if !law_instances.is_empty() {
         static_contracts::admit(scope.source())?;
     }
@@ -1128,12 +1130,24 @@ pub(crate) fn finish_discharge<'m>(
             let lowered = terminal_machine(&module.machines, id, id)?;
             let beyond = unreached.values(lowered, tables);
             let call_witnesses = unreached.call_witnesses(lowered, tables);
-            let proved = &theorems[theorems.partition_point(|(machine, _)| *machine < id)
-                ..theorems.partition_point(|(machine, _)| *machine <= id)];
+            let proved = if theorems.is_empty() {
+                &[][..]
+            } else {
+                let start = theorems.partition_point(|(machine, _)| *machine < id);
+                let end = start + theorems[start..].partition_point(|(machine, _)| *machine <= id);
+                &theorems[start..end]
+            };
             let borrow_ends = verified.map(|verified| {
                 let ends = &verified.borrow_ends;
-                ends.binary_search_by_key(&id, |(machine, _)| *machine)
-                    .map_or(&[][..], |position| ends[position].1.as_slice())
+                let direct_slot = (id.get() as usize).wrapping_sub(1);
+                if let Some((machine, slice)) = ends.get(direct_slot)
+                    && *machine == id
+                {
+                    slice.as_slice()
+                } else {
+                    ends.binary_search_by_key(&id, |(machine, _)| *machine)
+                        .map_or(&[][..], |position| ends[position].1.as_slice())
+                }
             });
             let mut guard = monitor.machine("finish_discharge", id, tables.obligations.len(), 0);
             let mut result = machine(

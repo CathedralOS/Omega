@@ -149,7 +149,9 @@ pub(crate) struct KnowledgeIndex {
     shared: std::sync::Arc<SharedKnowledgeIndex>,
     visited_val: Vec<u32>,
     visited_row: Vec<u32>,
-    stamp: u32,
+    val_stamp: u32,
+    row_stamp: u32,
+    last_kept_stamp: u32,
     queue: Vec<u32>,
     kept_rows: Vec<u32>,
     goal_vals: Vec<ValueId>,
@@ -356,7 +358,10 @@ impl SharedKnowledgeIndex {
         for slot in 0..block_count {
             let start = block_row_offsets[slot] as usize;
             let end = block_row_offsets[slot + 1] as usize;
-            block_rows[start..end].sort_unstable_by_key(|row| (row.pos, row.row_idx));
+            let slice = &mut block_rows[start..end];
+            if slice.len() > 1 && !slice.is_sorted_by_key(|row| (row.pos, row.row_idx)) {
+                slice.sort_unstable_by_key(|row| (row.pos, row.row_idx));
+            }
         }
         let mut edge_target_rows = if raw_edge_target_rows.is_empty() {
             Vec::new()
@@ -371,15 +376,20 @@ impl SharedKnowledgeIndex {
             flat
         };
         let _ = &mut edge_target_rows;
-        exact_edge_rows.sort_unstable();
+        if exact_edge_rows.len() > 1 && !exact_edge_rows.is_sorted() {
+            exact_edge_rows.sort_unstable();
+        }
 
         let mut by_preorder = (0..block_count).collect::<Vec<_>>();
-        by_preorder.sort_unstable_by_key(|&slot| {
+        let preorder_key = |slot: usize| {
             let block = BlockId::new(slot as u64 + 1).expect("dense block identity");
             graph
                 .dominance_of(block)
                 .map_or(0, |dom| dom.traversal_start())
-        });
+        };
+        if by_preorder.len() > 1 && !by_preorder.is_sorted_by_key(|&slot| preorder_key(slot)) {
+            by_preorder.sort_unstable_by_key(|&slot| preorder_key(slot));
+        }
         let mut strict_dom_block_count = vec![0usize; block_count];
         let mut strict_dom_edge_count = vec![0usize; block_count];
         for slot in by_preorder {
@@ -396,8 +406,12 @@ impl SharedKnowledgeIndex {
         let has_edge_or_cleanup_rows =
             !cleanup_rows.is_empty() || !exact_edge_rows.is_empty() || !edge_target_rows.is_empty();
 
-        distinct_values.sort_unstable();
-        distinct_values.dedup();
+        if distinct_values.len() > 1 {
+            if !distinct_values.is_sorted() {
+                distinct_values.sort_unstable();
+            }
+            distinct_values.dedup();
+        }
         let max_val_slot = distinct_values
             .last()
             .and_then(|val| usize::try_from(val.get() - 1).ok())
@@ -461,8 +475,15 @@ impl SharedKnowledgeIndex {
             }
         }
         for &(start, end) in &val_row_ranges {
-            val_rows[start as usize..end as usize]
-                .sort_unstable_by_key(|entry| (entry.traversal_start, entry.pos, entry.row_idx));
+            let slice = &mut val_rows[start as usize..end as usize];
+            if slice.len() > 1
+                && !slice
+                    .is_sorted_by_key(|entry| (entry.traversal_start, entry.pos, entry.row_idx))
+            {
+                slice.sort_unstable_by_key(|entry| {
+                    (entry.traversal_start, entry.pos, entry.row_idx)
+                });
+            }
         }
 
         let mut row_val_ranges = Vec::with_capacity(row_count);
@@ -486,76 +507,92 @@ impl SharedKnowledgeIndex {
         let val_count = distinct_values.len();
         let mut row_def_dense = vec![u32::MAX; row_count];
         let mut def_counts = vec![0u32; val_count];
+        let mut total_defs = 0u32;
         for (row_idx, def) in row_def_raw.into_iter().enumerate() {
             if let Some(val) = def
                 && let Some(dense) = lookup_val(val)
             {
                 row_def_dense[row_idx] = dense;
                 def_counts[dense as usize] += 1;
+                total_defs += 1;
             }
         }
-        let mut val_def_ranges = vec![(0u32, 0u32); val_count];
-        let mut def_offset = 0u32;
-        for (dense, &count) in def_counts.iter().enumerate() {
-            val_def_ranges[dense] = (def_offset, def_offset + count);
-            def_offset += count;
-        }
-        let mut def_write = val_def_ranges
-            .iter()
-            .map(|(start, _)| *start)
-            .collect::<Vec<_>>();
-        let mut val_def_rows = vec![0u32; def_offset as usize];
-        for (row_idx, &def_dense) in row_def_dense.iter().enumerate() {
-            if def_dense != u32::MAX {
-                let slot = def_write[def_dense as usize] as usize;
-                def_write[def_dense as usize] += 1;
-                val_def_rows[slot] = row_idx as u32;
-            }
-        }
-        let mut val_constrained = vec![false; val_count];
-        let mut def_reaches_constraint = vec![false; row_count];
-        let mut constraint_work = Vec::new();
-        for (row_idx, &seeds) in row_seeds_constraint.iter().enumerate() {
-            if seeds {
-                let (v_start, v_end) = row_val_ranges[row_idx];
-                for &dense in &row_vals[v_start as usize..v_end as usize] {
-                    if !val_constrained[dense as usize] {
-                        val_constrained[dense as usize] = true;
-                        constraint_work.push(dense);
+        let (cone_val_row_ranges, cone_val_rows) = if total_defs == 0 {
+            (val_row_ranges.clone(), val_rows.clone())
+        } else {
+            let has_constraint_seed = row_seeds_constraint.iter().any(|&seeds| seeds);
+            let def_reaches_constraint = if has_constraint_seed {
+                let mut val_def_ranges = vec![(0u32, 0u32); val_count];
+                let mut def_offset = 0u32;
+                for (dense, &count) in def_counts.iter().enumerate() {
+                    val_def_ranges[dense] = (def_offset, def_offset + count);
+                    def_offset += count;
+                }
+                let mut def_write = val_def_ranges
+                    .iter()
+                    .map(|(start, _)| *start)
+                    .collect::<Vec<_>>();
+                let mut val_def_rows = vec![0u32; def_offset as usize];
+                for (row_idx, &def_dense) in row_def_dense.iter().enumerate() {
+                    if def_dense != u32::MAX {
+                        let slot = def_write[def_dense as usize] as usize;
+                        def_write[def_dense as usize] += 1;
+                        val_def_rows[slot] = row_idx as u32;
                     }
                 }
-            }
-        }
-        while let Some(dense) = constraint_work.pop() {
-            let (d_start, d_end) = val_def_ranges[dense as usize];
-            for &row_idx in &val_def_rows[d_start as usize..d_end as usize] {
-                let idx = row_idx as usize;
-                if def_reaches_constraint[idx] {
-                    continue;
-                }
-                def_reaches_constraint[idx] = true;
-                let (v_start, v_end) = row_val_ranges[idx];
-                for &operand in &row_vals[v_start as usize..v_end as usize] {
-                    if !val_constrained[operand as usize] {
-                        val_constrained[operand as usize] = true;
-                        constraint_work.push(operand);
+                let mut val_constrained = vec![false; val_count];
+                let mut reaches = vec![false; row_count];
+                let mut constraint_work = Vec::new();
+                for (row_idx, &seeds) in row_seeds_constraint.iter().enumerate() {
+                    if seeds {
+                        let (v_start, v_end) = row_val_ranges[row_idx];
+                        for &dense in &row_vals[v_start as usize..v_end as usize] {
+                            if !val_constrained[dense as usize] {
+                                val_constrained[dense as usize] = true;
+                                constraint_work.push(dense);
+                            }
+                        }
                     }
                 }
-            }
-        }
-        let mut cone_val_row_ranges = Vec::with_capacity(val_count);
-        let mut cone_val_rows = Vec::with_capacity(val_rows.len());
-        for (dense, &(start, end)) in val_row_ranges.iter().enumerate() {
-            let cone_start = cone_val_rows.len() as u32;
-            for &entry in &val_rows[start as usize..end as usize] {
-                let idx = entry.row_idx as usize;
-                let def = row_def_dense[idx];
-                if def == u32::MAX || def == dense as u32 || def_reaches_constraint[idx] {
-                    cone_val_rows.push(entry);
+                while let Some(dense) = constraint_work.pop() {
+                    let (d_start, d_end) = val_def_ranges[dense as usize];
+                    for &row_idx in &val_def_rows[d_start as usize..d_end as usize] {
+                        let idx = row_idx as usize;
+                        if reaches[idx] {
+                            continue;
+                        }
+                        reaches[idx] = true;
+                        let (v_start, v_end) = row_val_ranges[idx];
+                        for &operand in &row_vals[v_start as usize..v_end as usize] {
+                            if !val_constrained[operand as usize] {
+                                val_constrained[operand as usize] = true;
+                                constraint_work.push(operand);
+                            }
+                        }
+                    }
                 }
+                reaches
+            } else {
+                Vec::new()
+            };
+            let mut cone_ranges = Vec::with_capacity(val_count);
+            let mut cone_rows = Vec::with_capacity(val_rows.len());
+            for (dense, &(start, end)) in val_row_ranges.iter().enumerate() {
+                let cone_start = cone_rows.len() as u32;
+                for &entry in &val_rows[start as usize..end as usize] {
+                    let idx = entry.row_idx as usize;
+                    let def = row_def_dense[idx];
+                    if def == u32::MAX
+                        || def == dense as u32
+                        || (!def_reaches_constraint.is_empty() && def_reaches_constraint[idx])
+                    {
+                        cone_rows.push(entry);
+                    }
+                }
+                cone_ranges.push((cone_start, cone_rows.len() as u32));
             }
-            cone_val_row_ranges.push((cone_start, cone_val_rows.len() as u32));
-        }
+            (cone_ranges, cone_rows)
+        };
         let _ = &mut val_dense;
 
         Ok(Self {
@@ -780,11 +817,35 @@ impl KnowledgeIndex {
             shared,
             visited_val: vec![0u32; distinct_count],
             visited_row: vec![0u32; row_count],
-            stamp: 0,
+            val_stamp: 0,
+            row_stamp: 0,
+            last_kept_stamp: 0,
             queue: Vec::new(),
             kept_rows: Vec::new(),
             goal_vals: Vec::new(),
         }
+    }
+
+    fn next_val_stamp(&mut self) -> u32 {
+        if self.val_stamp == u32::MAX {
+            self.visited_val.fill(0);
+            self.val_stamp = 1;
+        } else {
+            self.val_stamp += 1;
+        }
+        self.val_stamp
+    }
+
+    fn next_row_stamps(&mut self) -> (u32, u32) {
+        if self.row_stamp >= u32::MAX - 1 {
+            self.visited_row.fill(0);
+            self.row_stamp = 2;
+        } else {
+            self.row_stamp += 2;
+        }
+        let kept_stamp = self.row_stamp;
+        let visit_stamp = kept_stamp - 1;
+        (visit_stamp, kept_stamp)
     }
 
     pub(crate) fn full(
@@ -846,7 +907,9 @@ impl KnowledgeIndex {
                 self.kept_rows.push(row_idx);
             }
         }
-        self.kept_rows.sort_unstable();
+        if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
+            self.kept_rows.sort_unstable();
+        }
         Ok(shared.materialize(&tables.propositions, &self.kept_rows))
     }
 
@@ -878,29 +941,25 @@ impl KnowledgeIndex {
         if self.shared.has_incomplete_rows {
             return self.full(graph, tables, id, concerns, point).map(Some);
         }
+        let val_stamp = self.next_val_stamp();
+        let (visit_stamp, kept_stamp) = self.next_row_stamps();
         let shared = &*self.shared;
         let used_start = used_dom.traversal_start();
-        if self.stamp == u32::MAX {
-            self.visited_val.fill(0);
-            self.visited_row.fill(0);
-            self.stamp = 1;
-        } else {
-            self.stamp += 1;
-        }
-        let stamp = self.stamp;
+        let edge_seeds = shared.edge_target_rows_of(slot);
+        let block_rows = shared.block_rows_of(slot);
         self.queue.clear();
         self.kept_rows.clear();
         let mut seed_row = |row_idx: u32| {
             let idx = row_idx as usize;
-            if self.visited_row[idx] == stamp {
+            if self.visited_row[idx] >= visit_stamp {
                 return;
             }
-            self.visited_row[idx] = stamp;
+            self.visited_row[idx] = kept_stamp;
             self.kept_rows.push(row_idx);
             let (val_start, val_end) = shared.row_val_ranges[idx];
             for &dense in &shared.row_vals[val_start as usize..val_end as usize] {
-                if self.visited_val[dense as usize] != stamp {
-                    self.visited_val[dense as usize] = stamp;
+                if self.visited_val[dense as usize] != val_stamp {
+                    self.visited_val[dense as usize] = val_stamp;
                     self.queue.push(dense);
                 }
             }
@@ -919,18 +978,19 @@ impl KnowledgeIndex {
             });
             for entry in &entries[..limit] {
                 let row_idx = entry.row_idx as usize;
-                if self.visited_row[row_idx] == stamp {
+                if self.visited_row[row_idx] >= visit_stamp {
                     continue;
                 }
-                self.visited_row[row_idx] = stamp;
+                self.visited_row[row_idx] = visit_stamp;
                 if !shared.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
                     continue;
                 }
+                self.visited_row[row_idx] = kept_stamp;
                 self.kept_rows.push(entry.row_idx);
                 let (val_start, val_end) = shared.row_val_ranges[row_idx];
                 for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
-                    if self.visited_val[other_val as usize] != stamp {
-                        self.visited_val[other_val as usize] = stamp;
+                    if self.visited_val[other_val as usize] != val_stamp {
+                        self.visited_val[other_val as usize] = val_stamp;
                         self.queue.push(other_val);
                     }
                 }
@@ -938,14 +998,16 @@ impl KnowledgeIndex {
         }
         for &row_idx in &shared.always_kept {
             let idx = row_idx as usize;
-            if self.visited_row[idx] != stamp
+            if self.visited_row[idx] < visit_stamp
                 && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
             {
-                self.visited_row[idx] = stamp;
+                self.visited_row[idx] = kept_stamp;
                 self.kept_rows.push(row_idx);
             }
         }
-        self.kept_rows.sort_unstable();
+        if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
+            self.kept_rows.sort_unstable();
+        }
         Ok(Some(
             shared.materialize(&tables.propositions, &self.kept_rows),
         ))
@@ -1001,27 +1063,22 @@ impl KnowledgeIndex {
                 self.full(graph, tables, id, concerns, point)?,
             ));
         }
+        let val_stamp = self.next_val_stamp();
+        let (visit_stamp, kept_stamp) = self.next_row_stamps();
+        self.last_kept_stamp = kept_stamp;
         let shared = &*self.shared;
         let (adj_ranges, adj_rows) = if use_cone {
             (&shared.cone_val_row_ranges, &shared.cone_val_rows)
         } else {
             (&shared.val_row_ranges, &shared.val_rows)
         };
-        if self.stamp == u32::MAX {
-            self.visited_val.fill(0);
-            self.visited_row.fill(0);
-            self.stamp = 1;
-        } else {
-            self.stamp += 1;
-        }
-        let stamp = self.stamp;
         self.queue.clear();
         self.kept_rows.clear();
         for &val in &self.goal_vals {
             if let Some(dense) = shared.lookup_val(val)
-                && self.visited_val[dense as usize] != stamp
+                && self.visited_val[dense as usize] != val_stamp
             {
-                self.visited_val[dense as usize] = stamp;
+                self.visited_val[dense as usize] = val_stamp;
                 self.queue.push(dense);
             }
         }
@@ -1033,18 +1090,19 @@ impl KnowledgeIndex {
             });
             for entry in &entries[..limit] {
                 let row_idx = entry.row_idx as usize;
-                if self.visited_row[row_idx] == stamp {
+                if self.visited_row[row_idx] >= visit_stamp {
                     continue;
                 }
-                self.visited_row[row_idx] = stamp;
+                self.visited_row[row_idx] = visit_stamp;
                 if !shared.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
                     continue;
                 }
+                self.visited_row[row_idx] = kept_stamp;
                 self.kept_rows.push(entry.row_idx);
                 let (val_start, val_end) = shared.row_val_ranges[row_idx];
                 for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
-                    if self.visited_val[other_val as usize] != stamp {
-                        self.visited_val[other_val as usize] = stamp;
+                    if self.visited_val[other_val as usize] != val_stamp {
+                        self.visited_val[other_val as usize] = val_stamp;
                         self.queue.push(other_val);
                     }
                 }
@@ -1052,14 +1110,16 @@ impl KnowledgeIndex {
         }
         for &row_idx in &shared.always_kept {
             let idx = row_idx as usize;
-            if self.visited_row[idx] != stamp
+            if self.visited_row[idx] < visit_stamp
                 && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
             {
-                self.visited_row[idx] = stamp;
+                self.visited_row[idx] = kept_stamp;
                 self.kept_rows.push(row_idx);
             }
         }
-        self.kept_rows.sort_unstable();
+        if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
+            self.kept_rows.sort_unstable();
+        }
         let total = shared.count_dominating(graph, point, used_block, used_pos, used_dom)?;
         let hypotheses = shared.materialize(&tables.propositions, &self.kept_rows);
         if self.kept_rows.len() < total {
@@ -1079,11 +1139,12 @@ impl KnowledgeIndex {
     /// shares a `ValueId` with a dominating `always_kept` row, so the caller
     /// falls back to `full`.
     pub(crate) fn disconnected_from_last_narrow(
-        &self,
+        &mut self,
         graph: &Graph,
         tables: &MachineTables,
         point: ProgramPoint,
     ) -> Checked<Option<Hypotheses>> {
+        let kept_stamp = self.last_kept_stamp;
         let shared = &*self.shared;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let mut disconnected = Vec::new();
@@ -1097,12 +1158,12 @@ impl KnowledgeIndex {
                 rows.len()
             };
             for row in &rows[..limit] {
-                if self.kept_rows.binary_search(&row.row_idx).is_err() {
+                if self.visited_row[row.row_idx as usize] != kept_stamp {
                     disconnected.push(row.row_idx);
                 }
             }
             for &row_idx in shared.edge_target_rows_of(slot) {
-                if self.kept_rows.binary_search(&row_idx).is_err() {
+                if self.visited_row[row_idx as usize] != kept_stamp {
                     disconnected.push(row_idx);
                 }
             }
@@ -1122,45 +1183,56 @@ impl KnowledgeIndex {
                     }
                     _ => false,
                 };
-                if !already_counted && self.kept_rows.binary_search(&row_idx).is_err() {
+                if !already_counted && self.visited_row[row_idx as usize] != kept_stamp {
                     disconnected.push(row_idx);
                 }
             }
         }
         for &row_idx in &shared.cleanup_rows {
-            if self.kept_rows.binary_search(&row_idx).is_err()
+            if self.visited_row[row_idx as usize] != kept_stamp
                 && graph.dominates(shared.row_points[row_idx as usize], point)?
             {
                 disconnected.push(row_idx);
             }
         }
-        if shared.has_incomplete_rows {
-            let mut always_kept_vals: Vec<u32> = Vec::new();
-            for &row_idx in &shared.always_kept {
-                let idx = row_idx as usize;
-                let (start, end) = shared.row_val_ranges[idx];
-                if start < end && self.kept_rows.binary_search(&row_idx).is_ok() {
-                    always_kept_vals
-                        .extend_from_slice(&shared.row_vals[start as usize..end as usize]);
+        if shared.has_incomplete_rows && !disconnected.is_empty() {
+            let mut always_val_stamp: Option<u32> = None;
+            let always_kept_count = shared.always_kept.len();
+            for always_index in 0..always_kept_count {
+                let row_idx = self.shared.always_kept[always_index] as usize;
+                let (start, end) = self.shared.row_val_ranges[row_idx];
+                if start < end && self.visited_row[row_idx] == kept_stamp {
+                    let stamp = match always_val_stamp {
+                        Some(stamp) => stamp,
+                        None => {
+                            let fresh = self.next_val_stamp();
+                            always_val_stamp = Some(fresh);
+                            fresh
+                        }
+                    };
+                    for val_offset in start as usize..end as usize {
+                        let dense_val = self.shared.row_vals[val_offset] as usize;
+                        self.visited_val[dense_val] = stamp;
+                    }
                 }
             }
-            if !always_kept_vals.is_empty() {
-                always_kept_vals.sort_unstable();
-                always_kept_vals.dedup();
+            if let Some(stamp) = always_val_stamp {
                 for &row_idx in &disconnected {
-                    let (start, end) = shared.row_val_ranges[row_idx as usize];
-                    if shared.row_vals[start as usize..end as usize]
+                    let (start, end) = self.shared.row_val_ranges[row_idx as usize];
+                    if self.shared.row_vals[start as usize..end as usize]
                         .iter()
-                        .any(|val| always_kept_vals.binary_search(val).is_ok())
+                        .any(|&val| self.visited_val[val as usize] == stamp)
                     {
                         return Ok(None);
                     }
                 }
             }
         }
-        disconnected.sort_unstable();
+        if disconnected.len() > 1 && !disconnected.is_sorted() {
+            disconnected.sort_unstable();
+        }
         Ok(Some(
-            shared.materialize(&tables.propositions, &disconnected),
+            self.shared.materialize(&tables.propositions, &disconnected),
         ))
     }
 
@@ -1170,24 +1242,18 @@ impl KnowledgeIndex {
         point: ProgramPoint,
         values: &[ValueId],
     ) -> Checked<()> {
-        let shared = &*self.shared;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let used_start = used_dom.traversal_start();
-        if self.stamp == u32::MAX {
-            self.visited_val.fill(0);
-            self.visited_row.fill(0);
-            self.stamp = 1;
-        } else {
-            self.stamp += 1;
-        }
-        let stamp = self.stamp;
+        let val_stamp = self.next_val_stamp();
+        let (visit_stamp, kept_stamp) = self.next_row_stamps();
+        let shared = &*self.shared;
         self.queue.clear();
         self.kept_rows.clear();
         for &val in values {
             if let Some(dense) = shared.lookup_val(val)
-                && self.visited_val[dense as usize] != stamp
+                && self.visited_val[dense as usize] != val_stamp
             {
-                self.visited_val[dense as usize] = stamp;
+                self.visited_val[dense as usize] = val_stamp;
                 self.queue.push(dense);
             }
         }
@@ -1199,18 +1265,19 @@ impl KnowledgeIndex {
             });
             for entry in &entries[..limit] {
                 let row_idx = entry.row_idx as usize;
-                if self.visited_row[row_idx] == stamp {
+                if self.visited_row[row_idx] >= visit_stamp {
                     continue;
                 }
-                self.visited_row[row_idx] = stamp;
+                self.visited_row[row_idx] = visit_stamp;
                 if !shared.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
                     continue;
                 }
+                self.visited_row[row_idx] = kept_stamp;
                 self.kept_rows.push(entry.row_idx);
                 let (val_start, val_end) = shared.row_val_ranges[row_idx];
                 for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
-                    if self.visited_val[other_val as usize] != stamp {
-                        self.visited_val[other_val as usize] = stamp;
+                    if self.visited_val[other_val as usize] != val_stamp {
+                        self.visited_val[other_val as usize] = val_stamp;
                         self.queue.push(other_val);
                     }
                 }
@@ -1218,14 +1285,16 @@ impl KnowledgeIndex {
         }
         for &row_idx in &shared.always_kept {
             let idx = row_idx as usize;
-            if self.visited_row[idx] != stamp
+            if self.visited_row[idx] < visit_stamp
                 && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
             {
-                self.visited_row[idx] = stamp;
+                self.visited_row[idx] = kept_stamp;
                 self.kept_rows.push(row_idx);
             }
         }
-        self.kept_rows.sort_unstable();
+        if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
+            self.kept_rows.sort_unstable();
+        }
         Ok(())
     }
 
