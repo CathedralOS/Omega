@@ -902,8 +902,29 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
         .iter()
         .map(|&i| operands[usize::from(i)])
         .collect();
-    let physical = aarch64_physical_register_model_ref();
-    let units = |name: &str| physical.view_named(name).unwrap().units.clone();
+    struct CanonicalAArch64ScalarUnits {
+        nzcv: Vec<register_model::RegisterUnitId>,
+        pc: Vec<register_model::RegisterUnitId>,
+        x30: Vec<register_model::RegisterUnitId>,
+        x30_view: RegisterViewId,
+        nzcv_and_pc: Vec<register_model::RegisterUnitId>,
+    }
+    static CANONICAL_UNITS: std::sync::OnceLock<CanonicalAArch64ScalarUnits> =
+        std::sync::OnceLock::new();
+    let static_units = CANONICAL_UNITS.get_or_init(|| {
+        let physical = aarch64_physical_register_model_ref();
+        let nzcv = physical.view_named("nzcv").unwrap().units.clone();
+        let pc = physical.view_named("pc").unwrap().units.clone();
+        let x30_entry = physical.view_named("x30").unwrap();
+        let nzcv_and_pc = register_model::sorted_units(nzcv.iter().chain(pc.iter()).copied());
+        CanonicalAArch64ScalarUnits {
+            nzcv,
+            pc,
+            x30: x30_entry.units.clone(),
+            x30_view: x30_entry.id,
+            nzcv_and_pc,
+        }
+    });
     let encoded = match kind {
         Kind::RegisterAccess {
             operation: RegisterOperation::PrefetchRead { .. },
@@ -921,20 +942,20 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             super::super::register_access::effects(operation.produces_value())
         }
         Kind::AtomicFence => MachineEncodedEffects::atomic_fence_v1(),
-        Kind::Crash => MachineEncodedEffects::crash_v1(&units("pc")),
+        Kind::Crash => MachineEncodedEffects::crash_v1(&static_units.pc),
         Kind::TrappingInteger { .. } => super::super::trapping_forms::effects(read_idx, write_idx),
         Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
             MachineEncodedEffects {
                 external_operand_reads: vec![],
                 external_operand_writes: vec![],
-                implicit_unit_uses: units("x30"),
-                implicit_unit_defs: units("pc"),
+                implicit_unit_uses: static_units.x30.clone(),
+                implicit_unit_defs: static_units.pc.clone(),
                 implicit_unit_clobbers: vec![],
                 memory: MachineEncodedMemoryEffect::NoneV1,
                 stack: MachineEncodedStackEffect::UnchangedV1,
                 trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
                 control: MachineEncodedControlEffect::ReturnIndirectRegisterV1 {
-                    target: physical.view_named("x30").unwrap().id,
+                    target: static_units.x30_view,
                 },
             }
         }
@@ -945,23 +966,17 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
         | Kind::ConditionalBranchU64GreaterOrEqual
         | Kind::ConditionalBranchI64GreaterOrEqual
         | Kind::ConditionalBranchU64LessOrEqual
-        | Kind::ConditionalBranchU64GreaterThan => {
-            let mut uses = units("nzcv");
-            uses.extend(units("pc"));
-            uses.sort_unstable();
-            uses.dedup();
-            MachineEncodedEffects {
-                external_operand_reads: vec![],
-                external_operand_writes: vec![],
-                implicit_unit_uses: uses,
-                implicit_unit_defs: units("pc"),
-                implicit_unit_clobbers: vec![],
-                memory: MachineEncodedMemoryEffect::NoneV1,
-                stack: MachineEncodedStackEffect::UnchangedV1,
-                trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-                control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
-            }
-        }
+        | Kind::ConditionalBranchU64GreaterThan => MachineEncodedEffects {
+            external_operand_reads: vec![],
+            external_operand_writes: vec![],
+            implicit_unit_uses: static_units.nzcv_and_pc.clone(),
+            implicit_unit_defs: static_units.pc.clone(),
+            implicit_unit_clobbers: vec![],
+            memory: MachineEncodedMemoryEffect::NoneV1,
+            stack: MachineEncodedStackEffect::UnchangedV1,
+            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
+        },
         Kind::Load64Pair { .. } => {
             let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
             eff.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
@@ -980,10 +995,10 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
         _ => {
             let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
             if writes_nzcv {
-                eff.implicit_unit_defs = units("nzcv");
+                eff.implicit_unit_defs = static_units.nzcv.clone();
             }
             if reads_nzcv {
-                eff.implicit_unit_uses = units("nzcv");
+                eff.implicit_unit_uses = static_units.nzcv.clone();
             }
             eff
         }

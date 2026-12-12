@@ -420,9 +420,7 @@ fn q_prefix_register_units() -> &'static [Vec<register_model::RegisterUnitId>; 7
             for slot in table.iter().take(prefix_count) {
                 units.extend_from_slice(slot);
             }
-            units.sort_unstable();
-            units.dedup();
-            units
+            register_model::sorted_units(units)
         })
     })
 }
@@ -450,9 +448,7 @@ fn clobber_units(names: &[&str]) -> Vec<register_model::RegisterUnitId> {
             out.extend(physical.view_named(name).unwrap().units.iter().copied());
         }
     }
-    out.sort_unstable();
-    out.dedup();
-    out
+    register_model::sorted_units(out)
 }
 
 fn make_encoded_bytes(

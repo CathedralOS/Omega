@@ -56,12 +56,36 @@ fn resolve_float64(
         .ok_or(Error::EncodedFormMismatch)
 }
 
+struct CanonicalAArch64FloatRegUnits {
+    fpcr: Vec<register_model::RegisterUnitId>,
+    nzcv: Vec<register_model::RegisterUnitId>,
+}
+
+fn canonical_aarch64_float_reg_units() -> &'static CanonicalAArch64FloatRegUnits {
+    static UNITS: std::sync::OnceLock<CanonicalAArch64FloatRegUnits> = std::sync::OnceLock::new();
+    UNITS.get_or_init(|| {
+        let physical = aarch64_physical_register_model_ref();
+        CanonicalAArch64FloatRegUnits {
+            fpcr: register_model::sorted_units(
+                physical.view_named("fpcr").unwrap().units.iter().copied(),
+            ),
+            nzcv: register_model::sorted_units(
+                physical.view_named("nzcv").unwrap().units.iter().copied(),
+            ),
+        }
+    })
+}
+
 fn named_units(name: &str) -> Vec<register_model::RegisterUnitId> {
-    let physical = aarch64_physical_register_model_ref();
-    let mut out = physical.view_named(name).unwrap().units.clone();
-    out.sort_unstable();
-    out.dedup();
-    out
+    let canonical = canonical_aarch64_float_reg_units();
+    match name {
+        "fpcr" => canonical.fpcr.clone(),
+        "nzcv" => canonical.nzcv.clone(),
+        _ => {
+            let physical = aarch64_physical_register_model_ref();
+            register_model::sorted_units(physical.view_named(name).unwrap().units.iter().copied())
+        }
+    }
 }
 
 pub(in crate::selected_form_encoding) fn try_encode(

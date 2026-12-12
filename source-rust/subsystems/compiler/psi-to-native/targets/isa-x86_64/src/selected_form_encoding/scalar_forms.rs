@@ -917,29 +917,59 @@ fn views(positions: &[u16], operands: &[RegisterViewId]) -> Vec<RegisterViewId> 
         .collect()
 }
 
+struct CanonicalScalarFootprintUnits {
+    condition_flags: Vec<register_model::RegisterUnitId>,
+    control_flags: Vec<register_model::RegisterUnitId>,
+    rip: Vec<register_model::RegisterUnitId>,
+    rsp_view: RegisterViewId,
+    rsp: Vec<register_model::RegisterUnitId>,
+    rsp_and_rip: Vec<register_model::RegisterUnitId>,
+    condition_flags_and_rip: Vec<register_model::RegisterUnitId>,
+    rdx_and_condition_flags: Vec<register_model::RegisterUnitId>,
+}
+
+fn canonical_scalar_footprint_units() -> &'static CanonicalScalarFootprintUnits {
+    static UNITS: std::sync::OnceLock<CanonicalScalarFootprintUnits> = std::sync::OnceLock::new();
+    UNITS.get_or_init(|| {
+        let physical = crate::x86_64_physical_register_model_ref();
+        let view_units = |name: &str| physical.view_named(name).unwrap().units.clone();
+        let rsp_view = physical.view_named("rsp").unwrap().id;
+        CanonicalScalarFootprintUnits {
+            condition_flags: view_units("condition_flags"),
+            control_flags: view_units("control_flags"),
+            rip: view_units("rip"),
+            rsp_view,
+            rsp: view_units("rsp"),
+            rsp_and_rip: units_of(&["rsp", "rip"]),
+            condition_flags_and_rip: units_of(&["condition_flags", "rip"]),
+            rdx_and_condition_flags: units_of(&["rdx", "condition_flags"]),
+        }
+    })
+}
+
 pub(crate) fn footprint(
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> X86_64SelectedFormFootprint {
-    let physical = crate::x86_64_physical_register_model_ref();
-    let units = |name: &str| physical.view_named(name).unwrap().units.clone();
+    let static_units = canonical_scalar_footprint_units();
 
     if let Some((op, carrier)) = sat_op(kind) {
         let form = SaturatingForm::of(op, carrier);
         let (reads, writes) = form.operand_reads_and_writes();
         let mut encoded = MachineEncodedEffects::fallthrough_v1(reads.clone(), writes.clone());
-        encoded.implicit_unit_clobbers = units("condition_flags");
         if form.is_division() {
-            if !matches!(
+            encoded.implicit_unit_clobbers = if matches!(
                 form,
                 SaturatingForm::RemainderUnsigned | SaturatingForm::RemainderSigned
             ) {
-                encoded.implicit_unit_clobbers.extend(units("rdx"));
-                encoded.implicit_unit_clobbers.sort_unstable();
-                encoded.implicit_unit_clobbers.dedup();
-            }
+                static_units.condition_flags.clone()
+            } else {
+                static_units.rdx_and_condition_flags.clone()
+            };
             encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+        } else {
+            encoded.implicit_unit_clobbers = static_units.condition_flags.clone();
         }
         return X86_64SelectedFormFootprint {
             register_reads: views(&reads, operands),
@@ -1054,17 +1084,18 @@ pub(crate) fn footprint(
     let encoded = match kind {
         Kind::PortWrite { .. } => super::port_write::effects(),
         Kind::AtomicFence => MachineEncodedEffects::atomic_fence_v1(),
-        Kind::PrivilegedCrash => {
-            MachineEncodedEffects::privileged_stop_v1(&units("rip"), &units("control_flags"))
-        }
-        Kind::Crash => MachineEncodedEffects::crash_v1(&units("rip")),
+        Kind::PrivilegedCrash => MachineEncodedEffects::privileged_stop_v1(
+            &static_units.rip,
+            &static_units.control_flags,
+        ),
+        Kind::Crash => MachineEncodedEffects::crash_v1(&static_units.rip),
         Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
-            let rsp = physical.view_named("rsp").unwrap().id;
+            let rsp = static_units.rsp_view;
             MachineEncodedEffects {
                 external_operand_reads: vec![],
                 external_operand_writes: vec![],
-                implicit_unit_uses: units("rsp"),
-                implicit_unit_defs: units_of(&["rsp", "rip"]),
+                implicit_unit_uses: static_units.rsp.clone(),
+                implicit_unit_defs: static_units.rsp_and_rip.clone(),
                 implicit_unit_clobbers: vec![],
                 memory: MachineEncodedMemoryEffect::ReadActivationStackV1 {
                     stack_pointer: rsp,
@@ -1088,8 +1119,8 @@ pub(crate) fn footprint(
         | Kind::ConditionalBranchU64GreaterThan => MachineEncodedEffects {
             external_operand_reads: vec![],
             external_operand_writes: vec![],
-            implicit_unit_uses: units_of(&["condition_flags", "rip"]),
-            implicit_unit_defs: units("rip"),
+            implicit_unit_uses: static_units.condition_flags_and_rip.clone(),
+            implicit_unit_defs: static_units.rip.clone(),
             implicit_unit_clobbers: vec![],
             memory: MachineEncodedMemoryEffect::NoneV1,
             stack: MachineEncodedStackEffect::UnchangedV1,
@@ -1102,9 +1133,9 @@ pub(crate) fn footprint(
                 kind,
                 Kind::CompareI64Zero | Kind::CompareI64 | Kind::CompareI64Immediate { .. }
             ) {
-                e.implicit_unit_defs = units("condition_flags");
+                e.implicit_unit_defs = static_units.condition_flags.clone();
             } else if writes_rflags {
-                e.implicit_unit_clobbers = units("condition_flags");
+                e.implicit_unit_clobbers = static_units.condition_flags.clone();
             }
             if matches!(
                 kind,
@@ -1116,10 +1147,10 @@ pub(crate) fn footprint(
                     | Kind::MaterializeBooleanI64LessOrEqual
                     | Kind::SelectI64 { .. }
             ) {
-                e.implicit_unit_uses = units("condition_flags");
+                e.implicit_unit_uses = static_units.condition_flags.clone();
             }
             if matches!(kind, Kind::ExactDivideU64 { .. }) {
-                e.implicit_unit_clobbers = units_of(&["rdx", "condition_flags"]);
+                e.implicit_unit_clobbers = static_units.rdx_and_condition_flags.clone();
                 e.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             }
             if matches!(kind, exact_wrapping_divrem_set_pattern!(..)) {

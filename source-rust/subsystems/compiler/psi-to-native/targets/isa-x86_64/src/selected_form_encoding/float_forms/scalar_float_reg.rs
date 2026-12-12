@@ -77,18 +77,42 @@ fn resolve_xmm(
     Ok(reg)
 }
 
+struct CanonicalFloatRegUnits {
+    mxcsr: Vec<register_model::RegisterUnitId>,
+    condition_flags: Vec<register_model::RegisterUnitId>,
+}
+
+fn canonical_float_reg_units() -> &'static CanonicalFloatRegUnits {
+    static UNITS: std::sync::OnceLock<CanonicalFloatRegUnits> = std::sync::OnceLock::new();
+    UNITS.get_or_init(|| {
+        let physical = crate::x86_64_physical_register_model_ref();
+        let sorted_named = |name: &str| {
+            physical
+                .view_named(name)
+                .map(|view| register_model::sorted_units(view.units.iter().copied()))
+                .unwrap_or_default()
+        };
+        CanonicalFloatRegUnits {
+            mxcsr: sorted_named("mxcsr"),
+            condition_flags: sorted_named("condition_flags"),
+        }
+    })
+}
+
 fn view_units(
     physical: &ValidatedPhysicalRegisterModel,
     name: &str,
 ) -> Vec<register_model::RegisterUnitId> {
-    let mut units = physical
-        .model()
-        .view_named(name)
-        .map(|v| v.units.clone())
-        .unwrap_or_default();
-    units.sort_unstable();
-    units.dedup();
-    units
+    let canonical = canonical_float_reg_units();
+    match name {
+        "mxcsr" => canonical.mxcsr.clone(),
+        "condition_flags" => canonical.condition_flags.clone(),
+        _ => physical
+            .model()
+            .view_named(name)
+            .map(|view| register_model::sorted_units(view.units.iter().copied()))
+            .unwrap_or_default(),
+    }
 }
 
 fn canonical_bytes(

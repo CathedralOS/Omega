@@ -224,17 +224,9 @@ fn finish(
             .model()
             .view_named("ymm0")
             .ok_or(Error::NonCanonicalPhysicalModel)?;
-        encoded
-            .footprint
-            .encoded
-            .implicit_unit_clobbers
-            .extend(&ymm0.units);
-        encoded
-            .footprint
-            .encoded
-            .implicit_unit_clobbers
-            .sort_unstable();
-        encoded.footprint.encoded.implicit_unit_clobbers.dedup();
+        let clobbers = &mut encoded.footprint.encoded.implicit_unit_clobbers;
+        clobbers.extend(&ymm0.units);
+        *clobbers = register_model::sorted_units(std::mem::take(clobbers));
     }
     Ok(encoded)
 }
