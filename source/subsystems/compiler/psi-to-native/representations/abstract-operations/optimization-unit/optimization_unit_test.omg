@@ -3,6 +3,7 @@ use dominance.omg as dom;
 use proof_and_graph.omg as pg;
 use graph_queries.omg as gq;
 use seed_construction.omg as sc;
+use identity_and_unoptimized.omg as iu;
 
 public data OuTestBufs {
     sets: |dom|::DominatorSets;
@@ -710,4 +711,97 @@ public machine test_seed_construction_ordering_effects_and_dedup(
     require_ok(sorted_res.status == |sc|::SEED_OK);
     require_ok(sorted_res.declared_place_count == 3u64 && sorted_res.entry_claim_count == 2u64);
     require_ok(bufs.seed_output.entry_claims[0u64] == 10u64 && bufs.seed_output.entry_claims[1u64] == 20u64);
+}
+
+public machine test_identity_encoding_and_unoptimized_guards(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+{
+    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_FIXED, false) == 1u8);
+    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_FIXED, true) == 2u8);
+    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_ADDRESS, false) == 3u8);
+    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_ADDRESS, true) == 4u8);
+    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_UNBOUNDED, true) == 5u8);
+    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_UNBOUNDED, false) == 6u8);
+    require_ok(|iu|::encode_optional_access_tag(false, |iu|::ACCESS_OWNED_TAG) == 0u8);
+    require_ok(|iu|::encode_optional_access_tag(true, |iu|::ACCESS_MUTABLE_BORROW_TAG) == 3u8);
+
+    mutable fp_a: [u8; 32];
+    mutable fp_b: [u8; 32];
+    mutable digest_a: [u8; 32];
+    mutable digest_b: [u8; 32];
+    fill_byte(@mutable fp_a[..], 7u8, 0u64);
+    fill_byte(@mutable fp_b[..], 7u8, 0u64);
+    require_ok(|iu|::validate_unoptimized_publication(0u64, 5u16, 5u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |iu|::UNOPTIMIZED_OK);
+    require_ok(|iu|::validate_unoptimized_publication(1u64, 5u16, 5u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |iu|::UNOPTIMIZED_ERR_UNCONSUMED_PSI_PHASE);
+    require_ok(|iu|::validate_unoptimized_publication(0u64, 5u16, 6u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |iu|::UNOPTIMIZED_ERR_UNIT_DETACHED_FROM_PLAN);
+    fp_b[31u64] = 8u8;
+    require_ok(|iu|::validate_unoptimized_publication(0u64, 5u16, 5u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |iu|::UNOPTIMIZED_ERR_UNIT_DETACHED_FROM_PLAN);
+
+    let payload_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let payload_b: [u8; 4] = [1u8, 2u8, 3u8, 5u8];
+    |iu|::scalar_application_values_digest(@mutable bufs.enc, @payload_a[..], @mutable digest_a[..]);
+    |iu|::scalar_application_values_digest(@mutable bufs.enc, @payload_b[..], @mutable digest_b[..]);
+    require_ok(digest_a[0u64] != digest_b[0u64] || digest_a[1u64] != digest_b[1u64]);
+
+    let target_name: [u8; 11] = "macos_arm64";
+    let hdr_a: |iu|::UnitIdentityHeader = |iu|::UnitIdentityHeader {
+        vocabulary_marker: 5u16,
+        work_schedule_marker: 1u32,
+        entry_machine_id: 1u64,
+        has_scope_provider_closure: true,
+        has_lowering_target: true,
+        has_scalar_values_digest: true
+    };
+    let hdr_b: |iu|::UnitIdentityHeader = |iu|::UnitIdentityHeader {
+        vocabulary_marker: 5u16,
+        work_schedule_marker: 2u32,
+        entry_machine_id: 1u64,
+        has_scope_provider_closure: true,
+        has_lowering_target: true,
+        has_scalar_values_digest: true
+    };
+    mutable unit_digest_a: [u8; 32];
+    mutable unit_digest_b: [u8; 32];
+    |iu|::optimization_unit_header_digest(
+        @mutable bufs.enc,
+        hdr_a,
+        @fp_a[..],
+        @fp_b[..],
+        @target_name[..],
+        @digest_a[..],
+        @digest_b[..],
+        @mutable unit_digest_a[..]
+    );
+    |iu|::optimization_unit_header_digest(
+        @mutable bufs.enc,
+        hdr_b,
+        @fp_a[..],
+        @fp_b[..],
+        @target_name[..],
+        @digest_a[..],
+        @digest_b[..],
+        @mutable unit_digest_b[..]
+    );
+    require_ok(unit_digest_a[0u64] != unit_digest_b[0u64] || unit_digest_a[1u64] != unit_digest_b[1u64]);
+
+    machine fill_byte(
+        buf: @mutable [u8],
+        value: u8,
+        byte_index: u64
+    )
+        requires byte_index <= buf.length
+        terminates by buf.length - byte_index
+    {
+        transition byte_index < buf.length {
+            false -> {
+            },
+            true -> {
+                buf[byte_index] = value;
+                fill_byte(buf, value, byte_index + 1u64)
+            }
+        }
+    }
 }
