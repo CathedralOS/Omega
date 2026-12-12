@@ -5,6 +5,12 @@ use terminal_runtime::{
     TerminalRuntimeObservation, TerminalRuntimeRequest,
 };
 
+pub(super) enum Output {
+    Stream,
+    Capture,
+    Profile,
+}
+
 pub(super) fn execute(
     report: &RunProduct,
     input: Option<Box<dyn std::io::Read + Send>>,
@@ -12,7 +18,7 @@ pub(super) fn execute(
     directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
     guest_arguments: Vec<String>,
-    stream_output: bool,
+    output: Output,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let target = report.target.target_name();
     let program = report
@@ -62,9 +68,13 @@ pub(super) fn execute(
         guest_arguments,
         containment: None,
     };
-    if stream_output {
-        terminal_runtime::retained_image::execute_streaming(request, program.image)
-    } else {
-        terminal_runtime::retained_image::execute(request, program.image)
+    match output {
+        Output::Stream => {
+            terminal_runtime::retained_image::execute_streaming(request, program.image)
+        }
+        Output::Capture => terminal_runtime::retained_image::execute(request, program.image),
+        Output::Profile => {
+            terminal_runtime::retained_image::execute_profiled(request, program.image)
+        }
     }
 }

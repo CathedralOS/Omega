@@ -2345,7 +2345,12 @@ impl TerminalExecution<'_> {
         // cannot clobber any unread argument slot, so we skip staging buffers
         // completely and elide identity self-copies (`arg_slot == param_slot`).
         if edge.arg_slots.is_empty() {
-            if let Err(error) = meter.charge_edge(edge.edge, terminator) {
+            if let Err(error) = meter.charge_successor(
+                self.program.identity.semantic(),
+                self.current_machine,
+                edge.edge,
+                terminator,
+            ) {
                 return crate::boundary::results::meter_status(error)
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
@@ -2360,7 +2365,12 @@ impl TerminalExecution<'_> {
                     return Ok(None);
                 }
             }
-            if let Err(error) = meter.charge_edge(edge.edge, terminator) {
+            if let Err(error) = meter.charge_successor(
+                self.program.identity.semantic(),
+                self.current_machine,
+                edge.edge,
+                terminator,
+            ) {
                 return crate::boundary::results::meter_status(error)
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
@@ -2390,7 +2400,12 @@ impl TerminalExecution<'_> {
                 }
                 *slot_out = Some(val.clone());
             }
-            if let Err(error) = meter.charge_edge(edge.edge, terminator) {
+            if let Err(error) = meter.charge_successor(
+                self.program.identity.semantic(),
+                self.current_machine,
+                edge.edge,
+                terminator,
+            ) {
                 return crate::boundary::results::meter_status(error)
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
@@ -2416,7 +2431,12 @@ impl TerminalExecution<'_> {
                 }
                 staged.push(val.clone());
             }
-            if let Err(error) = meter.charge_edge(edge.edge, terminator) {
+            if let Err(error) = meter.charge_successor(
+                self.program.identity.semantic(),
+                self.current_machine,
+                edge.edge,
+                terminator,
+            ) {
                 return crate::boundary::results::meter_status(error)
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);

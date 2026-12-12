@@ -192,7 +192,12 @@ impl TerminalExecution<'_> {
             cleanup_actions,
             block_bindings::CleanupExit::Successor,
         )?;
-        if let Err(error) = meter.charge_edge(edge, terminator) {
+        if let Err(error) = meter.charge_successor(
+            self.program.identity.semantic(),
+            self.current_machine,
+            edge,
+            terminator,
+        ) {
             return meter_status(error).map(TerminatorFlow::Yield);
         }
         bindings.reserve_identities(self);

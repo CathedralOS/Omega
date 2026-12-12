@@ -6,7 +6,7 @@
 //! local quantum and usage available for the next attempt.
 
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
-use semantic_vocabulary::{EdgeId, OperationId};
+use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId};
 use terminal_psi::{Operation, OperationKind, Terminator};
 
 pub use semantic_vocabulary::WorkScheduleIdentity;
@@ -485,11 +485,28 @@ impl WorkPayment for () {
     }
 }
 
+/// Batch-only attribution. Edge ids repeat across machines and components.
+/// Counters are bounded by the corresponding successfully charged edge.
+#[derive(Debug, Clone)]
+pub struct BranchCount {
+    pub machine: MachineId,
+    pub block: BlockId,
+    pub edge: EdgeId,
+    pub executions: u64,
+}
+
+#[derive(Debug, Clone)]
+struct BranchProfile {
+    root: terminal_psi::TerminalPsiIdentity,
+    rows: Vec<BranchCount>,
+}
+
 #[derive(Debug, Clone)]
 pub struct WorkMeter<Payment = ()> {
     schedule: WorkSchedule,
     work_remaining: Option<u64>,
     usage: WorkUsage,
+    branches: Option<Box<BranchProfile>>,
     payment: Payment,
 }
 
@@ -510,8 +527,38 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
             schedule,
             work_remaining,
             usage: WorkUsage::empty(schedule.identity()),
+            branches: None,
             payment,
         }
+    }
+
+    pub fn profile_branches(
+        &mut self,
+        root: terminal_psi::TerminalPsiIdentity,
+        module: &terminal_psi::TerminalModule,
+    ) {
+        let mut rows = Vec::new();
+        for machine in &module.machines {
+            for block in &machine.blocks {
+                if block.terminator.edges().take(2).count() > 1 {
+                    rows.extend(block.terminator.edges().map(|edge| BranchCount {
+                        machine: machine.id,
+                        block: block.id,
+                        edge,
+                        executions: 0,
+                    }));
+                }
+            }
+        }
+        rows.sort_unstable_by_key(|r| (r.machine, r.edge));
+        self.branches = Some(Box::new(BranchProfile { root, rows }));
+    }
+
+    pub fn take_branch_counts(&mut self) -> Vec<BranchCount> {
+        self.branches
+            .take()
+            .map(|profile| profile.rows)
+            .unwrap_or_default()
     }
 
     pub fn payment(&self) -> &Payment {
@@ -834,12 +881,37 @@ impl<P: WorkPayment> private::Sealed for WorkMeter<P> {}
 
 /// Execution charges the same schedule and counters for every kind of budget.
 pub trait ExecutionMeter: private::Sealed {
+    fn charge_successor(
+        &mut self,
+        program: terminal_psi::TerminalPsiIdentity,
+        machine: MachineId,
+        edge: EdgeId,
+        terminator: &Terminator,
+    ) -> Result<(), WorkMeterError>;
     fn charge_operation(&mut self, operation: &Operation) -> Result<(), WorkMeterError>;
     fn charge_terminator(&mut self, terminator: &Terminator) -> Result<(), WorkMeterError>;
     fn charge_edge(&mut self, edge: EdgeId, terminator: &Terminator) -> Result<(), WorkMeterError>;
 }
 
 impl<P: WorkPayment> ExecutionMeter for WorkMeter<P> {
+    fn charge_successor(
+        &mut self,
+        program: terminal_psi::TerminalPsiIdentity,
+        machine: MachineId,
+        edge: EdgeId,
+        terminator: &Terminator,
+    ) -> Result<(), WorkMeterError> {
+        self.charge_edge(edge, terminator)?;
+        if let Some(p) = &mut self.branches
+            && p.root == program
+            && let Ok(i) = p
+                .rows
+                .binary_search_by_key(&(machine, edge), |r| (r.machine, r.edge))
+        {
+            p.rows[i].executions += 1;
+        }
+        Ok(())
+    }
     fn charge_operation(&mut self, operation: &Operation) -> Result<(), WorkMeterError> {
         WorkMeter::charge_operation(self, operation)
     }

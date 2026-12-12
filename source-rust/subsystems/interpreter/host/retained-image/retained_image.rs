@@ -281,6 +281,25 @@ pub fn execute(
     execute_sliced(request, image, std::num::NonZeroU64::MAX)
 }
 
+/// Capture taken edges in the root program for an input case. Use the
+/// same admission and installation as ordinary captured execution.
+pub fn execute_profiled(
+    request: TerminalRuntimeRequest<'_>,
+    image: Option<&RetainedNativeArtifact>,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let host = HostedTerminalProgram::prepare(request)?;
+    let layouts = image
+        .map(|image| inspect(image, host.request()))
+        .transpose()?;
+    let installation = host.admit_runtime_supplies(layouts.as_ref())?;
+    crate::execution::execute_installed_mode(
+        host,
+        installation,
+        std::num::NonZeroU64::MAX,
+        crate::execution::ObservationMode::Branches,
+    )
+}
+
 pub fn execute_streaming(
     request: TerminalRuntimeRequest<'_>,
     image: Option<&RetainedNativeArtifact>,

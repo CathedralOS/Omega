@@ -547,3 +547,27 @@ fn native_readback_is_opt_in_and_target_scoped() {
         "{other}"
     );
 }
+
+#[test]
+fn branch_counts_are_local_to_the_executing_machine() {
+    let scratch = TemporaryDirectory::create("branch-visits", false).unwrap();
+    let root = scratch.path();
+    fs::copy(Path::new(FIXTURE).join("build.omg"), root.join("build.omg")).unwrap();
+    let mut source = String::new();
+    for name in ["first", "second", "unused"] {
+        source.push_str(&format!("machine {name}(n: u64) terminates by n {{ transition n == 0 {{ true -> {{}}, false -> {{ {name}(n - 1); }} }} }}\n"));
+    }
+    source.push_str("machine main() { first(2); second(3); }\n");
+    fs::write(root.join("main.omg"), source).unwrap();
+    fs::create_dir(root.join("inputs")).unwrap();
+    fs::write(root.join("inputs/one.stdin"), []).unwrap();
+    omega(root, &["run", "--inputs", "inputs", "--outputs", "results"]);
+    let work = fs::read_to_string(root.join("results/one.psi.work.tsv")).unwrap();
+    let mut counts = work
+        .lines()
+        .filter(|l| l.starts_with("branch\t"))
+        .map(|l| l.rsplit_once('\t').unwrap().1.parse::<u64>().unwrap())
+        .collect::<Vec<_>>();
+    counts.sort_unstable();
+    assert_eq!(counts, [1, 1, 2, 3], "{work}");
+}
