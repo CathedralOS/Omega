@@ -55,8 +55,7 @@ pub(super) fn serve(
     let is_open = if let StaticArgumentCall::Expression(_, written) = call
         && written.static_requirement_dispatch.is_none()
         && written.requirement_application.is_valid()
-        && let Some(receiver) = program.expression_table.name_path_node(written.receiver)
-        && program.conformance_by_symbol(receiver.symbol).is_some()
+        && receiver.is_some()
     {
         let qualifier = written.requirement_application;
         let application = written.authored_machine_application;
@@ -198,10 +197,10 @@ fn specialize_own_arguments(
     let Some(machine) = program.machine_by_symbol(instance) else {
         return Err(Stop::Defect("copied member has no machine"));
     };
-    let parameters = program.machine_callable_parameters(machine);
-    if parameters.is_empty() {
+    if machine.type_parameters.is_empty() && machine.conformance_bounds.is_empty() {
         return Ok(false);
     }
+    let parameters = program.machine_callable_parameters(machine);
     let Some(applied) = site.applied(program) else {
         return Err(unserved(
             "copied generic member call has no static application",
@@ -300,6 +299,11 @@ pub(super) fn prepare_selected(
 pub(super) fn prepare_applied_implementation_arguments(
     program: &mut TypedTrees,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
+    if !program.conformances().iter().any(|conformance| {
+        !conformance.type_parameters.is_empty() && conformance.lifetime_parameters.is_empty()
+    }) {
+        return Ok(());
+    }
     let mut targets = Vec::new();
     for trait_def in program.traits() {
         let owner = trait_def.symbol;
@@ -392,7 +396,10 @@ fn collect_applied_implementation_targets(
             TypeParameterKind::Const { type_reference } => Some(*type_reference),
             _ => continue,
         };
-        if program.conformance_by_symbol(*base_symbol).is_none() {
+        if !base_symbol.is_valid()
+            || program.symbols.get(*base_symbol).kind != symbols::SymbolKind::Conformance
+            || program.conformance_by_symbol(*base_symbol).is_none()
+        {
             continue;
         }
         if let Some(type_reference) = const_schema_type
