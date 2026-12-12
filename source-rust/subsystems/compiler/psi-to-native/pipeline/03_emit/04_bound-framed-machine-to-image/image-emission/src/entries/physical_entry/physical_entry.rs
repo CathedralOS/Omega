@@ -169,14 +169,24 @@ pub(crate) fn validate_binding(artifact: &ObjectArtifact) -> Result<(), Diagnost
     if binding.entry != artifact.entry || artifact.hosted_entry.is_some() {
         return Err(invalid("selected ordinary body or arrival kind changed"));
     }
-    let ordinals = binding
-        .bridge
-        .request()
-        .parameters
-        .iter()
-        .map(|(_, parameter)| parameter.inbound_ordinal)
-        .collect::<Vec<_>>();
-    let request = native_entry_request(artifact, &binding.plan, &ordinals)
+    let params = &binding.bridge.request().parameters;
+    let mut stack_ordinals = [0u32; 16];
+    let mut heap_ordinals = Vec::new();
+    let ordinals: &[u32] = if params.len() <= stack_ordinals.len() {
+        for (slot, (_, parameter)) in stack_ordinals.iter_mut().zip(params.iter()) {
+            *slot = parameter.inbound_ordinal;
+        }
+        &stack_ordinals[..params.len()]
+    } else {
+        heap_ordinals.reserve_exact(params.len());
+        heap_ordinals.extend(
+            params
+                .iter()
+                .map(|(_, parameter)| parameter.inbound_ordinal),
+        );
+        &heap_ordinals
+    };
+    let request = native_entry_request(artifact, &binding.plan, ordinals)
         .map_err(|error| invalid(&error.to_string()))?;
     if request != *binding.bridge.request() {
         return Err(invalid(
@@ -198,6 +208,13 @@ pub(crate) fn validate_binding(artifact: &ObjectArtifact) -> Result<(), Diagnost
         },
     )
     .map_err(|error| invalid(&error.to_string()))?;
+    if binding.requirements.contract().boundary_entry_plan() != &binding.plan
+        || binding.requirements.contract().guaranteed_entry_stack() != Some(&binding.arrival_stack)
+        || installed_reserve != binding.installed_reserve_bytes
+        || demand != binding.body_demand
+    {
+        return Err(invalid("private stack differs from its exact invocation"));
+    }
     let expected_memory = requirements::derive(
         artifact,
         binding.semantic_entry,
@@ -207,12 +224,7 @@ pub(crate) fn validate_binding(artifact: &ObjectArtifact) -> Result<(), Diagnost
         &binding.stack_switch,
         installed_reserve,
     )?;
-    if binding.requirements != expected_memory
-        || binding.requirements.contract().boundary_entry_plan() != &binding.plan
-        || binding.requirements.contract().guaranteed_entry_stack() != Some(&binding.arrival_stack)
-        || installed_reserve != binding.installed_reserve_bytes
-        || demand != binding.body_demand
-    {
+    if binding.requirements != expected_memory {
         return Err(invalid("private stack differs from its exact invocation"));
     }
     binding.stack_switch.validate_bridge(&binding.bridge)?;
@@ -332,12 +344,11 @@ pub(crate) fn validate_image(
     {
         return Err(invalid("physical entry lost its exact executable region"));
     }
+    if text.len() != end || text[..offset] != *artifact.text_bytes.as_slice() {
+        return Err(invalid("physical stack residences or relocations changed"));
+    }
     let (expected_object, partitions, expected_relocations, _, _) = prepare_metadata(artifact)?;
-    if expected_object != *object
-        || text.len() != end
-        || text.get(..offset) != Some(artifact.text_bytes.as_slice())
-        || expected_relocations != *relocations
-    {
+    if expected_object != *object || expected_relocations != *relocations {
         return Err(invalid("physical stack residences or relocations changed"));
     }
     let bss = output.final_image_layout.bss_address;
@@ -393,8 +404,8 @@ pub(crate) fn validate_image(
                 || relocation.section != SectionKind::Text
                 || relocation.addend != 0
                 || relocation.byte_width != 4
-                || i128::from(origin) + i128::from(i32::from_le_bytes(bytes))
-                    != i128::from(destination)
+                || origin.checked_add_signed(i64::from(i32::from_le_bytes(bytes)))
+                    != Some(destination)
             {
                 return Err(invalid(
                     "image observation does not resolve to the retained suffix",
