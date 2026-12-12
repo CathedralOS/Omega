@@ -1,0 +1,27 @@
+// The record has 27 live bytes. Each inner array occupies 8 bytes.
+data Amount [copy] {
+    value: u64;
+}
+
+data Reading [copy] {
+    first: u8;
+    low: Amount;
+    second: u8;
+    middle: [Amount; 1];
+    third: u8;
+    high: u64;
+}
+
+machine main() {
+    let amount: Amount = Amount { value: 1u64 };
+    let reading: Reading = Reading {
+        first: 1u8,
+        low: amount,
+        second: 2u8,
+        middle: [amount],
+        third: 3u8,
+        high: 3u64
+    };
+    let readings: [Reading; 2] = [reading, reading];
+    let observed: u64 = readings[0].middle[0].value;
+}

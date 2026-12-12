@@ -1,0 +1,53 @@
+# Static data and memory analysis
+
+Developers can inspect what a checked program stores and which operations may repeat before deciding what to measure. The analyzer consumes Psi on request. It has no role in deciding whether to accept, optimize or execute the program.
+
+## Usage
+
+```sh
+omega source analyze build.omg
+omega source analyze build.omg --summary --wire findings.omanalysis
+omega source analyze build.omg --finding 1
+omega source analyze build.omg --padding --min-padding 8 --min-padding-percent 10
+omega source analyze build.omg --sparse-access --allocations --details
+omega source analyze --artifact program.psi --target linux_x86_64
+```
+
+The default view prints up to three examples per rule. Use the same inputs and options for a numbered finding. Numbers are one-based positions in this report. They can change when the program, target, thresholds or selected rules change. No global score compares byte savings with repeated execution. The first semantic ID represents equivalent findings. The tool groups identical layouts of one declaration and identical loop evidence at the same unambiguous source location. Without a unique source path, loop findings can still share a representative if their machines have the same body but different initial jumps. It keeps distinct geometry, locations, visit bounds and lifetimes separate.
+
+| Rule and selection | Defaults | Order within the group |
+| --- | --- | --- |
+| [layout.padding](layout.md) with `--padding` | `--min-padding 16` bytes saved and `--min-padding-percent 20` | Largest attainable byte reduction first |
+| [access.sparse_fields](access.md) with `--sparse-access` | `--min-element-size 64` bytes and `--max-access-percent 25` | Largest difference between element and projected storage first |
+| [allocation.in_loop](allocation.md) with `--allocations` | `--min-allocation 0` includes unknown requests | Location, then semantic subject |
+
+Individual selections combine. Omit them or pass `--all` for all three. Thresholds alone do not change selection. Percentages are whole numbers from 0 through 100 and compared without rounding. These are screening thresholds, not performance guarantees. Project build files need no new settings. Keep project-specific flags in the command invoking the tool.
+
+An established observation describes the checked representation. An opportunity describes an attainable local change whose value depends on use. A heuristic requires investigation even to establish its relevance. Each detailed finding labels its observation and advice separately.
+
+Source input follows [ordinary planning and publication](origins.md). A successful analysis does not establish native admissibility. For example, the target may reject a layout-dependent constant during native admission. A saved artifact uses its existing semantic identities, skips planning and has no source locations. `--max-psi-input-bytes` bounds the artifact read. Select the intended hosted layout with `--target` (default host). Changing this option for a saved module cannot select different source branches. Use source input to recheck target-dependent declarations.
+
+The [binary report](wire.md) is created at a new path. Narrowing the text view leaves the full selected result in that file. Findings alone never produce a failure status. A failed source check, invalid report selection or unsuccessful output write does. See [validation](validation.md) for measurements and gaps.
+
+## Isolation and extension
+
+The application owns argument parsing, product selection, text and file output. The optional `analysis` module in the existing `omega-source` tooling crate has no dependency on the source driver, optimizer, interpreter or build planner. It accepts a borrowed checked module, an optional origin provider (`&()` for a saved module), a target and a configuration. Only this command constructs the analysis context. Geometry is shared between the two storage rules. The two loop rules share the existing Psi control graph analysis once per machine. Allocation-only runs skip layout, and padding-only runs skip cycle analysis. There is no runtime registration or plugin discovery.
+
+To add a rule, extend `Rule`, `Evidence` and the configuration in [model.rs](model.rs). Add a query over declared inputs to [analysis.rs](analysis.rs), its own ordering, presentation and positive and negative fixtures. Change the wire version when changing the byte contract. Cover both source and saved modules where the evidence exists in Psi.
+
+## Capability matrix
+
+| Question | Evidence in published Psi | Limits and additional context | Interface needed |
+| --- | --- | --- | --- |
+| Structure padding | Structural type and field IDs, storage descriptions and ordered fields | A target layout is needed. Compatibility with external data formats cannot be inferred from byte offsets. | Query the native target's existing geometry resolver. |
+| Sparse field access | Storage uses, element views, runtime indices, projections, scalar block arguments and control edges | Calls, implicit aliasing and whole values obscure coverage. No dynamic path weights. | Reuse Psi storage visitors and control graph. |
+| Repeated allocations | Cyclic regions, activation claims, bounds, invocation identities and contracts | Opaque allocators and actual heap effects are unknown. Activation storage has different lifetime rules. | Resolve direct calls and inspect operations in the same cyclic regions. |
+| Large copies | Copy/move operations, place types, access modes and formal bindings | Physical traffic depends on home reuse, ABI and later copy elimination. | Start with logical volume, then correlate with native plans. |
+| Redundant computation | SSA values, primitives, block parameters, dominance and contracts | A matching expression can trap or depend on changed storage. | Restrict value numbering to pure total operations with identical inputs. |
+| Pointer traversal | Reference and view types, projected places, loan and restoration records | Physical locality, cache misses and runtime alias frequencies are absent. | Count dependent projections only, with separate measurements for locality. |
+
+All six questions have a standalone Psi starting point. A checked source invocation additionally supplies transient declaration and operation origins. The tool owns its report schema, thresholds and scratch. It queries target layouts from outside the portable compiler and never writes analysis data into Psi. In particular a control cycle is a cyclic strongly connected component. Nested loops may share a component, and static membership implies neither a trip count nor unconditional execution.
+
+## Next investigations
+
+Keep candidate costs separate. For field groups, gather co-access sets first. Partitioning requires explicit weights for frequency, copying and separate storage, which static field counts cannot supply. For storage reuse, first establish escape, mutually feasible control paths, release points, alignment and capacity. Interval overlap alone cannot establish legal reuse of a loaned or escaping value. An external profiler could join observations on program and semantic identities without changing the compilation contract.

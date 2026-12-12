@@ -1,0 +1,9 @@
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "record_contracts" };
+    Build::select_provider::<|app|::Reader, |app|::Loopback>(builder, linux_x86_64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}

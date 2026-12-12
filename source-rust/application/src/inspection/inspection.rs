@@ -1,10 +1,13 @@
 //! Inspect a selected source machine or decode a saved Psi artifact.
 
+mod origins;
 mod summary;
 
+pub use origins::inspect_source_with_origins;
 pub use summary::terminal_summary;
 
 use diagnostics::Diagnostic;
+use platform_custody::temporary_directory::TemporaryDirectory;
 use std::path::PathBuf;
 use terminal_codec::CanonicalTerminalArtifact;
 
@@ -47,6 +50,16 @@ pub fn inspect_terminal(
     )
 }
 
+// Keep inspection independent of the project's persistent build directory.
+fn inspection_workspace() -> Result<TemporaryDirectory, InspectTerminalError> {
+    TemporaryDirectory::create("inspect", false).map_err(|error| {
+        InspectTerminalError::Diagnostics(vec![
+            Diagnostic::error(format!("cannot prepare inspection workspace: {error}"))
+                .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
+        ])
+    })
+}
+
 pub(crate) fn inspect_source(
     root_path: &std::path::Path,
     target_name: Option<&str>,
@@ -54,15 +67,7 @@ pub(crate) fn inspect_source(
 ) -> Result<TerminalInspection, InspectTerminalError> {
     let profile = target::TargetProfile::from_omega_target_name(target_name)
         .map_err(|error| InspectTerminalError::Diagnostics(vec![error]))?;
-    // Keep inspection independent of the project's persistent build directory.
-    let scratch =
-        platform_custody::temporary_directory::TemporaryDirectory::create("inspect", false)
-            .map_err(|error| {
-                InspectTerminalError::Diagnostics(vec![
-                    Diagnostic::error(format!("cannot prepare inspection workspace: {error}"))
-                        .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
-                ])
-            })?;
+    let scratch = inspection_workspace()?;
     let product =
         package_manager::project::open_product(root_path, profile, false, scratch.path(), None)
             .map_err(InspectTerminalError::Diagnostics)?;

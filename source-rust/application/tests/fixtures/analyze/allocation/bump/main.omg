@@ -1,0 +1,43 @@
+use {allocation_bump}/bump/bump.omg;
+
+public machine repeat(
+    strategy: @mutable |bump|::Bump,
+    remaining: u64
+) -> |bump|::Attempt
+    terminates?
+{
+    transition {
+        _ -> step(strategy, remaining)
+    }
+    machine step(
+        strategy: @mutable |bump|::Bump,
+        remaining: u64
+    ) -> |bump|::Attempt
+        terminates?
+    {
+        let finished: bool = remaining <= 1;
+        let attempt: |bump|::Attempt = |bump|::try_allocate(strategy, 64);
+        transition finished {
+            true -> done(attempt),
+            false -> check(strategy, attempt, remaining)
+        }
+    }
+    machine check(
+        strategy: @mutable |bump|::Bump,
+        attempt: |bump|::Attempt,
+        remaining: u64
+    ) -> |bump|::Attempt
+        terminates?
+        requires remaining > 1
+    {
+        transition attempt {
+            |bump|::Attempt::Exhausted -> step(strategy, remaining - 1),
+            |bump|::Attempt::Allocated { allocation } -> |bump|::Attempt::Allocated { allocation: allocation }
+        }
+    }
+    machine done(
+        attempt: |bump|::Attempt
+    ) -> |bump|::Attempt {
+        attempt
+    }
+}

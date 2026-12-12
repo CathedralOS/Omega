@@ -1,0 +1,215 @@
+data Metadata [copy] {
+    stamp: u64;
+    flags: u64;
+}
+
+data Row [copy] {
+    key: u64;
+    tag: u64;
+    metadata: Metadata;
+    first: u64;
+    second: u64;
+    third: u64;
+    fourth: u64;
+}
+
+machine sparse_view(
+    rows: @[Row],
+    position: u64
+) -> u64
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position < rows.length {
+        true -> {
+            let key: u64 = rows[position].key;
+            transition key == 1 {
+                true -> key,
+                false -> sparse_view(rows, position + 1)
+            }
+        },
+        false -> 0
+    }
+}
+
+machine nested_array(
+    rows: @[Row; 4],
+    position: u64
+) -> u64
+    requires position <= 4
+    terminates by 4 - position
+{
+    transition position < 4 {
+        true -> {
+            let stamp: u64 = rows[position].metadata.stamp;
+            transition stamp == 1 {
+                true -> stamp,
+                false -> nested_array(rows, position + 1)
+            }
+        },
+        false -> 0
+    }
+}
+
+machine conditional(
+    rows: @[Row],
+    position: u64,
+    select: bool
+)
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position < rows.length {
+        true -> {
+            transition select {
+                true -> {
+                    let key: u64 = rows[position].key;
+                    conditional(rows, position + 1, key == 0)
+                },
+                false -> {
+                    let tag: u64 = rows[position].tag;
+                    conditional(rows, position + 1, tag == 0)
+                }
+            }
+        },
+        false -> {
+        }
+    }
+}
+
+machine dense(
+    rows: @[Row],
+    position: u64
+)
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position < rows.length {
+        true -> {
+            let key: u64 = rows[position].key;
+            let tag: u64 = rows[position].tag;
+            let stamp: u64 = rows[position].metadata.stamp;
+            let first: u64 = rows[position].first;
+            let second: u64 = rows[position].second;
+            let third: u64 = rows[position].third;
+            let fourth: u64 = rows[position].fourth;
+            dense(rows, position + 1)
+        },
+        false -> {
+        }
+    }
+}
+
+machine invariant(
+    rows: @[Row],
+    selected: u64,
+    remaining: u64
+)
+    requires selected < rows.length
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> {
+        },
+        false -> {
+            let key: u64 = rows[selected].key;
+            invariant(rows, selected, remaining - 1)
+        }
+    }
+}
+
+machine read_tag(
+    rows: @[Row],
+    position: u64
+) -> u64
+    requires position < rows.length
+{
+    rows[position].tag
+}
+
+machine delegated(
+    rows: @[Row],
+    position: u64
+)
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position < rows.length {
+        true -> {
+            let key: u64 = rows[position].key;
+            let tag: u64 = read_tag(rows, position);
+            delegated(rows, position + 1)
+        },
+        false -> {
+        }
+    }
+}
+
+machine whole(
+    rows: @[Row; 4],
+    position: u64
+)
+    requires position <= 4
+    terminates by 4 - position
+{
+    transition position < 4 {
+        true -> {
+            let key: u64 = rows[position].key;
+            let row: Row = rows[position];
+            whole(rows, position + 1)
+        },
+        false -> {
+        }
+    }
+}
+
+machine aliased(
+    rows: @[Row; 4],
+    alternate: @[Row; 4],
+    position: u64
+)
+    requires position <= 4
+    terminates by 4 - position
+{
+    transition position < 4 {
+        true -> {
+            let key: u64 = rows[position].key;
+            let stamp: u64 = alternate[position].metadata.stamp;
+            aliased(rows, alternate, position + 1)
+        },
+        false -> {
+        }
+    }
+}
+
+machine sparse_write(
+    rows: @mutable [Row; 4],
+    position: u64
+)
+    requires position <= 4
+    terminates by 4 - position
+{
+    transition position < 4 {
+        true -> {
+            rows[position].key = position;
+            rows[position].tag = position;
+            sparse_write(rows, position + 1)
+        },
+        false -> {
+        }
+    }
+}
+
+machine main() {
+    let rows: [Row; 4];
+    _ = sparse_view(@rows[..], 0);
+    _ = nested_array(@rows, 0);
+    conditional(@rows[..], 0, true);
+    dense(@rows[..], 0);
+    invariant(@rows[..], 0, 4);
+    delegated(@rows[..], 0);
+    whole(@rows, 0);
+    aliased(@rows, @rows, 0);
+    mutable output: [Row; 4];
+    sparse_write(@mutable output, 0);
+}
