@@ -430,31 +430,39 @@ machine walk_non_obs(
     cases: @[CaseSummary],
     fields: @[FieldSummary],
     st: @mutable NonObsScratch,
-    fuel: u64
+    rem_unvisited: u64,
+    sp: u64
 ) -> bool
     requires types_len <= types.length
-    terminates by fuel
+    requires rem_unvisited <= 64u64
+    requires sp <= 64u64
+    terminates by 65u64 * rem_unvisited + sp
 {
-    let plen: u64 = st.pending_len;
-    transition fuel == 0u64 || plen == 0u64 {
+    transition sp == 0u64 {
         true -> false,
         false -> {
-            transition plen <= 64u64 {
-                false -> false,
-                true -> {
-                    let top: u64 = plen - 1u64;
-                    let cur: u64 = st.pending[top];
-                    st.pending_len = top;
-                    transition !mark_visited(st, cur) {
-                        true -> walk_non_obs(types, types_len, cases, fields, st, fuel - 1u64),
+            let top: u64 = sp - 1u64;
+            let cur: u64 = st.pending[top];
+            st.pending_len = top;
+            transition !mark_visited(st, cur) {
+                true -> walk_non_obs(types, types_len, cases, fields, st, rem_unvisited, top),
+                false -> {
+                    let idx: u64 = find_type_step(types, 0u64, types_len, cur);
+                    transition idx < types_len {
                         false -> {
-                            let idx: u64 = find_type_step(types, 0u64, types_len, cur);
-                            transition idx < types_len {
-                                false -> walk_non_obs(types, types_len, cases, fields, st, fuel - 1u64),
-                                true -> {
-                                    transition step_type(types[idx], cases, fields, st) {
-                                        true -> true,
-                                        false -> walk_non_obs(types, types_len, cases, fields, st, fuel - 1u64)
+                            transition rem_unvisited > 0u64 && 65u64 * (rem_unvisited - 1u64) + top < 65u64 * rem_unvisited + sp {
+                                true -> walk_non_obs(types, types_len, cases, fields, st, rem_unvisited - 1u64, top),
+                                false -> false
+                            }
+                        },
+                        true -> {
+                            transition step_type(types[idx], cases, fields, st) {
+                                true -> true,
+                                false -> {
+                                    let next_sp: u64 = st.pending_len;
+                                    transition rem_unvisited > 0u64 && next_sp <= 64u64 && 65u64 * (rem_unvisited - 1u64) + next_sp < 65u64 * rem_unvisited + sp {
+                                        true -> walk_non_obs(types, types_len, cases, fields, st, rem_unvisited - 1u64, next_sp),
+                                        false -> false
                                     }
                                 }
                             }
@@ -484,7 +492,13 @@ public machine requires_checked_non_observation(
             mutable st: NonObsScratch;
             transition seed_params_step(params, 0u64, params_len, @mutable st) {
                 true -> true,
-                false -> walk_non_obs(types, types_len, cases, fields, @mutable st, 256u64)
+                false -> {
+                    let init_sp: u64 = st.pending_len;
+                    transition init_sp <= 64u64 {
+                        true -> walk_non_obs(types, types_len, cases, fields, @mutable st, 64u64, init_sp),
+                        false -> false
+                    }
+                }
             }
         }
     }

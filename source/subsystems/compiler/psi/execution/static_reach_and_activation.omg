@@ -227,18 +227,18 @@ public machine sorted_set_empty(
 machine sorted_set_find_loop(
     s: @SortedU64Set16,
     val: u64,
-    idx: u32,
-    fuel: u32
+    idx: u32
 ) -> u32
+    requires idx <= 16u32
     reaches none
-    terminates by fuel
+    terminates by 16u32 - idx
 {
-    match fuel == 0u32 || idx >= s.len || idx >= 16u32 {
+    match idx >= s.len || idx >= 16u32 {
         true -> idx,
         _ ->
             match s.items[idx as u64] >= val {
                 true -> idx,
-                _ -> sorted_set_find_loop(s, val, idx +% 1u32, fuel - 1u32)
+                _ -> sorted_set_find_loop(s, val, idx + 1u32)
             }
     }
 }
@@ -246,19 +246,19 @@ machine sorted_set_find_loop(
 machine sorted_set_shift_right_loop(
     items: @mutable [u64; 16],
     pos: u32,
-    cur: u32,
-    fuel: u32
+    cur: u32
 )
+    requires pos <= cur && cur < 16u32
     reaches none
-    terminates by fuel
+    terminates by cur - pos
 {
-    match fuel == 0u32 || cur <= pos || cur >= 16u32 {
+    match cur <= pos {
         true -> {
         },
         _ -> {
             let prev: u32 = cur - 1u32;
             items[cur as u64] = items[prev as u64];
-            sorted_set_shift_right_loop(items, pos, prev, fuel - 1u32)
+            sorted_set_shift_right_loop(items, pos, prev)
         }
     }
 }
@@ -270,14 +270,14 @@ public machine sorted_set_insert(
     reaches none
 {
     let len: u32 = s.len;
-    let pos: u32 = sorted_set_find_loop(s, val, 0u32, len);
+    let pos: u32 = sorted_set_find_loop(s, val, 0u32);
     match pos < len && pos < 16u32 && s.items[pos as u64] == val {
         true -> false,
         _ ->
-            match len >= 16u32 || pos >= 16u32 {
+            match len >= 16u32 || pos >= 16u32 || pos > len {
                 true -> false,
                 _ -> {
-                    sorted_set_shift_right_loop(@mutable s.items, pos, len, 16u32);
+                    sorted_set_shift_right_loop(@mutable s.items, pos, len);
                     s.items[pos as u64] = val;
                     s.len = len + 1u32;
                     true
@@ -291,13 +291,13 @@ machine sorted_set_merge_loop(
     b: @SortedU64Set16,
     ai: u32,
     bi: u32,
-    out: @mutable SortedU64Set16,
-    fuel: u32
+    out: @mutable SortedU64Set16
 )
+    requires ai <= 16u32 && bi <= 16u32
     reaches none
-    terminates by fuel
+    terminates by 16u32 - ai + 16u32 - bi
 {
-    match fuel == 0u32 || out.len >= 16u32 {
+    match out.len >= 16u32 {
         true -> {
         },
         _ -> {
@@ -312,19 +312,19 @@ machine sorted_set_merge_loop(
                         true -> {
                             out.items[ol as u64] = av;
                             out.len = ol + 1u32;
-                            sorted_set_merge_loop(a, b, ai +% 1u32, bi +% 1u32, out, fuel - 1u32)
+                            sorted_set_merge_loop(a, b, ai + 1u32, bi + 1u32, out)
                         },
                         _ ->
                             match av < bv {
                                 true -> {
                                     out.items[ol as u64] = av;
                                     out.len = ol + 1u32;
-                                    sorted_set_merge_loop(a, b, ai +% 1u32, bi, out, fuel - 1u32)
+                                    sorted_set_merge_loop(a, b, ai + 1u32, bi, out)
                                 },
                                 _ -> {
                                     out.items[ol as u64] = bv;
                                     out.len = ol + 1u32;
-                                    sorted_set_merge_loop(a, b, ai, bi +% 1u32, out, fuel - 1u32)
+                                    sorted_set_merge_loop(a, b, ai, bi + 1u32, out)
                                 }
                             }
                     }
@@ -335,7 +335,7 @@ machine sorted_set_merge_loop(
                             let ol: u32 = out.len;
                             out.items[ol as u64] = a.items[ai as u64];
                             out.len = ol + 1u32;
-                            sorted_set_merge_loop(a, b, ai +% 1u32, bi, out, fuel - 1u32)
+                            sorted_set_merge_loop(a, b, ai + 1u32, bi, out)
                         },
                         _ ->
                             match has_b {
@@ -343,7 +343,7 @@ machine sorted_set_merge_loop(
                                     let ol: u32 = out.len;
                                     out.items[ol as u64] = b.items[bi as u64];
                                     out.len = ol + 1u32;
-                                    sorted_set_merge_loop(a, b, ai, bi +% 1u32, out, fuel - 1u32)
+                                    sorted_set_merge_loop(a, b, ai, bi + 1u32, out)
                                 },
                                 _ -> {
                                 }
@@ -362,7 +362,7 @@ public machine sorted_set_union(
 {
     mutable out: SortedU64Set16;
     out.len = 0u32;
-    sorted_set_merge_loop(@a, @b, 0u32, 0u32, @mutable out, 32u32);
+    sorted_set_merge_loop(@a, @b, 0u32, 0u32, @mutable out);
     out
 }
 

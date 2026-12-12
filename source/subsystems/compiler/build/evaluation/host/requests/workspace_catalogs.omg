@@ -236,45 +236,40 @@ machine walk_catalog_loop(
     pool: @[u8],
     out_spans: @mutable [PathSpan],
     cur_idx: u64,
-    out_count: u64,
-    fuel: u64
+    out_count: u64
 ) -> CatalogResolveResult
     requires out_count <= out_spans.length
-    terminates by fuel
+    terminates by cur_idx
 {
-    match cur_idx == NO_PRIOR_MEMBER {
-        true -> CatalogResolveResult { status: CATALOG_OK, count: out_count },
-        false ->
-            match fuel == 0u64 {
-                true -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
+    match cur_idx < member_count && cur_idx < members.length {
+        false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
+        true -> {
+            let m: WorkspaceMemberEntry = members[cur_idx];
+            let sp: PathSpan = PathSpan { offset: m.path_offset, len: m.path_len };
+            match sp.len == 0u64 {
+                true -> CatalogResolveResult { status: CATALOG_ERR_INVALID_PATH, count: 0u64 },
                 false ->
-                    match cur_idx < member_count {
-                        true ->
-                            match cur_idx < members.length {
+                    match span_in_list_loop(pool, @out_spans[..], out_count, sp, 0u64) {
+                        true -> CatalogResolveResult { status: CATALOG_ERR_DUPLICATE, count: 0u64 },
+                        false ->
+                            match out_count < out_spans.length {
+                                false -> CatalogResolveResult { status: CATALOG_ERR_CAPACITY, count: 0u64 },
                                 true -> {
-                                    let m: WorkspaceMemberEntry = members[cur_idx];
-                                    let sp: PathSpan = PathSpan { offset: m.path_offset, len: m.path_len };
-                                    match sp.len == 0u64 {
-                                        true -> CatalogResolveResult { status: CATALOG_ERR_INVALID_PATH, count: 0u64 },
+                                    out_spans[out_count] = sp;
+                                    let next_out: u64 = out_count + 1u64;
+                                    match m.prior == NO_PRIOR_MEMBER {
+                                        true -> CatalogResolveResult { status: CATALOG_OK, count: next_out },
                                         false ->
-                                            match span_in_list_loop(pool, @out_spans[..], out_count, sp, 0u64) {
-                                                true -> CatalogResolveResult { status: CATALOG_ERR_DUPLICATE, count: 0u64 },
-                                                false ->
-                                                    match out_count < out_spans.length {
-                                                        true -> {
-                                                            out_spans[out_count] = sp;
-                                                            walk_catalog_loop(members, member_count, pool, out_spans, m.prior, out_count + 1u64, fuel - 1u64)
-                                                        },
-                                                        false -> CatalogResolveResult { status: CATALOG_ERR_CAPACITY, count: 0u64 }
-                                                    }
+                                            match m.prior < cur_idx {
+                                                true -> walk_catalog_loop(members, member_count, pool, out_spans, m.prior, next_out),
+                                                false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 }
                                             }
                                     }
-                                },
-                                false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 }
-                            },
-                        false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 }
+                                }
+                            }
                     }
             }
+        }
     }
 }
 
@@ -290,7 +285,7 @@ public machine resolve_workspace_paths(
     match head == NO_PRIOR_MEMBER {
         true -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         false -> {
-            let res: CatalogResolveResult = walk_catalog_loop(members, member_count, pool, out_spans, head, 0u64, member_count);
+            let res: CatalogResolveResult = walk_catalog_loop(members, member_count, pool, out_spans, head, 0u64);
             match res.status == CATALOG_OK {
                 true ->
                     match res.count > 1u64 {
