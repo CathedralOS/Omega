@@ -21,6 +21,8 @@ are allocated only inside their own leaf group machines so frames never nest sim
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_source_to_psi}/driver/driver.omg as frontend;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/pipeline_ir.omg as pir;
@@ -1346,10 +1348,9 @@ machine m27_g10_repeated_selectors_intersect_and_exclude(
 }
 
 machine m27_g10_defer_only_private_callees(
-    tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena
 )
-    satisfies |fix|::AppTsProgTests::run
+    satisfies |fix|::AppProgTests::run
     crashes? Trap
 {
     // The test calls helper in file 1. Its local shadow and another file's
@@ -1393,6 +1394,23 @@ machine m27_g10_defer_only_private_callees(
     let shadow: bool = |arena|::index_decl(source, program, 3);
     let other: bool = |arena|::index_decl(source, program, 4);
     mutable deferred: [bool; 4096];
-    |registered_tests|::compute_deferred_test_decls(@pool, source, program, tokens, @mutable deferred);
+    |fix|::require_true(|arena|::push_call_edge(program, 1, 2, 55) > 0);
+    |registered_tests|::compute_deferred_test_decls(@pool, source, program, @mutable deferred);
     |fix|::require_true(root && called && shadow && other && deferred[1] && deferred[2] && !deferred[3] && !deferred[4]);
+}
+
+machine m27_g10_runtime_recursion_must_be_tail(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    let tail: @[u8] = "machine first(count: u64) -> u64 terminates? { transition count > 0 { true -> second(count - 1), false -> 0 } } machine second(count: u64) -> u64 terminates? { first(count) }";
+    let non_tail: @[u8] = "machine first(count: u64) -> u64 terminates? { transition count > 0 { true -> second(count - 1), false -> 0 } } machine second(count: u64) -> u64 terminates? { first(count) ^ 1u64 }";
+    |fix|::require_true(|frontend|::check_source(tail, tokens, program, ir, state));
+    |fix|::require_true(!|frontend|::check_source(non_tail, tokens, program, ir, state) && state.err_kind == |cst|::CHK_TERM_NON_TAIL);
 }

@@ -395,6 +395,7 @@ public machine chk_message(
             243 -> "initializer is incompatible with floating-point type `f64`",
             |cst|::CHK_UNESTABLISHED -> "cannot use storage before its invariant is established",
             |cst|::CHK_PRIVATE_PROGRESS_UNPROVED -> "cannot prove progress for the private atomic retry",
+            |cst|::CHK_TERM_NON_TAIL -> "call recursion outside a terminal position",
             234 -> "synchronization deadlock: the private atomic flag cannot change while this worker retries",
             191 -> "lock acquired while already held (self-loop)",
             192 -> "cyclic lock acquisition order detected",

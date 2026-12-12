@@ -16,6 +16,7 @@ use cli/command_spec.omg as cli_spec;
 use cli/project_loader_pool.omg as pl_pool;
 use cli/build_test_groups_parse.omg as tg_parse;
 use cli/live_runner_helpers.omg as lr_hlp;
+use cli/diagnostics.omg as diag;
 use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 use {system}/stderr.omg as stderr_svc;
@@ -219,7 +220,6 @@ public machine compute_deferred_test_decls(
     pool: @|pl_pool|::ProjectPool,
     source: @[u8],
     program: @|pops|::ProgramArena,
-    tokens: @mutable |lex|::TokenStream,
     deferred: @mutable [bool; 4096]
 ) {
     mutable is_test_root: [bool; 4096];
@@ -228,7 +228,7 @@ public machine compute_deferred_test_decls(
     let has_any_root: bool = seed_roots(pool, source, program, @mutable is_test_root, @mutable in_closure, 1, false);
     match has_any_root {
         true -> {
-            expand_closure(source, program, tokens, @mutable in_closure, @mutable expanded, 0);
+            expand_closure(program, @mutable in_closure, @mutable expanded, 0);
             mark_deferred(program, @is_test_root, @in_closure, deferred, 1);
         },
         false -> {
@@ -284,9 +284,7 @@ public machine compute_deferred_test_decls(
     }
 
     machine expand_closure(
-        source: @[u8],
         program: @|pops|::ProgramArena,
-        tokens: @mutable |lex|::TokenStream,
         in_closure: @mutable [bool; 4096],
         expanded: @mutable [bool; 4096],
         steps: u64
@@ -300,8 +298,8 @@ public machine compute_deferred_test_decls(
                 transition next_decl > 0 && next_decl < |arena|::MAX_DECLS {
                     true -> {
                         expanded[next_decl] = true;
-                        scan_body_callees(source, program, next_decl, tokens, in_closure);
-                        expand_closure(source, program, tokens, in_closure, expanded, steps + 1)
+                        follow_calls(program, program.term.cg_head[next_decl] as u64, in_closure, 0);
+                        expand_closure(program, in_closure, expanded, steps + 1)
                     },
                     false -> {
                     }
@@ -312,72 +310,24 @@ public machine compute_deferred_test_decls(
         }
     }
 
-    machine scan_body_callees(
-        source: @[u8],
+    // Ingest already resolved these edges against file imports and nested
+    // declarations. Follow the same graph the termination checker consumes.
+    machine follow_calls(
         program: @|pops|::ProgramArena,
-        decl_id: u64,
-        tokens: @mutable |lex|::TokenStream,
-        in_closure: @mutable [bool; 4096]
-    )
-        requires decl_id < |arena|::MAX_DECLS
-    {
-        let decl: |ptab|::Decl = program.decls[decl_id];
-        let body_valid: bool = (decl.flags & |arena|::FLAG_HAS_BODY) != 0 && decl.body_len > 0 && decl.body_start <= source.length && decl.body_len <= source.length - decl.body_start;
-        match body_valid {
-            true -> {
-                |lex|::reset_tokens(tokens);
-                let body_slice: @[u8] = @source[decl.body_start..decl.body_start + decl.body_len];
-                let lexed: bool = |lex|::lex_slice(body_slice, tokens);
-                match lexed {
-                    true -> mark_direct_callees(source, program, decl_id, tokens, in_closure, 1),
-                    false -> {
-                    }
-                };
-                |lex|::reset_tokens(tokens);
-            },
-            false -> {
-            }
-        };
-    }
-
-    // Only direct calls can defer a private helper. A variable, qualified
-    // name or same-named declaration in a different file is not a call edge.
-    machine mark_direct_callees(
-        source: @[u8],
-        program: @|pops|::ProgramArena,
-        caller_id: u64,
-        tokens: @|lex|::TokenStream,
+        edge: u64,
         in_closure: @mutable [bool; 4096],
-        token_index: u64
+        steps: u64
     )
-        requires caller_id < |arena|::MAX_DECLS, token_index <= |lex|::TOK_CAP
-        terminates by |lex|::TOK_CAP - token_index
+        requires steps <= |arena|::MAX_CALL_EDGES
+        terminates by |arena|::MAX_CALL_EDGES - steps
     {
-        transition token_index > 0 && token_index < tokens.count && token_index + 1 < |lex|::TOK_CAP {
+        transition edge > 0 && edge <= (program.term.edge_count as u64) && edge < |arena|::MAX_CALL_EDGES && steps < |arena|::MAX_CALL_EDGES {
             true -> {
-                let token: |lex|::Token = tokens.tokens[token_index];
-                let previous: u16 = tokens.tokens[token_index - 1].kind;
-                let direct: bool = token.kind == |lex|::TOK_IDENT && tokens.tokens[token_index + 1].kind == |lex|::TOK_LPAREN && previous != |lex|::TOK_DOT
-                    && previous != |lex|::TOK_COLON2 && previous != |lex|::TOK_MACHINE;
-                let caller: |ptab|::Decl = program.decls[caller_id];
-                match direct && caller.body_start <= source.length && token.start <= source.length - caller.body_start {
+                let callee: u64 = program.term.edge_to[edge] as u64;
+                match callee > 0 && callee <= program.decl_count && callee < |arena|::MAX_DECLS {
                     true -> {
-                        let name_start: u64 = caller.body_start + token.start;
-                        let nested: u64 = |arena|::lookup_decl_scoped(
-                            source,
-                            program,
-                            caller_id,
-                            caller.file_id,
-                            |arena|::DECL_MACHINE,
-                            false,
-                            name_start,
-                            token.len
-                        );
-                        let callee: u64 = match nested == 0 {
-                            true -> |arena|::lookup_decl_scoped(source, program, 0, caller.file_id, |arena|::DECL_MACHINE, false, name_start, token.len),
-                            false -> nested
-                        };
-                        match callee > 0 && callee < |arena|::MAX_DECLS {
+                        let file: u64 = program.decls[callee].file_id;
+                        match file > 0 && file <= program.file_count && file < |arena|::MAX_FILES && program.mods.file_pkg_id[file] == |arena|::PKG_ROOT {
                             true -> {
                                 in_closure[callee] = true;
                             },
@@ -388,7 +338,7 @@ public machine compute_deferred_test_decls(
                     false -> {
                     }
                 };
-                mark_direct_callees(source, program, caller_id, tokens, in_closure, token_index + 1)
+                follow_calls(program, program.term.edge_next[edge] as u64, in_closure, steps + 1)
             },
             false -> {
             }
@@ -1628,7 +1578,10 @@ public machine os_handle_registered_tests(
                 |stderr_svc|::ErrorConsole::write("` (target `");
                 |stderr_svc|::ErrorConsole::write(target_name);
                 |stderr_svc|::ErrorConsole::write_line("`): cannot be produced");
-                |lr_hlp|::report_err_simple("test", path, "registered test failed source checking or termination proof");
+                match check_state.err_kind != 0 {
+                    true -> |lr_hlp|::report_err_simple("test", path, |diag|::chk_message(check_state.err_kind)),
+                    false -> |lr_hlp|::report_err_simple("test", path, "registered test failed source checking or termination proof")
+                };
                 1
             }
         }

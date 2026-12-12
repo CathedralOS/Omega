@@ -1202,7 +1202,7 @@ machine run_project(
             plan.cmd == |cli_spec|::SCMD_RUN -> {
                 mutable deferred_run: [bool; 4096];
                 match pool.test_group_count > 0 {
-                    true -> |lr_tests|::compute_deferred_test_decls(pool, src, prog, ts, @mutable deferred_run),
+                    true -> |lr_tests|::compute_deferred_test_decls(pool, src, prog, @mutable deferred_run),
                     false -> {
                     }
                 };
@@ -1232,7 +1232,7 @@ machine run_project(
             plan.cmd == |cli_spec|::SCMD_BUILD -> {
                 mutable deferred_build: [bool; 4096];
                 match pool.test_group_count > 0 {
-                    true -> |lr_tests|::compute_deferred_test_decls(pool, src, prog, ts, @mutable deferred_build),
+                    true -> |lr_tests|::compute_deferred_test_decls(pool, src, prog, @mutable deferred_build),
                     false -> {
                     }
                 };
@@ -1290,7 +1290,7 @@ machine run_project(
             false -> {
                 mutable deferred_build: [bool; 4096];
                 match pool.test_group_count > 0 {
-                    true -> |lr_tests|::compute_deferred_test_decls(pool, src, prog, ts, @mutable deferred_build),
+                    true -> |lr_tests|::compute_deferred_test_decls(pool, src, prog, @mutable deferred_build),
                     false -> {
                     }
                 };

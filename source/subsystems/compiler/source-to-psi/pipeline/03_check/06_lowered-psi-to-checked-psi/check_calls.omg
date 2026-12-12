@@ -2376,7 +2376,7 @@ public machine check_call_inst(
             _ -> check_call_effects(prog, ir, callee_id, eff_cid, first_a, argc, idx, cs)
         };
         let tcode: u8 = match ecode == |cst|::CHK_OK && prog.term.dirty != 0 {
-            true -> check_call_term(prog, ir, callee_id, eff_cid, cs),
+            true -> check_call_term(prog, ir, callee_id, eff_cid, idx, cs),
             _ -> ecode
         };
         transition tcode == |cst|::CHK_OK {
@@ -2390,6 +2390,7 @@ public machine check_call_inst(
         ir: @|psi|::TerminalMachine,
         callee_id: u64,
         eff_cid: u64,
+        instruction: u64,
         cs: @mutable |cst|::CheckState
     ) -> u8
         requires callee_id < |arena|::MAX_DECLS, eff_cid < |arena|::MAX_DECLS
@@ -2397,8 +2398,59 @@ public machine check_call_inst(
     {
         let cur_d: u64 = ir.decl_id;
         transition cur_d > 0 && cur_d < |arena|::MAX_DECLS {
-            true -> do_ct(prog, cur_d, eff_cid, callee_id == eff_cid, cs),
+            true -> {
+                let recursive: bool = cur_d == callee_id || (prog.term.scc_id[cur_d] != 0 && prog.term.scc_id[cur_d] == prog.term.scc_id[callee_id]);
+                transition recursive && prog.decls[cur_d].kind == |arena|::DECL_MACHINE && !terminal_call(ir, instruction) {
+                    true -> |cst|::CHK_TERM_NON_TAIL,
+                    false -> do_ct(prog, cur_d, eff_cid, callee_id == eff_cid, cs)
+                }
+            },
             _ -> |cst|::CHK_OK
+        }
+    }
+
+    // A runtime cycle may only return the callee result. Erased obligations
+    // have no executable continuation, even for an unranked call.
+    machine terminal_call(
+        ir: @|psi|::TerminalMachine,
+        instruction: u64
+    ) -> bool {
+        transition instruction > 0 && instruction <= ir.inst_count && instruction < |psi|::MAX_INSTS {
+            true -> {
+                let call: |psi|::Inst = ir.insts[instruction];
+                let result_value: u64 = match call.type_id == |psi|::TY_UNIT {
+                    true -> 0,
+                    false -> call.dst
+                };
+                (ir.inst_flags[instruction] & |psi|::INST_ERASED) != 0 || returns_result(ir, instruction + 1, result_value, call.type_id == |psi|::TY_NEVER, 0)
+            },
+            false -> false
+        }
+    }
+
+    machine returns_result(
+        ir: @|psi|::TerminalMachine,
+        instruction: u64,
+        result_value: u64,
+        diverges: bool,
+        steps: u64
+    ) -> bool
+        requires steps <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - steps
+    {
+        transition instruction > 0 && instruction <= ir.inst_count && instruction < |psi|::MAX_INSTS && steps < |psi|::MAX_INSTS {
+            true -> {
+                let operation: |psi|::Inst = ir.insts[instruction];
+                transition {
+                    (ir.inst_flags[instruction] & |psi|::INST_ERASED) != 0 -> returns_result(ir, instruction + 1, result_value, diverges, steps + 1),
+                    operation.op == |psi|::OP_JUMP && operation.arg0 > 0 && operation.arg0 <= ir.block_count && operation.arg0 < |psi|::MAX_BLOCKS ->
+                        returns_result(ir, ir.blocks[operation.arg0].first_inst, result_value, diverges, steps + 1),
+                    operation.op == |psi|::OP_UNREACHABLE -> diverges,
+                    operation.op == |psi|::OP_RETURN -> (operation.arg0 == result_value),
+                    _ -> false
+                }
+            },
+            false -> false
         }
     }
 
