@@ -528,6 +528,84 @@ public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(@mutable
 }
 
 #[test]
+fn indexed_field_view_reborrows_after_selecting_a_helper_result_or_fallback() {
+    let main = r#"
+data Name { bytes: [u8; 4]; length: u64; }
+data Row { key: Name; }
+data Table { rows: [Row; 2]; count: u64; }
+
+machine name(key: @Name) -> @[u8] {
+    transition key.length <= 4 {
+        true -> @key.bytes[0..key.length],
+        false -> @key.bytes[0..0]
+    }
+}
+
+machine whole(key: @Name) -> @[u8] {
+    @key.bytes[..]
+}
+
+machine read(bytes: @[u8]) -> u8 {
+    transition bytes.length > 0 {
+        true -> bytes[0],
+        false -> 0
+    }
+}
+
+machine show(table: @Table, index: u64) -> u8 {
+    let path: @[u8] = match index < table.count && index < 2 {
+        true -> name(@table.rows[index].key),
+        false -> "none"
+    };
+    read(path)
+}
+
+public machine main() crashes? Trap {
+    mutable table: Table;
+    table.count = 2;
+    table.rows[1].key.length = 1;
+    table.rows[1].key.bytes[0] = 42;
+    transition show(@table, 1) == 42 && show(@table, 2) == 110 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    observations::assert_silent_return(
+        || stage("selected-indexed-field-view", main),
+        &["build.omg"],
+    );
+
+    let full = main.replace(
+        "name(@table.rows[index].key)",
+        "whole(@table.rows[index].key)",
+    );
+    observations::assert_silent_return(
+        || stage("selected-whole-field-view", &full),
+        &["build.omg"],
+    );
+
+    for source in [main, full.as_str()] {
+        let disjoint = source
+            .replace("table: @Table", "table: @mutable Table")
+            .replace("show(@table,", "show(@mutable table,")
+            .replace("    read(path)", "    table.count = 2;\n    read(path)");
+        observations::assert_silent_return(
+            || stage("selected-view-disjoint-write", &disjoint),
+            &["build.omg"],
+        );
+        let overlap = disjoint.replacen("table.count = 2;", "table.rows[1].key.bytes[0] = 9;", 1);
+        let scratch = stage("selected-view-overlap", &overlap);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("storage is changed while a conflicting reference remains live"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn mutable_view_reborrows_as_shared_after_recursive_transfer() {
     // The back edge carries the mutable view into another block. Each read
     // lends that same backing to a shared parameter, then mutation continues.
