@@ -3782,6 +3782,51 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
 }
 
 #[test]
+fn cleanup_checks_every_root_before_reporting_an_edge_mismatch() {
+    use TerminalAffineCleanupAction::RetireHome;
+    let verify_roster = |places: &[u64]| {
+        let mut machine = transferring(&[id(1); 4], &[], Vec::new());
+        let (_, actions) = machine.blocks[0]
+            .terminator
+            .cleanup_rosters_mut()
+            .next()
+            .unwrap();
+        actions.extend(places.iter().map(|&place| RetireHome(id(place))));
+        let mut plan = Plan::default();
+        for root in [id(1), id(2)] {
+            plan.affine_roots.insert(root);
+            plan.scheduled_roots.insert(root);
+        }
+        plan.copyable_owned_roots.insert(id(3));
+        plan.cleanup
+            .push((id(1), vec![RetireHome(id(2)), RetireHome(id(1))]));
+        verify_schedule(&machine, plan)
+    };
+
+    verify_roster(&[2, 3, 1]).expect("copyable retirement does not consume a scheduled action");
+    for roster in [&[2][..], &[1, 2], &[2, 1, 1]] {
+        assert!(matches!(
+            verify_roster(roster),
+            Err(Error::Malformed {
+                detail: "normal edge affine disposal differs from its canonical schedule",
+                site: None
+            })
+        ));
+    }
+    assert!(matches!(verify_roster(&[1, 2, 4]), Err(Error::Malformed {
+        detail: "disposal of storage the affine schedule does not own",
+        site: Some(Site::Edge(edge))
+    }) if edge == id(1)));
+    assert!(matches!(
+        verify_roster(&[1, 2, 5]),
+        Err(Error::Malformed {
+            detail: "cleanup root is outside the machine",
+            site: None
+        })
+    ));
+}
+
+#[test]
 fn qualified_root_allows_whole_nominal_cleanup_but_refuses_component_cleanup() {
     let mut types = reconvergence_types();
     types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
