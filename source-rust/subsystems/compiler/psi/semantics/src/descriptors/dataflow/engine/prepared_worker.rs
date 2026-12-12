@@ -1,5 +1,38 @@
 use super::*;
 
+struct WorkerPacket<'a> {
+    slot_index: usize,
+    origin_index: usize,
+    backing: &'a ActivationBacking<DescriptorStoredOrigin>,
+}
+
+fn find_worker_packet(contents: &[DescriptorResultSlot]) -> Option<WorkerPacket<'_>> {
+    for (slot_index, slot) in contents.iter().enumerate() {
+        for (origin_index, origin) in slot.origins.iter().enumerate() {
+            if let DescriptorStoredOrigin::ProducedContents(owner) = origin
+                && let Some(backing) = &owner.activation_backing
+            {
+                return Some(WorkerPacket {
+                    slot_index,
+                    origin_index,
+                    backing,
+                });
+            }
+        }
+    }
+    None
+}
+
+// Preparation retains the worker's entry argument and independent storage only.
+fn origin_allowed_in_prepared_worker(origin: &DescriptorStoredOrigin) -> bool {
+    matches!(
+        origin,
+        DescriptorStoredOrigin::IncomingSlot { position: 0, .. }
+            | DescriptorStoredOrigin::Literal { .. }
+            | DescriptorStoredOrigin::Empty
+    )
+}
+
 /// Preserve the same entry-argument sources that ordinary body analysis proved
 /// for each result slot. A worker can return those loans after its owner has
 /// parked and resumed in other callers. Preparation only takes custody.
@@ -16,19 +49,8 @@ pub(super) fn prepared_worker_summary(
     if !body.result.unknown().is_empty() {
         return None;
     }
-    let (packet_slot_index, packet_origin_index, backing) =
-        contents.iter().enumerate().find_map(|(slot_index, slot)| {
-            slot.origins
-                .iter()
-                .enumerate()
-                .find_map(|(origin_index, origin)| {
-                    let DescriptorStoredOrigin::ProducedContents(owner) = origin else {
-                        return None;
-                    };
-                    let backing = owner.activation_backing.as_ref()?;
-                    Some((slot_index, origin_index, backing))
-                })
-        })?;
+    let packet = find_worker_packet(contents)?;
+    let backing = packet.backing;
     let slots = body.result.slots().map_or(&[][..], Vec::as_slice);
     let body_contents = body.result.contents();
     let body_slots = || slots.iter().chain(body_contents);
@@ -48,16 +70,8 @@ pub(super) fn prepared_worker_summary(
     let (destinations, additions) = scratch.split_at_mut(slot_count);
     for (slot, destination) in body_slots().zip(destinations.iter_mut()) {
         let index = backing.worker_result_index(&slot.path)?;
-        // Preparation retains entry values and independent storage only.
-        for origin in &slot.origins {
-            if !matches!(
-                origin,
-                DescriptorStoredOrigin::IncomingSlot { position: 0, .. }
-                    | DescriptorStoredOrigin::Literal { .. }
-                    | DescriptorStoredOrigin::Empty
-            ) {
-                return None;
-            }
+        if !slot.origins.iter().all(origin_allowed_in_prepared_worker) {
+            return None;
         }
         *destination = index;
         additions[index] += slot.origins.len();
@@ -74,16 +88,20 @@ pub(super) fn prepared_worker_summary(
     // Every result is covered. The clone preserves the packet's row order.
     let mut contents = contents.clone();
     let DescriptorStoredOrigin::ProducedContents(owner) =
-        &mut contents[packet_slot_index].origins[packet_origin_index]
+        &mut contents[packet.slot_index].origins[packet.origin_index]
     else {
         return None;
     };
-    let packet = owner.activation_backing.as_mut()?;
-    for ((_, sources), &count) in packet.worker_result.iter_mut().zip(additions.iter()) {
+    let output_backing = owner.activation_backing.as_mut()?;
+    for ((_, sources), &count) in output_backing
+        .worker_result
+        .iter_mut()
+        .zip(additions.iter())
+    {
         sources.reserve_exact(count);
     }
     for (slot, &destination) in body_slots().zip(destinations.iter()) {
-        packet.worker_result[destination]
+        output_backing.worker_result[destination]
             .1
             .extend_from_slice(&slot.origins);
     }
@@ -131,6 +149,46 @@ mod tests {
                 origins: vec![DescriptorStoredOrigin::ProducedContents(owner)],
             }],
         }
+    }
+
+    #[test]
+    fn worker_packet_selects_the_first_backed_origin_within_its_slot() {
+        let DescriptorInvocationTarget::PrepareWorker { mut contents, .. } =
+            worker_target(Vec::new())
+        else {
+            panic!("expected a prepared worker");
+        };
+        let mut unbacked = contents[0].clone();
+        let DescriptorStoredOrigin::ProducedContents(owner) = &mut unbacked.origins[0] else {
+            panic!("expected produced contents");
+        };
+        owner.activation_backing = None;
+        assert!(find_worker_packet(std::slice::from_ref(&unbacked)).is_none());
+        contents[0].origins.insert(0, DescriptorStoredOrigin::Empty);
+        contents.insert(0, unbacked);
+        contents.push(contents[1].clone());
+        let packet = find_worker_packet(&contents).unwrap();
+        assert_eq!((packet.slot_index, packet.origin_index), (1, 1));
+        assert!(!origin_allowed_in_prepared_worker(&contents[1].origins[1]));
+    }
+
+    #[test]
+    fn entry_contents_are_not_an_incoming_slot() {
+        let contents = DescriptorStoredOrigin::IncomingContents {
+            position: 0,
+            steps: Vec::new(),
+            projection: Projection::new(&[]),
+        };
+        assert!(!origin_allowed_in_prepared_worker(&contents));
+        assert!(origin_allowed_in_prepared_worker(
+            &DescriptorStoredOrigin::Empty
+        ));
+        assert!(origin_allowed_in_prepared_worker(
+            &DescriptorStoredOrigin::Literal {
+                machine: MachineId::new(1).unwrap(),
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            }
+        ));
     }
 
     #[test]

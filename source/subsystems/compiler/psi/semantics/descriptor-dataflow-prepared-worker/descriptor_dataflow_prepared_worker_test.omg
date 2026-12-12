@@ -20,53 +20,58 @@ machine require_true(
     }
 }
 
+machine packet_backing(
+    present: bool
+) -> |prepared_worker|::ActivationBackingCoordinate
+    reaches none
+{
+    let slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 8u64, origin_start: 0u64, origin_count: 1u64 }];
+    let origins: [|prepared_worker|::BodyOriginEntry; 1] = [|prepared_worker|::BodyOriginEntry::ProducedContents { has_activation_backing: present }];
+    |prepared_worker|::find_activation_backing_coordinate(@slots[..], @origins[..])
+}
+
 public machine test_activation_backing_lookup_and_origin_admissibility()
     satisfies DescriptorDataflowPreparedWorkerTests::run
     crashes? Trap
 {
-    // Only position-0 incoming slots, literals, and empty storage are allowed.
-    require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_INCOMING_SLOT, 0u32));
-    require_true(!|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_INCOMING_SLOT, 1u32));
-    require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_LITERAL, 99u32));
-    require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_EMPTY, 0u32));
-    require_true(!|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_OTHER, 0u32));
+    require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::BodyOriginEntry::IncomingSlot { position: 0u32 }));
+    require_true(!|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::BodyOriginEntry::IncomingSlot { position: 1u32 }));
+    require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::BodyOriginEntry::Literal));
+    require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::BodyOriginEntry::Empty));
+    require_true(!|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::BodyOriginEntry::Other));
 
-    // Coordinate lookup returns exact (slot_index, origin_index) for first activation backing.
-    let slot_indices: [u64; 3] = [0u64, 1u64, 1u64];
-    let origin_indices: [u64; 3] = [0u64, 0u64, 1u64];
-    let origin_kinds: [u8; 3] = [
-        |prepared_worker|::ORIGIN_KIND_PRODUCED_CONTENTS,
-        |prepared_worker|::ORIGIN_KIND_LITERAL,
-        |prepared_worker|::ORIGIN_KIND_PRODUCED_CONTENTS
+    let slots: [|prepared_worker|::BodyResultSlot; 2] = [
+        |prepared_worker|::BodyResultSlot { path_id: 1u64, origin_start: 0u64, origin_count: 1u64 },
+        |prepared_worker|::BodyResultSlot { path_id: 2u64, origin_start: 1u64, origin_count: 3u64 }
     ];
-    let has_backing: [bool; 3] = [false, true, true];
-    let found: |prepared_worker|::ActivationBackingCoordinate = |prepared_worker|::find_activation_backing_coordinate(
-        @slot_indices[..],
-        @origin_indices[..],
-        @origin_kinds[..],
-        @has_backing[..]
-    );
+    let origins: [|prepared_worker|::BodyOriginEntry; 4] = [
+        |prepared_worker|::BodyOriginEntry::ProducedContents { has_activation_backing: false },
+        |prepared_worker|::BodyOriginEntry::Empty,
+        |prepared_worker|::BodyOriginEntry::ProducedContents { has_activation_backing: true },
+        |prepared_worker|::BodyOriginEntry::ProducedContents { has_activation_backing: true }
+    ];
+    require_true(!|prepared_worker|::origin_allowed_in_prepared_worker(origins[2u64]));
+    let found: |prepared_worker|::ActivationBackingCoordinate = |prepared_worker|::find_activation_backing_coordinate(@slots[..], @origins[..]);
     require_true(found.found && found.slot_index == 1u64 && found.origin_index == 1u64);
+    let invalid: |prepared_worker|::ActivationBackingCoordinate = |prepared_worker|::find_activation_backing_coordinate(@slots[..], @origins[..3u64]);
+    require_true(!invalid.found);
+    let first: |prepared_worker|::ActivationBackingCoordinate = packet_backing(true);
+    require_true(first.found && first.slot_index == 0u64 && first.origin_index == 0u64);
 }
 
 public machine test_prepared_worker_summary_validation_cases()
     satisfies DescriptorDataflowPreparedWorkerTests::run
     crashes? Trap
 {
+    let backing: |prepared_worker|::ActivationBackingCoordinate = packet_backing(true);
     let worker_paths: [u64; 2] = [10u64, 20u64];
     let valid_slots: [|prepared_worker|::BodyResultSlot; 2] = [
         |prepared_worker|::BodyResultSlot { path_id: 10u64, origin_start: 0u64, origin_count: 1u64 },
         |prepared_worker|::BodyResultSlot { path_id: 20u64, origin_start: 1u64, origin_count: 1u64 }
     ];
     let valid_origins: [|prepared_worker|::BodyOriginEntry; 2] = [
-        |prepared_worker|::BodyOriginEntry {
-            origin_kind: |prepared_worker|::ORIGIN_KIND_INCOMING_SLOT,
-            incoming_position: 0u32
-        },
-        |prepared_worker|::BodyOriginEntry {
-            origin_kind: |prepared_worker|::ORIGIN_KIND_LITERAL,
-            incoming_position: 0u32
-        }
+        |prepared_worker|::BodyOriginEntry::IncomingSlot { position: 0u32 },
+        |prepared_worker|::BodyOriginEntry::Literal
     ];
 
     mutable coverage: [bool; 2];
@@ -74,7 +79,7 @@ public machine test_prepared_worker_summary_validation_cases()
     mutable non_empty_ok: [bool; 2] = [false, false];
     let status_ok: u8 = |prepared_worker|::validate_prepared_worker_summary(
         false,
-        true,
+        backing,
         @worker_paths[..],
         @mutable non_empty_ok[..],
         @valid_slots[..],
@@ -87,7 +92,7 @@ public machine test_prepared_worker_summary_validation_cases()
     mutable non_empty_unknown: [bool; 2] = [false, false];
     require_true(|prepared_worker|::validate_prepared_worker_summary(
         true,
-        true,
+        backing,
         @worker_paths[..],
         @mutable non_empty_unknown[..],
         @valid_slots[..],
@@ -97,7 +102,7 @@ public machine test_prepared_worker_summary_validation_cases()
 
     require_true(|prepared_worker|::validate_prepared_worker_summary(
         false,
-        false,
+        packet_backing(false),
         @worker_paths[..],
         @mutable non_empty_unknown[..],
         @valid_slots[..],
@@ -107,19 +112,13 @@ public machine test_prepared_worker_summary_validation_cases()
 
     // 3. Disallowed incoming slot position != 0 fails closed.
     let bad_origins: [|prepared_worker|::BodyOriginEntry; 2] = [
-        |prepared_worker|::BodyOriginEntry {
-            origin_kind: |prepared_worker|::ORIGIN_KIND_INCOMING_SLOT,
-            incoming_position: 1u32
-        },
-        |prepared_worker|::BodyOriginEntry {
-            origin_kind: |prepared_worker|::ORIGIN_KIND_EMPTY,
-            incoming_position: 0u32
-        }
+        |prepared_worker|::BodyOriginEntry::IncomingSlot { position: 1u32 },
+        |prepared_worker|::BodyOriginEntry::Empty
     ];
     mutable non_empty_bad_origin: [bool; 2] = [false, false];
     require_true(|prepared_worker|::validate_prepared_worker_summary(
         false,
-        true,
+        backing,
         @worker_paths[..],
         @mutable non_empty_bad_origin[..],
         @valid_slots[..],
@@ -132,7 +131,7 @@ public machine test_prepared_worker_summary_validation_cases()
     mutable non_empty_missing_path: [bool; 2] = [false, false];
     require_true(|prepared_worker|::validate_prepared_worker_summary(
         false,
-        true,
+        backing,
         @worker_paths[..],
         @mutable non_empty_missing_path[..],
         @missing_path_slots[..],
@@ -145,7 +144,7 @@ public machine test_prepared_worker_summary_validation_cases()
     mutable non_empty_partial: [bool; 2] = [false, false];
     require_true(|prepared_worker|::validate_prepared_worker_summary(
         false,
-        true,
+        backing,
         @worker_paths[..],
         @mutable non_empty_partial[..],
         @partial_slots[..],
@@ -158,17 +157,18 @@ public machine test_rejected_attempt_cannot_fill_a_later_worker_result()
     satisfies DescriptorDataflowPreparedWorkerTests::run
     crashes? Trap
 {
+    let backing: |prepared_worker|::ActivationBackingCoordinate = packet_backing(true);
     let paths: [u64; 2] = [10u64, 20u64];
     let slots: [|prepared_worker|::BodyResultSlot; 2] = [
         |prepared_worker|::BodyResultSlot { path_id: 10u64, origin_start: 0u64, origin_count: 1u64 },
         |prepared_worker|::BodyResultSlot { path_id: 20u64, origin_start: 0u64, origin_count: 1u64 }
     ];
-    let origins: [|prepared_worker|::BodyOriginEntry; 1] = [|prepared_worker|::BodyOriginEntry { origin_kind: |prepared_worker|::ORIGIN_KIND_EMPTY, incoming_position: 0u32 }];
+    let origins: [|prepared_worker|::BodyOriginEntry; 1] = [|prepared_worker|::BodyOriginEntry::Empty];
     mutable filled: [bool; 2];
     mutable coverage: [bool; 2];
     let first: u8 = |prepared_worker|::validate_prepared_worker_summary(
         false,
-        true,
+        backing,
         @paths[..],
         @mutable filled[..],
         @slots[..1u64],
@@ -178,7 +178,7 @@ public machine test_rejected_attempt_cannot_fill_a_later_worker_result()
     require_true(first == |prepared_worker|::WORKER_SUMMARY_EMPTY_RESULT_ENTRY);
     let second: u8 = |prepared_worker|::validate_prepared_worker_summary(
         false,
-        true,
+        backing,
         @paths[..],
         @mutable filled[..],
         @slots[1u64..],
@@ -193,7 +193,7 @@ public machine test_rejected_attempt_cannot_fill_a_later_worker_result()
     ];
     let rejected: u8 = |prepared_worker|::validate_prepared_worker_summary(
         false,
-        true,
+        backing,
         @paths[..],
         @mutable filled[..],
         @invalid_span[..],
@@ -206,7 +206,7 @@ public machine test_rejected_attempt_cannot_fill_a_later_worker_result()
     filled[0u64] = true;
     let complete: u8 = |prepared_worker|::validate_prepared_worker_summary(
         false,
-        true,
+        backing,
         @paths[..],
         @mutable filled[..],
         @slots[1u64..],
@@ -253,4 +253,25 @@ public machine test_worker_result_capacity()
     let retry: |prepared_worker|::WorkerResultPaths = |prepared_worker|::build_sorted_worker_result_paths(@raw[..], @mutable sorted[..]);
     require_true(retry.ok && retry.count == 3u64);
     require_true(sorted[0u64] == 10u64 && sorted[1u64] == 20u64 && sorted[2u64] == 30u64);
+}
+
+public machine test_default_origin_does_not_cover_a_worker_result()
+    satisfies DescriptorDataflowPreparedWorkerTests::run
+    crashes? Trap
+{
+    let paths: [u64; 1] = [12u64];
+    let slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 12u64, origin_start: 0u64, origin_count: 1u64 }];
+    mutable origins: [|prepared_worker|::BodyOriginEntry; 1];
+    mutable filled: [bool; 1];
+    mutable coverage: [bool; 1];
+    let status: u8 = |prepared_worker|::validate_prepared_worker_summary(
+        false,
+        packet_backing(true),
+        @paths[..],
+        @mutable filled[..],
+        @slots[..],
+        @origins[..],
+        @mutable coverage[..]
+    );
+    require_true(status == |prepared_worker|::WORKER_SUMMARY_DISALLOWED_ORIGIN && !filled[0u64]);
 }
