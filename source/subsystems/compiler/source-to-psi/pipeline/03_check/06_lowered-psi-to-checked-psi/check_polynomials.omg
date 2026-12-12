@@ -7,6 +7,7 @@ use {compiler_psi}/psi.omg;
 use {proof_admission_integer_bounds_and_open_terms}/polynomial_normal_form.omg as polynomial;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_relations.omg as relations;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
 
 data PolynomialFrame [copy] {
@@ -15,6 +16,12 @@ data PolynomialFrame [copy] {
     operation: u8;
     left_ready: bool;
     left: |polynomial|::PolyNormalForm;
+}
+
+public machine exact_unsigned_carrier(
+    carrier: u16
+) -> bool {
+    carrier == |psi|::TY_U8 || carrier == |psi|::TY_U16 || carrier == |psi|::TY_U32 || carrier == |psi|::TY_U64 || |psi|::is_uint_width(carrier)
 }
 
 public machine normalize(
@@ -28,7 +35,7 @@ public machine normalize(
     let base: u16 = |psi|::strip_domains(program, carrier);
     mutable frames: [PolynomialFrame; 6];
     let empty_form: |polynomial|::PolyNormalForm = |polynomial|::PolyNormalForm { .. };
-    transition carrier == |psi|::TY_U64 || |psi|::type_domain_mask(program, carrier) == |arena|::DOM_MASK_WRAPPING {
+    transition exact_unsigned_carrier(carrier) || |psi|::type_domain_mask(program, carrier) == |arena|::DOM_MASK_WRAPPING {
         true -> step_poly(program, body, state, carrier, base, true, value, before, empty_form, @mutable frames, 0, 256),
         _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
     }
@@ -57,11 +64,11 @@ machine step_poly(
                     && |psi|::strip_domains(program, body.vals[value].type_id) == base {
                 true -> {
                     let instruction: |psi|::Inst = body.insts[definition];
-                    let unsigned: bool = carrier == |psi|::TY_U64;
+                    let unsigned: bool = exact_unsigned_carrier(carrier);
                     let arithmetic: bool = match unsigned {
                         true ->
-                            body.vals[value].type_id == carrier && (instruction.imm == |psi|::ARITH_EXACT || instruction.imm == |psi|::ARITH_TRAP)
-                                && exact_unsigned_step(state, instruction),
+                            body.vals[value].type_id == carrier && instruction.type_id == carrier && (instruction.imm == |psi|::ARITH_EXACT || instruction.imm == |psi|::ARITH_TRAP)
+                                && exact_unsigned_step(body, state, instruction),
                         _ ->
                             instruction.type_id == carrier && instruction.imm == |psi|::ARITH_WRAP && (instruction.op == |psi|::OP_ADD_TRAP || instruction.op == |psi|::OP_SUB_TRAP
                                 || instruction.op == |psi|::OP_MUL_TRAP)
@@ -71,7 +78,7 @@ machine step_poly(
                     transition {
                         unsigned && body.vals[value].type_id != carrier -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. },
                         unsigned && !arithmetic -> {
-                            let leaf: |polynomial|::PolyResult = normalize_leaf(body, state, instruction);
+                            let leaf: |polynomial|::PolyResult = normalize_leaf(body, state, instruction, carrier);
                             transition leaf.status == |polynomial|::POLY_OK {
                                 true -> step_poly(program, body, state, carrier, base, false, 0, 0, leaf.form, frames, depth, remaining - 1),
                                 _ -> leaf
@@ -138,16 +145,17 @@ machine step_poly(
 machine normalize_leaf(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
-    instruction: |psi|::Inst
+    instruction: |psi|::Inst,
+    carrier: u16
 ) -> |polynomial|::PolyResult {
     let place: u64 = instruction.arg0;
     transition {
-        instruction.op == |psi|::OP_CONST_INT && instruction.arg0 == 0 && instruction.imm <= 9223372036854775807u64 ->
+        instruction.op == |psi|::OP_CONST_INT && instruction.arg0 == 0 && instruction.imm <= |cint|::carrier_max(carrier) && instruction.imm <= 9223372036854775807u64 ->
             |polynomial|::PolyResult {
                 status: |polynomial|::POLY_OK,
                 form: |polynomial|::poly_constant(instruction.imm as i64, 0i64)
             },
-        instruction.op == |psi|::OP_READ && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].type_id == |psi|::TY_U64 && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 ->
+        instruction.op == |psi|::OP_READ && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].type_id == carrier && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 ->
             parameter_atom(ir, cs, place),
         _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
     }
@@ -172,6 +180,7 @@ machine parameter_atom(
     }
 }
 public machine exact_unsigned_step(
+    body: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     instruction: |psi|::Inst
 ) -> bool {
@@ -182,10 +191,12 @@ public machine exact_unsigned_step(
         true -> {
             let high: u64 = cs.val_hi[left];
             let other_high: u64 = cs.val_hi[right];
+            let maximum: u64 = |cint|::carrier_max(instruction.type_id);
             match instruction.op {
-                |psi|::OP_ADD_TRAP -> other_high <= |cint|::U64_MAX - high,
-                |psi|::OP_SUB_TRAP -> other_high <= cs.val_lo[left],
-                |psi|::OP_MUL_TRAP -> high == 0 || other_high <= |cint|::U64_MAX / high,
+                |psi|::OP_ADD_TRAP -> high <= maximum && other_high <= maximum - high,
+                |psi|::OP_SUB_TRAP ->
+                    other_high <= cs.val_lo[left] || |relations|::has_rel_lt(body, cs, right, left) || |relations|::has_rel_le(body, cs, right, left),
+                |psi|::OP_MUL_TRAP -> high == 0 || other_high <= maximum / high,
                 _ -> false
             }
         },

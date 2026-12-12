@@ -4265,6 +4265,31 @@ machine check_dag_rel_intersect(
     require_true(test_dag_rel_intersect(prog, ir, cs));
 }
 
+machine check_unsigned_distance_endpoints(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let shorten: @[u8] = "machine trim(start:u64,end:u64) requires start <= end terminates by end - start { transition start < end { true -> trim(start,end-1), _ -> {} } }";
+    require_true(compile_and_check_mono(shorten, ts, prog, mono, ir, cs));
+    let slide: @[u8] = "machine trim(start:u64,end:u64) requires start <= end terminates by end - start { transition start > 0 { true -> trim(start-1,end-1), _ -> {} } }";
+    require_true(!compile_and_check_mono(slide, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+    let exact: @[u8] = "machine step(i:u32) requires i <= 1024 terminates by 1024 - (i + 0) * 1 { transition i < 1024 { true -> step(i+1), _ -> {} } }";
+    require_true(compile_and_check_mono(exact, ts, prog, mono, ir, cs));
+    let fixed: @[u8] = "machine step(i:u32) requires i <= 1024 terminates by 1024 - (i + 0) * 0 { transition i < 1024 { true -> step(i+1), _ -> {} } }";
+    require_true(!compile_and_check_mono(fixed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+    let distance: @[u8] = "machine clear(i:u64,gc:u64) requires gc <= 1024, i <= gc terminates by 2 * (gc - i) + 1 { transition i < gc { true -> step(i,gc), _ -> {} } } machine step(i:u64,gc:u64) requires gc <= 1024, i < gc terminates by 2 * (gc - i) { clear(i+1,gc) }";
+    require_true(compile_and_check_mono(distance, ts, prog, mono, ir, cs));
+    let growing: @[u8] = "machine clear(i:u64,gc:u64) requires gc <= 1024, i <= gc terminates by 2 * (gc - i) + 3 { transition i < gc { true -> step(i,gc), _ -> {} } } machine step(i:u64,gc:u64) requires gc <= 1024, i < gc terminates by 2 * (gc - i) { clear(i+1,gc) }";
+    require_true(!compile_and_check_mono(growing, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+}
+
 machine check_polynomial_rank_progress(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
