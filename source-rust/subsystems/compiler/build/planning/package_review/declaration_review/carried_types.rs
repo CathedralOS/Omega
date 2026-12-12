@@ -43,7 +43,9 @@ impl CarriedTypes {
             }
             suppliers.push((handoff.package(), handoff.source_consumption_commitment()));
         }
-        suppliers.sort_unstable_by_key(|&(key, _)| key);
+        if suppliers.len() > 1 && !suppliers.is_sorted_by_key(|&(key, _)| key) {
+            suppliers.sort_unstable_by_key(|&(key, _)| key);
+        }
         if suppliers.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(unavailable(
                 "a unique checked supplier source occurrence on this target",
@@ -71,7 +73,17 @@ impl CarriedTypes {
                 unavailable("the checked Product source commitment of a carried type's supplier")
             })?;
         let mut uses = self.uses.borrow_mut();
-        match uses.binary_search_by(|entry| entry.0.cmp(&dependency)) {
+        let lookup = match uses.last() {
+            Some((last_dep, _, _)) => match last_dep.cmp(&dependency) {
+                std::cmp::Ordering::Less => Err(uses.len()),
+                std::cmp::Ordering::Equal => Ok(uses.len() - 1),
+                std::cmp::Ordering::Greater => {
+                    uses.binary_search_by(|entry| entry.0.cmp(&dependency))
+                }
+            },
+            None => Err(0),
+        };
+        match lookup {
             Ok(slot) => {
                 if exposure == Exposure::PublicInterface {
                     uses[slot].2 = exposure;

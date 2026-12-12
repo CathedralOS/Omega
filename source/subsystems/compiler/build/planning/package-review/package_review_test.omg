@@ -1531,3 +1531,79 @@ public machine test_terminal_permissions_and_contract_expression_review(
     require_true(|cr|::expr_is_mathematical_integer(@expr_nodes[..], 2u64, 8u64));
     require_true(!|cr|::expr_is_mathematical_integer(@expr_nodes[..], 3u64, 8u64));
 }
+
+public machine test_instruction_service_reach_closure_and_missing_decl(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // Diamond service parent graph:
+    //   10 -> [20, 30]
+    //   20 -> [40]
+    //   30 -> [40]
+    //   40 -> []
+    //   50 -> [10, 50] (self-cycle + edge into diamond)
+    let services: [|dc|::ServiceParentNode; 5] = [
+        |dc|::ServiceParentNode { service_id: 10u32, parents_start: 0u64, parents_len: 2u64 },
+        |dc|::ServiceParentNode { service_id: 20u32, parents_start: 2u64, parents_len: 1u64 },
+        |dc|::ServiceParentNode { service_id: 30u32, parents_start: 3u64, parents_len: 1u64 },
+        |dc|::ServiceParentNode { service_id: 40u32, parents_start: 4u64, parents_len: 0u64 },
+        |dc|::ServiceParentNode { service_id: 50u32, parents_start: 4u64, parents_len: 2u64 }
+    ];
+    let parent_pool: [u32; 6] = [20u32, 30u32, 40u32, 40u32, 10u32, 50u32];
+    mutable pending: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable out_reach: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    // 1. Positive twin: diamond + duplicate direct inputs produce sorted deduplicated closure [10, 20, 30, 40].
+    let direct_diamond: [u32; 3] = [30u32, 10u32, 30u32];
+    let ok_diamond: |dc|::ServiceReachOutcome = |dc|::expand_instruction_service_reach(
+        @services[..],
+        @parent_pool[..],
+        @direct_diamond[..],
+        @mutable pending[..],
+        @mutable out_reach[..]
+    );
+    require_true(ok_diamond.status == |dc|::DC_OK && ok_diamond.reach_count == 4u64);
+    require_true(out_reach[0u64] == 10u32 && out_reach[1u64] == 20u32 && out_reach[2u64] == 30u32 && out_reach[3u64] == 40u32);
+
+    // 2. Cyclic parent graph (50 -> [10, 50]) terminates cleanly and produces [10, 20, 30, 40, 50].
+    let direct_cycle: [u32; 1] = [50u32];
+    let ok_cycle: |dc|::ServiceReachOutcome = |dc|::expand_instruction_service_reach(
+        @services[..],
+        @parent_pool[..],
+        @direct_cycle[..],
+        @mutable pending[..],
+        @mutable out_reach[..]
+    );
+    require_true(ok_cycle.status == |dc|::DC_OK && ok_cycle.reach_count == 5u64);
+    require_true(out_reach[0u64] == 10u32 && out_reach[1u64] == 20u32 && out_reach[2u64] == 30u32 && out_reach[3u64] == 40u32 && out_reach[4u64] == 50u32);
+
+    // 3. Negative twin: missing service declaration refuses with DC_ERR_MISSING_SERVICE_DECL.
+    let direct_missing: [u32; 2] = [10u32, 99u32];
+    let err_missing: |dc|::ServiceReachOutcome = |dc|::expand_instruction_service_reach(
+        @services[..],
+        @parent_pool[..],
+        @direct_missing[..],
+        @mutable pending[..],
+        @mutable out_reach[..]
+    );
+    require_true(err_missing.status == |dc|::DC_ERR_MISSING_SERVICE_DECL && err_missing.reach_count == 0u64);
+}
