@@ -481,7 +481,28 @@ public machine validate_sorted_field_roster_projection(
                     true -> PROJ_ERR_ERASED_FIELD,
                     false -> {
                         let target_name_hash: u64 = declared_fields[declared_index].name_hash;
-                        let lower_bound_index: u64 = lower_bound_name(sorted_names, target_name_hash, 0u64, sorted_names.length);
+                        let lower_bound_index: u64 = match sorted_names.length == 0u64 {
+                            true -> 0u64,
+                            false ->
+                                match sorted_names[0u64] < target_name_hash {
+                                    false -> 0u64,
+                                    true -> {
+                                        let last_index: u64 = sorted_names.length - 1u64;
+                                        match last_index == 0u64 {
+                                            true -> 1u64,
+                                            false ->
+                                                match sorted_names[last_index] < target_name_hash {
+                                                    true -> sorted_names.length,
+                                                    false ->
+                                                        match last_index == 1u64 || sorted_names[last_index - 1u64] < target_name_hash {
+                                                            true -> last_index,
+                                                            false -> lower_bound_name(sorted_names, target_name_hash, 1u64, last_index - 1u64)
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        };
                         match lower_bound_index >= sorted_names.length {
                             true -> PROJ_ERR_MISSING_FIELD,
                             false ->
@@ -584,7 +605,40 @@ public machine lookup_opaque_binding(
     match ordered {
         false -> OpaqueLookupResult { status: PROJ_ERR_NONCANONICAL_OPAQUE, value_slot: 0u64 },
         true -> {
-            let idx: u64 = search(bindings, opaque_identity, structural_type, 0u64, bindings.length);
+            let idx: u64 = match bindings.length == 0u64 {
+                true -> bindings.length,
+                false -> {
+                    let first: OpaqueBindingSummary = bindings[0u64];
+                    match first.opaque_identity == opaque_identity && first.structural_type == structural_type {
+                        true -> 0u64,
+                        false ->
+                            match opaque_identity < first.opaque_identity || (opaque_identity == first.opaque_identity && structural_type < first.structural_type) {
+                                true -> bindings.length,
+                                false -> {
+                                    let last_index: u64 = bindings.length - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> bindings.length,
+                                        false -> {
+                                            let last: OpaqueBindingSummary = bindings[last_index];
+                                            match last.opaque_identity == opaque_identity && last.structural_type == structural_type {
+                                                true -> last_index,
+                                                false ->
+                                                    match last.opaque_identity < opaque_identity || (last.opaque_identity == opaque_identity && last.structural_type < structural_type) {
+                                                        true -> bindings.length,
+                                                        false ->
+                                                            match last_index > 1u64 {
+                                                                true -> search(bindings, opaque_identity, structural_type, 1u64, last_index - 1u64),
+                                                                false -> bindings.length
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            };
             match idx >= bindings.length {
                 true -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_ABSENT, value_slot: 0u64 },
                 false ->

@@ -170,8 +170,9 @@ fn find_unique_supplied_field<'value>(
     field_name: &str,
 ) -> Result<&'value BuildTimeValue, String> {
     if let Some(sorted_supplied) = sorted_supplied_by_name {
-        let lower_bound_index =
-            sorted_supplied.partition_point(|(candidate_name, _)| *candidate_name < field_name);
+        let lower_bound_index = first_sorted_index_by(sorted_supplied, |(candidate_name, _)| {
+            *candidate_name < field_name
+        });
         let Some(&(matched_name, supplied_index)) = sorted_supplied.get(lower_bound_index) else {
             return Err(format!("Terminal input is missing `{field_name}`"));
         };
@@ -647,12 +648,12 @@ fn read_structural(
             let TerminalStorageObservationValue::Opaque(observed) = observed else {
                 return Err("opaque result has no supplying host value".into());
             };
-            let position = opaque_inputs
-                .binary_search_by_key(
-                    &(observed.opaque_identity, observed.structural_type),
-                    |(input, _)| (input.opaque_identity, input.structural_type),
-                )
-                .map_err(|_| "opaque result has no actual supplying context")?;
+            let position = lookup_sorted_by_key(
+                opaque_inputs,
+                &(observed.opaque_identity, observed.structural_type),
+                |(input, _)| (input.opaque_identity, input.structural_type),
+            )
+            .map_err(|_| "opaque result has no actual supplying context")?;
             let (input, value) = opaque_inputs[position];
             if input != &observed {
                 return Err("opaque result changed its retained context custody".into());
@@ -897,6 +898,59 @@ fn read_leaf(
             value, ..
         }) => scalar_result_with_catalog(owner, program, value),
         _ => Err("Terminal result leaf is outside the compiler-owned vocabulary".into()),
+    }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match key(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match key(&slice[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
     }
 }
 

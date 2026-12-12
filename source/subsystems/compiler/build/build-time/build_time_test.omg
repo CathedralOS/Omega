@@ -286,8 +286,8 @@ public machine test_projection_widths_finite_family_and_opaque_bindings()
     require_true(|prj|::admit_result_integer(true, 64u16, true, false) == |prj|::PROJ_ERR_RESULT_SIGNED_OVERFLOW);
     require_true(|prj|::admit_result_integer(true, 64u16, false, false) == |prj|::PROJ_ERR_RESULT_UNSIGNED_OVERFLOW);
 
-    // Opaque binding canonical lookup and custody verification.
-    let bindings: [|prj|::OpaqueBindingSummary; 2] = [
+    // Opaque binding canonical lookup and custody verification: head, interior, tail, and gaps.
+    let bindings: [|prj|::OpaqueBindingSummary; 4] = [
         |prj|::OpaqueBindingSummary {
             opaque_identity: 10u64,
             structural_type: 1u32,
@@ -299,12 +299,32 @@ public machine test_projection_widths_finite_family_and_opaque_bindings()
             structural_type: 2u32,
             custody_digest: 222u64,
             value_slot: 1u64
+        },
+        |prj|::OpaqueBindingSummary {
+            opaque_identity: 20u64,
+            structural_type: 5u32,
+            custody_digest: 255u64,
+            value_slot: 2u64
+        },
+        |prj|::OpaqueBindingSummary {
+            opaque_identity: 40u64,
+            structural_type: 4u32,
+            custody_digest: 444u64,
+            value_slot: 3u64
         }
     ];
+    let o_head: |prj|::OpaqueLookupResult = |prj|::lookup_opaque_binding(@bindings[..], 10u64, 1u32, 111u64);
+    require_true(o_head.status == |prj|::PROJ_OK && o_head.value_slot == 0u64);
     let o_ok: |prj|::OpaqueLookupResult = |prj|::lookup_opaque_binding(@bindings[..], 20u64, 2u32, 222u64);
     require_true(o_ok.status == |prj|::PROJ_OK && o_ok.value_slot == 1u64);
+    let o_mid: |prj|::OpaqueLookupResult = |prj|::lookup_opaque_binding(@bindings[..], 20u64, 5u32, 255u64);
+    require_true(o_mid.status == |prj|::PROJ_OK && o_mid.value_slot == 2u64);
+    let o_tail: |prj|::OpaqueLookupResult = |prj|::lookup_opaque_binding(@bindings[..], 40u64, 4u32, 444u64);
+    require_true(o_tail.status == |prj|::PROJ_OK && o_tail.value_slot == 3u64);
     require_true(|prj|::lookup_opaque_binding(@bindings[..], 20u64, 2u32, 999u64).status == |prj|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
-    require_true(|prj|::lookup_opaque_binding(@bindings[..], 30u64, 2u32, 222u64).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+    require_true(|prj|::lookup_opaque_binding(@bindings[..], 5u64, 1u32, 111u64).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+    require_true(|prj|::lookup_opaque_binding(@bindings[..], 20u64, 3u32, 222u64).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+    require_true(|prj|::lookup_opaque_binding(@bindings[..], 50u64, 2u32, 222u64).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
 }
 
 public machine test_scalar_scope_preconditions_scheduling_and_budgets()
